@@ -263,7 +263,9 @@ fn node_text(line: &str) -> Option<(usize, &str)> {
 }
 
 /// The file a dump line locates its node in, when it names one. `line:` and `col:`
-/// locations continue the file of the previous explicit marker.
+/// locations continue the file of the previous explicit marker. A macro-expanded
+/// range prints two locations, `<stdbool.h:24:14, ./kui.h:219:50>`; the
+/// declaration belongs to the file its range ends in, so the last named file wins.
 fn location_file(line: &str) -> Option<&str> {
     let start = line.find('<')? + 1;
     let end = line[start..].find('>')? + start;
@@ -271,10 +273,18 @@ fn location_file(line: &str) -> Option<&str> {
     if inside.is_empty() || inside.starts_with('<') || inside.starts_with("invalid") {
         return None;
     }
-    let bytes = inside.as_bytes();
+    inside
+        .split(',')
+        .rev()
+        .find_map(|location| file_of_location(location.trim()))
+}
+
+/// The file in one location spelling, if it names one rather than `line:`/`col:`.
+fn file_of_location(location: &str) -> Option<&str> {
+    let bytes = location.as_bytes();
     for (index, byte) in bytes.iter().enumerate() {
         if *byte == b':' && bytes.get(index + 1).is_some_and(u8::is_ascii_digit) {
-            let path = &inside[..index];
+            let path = &location[..index];
             return (!path.is_empty() && !matches!(path, "line" | "col")).then_some(path);
         }
     }
