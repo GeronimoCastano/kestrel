@@ -328,6 +328,56 @@ good
 }
 
 #[test]
+fn an_inactive_theorem_proof_still_fails() {
+    let source = format!(
+        r#"
+when target.os == "{}" {{
+    theorem bad(a : Nat) : a = 1 by {{ rfl }}
+}} else {{
+    theorem good(a : Nat) : a = a by {{ rfl }}
+}}
+print("ok")
+"#,
+        inactive_os()
+    );
+    assert_eq!(error_on(&source, "E_PROOF_MISMATCH"), "rfl");
+    assert!(!run(&source).status.success());
+}
+
+#[test]
+fn inactive_proofs_can_cite_selected_theorems() {
+    let source = format!(
+        r#"
+when target.os == "{}" {{
+    theorem helper() : 1 = 1 by {{ rfl }}
+}} else {{
+    theorem branch() : 1 = 1 by {{ exact helper() }}
+}}
+print("ok")
+"#,
+        host_os()
+    );
+    assert_eq!(stdout(&source), "ok\n");
+}
+
+#[test]
+fn an_inactive_proof_uses_its_own_branch_functions() {
+    let source = format!(
+        r#"
+when target.os == "{}" {{
+    theorem selected() : 1 = 1 by {{ rfl }}
+}} else {{
+    function twice(n : Nat) : Nat = n
+    theorem branch() : twice(Zero) = Zero by {{ rfl }}
+}}
+print("ok")
+"#,
+        host_os()
+    );
+    assert_eq!(stdout(&source), "ok\n");
+}
+
+#[test]
 fn when_is_still_an_ordinary_name() {
     let source = r#"
 function at(when : double) : double = when * 2.0

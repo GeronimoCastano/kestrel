@@ -560,12 +560,6 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
             symbol.ty = Type::Invalid;
         }
     }
-    // An item-level `when` keeps its unselected branches for exactly this: they
-    // are checked, but their declarations stay in a scratch environment.
-    let scratch_environment = checker.environment.clone();
-    checker
-        .diagnostics
-        .extend(check_inactive_items(parsed, module, &scratch_environment));
     // A binding whose value never settles its type, such as `let xs := []` with no
     // later use, cannot be laid out; ask for the annotation by name (REVIEW 1.4).
     if checker
@@ -661,7 +655,52 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
             }
         }
     }
-    let mut checked = Checked {
+    let mut checked = package_checked(checker, expression_types);
+    // The proof kernel runs only when the selected branch is well-typed, so an
+    // inactive branch's kernel pass follows the same rule.
+    let kernel_ready = checked.diagnostics.is_empty();
+    // Ownership and contracts run on well-typed files only, so their messages
+    // never repeat a type error.
+    if kernel_ready {
+        let (found, exports) = crate::ownership::check(parsed, &checked, module);
+        checked.diagnostics.extend(found);
+        checked.owned_returns = exports.owned_returns;
+        // Check evidence before contract reasoning can use a required theorem.
+        let (found, proofs, definitions) = crate::proof::check(parsed, &checked);
+        checked.diagnostics.extend(found);
+        checked.environment.proofs = definitions;
+        let (found, statuses, requires, state, dispatches) =
+            crate::contracts::check(parsed, &checked, module, &proofs);
+        checked.diagnostics.extend(found);
+        checked.contract_checks = statuses;
+        checked.state_proof_dispatches = dispatches;
+        for (key, parameters) in exports.parameters {
+            let facts = checked.environment.calls.entry(key.clone()).or_default();
+            facts.parameters = parameters;
+            facts.borrows = exports.borrows.get(&key).cloned().unwrap_or_default();
+            facts.requires = requires.get(&key).cloned().unwrap_or_default();
+            facts.state = state.get(&key).cloned().unwrap_or_default();
+            facts.header = false;
+            if key.0.is_empty() && !module.is_empty() {
+                let facts = facts.clone();
+                checked
+                    .environment
+                    .calls
+                    .insert((String::new(), format!("{module}.{}", key.1)), facts);
+            }
+        }
+    }
+    // The unselected branches of an item-level `when` are checked too, so a
+    // branch cannot rot on the platform nobody builds.
+    let inactive = check_inactive_items(parsed, module, &checked.environment, kernel_ready);
+    checked.diagnostics.extend(inactive);
+    tidy_diagnostics(&mut checked.diagnostics, &parsed.source);
+    checked
+}
+
+/// Wraps a finished checker into the result type the later passes read.
+fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) -> Checked {
+    Checked {
         binding_types: checker
             .binding_types
             .into_iter()
@@ -722,81 +761,73 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
             })
             .collect(),
         environment: checker.environment,
-    };
-    // Ownership and contracts run on well-typed files only, so their messages
-    // never repeat a type error.
-    if checked.diagnostics.is_empty() {
-        let (found, exports) = crate::ownership::check(parsed, &checked, module);
-        checked.diagnostics.extend(found);
-        checked.owned_returns = exports.owned_returns;
-        // Check evidence before contract reasoning can use a required theorem.
-        let (found, proofs, definitions) = crate::proof::check(parsed, &checked);
-        checked.diagnostics.extend(found);
-        checked.environment.proofs = definitions;
-        let (found, statuses, requires, state, dispatches) =
-            crate::contracts::check(parsed, &checked, module, &proofs);
-        checked.diagnostics.extend(found);
-        checked.contract_checks = statuses;
-        checked.state_proof_dispatches = dispatches;
-        for (key, parameters) in exports.parameters {
-            let facts = checked.environment.calls.entry(key.clone()).or_default();
-            facts.parameters = parameters;
-            facts.borrows = exports.borrows.get(&key).cloned().unwrap_or_default();
-            facts.requires = requires.get(&key).cloned().unwrap_or_default();
-            facts.state = state.get(&key).cloned().unwrap_or_default();
-            facts.header = false;
-            if key.0.is_empty() && !module.is_empty() {
-                let facts = facts.clone();
-                checked
-                    .environment
-                    .calls
-                    .insert((String::new(), format!("{module}.{}", key.1)), facts);
-            }
-        }
     }
-    tidy_diagnostics(&mut checked.diagnostics, &parsed.source);
-    checked
+}
+
+/// The name an item declares, for shadowing and for duplicate checks.
+fn item_name(node: &Node, source: &SourceFile) -> Option<String> {
+    match node.kind {
+        K::Function
+        | K::Class
+        | K::Trait
+        | K::Enum
+        | K::Alias
+        | K::Theorem
+        | K::Axiom
+        | K::Example => node
+            .child(K::Name)
+            .map(|name| source.slice(name.span).to_owned()),
+        K::Opaque => node
+            .children
+            .first()
+            .and_then(|function| function.child(K::Name))
+            .map(|name| source.slice(name.span).to_owned()),
+        K::Const => {
+            let name = binding_name(node, source);
+            (!name.is_empty()).then_some(name)
+        }
+        _ => None,
+    }
 }
 
 /// Checks each unselected branch of an item-level `when`. The scratch checker
 /// starts from the module as the selected branches leave it, so the branch can
 /// use imports and selected declarations. Its own declarations stay in the
 /// scratch checker, so they neither bind in the module nor collide across branches.
-fn check_inactive_items(parsed: &Parsed, module: &str, imports: &Environment) -> Vec<Diagnostic> {
+fn check_inactive_items(
+    parsed: &Parsed,
+    module: &str,
+    imports: &Environment,
+    kernel: bool,
+) -> Vec<Diagnostic> {
     let mut diagnostics = vec![];
+    // Selected theorems already checked. Name them so a branch proof can cite them.
+    let mut base = imports.clone();
+    for node in parsed
+        .root
+        .children
+        .iter()
+        .filter(|node| matches!(node.kind, K::Theorem | K::Axiom | K::Example))
+    {
+        if let Some(name) = node.child(K::Name) {
+            base.theorems.insert(
+                parsed.source.slice(name.span).to_owned(),
+                DeclarationId {
+                    file: parsed.source.name.clone(),
+                    span: node.span,
+                },
+            );
+        }
+    }
     for items in &parsed.inactive_items {
         // A branch may reuse a name the selected branch already bound. Drop those
         // names from the scratch environment first, so only a duplicate inside one
         // branch is an error.
-        let mut environment = imports.clone();
-        let mut declared = BTreeSet::new();
-        for node in items {
-            match node.kind {
-                K::Function
-                | K::Class
-                | K::Trait
-                | K::Enum
-                | K::Alias
-                | K::Theorem
-                | K::Axiom
-                | K::Example => {
-                    if let Some(name) = node.child(K::Name) {
-                        declared.insert(parsed.source.slice(name.span).to_owned());
-                    }
-                }
-                K::Opaque => {
-                    if let Some(function) = node.children.first()
-                        && let Some(name) = function.child(K::Name)
-                    {
-                        declared.insert(parsed.source.slice(name.span).to_owned());
-                    }
-                }
-                K::Const => {
-                    declared.insert(binding_name(node, &parsed.source));
-                }
-                _ => {}
-            }
-        }
+        let mut environment = base.clone();
+        let declared = items
+            .iter()
+            .filter_map(|node| item_name(node, &parsed.source))
+            .collect::<BTreeSet<_>>();
         for name in &declared {
             environment.values.remove(name);
             environment.implicit.remove(name);
@@ -828,9 +859,56 @@ fn check_inactive_items(parsed: &Parsed, module: &str, imports: &Environment) ->
         }
         checker.scopes.pop();
         checker.finish_to_array();
-        diagnostics.extend(checker.diagnostics);
+        // The later passes read `Checked`; package the scratch result the same way.
+        for symbol in checker.environment.values.values_mut() {
+            symbol.ty = checker.inference.resolve(&symbol.ty);
+        }
+        let expression_types: Vec<(Span, Type)> = std::mem::take(&mut checker.expression_types)
+            .into_iter()
+            .map(|(span, ty)| (span, checker.inference.resolve(&ty)))
+            .collect();
+        let mut checked = package_checked(checker, expression_types);
+        let clean = checked.diagnostics.is_empty();
+        diagnostics.append(&mut checked.diagnostics);
+        let theorems = items
+            .iter()
+            .any(|node| matches!(node.kind, K::Theorem | K::Axiom | K::Example));
+        // Mirror the selected branch: the kernel runs once the branch type-checks.
+        if clean && theorems && kernel {
+            diagnostics.extend(check_inactive_theorems(parsed, &checked, items, &declared));
+        }
     }
     diagnostics
+}
+
+/// Runs the proof kernel over one unselected branch. The synthetic file holds
+/// the selected declarations (so a branch proof can use their functions) and the
+/// branch itself, but none of the selected theorems, which already checked.
+fn check_inactive_theorems(
+    parsed: &Parsed,
+    checked: &Checked,
+    items: &[Node],
+    declared: &BTreeSet<String>,
+) -> Vec<Diagnostic> {
+    // The branch plus the selected declarations it does not shadow, so the kernel
+    // can unfold what the scratch type checker resolved.
+    let mut root_items = parsed
+        .root
+        .children
+        .iter()
+        .filter(|node| !matches!(node.kind, K::Theorem | K::Axiom | K::Example))
+        .filter(|node| item_name(node, &parsed.source).is_none_or(|name| !declared.contains(&name)))
+        .cloned()
+        .collect::<Vec<_>>();
+    root_items.extend(items.iter().cloned());
+    let synthetic = Parsed {
+        source: parsed.source.clone(),
+        tokens: vec![],
+        root: Node::new(K::File, parsed.root.span, root_items),
+        diagnostics: vec![],
+        inactive_items: vec![],
+    };
+    crate::proof::check(&synthetic, checked).0
 }
 
 /// One mistake reports once (REVIEW2 section 2): exact repeats go, a capture-type note

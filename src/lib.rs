@@ -44,7 +44,7 @@ pub struct Parsed {
     pub root: Node,
     pub diagnostics: Vec<Diagnostic>,
     /// The branches of every item-level `when` that this host did not select.
-    /// The checker still checks them, in a scratch environment.
+    /// The checker still checks them.
     pub(crate) inactive_items: Vec<Vec<Node>>,
 }
 

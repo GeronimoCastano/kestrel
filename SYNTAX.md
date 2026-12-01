@@ -279,8 +279,9 @@ combine comparisons.
 | `target.family` | `"unix"`, `"windows"` | the host platform family |
 | `target.pointerWidth` | `64`, `32` | the host pointer width in bits |
 
-- Both branches type-check. Code generation emits exactly one, and the other is
-  gone before Clang runs.
+- Both branches type-check, and the kernel still checks a theorem in the branch
+  nobody builds. Code generation emits exactly one, and the other is gone
+  before Clang runs.
 - At module top level a branch may hold `function`, `const` and `theorem`
   declarations. Only the selected branch's declarations bind, and the same name
   may appear in more than one branch.
