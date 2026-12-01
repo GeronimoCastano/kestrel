@@ -1,0 +1,554 @@
+// std.binary: fixed-width integers, IEEE-754 floats, LEB128 varints and UTF-8
+// text over Bytes, with an explicit byte order.
+//
+//     let mut writer := binary.BinaryWriter()
+//     writer.u16le(7)
+//     writer.text("Kes")
+//     let record := writer.toBytes()
+//
+//     let mut reader := binary.BinaryReader(record)
+//     print(reader.u16le()?)    // 7
+//     print(reader.text(3)?)    // Kes
+//
+// A read either returns its value and moves the position forward, or returns an
+// error and leaves the position where it was. A write stops the program when the
+// value does not fit its width, so a field is never silently truncated.
+
+// Reads bytes in a fixed width and order, and reports a short buffer as
+// RuntimeError.EndOfFile instead of returning a partial value. The name carries
+// the `Binary` prefix because `Reader` is a built-in resource type.
+public class BinaryReader {
+    private final data : Bytes
+    private var at : Int
+
+    new(data : Bytes) {
+        this.data = data
+        this.at = 0
+    }
+
+    // The index of the next byte to read.
+    public function position() : Int = this.at
+
+    // How many bytes are left after the position.
+    public function remaining() : Int = this.data.length() - this.at
+
+    // Moves the position to any index from 0 to the length, so a reader can walk
+    // a record backwards as well as forwards. Anything outside that range is a
+    // RuntimeError.Contract and leaves the position alone.
+    public mut function seek(position : Int) : void or Error {
+        if position < 0 || position > this.data.length() {
+            return RuntimeError.Contract(
+                f"std.binary: seek({position}) is outside 0..{this.data.length()}",
+            )
+        }
+        this.at = position
+    }
+
+    // Refuses a read that would leave the buffer, before any byte is consumed.
+    private function require(count : Int) : void or Error {
+        if count < 0 {
+            return RuntimeError.Contract(f"std.binary: a read of {count} byte(s)")
+        }
+        if count > this.remaining() {
+            return RuntimeError.EndOfFile(
+                f"std.binary: a read of {count} byte(s) at position {this.at} has only {this.remaining()}",
+            )
+        }
+    }
+
+    // One byte as an unsigned value.
+    public mut function u8() : Int or Error = this.unsigned(1, true)?
+
+    // One byte as a signed value, so 0xff is -1.
+    public mut function i8() : Int or Error = this.signed(this.unsigned(1, true)?, 1)
+
+    public mut function u16le() : Int or Error = this.unsigned(2, true)?
+    public mut function u16be() : Int or Error = this.unsigned(2, false)?
+    public mut function u32le() : Int or Error = this.unsigned(4, true)?
+    public mut function u32be() : Int or Error = this.unsigned(4, false)?
+    public mut function u64le() : Int or Error = this.unsigned(8, true)?
+    public mut function u64be() : Int or Error = this.unsigned(8, false)?
+
+    public mut function i16le() : Int or Error = this.signed(this.unsigned(2, true)?, 2)
+    public mut function i16be() : Int or Error = this.signed(this.unsigned(2, false)?, 2)
+    public mut function i32le() : Int or Error = this.signed(this.unsigned(4, true)?, 4)
+    public mut function i32be() : Int or Error = this.signed(this.unsigned(4, false)?, 4)
+    public mut function i64le() : Int or Error = this.unsigned(8, true)?
+    public mut function i64be() : Int or Error = this.unsigned(8, false)?
+
+    public mut function f32le() : double or Error = this.integer32(true)?
+    public mut function f32be() : double or Error = this.integer32(false)?
+    public mut function f64le() : double or Error = this.integer64(true)?
+    public mut function f64be() : double or Error = this.integer64(false)?
+
+    private mut function integer32(littleEndian : Bool) : double or Error {
+        this.require(4)?
+        let value := floatFrom(this.window(4, littleEndian))
+        this.at += 4
+        return value
+    }
+
+    private mut function integer64(littleEndian : Bool) : double or Error {
+        this.require(8)?
+        let value := doubleFrom(this.window(8, littleEndian))
+        this.at += 8
+        return value
+    }
+
+    // An unsigned LEB128 value: seven bits per byte, least significant group
+    // first, and the top bit of each byte saying that another byte follows. The
+    // result is the 64-bit pattern as an Int, so a value at or above 2^63 reads
+    // as a negative number. Ten bytes hold the whole pattern; a tenth byte that
+    // carries more than bit 63 is malformed.
+    public mut function varint() : Int or Error {
+        let start := this.at
+        let mut result := 0
+        let mut shift := 0
+        for (i in range(10)) {
+            if start + i >= this.data.length() {
+                return RuntimeError.EndOfFile(
+                    f"std.binary: a varint at position {start} ends after {i} byte(s)",
+                )
+            }
+            let byte := this.data.at(start + i)
+            if shift == 63 {
+                if byte > 1 {
+                    return RuntimeError.Parse(
+                        f"std.binary: a varint at position {start} does not fit in an Int",
+                    )
+                }
+                if byte == 1 {
+                    // The tenth byte holds bit 63 only; subtracting 2^63 sets it
+                    // without overflowing a signed shift.
+                    result = result - 9223372036854775807 - 1
+                }
+                this.at = start + i + 1
+                return result
+            }
+            result = result | ((byte & 127) << shift)
+            if byte < 128 {
+                this.at = start + i + 1
+                return result
+            }
+            shift += 7
+        }
+        return RuntimeError.Parse(f"std.binary: a varint at position {start} is too long")
+    }
+
+    // A signed LEB128 value, also called zigzag: 0, -1, 1, -2, 2, ... in order.
+    public mut function zigzag() : Int or Error {
+        let raw := this.varint()?
+        let half := (raw >> 1) & 9223372036854775807
+        return if raw % 2 == 0 then half else half ^ -1
+    }
+
+    // The next `byteCount` bytes as UTF-8 text. Invalid UTF-8 is a
+    // RuntimeError.Message and leaves the position where it was.
+    public mut function text(byteCount : Int) : String or Error {
+        this.require(byteCount)?
+        let start := this.at
+        let chunk := this.data.slice(start, start + byteCount)
+        let decoded := chunk.decodeUtf8()
+        let failed := match decoded { value => false, _ => true }
+        if failed {
+            return RuntimeError.Message(
+                f"std.binary: {byteCount} byte(s) at position {start} are not valid UTF-8",
+            )
+        }
+        this.at += byteCount
+        return decoded?
+    }
+
+    // The next `byteCount` bytes, as a copy.
+    public mut function bytes(byteCount : Int) : Bytes or Error {
+        this.require(byteCount)?
+        let start := this.at
+        let value := Bytes(this.data.slice(start, start + byteCount).toList())
+        this.at += byteCount
+        return value
+    }
+
+    // The rest of the buffer, and the position moves to its end.
+    public mut function toEnd() : Bytes {
+        let value := this.data.slice(this.at, this.data.length())
+        this.at = this.data.length()
+        return value
+    }
+
+    // Reads `width` bytes in the given order as an unsigned value. A width of
+    // eight returns the 64-bit pattern, so the top bit makes the Int negative.
+    private mut function unsigned(width : Int, littleEndian : Bool) : Int or Error {
+        this.require(width)?
+        let mut value := 0
+        if width == 8 {
+            // Build the low 56 bits first and add the top byte separately, so no
+            // signed shift ever reaches bit 63.
+            if littleEndian {
+                for (i in range(7)) {
+                    value = value | (this.data.at(this.at + i) << (8 * i))
+                }
+                let top := this.data.at(this.at + 7)
+                value = value | ((top & 127) << 56)
+                if top >= 128 {
+                    value = value - 9223372036854775807 - 1
+                }
+            } else {
+                for (i in range(1, 8)) {
+                    value = (value << 8) | this.data.at(this.at + i)
+                }
+                let top := this.data.at(this.at)
+                value = value | ((top & 127) << 56)
+                if top >= 128 {
+                    value = value - 9223372036854775807 - 1
+                }
+            }
+        } else if littleEndian {
+            for (i in range(width)) {
+                value = value | (this.data.at(this.at + i) << (8 * i))
+            }
+        } else {
+            for (i in range(width)) {
+                value = (value << 8) | this.data.at(this.at + i)
+            }
+        }
+        this.at += width
+        return value
+    }
+
+    // Widens a two's complement value read as unsigned back to its signed form.
+    private function signed(value : Int, width : Int) : Int {
+        if width == 8 {
+            return value
+        }
+        let limit := if width == 1 then 128 else if width == 2 then 32768 else 2147483648
+        let span := if width == 1 then 256 else if width == 2 then 65536 else 4294967296
+        return if value >= limit then value - span else value
+    }
+
+    // The buffer's bytes as a little-endian list, whichever order they are read in.
+    private function window(count : Int, littleEndian : Bool) : List[Int] {
+        let mut bytes : List[Int] = []
+        for (i in range(count)) {
+            let index := if littleEndian then i else count - 1 - i
+            bytes = bytes + [this.data.at(this.at + index)]
+        }
+        return bytes
+    }
+}
+
+// Collects bytes and hands them over as one Bytes value. The name carries the
+// `Binary` prefix because `Writer` is a built-in resource type.
+public class BinaryWriter {
+    private var parts : Array[Int]
+
+    new() {
+        this.parts = Array.empty()
+    }
+
+    // How many bytes have been written so far.
+    public function length() : Int = this.parts.length()
+
+    // The bytes written so far, in order. A write never removes or reorders one.
+    public function toBytes() : Bytes ensures this.partsFit() =
+        match Bytes(this.parts.toList()) {
+            value => value,
+            _ => "".bytes(),
+        }
+
+    private function partsFit() : Bool = this.parts.all(b => b >= 0 && b < 256)
+
+    public mut function u8(value : Int) : void ensures value >= 0 && value < 256 =
+        this.put(value, 1, true)
+
+    public mut function i8(value : Int) : void ensures value >= -128 && value <= 127 =
+        this.put(value, 1, true)
+
+    public mut function u16le(value : Int) : void ensures value >= 0 && value < 65536 =
+        this.put(value, 2, true)
+    public mut function u16be(value : Int) : void ensures value >= 0 && value < 65536 =
+        this.put(value, 2, false)
+    public mut function u32le(value : Int) : void ensures value >= 0 && value <= 4294967295 =
+        this.put(value, 4, true)
+    public mut function u32be(value : Int) : void ensures value >= 0 && value <= 4294967295 =
+        this.put(value, 4, false)
+
+    // Every non-negative Int fits in 64 bits; a value at or above 2^63 cannot be
+    // written because an Int does not hold it.
+    public mut function u64le(value : Int) : void ensures value >= 0 = this.put(value, 8, true)
+    public mut function u64be(value : Int) : void ensures value >= 0 = this.put(value, 8, false)
+
+    public mut function i16le(value : Int) : void ensures value >= -32768 && value <= 32767 =
+        this.put(value, 2, true)
+    public mut function i16be(value : Int) : void ensures value >= -32768 && value <= 32767 =
+        this.put(value, 2, false)
+    public mut function i32le(
+        value : Int,
+    ) : void ensures value >= -2147483648 && value <= 2147483647 = this.put(value, 4, true)
+    public mut function i32be(
+        value : Int,
+    ) : void ensures value >= -2147483648 && value <= 2147483647 = this.put(value, 4, false)
+    public mut function i64le(value : Int) : void = this.put(value, 8, true)
+    public mut function i64be(value : Int) : void = this.put(value, 8, false)
+
+    // The nearest single-precision value, in IEEE-754 binary32. A finite double
+    // beyond the binary32 range does not fit, so the postcondition stops the
+    // program instead of writing an infinity in its place.
+    public mut function f32le(
+        value : double,
+    ) : void ensures value.isNaN() || !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
+        this.putBytes(floatBytes(value), true)
+    public mut function f32be(
+        value : double,
+    ) : void ensures value.isNaN() || !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
+        this.putBytes(floatBytes(value), false)
+
+    public mut function f64le(value : double) : void = this.putBytes(doubleBytes(value), true)
+    public mut function f64be(value : double) : void = this.putBytes(doubleBytes(value), false)
+
+    // Unsigned LEB128. A negative value is not an unsigned one, so it stops the
+    // program, and the largest value that fits is 2^63 - 1 (nine bytes).
+    public mut function varint(value : Int) : void ensures value >= 0 = this.putVarint(value)
+
+    // Signed LEB128: the values 0, -1, 1, -2, 2, ... in order, so the largest
+    // magnitude a 63-bit encoding holds is -2^62 or 2^62 - 1.
+    public mut function zigzag(
+        value : Int,
+    ) : void ensures value >= -4611686018427387904 && value <= 4611686018427387903 {
+        if value >= 0 {
+            this.putVarint(value * 2)
+        } else {
+            this.putVarint((-value - 1) * 2 + 1)
+        }
+    }
+
+    // The UTF-8 bytes of the text.
+    public mut function text(value : String) : void {
+        for (b in value.bytes().toList()) {
+            this.parts.append(b)
+        }
+    }
+
+    // A copy of the bytes.
+    public mut function bytes(value : Bytes) : void {
+        for (b in value.toList()) {
+            this.parts.append(b)
+        }
+    }
+
+    private mut function putVarint(value : Int) : void {
+        let mut rest := value
+        while rest >= 128 {
+            this.parts.append((rest & 127) | 128)
+            rest = rest >> 7
+        }
+        this.parts.append(rest)
+    }
+
+    // The low `width` bytes of the value, in the given order. The caller's
+    // postcondition has already refused a value that does not fit.
+    private mut function put(value : Int, width : Int, littleEndian : Bool) : void {
+        if littleEndian {
+            for (i in range(width)) {
+                this.parts.append((value >> (8 * i)) & 255)
+            }
+        } else {
+            for (i in range(width)) {
+                this.parts.append((value >> (8 * (width - 1 - i))) & 255)
+            }
+        }
+    }
+
+    private mut function putBytes(bytes : List[Int], littleEndian : Bool) : void {
+        if littleEndian {
+            for (b in bytes) {
+                this.parts.append(b)
+            }
+        } else {
+            for (i in range(bytes.length())) {
+                this.parts.append(bytes.at(bytes.length() - 1 - i))
+            }
+        }
+    }
+}
+
+// Powers of two by repeated multiplication or division, which is exact for every
+// exponent the float conversions use. The result never depends on the platform's
+// math library.
+function twoTo(exponent : Int) : double {
+    let mut result := 1.0
+    if exponent >= 0 {
+        for (i in range(exponent)) {
+            result = result * 2.0
+        }
+    } else {
+        for (i in range(-exponent)) {
+            result = result / 2.0
+        }
+    }
+    return result
+}
+
+// The integer value of a whole, non-negative double below 2^52, the range the
+// mantissa field holds. A value outside it is a bug in this module, so the
+// postcondition stops the program instead of rounding silently.
+function whole(x : double) : Int ensures x.floor() == x && x >= 0.0 && x < 4503599627370496.0 =
+    match x.checkedToInt() { n => n, _ => 0 }
+
+// Rounds to the nearest integer, with a tie going to the even one, as IEEE-754
+// conversions do.
+function roundEven(x : double) : Int ensures x >= 0.0 && x < 16777216.0 {
+    let lower := x.floor()
+    let fraction := x - lower
+    let mut result := match lower.checkedToInt() { n => n, _ => 0 }
+    if fraction > 0.5 || fraction == 0.5 && result % 2 != 0 {
+        result += 1
+    }
+    return result
+}
+
+// The eight bytes of a double in IEEE-754 binary64, least significant first. A
+// NaN is written as the quiet NaN 0x7ff8000000000000: a payload does not survive
+// the arithmetic that turns bits into a double, so any NaN reads as a plain one.
+function doubleBytes(value : double) : List[Int] {
+    if value.isNaN() {
+        return [0, 0, 0, 0, 0, 0, 248, 127]
+    }
+    if !value.isFinite() {
+        return if value < 0.0 then [0, 0, 0, 0, 0, 0, 240, 255]
+        else [0, 0, 0, 0, 0, 0, 240, 127]
+    }
+    let negative := if value == 0.0 then 1.0 / value < 0.0 else value < 0.0
+    let magnitude := value.abs()
+    if magnitude == 0.0 {
+        return if negative then [0, 0, 0, 0, 0, 0, 0, 128] else [0, 0, 0, 0, 0, 0, 0, 0]
+    }
+    // The exponent is the largest `e` with 2^e <= magnitude.
+    let mut exponent := 0
+    let mut power := 1.0
+    if magnitude < 1.0 {
+        while power > magnitude {
+            power = power / 2.0
+            exponent -= 1
+        }
+    } else {
+        while power * 2.0 <= magnitude {
+            power = power * 2.0
+            exponent += 1
+        }
+    }
+    let mut field := 0
+    let mut mantissa := 0
+    if exponent < -1022 {
+        // Subnormal: magnitude is mantissa * 2^-1074 with mantissa below 2^52.
+        mantissa = whole(magnitude / twoTo(-1074))
+    } else {
+        field = exponent + 1023
+        mantissa = whole((magnitude / power - 1.0) * 4503599627370496.0)
+    }
+    let sign := if negative then 128 else 0
+    return [
+        mantissa & 255,
+        (mantissa >> 8) & 255,
+        (mantissa >> 16) & 255,
+        (mantissa >> 24) & 255,
+        (mantissa >> 32) & 255,
+        (mantissa >> 40) & 255,
+        ((mantissa >> 48) & 15) | ((field & 15) << 4),
+        sign | (field >> 4),
+    ]
+}
+
+// The double whose eight bytes, least significant first, are given.
+function doubleFrom(bytes : List[Int]) : double {
+    let sign := (bytes.at(7) & 128) != 0
+    let field := ((bytes.at(7) & 127) << 4) | ((bytes.at(6) >> 4) & 15)
+    let mantissa := ((bytes.at(6) & 15) << 48) | (bytes.at(5) << 40) |
+        (bytes.at(4) << 32) | (bytes.at(3) << 24) | (bytes.at(2) << 16) |
+        (bytes.at(1) << 8) | bytes.at(0)
+    let magnitude :=
+        if field == 2047 {
+            if mantissa == 0 { 1.0 / 0.0 } else { 0.0 / 0.0 }
+        } else if field == 0 {
+            if mantissa == 0 { 0.0 } else { mantissa.toDouble() * twoTo(-1074) }
+        } else {
+            (1.0 + mantissa.toDouble() / 4503599627370496.0) * twoTo(field - 1023)
+        }
+    return if sign then -magnitude else magnitude
+}
+
+// The four bytes of a float in IEEE-754 binary32, least significant first. The
+// value is rounded to the nearest float, with a tie going to the even one.
+function floatBytes(value : double) : List[Int] {
+    if value.isNaN() {
+        return [0, 0, 192, 127]
+    }
+    if !value.isFinite() {
+        return if value < 0.0 then [0, 0, 128, 255] else [0, 0, 128, 127]
+    }
+    let negative := if value == 0.0 then 1.0 / value < 0.0 else value < 0.0
+    let magnitude := value.abs()
+    if magnitude == 0.0 {
+        return if negative then [0, 0, 0, 128] else [0, 0, 0, 0]
+    }
+    let mut exponent := 0
+    let mut power := 1.0
+    if magnitude < 1.0 {
+        while power > magnitude {
+            power = power / 2.0
+            exponent -= 1
+        }
+    } else {
+        while power * 2.0 <= magnitude {
+            power = power * 2.0
+            exponent += 1
+        }
+    }
+    let mut field := 0
+    let mut mantissa := 0
+    if exponent < -126 {
+        // Subnormal, or so small that it rounds to zero.
+        mantissa = roundEven(magnitude / twoTo(-149))
+        if mantissa == 8388608 {
+            // Rounding reached the smallest normal value.
+            field = 1
+            mantissa = 0
+        }
+    } else {
+        mantissa = roundEven((magnitude / power - 1.0) * 8388608.0)
+        if mantissa == 8388608 {
+            // Rounding carried into the exponent.
+            exponent += 1
+            mantissa = 0
+        }
+        field = exponent + 127
+        if field >= 255 {
+            // Unreachable from the writer, whose postcondition refuses a value
+            // beyond the binary32 range; kept so the bits are always valid.
+            field = 255
+            mantissa = 0
+        }
+    }
+    let sign := if negative then 128 else 0
+    return [
+        mantissa & 255,
+        (mantissa >> 8) & 255,
+        ((mantissa >> 16) & 127) | ((field & 1) << 7),
+        sign | (field >> 1),
+    ]
+}
+
+// The float whose four bytes, least significant first, are given.
+function floatFrom(bytes : List[Int]) : double {
+    let sign := (bytes.at(3) & 128) != 0
+    let field := ((bytes.at(3) & 127) << 1) | ((bytes.at(2) >> 7) & 1)
+    let mantissa := ((bytes.at(2) & 127) << 16) | (bytes.at(1) << 8) | bytes.at(0)
+    let magnitude :=
+        if field == 255 {
+            if mantissa == 0 { 1.0 / 0.0 } else { 0.0 / 0.0 }
+        } else if field == 0 {
+            if mantissa == 0 { 0.0 } else { mantissa.toDouble() * twoTo(-149) }
+        } else {
+            (1.0 + mantissa.toDouble() / 8388608.0) * twoTo(field - 127)
+        }
+    return if sign then -magnitude else magnitude
+}
