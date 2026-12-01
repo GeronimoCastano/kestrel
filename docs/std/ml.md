@@ -1,7 +1,7 @@
 # std.ml
 
-Classical machine learning: preprocessing, regression, classification,
-clustering, decomposition, splitting and metrics.
+Classical machine learning: preprocessing, regression, classification, trees
+and ensembles, clustering, decomposition, splitting and metrics.
 
 ```kestrel
 import std.ml.{LinearRegression, StandardScaler, meanSquaredError}
@@ -63,6 +63,49 @@ binary classifier by gradient descent.
 let neighbors := KNeighborsClassifier.fit(x, labels, 3)
 print(neighbors.predict(x))
 ```
+
+## Trees and ensembles
+
+| Class | Fitted value | Methods |
+|---|---|---|
+| `DecisionTreeClassifier` | `FittedDecisionTreeClassifier` | `predict`, `predictProba`, `importance` |
+| `RandomForestClassifier` | `FittedRandomForestClassifier` | `predict`, `predictProba`, `accuracy`, `importance` |
+| `RandomForestRegressor` | `FittedRandomForestRegressor` | `predict`, `r2Score`, `importance` |
+
+A tree splits one feature at a time, at the midpoint between two neighbouring
+values, and keeps the split that lowers the impurity most: Gini impurity for a
+classifier and variance for a regressor. `maxDepth` stops the growth and
+`minSamples` is the smallest number of rows a split may leave on either side.
+
+```kestrel
+import std.ml.{RandomForestClassifier}
+import std.random.{Rng}
+
+let points := Tensor([0.0, 0.0, 0.2, 0.1, 0.1, 0.3, 3.0, 3.1, 3.2, 2.9, 3.1, 3.0], shape = (6, 2))
+let labels := Tensor([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+let rng := Rng.seeded(7)
+let forest := RandomForestClassifier.fit(
+    points,
+    labels,
+    trees = 25,
+    maxDepth = 4,
+    minSamples = 1,
+    features = 0,
+    rng = rng,
+)
+print(forest.accuracy(points, labels))     // 1.0
+print(forest.importance())                 // two numbers that sum to 1.0
+```
+
+A forest bootstraps the rows and draws a random subset of the features at every
+split; `features = 0` uses the square root of the feature count, rounded down to
+at least one. The same seed gives the same trees and the same importances, so a
+result can be reproduced.
+
+`predict` returns the majority vote of the trees. `predictProba` averages the
+leaf probabilities of the positive class, the last label in sorted order, which
+is `1.0` for labels `0.0` and `1.0`. `importance` is the mean impurity decrease
+of each feature, scaled to sum to one.
 
 ## Clustering and decomposition
 

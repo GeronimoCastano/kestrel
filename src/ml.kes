@@ -616,3 +616,745 @@ public function f1Score(actual : DynTensor[double], predicted : DynTensor[double
     let denominator := p + r
     return if denominator == 0.0 then 0.0 else 2.0 * p * r / denominator
 }
+
+// ---------------------------------------------------------------------------
+// Trees and ensembles
+// ---------------------------------------------------------------------------
+
+// A tree is stored one node per row of parallel arrays. A leaf has feature -1.
+// `value` holds the prediction (a class label, or the mean for a regressor) and
+// `probability` the share of the positive class among the rows that reached it.
+private class CartLayout {
+    public var feature : Array[Int]
+    public var threshold : Array[double]
+    public var left : Array[Int]
+    public var right : Array[Int]
+    public var value : Array[double]
+    public var probability : Array[double]
+    public var importance : Array[double]
+
+    new(featureCount : Int) {
+        this.feature = Array([])
+        this.threshold = Array([])
+        this.left = Array([])
+        this.right = Array([])
+        this.value = Array([])
+        this.probability = Array([])
+        this.importance = Array(featureCount, 0.0)
+    }
+
+    public mut function reserve() : Int {
+        let index := this.feature.length()
+        this.feature.append(-1)
+        this.threshold.append(0.0)
+        this.left.append(-1)
+        this.right.append(-1)
+        this.value.append(0.0)
+        this.probability.append(0.0)
+        return index
+    }
+
+    public mut function setSplit(
+        index : Int,
+        feature : Int,
+        threshold : double,
+        left : Int,
+        right : Int,
+    ) : void {
+        this.feature[index] = feature
+        this.threshold[index] = threshold
+        this.left[index] = left
+        this.right[index] = right
+    }
+
+    public mut function setLeaf(index : Int, value : double, probability : double) : void {
+        this.value[index] = value
+        this.probability[index] = probability
+    }
+
+    public mut function addImportance(feature : Int, amount : double) : void {
+        this.importance[feature] = this.importance[feature] + amount
+    }
+}
+
+// A fitted decision tree over the layout, with no classifier or regressor
+// attached. The public fitted classes wrap one of these.
+private class CartTree {
+    private var layout : CartLayout
+
+    new(move layout : CartLayout) {
+        this.layout = layout
+    }
+
+    public function predict(X : DynTensor[double]) : DynTensor[double] {
+        let dimensions := X.shape()
+        let rows := dimensions[0]
+        let features := dimensions[1]
+        let matrix := X.toArray()
+        let mut predictions : Array[double] = Array([])
+        if this.layout.feature.length() == 0 {
+            return Tensor.fromArray(predictions)
+        }
+        for (let row = 0; row < rows; row++) {
+            let mut node := 0
+            while this.layout.feature[node] >= 0 {
+                let feature := this.layout.feature[node]
+                if matrix[row * features + feature] <= this.layout.threshold[node] {
+                    node = this.layout.left[node]
+                } else {
+                    node = this.layout.right[node]
+                }
+            }
+            predictions.append(this.layout.value[node])
+        }
+        return Tensor.fromArray(predictions)
+    }
+
+    public function predictProba(X : DynTensor[double]) : DynTensor[double] {
+        let dimensions := X.shape()
+        let rows := dimensions[0]
+        let features := dimensions[1]
+        let matrix := X.toArray()
+        let mut probabilities : Array[double] = Array([])
+        if this.layout.feature.length() == 0 {
+            return Tensor.fromArray(probabilities)
+        }
+        for (let row = 0; row < rows; row++) {
+            let mut node := 0
+            while this.layout.feature[node] >= 0 {
+                let feature := this.layout.feature[node]
+                if matrix[row * features + feature] <= this.layout.threshold[node] {
+                    node = this.layout.left[node]
+                } else {
+                    node = this.layout.right[node]
+                }
+            }
+            probabilities.append(this.layout.probability[node])
+        }
+        return Tensor.fromArray(probabilities)
+    }
+
+    public function importance() : DynTensor[double] {
+        return normalizedImportance(this.layout.importance)
+    }
+
+    public function isEmpty() : Bool = this.layout.feature.length() == 0
+}
+
+// The importances of one tree, scaled to sum to one. A tree with no split (for
+// example when every label is equal) has no importance to report and returns
+// zeros.
+function normalizedImportance(importance : Array[double]) : DynTensor[double] {
+    let mut total := 0.0
+    for (let value : double in importance) {
+        total = total + value
+    }
+    let mut scaled : Array[double] = Array([])
+    for (let value : double in importance) {
+        scaled.append(if total > 0.0 then value / total else 0.0)
+    }
+    return Tensor.fromArray(scaled)
+}
+
+function floorSquareRoot(value : Int) : Int {
+    let mut root := 0
+    while (root + 1) * (root + 1) <= value {
+        root++
+    }
+    return if root < 1 then 1 else root
+}
+
+// The distinct labels of a target, in increasing order.
+function distinctTargets(targets : Array[double]) : Array[double] {
+    let mut labels : Array[double] = Array([])
+    for (let value : double in targets.toList().sorted()) {
+        if labels.length() == 0 || labels[labels.length() - 1] != value {
+            labels.append(value)
+        }
+    }
+    return labels
+}
+
+function targetIndex(labels : Array[double], value : double) : Int {
+    let mut index := 0
+    while index < labels.length() {
+        if labels[index] == value {
+            return index
+        }
+        index++
+    }
+    return 0
+}
+
+// One CART node grown in place. The split search uses the Gini impurity: every
+// midpoint between two neighbouring values of a feature is a candidate, and the
+// split with the largest impurity decrease wins.
+function growClassifier(
+    mut layout : CartLayout,
+    matrix : Array[double],
+    featureCount : Int,
+    labels : Array[double],
+    classOf : Array[Int],
+    rows : Array[Int],
+    depth : Int,
+    maxDepth : Int,
+    minSamples : Int,
+    featuresToTry : Int,
+    total : Int,
+    mut rng : Rng,
+) : Int {
+    let node := layout.reserve()
+    let count := rows.length()
+    let classCount := labels.length()
+    let mut counts := Array(classCount, 0)
+    for (let index = 0; index < count; index++) {
+        counts[classOf[rows[index]]]++
+    }
+    let inverseCount := 1.0 / count.toDouble()
+    let mut impurity := 1.0
+    for (let label = 0; label < classCount; label++) {
+        let share := counts[label].toDouble() * inverseCount
+        impurity = impurity - share * share
+    }
+    let mut majority := 0
+    for (let label = 1; label < classCount; label++) {
+        if counts[label] > counts[majority] {
+            majority = label
+        }
+    }
+    let positive := counts[classCount - 1].toDouble() * inverseCount
+    if depth >= maxDepth || count < 2 * minSamples || impurity <= 0.0 {
+        layout.setLeaf(node, labels[majority], positive)
+        return node
+    }
+    let mut order := Array.generate(featureCount, position => position)
+    let tries := if featuresToTry < featureCount then featuresToTry else featureCount
+    for (let position = 0; position < tries; position++) {
+        let swapWith := position + rng.integers(0, featureCount - position)
+        let saved := order[position]
+        order[position] = order[swapWith]
+        order[swapWith] = saved
+    }
+    let mut bestFeature := -1
+    let mut bestThreshold := 0.0
+    let mut bestGain := 0.0
+    for (let candidate = 0; candidate < tries; candidate++) {
+        let feature := order[candidate]
+        let mut values : Array[double] = Array([])
+        for (let index = 0; index < count; index++) {
+            values.append(matrix[rows[index] * featureCount + feature])
+        }
+        let ordered := values.toList().sorted()
+        let mut position := 1
+        while position < count {
+            let high := ordered.at(position)
+            let low := ordered.at(position - 1)
+            if high != low {
+                let threshold := (high + low) * 0.5
+                let mut leftCounts := Array(classCount, 0)
+                let mut leftCount := 0
+                for (let index = 0; index < count; index++) {
+                    let row := rows[index]
+                    if matrix[row * featureCount + feature] <= threshold {
+                        leftCounts[classOf[row]]++
+                        leftCount++
+                    }
+                }
+                let rightCount := count - leftCount
+                if leftCount >= minSamples && rightCount >= minSamples {
+                    let mut leftImpurity := 1.0
+                    let mut rightImpurity := 1.0
+                    for (let label = 0; label < classCount; label++) {
+                        let leftShare := leftCounts[label].toDouble() / leftCount.toDouble()
+                        leftImpurity = leftImpurity - leftShare * leftShare
+                        let rightShare :=
+                            (counts[label] - leftCounts[label]).toDouble() / rightCount.toDouble()
+                        rightImpurity = rightImpurity - rightShare * rightShare
+                    }
+                    let gain :=
+                        impurity -
+                            (leftCount.toDouble() * leftImpurity +
+                                rightCount.toDouble() * rightImpurity) *
+                                inverseCount
+                    if gain > bestGain + 1.0e-12 {
+                        bestFeature = feature
+                        bestThreshold = threshold
+                        bestGain = gain
+                    }
+                }
+            }
+            position++
+        }
+    }
+    if bestFeature < 0 {
+        layout.setLeaf(node, labels[majority], positive)
+        return node
+    }
+    layout.addImportance(bestFeature, bestGain * count.toDouble() / total.toDouble())
+    let mut leftRows : Array[Int] = Array([])
+    let mut rightRows : Array[Int] = Array([])
+    for (let index = 0; index < count; index++) {
+        let row := rows[index]
+        if matrix[row * featureCount + bestFeature] <= bestThreshold {
+            leftRows.append(row)
+        } else {
+            rightRows.append(row)
+        }
+    }
+    let leftChild := growClassifier(
+        layout,
+        matrix,
+        featureCount,
+        labels,
+        classOf,
+        leftRows,
+        depth + 1,
+        maxDepth,
+        minSamples,
+        featuresToTry,
+        total,
+        rng,
+    )
+    let rightChild := growClassifier(
+        layout,
+        matrix,
+        featureCount,
+        labels,
+        classOf,
+        rightRows,
+        depth + 1,
+        maxDepth,
+        minSamples,
+        featuresToTry,
+        total,
+        rng,
+    )
+    layout.setSplit(node, bestFeature, bestThreshold, leftChild, rightChild)
+    return node
+}
+
+// One CART regression node, split by variance reduction.
+function growRegressor(
+    mut layout : CartLayout,
+    matrix : Array[double],
+    featureCount : Int,
+    targets : Array[double],
+    rows : Array[Int],
+    depth : Int,
+    maxDepth : Int,
+    minSamples : Int,
+    featuresToTry : Int,
+    total : Int,
+    mut rng : Rng,
+) : Int {
+    let node := layout.reserve()
+    let count := rows.length()
+    let inverseCount := 1.0 / count.toDouble()
+    let mut sum := 0.0
+    let mut squares := 0.0
+    for (let index = 0; index < count; index++) {
+        let value := targets[rows[index]]
+        sum = sum + value
+        squares = squares + value * value
+    }
+    let mean := sum * inverseCount
+    let mut impurity := squares * inverseCount - mean * mean
+    if impurity < 0.0 {
+        impurity = 0.0
+    }
+    if depth >= maxDepth || count < 2 * minSamples || impurity <= 0.0 {
+        layout.setLeaf(node, mean, 0.0)
+        return node
+    }
+    let mut order := Array.generate(featureCount, position => position)
+    let tries := if featuresToTry < featureCount then featuresToTry else featureCount
+    for (let position = 0; position < tries; position++) {
+        let swapWith := position + rng.integers(0, featureCount - position)
+        let saved := order[position]
+        order[position] = order[swapWith]
+        order[swapWith] = saved
+    }
+    let mut bestFeature := -1
+    let mut bestThreshold := 0.0
+    let mut bestGain := 0.0
+    for (let candidate = 0; candidate < tries; candidate++) {
+        let feature := order[candidate]
+        let mut values : Array[double] = Array([])
+        for (let index = 0; index < count; index++) {
+            values.append(matrix[rows[index] * featureCount + feature])
+        }
+        let ordered := values.toList().sorted()
+        let mut position := 1
+        while position < count {
+            let high := ordered.at(position)
+            let low := ordered.at(position - 1)
+            if high != low {
+                let threshold := (high + low) * 0.5
+                let mut leftCount := 0
+                let mut leftSum := 0.0
+                let mut leftSquares := 0.0
+                for (let index = 0; index < count; index++) {
+                    let row := rows[index]
+                    if matrix[row * featureCount + feature] <= threshold {
+                        let value := targets[row]
+                        leftCount++
+                        leftSum = leftSum + value
+                        leftSquares = leftSquares + value * value
+                    }
+                }
+                let rightCount := count - leftCount
+                if leftCount >= minSamples && rightCount >= minSamples {
+                    let leftMean := leftSum / leftCount.toDouble()
+                    let rightMean := (sum - leftSum) / rightCount.toDouble()
+                    let mut leftVariance := leftSquares / leftCount.toDouble() - leftMean * leftMean
+                    let mut rightVariance :=
+                        (squares - leftSquares) / rightCount.toDouble() - rightMean * rightMean
+                    if leftVariance < 0.0 {
+                        leftVariance = 0.0
+                    }
+                    if rightVariance < 0.0 {
+                        rightVariance = 0.0
+                    }
+                    let gain :=
+                        impurity -
+                            (leftCount.toDouble() * leftVariance +
+                                rightCount.toDouble() * rightVariance) *
+                                inverseCount
+                    if gain > bestGain + 1.0e-12 {
+                        bestFeature = feature
+                        bestThreshold = threshold
+                        bestGain = gain
+                    }
+                }
+            }
+            position++
+        }
+    }
+    if bestFeature < 0 {
+        layout.setLeaf(node, mean, 0.0)
+        return node
+    }
+    layout.addImportance(bestFeature, bestGain * count.toDouble() / total.toDouble())
+    let mut leftRows : Array[Int] = Array([])
+    let mut rightRows : Array[Int] = Array([])
+    for (let index = 0; index < count; index++) {
+        let row := rows[index]
+        if matrix[row * featureCount + bestFeature] <= bestThreshold {
+            leftRows.append(row)
+        } else {
+            rightRows.append(row)
+        }
+    }
+    let leftChild := growRegressor(
+        layout,
+        matrix,
+        featureCount,
+        targets,
+        leftRows,
+        depth + 1,
+        maxDepth,
+        minSamples,
+        featuresToTry,
+        total,
+        rng,
+    )
+    let rightChild := growRegressor(
+        layout,
+        matrix,
+        featureCount,
+        targets,
+        rightRows,
+        depth + 1,
+        maxDepth,
+        minSamples,
+        featuresToTry,
+        total,
+        rng,
+    )
+    layout.setSplit(node, bestFeature, bestThreshold, leftChild, rightChild)
+    return node
+}
+
+public class FittedDecisionTreeClassifier {
+    private var tree : CartTree
+
+    new(move tree : CartTree) {
+        this.tree = tree
+    }
+
+    public function predict(X : DynTensor[double]) : DynTensor[double] = this.tree.predict(X)
+
+    public function predictProba(X : DynTensor[double]) : DynTensor[double] =
+        this.tree.predictProba(X)
+
+    public function importance() : DynTensor[double] = this.tree.importance()
+}
+
+public class DecisionTreeClassifier {
+    new() {}
+
+    public static function fit(
+        X : DynTensor[double],
+        y : DynTensor[double],
+        maxDepth : Int = 8,
+        minSamples : Int = 2,
+        mut rng : Rng,
+    ) : FittedDecisionTreeClassifier {
+        let dimensions := X.shape()
+        let rows := dimensions[0]
+        let features := dimensions[1]
+        let matrix := X.toArray()
+        let targets := y.toArray()
+        let labels := distinctTargets(targets)
+        let classOf := Array.generate(rows, index => targetIndex(labels, targets[index]))
+        let mut layout := CartLayout(features)
+        if rows > 0 && features > 0 {
+            let training := Array.generate(rows, index => index)
+            growClassifier(
+                layout,
+                matrix,
+                features,
+                labels,
+                classOf,
+                training,
+                0,
+                maxDepth,
+                minSamples,
+                features,
+                rows,
+                rng,
+            )
+        }
+        return FittedDecisionTreeClassifier(CartTree(layout))
+    }
+}
+
+public class FittedRandomForestClassifier {
+    private var estimators : List[FittedDecisionTreeClassifier]
+    private var labels : Array[double]
+    private var featureCount : Int
+
+    new(
+        move estimators : List[FittedDecisionTreeClassifier],
+        move labels : Array[double],
+        featureCount : Int,
+    ) {
+        this.estimators = estimators
+        this.labels = labels
+        this.featureCount = featureCount
+    }
+
+    public function predict(X : DynTensor[double]) : DynTensor[double] {
+        let dimensions := X.shape()
+        let rows := dimensions[0]
+        let classCount := this.labels.length()
+        if classCount == 0 {
+            return Tensor.filled((rows,), 0.0)
+        }
+        let mut votes := Array(rows * classCount, 0)
+        for (let tree : FittedDecisionTreeClassifier in this.estimators) {
+            let predicted := tree.predict(X)
+            for (let row = 0; row < rows; row++) {
+                let label := targetIndex(this.labels, predicted[row])
+                votes[row * classCount + label] = votes[row * classCount + label] + 1
+            }
+        }
+        let mut predictions : Array[double] = Array([])
+        for (let row = 0; row < rows; row++) {
+            let mut best := 0
+            let mut bestVotes := -1
+            for (let label = 0; label < classCount; label++) {
+                let count := votes[row * classCount + label]
+                if count > bestVotes {
+                    best = label
+                    bestVotes = count
+                }
+            }
+            predictions.append(this.labels[best])
+        }
+        return Tensor.fromArray(predictions)
+    }
+
+    public function predictProba(X : DynTensor[double]) : DynTensor[double] {
+        let rows := X.shape()[0]
+        let mut total := Tensor.filled((rows,), 0.0)
+        let count := this.estimators.length()
+        if count == 0 {
+            return total
+        }
+        for (let tree : FittedDecisionTreeClassifier in this.estimators) {
+            total = total + tree.predictProba(X)
+        }
+        return total * (1.0 / count.toDouble())
+    }
+
+    public function accuracy(X : DynTensor[double], y : DynTensor[double]) : double {
+        let predicted := this.predict(X)
+        let count := y.count()
+        if count == 0 {
+            return 0.0
+        }
+        let mut correct := 0
+        for (let index = 0; index < count; index++) {
+            if y[index] == predicted[index] {
+                correct++
+            }
+        }
+        return correct.toDouble() / count.toDouble()
+    }
+
+    public function importance() : DynTensor[double] {
+        let mut totals := Array(this.featureCount, 0.0)
+        let count := this.estimators.length()
+        if count == 0 {
+            return Tensor.fromArray(totals)
+        }
+        for (let tree : FittedDecisionTreeClassifier in this.estimators) {
+            let values := tree.importance().toArray()
+            for (let feature = 0; feature < this.featureCount; feature++) {
+                totals[feature] = totals[feature] + values[feature] / count.toDouble()
+            }
+        }
+        return normalizedImportance(totals)
+    }
+}
+
+public class RandomForestClassifier {
+    new() {}
+
+    public static function fit(
+        X : DynTensor[double],
+        y : DynTensor[double],
+        trees : Int = 100,
+        maxDepth : Int = 8,
+        minSamples : Int = 2,
+        features : Int = 0,
+        mut rng : Rng,
+    ) : FittedRandomForestClassifier {
+        let dimensions := X.shape()
+        let rows := dimensions[0]
+        let featureCount := dimensions[1]
+        let matrix := X.toArray()
+        let targets := y.toArray()
+        let labels := distinctTargets(targets)
+        let classOf := Array.generate(rows, index => targetIndex(labels, targets[index]))
+        let count := if trees < 1 then 1 else trees
+        let tryCount := if features > 0 then features else floorSquareRoot(featureCount)
+        let mut estimators : List[FittedDecisionTreeClassifier] = []
+        if rows > 0 && featureCount > 0 {
+            for (let index = 0; index < count; index++) {
+                let sample := Array.generate(rows, position => rng.integers(0, rows))
+                let mut layout := CartLayout(featureCount)
+                growClassifier(
+                    layout,
+                    matrix,
+                    featureCount,
+                    labels,
+                    classOf,
+                    sample,
+                    0,
+                    maxDepth,
+                    minSamples,
+                    tryCount,
+                    rows,
+                    rng,
+                )
+                estimators = estimators.concat([FittedDecisionTreeClassifier(CartTree(layout))])
+            }
+        }
+        return FittedRandomForestClassifier(estimators, labels, featureCount)
+    }
+}
+
+public class FittedRandomForestRegressor {
+    private var estimators : List[CartTree]
+    private var featureCount : Int
+
+    new(move estimators : List[CartTree], featureCount : Int) {
+        this.estimators = estimators
+        this.featureCount = featureCount
+    }
+
+    public function predict(X : DynTensor[double]) : DynTensor[double] {
+        let rows := X.shape()[0]
+        let mut total := Tensor.filled((rows,), 0.0)
+        let count := this.estimators.length()
+        if count == 0 {
+            return total
+        }
+        for (let tree : CartTree in this.estimators) {
+            total = total + tree.predict(X)
+        }
+        return total * (1.0 / count.toDouble())
+    }
+
+    public function r2Score(X : DynTensor[double], y : DynTensor[double]) : double {
+        let predicted := this.predict(X)
+        let residual := y - predicted
+        let centered := y - stats.mean(y)
+        let total := (centered * centered).sum()
+        if total == 0.0 {
+            return if (residual * residual).sum() == 0.0 then 1.0 else 0.0
+        }
+        return 1.0 - (residual * residual).sum() / total
+    }
+
+    public function importance() : DynTensor[double] {
+        let mut totals := Array(this.featureCount, 0.0)
+        let count := this.estimators.length()
+        if count == 0 {
+            return Tensor.fromArray(totals)
+        }
+        for (let tree : CartTree in this.estimators) {
+            let values := tree.importance().toArray()
+            for (let feature = 0; feature < this.featureCount; feature++) {
+                totals[feature] = totals[feature] + values[feature] / count.toDouble()
+            }
+        }
+        return normalizedImportance(totals)
+    }
+}
+
+public class RandomForestRegressor {
+    new() {}
+
+    public static function fit(
+        X : DynTensor[double],
+        y : DynTensor[double],
+        trees : Int = 100,
+        maxDepth : Int = 8,
+        minSamples : Int = 2,
+        features : Int = 0,
+        mut rng : Rng,
+    ) : FittedRandomForestRegressor {
+        let dimensions := X.shape()
+        let rows := dimensions[0]
+        let featureCount := dimensions[1]
+        let matrix := X.toArray()
+        let targets := y.toArray()
+        let count := if trees < 1 then 1 else trees
+        let tryCount := if features > 0 then features else floorSquareRoot(featureCount)
+        let mut estimators : List[CartTree] = []
+        if rows > 0 && featureCount > 0 {
+            for (let index = 0; index < count; index++) {
+                let sample := Array.generate(rows, position => rng.integers(0, rows))
+                let mut layout := CartLayout(featureCount)
+                growRegressor(
+                    layout,
+                    matrix,
+                    featureCount,
+                    targets,
+                    sample,
+                    0,
+                    maxDepth,
+                    minSamples,
+                    tryCount,
+                    rows,
+                    rng,
+                )
+                estimators = estimators.concat([CartTree(layout)])
+            }
+        }
+        return FittedRandomForestRegressor(estimators, featureCount)
+    }
+}

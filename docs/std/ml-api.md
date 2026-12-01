@@ -34,6 +34,12 @@ let score := accuracy(y, model.predict(scaler.transform(x)))
 - `ml.KMeans`: K-means clustering.
 - `ml.FittedPCA`: A fitted projection with its explained variance.
 - `ml.PCA`: Principal component analysis.
+- `ml.FittedDecisionTreeClassifier`: A fitted decision tree.
+- `ml.DecisionTreeClassifier`: A classification tree with binary splits.
+- `ml.FittedRandomForestClassifier`: A fitted random forest of classification trees.
+- `ml.RandomForestClassifier`: A random forest for classification.
+- `ml.FittedRandomForestRegressor`: A fitted random forest of regression trees.
+- `ml.RandomForestRegressor`: A random forest for regression.
 
 ### FittedStandardScaler
 
@@ -65,6 +71,9 @@ let score := accuracy(y, model.predict(scaler.transform(x)))
 | `ml.LogisticRegression.fit` | `LogisticRegression.fit(X : DynTensor[double], y : DynTensor[double], learningRate : double, iterations : Int, fitIntercept : Bool, solver : String) : FittedLogisticRegression` | Trains the model and returns a fitted value. |
 | `ml.KMeans.fit` | `KMeans.fit(X : DynTensor[double], clusters : Int, iterations : Int) : FittedKMeans` | Trains the model and returns a fitted value. |
 | `ml.PCA.fit` | `PCA.fit(X : DynTensor[double], nComponents : Int) : FittedPCA` | Trains the model and returns a fitted value. |
+| `ml.DecisionTreeClassifier.fit` | `DecisionTreeClassifier.fit(X : DynTensor[double], y : DynTensor[double], maxDepth : Int, minSamples : Int, rng : Rng) : FittedDecisionTreeClassifier` | Trains a classification tree and returns a fitted value. |
+| `ml.RandomForestClassifier.fit` | `RandomForestClassifier.fit(X : DynTensor[double], y : DynTensor[double], trees : Int, maxDepth : Int, minSamples : Int, features : Int, rng : Rng) : FittedRandomForestClassifier` | Trains a random forest and returns a fitted value. |
+| `ml.RandomForestRegressor.fit` | `RandomForestRegressor.fit(X : DynTensor[double], y : DynTensor[double], trees : Int, maxDepth : Int, minSamples : Int, features : Int, rng : Rng) : FittedRandomForestRegressor` | Trains a random forest regressor and returns a fitted value. |
 | `ml.foldIndices` | `std.ml.foldIndices(count : Int, folds : Int, fold : Int) : (Array[Int], Array[Int])` | The train and test positions of one cross-validation fold. |
 | `ml.confusionMatrix` | `std.ml.confusionMatrix(actual : DynTensor[double], predicted : DynTensor[double]) : (double, double, double, double)` | The four counts of a binary classifier. |
 | `ml.precision` | `std.ml.precision(actual : DynTensor[double], predicted : DynTensor[double]) : double` | True positives over predicted positives. |
@@ -113,3 +122,29 @@ let score := accuracy(y, model.predict(scaler.transform(x)))
 | Member | Signature | What it does |
 |---|---|---|
 | `ml.FittedPCA.transform` | `FittedPCA.transform(X : DynTensor[double]) : DynTensor[double]` | Transforms new data with the fitted parameters. |
+
+### FittedDecisionTreeClassifier
+
+| Member | Signature | What it does |
+|---|---|---|
+| `ml.FittedDecisionTreeClassifier.predict` | `FittedDecisionTreeClassifier.predict(X : DynTensor[double]) : DynTensor[double]` | Predicts a label for each row. |
+| `ml.FittedDecisionTreeClassifier.predictProba` | `FittedDecisionTreeClassifier.predictProba(X : DynTensor[double]) : DynTensor[double]` | The probability of the positive class for each row. |
+| `ml.FittedDecisionTreeClassifier.importance` | `FittedDecisionTreeClassifier.importance() : DynTensor[double]` | The impurity decrease of each feature, scaled to sum to one. |
+
+### FittedRandomForestClassifier
+
+| Member | Signature | What it does |
+|---|---|---|
+| `ml.FittedRandomForestClassifier.predict` | `FittedRandomForestClassifier.predict(X : DynTensor[double]) : DynTensor[double]` | The majority vote of the trees for each row. |
+| `ml.FittedRandomForestClassifier.predictProba` | `FittedRandomForestClassifier.predictProba(X : DynTensor[double]) : DynTensor[double]` | The mean positive-class probability of the trees. |
+| `ml.FittedRandomForestClassifier.accuracy` | `FittedRandomForestClassifier.accuracy(X : DynTensor[double], y : DynTensor[double]) : double` | The fraction of predictions that equal the labels. |
+| `ml.FittedRandomForestClassifier.importance` | `FittedRandomForestClassifier.importance() : DynTensor[double]` | The mean impurity decrease of each feature, scaled to sum to one. |
+
+### FittedRandomForestRegressor
+
+| Member | Signature | What it does |
+|---|---|---|
+| `ml.FittedRandomForestRegressor.predict` | `FittedRandomForestRegressor.predict(X : DynTensor[double]) : DynTensor[double]` | The mean prediction of the trees for each row. |
+| `ml.FittedRandomForestRegressor.r2Score` | `FittedRandomForestRegressor.r2Score(X : DynTensor[double], y : DynTensor[double]) : double` | The coefficient of determination, $R^{2}$. |
+| `ml.FittedRandomForestRegressor.importance` | `FittedRandomForestRegressor.importance() : DynTensor[double]` | The mean impurity decrease of each feature, scaled to sum to one. |
+
