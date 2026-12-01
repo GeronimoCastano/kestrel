@@ -24,6 +24,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.func` | Function helpers such as `identity`. | [documented](func.md) |
 | `std.algebra` | Traits for algebraic structures: `Group`, `Ring`, order. | [documented](algebra.md) |
 | `std.set` | Set operations: union, intersection, difference, subsets. | [documented](set.md) |
+| `std.graph` | Graphs and digraphs: traversals, shortest paths, components, cycles. | [documented](graph.md) |
 | `std.nat` | Natural numbers as structural functions, for proofs by induction. | [documented](nat.md) |
 | `std.real` | `Real`, an alias for `double`. | [documented](real.md) |
 | `std.test` | Assertions and helpers for `@test` functions. | [documented](test.md) |
