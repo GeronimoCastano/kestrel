@@ -388,7 +388,7 @@ impl Server {
 
     /// One `TextEdit` that replaces the document, or `null` when the formatter
     /// has nothing to say. A buffer that does not lex is left alone.
-    fn formatting(&mut self, params: Option<&Value>) -> Value {
+    fn formatting(&self, params: Option<&Value>) -> Value {
         let Some(uri) = document_uri(params) else {
             return Value::Null;
         };
@@ -412,7 +412,7 @@ impl Server {
     }
 
     /// The top-level declarations of the buffer, as the outline shows them.
-    fn document_symbols(&mut self, params: Option<&Value>) -> Value {
+    fn document_symbols(&self, params: Option<&Value>) -> Value {
         let Some(uri) = document_uri(params) else {
             return json!([]);
         };
