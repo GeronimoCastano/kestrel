@@ -62,7 +62,17 @@ fn the_module_exposes_the_documented_surface() {
          let components : List[List[Int]] = graph.connectedComponents(undirected)\n\
          let groups : List[List[String]] = graph.stronglyConnected(directed)\n\
          let cyclic : Bool = graph.hasCycle(undirected)\n\
-         let directedCyclic : Bool = graph.hasCycle(directed)\n",
+         let directedCyclic : Bool = graph.hasCycle(directed)\n\
+         let search : Option[SearchResult[Int]] = graph.aStar(1, x => x == 1, x => [(2, 1.0)], x => 0.0)\n\
+         let weighted : Option[SearchResult[Int]] = graph.weightedAStar(1, x => x == 1, x => [(2, 1.0)], x => 0.0, 2.0)\n\
+         let greedy : Option[SearchResult[Int]] = graph.greedyBestFirst(1, x => x == 1, x => [(2, 1.0)], x => 0.0)\n\
+         let plan : Option[PlanTree[Int]] = graph.andOr(1, x => x == 1, x => [[2]], x => 0.0)\n\
+         let result : SearchResult[Int] = SearchResult([1], 0.0, 0, 0)\n\
+         let foundPath : List[Int] = result.path\n\
+         let foundCost : double = result.cost\n\
+         let foundExpanded : Int = result.expanded\n\
+         let peak : Int = result.frontierPeak\n\
+         let tree : PlanTree[Int] = Branch(1, [Leaf(2)])\n",
     );
 }
 
@@ -257,4 +267,254 @@ fn components_come_in_the_order_their_first_node_was_added() {
          print(graph.stronglyConnected(d))\n",
     );
     assert_eq!(output, "[[1, 2, 3], [5, 6], [4]]\n[[1, 2, 3], [4, 5]]\n");
+}
+
+#[test]
+fn a_star_finds_the_known_optimal_grid_path() {
+    let output = stdout(
+        r#"import std.graph
+let start := (0, 0)
+let goal := (3, 3)
+function blocked(p : (Int, Int)) : Bool = p == (0, 2) || p == (1, 2) || p == (2, 2)
+function isGoal(p : (Int, Int)) : Bool = p == goal
+function next(p : (Int, Int)) : List[((Int, Int), double)] {
+    let (row, col) := p
+    let steps := [(1, 0), (-1, 0), (0, 1), (0, -1)]
+    let out : Array[((Int, Int), double)] = Array.empty()
+    for (step in steps) {
+        let beside := (row + step[0], col + step[1])
+        if beside[0] >= 0 && beside[0] < 4 && beside[1] >= 0 && beside[1] < 4 && !blocked(beside) {
+            out.append((beside, 1.0))
+        }
+    }
+    return out.toList()
+}
+function manhattan(p : (Int, Int)) : double {
+    let (row, col) := p
+    return ((row - goal[0]).abs() + (col - goal[1]).abs()).toDouble()
+}
+match graph.aStar(start, isGoal, next, manhattan) {
+    Some(found) => {
+        print(found.cost)
+        print(found.path.length())
+        print(found.path.first())
+        print(found.path.last())
+        print(found.expanded > 0)
+        print(found.frontierPeak > 0)
+    },
+    None => print("no path"),
+}
+"#,
+    );
+    assert_eq!(output, "6.0\n7\nSome((0, 0))\nSome((3, 3))\ntrue\ntrue\n");
+}
+
+#[test]
+fn a_star_matches_dijkstra_on_a_weighted_graph() {
+    let output = stdout(
+        r#"import std.graph
+let g : Graph[Int] = Graph()
+g.addEdge(1, 2)
+g.addEdge(1, 3)
+g.addEdge(2, 3)
+g.addEdge(2, 4)
+g.addEdge(3, 4)
+function cost(a : Int, b : Int) : double {
+    if (a == 1 && b == 2) || (a == 2 && b == 1) { return 1.0 }
+    if (a == 1 && b == 3) || (a == 3 && b == 1) { return 4.0 }
+    if (a == 2 && b == 3) || (a == 3 && b == 2) { return 2.0 }
+    if (a == 2 && b == 4) || (a == 4 && b == 2) { return 6.0 }
+    if (a == 3 && b == 4) || (a == 4 && b == 3) { return 1.0 }
+    return 0.0
+}
+function successors(g : Graph[Int], a : Int) : List[(Int, double)] {
+    let out : Array[(Int, double)] = Array.empty()
+    for (b in g.neighbors(a)) {
+        out.append((b, cost(a, b)))
+    }
+    return out.toList()
+}
+let next := (a : Int) => successors(g, a)
+let zero := (a : Int) => 0.0
+let distances := graph.dijkstra(g, 1, cost)
+match graph.aStar(1, x => x == 4, next, zero) {
+    Some(found) => {
+        print(found.cost)
+        print(distances.get(4))
+    },
+    None => print("none"),
+}
+"#,
+    );
+    assert_eq!(output, "4.0\nSome(4.0)\n");
+}
+
+#[test]
+fn weighted_a_star_lands_between_greedy_and_optimal() {
+    let output = stdout(
+        r#"import std.graph
+function nextStep(a : Int) : List[(Int, double)] {
+    if a == 1 { return [(2, 1.0), (3, 1.0), (4, 2.0)] }
+    if a == 2 { return [(5, 4.0)] }
+    if a == 3 { return [(5, 6.0)] }
+    if a == 4 { return [(5, 10.0)] }
+    return []
+}
+function guess(a : Int) : double {
+    if a == 1 { return 5.0 }
+    if a == 2 { return 4.0 }
+    if a == 3 { return 1.0 }
+    if a == 4 { return 0.0 }
+    return 0.0
+}
+function costOf(found : Option[SearchResult[Int]]) : double = match found {
+    Some(result) => result.cost,
+    None => -1.0,
+}
+let isGoal := (a : Int) => a == 5
+print(costOf(graph.aStar(1, isGoal, nextStep, guess)))
+print(costOf(graph.weightedAStar(1, isGoal, nextStep, guess, 2.0)))
+print(costOf(graph.greedyBestFirst(1, isGoal, nextStep, guess)))
+print(costOf(graph.weightedAStar(1, isGoal, nextStep, guess, 1.0)) == costOf(graph.aStar(1, isGoal, nextStep, guess)))
+print(costOf(graph.weightedAStar(1, isGoal, nextStep, guess, 2.0)) >= costOf(graph.aStar(1, isGoal, nextStep, guess)))
+print(costOf(graph.weightedAStar(1, isGoal, nextStep, guess, 2.0)) <= costOf(graph.greedyBestFirst(1, isGoal, nextStep, guess)))
+"#,
+    );
+    assert_eq!(output, "5.0\n7.0\n12.0\ntrue\ntrue\ntrue\n");
+}
+
+#[test]
+fn a_start_that_is_already_a_goal_reports_no_work() {
+    let output = stdout(
+        r#"import std.graph
+function explode(a : Int) : List[(Int, double)] = [(2, -5.0)]
+function estimate(a : Int) : double = 1.0
+match graph.aStar(7, x => x == 7, explode, estimate) {
+    Some(found) => {
+        print(found.path)
+        print(found.cost)
+        print(found.expanded)
+        print(found.frontierPeak)
+    },
+    None => print("none"),
+}
+"#,
+    );
+    assert_eq!(output, "[7]\n0.0\n0\n0\n");
+}
+
+#[test]
+fn an_unreachable_goal_gives_none() {
+    let output = stdout(
+        r#"import std.graph
+function nextStep(a : Int) : List[(Int, double)] = if a == 1 then [(2, 1.0)] else []
+match graph.aStar(1, x => x == 3, nextStep, x => 0.0) {
+    Some(_) => print("found"),
+    None => print("none"),
+}
+"#,
+    );
+    assert_eq!(output, "none\n");
+}
+
+#[test]
+fn a_negative_edge_cost_is_refused() {
+    let output = stdout(
+        r#"import std.graph
+function nextStep(a : Int) : List[(Int, double)] = if a == 1 then [(2, -1.0)] else [(3, 1.0)]
+let isGoal := (a : Int) => a == 3
+let zero := (a : Int) => 0.0
+print(graph.aStar(1, isGoal, nextStep, zero).isNone())
+print(graph.weightedAStar(1, isGoal, nextStep, zero, 2.0).isNone())
+print(graph.greedyBestFirst(1, isGoal, nextStep, zero).isNone())
+"#,
+    );
+    assert_eq!(output, "true\ntrue\ntrue\n");
+}
+
+#[test]
+fn and_or_solves_every_member_of_an_and_group() {
+    let output = stdout(
+        r#"import std.graph
+function isGoal(s : String) : Bool = s == "left" || s == "right"
+function next(s : String) : List[List[String]] {
+    if s == "root" { return [["missing", "left"], ["left", "right"]] }
+    return []
+}
+function cost(s : String) : double = 1.0
+print(graph.andOr("root", isGoal, next, cost))
+"#,
+    );
+    assert_eq!(output, "Some(Branch(root, [Leaf(left), Leaf(right)]))\n");
+}
+
+#[test]
+fn and_or_returns_the_cheapest_plan_and_cuts_cycles() {
+    let output = stdout(
+        r#"import std.graph
+function isGoal(s : String) : Bool = s == "ga" || s == "gb"
+function next(s : String) : List[List[String]] {
+    if s == "root" { return [["root"], ["a"], ["b"]] }
+    if s == "a" { return [["ga"]] }
+    if s == "b" { return [["gb"]] }
+    return []
+}
+function cost(s : String) : double {
+    if s == "a" { return 10.0 }
+    if s == "b" { return 1.0 }
+    return 0.0
+}
+print(graph.andOr("root", isGoal, next, cost))
+"#,
+    );
+    assert_eq!(output, "Some(Branch(root, [Branch(b, [Leaf(gb)])]))\n");
+}
+
+#[test]
+fn search_is_deterministic_for_the_same_input() {
+    let output = stdout(
+        r#"import std.graph
+function nextStep(a : Int) : List[(Int, double)] {
+    if a == 1 { return [(2, 1.0), (3, 1.0)] }
+    if a == 2 { return [(4, 1.0)] }
+    if a == 3 { return [(5, 1.0)] }
+    return []
+}
+function guess(a : Int) : double = if a == 5 then 0.0 else 0.5
+let isGoal := (a : Int) => a == 4 || a == 5
+print(graph.aStar(1, isGoal, nextStep, guess))
+print(graph.aStar(1, isGoal, nextStep, guess))
+print(graph.greedyBestFirst(1, isGoal, nextStep, guess))
+print(graph.greedyBestFirst(1, isGoal, nextStep, guess))
+"#,
+    );
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 4, "{output}");
+    assert_eq!(lines[0], lines[1]);
+    assert_eq!(lines[2], lines[3]);
+}
+
+#[test]
+fn a_star_reopens_a_state_reached_first_by_a_pricier_route() {
+    let output = stdout(
+        r#"import std.graph
+function next(a : Int) : List[(Int, double)] {
+    if a == 1 { return [(2, 1.0), (3, 2.0)] }
+    if a == 2 { return [(5, 4.0)] }
+    if a == 3 { return [(5, 0.0)] }
+    return []
+}
+// The estimate at the start is inconsistent with the edge to 2, but it never
+// overestimates, so the cheap route through 3 has to reopen 5 when it arrives.
+function guess(a : Int) : double = if a == 1 then 2.0 else 0.0
+match graph.aStar(1, x => x == 5, next, guess) {
+    Some(found) => {
+        print(found.cost)
+        print(found.expanded)
+    },
+    None => print("none"),
+}
+"#,
+    );
+    assert_eq!(output, "2.0\n3\n");
 }
