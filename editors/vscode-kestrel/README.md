@@ -1,7 +1,9 @@
 # Kestrel for VS Code
 
 Support for `.kes` files: highlighting, completion, hover, inlay hints,
-diagnostics, formatting and a live proof state.
+diagnostics, formatting and a live proof state. A language server runs the
+compiler's own checker, and the extension falls back to its own providers when
+that server is not available.
 
 ![Hover showing a signature and a typeset formula](https://raw.githubusercontent.com/GeronimoCastano/kestrel/main/docs/editors/images/hover.png)
 
@@ -23,20 +25,40 @@ by `kestrel-lang`. You can also install the `.vsix` from
 
 **3. Open a `.kes` file.** The status bar shows **Kestrel**.
 
-If the compiler is not on `PATH`, set `kestrel.compilerPath` to the binary.
+If the compiler is not on `PATH`, set `kestrel.compilerPath` to the binary. The
+extension runs both `kestrel lsp` and the command-line tools from that path.
 
 ## What it does
 
-The extension is lightweight and syntactic. The compiler stays the source of
-truth for types, effects and ownership, so every error you see comes from
-`kestrel check`.
+The compiler stays the source of truth for types, effects and ownership. The
+language server (`kestrel lsp`) answers diagnostics, hover, completion,
+formatting and document symbols; the extension answers signature help, go to
+definition, inlay hints, code actions and the proof state. Both read the same
+standard-library metadata, so a name completes and hovers the same way in
+either path.
+
+### Language server
+
+`kestrel.useLanguageServer` is on by default. The extension starts one
+`kestrel lsp --root <workspace folder>` process per window, speaks JSON-RPC over
+standard input and output, and sends every edit as the whole buffer. Positions
+are converted between the compiler's one-based character columns and the
+protocol's zero-based UTF-16 columns, so an emoji earlier on a line does not
+move the squiggle.
+
+The server is restarted when the workspace folder or `kestrel.compilerPath`
+changes. When it exits, the extension clears its diagnostics and falls back to
+`kestrel check` with one warm `kestrel serve` process per package; turning the
+setting off does the same immediately. The editor never runs both at once, so a
+file has one set of diagnostics.
 
 ### Writing
 
 - Completion for functions, classes, traits, enums, constants, keywords, built-in
   types and nearby names. After a dot it filters by the receiver's inferred type,
   including chains that end in `T or Error`.
-- Snippets for `function`, `class`, `test`, `match` and `if`.
+- Snippets for `function`, `class`, `test`, `match`, `if`, `@property` and
+  `@bench`.
 - Inlay hints for inferred `let` and `var` types, such as `tree : Node[Int]`.
 - Gray parameter names at call arguments, `value = 3`, on every call or only on
   the cursor's line.
@@ -77,13 +99,15 @@ icon in the activity bar.
 
 ### Checking
 
-- The compiler checks your file as you type and reports its errors with their
-  hints. One warm `kestrel serve` process per package keeps an edit in the
+- With the language server on, `kestrel lsp` checks the buffer as you type and
+  publishes the compiler's errors with their hints. With it off, or after it
+  exits, one warm `kestrel serve` process per package keeps an edit in the
   millisecond range; a rebuilt compiler starts a new process.
 - Project-local imports resolve from the file's path before you save, so an
   unsaved buffer does not report a missing import.
 - In a notebook, a cell is read behind the cells above it, because the kernel
-  runs the notebook as one session.
+  runs the notebook as one session. Notebook cells keep the extension's own
+  checking, because the server sees one cell at a time.
 
 ## Imports
 
@@ -101,7 +125,8 @@ module's names and inserts the one you pick as a selective import.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `kestrel.compilerPath` | empty | The compiler to run. Empty uses `kestrel` on `PATH`. |
+| `kestrel.compilerPath` | empty | The compiler and language server to run. Empty uses `kestrel` on `PATH`. |
+| `kestrel.useLanguageServer` | `true` | Run `kestrel lsp` for diagnostics, hover, completion, formatting and document symbols. |
 | `kestrel.checkOnType.enabled` | `true` | Check as you type. When off, a file is checked on save. |
 | `kestrel.checkOnType.pauseMs` | `60` | Quiet time after the last keystroke before checking. |
 | `kestrel.useServer` | `true` | Keep one warm `kestrel serve` per package folder. |
@@ -115,17 +140,46 @@ module's names and inserts the one you pick as a selective import.
 **Kestrel: Cycle Parameter Name Hints** switches between the three parameter
 name modes.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `kestrel check` | Check a file or standard input and print diagnostics. |
+| `kestrel fmt --stdin` | Format an unsaved buffer. |
+| `kestrel serve` | Keep one warm checker per package for the extension's fallback path. |
+| `kestrel test [FOLDER]` | Run the `@test` and `@property` functions under `tests/`. |
+| `kestrel lsp [--root DIR]` | The language server over standard input and output. |
+| `kestrel bench [FOLDER]` | Time the `@bench` functions under `tests/`. |
+
+## Standard-library metadata
+
+Completion, hover, signatures and the Jupyter kernel read tables generated from
+the compiler's own sources. `tools/generate_editor_metadata.js` reads
+`src/modules.rs` and every `src/*.kes` file, and writes
+`editors/vscode-kestrel/out/library_metadata.json`; the KesDas and KesNet
+exporters write their tables into the extension and the kernel. The tables cover
+the Numerics family (`std.numeric.linalg`, `std.numeric.stats`,
+`std.numeric.prob`, `std.numeric.ode`) and the newer modules `std.graph`,
+`std.tokenizer`, `std.binary`, `std.image`, `std.math.symbolic`,
+`std.math.dual` and `std.str.text`, including their types and members. Each
+script takes `--check` and fails when the committed output is stale.
+
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| An error names a form the compiler should accept | The extension ran an older binary. Point `kestrel.compilerPath` at the current build and reload the window; the warm server restarts. |
+| An error names a form the compiler should accept | The extension ran an older binary. Point `kestrel.compilerPath` at the current build and reload the window; the language server and warm checker restart. |
+| The **Kestrel Language Server** output says the server stopped | The binary does not support `lsp`, or it exited. The extension has already fallen back to the compiler; rebuild or update `kestrel.compilerPath`. |
 | `kestrel` is not found | Install the compiler, or set `kestrel.compilerPath`. |
 | The proof state stays empty | Put the cursor inside a `theorem` statement or its `by { ... }` block. |
 | A `.kes` file opens as plain text | The extension is not active. Reload the window. |
 
 ## Limits
 
+- The language server owns diagnostics, hover, completion, formatting and
+  document symbols. Signature help, go to definition, inlay hints, quick fixes
+  and the proof state still run in the extension, so a language-server-only
+  feature is not available from another language client without those parts.
 - Quick fixes need the warm checker (`kestrel.useServer`). An older compiler
   without the `actions` operation reports errors but offers no light bulb.
 - A namespace import, such as `import facts`, adds the qualifier but not its
