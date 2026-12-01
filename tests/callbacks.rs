@@ -35,6 +35,9 @@ int sum(int (*first)(int), int (*second)(int), int x);
 void call_void(CbSink sink, CbApp app);
 void ping(CbPing pong);
 void call_text(int (*cb)(const char *text));
+int apply_text(Cb cb, const char *label, int x);
+int (*make_doubler(void))(int);
+int run(int (*cb)(int), int x);
 
 #endif
 "#,
@@ -43,6 +46,7 @@ void call_text(int (*cb)(const char *text));
     fs::write(
         dir.join("callback.c"),
         r#"#include "callback.h"
+#include <string.h>
 
 CbApp app_new(void) { return 41; }
 int callback_double(int value) { return value * 2; }
@@ -52,6 +56,10 @@ int sum(int (*first)(int), int (*second)(int), int x) { return first(x) + second
 void call_void(CbSink sink, CbApp app) { sink(app, 7); }
 void ping(CbPing pong) { pong(); }
 void call_text(int (*cb)(const char *text)) { cb("hello"); (void)cb; }
+int apply_text(Cb cb, const char *label, int x) { return cb(x) + (int)strlen(label); }
+static int double_impl(int value) { return value * 2; }
+int (*make_doubler(void))(int) { return double_impl; }
+int run(int (*cb)(int), int x) { return cb(x); }
 "#,
     )
     .unwrap();
@@ -426,6 +434,62 @@ print(unsafe { sum(doubled, doubled, 3) })
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "2\n4\n12\n");
+}
+
+#[test]
+fn a_callback_and_a_text_parameter_share_one_call() {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    fixture(dir.path());
+    fs::write(
+        dir.path().join("app.kes"),
+        r#"import std.c.{CInt32}
+import c "callback.h"
+
+function identity(value : CInt32) : CInt32 = value
+
+print(unsafe { apply_text(identity, "abcd", 3) })
+"#,
+    )
+    .unwrap();
+    let project = check(dir.path()).unwrap_or_else(|diagnostics| panic!("{diagnostics}"));
+    let program = core::lower(&project).unwrap();
+    let code = native::emit_c(&program).unwrap();
+    assert!(
+        code.contains("(Cb a0, KString a1, int32_t a2)"),
+        "the wrapper declares the callback with the header's type"
+    );
+    let output = execute(&project);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // The callback doubles nothing: 3, plus the four bytes of the label.
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "7\n");
+}
+
+#[test]
+fn a_callback_returned_by_c_is_passed_back_to_c() {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    fixture(dir.path());
+    fs::write(
+        dir.path().join("app.kes"),
+        r#"import std.c.{CInt32}
+import c "callback.h"
+
+let handler := unsafe { make_doubler() }
+print(unsafe { run(handler, 21) })
+"#,
+    )
+    .unwrap();
+    let project = check(dir.path()).unwrap_or_else(|diagnostics| panic!("{diagnostics}"));
+    let output = execute(&project);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\n");
 }
 
 #[test]

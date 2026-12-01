@@ -149,7 +149,12 @@ function onKey(app : KuiApp, key : CInt32) : void with Effects {
 }
 let app := unsafe { kui_app_create("demo") }
 unsafe { kui_app_set_key_handler(app, onKey) }
-unsafe { kui_app_press(app, 65) }         // 65
+unsafe { kui_app_press(app, 65) }
+```
+
+```
+42
+65
 ```
 
 - Inside `unsafe`, a top-level function's name converts to a callback parameter
