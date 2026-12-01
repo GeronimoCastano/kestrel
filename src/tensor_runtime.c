@@ -287,6 +287,130 @@ static KTensor k_tensor_power_int(const KTensor *value, int64_t exponent, KLocat
     for (int64_t i = 0; i < value->length; ++i) result.items[i] = pow(k_tensor_flat(value, i), (double)exponent);
     return result;
 }
+static KTensor k_tensor_square(const KTensor *value, KLocation loc) {
+    KTensor result = k_tensor_new_like_empty(value, loc);
+    if (!value->transposed) {
+        double *out = result.items; const double *in = value->items;
+        for (int64_t i = 0; i < value->length; ++i) out[i] = in[i] * in[i];
+    } else for (int64_t i = 0; i < value->length; ++i) { double item = k_tensor_flat(value, i); result.items[i] = item * item; }
+    return result;
+}
+static KTensor k_tensor_sqrt(const KTensor *value, KLocation loc) {
+    KTensor result = k_tensor_new_like_empty(value, loc);
+    if (!value->transposed) {
+        double *out = result.items; const double *in = value->items;
+        for (int64_t i = 0; i < value->length; ++i) out[i] = sqrt(in[i]);
+    } else for (int64_t i = 0; i < value->length; ++i) result.items[i] = sqrt(k_tensor_flat(value, i));
+    return result;
+}
+static KTensor k_tensor_exp(const KTensor *value, KLocation loc) {
+    KTensor result = k_tensor_new_like_empty(value, loc);
+    if (!value->transposed) {
+        double *out = result.items; const double *in = value->items;
+        for (int64_t i = 0; i < value->length; ++i) out[i] = exp(in[i]);
+    } else for (int64_t i = 0; i < value->length; ++i) result.items[i] = exp(k_tensor_flat(value, i));
+    return result;
+}
+static KTensor k_tensor_log(const KTensor *value, KLocation loc) {
+    KTensor result = k_tensor_new_like_empty(value, loc);
+    if (!value->transposed) {
+        double *out = result.items; const double *in = value->items;
+        for (int64_t i = 0; i < value->length; ++i) out[i] = log(in[i]);
+    } else for (int64_t i = 0; i < value->length; ++i) result.items[i] = log(k_tensor_flat(value, i));
+    return result;
+}
+static KTensor k_tensor_abs(const KTensor *value, KLocation loc) {
+    KTensor result = k_tensor_new_like_empty(value, loc);
+    if (!value->transposed) {
+        double *out = result.items; const double *in = value->items;
+        for (int64_t i = 0; i < value->length; ++i) out[i] = fabs(in[i]);
+    } else for (int64_t i = 0; i < value->length; ++i) result.items[i] = fabs(k_tensor_flat(value, i));
+    return result;
+}
+static KTensor k_tensor_tanh(const KTensor *value, KLocation loc) {
+    KTensor result = k_tensor_new_like_empty(value, loc);
+    if (!value->transposed) {
+        double *out = result.items; const double *in = value->items;
+        for (int64_t i = 0; i < value->length; ++i) out[i] = tanh(in[i]);
+    } else for (int64_t i = 0; i < value->length; ++i) result.items[i] = tanh(k_tensor_flat(value, i));
+    return result;
+}
+static KTensor k_tensor_sigmoid(const KTensor *value, KLocation loc) {
+    KTensor result = k_tensor_new_like_empty(value, loc);
+    if (!value->transposed) {
+        double *out = result.items; const double *in = value->items;
+        for (int64_t i = 0; i < value->length; ++i) out[i] = 1.0 / (1.0 + exp(-in[i]));
+    } else for (int64_t i = 0; i < value->length; ++i) result.items[i] = 1.0 / (1.0 + exp(-k_tensor_flat(value, i)));
+    return result;
+}
+// The same refusal as clamp on a bare double: a range is only meaningful when it is ordered.
+static KTensor k_tensor_clamp(const KTensor *value, double low, double high, KLocation loc) {
+    if (!(low <= high)) k_trap(loc, "clamp() needs low <= high");
+    KTensor result = k_tensor_new_like_empty(value, loc);
+    if (!value->transposed) {
+        double *out = result.items; const double *in = value->items;
+        for (int64_t i = 0; i < value->length; ++i) out[i] = in[i] < low ? low : in[i] > high ? high : in[i];
+    } else for (int64_t i = 0; i < value->length; ++i) { double item = k_tensor_flat(value, i); result.items[i] = item < low ? low : item > high ? high : item; }
+    return result;
+}
+// A flat index follows the logical row-major order, so transposed views need no copy first.
+static int64_t k_tensor_arg_extreme(const KTensor *value, bool maximum, KLocation loc) {
+    if (!value->length) k_trap(loc, "Tensor is empty");
+    int64_t best = 0;
+    double extreme = k_tensor_flat(value, 0);
+    for (int64_t i = 1; i < value->length; ++i) {
+        double item = k_tensor_flat(value, i);
+        if (maximum ? item > extreme : item < extreme) { best = i; extreme = item; }
+    }
+    return best;
+}
+static int64_t k_tensor_argmax(const KTensor *value, KLocation loc) {
+    return k_tensor_arg_extreme(value, true, loc);
+}
+static int64_t k_tensor_argmin(const KTensor *value, KLocation loc) {
+    return k_tensor_arg_extreme(value, false, loc);
+}
+static KTensor k_tensor_concat(const KTensor *a, const KTensor *b, int64_t axis, KLocation loc) {
+    if (a->rank != b->rank) k_trap(loc, "Tensor concatenation needs equal ranks");
+    if (axis < 0 || axis >= a->rank) k_trap(loc, "Tensor axis out of range");
+    int64_t rank = a->rank;
+    size_t slots = (size_t)(rank ? rank : 1);
+    int64_t *shape = malloc(slots * sizeof *shape);
+    if (!shape) k_fatal("Out of memory");
+    for (int64_t d = 0; d < rank; ++d) {
+        if (d == axis) continue;
+        if (k_tensor_dimension(a, d) != k_tensor_dimension(b, d)) {
+            free(shape);
+            k_trap(loc, "Tensor concatenation dimensions do not match");
+        }
+        shape[d] = k_tensor_dimension(a, d);
+    }
+    int64_t left = k_tensor_dimension(a, axis), right = k_tensor_dimension(b, axis);
+    if (left > INT64_MAX - right) {
+        free(shape);
+        k_trap(loc, "Tensor shape is too large");
+    }
+    shape[axis] = left + right;
+    KTensor result = k_tensor_new_empty(rank, shape, loc);
+    free(shape);
+    int64_t *index = calloc(slots, sizeof *index);
+    if (!index) k_fatal("Out of memory");
+    for (int64_t flat = 0; flat < result.length; ++flat) {
+        int64_t position = flat;
+        for (int64_t d = rank; d-- > 0;) { index[d] = position % k_tensor_dimension(&result, d); position /= k_tensor_dimension(&result, d); }
+        bool from_b = index[axis] >= left;
+        const KTensor *source = from_b ? b : a;
+        int64_t offset = 0, stride = 1;
+        for (int64_t d = rank; d-- > 0;) {
+            int64_t coordinate = d == axis && from_b ? index[d] - left : index[d];
+            offset += coordinate * stride;
+            stride *= k_tensor_dimension(source, d);
+        }
+        result.items[flat] = k_tensor_flat(source, offset);
+    }
+    free(index);
+    return result;
+}
 static double k_tensor_norm(const KTensor *value) {
     // Scaled sum of squares: the scale keeps large and small values in range.
     double scale = 0.0, sum = 0.0;
@@ -337,6 +461,19 @@ static KTensor k_tensor_from_array(int64_t length, const double *items, KLocatio
     KTensor result = k_tensor_new_empty(1, &length, loc);
     if (length) memcpy(result.items, items, (size_t)length * sizeof(double));
     return result;
+}
+// Owned row-major copies for toArray and toList; a transposed view is written out in
+// logical order, so the result no longer refers to the source storage.
+static void k_tensor_row_major_copy(const KTensor *value, double *items) {
+    if (!value->transposed) memcpy(items, value->items, (size_t)value->length * sizeof(double));
+    else for (int64_t i = 0; i < value->length; ++i) items[i] = k_tensor_flat(value, i);
+}
+static double *k_tensor_row_major_items(const KTensor *value, KLocation loc) {
+    if ((uint64_t)value->length > SIZE_MAX / sizeof(double)) k_trap(loc, "Tensor storage is too large");
+    double *items = malloc((size_t)(value->length ? value->length : 1) * sizeof(double));
+    if (!items) k_fatal("Out of memory");
+    k_tensor_row_major_copy(value, items);
+    return items;
 }
 
 // Text for a tensor follows its shape with nested brackets, such as [[1.0, 2.0], [3.0, 4.0]].
@@ -394,6 +531,76 @@ static KString k_tensor_text(const KTensor *value, KLocation loc) {
         if (!indices) k_fatal("Out of memory");
         k_tensor_text_level(&text, value, 0, indices, loc);
         free(indices);
+    }
+    KString result = k_string_bytes(text.bytes ? text.bytes : "", text.length);
+    free(text.bytes);
+    return result;
+}
+
+// Print is a terminal display, so a tensor past one of these limits keeps only
+// the first and last K_TENSOR_DISPLAY_EDGE entries of an axis. text() never
+// uses these limits: its bytes stay exact for tests, docs and files.
+#define K_TENSOR_DISPLAY_ENTRIES 1000
+#define K_TENSOR_DISPLAY_AXIS 10
+#define K_TENSOR_DISPLAY_EDGE 3
+
+static bool k_tensor_display_bounded(const KTensor *value) {
+    if (value->length > K_TENSOR_DISPLAY_ENTRIES) return true;
+    for (int64_t d = 0; d < value->rank; ++d) if (k_tensor_dimension(value, d) > K_TENSOR_DISPLAY_AXIS) return true;
+    return false;
+}
+
+static void k_tensor_display_level(KTensorText *text, const KTensor *value, int64_t dimension, int64_t *indices, KLocation loc) {
+    k_tensor_text_put(text, "[", 1, loc);
+    int64_t size = k_tensor_dimension(value, dimension);
+    bool leaf = dimension + 1 == value->rank;
+    bool shortened = size > 2 * K_TENSOR_DISPLAY_EDGE;
+    for (int64_t i = 0; i < size; ++i) {
+        if (shortened && i == K_TENSOR_DISPLAY_EDGE) {
+            if (leaf) {
+                k_tensor_text_put(text, ", ...", 5, loc);
+            } else {
+                k_tensor_text_put(text, ",\n", 2, loc);
+                for (int64_t space = 0; space <= dimension; ++space) k_tensor_text_put(text, " ", 1, loc);
+                k_tensor_text_put(text, "...", 3, loc);
+            }
+        }
+        if (shortened && i >= K_TENSOR_DISPLAY_EDGE && i < size - K_TENSOR_DISPLAY_EDGE) continue;
+        if (i) {
+            if (leaf) {
+                k_tensor_text_put(text, ", ", 2, loc);
+            } else {
+                k_tensor_text_put(text, ",\n", 2, loc);
+                for (int64_t space = 0; space <= dimension; ++space) k_tensor_text_put(text, " ", 1, loc);
+            }
+        }
+        indices[dimension] = i;
+        if (leaf) k_tensor_text_put_double(text, k_tensor_at(value, value->rank, indices, loc), loc);
+        else k_tensor_display_level(text, value, dimension + 1, indices, loc);
+    }
+    k_tensor_text_put(text, "]", 1, loc);
+}
+
+// print(t) goes through this form; t.text() keeps k_tensor_text's exact bytes.
+static KString k_tensor_display(const KTensor *value, KLocation loc) {
+    if (!k_tensor_display_bounded(value)) return k_tensor_text(value, loc);
+    KTensorText text = {NULL, 0, 0};
+    k_tensor_text_put(&text, "Tensor[double, (", 16, loc);
+    for (int64_t d = 0; d < value->rank; ++d) {
+        if (d) k_tensor_text_put(&text, ", ", 2, loc);
+        KString dimension = k_text_int(k_tensor_dimension(value, d));
+        k_tensor_text_put(&text, dimension.data, dimension.length, loc);
+        k_string_drop(&dimension);
+    }
+    if (value->rank == 1) k_tensor_text_put(&text, ",", 1, loc);
+    k_tensor_text_put(&text, ")]\n", 3, loc);
+    if (value->rank) {
+        int64_t *indices = calloc((size_t)value->rank, sizeof *indices);
+        if (!indices) k_fatal("Out of memory");
+        k_tensor_display_level(&text, value, 0, indices, loc);
+        free(indices);
+    } else {
+        k_tensor_text_put_double(&text, k_tensor_flat(value, 0), loc);
     }
     KString result = k_string_bytes(text.bytes ? text.bytes : "", text.length);
     free(text.bytes);

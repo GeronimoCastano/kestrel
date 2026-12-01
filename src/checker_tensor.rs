@@ -310,6 +310,19 @@ impl Checker<'_> {
                     | "max"
                     | "negate"
                     | "power"
+                    | "square"
+                    | "sqrt"
+                    | "exp"
+                    | "log"
+                    | "abs"
+                    | "tanh"
+                    | "sigmoid"
+                    | "clamp"
+                    | "argmax"
+                    | "argmin"
+                    | "concat"
+                    | "toArray"
+                    | "toList"
             )
         {
             return None;
@@ -349,6 +362,11 @@ impl Checker<'_> {
             "onesLike" | "zerosLike" | "fromArray" => vec![Some("source")],
             "transpose" if !raw.is_empty() => vec![None],
             "power" => vec![Some("exponent")],
+            "clamp" => vec![Some("lo"), Some("hi")],
+            "concat" if raw.len() <= 1 => vec![Some("other")],
+            "concat" => vec![Some("other"), Some("axis")],
+            "square" | "sqrt" | "exp" | "log" | "abs" | "tanh" | "sigmoid" | "argmax"
+            | "argmin" | "toArray" | "toList" => vec![],
             _ => vec![None; raw.len()],
         };
         let Type::Function(mut skeleton) =
@@ -411,6 +429,114 @@ impl Checker<'_> {
                     _ => receiver.clone(),
                 }
             }
+            "square" | "sqrt" | "exp" | "log" | "abs" | "tanh" | "sigmoid" | "clamp" => {
+                if name == "clamp" {
+                    infer_arg(self, 0, Some(Type::named("double")));
+                    infer_arg(self, 1, Some(Type::named("double")));
+                }
+                match &receiver {
+                    Type::StoredView(inner) | Type::Borrow(inner) if is_tensor(inner) => {
+                        inner.as_ref().clone()
+                    }
+                    _ => receiver.clone(),
+                }
+            }
+            "argmax" | "argmin" => {
+                let empty = tensor_shape(&receiver)
+                    .is_some_and(|shape| shape.contains(&Index::Number(0)));
+                if empty {
+                    self.error(
+                        node,
+                        "E_TENSOR_EMPTY",
+                        format!("Tensor.{name} needs a non-empty tensor."),
+                        "An empty tensor has no largest or smallest position; check the shape before reducing it.",
+                    );
+                    return Some(Type::Invalid);
+                }
+                Type::named("Int")
+            }
+            "concat" => {
+                let other = infer_arg(self, 0, None);
+                if !is_tensor(&other) {
+                    self.error(
+                        inputs[0],
+                        "E_TENSOR_TYPE",
+                        "Tensor.concat needs a tensor.",
+                        "Pass a Tensor or DynTensor with the same rank.",
+                    );
+                    return Some(Type::Invalid);
+                }
+                let axis_node = inputs.get(1).copied();
+                let mut axis = 0;
+                let mut axis_known = true;
+                if let Some(written) = axis_node {
+                    infer_arg(self, 1, Some(Type::named("Int")));
+                    match tensor_signed_literal(self.source, written) {
+                        Some(literal) => axis = literal,
+                        None => axis_known = false,
+                    }
+                }
+                match (tensor_shape(&receiver), tensor_shape(&other)) {
+                    (Some(source), Some(target)) => {
+                        if source.len() != target.len() {
+                            self.error(
+                                node,
+                                "E_TENSOR_SHAPE",
+                                format!(
+                                    "Tensor.concat needs equal ranks; found {} and {}.",
+                                    source.len(),
+                                    target.len()
+                                ),
+                                "Concatenate tensors with the same number of dimensions.",
+                            );
+                            return Some(Type::Invalid);
+                        }
+                        if !axis_known {
+                            return Some(tensor_type(None));
+                        }
+                        if axis < 0 || axis as usize >= source.len() {
+                            self.error(
+                                axis_node.unwrap_or(node),
+                                "E_TENSOR_AXES",
+                                "Tensor axis out of range.",
+                                "Use an axis from 0 up to, but not including, the tensor rank.",
+                            );
+                            return Some(Type::Invalid);
+                        }
+                        let axis = axis as usize;
+                        for dimension in (0..source.len()).filter(|d| *d != axis) {
+                            let left = Type::Indexed(
+                                Box::new(Type::named("Nat")),
+                                source[dimension].clone(),
+                            );
+                            let right = Type::Indexed(
+                                Box::new(Type::named("Nat")),
+                                target[dimension].clone(),
+                            );
+                            if !self.inference.clone().unify(&left, &right) {
+                                self.error(
+                                    node,
+                                    "E_TENSOR_SHAPE",
+                                    format!(
+                                        "Tensor.concat needs the same size on every axis except {axis}."
+                                    ),
+                                    "Match the non-concatenated dimensions, or reshape the tensors first.",
+                                );
+                                return Some(Type::Invalid);
+                            }
+                        }
+                        let mut shape = source.clone();
+                        shape[axis] = Index::Add(
+                            Box::new(shape[axis].clone()),
+                            Box::new(target[axis].clone()),
+                        );
+                        tensor_type(Some(shape))
+                    }
+                    _ => tensor_type(None),
+                }
+            }
+            "toArray" => Type::applied("Array", vec![Type::named("double")]),
+            "toList" => Type::applied("List", vec![Type::named("double")]),
             "rank" | "count" => Type::named("Int"),
             "shape" => Type::applied("Array", vec![Type::named("Int")]),
             "map" => {

@@ -63,7 +63,9 @@ impl Emitter<'_> {
             "copy" => wrap(format!("k_tensor_copy({}, {at})", pointer(0))),
             "transposeView" => wrap(format!("k_tensor_transpose_view({})", pointer(0))),
             "contiguous" => wrap(format!("k_tensor_contiguous({}, {at})", pointer(0))),
-            "text" | "debug" => Ok(format!("k_tensor_{operation}({}, {at})", pointer(0))),
+            "text" | "debug" | "display" => {
+                Ok(format!("k_tensor_{operation}({}, {at})", pointer(0)))
+            }
             "onesLike" | "zerosLike" => {
                 let fill = if operation == "onesLike" {
                     "1.0"
@@ -142,6 +144,60 @@ impl Emitter<'_> {
                 pointer(0),
                 args[1]
             )),
+            "square" | "sqrt" | "exp" | "log" | "abs" | "tanh" | "sigmoid" => {
+                wrap(format!("k_tensor_{operation}({}, {at})", pointer(0)))
+            }
+            "clamp" => wrap(format!(
+                "k_tensor_clamp({}, {}, {}, {at})",
+                pointer(0),
+                args[1],
+                args[2]
+            )),
+            "argmax" | "argmin" => Ok(format!(
+                "k_tensor_{operation}({}, {at})",
+                pointer(0)
+            )),
+            "concat" => {
+                let axis = if atoms.len() > 2 {
+                    args[2].clone()
+                } else {
+                    "0".into()
+                };
+                wrap(format!(
+                    "k_tensor_concat({}, {}, {axis}, {at})",
+                    pointer(0),
+                    pointer(1)
+                ))
+            }
+            "toArray" => {
+                let Ty::Record(id) = result else {
+                    return Err("Tensor.toArray needs its Array layout".into());
+                };
+                if !matches!(
+                    self.program.layouts[id].kind,
+                    LayoutKind::Array(Ty::Double)
+                ) {
+                    return Err("Tensor.toArray needs an Array[double] layout".into());
+                }
+                Ok(format!(
+                    "({{ KRecord_{id} array_ = k_array_{id}_allocate({}value.length, {at}); k_tensor_row_major_copy({}, array_.items); array_; }})",
+                    self.through(&atoms[0]),
+                    pointer(0)
+                ))
+            }
+            "toList" => {
+                let Ty::Record(id) = result else {
+                    return Err("Tensor.toList needs its List layout".into());
+                };
+                if !matches!(self.program.layouts[id].kind, LayoutKind::List(Ty::Double)) {
+                    return Err("Tensor.toList needs a List[double] layout".into());
+                }
+                Ok(format!(
+                    "({{ double *items_ = k_tensor_row_major_items({}, {at}); KRecord_{id} list_ = k_list_{id}_new((size_t){}value.length, items_); free(items_); list_; }})",
+                    pointer(0),
+                    self.through(&atoms[0])
+                ))
+            }
             "multiply" | "matmul" | "add" | "subtract" => wrap(format!(
                 "k_tensor_{operation}({}, {}, {at})",
                 pointer(0),
