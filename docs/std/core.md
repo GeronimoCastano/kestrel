@@ -56,7 +56,7 @@ file. `import std.core` only makes the names explicit.
 
 A tensor cannot be a `List` or an `Array`, but it can leave the tensor world as
 an owned row-major copy. All its other methods live in
-[std/linalg](linalg.md).
+[std.numeric.linalg](numeric-linalg.md).
 
 | Method | Returns |
 |---|---|

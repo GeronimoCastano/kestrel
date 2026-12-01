@@ -89,13 +89,14 @@ nav:
           - std.toml: std/toml.md
           - std.regex: std/regex.md
           - std.encoding: std/encoding.md
-      - Numbers:
+      - Numerics:
+          - Overview: std/numeric.md
+          - std.numeric.linalg: std/numeric-linalg.md
+          - std.numeric.stats: std/numeric-stats.md
+          - std.numeric.prob: std/numeric-prob.md
           - std.math: std/math.md
           - std.random: std/random.md
           - std.complex: std/complex.md
-          - std.prob: std/prob.md
-          - std.linalg: std/linalg.md
-          - std.stats: std/stats.md
           - std.statistics: std/statistics.md
       - Data and learning:
           - std.kesdas:

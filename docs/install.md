@@ -1,7 +1,7 @@
 # Install
 
 One command installs Kestrel with everything it uses: the compiler, a C compiler
-for `kestrel build` and `kestrel run`, LAPACK for `std.linalg`, and Z3 for `smt`
+for `kestrel build` and `kestrel run`, LAPACK for `std.numeric.linalg`, and Z3 for `smt`
 proofs. The standard library is inside the compiler.
 
 The current release is **0.3.1**. CI runs the full test suite on macOS, Linux and
@@ -154,7 +154,7 @@ tar -xzf kestrel-aarch64-apple-darwin.tar.gz
 sudo install kestrel-0.3.1-aarch64-apple-darwin/kestrel /usr/local/bin/
 ```
 
-An archive on its own needs Clang on `PATH`. On Linux, `std.linalg` also needs
+An archive on its own needs Clang on `PATH`. On Linux, `std.numeric.linalg` also needs
 `liblapack` or OpenBLAS from your distribution, and `smt` proofs need `z3`. The
 Windows zip carries all three.
 

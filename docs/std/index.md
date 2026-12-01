@@ -6,7 +6,7 @@ already there when your program starts.
 
 ```kestrel
 import std.json
-import std.linalg as la
+import numeric.linalg as la
 import std.path.{fileName, join}
 ```
 
@@ -41,15 +41,16 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.kesdas` | Series and DataFrames with a pandas-shaped API: grouping, joins, rolling windows, plots. | [documented](kesdas.md) |
 | `std.kesplot` | Figures, axes, styles and the SVG backend. | [documented](kesplot.md) |
 
-## Numbers
+## Numerics
 
 | Module | What it holds | Page |
 |---|---|---|
+| `std.numeric` | The Numerics family: what the stack is, its members and how to import them. | [documented](numeric.md) |
+| `std.numeric.linalg` | Matrices, vectors, solves, decompositions. | [documented](numeric-linalg.md) |
+| `std.numeric.stats` | Statistics over tensors. | [documented](numeric-stats.md) |
+| `std.numeric.prob` | Probability distributions and their sampling. | [documented](numeric-prob.md) |
 | `std.math` | Elementary functions: `exp`, `log`, trigonometry, rounding. | [documented](math.md) |
-| `std.linalg` | Matrices, vectors, solves, decompositions. | [documented](linalg.md) |
-| `std.stats` | Statistics over tensors. | [documented](stats.md) |
 | `std.statistics` | Summaries of a `List` of doubles. | [documented](statistics.md) |
-| `std.prob` | Probability distributions and their sampling. | [documented](prob.md) |
 | `std.random` | Random numbers and seeded generators. | [documented](random.md) |
 | `std.complex` | Double-precision complex numbers. | [documented](complex.md) |
 | `std.kesnet` | Autograd, layers, training, convolution. | [documented](kesnet.md) |
