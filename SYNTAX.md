@@ -243,6 +243,54 @@ function firstNegative(xs : List[double]) : double {
 - `if` has two forms: `if c then a else b` for one line, and `if c { ... } else { ... }` for blocks.
 - `for`, `while`, `break`, `continue`, and `return` are statements.
 
+## Platform variants
+
+```kestrel
+when target.os == "macos" {
+    function dataFolder() : String = "/Users/shared"
+} else if target.os == "linux" {
+    function dataFolder() : String = "/var/shared"
+} else {
+    function dataFolder() : String = "C:/shared"
+}
+```
+
+`when` picks its branch from facts about the host the compiler runs on. It takes
+one condition, then any number of `else if` arms, then an optional `else`. At
+statement position it works like `if`:
+
+```kestrel
+function separator() : String {
+    when target.os == "windows" {
+        return "\\"
+    } else {
+        return "/"
+    }
+}
+```
+
+A condition compares one fact with a literal. `&&`, `||`, `!` and parentheses
+combine comparisons.
+
+| Fact | Values | Meaning |
+|---|---|---|
+| `target.os` | `"macos"`, `"linux"`, `"windows"` | the host operating system |
+| `target.arch` | `"aarch64"`, `"x86_64"` | the host processor family |
+| `target.family` | `"unix"`, `"windows"` | the host platform family |
+| `target.pointerWidth` | `64`, `32` | the host pointer width in bits |
+
+- Both branches type-check. Code generation emits exactly one, and the other is
+  gone before Clang runs.
+- At module top level a branch may hold `function`, `const` and `theorem`
+  declarations. Only the selected branch's declarations bind, and the same name
+  may appear in more than one branch.
+- The compiler refuses a fact it does not know, an operator other than `==` or
+  `!=`, a missing literal and a literal of the wrong type. It never falls back
+  to a default branch.
+- The facts describe the machine that runs `kestrel`, which is also the machine
+  it builds for. A host outside the table matches no comparison, so write an
+  `else` arm when the program must run there.
+
 ## Tuples
 
 ```kestrel
