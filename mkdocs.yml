@@ -104,6 +104,7 @@ nav:
           - std.random: std/random.md
           - std.complex: std/complex.md
           - std.statistics: std/statistics.md
+          - std.numeric.ode: std/numeric-ode.md
       - Data and learning:
           - std.kesdas:
               - Guide: std/kesdas.md

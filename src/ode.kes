@@ -1,0 +1,521 @@
+// std.numeric.ode: initial value problems for ordinary differential equations.
+// A solver returns a solution or one of the OdeError cases; it never hands back
+// a silent NaN or a value it could not check.
+
+public enum OdeError extends Error {
+    // An argument is outside what the solver accepts: an empty interval, a step
+    // that is not positive, an unusable tolerance, or a state of the wrong shape.
+    BadRange(String)
+    // A computed value was not finite. The message names the time it appeared.
+    NotFinite(String)
+    // The step budget ran out before the interval was covered.
+    TooManySteps(Int)
+    // A time passed to at() lies outside the solved range.
+    Outside(String)
+}
+
+// The most steps a fixed-step solve will take. A request that needs more
+// points than this is refused rather than run for an unbounded time.
+const MAX_STEPS : Int = 1000000
+
+// A scalar trajectory: the solution at every recorded time, in time order.
+public class Solution {
+    private final stepTimes : List[double]
+    private final stepValues : List[double]
+
+    new(times : List[double], values : List[double]) {
+        this.stepTimes = times
+        this.stepValues = values
+    }
+
+    // The time of every recorded point, from the start of the interval onward.
+    public function times() : List[double] = this.stepTimes
+
+    // The solution at every recorded point, in the same order as times().
+    public function values() : List[double] = this.stepValues
+
+    // How many steps separate the last recorded point from the first.
+    public function steps() : Int = this.stepTimes.length() - 1
+
+    // The value at the last recorded point.
+    public function finalValue() : double = this.stepValues.at(this.stepValues.length() - 1)
+
+    // The value at `t`, interpolated linearly between the two recorded points
+    // around it. `t` outside the solved range is Outside.
+    public function at(t : double) : double or Error {
+        let last := this.stepTimes.length() - 1
+        let first := this.stepTimes.at(0)
+        let end := this.stepTimes.at(last)
+        if !t.isFinite() || t < first || t > end {
+            return Outside(outsideMessage(t, first, end))
+        }
+        if t == end {
+            return this.stepValues.at(last)
+        }
+        let mut low := 0
+        let mut high := last
+        while high - low > 1 {
+            let middle := low + (high - low) / 2
+            if this.stepTimes.at(middle) <= t {
+                low = middle
+            } else {
+                high = middle
+            }
+        }
+        let t0 := this.stepTimes.at(low)
+        let t1 := this.stepTimes.at(low + 1)
+        let y0 := this.stepValues.at(low)
+        let y1 := this.stepValues.at(low + 1)
+        if t1 == t0 {
+            return y1
+        }
+        return y0 + (y1 - y0) * (t - t0) / (t1 - t0)
+    }
+}
+
+// A vector trajectory: the state at every recorded time, in time order. Each
+// entry of values() has one component per component of y0.
+public class SystemSolution {
+    private final stepTimes : List[double]
+    // An Array because a List of Lists does not index by position. It is never
+    // changed after the constructor runs.
+    private var stepStates : Array[List[double]]
+
+    new(times : List[double], states : List[List[double]]) {
+        this.stepTimes = times
+        this.stepStates = states.toArray()
+    }
+
+    // The time of every recorded point, from the start of the interval onward.
+    public function times() : List[double] = this.stepTimes
+
+    // The state at every recorded point, in the same order as times().
+    public function values() : List[List[double]] = this.stepStates.toList()
+
+    // How many steps separate the last recorded point from the first.
+    public function steps() : Int = this.stepTimes.length() - 1
+
+    // The state at the last recorded point.
+    public function finalValue() : List[double] = this.stepStates[this.stepStates.length() - 1]
+
+    // The state at `t`, interpolated linearly component by component. `t`
+    // outside the solved range is Outside.
+    public function at(t : double) : List[double] or Error {
+        let last := this.stepTimes.length() - 1
+        let first := this.stepTimes.at(0)
+        let end := this.stepTimes.at(last)
+        if !t.isFinite() || t < first || t > end {
+            return Outside(outsideMessage(t, first, end))
+        }
+        if t == end {
+            return this.stepStates[last]
+        }
+        let mut low := 0
+        let mut high := last
+        while high - low > 1 {
+            let middle := low + (high - low) / 2
+            if this.stepTimes.at(middle) <= t {
+                low = middle
+            } else {
+                high = middle
+            }
+        }
+        let t0 := this.stepTimes.at(low)
+        let t1 := this.stepTimes.at(low + 1)
+        let before := this.stepStates[low]
+        let after := this.stepStates[low + 1]
+        if t1 == t0 {
+            return after
+        }
+        let ratio := (t - t0) / (t1 - t0)
+        return [a + (b - a) * ratio for (a, b) in before.zip(after)]
+    }
+}
+
+// The message for a time that is not in the solved range.
+function outsideMessage(t : double, first : double, end : double) : String =
+    "t = " + t.text() + " is outside the solved range [" + first.text() + ", " + end.text() + "]"
+
+// Why the bounds or the step are unusable, or the empty text when they are usable.
+function rangeProblem(from : double, to : double, step : double) : String {
+    if !from.isFinite() || !to.isFinite() {
+        return "the interval bounds must be finite"
+    }
+    if to <= from {
+        return "to must be greater than from"
+    }
+    if !step.isFinite() || step <= 0.0 {
+        return "the step must be positive and finite"
+    }
+    return ""
+}
+
+// Why a step cannot move the clock at this magnitude, or the empty text when it
+// can. A step below the spacing of doubles at `from` would record the same time
+// twice and leave the interval uncovered.
+function clockProblem(from : double, step : double) : String {
+    if from + step > from {
+        return ""
+    }
+    return "the step is too small to advance t = " + from.text()
+}
+
+// How many uniform steps of at most `step` cover the interval, refused when the
+// count would need more points than the solver will allocate.
+function stepCount(from : double, to : double, step : double) : Int or Error {
+    let count := ((to - from) / step).ceil()
+    if count > MAX_STEPS.toDouble() {
+        return TooManySteps(MAX_STEPS)
+    }
+    return match count.checkedToInt() { n => n, _ => MAX_STEPS }
+}
+
+// The derivative at a point, refused when it is not finite. `when` is the time
+// stamped on the failure.
+function derivative(
+    f : (double, double) -> double,
+    t : double,
+    y : double,
+    when : double,
+) : double or Error {
+    let value := f(t, y)
+    if !value.isFinite() {
+        return NotFinite("the derivative is not finite at t = " + when.text())
+    }
+    return value
+}
+
+// One classical fourth-order Runge-Kutta step of size `h` from (t, y).
+function rk4(
+    f : (double, double) -> double,
+    t : double,
+    y : double,
+    h : double,
+    when : double,
+) : double or Error {
+    let half := h / 2.0
+    let k1 := derivative(f, t, y, t)?
+    let k2 := derivative(f, t + half, y + half * k1, when)?
+    let k3 := derivative(f, t + half, y + half * k2, when)?
+    let k4 := derivative(f, t + h, y + h * k3, when)?
+    return y + h * (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0
+}
+
+// Solve y' = f(t, y) with y(from) = y0 over [from, to], in uniform steps of at
+// most `step`. The last step is shortened so the grid ends exactly at `to`.
+public function solve(
+    f : (double, double) -> double,
+    y0 : double,
+    from : double,
+    to : double,
+    step : double = 0.01,
+) : Solution or Error {
+    let problem := rangeProblem(from, to, step)
+    if problem != "" {
+        return BadRange(problem)
+    }
+    if !y0.isFinite() {
+        return NotFinite("y0 is not finite at t = " + from.text())
+    }
+    let count := stepCount(from, to, step)?
+    let h := (to - from) / count.toDouble()
+    let clock := clockProblem(from, h)
+    if clock != "" {
+        return BadRange(clock)
+    }
+    let mut times : Array[double] = Array.empty()
+    let mut values : Array[double] = Array.empty()
+    times.append(from)
+    values.append(y0)
+    let mut y := y0
+    let mut i := 0
+    while i < count {
+        let t := from + i.toDouble() * h
+        let next := if i + 1 == count then to else from + (i + 1).toDouble() * h
+        let advanced := rk4(f, t, y, next - t, next)?
+        if !advanced.isFinite() {
+            return NotFinite("the value is not finite at t = " + next.text())
+        }
+        times.append(next)
+        values.append(advanced)
+        y = advanced
+        i += 1
+    }
+    return Solution(times.toList(), values.toList())
+}
+
+// One Dormand-Prince step: the fifth-order value and the error estimate that
+// comes from comparing it with the embedded fourth-order formula.
+record Advance(value : double, estimate : double)
+
+// A Dormand-Prince 5(4) step of size `h` from (t, y), with the seven stages of
+// the usual tableau.
+function dormandPrince(
+    f : (double, double) -> double,
+    t : double,
+    y : double,
+    h : double,
+    when : double,
+) : Advance or Error {
+    let k1 := derivative(f, t, y, t)?
+    let k2 := derivative(f, t + h * (1.0 / 5.0), y + h * (k1 * (1.0 / 5.0)), when)?
+    let d3 := k1 * (3.0 / 40.0) + k2 * (9.0 / 40.0)
+    let k3 := derivative(f, t + h * (3.0 / 10.0), y + h * d3, when)?
+    let d4 := k1 * (44.0 / 45.0) - k2 * (56.0 / 15.0) + k3 * (32.0 / 9.0)
+    let k4 := derivative(f, t + h * (4.0 / 5.0), y + h * d4, when)?
+    let d5 :=
+        k1 * (19372.0 / 6561.0) -
+            k2 * (25360.0 / 2187.0) + k3 * (64448.0 / 6561.0) - k4 * (212.0 / 729.0)
+    let k5 := derivative(f, t + h * (8.0 / 9.0), y + h * d5, when)?
+    let d6 :=
+        k1 * (9017.0 / 3168.0) -
+            k2 * (355.0 / 33.0) +
+            k3 * (46732.0 / 5247.0) + k4 * (49.0 / 176.0) - k5 * (5103.0 / 18656.0)
+    let k6 := derivative(f, t + h, y + h * d6, when)?
+    let d7 :=
+        k1 * (35.0 / 384.0) +
+            k3 * (500.0 / 1113.0) +
+            k4 * (125.0 / 192.0) - k5 * (2187.0 / 6784.0) + k6 * (11.0 / 84.0)
+    let value := y + h * d7
+    let k7 := derivative(f, t + h, value, when)?
+    let e :=
+        k1 * (71.0 / 57600.0) -
+            k3 * (71.0 / 16695.0) +
+            k4 * (71.0 / 1920.0) -
+            k5 * (17253.0 / 339200.0) + k6 * (22.0 / 525.0) - k7 * (1.0 / 40.0)
+    return Advance(value, (h * e).abs())
+}
+
+// Keep a step-growth factor inside the range the controller trusts.
+function growth(factor : double) : double {
+    if !factor.isFinite() {
+        return 5.0
+    }
+    if factor < 0.2 {
+        return 0.2
+    }
+    if factor > 5.0 {
+        return 5.0
+    }
+    return factor
+}
+
+// Solve y' = f(t, y) with y(from) = y0 over [from, to], adapting the step so the
+// estimated error of each accepted step stays within `tolerance` times
+// (1 + |y|). The last step lands exactly on `to`.
+public function solveAdaptive(
+    f : (double, double) -> double,
+    y0 : double,
+    from : double,
+    to : double,
+    tolerance : double = 1.0e-6,
+    initialStep : double = 0.01,
+    maxSteps : Int = 100000,
+) : Solution or Error {
+    let problem := rangeProblem(from, to, initialStep)
+    if problem != "" {
+        return BadRange(problem)
+    }
+    if !tolerance.isFinite() || tolerance <= 0.0 {
+        return BadRange("the tolerance must be positive and finite")
+    }
+    if maxSteps < 1 {
+        return BadRange("maxSteps must be at least 1")
+    }
+    if !y0.isFinite() {
+        return NotFinite("y0 is not finite at t = " + from.text())
+    }
+    let mut times : Array[double] = Array.empty()
+    let mut values : Array[double] = Array.empty()
+    times.append(from)
+    values.append(y0)
+    let mut t := from
+    let mut y := y0
+    let mut h := initialStep
+    let mut attempts := 0
+    while t < to {
+        if attempts >= maxSteps {
+            return TooManySteps(maxSteps)
+        }
+        let remaining := to - t
+        let size := if h < remaining then h else remaining
+        if t + size <= t {
+            return TooManySteps(maxSteps)
+        }
+        let advance := dormandPrince(f, t, y, size, t + size)?
+        attempts += 1
+        let allowed := tolerance * (1.0 + y.abs())
+        let factor := growth(0.9 * (allowed / advance.estimate).pow(0.2))
+        if advance.estimate <= allowed {
+            if !advance.value.isFinite() {
+                return NotFinite("the value is not finite at t = " + (t + size).text())
+            }
+            let next := if size == remaining then to else t + size
+            times.append(next)
+            values.append(advance.value)
+            t = next
+            y = advance.value
+            h = size * factor
+        } else {
+            h = size * factor
+        }
+    }
+    return Solution(times.toList(), values.toList())
+}
+
+// The derivative of a system at a point, refused when it has the wrong number
+// of components or a component that is not finite.
+function derivativeVector(
+    f : (double, List[double]) -> List[double],
+    t : double,
+    y : List[double],
+    when : double,
+) : List[double] or Error {
+    let d := f(t, y)
+    if d.length() != y.length() {
+        return BadRange("the derivative must have one component per state component")
+    }
+    for (value in d) {
+        if !value.isFinite() {
+            return NotFinite("the derivative is not finite at t = " + when.text())
+        }
+    }
+    return d
+}
+
+// y + scale * k, component by component.
+function shifted(y : List[double], k : List[double], scale : double) : List[double] =
+    [a + scale * b for (a, b) in y.zip(k)]
+
+// The fourth-order combination y + h (k1 + 2 k2 + 2 k3 + k4) / 6.
+function combined(
+    y : List[double],
+    k1 : List[double],
+    k2 : List[double],
+    k3 : List[double],
+    k4 : List[double],
+    h : double,
+) : List[double] {
+    let mut out : Array[double] = Array.empty()
+    let mut i := 0
+    while i < y.length() {
+        out.append(y.at(i) + h * (k1.at(i) + 2.0 * k2.at(i) + 2.0 * k3.at(i) + k4.at(i)) / 6.0)
+        i += 1
+    }
+    return out.toList()
+}
+
+// One classical fourth-order Runge-Kutta step for a system.
+function rk4System(
+    f : (double, List[double]) -> List[double],
+    t : double,
+    y : List[double],
+    h : double,
+    when : double,
+) : List[double] or Error {
+    let half := h / 2.0
+    let k1 := derivativeVector(f, t, y, t)?
+    let k2 := derivativeVector(f, t + half, shifted(y, k1, half), when)?
+    let k3 := derivativeVector(f, t + half, shifted(y, k2, half), when)?
+    let k4 := derivativeVector(f, t + h, shifted(y, k3, h), when)?
+    return combined(y, k1, k2, k3, k4, h)
+}
+
+// Solve the system y' = f(t, y) with y(from) = y0 over [from, to], in uniform
+// steps of at most `step`. The last step is shortened so the grid ends at `to`.
+public function system(
+    f : (double, List[double]) -> List[double],
+    y0 : List[double],
+    from : double,
+    to : double,
+    step : double = 0.01,
+) : SystemSolution or Error {
+    let problem := rangeProblem(from, to, step)
+    if problem != "" {
+        return BadRange(problem)
+    }
+    if y0.isEmpty() {
+        return BadRange("y0 must have at least one component")
+    }
+    for (value in y0) {
+        if !value.isFinite() {
+            return NotFinite("y0 is not finite at t = " + from.text())
+        }
+    }
+    let count := stepCount(from, to, step)?
+    let h := (to - from) / count.toDouble()
+    let clock := clockProblem(from, h)
+    if clock != "" {
+        return BadRange(clock)
+    }
+    let mut times : Array[double] = Array.empty()
+    let mut states : Array[List[double]] = Array.empty()
+    times.append(from)
+    states.append(y0)
+    let mut y := y0
+    let mut i := 0
+    while i < count {
+        let t := from + i.toDouble() * h
+        let next := if i + 1 == count then to else from + (i + 1).toDouble() * h
+        let advanced := rk4System(f, t, y, next - t, next)?
+        for (value in advanced) {
+            if !value.isFinite() {
+                return NotFinite("the value is not finite at t = " + next.text())
+            }
+        }
+        times.append(next)
+        states.append(advanced)
+        y = advanced
+        i += 1
+    }
+    return SystemSolution(times.toList(), states.toList())
+}
+
+// Solve y' = f(t, y) over [from, to] and stop at the first step whose end point
+// satisfies `event`. The check runs once per step, after the step; the initial
+// point is not tested. When no step satisfies it, the result covers the whole
+// interval.
+public function until(
+    f : (double, double) -> double,
+    y0 : double,
+    from : double,
+    to : double,
+    step : double,
+    event : (double, double) -> Bool,
+) : Solution or Error {
+    let problem := rangeProblem(from, to, step)
+    if problem != "" {
+        return BadRange(problem)
+    }
+    if !y0.isFinite() {
+        return NotFinite("y0 is not finite at t = " + from.text())
+    }
+    let count := stepCount(from, to, step)?
+    let h := (to - from) / count.toDouble()
+    let clock := clockProblem(from, h)
+    if clock != "" {
+        return BadRange(clock)
+    }
+    let mut times : Array[double] = Array.empty()
+    let mut values : Array[double] = Array.empty()
+    times.append(from)
+    values.append(y0)
+    let mut y := y0
+    let mut i := 0
+    while i < count {
+        let t := from + i.toDouble() * h
+        let next := if i + 1 == count then to else from + (i + 1).toDouble() * h
+        let advanced := rk4(f, t, y, next - t, next)?
+        if !advanced.isFinite() {
+            return NotFinite("the value is not finite at t = " + next.text())
+        }
+        times.append(next)
+        values.append(advanced)
+        y = advanced
+        if event(next, advanced) {
+            break
+        }
+        i += 1
+    }
+    return Solution(times.toList(), values.toList())
+}

@@ -57,6 +57,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.math.symbolic` | Expression trees: build, differentiate, simplify, evaluate, print. | [documented](symbolic.md) |
 | `std.math.dual` | Dual numbers, forward-mode derivatives, gradients and Jacobians. | [documented](dual.md) |
 | `std.statistics` | Summaries of a `List` of doubles. | [documented](statistics.md) |
+| `std.numeric.ode` | Ordinary differential equations: fixed-step and adaptive solvers, systems, and event stops. | [documented](numeric-ode.md) |
 | `std.random` | Random numbers and seeded generators. | [documented](random.md) |
 | `std.complex` | Double-precision complex numbers. | [documented](complex.md) |
 | `std.kesnet` | Autograd, layers, training, convolution. | [documented](kesnet.md) |
