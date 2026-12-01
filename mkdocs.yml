@@ -97,6 +97,8 @@ nav:
           - std.numeric.stats: std/numeric-stats.md
           - std.numeric.prob: std/numeric-prob.md
           - std.math: std/math.md
+          - std.math.symbolic: std/symbolic.md
+          - std.math.dual: std/dual.md
           - std.random: std/random.md
           - std.complex: std/complex.md
           - std.statistics: std/statistics.md

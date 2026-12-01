@@ -1,0 +1,595 @@
+// Symbolic expressions over real numbers: build a tree, differentiate it,
+// simplify it, evaluate it and print it. Loaded as the virtual standard module
+// `std.math.symbolic`.
+
+import std.math
+
+// The node kinds of an expression tree. A record wraps the tree so `Expr` can
+// carry methods and operators: enums have no method bodies. The recursive cases
+// hold `ExprKind` rather than `Expr` because a record that owns an enum that
+// owns the record has no native layout yet, while a self-recursive enum does.
+public enum ExprKind {
+    Constant(double)
+    Variable(String)
+    Add(ExprKind, ExprKind)
+    Subtract(ExprKind, ExprKind)
+    Multiply(ExprKind, ExprKind)
+    Divide(ExprKind, ExprKind)
+    Power(ExprKind, double)
+    Negate(ExprKind)
+    Sin(ExprKind)
+    Cos(ExprKind)
+    Exponential(ExprKind)
+    Log(ExprKind)
+    Sqrt(ExprKind)
+}
+
+/// An expression tree. Operators build new nodes, so `x * x + 2.0 * x` reads
+/// like the formula it stands for.
+public record Expr(kind : ExprKind) {
+    has (
+        Addable,
+        Subtractable,
+        Multipliable,
+        Divisible,
+        Powerable,
+        Negatable,
+        RightAddable[double],
+        RightSubtractable[double],
+        RightMultipliable[double],
+        RightDivisible[double],
+        Text,
+    )
+
+    public function add(other : Expr) : Expr = Expr(Add(this.kind, other.kind))
+
+    public function add(other : double) : Expr = Expr(Add(this.kind, Constant(other)))
+
+    public function subtract(other : Expr) : Expr = Expr(Subtract(this.kind, other.kind))
+
+    public function subtract(other : double) : Expr = Expr(Subtract(this.kind, Constant(other)))
+
+    public function multiply(other : Expr) : Expr = Expr(Multiply(this.kind, other.kind))
+
+    public function multiply(other : double) : Expr = Expr(Multiply(this.kind, Constant(other)))
+
+    public function divide(other : Expr) : Expr = Expr(Divide(this.kind, other.kind))
+
+    public function divide(other : double) : Expr = Expr(Divide(this.kind, Constant(other)))
+
+    public function power(exponent : double) : Expr = Expr(Power(this.kind, exponent))
+
+    public function power(exponent : Int) : Expr = Expr(Power(this.kind, exponent.toDouble()))
+
+    public function negate() : Expr = Expr(Negate(this.kind))
+
+    public function rightAdd(left : double) : Expr = Expr(Add(Constant(left), this.kind))
+
+    public function rightSubtract(left : double) : Expr = Expr(Subtract(Constant(left), this.kind))
+
+    public function rightMultiply(left : double) : Expr =
+        Expr(Multiply(Constant(left), this.kind))
+
+    public function rightDivide(left : double) : Expr = Expr(Divide(Constant(left), this.kind))
+
+    public function text() : String = render(this.kind, 0)
+}
+
+/// An expression for the variable `name`.
+public function variable(name : String) : Expr = Expr(ExprKind.Variable(name))
+
+/// An expression for a literal number.
+public function constant(value : double) : Expr = Expr(Constant(value))
+
+/// The sine of `expr`.
+public function sin(expr : Expr) : Expr = Expr(Sin(expr.kind))
+
+/// The cosine of `expr`.
+public function cos(expr : Expr) : Expr = Expr(Cos(expr.kind))
+
+/// $e^{expr}$.
+public function exp(expr : Expr) : Expr = Expr(Exponential(expr.kind))
+
+/// The natural logarithm of `expr`.
+public function log(expr : Expr) : Expr = Expr(Log(expr.kind))
+
+/// The square root of `expr`.
+public function sqrt(expr : Expr) : Expr = Expr(Sqrt(expr.kind))
+
+/// `expr` raised to a constant exponent.
+public function power(expr : Expr, exponent : double) : Expr = Expr(Power(expr.kind, exponent))
+
+/// The derivative of `expr` with respect to the variable `name`.
+///
+/// The result is a raw tree: it repeats factors and keeps zeros. Pass it
+/// through `simplify` when the derivative should read like a formula.
+public function diff(expr : Expr, name : String) : Expr = Expr(derivative(expr.kind, name))
+
+function derivative(kind : ExprKind, name : String) : ExprKind = match kind {
+    Constant(_) => Constant(0.0),
+    ExprKind.Variable(found) => if found == name then Constant(1.0) else Constant(0.0),
+    Add(left, right) => Add(derivative(left, name), derivative(right, name)),
+    Subtract(left, right) => Subtract(derivative(left, name), derivative(right, name)),
+    Multiply(left, right) => Add(
+        Multiply(derivative(left, name), right),
+        Multiply(left, derivative(right, name)),
+    ),
+    Divide(left, right) => Divide(
+        Subtract(
+            Multiply(derivative(left, name), right),
+            Multiply(left, derivative(right, name)),
+        ),
+        Multiply(right, right),
+    ),
+    Power(base, exponent) => Multiply(
+        Multiply(Constant(exponent), Power(base, exponent - 1.0)),
+        derivative(base, name),
+    ),
+    Negate(inner) => Negate(derivative(inner, name)),
+    Sin(inner) => Multiply(Cos(inner), derivative(inner, name)),
+    Cos(inner) => Negate(Multiply(Sin(inner), derivative(inner, name))),
+    Exponential(inner) => Multiply(Exponential(inner), derivative(inner, name)),
+    Log(inner) => Divide(derivative(inner, name), inner),
+    Sqrt(inner) => Divide(derivative(inner, name), Multiply(Constant(2.0), Sqrt(inner))),
+}
+
+/// Rewrites `expr` to a smaller tree with the rules listed below. The result is
+/// a fixed point: simplifying it again returns it unchanged.
+///
+/// The rules are finite on purpose. Constant subexpressions fold; adding zero,
+/// subtracting zero or the same expression, multiplying by zero or one,
+/// dividing by one or by the same expression, raising to zero or one, and a
+/// double negation all collapse. Products flatten to a numeric coefficient and
+/// repeated factors become powers; sums flatten and terms with the same body
+/// add their coefficients. Nothing else happens: there is no factoring, no
+/// polynomial division and no trigonometric identity.
+public function simplify(expr : Expr) : Expr {
+    let mut current := expr
+    let mut rounds := 0
+    while rounds < 12 {
+        let next := Expr(simplifyKind(current.kind))
+        if next == current {
+            return current
+        }
+        current = next
+        rounds += 1
+    }
+    return current
+}
+
+function simplifyKind(kind : ExprKind) : ExprKind = match kind {
+    Constant(value) => Constant(value),
+    ExprKind.Variable(name) => ExprKind.Variable(name),
+    Add(left, right) => simplifySum(Add(simplifyKind(left), simplifyKind(right))),
+    Subtract(left, right) => simplifySum(Subtract(simplifyKind(left), simplifyKind(right))),
+    Multiply(left, right) => simplifyProduct(Multiply(simplifyKind(left), simplifyKind(right))),
+    Divide(left, right) => simplifyQuotient(simplifyKind(left), simplifyKind(right)),
+    Power(base, exponent) => simplifyPower(simplifyKind(base), exponent),
+    Negate(inner) => simplifyNegate(simplifyKind(inner)),
+    Sin(inner) => simplifySin(simplifyKind(inner)),
+    Cos(inner) => simplifyCos(simplifyKind(inner)),
+    Exponential(inner) => simplifyExp(simplifyKind(inner)),
+    Log(inner) => simplifyLog(simplifyKind(inner)),
+    Sqrt(inner) => simplifySqrt(simplifyKind(inner)),
+}
+
+// A sum is split into one constant and a list of terms, then rebuilt with the
+// first-occurrence order of the bodies.
+record Term(coefficient : double, body : ExprKind)
+
+record Split(constant : double, terms : List[Term])
+
+function simplifySum(kind : ExprKind) : ExprKind = match kind {
+    Add(Constant(value), right) if value == 0.0 => right,
+    Add(left, Constant(value)) if value == 0.0 => left,
+    Subtract(left, Constant(value)) if value == 0.0 => left,
+    Subtract(Constant(value), right) if value == 0.0 => simplifyNegate(right),
+    Add(Constant(left), Constant(right)) => Constant(left + right),
+    Subtract(Constant(left), Constant(right)) => Constant(left - right),
+    Add(_, _) => {
+        let split := splitSum(kind)
+        return buildSum(split.constant, split.terms)
+    },
+    Subtract(_, _) => {
+        let split := splitSum(kind)
+        return buildSum(split.constant, split.terms)
+    },
+    _ => kind,
+}
+
+function splitSum(kind : ExprKind) : Split = match kind {
+    Constant(value) => Split(value, []),
+    Negate(inner) => {
+        let part := splitTerm(inner)
+        let negated := [Term(-term.coefficient, term.body) for term in part.terms]
+        return Split(-part.constant, negated)
+    },
+    Add(left, right) => {
+        let leftPart := splitSum(left)
+        let rightPart := splitSum(right)
+        return Split(
+            leftPart.constant + rightPart.constant,
+            leftPart.terms + rightPart.terms,
+        )
+    },
+    Subtract(left, right) => {
+        let leftPart := splitSum(left)
+        let rightPart := splitSum(right)
+        let negated := [Term(-term.coefficient, term.body) for term in rightPart.terms]
+        return Split(leftPart.constant - rightPart.constant, leftPart.terms + negated)
+    },
+    _ => {
+        let part := splitTerm(kind)
+        return Split(part.constant, part.terms)
+    },
+}
+
+// One term as a coefficient and a body. A product with a numeric factor keeps
+// the number in the coefficient, so 2x + 3x can add the two.
+function splitTerm(kind : ExprKind) : Split = match kind {
+    Constant(value) => Split(value, []),
+    Multiply(Constant(value), rest) => {
+        let part := splitTerm(rest)
+        let scaled := [Term(value * term.coefficient, term.body) for term in part.terms]
+        return Split(value * part.constant, scaled)
+    },
+    Multiply(rest, Constant(value)) => {
+        let part := splitTerm(rest)
+        let scaled := [Term(value * term.coefficient, term.body) for term in part.terms]
+        return Split(value * part.constant, scaled)
+    },
+    Negate(inner) => {
+        let part := splitTerm(inner)
+        let negated := [Term(-term.coefficient, term.body) for term in part.terms]
+        return Split(-part.constant, negated)
+    },
+    _ => Split(0.0, [Term(1.0, kind)]),
+}
+
+function combineTerms(terms : List[Term]) : List[Term] {
+    let bodies : Array[ExprKind] = Array.empty()
+    let totals : Array[double] = Array.empty()
+    for (term in terms) {
+        let mut found := -1
+        let mut index := 0
+        for (known in bodies) {
+            if known == term.body {
+                found = index
+                break
+            }
+            index += 1
+        }
+        if found >= 0 {
+            totals[found] = totals[found] + term.coefficient
+        } else {
+            bodies.append(term.body)
+            totals.append(term.coefficient)
+        }
+    }
+    let mut parts : List[Term] = []
+    let mut index := 0
+    while index < bodies.length() {
+        if totals[index] != 0.0 {
+            parts = parts + [Term(totals[index], bodies[index])]
+        }
+        index += 1
+    }
+    return parts
+}
+
+function magnitudeTerm(coefficient : double, body : ExprKind) : ExprKind {
+    let magnitude := coefficient.abs()
+    if magnitude == 1.0 {
+        return body
+    }
+    return Multiply(Constant(magnitude), body)
+}
+
+function signedTerm(coefficient : double, body : ExprKind) : ExprKind {
+    if coefficient < 0.0 {
+        return Negate(magnitudeTerm(coefficient, body))
+    }
+    return magnitudeTerm(coefficient, body)
+}
+
+function buildSum(constant : double, terms : List[Term]) : ExprKind {
+    let combined := combineTerms(terms)
+    if combined.length() == 0 {
+        return Constant(constant)
+    }
+    let parts := combined.toArray()
+    let mut result := signedTerm(parts[0].coefficient, parts[0].body)
+    let mut index := 1
+    while index < parts.length() {
+        let term := parts[index]
+        if term.coefficient < 0.0 {
+            result = Subtract(result, magnitudeTerm(term.coefficient, term.body))
+        } else {
+            result = Add(result, magnitudeTerm(term.coefficient, term.body))
+        }
+        index += 1
+    }
+    if constant != 0.0 {
+        if constant < 0.0 {
+            result = Subtract(result, Constant(-constant))
+        } else {
+            result = Add(result, Constant(constant))
+        }
+    }
+    return result
+}
+
+// A product collects the numeric factors into one coefficient and counts
+// repeated factors, which become powers.
+function simplifyProduct(kind : ExprKind) : ExprKind = match kind {
+    Multiply(Constant(value), _) if value == 0.0 => Constant(0.0),
+    Multiply(_, Constant(value)) if value == 0.0 => Constant(0.0),
+    Multiply(Constant(value), right) if value == 1.0 => right,
+    Multiply(left, Constant(value)) if value == 1.0 => left,
+    Multiply(Constant(left), Constant(right)) => Constant(left * right),
+    Multiply(_, _) => {
+        let part := splitProduct(kind)
+        return buildProduct(part.constant, part.terms)
+    },
+    _ => kind,
+}
+
+function splitProduct(kind : ExprKind) : Split = match kind {
+    Multiply(left, right) => {
+        let leftPart := splitProduct(left)
+        let rightPart := splitProduct(right)
+        return Split(
+            leftPart.constant * rightPart.constant,
+            leftPart.terms + rightPart.terms,
+        )
+    },
+    Constant(value) => Split(value, []),
+    Negate(inner) => {
+        let part := splitProduct(inner)
+        return Split(-part.constant, part.terms)
+    },
+    Power(base, exponent) => {
+        if exponent >= 1.0 && exponent == math.floor(exponent) && exponent < 1.0e6 {
+            return Split(1.0, [Term(exponent, base)])
+        }
+        return Split(1.0, [Term(1.0, kind)])
+    },
+    _ => Split(1.0, [Term(1.0, kind)]),
+}
+
+function combineFactors(factors : List[Term]) : List[Term] {
+    let bodies : Array[ExprKind] = Array.empty()
+    let counts : Array[double] = Array.empty()
+    for (factor in factors) {
+        let mut found := -1
+        let mut index := 0
+        for (known in bodies) {
+            if known == factor.body {
+                found = index
+                break
+            }
+            index += 1
+        }
+        if found >= 0 {
+            counts[found] = counts[found] + factor.coefficient
+        } else {
+            bodies.append(factor.body)
+            counts.append(factor.coefficient)
+        }
+    }
+    let mut parts : List[Term] = []
+    let mut index := 0
+    while index < bodies.length() {
+        parts = parts + [Term(counts[index], bodies[index])]
+        index += 1
+    }
+    return parts
+}
+
+function powerFactor(count : double, body : ExprKind) : ExprKind {
+    if count == 1.0 {
+        return body
+    }
+    return Power(body, count)
+}
+
+function buildProduct(coefficient : double, factors : List[Term]) : ExprKind {
+    if coefficient == 0.0 {
+        return Constant(0.0)
+    }
+    let combined := combineFactors(factors)
+    if combined.length() == 0 {
+        return Constant(coefficient)
+    }
+    let parts := combined.toArray()
+    let mut result := powerFactor(parts[0].coefficient, parts[0].body)
+    let mut index := 1
+    while index < parts.length() {
+        let factor := parts[index]
+        result = Multiply(result, powerFactor(factor.coefficient, factor.body))
+        index += 1
+    }
+    if coefficient == 1.0 {
+        return result
+    }
+    if coefficient == -1.0 {
+        return simplifyNegate(result)
+    }
+    return Multiply(Constant(coefficient), result)
+}
+
+function simplifyQuotient(left : ExprKind, right : ExprKind) : ExprKind {
+    if left == right && left != Constant(0.0) {
+        return Constant(1.0)
+    }
+    return match left {
+        Constant(value) => match right {
+            Constant(divisor) => {
+                if divisor == 0.0 {
+                    return Divide(left, right)
+                }
+                return Constant(value / divisor)
+            },
+            _ => {
+                if value == 0.0 {
+                    return Constant(0.0)
+                }
+                return Divide(left, right)
+            },
+        },
+        _ => match right {
+            Constant(divisor) => {
+                if divisor == 1.0 {
+                    return left
+                }
+                return Divide(left, right)
+            },
+            _ => Divide(left, right),
+        },
+    }
+}
+
+function simplifyPower(base : ExprKind, exponent : double) : ExprKind {
+    if exponent == 0.0 {
+        return Constant(1.0)
+    }
+    if exponent == 1.0 {
+        return base
+    }
+    return match base {
+        Constant(value) => {
+            if value == 0.0 && exponent < 0.0 {
+                return Power(base, exponent)
+            }
+            if value < 0.0 && exponent != math.floor(exponent) {
+                return Power(base, exponent)
+            }
+            return Constant(math.pow(value, exponent))
+        },
+        _ => Power(base, exponent),
+    }
+}
+
+function simplifyNegate(inner : ExprKind) : ExprKind = match inner {
+    Constant(value) => Constant(-value),
+    Negate(rest) => rest,
+    _ => Negate(inner),
+}
+
+function simplifySin(inner : ExprKind) : ExprKind = match inner {
+    Constant(value) => Constant(math.sin(value)),
+    _ => Sin(inner),
+}
+
+function simplifyCos(inner : ExprKind) : ExprKind = match inner {
+    Constant(value) => Constant(math.cos(value)),
+    _ => Cos(inner),
+}
+
+function simplifyExp(inner : ExprKind) : ExprKind = match inner {
+    Constant(value) => Constant(math.exp(value)),
+    _ => Exponential(inner),
+}
+
+function simplifyLog(inner : ExprKind) : ExprKind = match inner {
+    Constant(value) => if value > 0.0 then Constant(math.log(value)) else Log(inner),
+    _ => Log(inner),
+}
+
+function simplifySqrt(inner : ExprKind) : ExprKind = match inner {
+    Constant(value) => if value >= 0.0 then Constant(math.sqrt(value)) else Sqrt(inner),
+    _ => Sqrt(inner),
+}
+
+/// The value of `expr` when each variable takes its value from `bindings`.
+///
+/// A missing name is an `Error`. A division by zero, a negative square root and
+/// any other undefined point follow `double` arithmetic: the result is an
+/// infinity or a NaN, not an error.
+public function eval(expr : Expr, bindings : Map[String, double]) : double or Error =
+    evalKind(expr.kind, bindings)
+
+/// The value of `expr` when `name` is `value`; every other variable is unbound.
+public function evalAt(expr : Expr, name : String, value : double) : double or Error =
+    eval(expr, Map(name => value))
+
+function evalKind(kind : ExprKind, bindings : Map[String, double]) : double or Error = match kind {
+    Constant(value) => value,
+    ExprKind.Variable(name) => match bindings.get(name) {
+        Some(value) => value,
+        None => Error(f"Symbolic: no binding for `{name}`."),
+    },
+    Add(left, right) => evalKind(left, bindings)? + evalKind(right, bindings)?,
+    Subtract(left, right) => evalKind(left, bindings)? - evalKind(right, bindings)?,
+    Multiply(left, right) => evalKind(left, bindings)? * evalKind(right, bindings)?,
+    Divide(left, right) => evalKind(left, bindings)? / evalKind(right, bindings)?,
+    Power(base, exponent) => math.pow(evalKind(base, bindings)?, exponent),
+    Negate(inner) => -evalKind(inner, bindings)?,
+    Sin(inner) => math.sin(evalKind(inner, bindings)?),
+    Cos(inner) => math.cos(evalKind(inner, bindings)?),
+    Exponential(inner) => math.exp(evalKind(inner, bindings)?),
+    Log(inner) => math.log(evalKind(inner, bindings)?),
+    Sqrt(inner) => math.sqrt(evalKind(inner, bindings)?),
+}
+
+// Printing. A coefficient sits next to what it multiplies (`2x`), powers use
+// `^`, and parentheses appear only where precedence needs them.
+function precedence(kind : ExprKind) : Int = match kind {
+    Add(_, _) => 1,
+    Subtract(_, _) => 1,
+    Multiply(_, _) => 2,
+    Divide(_, _) => 2,
+    Power(_, _) => 3,
+    Negate(_) => 3,
+    _ => 4,
+}
+
+function render(kind : ExprKind, outer : Int) : String {
+    let body := piece(kind)
+    if precedence(kind) < outer {
+        return "(" + body + ")"
+    }
+    return body
+}
+
+function piece(kind : ExprKind) : String = match kind {
+    Constant(value) => numberText(value),
+    ExprKind.Variable(name) => name,
+    Add(left, right) => render(left, 1) + " + " + render(right, 1),
+    Subtract(left, right) => render(left, 1) + " - " + render(right, 2),
+    Multiply(left, right) => renderProduct(left, right),
+    Divide(left, right) => render(left, 2) + " / " + render(right, 3),
+    Power(base, exponent) => render(base, 4) + "^" + numberText(exponent),
+    Negate(inner) => "-" + render(inner, 2),
+    Sin(inner) => "sin(" + render(inner, 0) + ")",
+    Cos(inner) => "cos(" + render(inner, 0) + ")",
+    Exponential(inner) => "exp(" + render(inner, 0) + ")",
+    Log(inner) => "log(" + render(inner, 0) + ")",
+    Sqrt(inner) => "sqrt(" + render(inner, 0) + ")",
+}
+
+function renderProduct(left : ExprKind, right : ExprKind) : String = match left {
+    Constant(value) => match right {
+        Constant(_) => render(left, 2) + " * " + render(right, 3),
+        _ => {
+            if value == -1.0 {
+                return "-" + render(right, 4)
+            }
+            if value == 1.0 {
+                return render(right, 2)
+            }
+            numberText(value) + render(right, 2)
+        },
+    },
+    _ => render(left, 2) + " * " + render(right, 3),
+}
+
+function numberText(value : double) : String {
+    if value == 0.0 {
+        return "0"
+    }
+    if value.isFinite() && value == math.floor(value) && value.abs() < 1.0e16 {
+        return f"{value:.0f}"
+    }
+    return value.text()
+}

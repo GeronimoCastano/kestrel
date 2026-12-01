@@ -162,7 +162,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 25] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 27] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -229,6 +229,16 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 25] = [
         "std.func",
         "kestrel_std_function.kes",
         include_str!("functions.kes"),
+    ),
+    (
+        "std.math.symbolic",
+        "kestrel_std_math_symbolic.kes",
+        include_str!("symbolic.kes"),
+    ),
+    (
+        "std.math.dual",
+        "kestrel_std_math_dual.kes",
+        include_str!("dual.kes"),
     ),
     ("std.nat", "kestrel_std_nat.kes", include_str!("nat.kes")),
     ("std.real", "kestrel_std_real.kes", include_str!("real.kes")),
