@@ -131,6 +131,7 @@ nav:
   - Neural networks: kesnet.md
   - Editor:
       - VS Code: editors/vscode.md
+      - Language server: editors/lsp.md
       - Jupyter: editors/jupyter.md
   - Contributing: https://github.com/GeronimoCastano/kestrel/blob/main/CONTRIBUTING.md
   - Changelog: changelog.md

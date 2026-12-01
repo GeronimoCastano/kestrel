@@ -1,0 +1,553 @@
+//! The language server over stdio, spoken to the way a client speaks it.
+
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver},
+    time::Duration,
+};
+
+/// One `kestrel lsp` process and the framing a client writes.
+struct Client {
+    child: Child,
+    stdin: std::process::ChildStdin,
+    messages: Receiver<Value>,
+    reader: std::thread::JoinHandle<()>,
+}
+
+impl Client {
+    fn start(root: &Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .arg("lsp")
+            .arg("--root")
+            .arg(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("kestrel lsp starts");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        // A reader thread turns a pipe into a channel, so a server that never
+        // answers fails the test with a message instead of hanging it.
+        let (sender, messages) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            while let Some(message) = read(&mut stdout) {
+                if sender.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            messages,
+            reader,
+        }
+    }
+
+    fn send(&mut self, message: Value) {
+        let body = serde_json::to_string(&message).unwrap();
+        write!(self.stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    fn send_bytes(&mut self, bytes: &[u8]) {
+        self.stdin.write_all(bytes).unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    fn next(&mut self) -> Value {
+        self.messages
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the server answers")
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    /// The response to `id`, skipping the notifications that come first.
+    fn response(&mut self, id: u64) -> Value {
+        loop {
+            let message = self.next();
+            let answered = message.get("method").is_none()
+                && message.get("id").and_then(Value::as_u64) == Some(id);
+            if answered {
+                return message;
+            }
+        }
+    }
+
+    fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        self.response(id)
+    }
+
+    fn initialize(&mut self) -> Value {
+        let response = self.request(
+            1,
+            "initialize",
+            json!({
+                "capabilities": {
+                    "textDocument": {"documentSymbol": {"hierarchicalDocumentSymbolSupport": true}},
+                },
+            }),
+        );
+        self.notify("initialized", json!({}));
+        response
+    }
+
+    fn open(&mut self, uri: &str, text: &str) {
+        self.notify(
+            "textDocument/didOpen",
+            json!({
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "kestrel",
+                    "version": 1,
+                    "text": text,
+                },
+            }),
+        );
+    }
+
+    /// The diagnostics the server publishes for `uri`.
+    fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+        loop {
+            let message = self.next();
+            if message.get("method").and_then(Value::as_str)
+                != Some("textDocument/publishDiagnostics")
+            {
+                continue;
+            }
+            let params = &message["params"];
+            if params["uri"] != uri {
+                continue;
+            }
+            return params["diagnostics"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+        }
+    }
+
+    /// Shuts the server down, sends `exit`, and reports the process's code.
+    fn finish(mut self) -> i32 {
+        self.request(99, "shutdown", json!(null));
+        self.notify("exit", json!(null));
+        let status = self.child.wait().unwrap();
+        drop(self.stdin);
+        let _ = self.reader.join();
+        status.code().unwrap_or(-1)
+    }
+}
+
+/// One framed message, or `None` when the server closed its output.
+fn read(input: &mut impl BufRead) -> Option<Value> {
+    let mut length = None;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let header = line.trim_end_matches(['\r', '\n']);
+        if header.is_empty() {
+            break;
+        }
+        if let Some(value) = header.strip_prefix("Content-Length:") {
+            length = Some(value.trim().parse::<usize>().ok()?);
+        }
+    }
+    let mut body = vec![0; length?];
+    input.read_exact(&mut body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+fn root() -> kestrel::native::TemporaryDirectory {
+    kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap()
+}
+
+fn file_uri(directory: &kestrel::native::TemporaryDirectory, name: &str) -> String {
+    format!("file://{}", directory.path().join(name).display())
+}
+
+#[test]
+fn initialize_advertises_the_capabilities_a_client_uses() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    let response = client.initialize();
+    let capabilities = &response["result"]["capabilities"];
+    assert_eq!(capabilities["textDocumentSync"]["openClose"], true);
+    // 1 is full sync: every change carries the whole document.
+    assert_eq!(capabilities["textDocumentSync"]["change"], 1);
+    assert_eq!(capabilities["documentFormattingProvider"], true);
+    assert_eq!(capabilities["documentSymbolProvider"], true);
+    assert_eq!(capabilities["hoverProvider"], true);
+    assert_eq!(
+        capabilities["completionProvider"]["triggerCharacters"][0],
+        "."
+    );
+    assert_eq!(response["result"]["serverInfo"]["name"], "kestrel");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_type_error_is_published_with_its_code_and_range() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "plain.kes");
+    client.open(&uri, "let a : String = 1\n");
+    let diagnostics = client.diagnostics(&uri);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic["code"], "E_TYPE");
+    assert_eq!(diagnostic["source"], "kestrel");
+    // The `1` is the eighteenth character of the line, which is code unit 17
+    // when both counts start at zero.
+    assert_eq!(
+        diagnostic["range"],
+        json!({"start": {"line": 0, "character": 17}, "end": {"line": 0, "character": 18}})
+    );
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Expected String, found Int"),
+        "{diagnostic}"
+    );
+    // The hint follows the message, because LSP has no field for it.
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains("Use a value of the expected type"),
+        "{diagnostic}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn an_emoji_before_the_error_keeps_the_range_exact() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "emoji.kes");
+    let text = "let label := \"😀\"; let a : String = 1\n";
+    client.open(&uri, text);
+    let diagnostics = client.diagnostics(&uri);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic["code"], "E_TYPE");
+    // The `1` sits 35 characters into the line. The emoji before it is one
+    // character and two UTF-16 code units, so the protocol counts one more:
+    // 36 rather than the 35 a character count would give.
+    assert_eq!(
+        diagnostic["range"],
+        json!({"start": {"line": 0, "character": 36}, "end": {"line": 0, "character": 37}})
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn formatting_returns_one_edit_for_the_whole_document() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "unformatted.kes");
+    let text = "function add(a:Int,b:Int):Int{a+b}\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+    );
+    let edits = response["result"].as_array().expect("one edit");
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(
+        edits[0]["range"],
+        json!({
+            "start": {"line": 0, "character": 0},
+            "end": {"line": 1, "character": 0},
+        })
+    );
+    assert_eq!(
+        edits[0]["newText"],
+        "function add(a : Int, b : Int) : Int { a + b }\n"
+    );
+    // A buffer the formatter would not change gets no edit at all.
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "function add(a : Int) : Int = a\n"}],
+        }),
+    );
+    let response = client.request(
+        3,
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+    );
+    assert_eq!(response["result"], Value::Null);
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn document_symbols_list_the_declarations() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "outline.kes");
+    let text = concat!(
+        "/// Adds.\n",
+        "function add(a : Int, b : Int) : Int = a + b\n",
+        "class Point {\n",
+        "    new(x : Int) {\n",
+        "        final this.x : Int := x\n",
+        "    }\n",
+        "}\n",
+        "record Pair(first : Int, second : Int)\n",
+        "trait Shape {\n",
+        "    function area() : double\n",
+        "}\n",
+        "enum Color {\n",
+        "    Red,\n",
+        "    Blue,\n",
+        "}\n",
+        "const LIMIT : Int := 10\n",
+        "theorem refl(n : Int) : n = n { rfl }\n",
+    );
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    let symbols = response["result"].as_array().expect("a symbol list");
+    let found = symbols
+        .iter()
+        .map(|symbol| {
+            (
+                symbol["name"].as_str().unwrap().to_owned(),
+                symbol["kind"].as_u64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        vec![
+            // function, class, struct (record), interface (trait), enum,
+            // constant, function (theorem).
+            ("add".into(), 12),
+            ("Point".into(), 5),
+            ("Pair".into(), 23),
+            ("Shape".into(), 11),
+            ("Color".into(), 10),
+            ("LIMIT".into(), 14),
+            ("refl".into(), 12),
+        ]
+    );
+    // The outline range covers the declaration, the selection range its name.
+    let add = &symbols[0];
+    assert_eq!(
+        add["range"],
+        json!({"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 44}})
+    );
+    assert_eq!(
+        add["selectionRange"],
+        json!({"start": {"line": 1, "character": 9}, "end": {"line": 1, "character": 12}})
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn hover_shows_the_signature_and_the_documentation() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "hover.kes");
+    let text = "/// Doubles a number.\nfunction twice(n : Int) : Int = n * 2\n\nfunction use() : Int = twice(3)\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 3, "character": 24}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("twice : (n : Int) -> Int"), "{value}");
+    assert!(value.contains("Doubles a number."), "{value}");
+    assert_eq!(response["result"]["range"]["start"]["line"], 3);
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_change_republishes_diagnostics() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "change.kes");
+    client.open(&uri, "let a : Int = 1\n");
+    assert!(client.diagnostics(&uri).is_empty());
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "let a : String = 1\n"}],
+        }),
+    );
+    let diagnostics = client.diagnostics(&uri);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0]["code"], "E_TYPE");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn an_unknown_request_is_answered_and_the_server_stays_up() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    // A notification this server does not know is ignored without a reply.
+    client.notify("$/setTrace", json!({"value": "verbose"}));
+    let response = client.request(5, "textDocument/selectionRange", json!({}));
+    assert_eq!(response["error"]["code"], -32601);
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("selectionRange")
+    );
+    // Still answering: a second request gets a real result.
+    let response = client.request(
+        6,
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": "file:///nonexistent.kes"}}),
+    );
+    assert!(response["result"].is_array(), "{response}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_malformed_message_does_not_end_the_server() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    client.send_bytes(b"Content-Length: 12\r\n\r\n{\"id\": 0, 1}");
+    let error = client.next();
+    assert_eq!(error["error"]["code"], -32700);
+    assert_eq!(error["id"], Value::Null);
+    // A header that is not a header is refused the same way.
+    client.send_bytes(b"nonsense\r\n\r\n");
+    let error = client.next();
+    assert_eq!(error["error"]["code"], -32700);
+    // And the server still works.
+    let response = client.request(
+        2,
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": "file:///nonexistent.kes"}}),
+    );
+    assert!(response["result"].is_array(), "{response}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn exit_without_shutdown_reports_failure() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    client.notify("exit", json!(null));
+    let status = client.child.wait().unwrap();
+    assert_eq!(status.code(), Some(1));
+}
+
+#[test]
+fn a_closed_input_ends_the_server() {
+    let directory = root();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .arg("lsp")
+        .arg("--root")
+        .arg(directory.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn completion_after_a_dot_lists_the_class_members() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "member.kes");
+    // The buffer ends in `p.`, so it does not parse. The members still have to
+    // be the ones the checker recorded for `Point`.
+    let text = concat!(
+        "class Point {\n",
+        "    new(x : Int) {\n",
+        "        final this.x : Int := x\n",
+        "    }\n",
+        "    public function get() : Int = this.x\n",
+        "}\n",
+        "\n",
+        "function f(p : Point) : Int = p.",
+    );
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 7, "character": 32},
+        }),
+    );
+    let items = response["result"]["items"].as_array().expect("a list");
+    let found = items
+        .iter()
+        .map(|item| {
+            (
+                item["label"].as_str().unwrap().to_owned(),
+                item["kind"].as_u64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    // A method is 2 and a field is 5.
+    assert_eq!(found, vec![("get".into(), 2), ("x".into(), 5)]);
+    // Anywhere else the list is the keywords and the names in scope. A buffer
+    // that parses is needed for the second half: the checker stops at the first
+    // syntax error, so a broken buffer offers keywords only.
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "class Point {\n    new() { final this.x : Int := 0 }\n}\n"}],
+        }),
+    );
+    let response = client.request(
+        3,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": 0},
+        }),
+    );
+    let items = response["result"]["items"].as_array().expect("a list");
+    assert!(
+        items
+            .iter()
+            .any(|item| item["label"] == "function" && item["kind"] == 14),
+        "a keyword is offered"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item["label"] == "Point" && item["kind"] == 7),
+        "a class in scope is offered"
+    );
+    assert_eq!(client.finish(), 0);
+}
