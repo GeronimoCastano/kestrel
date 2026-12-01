@@ -1140,7 +1140,16 @@ fn native_command(
         );
         Ok(true)
     } else {
-        Ok(kestrel::native::run_with_args(&program, &arguments)?.success())
+        // A development run compiles into a temporary folder, so point the program
+        // at the package folder instead of making the user copy the files there.
+        let resource_root = if path == "-" {
+            root.to_owned()
+        } else {
+            kestrel::resources::package_root(Path::new(path))
+        };
+        // The program resolves against this folder, so name it the absolute way.
+        let resource_root = resource_root.canonical().unwrap_or(resource_root);
+        Ok(kestrel::native::run_with_args(&program, &arguments, Some(&resource_root))?.success())
     }
 }
 

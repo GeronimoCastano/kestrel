@@ -3289,16 +3289,27 @@ pub fn write_c(program: &Program, destination: &Path) -> Result<(), String> {
         .map_err(|e| format!("Cannot write {}: {e}", destination.display()))
 }
 pub fn run(program: &Program) -> Result<ExitStatus, String> {
-    run_with_args(program, &[])
+    run_with_args(program, &[], None)
 }
 
-pub fn run_with_args(program: &Program, arguments: &[String]) -> Result<ExitStatus, String> {
+/// Builds beside a temporary folder and runs. `resource_root` is the package folder
+/// a development run tells the program to look in, before its own executable folder.
+pub fn run_with_args(
+    program: &Program,
+    arguments: &[String],
+    resource_root: Option<&Path>,
+) -> Result<ExitStatus, String> {
     let temp = TemporaryDirectory::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
     let binary = executable_path(&temp.path.join("program"));
     build(program, &binary)?;
-    Command::new(&binary)
+    let mut command = Command::new(&binary);
+    command
         .args(arguments)
-        .envs(program_path(!program.python_sites.is_empty()).map(|path| ("PATH", path)))
+        .envs(program_path(!program.python_sites.is_empty()).map(|path| ("PATH", path)));
+    if let Some(root) = resource_root {
+        command.env("KESTREL_RESOURCE_ROOT", root);
+    }
+    command
         .status()
         .map_err(|e| launch_failure("Cannot execute compiled program", &e))
 }
@@ -5874,8 +5885,9 @@ fn emit_fs_resources(program: &Program, output: &mut String) {
     output.push_str("    const char *path = k_fs_resource_paths[index];\n");
     output.push_str("    return k_string_bytes(path, strlen(path));\n");
     output.push_str("}\n");
-    output
-        .push_str("/* The folder holding the running executable, with no trailing separator. */\n");
+    output.push_str(
+        "/* The folder holding the running executable, with its trailing separator kept. */\n",
+    );
     output.push_str(
         "static bool k_fs_executable_folder(char *buffer, size_t capacity, size_t *length) {\n",
     );
@@ -5901,15 +5913,34 @@ fn emit_fs_resources(program: &Program, output: &mut String) {
     output.push_str("    while (*length > 0 && buffer[*length - 1] != '/' && buffer[*length - 1] != '\\\\') --*length;\n");
     output.push_str("    return true;\n");
     output.push_str("}\n");
+    output.push_str("/* The folder a resource resolves against: KESTREL_RESOURCE_ROOT when it names\n   one, otherwise the folder of the running executable. */\n");
+    output.push_str(
+        "static bool k_fs_resource_base(char *buffer, size_t capacity, size_t *length) {\n",
+    );
+    output.push_str("    const char *root = getenv(\"KESTREL_RESOURCE_ROOT\");\n");
+    output.push_str("    if (root && root[0]) {\n");
+    output.push_str("        size_t size = strlen(root);\n");
+    output.push_str("        if (size >= capacity) return false;\n");
+    output.push_str("        memcpy(buffer, root, size);\n");
+    output.push_str("        if (buffer[size - 1] != '/' && buffer[size - 1] != '\\\\') {\n");
+    output.push_str("            if (size + 1 >= capacity) return false;\n");
+    output.push_str("            buffer[size++] = '/';\n");
+    output.push_str("        }\n");
+    output.push_str("        buffer[size] = 0;\n");
+    output.push_str("        *length = size;\n");
+    output.push_str("        return true;\n");
+    output.push_str("    }\n");
+    output.push_str("    return k_fs_executable_folder(buffer, capacity, length);\n");
+    output.push_str("}\n");
     output.push_str(
         "static bool k_fs_resource_resolve(int64_t index, KString *out, KError *error) {\n",
     );
     output.push_str("    if (index < 0 || (size_t)index >= K_FS_RESOURCE_COUNT) k_fatal(\"Resource index out of range\");\n");
     output.push_str("    char buffer[8192];\n");
     output.push_str("    size_t folder = 0;\n");
-    output.push_str("    if (!k_fs_executable_folder(buffer, sizeof buffer, &folder)) {\n");
+    output.push_str("    if (!k_fs_resource_base(buffer, sizeof buffer, &folder)) {\n");
     output.push_str("        KString declared = k_fs_resource_path(index);\n");
-    output.push_str("        KString pieces[] = { K_TEXT(\"Cannot find the executable folder for resource \"), declared };\n");
+    output.push_str("        KString pieces[] = { K_TEXT(\"Cannot find the folder for resource \"), declared };\n");
     output.push_str("        KString message = k_string_join(2, pieces);\n");
     output.push_str("        k_string_drop(&declared);\n");
     output.push_str("        *error = k_runtime_error(3, message);\n");
@@ -5922,7 +5953,9 @@ fn emit_fs_resources(program: &Program, output: &mut String) {
     output.push_str("    KString absolute = k_string_join(2, parts);\n");
     output.push_str("    if (!k_fs_exists(absolute)) {\n");
     output.push_str("        KString declared = k_fs_resource_path(index);\n");
-    output.push_str("        KString pieces[] = { K_TEXT(\"Cannot find the resource beside the executable: \"), declared };\n");
+    output.push_str(
+        "        KString pieces[] = { K_TEXT(\"Cannot find the resource: \"), declared };\n",
+    );
     output.push_str("        KString message = k_string_join(2, pieces);\n");
     output.push_str("        k_string_drop(&declared);\n");
     output.push_str("        k_string_drop(&absolute);\n");
@@ -5936,9 +5969,7 @@ fn emit_fs_resources(program: &Program, output: &mut String) {
     output.push_str("    if (index < 0 || (size_t)index >= K_FS_RESOURCE_COUNT) k_fatal(\"Resource index out of range\");\n");
     output.push_str("    char buffer[8192];\n");
     output.push_str("    size_t folder = 0;\n");
-    output.push_str(
-        "    if (!k_fs_executable_folder(buffer, sizeof buffer, &folder)) return false;\n",
-    );
+    output.push_str("    if (!k_fs_resource_base(buffer, sizeof buffer, &folder)) return false;\n");
     output.push_str("    const char *path = k_fs_resource_paths[index];\n");
     output.push_str(
         "    KString parts[] = { { buffer, folder, NULL }, { path, strlen(path), NULL } };\n",
