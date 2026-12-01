@@ -1,0 +1,1391 @@
+// std.kesdas.sql: a small SQL query engine over a DataFrame.
+//
+//     import std.kesdas
+//     import kesdas.sql
+//
+//     let sales := DataFrame([
+//         Series(["north", "south", "north"], name = "region"),
+//         Series([120, 80, 95], name = "units"),
+//     ])
+//     print(sql.run(sales, "SELECT region, SUM(units) AS units FROM sales GROUP BY region")?)
+//
+// `run` reads the query, checks it against the frame's columns, and runs it with the
+// DataFrame operations the query names: `filter` for WHERE, `groupBy` for GROUP BY,
+// `sortValues` for ORDER BY and `head` for LIMIT. A query reads one frame, so FROM
+// takes a placeholder name for the table and ignores it.
+//
+// The grammar is in docs/std/kesdas-sql.md: SELECT, FROM, WHERE, GROUP BY, ORDER BY
+// and LIMIT over the columns of one frame. Joins, subqueries and arithmetic are
+// refused by name instead of being misread.
+
+import std.kesdas.{Column, DataFrame, Series}
+
+// What can go wrong: the query does not parse, names a column the frame lacks, asks
+// for a form this engine does not carry, or fails while the frame runs it.
+public enum SqlError extends Error {
+    Parse(String)
+    UnknownColumn(String)
+    Unsupported(String)
+    Execution(String)
+}
+
+// ---------------------------------------------------------------- query text
+
+// Token kinds. An identifier is a word or a quoted name, and the rest is a value or
+// a mark of the grammar.
+const TOK_WORD : Int = 0
+
+const TOK_QUOTED : Int = 1
+
+const TOK_STRING : Int = 2
+
+const TOK_NUMBER : Int = 3
+
+const TOK_PUNCT : Int = 4
+
+const TOK_EOF : Int = 5
+
+// Select item kinds.
+const ITEM_STAR : Int = 0
+
+const ITEM_COLUMN : Int = 1
+
+const ITEM_AGG : Int = 2
+
+// Aggregate codes.
+const AGG_COUNT : Int = 0
+
+const AGG_SUM : Int = 1
+
+const AGG_AVG : Int = 2
+
+const AGG_MIN : Int = 3
+
+const AGG_MAX : Int = 4
+
+// Comparison codes.
+const OP_EQ : Int = 0
+
+const OP_NE : Int = 1
+
+const OP_LT : Int = 2
+
+const OP_LE : Int = 3
+
+const OP_GT : Int = 4
+
+const OP_GE : Int = 5
+
+// Operand kinds. A comparison has a column on one side and a value on the other.
+const VAL_COLUMN : Int = 0
+
+const VAL_INT : Int = 1
+
+const VAL_FLOAT : Int = 2
+
+const VAL_TEXT : Int = 3
+
+const VAL_BOOL : Int = 4
+
+// The placeholder column that makes one group out of the whole frame.
+const WHOLE_TAG : String = "__kesdas_sql_whole_frame"
+
+function positionText(at : Int) : String = "at position " + (at + 1).text()
+
+// describeToken names a token in a diagnostic: a word by itself, a literal by its kind.
+function describeToken(token : Token) : String =
+    if token.kind == TOK_EOF then "the end of the query"
+    else if token.kind == TOK_STRING then "a string literal"
+    else if token.kind == TOK_NUMBER then "the number " + token.text else "`" + token.text + "`"
+
+// isReserved reports a word that the grammar owns. Such a word names a column only
+// when it is written in double quotes, as in `"from"`.
+function isReserved(upper : String) : Bool =
+    upper == "SELECT" ||
+        upper == "FROM" ||
+        upper == "WHERE" ||
+        upper == "GROUP" ||
+        upper == "BY" ||
+        upper == "ORDER" ||
+        upper == "LIMIT" ||
+        upper == "AS" ||
+        upper == "AND" ||
+        upper == "OR" ||
+        upper == "IS" ||
+        upper == "NOT" ||
+        upper == "NULL" ||
+        upper == "ASC" ||
+        upper == "DESC" ||
+        upper == "DISTINCT" ||
+        upper == "HAVING" ||
+        upper == "UNION" ||
+        upper == "JOIN" ||
+        upper == "INNER" ||
+        upper == "LEFT" ||
+        upper == "RIGHT" ||
+        upper == "OUTER" || upper == "CROSS" || upper == "ON" || upper == "TRUE" || upper == "FALSE"
+
+// isClauseWord reports a word that starts or continues a clause of the grammar.
+function isClauseWord(upper : String) : Bool =
+    upper == "WHERE" ||
+        upper == "GROUP" ||
+        upper == "ORDER" || upper == "LIMIT" || upper == "FROM" || upper == "SELECT"
+
+// unsupportedClauseMessage names the clause this engine refuses, or gives "" for a
+// word that is not a clause at all.
+function unsupportedClauseMessage(upper : String) : String =
+    if upper == "JOIN" ||
+        upper == "INNER" ||
+        upper == "LEFT" || upper == "RIGHT" || upper == "OUTER" || upper == "CROSS" {
+            "joins are not supported; a query reads one frame"
+        } else if upper == "ON" {
+            "a JOIN condition is not supported; a query reads one frame"
+        } else if upper == "UNION" {
+            "UNION is not supported; run one query on each frame"
+        } else if upper == "HAVING" {
+            "HAVING is not supported; filter rows with WHERE before grouping"
+        } else if upper == "DISTINCT" {
+            "SELECT DISTINCT is not supported; GROUP BY gives the distinct rows"
+        } else {
+            ""
+        }
+
+function isAggregateWord(upper : String) : Bool =
+    upper == "COUNT" || upper == "SUM" || upper == "AVG" || upper == "MIN" || upper == "MAX"
+
+function aggregateCode(upper : String) : Int =
+    if upper == "SUM" then AGG_SUM
+    else if upper == "AVG" then AGG_AVG
+    else if upper == "MIN" then AGG_MIN else if upper == "MAX" then AGG_MAX else AGG_COUNT
+
+// statName writes an aggregate the way a person writes it in the query.
+function statName(stat : Int) : String =
+    if stat == AGG_SUM then "SUM"
+    else if stat == AGG_AVG then "AVG"
+    else if stat == AGG_MIN then "MIN" else if stat == AGG_MAX then "MAX" else "COUNT"
+
+// statWord is the name kesdas gives the same statistic.
+function statWord(stat : Int) : String =
+    if stat == AGG_SUM then "sum"
+    else if stat == AGG_AVG then "mean"
+    else if stat == AGG_MIN then "min" else if stat == AGG_MAX then "max" else "count"
+
+function isComparisonPunct(text : String) : Bool =
+    text == "=" ||
+        text == "!=" || text == "<>" || text == "<" || text == "<=" || text == ">" || text == ">="
+
+function comparisonOp(token : Token) : Int {
+    if token.kind != TOK_PUNCT {
+        return -1
+    }
+    if token.text == "=" {
+        return OP_EQ
+    }
+    if token.text == "!=" || token.text == "<>" {
+        return OP_NE
+    }
+    if token.text == "<" {
+        return OP_LT
+    }
+    if token.text == "<=" {
+        return OP_LE
+    }
+    if token.text == ">" {
+        return OP_GT
+    }
+    if token.text == ">=" {
+        return OP_GE
+    }
+    -1
+}
+
+// flipOperator turns `5 < units` into `units > 5`, so a literal may sit on either side.
+function flipOperator(op : Int) : Int =
+    if op == OP_LT then OP_GT
+    else if op == OP_LE then OP_GE
+    else if op == OP_GT then OP_LT else if op == OP_GE then OP_LE else op
+
+function isArithmeticPunct(text : String) : Bool =
+    text == "+" || text == "-" || text == "/" || text == "%"
+
+function isPlainPunct(text : String) : Bool =
+    text == "(" ||
+        text == ")" ||
+        text == "," ||
+        text == "*" ||
+        text == "+" || text == "-" || text == "/" || text == "%" || text == "." || text == ";"
+
+// ---------------------------------------------------------------- lexing
+
+// One piece of the query text. `at` is the 0-based position of the first character,
+// and `fraction` marks a number written with a decimal point.
+private class Token {
+    public final kind : Int
+    public final text : String
+    public final at : Int
+    public final whole : Int
+    public final real : double
+    public final fraction : Bool
+
+    new(kind : Int, text : String, at : Int, whole : Int, real : double, fraction : Bool) {
+        this.kind = kind
+        this.text = text
+        this.at = at
+        this.whole = whole
+        this.real = real
+        this.fraction = fraction
+    }
+}
+
+function isDigitChar(ch : String) : Bool {
+    let b := ch.byteAt(0)
+    b >= 48 && b <= 57
+}
+
+function digitValue(ch : String) : Int = ch.byteAt(0) - 48
+
+function isWordStart(ch : String) : Bool {
+    let b := ch.byteAt(0)
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b >= 128
+}
+
+function isWordPart(ch : String) : Bool = isWordStart(ch) || isDigitChar(ch)
+
+// Lexer turns the query text into tokens. White space separates tokens and is
+// otherwise ignored; a word is letters, digits and underscores, and an identifier
+// with anything else in it goes in double quotes.
+private class Lexer {
+    public final text : String
+    public var at : Int
+
+    new(text : String) {
+        this.text = text
+        this.at = 0
+    }
+
+    public mut function scan() : Array[Token] or Error {
+        let n := this.text.length()
+        let mut tokens : Array[Token] = Array.empty()
+        while this.at < n {
+            let ch := this.text[this.at]
+            if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
+                this.at += 1
+            } else if ch == "'" {
+                let token := this.readString()?
+                tokens.append(token)
+            } else if ch == "\"" {
+                let token := this.readQuoted()?
+                tokens.append(token)
+            } else if isDigitChar(ch) {
+                tokens.append(this.readNumber())
+            } else if isWordStart(ch) {
+                tokens.append(this.readWord())
+            } else {
+                let token := this.readPunct()?
+                tokens.append(token)
+            }
+        }
+        tokens.append(Token(TOK_EOF, "", n, 0, 0.0, false))
+        return tokens
+    }
+
+    // A single-quoted string, with `''` for a quote inside it.
+    public mut function readString() : Token or Error {
+        let start := this.at
+        let n := this.text.length()
+        let mut text := ""
+        let mut at := start + 1
+        while at < n {
+            let ch := this.text[at]
+            if ch == "'" {
+                if at + 1 < n && this.text[at + 1] == "'" {
+                    text = text + "'"
+                    at += 2
+                } else {
+                    this.at = at + 1
+                    return Token(TOK_STRING, text, start, 0, 0.0, false)
+                }
+            } else {
+                text = text + ch
+                at += 1
+            }
+        }
+        return SqlError.Parse(positionText(start) + ": the string literal is not closed")
+    }
+
+    // A double-quoted identifier, with `""` for a quote inside it.
+    public mut function readQuoted() : Token or Error {
+        let start := this.at
+        let n := this.text.length()
+        let mut text := ""
+        let mut at := start + 1
+        while at < n {
+            let ch := this.text[at]
+            if ch == "\"" {
+                if at + 1 < n && this.text[at + 1] == "\"" {
+                    text = text + "\""
+                    at += 2
+                } else {
+                    this.at = at + 1
+                    return Token(TOK_QUOTED, text, start, 0, 0.0, false)
+                }
+            } else {
+                text = text + ch
+                at += 1
+            }
+        }
+        return SqlError.Parse(positionText(start) + ": the quoted identifier is not closed")
+    }
+
+    // Digits, and a decimal point only when a digit follows it.
+    public mut function readNumber() : Token {
+        let start := this.at
+        let n := this.text.length()
+        let mut at := start
+        let mut whole := 0
+        while at < n && isDigitChar(this.text[at]) {
+            whole = whole * 10 + digitValue(this.text[at])
+            at += 1
+        }
+        let mut real := whole.toDouble()
+        let mut fraction := false
+        if at + 1 < n && this.text[at] == "." && isDigitChar(this.text[at + 1]) {
+            fraction = true
+            at += 1
+            let mut scale := 10.0
+            while at < n && isDigitChar(this.text[at]) {
+                real = real + digitValue(this.text[at]).toDouble() / scale
+                scale = scale * 10.0
+                at += 1
+            }
+        }
+        this.at = at
+        return Token(TOK_NUMBER, this.text.substring(start, at), start, whole, real, fraction)
+    }
+
+    public mut function readWord() : Token {
+        let start := this.at
+        let n := this.text.length()
+        let mut at := start
+        while at < n && isWordPart(this.text[at]) {
+            at += 1
+        }
+        this.at = at
+        return Token(TOK_WORD, this.text.substring(start, at), start, 0, 0.0, false)
+    }
+
+    // Operators, brackets and the comma. `!` and `=` alone are mistakes worth naming.
+    public mut function readPunct() : Token or Error {
+        let start := this.at
+        let n := this.text.length()
+        let ch := this.text[start]
+        if ch == "!" {
+            if start + 1 < n && this.text[start + 1] == "=" {
+                this.at = start + 2
+                return Token(TOK_PUNCT, "!=", start, 0, 0.0, false)
+            }
+            return SqlError.Parse(
+                positionText(start) + ": `!` is not an operator on its own; write `!=`",
+            )
+        }
+        if ch == "<" {
+            if start + 1 < n && this.text[start + 1] == "=" {
+                this.at = start + 2
+                return Token(TOK_PUNCT, "<=", start, 0, 0.0, false)
+            }
+            if start + 1 < n && this.text[start + 1] == ">" {
+                this.at = start + 2
+                return Token(TOK_PUNCT, "<>", start, 0, 0.0, false)
+            }
+            this.at = start + 1
+            return Token(TOK_PUNCT, "<", start, 0, 0.0, false)
+        }
+        if ch == ">" {
+            if start + 1 < n && this.text[start + 1] == "=" {
+                this.at = start + 2
+                return Token(TOK_PUNCT, ">=", start, 0, 0.0, false)
+            }
+            this.at = start + 1
+            return Token(TOK_PUNCT, ">", start, 0, 0.0, false)
+        }
+        if ch == "=" {
+            if start + 1 < n && this.text[start + 1] == "=" {
+                return SqlError.Parse(positionText(start) + ": write a single `=` for a comparison")
+            }
+            this.at = start + 1
+            return Token(TOK_PUNCT, "=", start, 0, 0.0, false)
+        }
+        if isPlainPunct(ch) {
+            this.at = start + 1
+            return Token(TOK_PUNCT, ch, start, 0, 0.0, false)
+        }
+        return SqlError.Parse(positionText(start) + ": `" + ch + "` is not part of a query")
+    }
+}
+
+// ---------------------------------------------------------------- the query
+
+// A column name with the position it was written at. It is built fresh, so it never
+// borrows the token array.
+private class Name {
+    public final text : String
+    public final at : Int
+
+    new(text : String, at : Int) {
+        this.text = text
+        this.at = at
+    }
+}
+
+// A value in a comparison: a column, a number, a string, or TRUE and FALSE.
+private class Operand {
+    public final kind : Int
+    public final text : String
+    public final whole : Int
+    public final real : double
+    public final flag : Bool
+    public final at : Int
+
+    new(kind : Int, text : String, whole : Int, real : double, flag : Bool, at : Int) {
+        this.kind = kind
+        this.text = text
+        this.whole = whole
+        this.real = real
+        this.flag = flag
+        this.at = at
+    }
+}
+
+// A WHERE condition. `Both` and `Either` are AND and OR, named this way so the words
+// stay free for the query language.
+private enum Pred {
+    Compare(Operand, Int, Operand),
+    IsNull(Operand, Bool),
+    Both(Pred, Pred),
+    Either(Pred, Pred),
+}
+
+// One item of the select list. `star` holds the position of `*` and is expanded to
+// the frame's columns before the query runs.
+private class SelectItem {
+    public final kind : Int
+    public final name : String
+    public final stat : Int
+    public final output : String
+    public final at : Int
+
+    new(kind : Int, name : String, stat : Int, output : String, at : Int) {
+        this.kind = kind
+        this.name = name
+        this.stat = stat
+        this.output = output
+        this.at = at
+    }
+}
+
+// One ORDER BY item: a selected output column, or a 1-based ordinal into the select
+// list, which the check turns into the column name.
+private class SortKey {
+    public final name : String
+    public final ordinal : Int
+    public final ascending : Bool
+    public final at : Int
+
+    new(name : String, ordinal : Int, ascending : Bool, at : Int) {
+        this.name = name
+        this.ordinal = ordinal
+        this.ascending = ascending
+        this.at = at
+    }
+}
+
+private class Query {
+    public final items : List[SelectItem]
+    public final condition : Option[Pred]
+    public final keys : List[String]
+    public final orders : List[SortKey]
+    public final limit : Int
+
+    new(
+        items : List[SelectItem],
+        move condition : Option[Pred],
+        keys : List[String],
+        orders : List[SortKey],
+        limit : Int,
+    ) {
+        this.items = items
+        this.condition = condition
+        this.keys = keys
+        this.orders = orders
+        this.limit = limit
+    }
+
+    public function hasAggregates() : Bool = this.items.any(item => item.kind == ITEM_AGG)
+
+    public function outputNames() : List[String] = [item.output for item in this.items]
+}
+
+// ---------------------------------------------------------------- parsing
+
+// Parser is a recursive descent over the tokens. Every refusal names its position in
+// the query text, so the diagnostic points at the word that caused it.
+private class Parser {
+    public var tokens : Array[Token]
+    public var at : Int
+
+    new(move tokens : Array[Token]) {
+        this.tokens = tokens
+        this.at = 0
+    }
+
+    public function peek() : Token = this.tokens[this.at]
+
+    // nextIsPunct looks one token ahead, which tells `COUNT(` from a column named count.
+    public function nextIsPunct(text : String) : Bool {
+        if this.at + 1 >= this.tokens.length() {
+            return false
+        }
+        let following := this.tokens[this.at + 1]
+        following.kind == TOK_PUNCT && following.text == text
+    }
+
+    public function atWord(word : String) : Bool {
+        let token := this.peek()
+        token.kind == TOK_WORD && token.text.toUpper() == word
+    }
+
+    public function atPunct(text : String) : Bool {
+        let token := this.peek()
+        token.kind == TOK_PUNCT && token.text == text
+    }
+
+    public mut function expectKeyword(word : String, context : String) : void or Error {
+        if this.atWord(word) {
+            this.at += 1
+            return
+        }
+        let token := this.peek()
+        return SqlError.Parse(
+            positionText(token.at) +
+                ": expected " + word + " " + context + ", found " + describeToken(token),
+        )
+    }
+
+    public mut function expectPunct(text : String) : void or Error {
+        if this.atPunct(text) {
+            this.at += 1
+            return
+        }
+        let token := this.peek()
+        return SqlError.Parse(
+            positionText(token.at) + ": expected `" + text + "`, found " + describeToken(token),
+        )
+    }
+
+    // A bare word that is not a keyword, or a double-quoted name.
+    public mut function parseName(what : String) : Name or Error {
+        let token := this.peek()
+        if token.kind == TOK_QUOTED {
+            this.at += 1
+            return Name(token.text, token.at)
+        }
+        if token.kind == TOK_WORD {
+            if isReserved(token.text.toUpper()) {
+                return SqlError.Parse(
+                    positionText(token.at) +
+                        ": expected " +
+                        what +
+                        ", but `" +
+                        token.text + "` is a keyword here; write the name in double quotes",
+                )
+            }
+            this.at += 1
+            return Name(token.text, token.at)
+        }
+        return SqlError.Parse(
+            positionText(token.at) + ": expected " + what + ", found " + describeToken(token),
+        )
+    }
+
+    // The name after AS, or "" when the item has none.
+    public mut function readAlias() : String or Error {
+        if !this.atWord("AS") {
+            return ""
+        }
+        this.at += 1
+        let named := this.parseName("an alias after AS")?
+        return named.text
+    }
+
+    public mut function parseQuery() : Query or Error {
+        let first := this.peek()
+        if first.kind == TOK_EOF {
+            return SqlError.Parse("at position 1: the query is empty")
+        }
+        if first.kind != TOK_WORD {
+            return SqlError.Parse(
+                positionText(first.at) +
+                    ": a query starts with SELECT, found " + describeToken(first),
+            )
+        }
+        let opening := first.text.toUpper()
+        if opening != "SELECT" {
+            if opening == "INSERT" ||
+                opening == "UPDATE" ||
+                opening == "DELETE" || opening == "CREATE" || opening == "DROP" {
+                    return SqlError.Unsupported(
+                        positionText(first.at) +
+                            ": only SELECT is supported; a query reads a frame and never changes it",
+                    )
+                }
+            return SqlError.Parse(
+                positionText(first.at) + ": a query starts with SELECT, found `" + first.text + "`",
+            )
+        }
+        this.at += 1
+        let items := this.parseItems()?
+        this.expectKeyword("FROM", "after the selected columns")?
+        let table := this.parseName("a table name after FROM")?
+        let stray := this.peek()
+        if stray.kind == TOK_PUNCT && stray.text == "," {
+            return SqlError.Unsupported(
+                positionText(stray.at) + ": a query reads one frame; joins are not supported",
+            )
+        }
+        if stray.kind == TOK_WORD {
+            let upper := stray.text.toUpper()
+            let clause := unsupportedClauseMessage(upper)
+            if clause != "" {
+                return SqlError.Unsupported(positionText(stray.at) + ": " + clause)
+            }
+            if !isClauseWord(upper) {
+                return SqlError.Unsupported(
+                    positionText(stray.at) +
+                        ": a table alias is not supported; the query reads `" +
+                        table.text + "` itself",
+                )
+            }
+        }
+        let mut condition : Option[Pred] = None
+        if this.atWord("WHERE") {
+            this.at += 1
+            let parsed := this.parseOr()?
+            condition = Some(parsed)
+        }
+        let mut keys : List[String] = []
+        if this.atWord("GROUP") {
+            this.at += 1
+            this.expectKeyword("BY", "after GROUP")?
+            keys = this.parseGroupKeys()?
+        }
+        let mut orders : List[SortKey] = []
+        if this.atWord("ORDER") {
+            this.at += 1
+            this.expectKeyword("BY", "after ORDER")?
+            orders = this.parseOrders()?
+        }
+        let mut limit := -1
+        if this.atWord("LIMIT") {
+            this.at += 1
+            let token := this.peek()
+            if token.kind != TOK_NUMBER || token.fraction {
+                return SqlError.Parse(
+                    positionText(token.at) +
+                        ": LIMIT takes a whole number of rows, such as LIMIT 10",
+                )
+            }
+            limit = token.whole
+            this.at += 1
+        }
+        this.finishQuery()?
+        return Query(items, condition, keys, orders, limit)
+    }
+
+    // Anything left over is either a refused clause or a mistake.
+    public mut function finishQuery() : void or Error {
+        let token := this.peek()
+        if token.kind == TOK_EOF {
+            return
+        }
+        if token.kind == TOK_PUNCT && token.text == ";" {
+            this.at += 1
+            let after := this.peek()
+            if after.kind != TOK_EOF {
+                return SqlError.Parse(positionText(after.at) + ": one statement per query")
+            }
+            return
+        }
+        if token.kind == TOK_WORD {
+            let upper := token.text.toUpper()
+            let clause := unsupportedClauseMessage(upper)
+            if clause != "" {
+                return SqlError.Unsupported(positionText(token.at) + ": " + clause)
+            }
+            if isClauseWord(upper) {
+                return SqlError.Parse(
+                    positionText(token.at) +
+                        ": `" +
+                        token.text +
+                        "` is out of place; the clauses go SELECT, FROM, WHERE, GROUP BY, ORDER BY, LIMIT",
+                )
+            }
+        }
+        return SqlError.Parse(
+            positionText(token.at) + ": unexpected " + describeToken(token) + " after the query",
+        )
+    }
+
+    public mut function parseItems() : List[SelectItem] or Error {
+        let first := this.parseItem()?
+        let mut items : List[SelectItem] = [first]
+        while this.atPunct(",") {
+            this.at += 1
+            let item := this.parseItem()?
+            items = items + [item]
+        }
+        return items
+    }
+
+    public mut function parseItem() : SelectItem or Error {
+        let token := this.peek()
+        if token.kind == TOK_PUNCT && token.text == "*" {
+            this.at += 1
+            return SelectItem(ITEM_STAR, "", -1, "", token.at)
+        }
+        if token.kind == TOK_WORD {
+            let upper := token.text.toUpper()
+            let refused := unsupportedClauseMessage(upper)
+            if refused != "" && !isAggregateWord(upper) {
+                return SqlError.Unsupported(positionText(token.at) + ": " + refused)
+            }
+            if isAggregateWord(upper) && this.nextIsPunct("(") {
+                return this.parseAggregate()?
+            }
+        }
+        let name := this.parseName("a column name")?
+        let following := this.peek()
+        if following.kind == TOK_PUNCT && isArithmeticPunct(following.text) {
+            return SqlError.Unsupported(
+                positionText(following.at) +
+                    ": arithmetic is not supported; select a column, an aggregate or `*`",
+            )
+        }
+        if following.kind == TOK_PUNCT && following.text == "." {
+            return SqlError.Unsupported(
+                positionText(following.at) +
+                    ": a qualified name such as `" +
+                    name.text +
+                    ".x` is not supported; the frame has no alias, so name the column on its own",
+            )
+        }
+        let named := this.readAlias()?
+        return SelectItem(
+            ITEM_COLUMN,
+            name.text,
+            -1,
+            if named == "" then name.text else named,
+            name.at,
+        )
+    }
+
+    public mut function parseAggregate() : SelectItem or Error {
+        let word := this.peek()
+        let stat := aggregateCode(word.text.toUpper())
+        this.at += 1
+        this.expectPunct("(")?
+        let inner := this.peek()
+        if inner.kind == TOK_PUNCT && inner.text == "*" {
+            if stat != AGG_COUNT {
+                return SqlError.Unsupported(
+                    positionText(inner.at) +
+                        ": only COUNT takes `*`; " + statName(stat) + " needs a column",
+                )
+            }
+            this.at += 1
+            this.expectPunct(")")?
+            let named := this.readAlias()?
+            return SelectItem(ITEM_AGG, "", stat, named, word.at)
+        }
+        if inner.kind == TOK_PUNCT && inner.text == "(" {
+            return SqlError.Unsupported(
+                positionText(inner.at) +
+                    ": a subquery is not supported; an aggregate takes a column name",
+            )
+        }
+        let column := this.parseName("a column name inside the aggregate")?
+        this.expectPunct(")")?
+        let named := this.readAlias()?
+        return SelectItem(ITEM_AGG, column.text, stat, named, word.at)
+    }
+
+    public mut function parseGroupKeys() : List[String] or Error {
+        let first := this.parseName("a column name after GROUP BY")?
+        let mut keys : List[String] = [first.text]
+        while this.atPunct(",") {
+            this.at += 1
+            let name := this.parseName("a column name after GROUP BY")?
+            keys = keys + [name.text]
+        }
+        return keys
+    }
+
+    public mut function parseOrders() : List[SortKey] or Error {
+        let first := this.parseOrder()?
+        let mut orders : List[SortKey] = [first]
+        while this.atPunct(",") {
+            this.at += 1
+            let order := this.parseOrder()?
+            orders = orders + [order]
+        }
+        return orders
+    }
+
+    public mut function parseOrder() : SortKey or Error {
+        let token := this.peek()
+        let mut name := ""
+        let mut ordinal := -1
+        if token.kind == TOK_NUMBER && !token.fraction {
+            ordinal = token.whole
+            this.at += 1
+        } else if token.kind == TOK_WORD &&
+            (token.text.toUpper() == "ASC" || token.text.toUpper() == "DESC") {
+                return SqlError.Parse(
+                    positionText(token.at) +
+                        ": expected a column name or a number after ORDER BY, found `" +
+                        token.text + "`",
+                )
+            } else {
+                let parsed := this.parseName("a column name or a number after ORDER BY")?
+                name = parsed.text
+            }
+        let mut ascending := true
+        if this.atWord("ASC") {
+            this.at += 1
+        } else if this.atWord("DESC") {
+            this.at += 1
+            ascending = false
+        }
+        return SortKey(name, ordinal, ascending, token.at)
+    }
+
+    public mut function parseOr() : Pred or Error {
+        let mut left := this.parseAnd()?
+        while this.atWord("OR") {
+            this.at += 1
+            let right := this.parseAnd()?
+            left = Either(left, right)
+        }
+        return left
+    }
+
+    public mut function parseAnd() : Pred or Error {
+        let mut left := this.parseUnary()?
+        while this.atWord("AND") {
+            this.at += 1
+            let right := this.parseUnary()?
+            left = Both(left, right)
+        }
+        return left
+    }
+
+    // A condition, or a parenthesized group of conditions.
+    public mut function parseUnary() : Pred or Error {
+        let token := this.peek()
+        if token.kind == TOK_PUNCT && token.text == "(" {
+            let following := this.tokens[this.at + 1]
+            if following.kind == TOK_WORD && following.text.toUpper() == "SELECT" {
+                return SqlError.Unsupported(
+                    positionText(token.at) +
+                        ": a subquery is not supported; a query reads one frame",
+                )
+            }
+            this.at += 1
+            let inner := this.parseOr()?
+            let close := this.peek()
+            if close.kind == TOK_PUNCT && isComparisonPunct(close.text) {
+                return SqlError.Parse(
+                    positionText(close.at) +
+                        ": put the comparison inside the parentheses, as `(units > 100)`",
+                )
+            }
+            this.expectPunct(")")?
+            return inner
+        }
+        return this.parseComparison()
+    }
+
+    public mut function parseComparison() : Pred or Error {
+        let left := this.parseOperand()?
+        let token := this.peek()
+        if token.kind == TOK_WORD && token.text.toUpper() == "IS" {
+            this.at += 1
+            let mut negated := false
+            if this.atWord("NOT") {
+                this.at += 1
+                negated = true
+            }
+            if !this.atWord("NULL") {
+                let suffix := if negated then "IS NOT" else "IS"
+                let found := this.peek()
+                return SqlError.Parse(
+                    positionText(found.at) +
+                        ": expected NULL after " + suffix + ", found " + describeToken(found),
+                )
+            }
+            this.at += 1
+            if left.kind != VAL_COLUMN {
+                return SqlError.Parse(
+                    positionText(left.at) + ": IS NULL tests a column, not a value",
+                )
+            }
+            return IsNull(left, negated)
+        }
+        let op := comparisonOp(token)
+        if op < 0 {
+            if token.kind == TOK_PUNCT && isArithmeticPunct(token.text) {
+                return SqlError.Unsupported(
+                    positionText(token.at) +
+                        ": arithmetic is not supported; compare a column directly with a number or a string",
+                )
+            }
+            return SqlError.Parse(
+                positionText(token.at) +
+                    ": expected a comparison here; a WHERE condition compares a column with =, !=, <, <=, > or >=, or tests IS NULL",
+            )
+        }
+        this.at += 1
+        let right := this.parseOperand()?
+        return Compare(left, op, right)
+    }
+
+    public mut function parseOperand() : Operand or Error {
+        let token := this.peek()
+        if token.kind == TOK_NUMBER {
+            this.at += 1
+            if token.fraction {
+                return Operand(VAL_FLOAT, "", 0, token.real, false, token.at)
+            }
+            return Operand(VAL_INT, "", token.whole, 0.0, false, token.at)
+        }
+        if token.kind == TOK_STRING {
+            this.at += 1
+            return Operand(VAL_TEXT, token.text, 0, 0.0, false, token.at)
+        }
+        if token.kind == TOK_QUOTED {
+            this.at += 1
+            return Operand(VAL_COLUMN, token.text, 0, 0.0, false, token.at)
+        }
+        if token.kind == TOK_PUNCT && token.text == "(" {
+            let following := this.tokens[this.at + 1]
+            if following.kind == TOK_WORD && following.text.toUpper() == "SELECT" {
+                return SqlError.Unsupported(
+                    positionText(token.at) +
+                        ": a subquery is not supported; a query reads one frame",
+                )
+            }
+            return SqlError.Unsupported(
+                positionText(token.at) +
+                    ": a parenthesized value is not supported; put the whole condition in parentheses, as `(units > 100)`",
+            )
+        }
+        if token.kind == TOK_WORD {
+            let upper := token.text.toUpper()
+            if upper == "TRUE" || upper == "FALSE" {
+                this.at += 1
+                return Operand(VAL_BOOL, "", 0, 0.0, upper == "TRUE", token.at)
+            }
+            if isAggregateWord(upper) && this.nextIsPunct("(") {
+                return SqlError.Unsupported(
+                    positionText(token.at) +
+                        ": an aggregate is not allowed in WHERE; aggregates run after filtering, so put it in the select list",
+                )
+            }
+            if isReserved(upper) {
+                let refused := unsupportedClauseMessage(upper)
+                if refused != "" {
+                    return SqlError.Unsupported(positionText(token.at) + ": " + refused)
+                }
+                return SqlError.Parse(
+                    positionText(token.at) +
+                        ": expected a column name or a value, but `" +
+                        token.text + "` is a keyword here",
+                )
+            }
+            this.at += 1
+            return Operand(VAL_COLUMN, token.text, 0, 0.0, false, token.at)
+        }
+        return SqlError.Parse(
+            positionText(token.at) +
+                ": expected a column name or a value, found " + describeToken(token),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- checking
+
+function unknownColumnError(name : String, at : Int, frame : DataFrame) : SqlError =
+    SqlError.UnknownColumn(
+        positionText(at) +
+            ": no column named `" + name + "`; the frame has " + frame.names.join(", "),
+    )
+
+function dtypeWord(dtype : String) : String =
+    if dtype == "str" then "text" else if dtype == "bool" then "true or false" else "numbers"
+
+// checkQuery settles everything that can be settled before the frame runs: it expands
+// `*`, fills in the names of the aggregates, refuses an aggregate beside an ungrouped
+// column, and turns ORDER BY ordinals into column names.
+function checkQuery(move query : Query, frame : DataFrame) : Query or Error {
+    let mut expanded : List[SelectItem] = []
+    for (item in query.items) {
+        if item.kind == ITEM_STAR {
+            if frame.names.isEmpty() {
+                return SqlError.Execution("the frame has no columns, so `*` selects nothing")
+            }
+            for (name in frame.names) {
+                expanded = expanded + [SelectItem(ITEM_COLUMN, name, -1, name, item.at)]
+            }
+        } else {
+            expanded =
+                expanded + [SelectItem(item.kind, item.name, item.stat, item.output, item.at)]
+        }
+    }
+    let mut items : List[SelectItem] = []
+    for (item in expanded) {
+        if item.kind == ITEM_COLUMN {
+            if !frame.hasColumn(item.name) {
+                return unknownColumnError(item.name, item.at, frame)
+            }
+            items = items + [SelectItem(item.kind, item.name, item.stat, item.output, item.at)]
+        } else {
+            let output :=
+                if item.output != "" then item.output
+                else if item.name == "" then "count" else statWord(item.stat) + "_" + item.name
+            if item.name != "" {
+                if !frame.hasColumn(item.name) {
+                    return unknownColumnError(item.name, item.at, frame)
+                }
+                if item.stat == AGG_SUM || item.stat == AGG_AVG {
+                    let dtype := frame.col(item.name)?.dtype()
+                    if dtype == "str" || dtype == "bool" {
+                        return SqlError.Execution(
+                            positionText(item.at) +
+                                ": " +
+                                statName(item.stat) +
+                                " needs a column of numbers, but `" +
+                                item.name + "` holds " + dtypeWord(dtype),
+                        )
+                    }
+                }
+            }
+            items = items + [SelectItem(ITEM_AGG, item.name, item.stat, output, item.at)]
+        }
+    }
+    let outputs := [item.output for item in items]
+    let seen : MutSet[String] = MutSet()
+    for (item in items) {
+        if seen.contains(item.output) {
+            return SqlError.Parse(
+                positionText(item.at) +
+                    ": two output columns are named `" +
+                    item.output + "`; give one of them an alias with AS",
+            )
+        }
+        let own := item.output
+        seen.add(own)
+    }
+    for (key in query.keys) {
+        if !frame.hasColumn(key) {
+            return unknownColumnError(key, 0, frame)
+        }
+    }
+    if query.keys.isEmpty() {
+        for (item in items) {
+            if item.kind == ITEM_COLUMN && query.hasAggregates() {
+                return SqlError.Unsupported(
+                    positionText(item.at) +
+                        ": the column `" +
+                        item.name +
+                        "` is selected beside an aggregate, so the query needs GROUP BY " +
+                        item.name,
+                )
+            }
+        }
+    } else {
+        for (item in items) {
+            if item.kind == ITEM_COLUMN && !query.keys.contains(item.name) {
+                return SqlError.Unsupported(
+                    positionText(item.at) +
+                        ": the column `" +
+                        item.name + "` is neither grouped nor aggregated; add it to GROUP BY",
+                )
+            }
+        }
+    }
+    let mut orders : List[SortKey] = []
+    for (order in query.orders) {
+        if order.ordinal >= 0 {
+            if order.ordinal < 1 || order.ordinal > outputs.length() {
+                return SqlError.Parse(
+                    positionText(order.at) +
+                        ": ORDER BY " +
+                        order.ordinal.text() +
+                        " is out of range; the query has " +
+                        outputs.length().text() +
+                        (if outputs.length() == 1 then " output column" else " output columns"),
+                )
+            }
+            let resolved := outputs.toArray()[order.ordinal - 1]
+            orders = orders + [SortKey(resolved, order.ordinal, order.ascending, order.at)]
+        } else if !outputs.contains(order.name) {
+            return SqlError.Parse(
+                positionText(order.at) +
+                    ": `" +
+                    order.name +
+                    "` is not an output column; ORDER BY takes a selected column or its 1-based ordinal",
+            )
+        } else {
+            orders = orders + [SortKey(order.name, order.ordinal, order.ascending, order.at)]
+        }
+    }
+    return Query(items, query.condition, query.keys, orders, query.limit)
+}
+
+// ---------------------------------------------------------------- running
+
+function nanValue() : double = 0.0 / 0.0
+
+function columnOf(table : DataFrame, value : Operand) : Series or Error {
+    if value.kind != VAL_COLUMN {
+        return SqlError.Parse(positionText(value.at) + ": expected a column name")
+    }
+    if !table.hasColumn(value.text) {
+        return unknownColumnError(value.text, value.at, table)
+    }
+    return table.col(value.text)?
+}
+
+function compareInt(series : Series, op : Int, n : Int) : Series =
+    if op == OP_EQ then series.eq(n)
+    else if op == OP_NE then series.ne(n)
+    else if op == OP_LT then series.lt(n)
+    else if op == OP_LE then series.le(n) else if op == OP_GT then series.gt(n) else series.ge(n)
+
+function compareFloat(series : Series, op : Int, x : double) : Series =
+    if op == OP_EQ then series.eq(x)
+    else if op == OP_NE then series.ne(x)
+    else if op == OP_LT then series.lt(x)
+    else if op == OP_LE then series.le(x) else if op == OP_GT then series.gt(x) else series.ge(x)
+
+function compareText(series : Series, op : Int, text : String) : Series =
+    if op == OP_EQ then series.eq(text)
+    else if op == OP_NE then series.ne(text)
+    else if op == OP_LT then series.lt(text)
+    else if op == OP_LE then series.le(text)
+    else if op == OP_GT then series.gt(text) else series.ge(text)
+
+// compareWith builds the mask of one comparison. The kind of the column decides which
+// comparison kesdas can make, and a mismatch is named rather than answered with false.
+function compareWith(series : Series, op : Int, value : Operand) : Series or Error {
+    let dtype := series.dtype()
+    if value.kind == VAL_TEXT {
+        if dtype != "str" {
+            return SqlError.Execution(
+                positionText(value.at) +
+                    ": `" +
+                    series.name +
+                    "` holds " + dtypeWord(dtype) + ", so it cannot be compared with a string",
+            )
+        }
+        return compareText(series, op, value.text)
+    }
+    if value.kind == VAL_BOOL {
+        if dtype != "bool" {
+            let written := if value.flag then "TRUE" else "FALSE"
+            return SqlError.Execution(
+                positionText(value.at) +
+                    ": `" +
+                    series.name +
+                    "` holds " + dtypeWord(dtype) + ", so it cannot be compared with " + written,
+            )
+        }
+        if op != OP_EQ && op != OP_NE {
+            return SqlError.Execution(
+                positionText(value.at) + ": TRUE and FALSE compare with = and != only",
+            )
+        }
+        return if op == OP_EQ then series.eq(value.flag) else series.ne(value.flag)
+    }
+    if dtype == "str" || dtype == "bool" {
+        return SqlError.Execution(
+            positionText(value.at) +
+                ": `" +
+                series.name +
+                "` holds " + dtypeWord(dtype) + ", so it cannot be compared with a number",
+        )
+    }
+    if value.kind == VAL_FLOAT {
+        return compareFloat(series, op, value.real)
+    }
+    return compareInt(series, op, value.whole)
+}
+
+// compareMask puts the column on the left, so a literal may be written on either side.
+function compareMask(table : DataFrame, left : Operand, op : Int, right : Operand) : Series or Error {
+    if left.kind == VAL_COLUMN && right.kind == VAL_COLUMN {
+        return SqlError.Unsupported(
+            positionText(left.at) +
+                ": comparing two columns is not supported; compare a column with a number or a string",
+        )
+    }
+    if left.kind != VAL_COLUMN && right.kind != VAL_COLUMN {
+        return SqlError.Parse(positionText(left.at) + ": a comparison needs a column on one side")
+    }
+    if right.kind == VAL_COLUMN {
+        let column := columnOf(table, right)?
+        return compareWith(column, flipOperator(op), left)
+    }
+    let column := columnOf(table, left)?
+    return compareWith(column, op, right)
+}
+
+function predicateMask(table : DataFrame, pred : Pred) : Series or Error = match pred {
+    Compare(left, op, right) => compareMask(table, left, op, right)?,
+    IsNull(value, negated) => {
+        let column := columnOf(table, value)?
+        if negated then column.notNa() else column.isNa()
+    },
+    Both(first, second) => {
+        let left := predicateMask(table, first)?
+        let right := predicateMask(table, second)?
+        left.both(right)
+    },
+    Either(first, second) => {
+        let left := predicateMask(table, first)?
+        let right := predicateMask(table, second)?
+        left.either(right)
+    },
+}
+
+// finishFrame applies ORDER BY and then LIMIT, in that order.
+function finishFrame(move table : DataFrame, query : Query) : DataFrame or Error {
+    let mut out := table
+    if !query.orders.isEmpty() {
+        let names := [order.name for order in query.orders]
+        let ascending := [order.ascending for order in query.orders]
+        out = out.sortValues(names, ascending)?
+    }
+    if query.limit >= 0 {
+        out = out.head(query.limit)
+    }
+    return out
+}
+
+// projectFrame is SELECT over the frame's own rows: `select` when the names do not
+// change, and the renamed columns otherwise.
+function projectFrame(table : DataFrame, query : Query) : DataFrame or Error {
+    let sources := [item.name for item in query.items]
+    let outputs := query.outputNames()
+    if sources == outputs {
+        let picked := table.select(sources)?
+        return finishFrame(picked, query)
+    }
+    let mut names : Array[String] = Array.empty()
+    let mut columns : Array[Column] = Array.empty()
+    for (item in query.items) {
+        let column := table.col(item.name)?
+        names.append(item.output)
+        columns.append(column.data.copy())
+    }
+    let out := DataFrame(names.toList(), columns, table.index.copy(), table.indexName)
+    return finishFrame(out, query)
+}
+
+// The (column, statistic) pairs the aggregates need, without repeats.
+function aggregateSpecs(query : Query) : List[(String, String)] {
+    let seen : MutSet[String] = MutSet()
+    let mut specs : List[(String, String)] = []
+    for (item in query.items) {
+        if item.kind == ITEM_AGG && item.name != "" {
+            let key := item.name + "_" + statWord(item.stat)
+            if !seen.contains(key) {
+                let own := key
+                seen.add(own)
+                specs = specs + [(item.name, statWord(item.stat))]
+            }
+        }
+    }
+    return specs
+}
+
+// A whole-frame aggregate over no rows still gives one row, as SQL does: counts are
+// zero and the other statistics are missing.
+function emptyAggregateColumn(item : SelectItem) : Column =
+    if item.stat == AGG_COUNT then Column.ints([0]) else Column.floats([nanValue()])
+
+// aggregateFrame is GROUP BY, and the same machinery when there is no GROUP BY: a
+// placeholder column then puts every row in one group.
+function aggregateFrame(table : DataFrame, query : Query) : DataFrame or Error {
+    let mut source := table.copy()
+    let keys := if query.keys.isEmpty() {
+        source = table.assign(WHOLE_TAG, 0)
+        [WHOLE_TAG]
+    } else {
+        query.keys
+    }
+    if query.keys.isEmpty() && table.length() == 0 {
+        let mut names : Array[String] = Array.empty()
+        let mut columns : Array[Column] = Array.empty()
+        for (item in query.items) {
+            names.append(item.output)
+            columns.append(emptyAggregateColumn(item))
+        }
+        let out := DataFrame(names.toList(), columns, Column.ints([0]), "")
+        return finishFrame(out, query)
+    }
+    let grouped := source.groupBy(keys)?
+    let base := grouped.agg(aggregateSpecs(query))
+    let frame := if keys.length() == 1 then base.resetIndex() else base
+    let mut names : Array[String] = Array.empty()
+    let mut columns : Array[Column] = Array.empty()
+    for (item in query.items) {
+        if item.kind == ITEM_COLUMN {
+            let column := frame.col(item.name)?
+            names.append(item.output)
+            columns.append(column.data.copy())
+        } else if item.name == "" {
+            let sizes := grouped.size()
+            names.append(item.output)
+            columns.append(sizes.data.copy())
+        } else {
+            let column := frame.col(item.name + "_" + statWord(item.stat))?
+            names.append(item.output)
+            columns.append(column.data.copy())
+        }
+    }
+    let out := DataFrame(names.toList(), columns, frame.index.copy(), "")
+    return finishFrame(out, query)
+}
+
+// run answers one SQL query over `frame`. The table in FROM is a placeholder: the
+// query reads the frame it is given, whatever the query calls it.
+public function run(frame : DataFrame, text : String) : DataFrame or Error {
+    if frame.names.isEmpty() {
+        return SqlError.Execution("the frame has no columns, so there is nothing to query")
+    }
+    let tokens := Lexer(text).scan()?
+    let query := Parser(tokens).parseQuery()?
+    let checked := checkQuery(query, frame)?
+    let mut table := frame.copy()
+    match checked.condition {
+        Some(pred) => {
+            let mask := predicateMask(table, pred)?
+            table = table.filter(mask)
+        },
+        None => {},
+    }
+    if !checked.keys.isEmpty() || checked.hasAggregates() {
+        return aggregateFrame(table, checked)
+    }
+    return projectFrame(table, checked)
+}
