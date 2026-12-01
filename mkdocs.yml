@@ -88,6 +88,7 @@ nav:
           - std.toml: std/toml.md
           - std.regex: std/regex.md
           - std.encoding: std/encoding.md
+          - std.tokenizer: std/tokenizer.md
       - Numbers:
           - std.math: std/math.md
           - std.random: std/random.md
