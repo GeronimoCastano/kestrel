@@ -559,7 +559,12 @@ fn the_manifest_names_the_package_and_the_sorted_resources() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    assert!(output.is_file() && emitted.is_file());
+    let binary = if output.is_file() {
+        output
+    } else {
+        output.with_extension("exe")
+    };
+    assert!(binary.is_file() && emitted.is_file());
     let text = fs::read_to_string(&manifest).unwrap();
     assert_eq!(
         text,
@@ -679,7 +684,9 @@ fn the_resource_root_variable_wins_and_an_empty_value_means_unset() {
         let output = command.output().unwrap();
         (
             output.status.success(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stdout)
+                .replace("\r\n", "\n")
+                .replace('\\', "/"),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
     };
@@ -703,14 +710,17 @@ fn the_resource_root_variable_wins_and_an_empty_value_means_unset() {
     assert!(ok, "{stderr}");
     assert_eq!(
         stdout,
-        format!("true\n{}/assets/icons/home.svg\n", provided.display())
+        format!(
+            "true\n{}/assets/icons/home.svg\n",
+            provided.display().to_string().replace('\\', "/")
+        )
     );
 }
 
 #[test]
 fn a_built_program_finds_its_resources_beside_itself_from_any_folder() {
     let package = resource_package();
-    let source = "import std.fs\n\nlet icon := fs.resource(\"assets/icons/home.svg\")\nprint(icon.path())\nprint(icon.exists())\nif icon.exists() {\n    print(icon.resolve()?.endsWith(\"/assets/icons/home.svg\"))\n}\n";
+    let source = "import std.fs\n\nlet icon := fs.resource(\"assets/icons/home.svg\")\nprint(icon.path())\nprint(icon.exists())\nif icon.exists() {\n    print(icon.resolve()?)\n}\n";
     let project = checked_package(package.path(), source);
     assert!(project.is_ok(), "{}", project.render_diagnostics());
     let program = core::lower(&project).unwrap();
@@ -732,13 +742,19 @@ fn a_built_program_finds_its_resources_beside_itself_from_any_folder() {
             .unwrap();
         (
             output.status.success(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stdout)
+                .replace("\r\n", "\n")
+                .replace('\\', "/"),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
     };
     let (ok, stdout, stderr) = run(&binary);
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, "assets/icons/home.svg\ntrue\ntrue\n");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 3, "{stdout}");
+    assert_eq!(lines[0], "assets/icons/home.svg");
+    assert_eq!(lines[1], "true");
+    assert!(lines[2].ends_with("/assets/icons/home.svg"), "{stdout}");
 
     // Without the folder beside it, the program reports the miss and cannot resolve.
     let empty = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();

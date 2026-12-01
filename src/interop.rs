@@ -169,13 +169,14 @@ pub fn read_header(header: &str, directories: &[PathBuf]) -> Result<Header, Stri
     let include = resolved
         .as_deref()
         .and_then(|path| path.to_str())
-        .unwrap_or(header);
+        .unwrap_or(header)
+        .replace('\\', "/");
     // The AST carries declarations; the preprocessor stream carries macro bodies.
     // Clang's text AST dump prints no `MacroDefinition` node, so the definitions
     // come from `-dD`, whose line markers keep them attributed to their file.
     let dump = clang_output(
         header,
-        include,
+        &include,
         directories,
         &[
             "-fsyntax-only",
@@ -189,7 +190,7 @@ pub fn read_header(header: &str, directories: &[PathBuf]) -> Result<Header, Stri
     )?;
     let macros = clang_output(
         header,
-        include,
+        &include,
         directories,
         &["-E", "-dD", "-fno-color-diagnostics", "-x", "c", "-"],
     )?;

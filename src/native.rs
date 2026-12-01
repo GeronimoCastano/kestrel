@@ -5951,6 +5951,7 @@ fn emit_fs_resources(program: &Program, output: &mut String) {
     output.push_str("    (void)length;\n");
     output.push_str("    return false;\n");
     output.push_str("#endif\n");
+    output.push_str("    for (char *p = buffer; *p; ++p) if (*p == '\\\\') *p = '/';\n");
     output.push_str("    while (*length > 0 && buffer[*length - 1] != '/' && buffer[*length - 1] != '\\\\') --*length;\n");
     output.push_str("    return true;\n");
     output.push_str("}\n");
