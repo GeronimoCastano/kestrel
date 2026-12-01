@@ -50,8 +50,8 @@ print(f"{area(Circle(2.0)):.2f}")
 
     ---
 
-    Highlighting, completion, inlays, a live proof state, and the compiler's
-    errors as you type.
+    A language server for any editor, plus a VS Code extension with
+    highlighting, completion, inlays, a live proof state and errors as you type.
 
     [:octicons-arrow-right-24: Set up VS Code](editors/vscode.md)
 
@@ -94,7 +94,21 @@ kestrel run hello.kes
 Hello, Kestrel!
 ```
 
+## What's new in 0.4
+
+- **A language server.** `kestrel lsp` gives any editor diagnostics, hover,
+  completion, formatting and document symbols.
+- **One numerical family.** `std.numeric.linalg`, `std.numeric.stats` and
+  `std.numeric.prob`, with symbolic and automatic derivatives beside them in
+  `std.math`.
+- **Planning.** `std.graph` traverses, finds shortest paths, and searches with
+  A*, weighted A* and AND/OR plans.
+- **Data and pictures.** `std.kesdas.sql` queries a frame with SELECT, and
+  `std.image` reads and writes PNG.
+- **Checked runs and timings.** `@property` generates cases from a seed,
+  `@bench` measures a function, and `kestrel bench` reports the spread.
+
 ## Status
 
-Kestrel is version 0.2. It runs on macOS, Linux and Windows, and CI tests all
+Kestrel is version 0.4. It runs on macOS, Linux and Windows, and CI tests all
 three on every pull request. [Install](install.md) has the details.
