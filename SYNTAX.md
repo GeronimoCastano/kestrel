@@ -166,6 +166,18 @@ let a := np.array([1.0, 2.0])      // Python values are checked when they run
 ```
 
 - C calls go inside an `unsafe` block, so the risk is visible where it happens.
+- A C enum constant and an object-like integer macro become an `Int` constant in
+  the same scope as the header's functions, so after `import c "kui.h"` a program
+  writes `KIND_COLUMN`. The compiler skips function-like macros, text macros, and
+  macros whose body is an expression.
+- A header typedef whose target is a pointer, `int64_t` or `uint64_t` names an
+  opaque handle type: `typedef int64_t KuiApp;` gives `KuiApp`, and a function
+  signature declares it. A handle comes from a header function, never from a
+  literal, and arithmetic on one is refused. `.toInt()` returns its number for a
+  null test or a log line, `==` and `!=` compare two handles of one type, and an
+  `Int` and a handle never convert implicitly: the compiler reports `E_C_HANDLE`
+  and names the type and the header. A narrower typedef such as
+  `typedef uint32_t Flags;` keeps its scalar boundary type.
 - Python values are checked when the code runs, so a type mistake shows up late.
 - Python worker callbacks may call Python when the bridge is idle. If another thread owns it, the nested call returns RuntimeError.Python instead of waiting. Same-thread recursion still works, and pure callbacks can copy or release PythonValue handles. Tasks spawned inside a callback follow the same rule.
 
