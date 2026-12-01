@@ -89,6 +89,7 @@ nav:
           - std.toml: std/toml.md
           - std.regex: std/regex.md
           - std.encoding: std/encoding.md
+          - std.tokenizer: std/tokenizer.md
       - Numerics:
           - Overview: std/numeric.md
           - std.numeric.linalg: std/numeric-linalg.md
