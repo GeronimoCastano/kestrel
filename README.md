@@ -540,12 +540,12 @@ under `testdata/`.
 
 Kestrel is pre-1.0. Within a minor line, a patch release fixes bugs and leaves
 the language and the formatter output alone. A new form, a changed rule or a new
-feature bumps the minor number: `0.3.0`. Every release is listed in
+feature bumps the minor number: `0.4.0`. Every release is listed in
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Limits
 
-Kestrel is version 0.2. It refuses some programs on purpose. Each refusal comes
+Kestrel is version 0.4. It refuses some programs on purpose. Each refusal comes
 with a named diagnostic such as `E_NATIVE_OWNERSHIP` or `E_TRAIT_CONFLICT`,
 never with silent bad output. The short list:
 

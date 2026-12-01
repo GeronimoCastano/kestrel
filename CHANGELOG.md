@@ -4,6 +4,52 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## 0.4.0 - 2026-12-01
+
+This release moves the numerical modules into one family, adds a language server,
+and fills in the standard library around data, images and learning.
+
+- `record` values gain `p.update(y = 9)`, which builds a new record from the
+  fields it names and carries the rest over. When a field cannot copy, the
+  receiver moves; a class refuses `update` with `E_CLASS_UPDATE` and points at
+  `copy`.
+- A `DataFrame` reads `frame["column"]` and a `Series` reads `series[i]`, with
+  the stop-on-missing behaviour of `Array` and `String`. `col()` remains the
+  form that returns an error.
+- Tensors gain `square`, `sqrt`, `exp`, `log`, `abs`, `tanh`, `sigmoid`,
+  `clamp`, `argmax`, `argmin`, `toArray`, `toList` and `concat`. `print` shows a
+  bounded form of a large tensor, and `text()` stays exact.
+- `@property` functions run generated cases from a seed you can replay, and
+  `@bench` functions run under `kestrel bench`, which reports median, mean, p90
+  and spread and compares against a saved baseline.
+- The numerical modules are now `std.numeric.linalg`, `std.numeric.stats` and
+  `std.numeric.prob`. `std.statistics` is folded into `numeric.stats`, which
+  answers for a tensor or a `List[double]`. Importing an old name reports the
+  replacement.
+- `std.graph` adds traversals, shortest paths, Dijkstra, topological order and
+  components, plus heuristic search: `aStar`, `weightedAStar`,
+  `greedyBestFirst` and AND/OR planning with search statistics.
+- `std.math.symbolic` builds, differentiates, simplifies and evaluates
+  expression trees, and `std.math.dual` gives forward-mode derivatives of
+  ordinary functions.
+- New modules: `std.image` (PNG decode and encode, resize, crop, greyscale and
+  tensors), `std.tokenizer` (byte-pair encoding), `std.binary` (fixed-width
+  numbers, floats, varints and text over `Bytes`), `std.numeric.ode`
+  (Runge-Kutta, adaptive Dormand-Prince, systems and event stops), `std.str.text`
+  (edit distance, n-grams and tf.idf) and `std.kesdas.sql` (a SELECT engine over
+  a frame).
+- `std.ml` adds decision trees, random forest classifiers and regressors with
+  feature importance, calibration curves, split conformal prediction and
+  Metropolis chains.
+- `std.encoding` adds percent escapes, HMAC-SHA256 and UUID v4 and v7.
+- `std.kesnet` adds learning-rate schedules, gradient clipping, early stopping,
+  a `Trainer`, and checkpoints that carry optimizer state.
+- `kestrel lsp` is a language server over stdio with diagnostics, hover,
+  completion, formatting and document symbols, for any editor.
+- The VS Code extension, version 0.6.0, uses the language server, carries
+  metadata for every new module, and highlights `@property` and `@bench`.
+- The compiler reports 0.4.0.
+
 ## 0.3.1 - 2026-11-23
 
 - When Windows Smart App Control blocks a program Kestrel built, `kestrel run`,
