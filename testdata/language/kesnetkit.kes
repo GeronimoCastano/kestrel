@@ -1,0 +1,39 @@
+// The training kit: a Trainer, early stopping and a checkpoint.
+// Run with: kestrel run examples/kesnetkit.kes
+import std.kesnet.{Linear, MSELoss, ReLU, Sequential}
+import std.kesnet.optim.{Adam, EarlyStopping, Trainer, loadCheckpoint, saveCheckpoint}
+import std.random.{Rng}
+
+function main() : void or Error with Effects {
+    Variable.seed(3)
+    let mut rng := Rng.seeded(5)
+    let mut xs : Array[double] = Array.empty()
+    let mut ys : Array[double] = Array.empty()
+    for (sample in range(16)) {
+        let x1 := rng.uniform(0.0 - 1.0, 1.0)
+        let x2 := rng.uniform(0.0 - 1.0, 1.0)
+        xs.append(x1)
+        xs.append(x2)
+        ys.append(2.0 * x1 - 3.0 * x2 + 0.5)
+    }
+    let inputs := Variable.fromArray(xs, (16, 2))
+    let targets := Variable.fromArray(ys, (16, 1))
+    let model := Sequential([box(Linear(2, 8)), box(ReLU()), box(Linear(8, 1))])
+    let parameters := model.parameters()
+    let mut trainer := Trainer(model, Adam(parameters, 0.1), MSELoss())
+    let mut pairs : Array[(Variable, Variable)] = Array.empty()
+    pairs.append((inputs, targets))
+    let mut early := EarlyStopping(3, 0.000001)
+    for (epoch in range(8)) {
+        let loss := trainer.epoch(pairs.toList())
+        print(f"epoch {epoch}: loss {loss}")
+        if early.shouldStop(loss) { break }
+    }
+    saveCheckpoint("/tmp/kesnet-kit-sample", trainer.model, trainer.optimizer, trainer.step())?
+    let fresh := Sequential([box(Linear(2, 8)), box(ReLU()), box(Linear(8, 1))])
+    let freshParameters := fresh.parameters()
+    let mut freshOptimizer := Adam(freshParameters, 0.1)
+    let step := loadCheckpoint("/tmp/kesnet-kit-sample", fresh, freshOptimizer)?
+    print(f"restored step {step}")
+}
+main()?
