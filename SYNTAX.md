@@ -284,9 +284,9 @@ combine comparisons.
 - At module top level a branch may hold `function`, `const` and `theorem`
   declarations. Only the selected branch's declarations bind, and the same name
   may appear in more than one branch.
-- The compiler refuses a fact it does not know, an operator other than `==` or
-  `!=`, a missing literal and a literal of the wrong type. It never falls back
-  to a default branch.
+- An unsupported target fact, an operator other than `==` or `!=`, a missing
+  literal and a literal of the wrong type each report an error. The compiler
+  never falls back to a default branch.
 - The facts describe the machine that runs `kestrel`, which is also the machine
   it builds for. A host outside the table matches no comparison, so write an
   `else` arm when the program must run there.

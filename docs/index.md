@@ -114,8 +114,8 @@ print(configPath())
 The facts are `target.os` (`"macos"`, `"linux"` or `"windows"`), `target.arch`
 (`"aarch64"` or `"x86_64"`), `target.family` (`"unix"` or `"windows"`) and
 `target.pointerWidth` (`64` or `32`). Comparisons combine with `&&`, `||` and
-`!`. Both branches type-check and only the selected one compiles. An unknown
-fact is a refusal, not a silent default. [The manual](manual.md#platform-variants)
+`!`. Both branches type-check and only the selected one compiles. An unsupported
+target fact is a refusal, not a silent default. [The manual](manual.md#platform-variants)
 has the rules.
 
 ## What's new in 0.4
