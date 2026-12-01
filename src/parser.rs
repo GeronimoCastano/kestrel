@@ -1255,7 +1255,7 @@ impl<'a> Parser<'a> {
         let start = self.start();
         match self.word() {
             "let" => self.binding(false),
-            "when" => self.when_statement(),
+            "when" if self.at_when_statement() => self.when_statement(),
             "for" => self.for_loop(),
             "while" => {
                 self.bump();
@@ -2143,6 +2143,12 @@ impl<'a> Parser<'a> {
         }
         self.expect("]")?;
         Ok(self.node(K::List, start, children))
+    }
+
+    /// `when` also names values: the standard ODE solver passes its middle time
+    /// as `when`. A statement is a `when` form only when a target condition starts.
+    fn at_when_statement(&self) -> bool {
+        matches!(self.peek_word(1), "target" | "!" | "(")
     }
 
     fn when_statement(&mut self) -> PResult {
@@ -3456,7 +3462,6 @@ fn declaration_start(word: &str) -> bool {
             | "theorem"
             | "example"
             | "axiom"
-            | "when"
             | "@"
             | "public"
             | "private"
@@ -3511,7 +3516,6 @@ pub(crate) fn reserved(word: &str) -> bool {
             | "if"
             | "then"
             | "else"
-            | "when"
             | "for"
             | "in"
             | "while"

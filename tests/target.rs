@@ -328,6 +328,15 @@ good
 }
 
 #[test]
+fn when_is_still_an_ordinary_name() {
+    let source = r#"
+function at(when : double) : double = when * 2.0
+print(at(3.0))
+"#;
+    assert_eq!(stdout(source), "6.0\n");
+}
+
+#[test]
 fn top_level_branches_bind_script_values() {
     let source = r#"
 when target.os == "macos" {
