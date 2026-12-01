@@ -3026,6 +3026,8 @@ struct Builder<'a, 'b> {
     compiler: &'b mut Compiler<'a>,
     /// Set while rendering a debug view, so Strings inside containers show quoted.
     debug_render: bool,
+    /// Set while print shows a value: a large tensor is shortened there, while text() stays exact.
+    display_render: bool,
     /// Set while a session or notebook shows a result: Strings there stay unquoted.
     plain_strings: bool,
     module: usize,
@@ -3174,6 +3176,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             result_boxes: BTreeSet::new(),
             result_box_calls: BTreeMap::new(),
             debug_render: false,
+            display_render: false,
             plain_strings: false,
             active_defaults: BTreeSet::new(),
             ensures: vec![],
@@ -11348,13 +11351,16 @@ impl<'a, 'b> Builder<'a, 'b> {
             && crate::types::is_tensor(&self.compiler.layouts[id].source)
         {
             let value = self.borrow_value(value);
+            let operation = if debug {
+                "tensor.debug"
+            } else if self.display_render {
+                "tensor.display"
+            } else {
+                "tensor.text"
+            };
             return Ok(self.temporary(
                 Ty::String,
-                Rhs::Builtin(
-                    if debug { "tensor.debug" } else { "tensor.text" }.into(),
-                    Ty::Unit,
-                    vec![value.atom],
-                ),
+                Rhs::Builtin(operation.into(), Ty::Unit, vec![value.atom]),
                 node,
             ));
         }
@@ -13544,7 +13550,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                         | Ty::Error
                         | Ty::C(_)
                 ) {
-                    self.render(value, false, node)?
+                    // Print is a display: a tensor too large for a terminal is shortened.
+                    let previous = std::mem::replace(&mut self.display_render, true);
+                    let rendered = self.render(value, false, node);
+                    self.display_render = previous;
+                    rendered?
                 } else {
                     value
                 };

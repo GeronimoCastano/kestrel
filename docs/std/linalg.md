@@ -19,6 +19,70 @@ print(linalg.inverse(a))
 Build a tensor with `Tensor(values, shape = (rows, columns))`, row by row. A
 vector is a tensor of shape `(n,)` or `(n, 1)`.
 
+## Elementwise methods
+
+`Tensor[double, shape]` and `DynTensor[double]` share these methods. Every
+elementwise method keeps the shape, and a slice or transpose view reads in its
+logical order.
+
+| Method | Returns | Example | Prints |
+|---|---|---|---|
+| `square()` | `Tensor` | `Tensor([2.0, 3.0]).square()` | `[4.0, 9.0]` |
+| `sqrt()` | `Tensor` | `Tensor([4.0, 9.0]).sqrt()` | `[2.0, 3.0]` |
+| `exp()` | `Tensor` | `Tensor([0.0]).exp()` | `[1.0]` |
+| `log()` | `Tensor` | `Tensor([1.0]).log()` | `[0.0]` |
+| `abs()` | `Tensor` | `Tensor([-2.0, 3.0]).abs()` | `[2.0, 3.0]` |
+| `tanh()` | `Tensor` | `Tensor([0.0]).tanh()` | `[0.0]` |
+| `sigmoid()` | `Tensor` | `Tensor([0.0]).sigmoid()` | `[0.5]` |
+| `clamp(lo, hi)` | `Tensor` | `Tensor([1.0, 4.0, 9.0]).clamp(2.0, 5.0)` | `[2.0, 4.0, 5.0]` |
+| `argmax()` | `Int` | `Tensor([3.0, 1.0, 3.0]).argmax()` | `0` |
+| `argmin()` | `Int` | `Tensor([3.0, 1.0, 3.0]).argmin()` | `1` |
+| `concat(other, axis = 0)` | `Tensor` | `m.concat(m, axis = 1)` | below |
+| `toArray()` | `Array[double]` | `m.toArray()` | `[1.0, 2.0, 3.0, 4.0]` |
+| `toList()` | `List[double]` | `m.toList()` | `[1.0, 2.0, 3.0, 4.0]` |
+
+`argmax` and `argmin` give the flat row-major index and keep the first position
+on a tie. An empty tensor has no such index, so it is refused before the program
+runs. `concat` needs equal ranks and equal sizes on every axis except the joined
+one. `clamp` stops with `clamp() needs low <= high` when the range is inverted,
+as the `double` method does.
+
+```kestrel
+let m := Tensor([1.0, 2.0, 3.0, 4.0], shape = (2, 2))
+print(m.concat(m, axis = 1))
+```
+
+```text
+[[1.0, 2.0, 1.0, 2.0],
+ [3.0, 4.0, 3.0, 4.0]]
+```
+
+`toArray` and `toList` copy the values out in row-major order, so a tensor can
+leave the tensor world and its storage no longer matters.
+
+## Display
+
+`print(t)` bounds a tensor that is larger than 1000 elements or wider than 10 on
+any axis: it prints the shape and the first and last three entries of each axis,
+with `...` between them. `t.text()` is exact, byte for byte, so tests, files and
+logs that need every value call `text()`.
+
+```kestrel
+let steps := Tensor.generate((11, 3), (i, j) => (i * 3 + j).toDouble())
+print(steps)
+```
+
+```text
+Tensor[double, (11, 3)]
+[[0.0, 1.0, 2.0],
+ [3.0, 4.0, 5.0],
+ [6.0, 7.0, 8.0],
+ ...,
+ [24.0, 25.0, 26.0],
+ [27.0, 28.0, 29.0],
+ [30.0, 31.0, 32.0]]
+```
+
 ## Products and norms
 
 | Function | Returns | Meaning |
