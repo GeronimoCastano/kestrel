@@ -332,3 +332,18 @@ assert.strictEqual(refusedPartialTypes.tensorPartial, '');
 assert.strictEqual(refusedPartialTypes.tensorFactoryPartial, '');
 assert.strictEqual(refusedPartialTypes.tensorMethodPartial, '');
 assert.strictEqual(refusedPartialTypes.rangePartial, '(stop : Int) -> Lazy[Int]');
+
+// A lambda parameter's type may hold a tensor shape, whose parentheses must not
+// hide the arrow. Hovering `f` and `fgrad` then shows the function type.
+const gradient = `import linalg
+
+let f := (x : Tensor[double, (2, )] => x[0]**2 - 3*x[0] + x[1]**2 - x[0]*x[1])
+let fgrad := (x : Tensor[double, (2, )]) => Tensor([2*x[0] - x[1] - 3, 2*x[1] - x[0]])
+let mut x := Tensor([1, 1])
+let epsilon := 0.5
+`;
+const gradientTypes = Object.fromEntries(
+  infer.inferredBindings(gradient, kestrel.parseDocument(gradient)).map(binding => [binding.name, binding.type])
+);
+assert.strictEqual(gradientTypes.f, '(Tensor[double, (2, )]) -> double');
+assert.strictEqual(gradientTypes.fgrad, '(Tensor[double, (2, )]) -> Tensor[double, (2,)]');

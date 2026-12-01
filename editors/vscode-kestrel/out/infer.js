@@ -273,7 +273,6 @@ const MAX_DEPTH = 24;
 const NUMERIC = ['Int', 'double', 'BigInt'];
 const ITERABLE_TYPES = ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Lazy'];
 const NAMED_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*\s*=(?![=>])\s*/;
-const LAMBDA = /^\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^=()]+?))?\s*\)?\s*=>\s*([\s\S]+)$/;
 const OPERATOR_TOKENS = ['|>', '||', '&&', '==', '!=', '<=', '>=', '**', '=>', '->', '<', '>', '+', '-', '*', '/', '%', '@'];
 // Lowest precedence first. `pick` chooses the split point: left-associative operators split at the last one.
 const BINARY_LEVELS = [
@@ -364,10 +363,43 @@ function listType(items, model, scope, depth) {
   return '';
 }
 
+// The `=>` at bracket depth zero, or -1. A parameter's type may hold a tensor
+// shape such as `(2, )`, so the arrow cannot be found by a flat pattern.
+function topLevelArrow(text) {
+  let depth = 0;
+  let i = 0;
+  while (i < text.length) {
+    const current = text[i];
+    if (current === '"') {
+      i = skipString(text, i);
+      continue;
+    }
+    if ('([{'.includes(current)) depth += 1;
+    else if (')]}'.includes(current)) depth -= 1;
+    else if (depth === 0 && text.startsWith('=>', i)) return i;
+    i += 1;
+  }
+  return -1;
+}
+
+// One pair of parentheses around the whole text, as in `(x : T => body)`.
+function outerParens(text) {
+  return text.startsWith('(') && text.endsWith(')') && openerOf(text, text.length - 1) === 0
+    ? text.slice(1, -1).trim()
+    : text;
+}
+
 function parseLambda(text) {
-  const match = LAMBDA.exec(text.trim());
+  const value = outerParens(text.trim());
+  const arrow = topLevelArrow(value);
+  if (arrow < 0) return null;
+  const head = outerParens(value.slice(0, arrow).trim());
+  const body = value.slice(arrow + 2).trim();
+  // One named parameter only: `(a, b) => ...` has no single annotation to show.
+  if (!body || splitTopLevel(head).length !== 1) return null;
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([\s\S]+))?$/.exec(head);
   if (!match) return null;
-  return { name: match[1], annotation: match[2] ? match[2].trim() : '', body: match[3] };
+  return { name: match[1], annotation: match[2] ? match[2].trim() : '', body };
 }
 
 // Argument text with any `name =` prefix removed, so named calls infer like positional ones.

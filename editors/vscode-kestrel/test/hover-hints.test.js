@@ -124,6 +124,13 @@ assert(hints.includes(': String'), 'String binding hint');
 assert(hints.includes(': Int') && hints.filter(label => label === ': Int').length >= 2, 'loop and tuple hints');
 assert(!hints.includes(': void'), 'no void hints');
 
+// A lambda whose parameter is a tensor keeps its function type and its shape.
+const gradientHints = hintLabels(`let f := (x : Tensor[double, (2, )] => x[0]**2 - 3*x[0] + x[1]**2 - x[0]*x[1])
+let fgrad := (x : Tensor[double, (2, )]) => Tensor([2*x[0] - x[1] - 3, 2*x[1] - x[0]])
+`);
+assert(gradientHints.includes(': (Tensor[double, (2, )]) -> double'), `scalar lambda hint: ${gradientHints}`);
+assert(gradientHints.includes(': (Tensor[double, (2, )]) -> Tensor[double, (2,)]'), `tensor lambda hint: ${gradientHints}`);
+
 // Parameter names are offered for function and method calls.
 const call = `function add(a : Int, b : Int) : Int = a + b
 class Adder {
