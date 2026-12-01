@@ -68,6 +68,7 @@ nav:
   - Language:
       - Reference manual: manual.md
       - Formatter: formatter.md
+      - Reference docs: doc.md
   - Packages: packages.md
   - Standard library:
       - Overview: std/index.md

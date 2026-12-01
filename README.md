@@ -417,6 +417,7 @@ and the Visual Studio Build Tools are on `PATH`.
 | `kestrel build -o OUT FILE` | Save a standalone executable |
 | `kestrel check FILE...` | Names, types, effects, moves, contracts, files, tasks |
 | `kestrel fmt FILE...` | Rewrite `.kes` files in one style |
+| `kestrel doc FOLDER --out DIR` | Write a Markdown reference for a package's modules |
 | `kestrel new NAME` | Scaffold a package; `--lib` for a library, `--git` for a repository |
 | `kestrel doctor` | Diagnose the installation: tools, layout, `PATH`, cache, lock, extension |
 | `kestrel completions SHELL` | Print a completion script for bash, zsh or fish |
@@ -434,6 +435,10 @@ treats that input as an unsaved version of `FILE`, which is how the editor check
 a buffer you have not saved. `--emit-c PATH` keeps the generated C for
 inspection. `kestrel fmt --check FILE...` reports files that need formatting and
 exits 1; see [the formatter page](docs/formatter.md).
+
+`kestrel doc FOLDER --out DIR` writes one page per module, and
+`kestrel doc FOLDER --out DIR --check` reports pages that differ or are missing
+and exits 1; see [the reference docs page](docs/doc.md).
 
 ## A project is a folder
 

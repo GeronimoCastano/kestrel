@@ -16,7 +16,7 @@ pub fn script(shell: &str) -> Option<&'static str> {
 
 const BASH: &str = r#"# kestrel completions for bash
 _kestrel() {
-    local commands="parse tokens check build run fetch update new session test notebook serve lsp goals game fmt doctor completions"
+    local commands="parse tokens check build run fetch update new session test notebook serve lsp goals game fmt doc doctor completions"
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=( $(compgen -W "$commands" -- "${COMP_WORDS[1]}") )
         return
@@ -47,6 +47,7 @@ _kestrel() {
         'goals:print proof goals at a position'
         'game:start the proof game'
         'fmt:format source in place'
+        'doc:write a Markdown reference for a package'
         'doctor:diagnose the installation'
         'completions:print a completion script'
     )
@@ -62,5 +63,5 @@ _kestrel "$@"
 
 const FISH: &str = r#"# kestrel completions for fish
 complete -c kestrel -f
-complete -c kestrel -n "__fish_use_subcommand" -a "parse tokens check build run fetch update new session test notebook serve lsp goals game fmt doctor completions"
+complete -c kestrel -n "__fish_use_subcommand" -a "parse tokens check build run fetch update new session test notebook serve lsp goals game fmt doc doctor completions"
 "#;
