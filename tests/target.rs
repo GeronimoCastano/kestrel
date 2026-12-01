@@ -285,6 +285,69 @@ print(PLATFORM)
 }
 
 #[test]
+fn theorems_follow_the_selected_branch() {
+    let source = r#"
+when target.os == "macos" {
+    theorem platformOne() : 1 == 1 by { rfl }
+} else {
+    theorem platformOne() : 1 == 1 by { rfl }
+}
+print("ok")
+"#;
+    assert_eq!(stdout(source), "ok\n");
+}
+
+#[test]
+fn an_inactive_branch_can_use_the_selected_names() {
+    let source = format!(
+        r#"
+when target.os == "{}" {{
+    function base() : String = "bad"
+}} else {{
+    function base() : String = "good"
+    function doubled() : String = base() + "!"
+}}
+
+when target.os == "{}" {{
+    function chosen() : String = "bad"
+}} else {{
+    function chosen() : String = base()
+}}
+print(doubled())
+print(chosen())
+"#,
+        inactive_os(),
+        inactive_os()
+    );
+    assert_eq!(
+        stdout(&source),
+        "good!
+good
+"
+    );
+}
+
+#[test]
+fn top_level_branches_bind_script_values() {
+    let source = r#"
+when target.os == "macos" {
+    let home := "/Users"
+} else {
+    let home := "/home"
+}
+print(home)
+"#;
+    let expected = if host_os() == "macos" {
+        "/Users
+"
+    } else {
+        "/home
+"
+    };
+    assert_eq!(stdout(source), expected);
+}
+
+#[test]
 fn tokens_survive_formatting() {
     let source = "when target.os == \"macos\" { print(1) } else { print(2) }\n";
     let formatted = format_text(source).unwrap();

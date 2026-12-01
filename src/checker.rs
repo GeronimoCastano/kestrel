@@ -814,6 +814,9 @@ fn check_inactive_items(parsed: &Parsed, module: &str, imports: &Environment) ->
         let mut checker = Checker::new(&parsed.source, module, environment);
         checker.declarations(items);
         checker.collect_local_theorems(items);
+        // A branch may bind a script value with a name the selected branch used.
+        // One scratch scope holds those bindings, so they shadow rather than collide.
+        checker.scopes.push(BTreeMap::new());
         for node in items {
             if is_declaration(node.kind) {
                 checker.check_declarations(std::slice::from_ref(node));
@@ -823,6 +826,7 @@ fn check_inactive_items(parsed: &Parsed, module: &str, imports: &Environment) ->
                 checker.script_level = false;
             }
         }
+        checker.scopes.pop();
         checker.finish_to_array();
         diagnostics.extend(checker.diagnostics);
     }
