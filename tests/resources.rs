@@ -728,7 +728,7 @@ fn a_built_program_finds_its_resources_beside_itself_from_any_folder() {
 
     let bin = package.path().join("bin");
     fs::create_dir(&bin).unwrap();
-    let binary = bin.join("app");
+    let binary = bin.join(if cfg!(windows) { "app.exe" } else { "app" });
     native::build(&program, &binary).unwrap();
     fs::create_dir_all(bin.join("assets/icons")).unwrap();
     fs::write(bin.join("assets/icons/home.svg"), "<svg/>").unwrap();
@@ -758,7 +758,9 @@ fn a_built_program_finds_its_resources_beside_itself_from_any_folder() {
 
     // Without the folder beside it, the program reports the miss and cannot resolve.
     let empty = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
-    let bare = empty.path().join("app");
+    let bare = empty
+        .path()
+        .join(if cfg!(windows) { "app.exe" } else { "app" });
     fs::copy(&binary, &bare).unwrap();
     let (ok, stdout, stderr) = run(&bare);
     assert!(ok, "{stderr}");
