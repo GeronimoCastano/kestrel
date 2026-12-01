@@ -138,9 +138,8 @@ public function percentEncode(text : String) : String {
     for (b in bytesOf(text)) {
         let keep :=
             (b >= 65 && b <= 90) ||
-            (b >= 97 && b <= 122) ||
-            (b >= 48 && b <= 57) ||
-            b == 45 || b == 46 || b == 95 || b == 126
+                (b >= 97 && b <= 122) ||
+                (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 95 || b == 126
         parts.append(if keep then b.chr() else f"%{b:02X}")
     }
     return parts.join("")
