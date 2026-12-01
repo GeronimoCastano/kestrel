@@ -119,6 +119,66 @@ error[E_C_HANDLE]: An Int cannot stand in for the handle `KuiApp` from `kui.h`.
 - The runtime representation does not change: an integer handle is still an
   `int64_t` or `uint64_t`, and a pointer handle is still an address.
 
+## Callbacks
+
+A header parameter or result that is a function pointer is a callable C type, and
+a function-pointer typedef names it:
+
+```c
+/* callback.h */
+typedef int64_t KuiApp;
+typedef int (*Cb)(int);
+typedef void (*KuiKeyHandler)(KuiApp app, int key);
+
+KuiApp kui_app_create(const char *title);
+void kui_app_set_key_handler(KuiApp app, KuiKeyHandler handler);
+void kui_app_press(KuiApp app, int key);
+int apply(Cb callback, int x);
+int double_value(int value);
+```
+
+```kestrel
+import std.c.{CInt32}
+import c "callback.h"
+
+function doubled(value : CInt32) : CInt32 with Effects = unsafe { double_value(value) }
+print(unsafe { apply(doubled, 21) })      // 42
+
+function onKey(app : KuiApp, key : CInt32) : void with Effects {
+    print(key.toInt())
+}
+let app := unsafe { kui_app_create("demo") }
+unsafe { kui_app_set_key_handler(app, onKey) }
+unsafe { kui_app_press(app, 65) }         // 65
+```
+
+- Inside `unsafe`, a top-level function's name converts to a callback parameter
+  when the signature matches exactly: the same number of parameters, boundary
+  types only (the std.c numbers and the header's opaque handles), and the same
+  result, `void` included. The function may declare `with Effects`.
+- A lambda, a closure, a method, or a binding that holds a function reports
+  `E_CALLBACK_VALUE`. A different number of parameters, a different parameter
+  type, or a different result reports `E_CALLBACK_SIGNATURE` and names the first
+  difference and both types:
+
+```
+error[E_CALLBACK_SIGNATURE]: Parameter 1 of `doubled` is `Int`, but the callback `Cb` takes `CInt32`.
+```
+
+- A Kestrel function may declare a callback typedef as a parameter and forward
+  the value to C. The value stays on the C side; Kestrel does not call it.
+- A top-level function captures nothing, so C may keep the pointer and call it
+  whenever it likes.
+- The generated C passes the function's address when its signature is spelled
+  exactly like the header's. Otherwise the compiler writes one static wrapper
+  per (function, callback type) with the header's signature, however often the
+  pair is passed.
+- A callback body works on boundary values. C numbers have no arithmetic in
+  Kestrel: to compute, call another C function, or convert with `.toInt()` and
+  build a number with its checked conversion.
+- A function pointer whose parameters or result have no boundary type keeps the
+  `E_INTEROP_TYPE` refusal, naming the part that cannot cross.
+
 ## The types
 
 | Name | Meaning |
@@ -148,6 +208,6 @@ Linux and 32 bits on Windows.
 - Passing a Kestrel struct to C requires the struct to have a C layout, which the
   language does not promise; pass primitive pointers instead.
 - A signature the boundary cannot express is reported as `E_INTEROP_TYPE`, naming
-  the function and the reason. Struct fields that are typedefs, function-pointer
-  parameters and variadic functions are not carried yet; write a fixed-signature C
-  wrapper for those.
+  the function and the reason. Struct fields that are typedefs, function pointers
+  with a part that has no boundary type, and variadic functions are not carried
+  yet; write a fixed-signature C wrapper for those.

@@ -262,6 +262,12 @@ pub enum Atom {
     OwnerValue(Box<Atom>, Ty, Ty),
     /// A captured value in a closure environment; `true` reads through a pointer.
     EnvField(Box<Atom>, usize, Ty, bool),
+    /// A top-level function passed as a C callback, by its binding index. It
+    /// renders as the adapter, or as the wrapper with the header's signature.
+    Callback(usize),
+    /// A value cast to a C type whose representation the backend does not model,
+    /// such as a function pointer the boundary carries as an address.
+    As(Ty, String, Box<Atom>),
 }
 
 #[derive(Clone, Debug)]
@@ -289,6 +295,9 @@ pub enum Rhs {
     Binary(String, Ty, Atom, Atom),
     Call(usize, Vec<(Atom, Passing)>),
     Builtin(String, Ty, Vec<Atom>),
+    /// A builtin's C result cast to the type the program carries, such as an
+    /// address returned where a callback type is declared.
+    Cast(String, Box<Rhs>),
     Text(Ty, Atom, Option<u32>),
     Join(Vec<Atom>),
     Aggregate(usize, Option<usize>, Vec<(Atom, Ty)>),
@@ -460,7 +469,10 @@ pub struct Program {
     pub c_sources: Vec<std::path::PathBuf>,
     pub c_libraries: Vec<String>,
     /// C functions that take text; each gets a wrapper copying its Strings with a final NUL.
-    pub c_text_calls: BTreeMap<String, (Vec<Ty>, Ty)>,
+    pub c_text_calls: BTreeMap<String, TextCall>,
+    /// Top-level functions passed to a C callback parameter, one entry per
+    /// (function, callback type) pair, however often the pair is passed.
+    pub callbacks: Vec<CallbackBinding>,
     pub python_modules: Vec<String>,
     pub python_sites: Vec<PythonSite>,
     pub closures: Vec<ClosureCode>,
@@ -476,6 +488,28 @@ pub struct Program {
     /// A test program runs the test whose index is its first argument (Stage 6).
     pub tests: bool,
 }
+
+/// A C function that takes text: its wrapper copies each String with a final NUL.
+/// A callback parameter is declared with the header's spelling and passed as is;
+/// a callback result is cast back to the address the compiler carries.
+#[derive(Clone, Debug)]
+pub struct TextCall {
+    pub parameters: Vec<Ty>,
+    pub result: Ty,
+    pub callbacks: Vec<Option<String>>,
+    pub result_callback: Option<String>,
+}
+
+/// One top-level function passed to a C callback parameter. The adapter takes the
+/// callback's boundary types and calls the Kestrel function; the wrapper, emitted
+/// only when the adapter's C signature differs from the header's, carries exactly
+/// the header's signature.
+#[derive(Clone, Debug)]
+pub struct CallbackBinding {
+    pub function: usize,
+    pub callback: crate::interop::CCallback,
+}
+
 #[derive(Clone, Debug)]
 pub struct LocatedDiagnostic {
     pub module: usize,
@@ -640,7 +674,10 @@ struct Compiler<'a> {
     notebook: bool,
     display_from: usize,
     process_args: Option<Slot>,
-    c_text_calls: BTreeMap<String, (Vec<Ty>, Ty)>,
+    c_text_calls: BTreeMap<String, TextCall>,
+    /// The callback bindings the program passes to C, and their identity.
+    callbacks: Vec<CallbackBinding>,
+    callback_ids: BTreeMap<(DeclarationId, String), usize>,
     /// The opaque handle types the imported headers name, in first-import order.
     handles: Vec<crate::interop::CHandle>,
     handle_ids: BTreeMap<String, usize>,
@@ -692,7 +729,9 @@ pub struct SessionState {
     global_slots: BTreeMap<DeclarationId, Slot>,
     global_bindings: BTreeMap<DeclarationId, Value>,
     process_args: Option<Slot>,
-    c_text_calls: BTreeMap<String, (Vec<Ty>, Ty)>,
+    c_text_calls: BTreeMap<String, TextCall>,
+    callbacks: Vec<CallbackBinding>,
+    callback_ids: BTreeMap<(DeclarationId, String), usize>,
     python_modules: Vec<String>,
     python_sites: Vec<PythonSite>,
     closures: Vec<ClosureCode>,
@@ -810,6 +849,8 @@ fn lower_inner(
         compiler.global_bindings = state.global_bindings.clone();
         compiler.process_args = state.process_args;
         compiler.c_text_calls = state.c_text_calls.clone();
+        compiler.callbacks = state.callbacks.clone();
+        compiler.callback_ids = state.callback_ids.clone();
         compiler.python_modules = state.python_modules.clone();
         compiler.python_sites = state.python_sites.clone();
         compiler.closures = state.closures.clone();
@@ -915,6 +956,8 @@ fn lower_inner(
         state.global_bindings = compiler.global_bindings.clone();
         state.process_args = compiler.process_args;
         state.c_text_calls = compiler.c_text_calls.clone();
+        state.callbacks = compiler.callbacks.clone();
+        state.callback_ids = compiler.callback_ids.clone();
         state.python_modules = compiler.python_modules.clone();
         state.python_sites = compiler.python_sites.clone();
         state.closures = compiler.closures.clone();
@@ -987,6 +1030,7 @@ fn lower_inner(
             vec![]
         },
         c_text_calls: compiler.c_text_calls,
+        callbacks: compiler.callbacks,
         sort_comparators: compiler.sort_comparators,
         python_modules: compiler.python_modules,
         python_sites: compiler.python_sites,
@@ -2128,6 +2172,11 @@ impl<'a> Compiler<'a> {
         if matches!(name.as_str(), "CPointer" | "CConstPointer") && args.len() == 1 {
             return Ok(Ty::Pointer(name == "CConstPointer"));
         }
+        // A callback is an address. C sees the header's function pointer type; the
+        // compiler carries the pointer and hands it back to C under that type.
+        if args.is_empty() && name.starts_with(crate::interop::CALLBACK_PREFIX) {
+            return Ok(Ty::Pointer(false));
+        }
         // A handle keeps the representation its typedef gives it: a 64-bit number
         // or an address. The nominal name lives only in the source types.
         if args.is_empty()
@@ -2671,6 +2720,8 @@ impl<'a> Compiler<'a> {
             display_from: 0,
             process_args: None,
             c_text_calls: BTreeMap::new(),
+            callbacks: Vec::new(),
+            callback_ids: BTreeMap::new(),
             handles,
             handle_ids,
             python_modules: vec![],
@@ -3385,6 +3436,104 @@ impl<'a, 'b> Builder<'a, 'b> {
                 .unwrap_or(&Type::named("void")),
         )
     }
+    /// The callback a parameter type names, when an imported header declared it.
+    fn callback_of(&self, ty: &Type) -> Option<crate::interop::CCallback> {
+        let Type::Named(name, args) = self.mono.apply(ty) else {
+            return None;
+        };
+        if !args.is_empty() {
+            return None;
+        }
+        self.checked().environment.c_callbacks.get(&name).cloned()
+    }
+
+    /// The C expression of a top-level function passed as a callback: the Kestrel
+    /// adapter, or the wrapper carrying the header's signature. One adapter and one
+    /// wrapper per (function, callback type) pair, however often the pair is passed.
+    fn callback_atom(
+        &mut self,
+        converted: &crate::checker::CallbackValue,
+        callback: &crate::interop::CCallback,
+        node: &Node,
+    ) -> Result<Atom> {
+        let Callable::Declaration { id, .. } = &converted.callable else {
+            return self.error(
+                node,
+                "E_NATIVE_CALLBACK",
+                "Only a top-level function can become a C callback.",
+            );
+        };
+        let key = (id.clone(), callback.type_name());
+        if let Some(index) = self.compiler.callback_ids.get(&key) {
+            return Ok(Atom::Callback(*index));
+        }
+        if !self.compiler.definitions.contains_key(id) {
+            return self.error(
+                node,
+                "E_NATIVE_DECLARATION",
+                "This callback's function has no native declaration body.",
+            );
+        }
+        // The adapter takes the callback's boundary types and calls the function.
+        let mut parameters = Vec::with_capacity(callback.parameters.len());
+        for ty in &callback.parameters {
+            parameters.push((self.native_type(ty, node)?, ty.clone()));
+        }
+        let result = self.native_type(&callback.result, node)?;
+        let index = self.compiler.functions.len();
+        self.compiler.functions.push(None);
+        let module = self.module;
+        let mut builder = Builder::new(
+            &mut *self.compiler,
+            module,
+            Mono::default(),
+            format!("callback_{index}"),
+            result,
+            false,
+        );
+        let mut arguments = Vec::with_capacity(parameters.len());
+        for (ty, source) in &parameters {
+            let slot = builder.local(*ty, true, false);
+            builder.parameters.push((slot, *ty, Passing::Borrow));
+            arguments.push(Value {
+                keepalive: BTreeSet::new(),
+                native: *ty,
+                atom: Atom::Slot(slot),
+                ty: source.clone(),
+                temporary: false,
+                callable: None,
+            });
+        }
+        let call = ResolvedCall {
+            target: converted.callable.clone(),
+            callee: None,
+            overload: 0,
+            signature: converted.signature.clone(),
+            type_arguments: BTreeMap::new(),
+            arguments: arguments
+                .iter()
+                .map(|_| Argument::Supplied {
+                    expression: node.span,
+                    hole: false,
+                })
+                .collect(),
+            evaluation_order: vec![],
+            receiver: None,
+            partial: false,
+        };
+        let value = builder.invoke(&call, arguments, None, node, Some(callback.result.clone()))?;
+        builder.return_value(value, node)?;
+        let function = builder.finish();
+        self.compiler.functions[index] = Some(function);
+        let binding = self.compiler.callbacks.len();
+        self.compiler.callbacks.push(CallbackBinding {
+            function: index,
+            callback: callback.clone(),
+        });
+        self.compiler.callback_ids.insert(key, binding);
+        Ok(Atom::Callback(binding))
+    }
+
     fn local(&mut self, ty: Ty, parameter: bool, owned: bool) -> Slot {
         if self.entry && self.compiler.session && !parameter {
             let slot = Slot {
@@ -6126,6 +6275,18 @@ impl<'a, 'b> Builder<'a, 'b> {
     fn expression(&mut self, node: &Node) -> Result<Value> {
         if self.checked().theorem_evidence.contains(&node.span) {
             return Ok(Value::unit());
+        }
+        // A top-level function passed as a C callback has no value of its own; the
+        // adapter the call site emits stands in for it.
+        if self.checked().c_callback_values.contains_key(&node.span) {
+            return Ok(Value {
+                keepalive: BTreeSet::new(),
+                native: Ty::Unit,
+                atom: Atom::Unit,
+                ty: self.ty(node),
+                temporary: false,
+                callable: None,
+            });
         }
         if let Some(ty) = self.checked().borrowed_views.get(&node.span).cloned()
             && self.boxing.insert(node.span)
@@ -12393,9 +12554,45 @@ impl<'a, 'b> Builder<'a, 'b> {
                 ));
             }
             if let Some(function) = name.strip_prefix("c:") {
+                // A callback parameter takes a top-level function through an adapter,
+                // and any other callback value through a cast to the header's type.
+                let callbacks = selected
+                    .signature
+                    .parameters
+                    .iter()
+                    .map(|parameter| self.callback_of(&parameter.ty))
+                    .collect::<Vec<_>>();
+                let result_callback = self.callback_of(&selected.signature.result);
+                let parameters = values.iter().map(|value| value.native).collect::<Vec<_>>();
+                let text = parameters.contains(&Ty::String);
+                let mut atoms = Vec::with_capacity(values.len());
+                for (index, value) in values.into_iter().enumerate() {
+                    let Some(callback) = callbacks.get(index).cloned().flatten() else {
+                        atoms.push(value.atom);
+                        continue;
+                    };
+                    let converted =
+                        selected
+                            .arguments
+                            .get(index)
+                            .and_then(|argument| match argument {
+                                Argument::Supplied {
+                                    expression,
+                                    hole: false,
+                                } => self.checked().c_callback_values.get(expression).cloned(),
+                                _ => None,
+                            });
+                    atoms.push(match converted {
+                        Some(converted) => self.callback_atom(&converted, &callback, node)?,
+                        None => Atom::As(
+                            Ty::Pointer(false),
+                            callback.spelling(),
+                            Box::new(value.atom),
+                        ),
+                    });
+                }
                 let mut target = name.clone();
-                if values.iter().any(|value| value.native == Ty::String) {
-                    let parameters: Vec<_> = values.iter().map(|value| value.native).collect();
+                if text {
                     let kinds = parameters
                         .iter()
                         .map(|ty| {
@@ -12407,13 +12604,27 @@ impl<'a, 'b> Builder<'a, 'b> {
                         .collect::<Vec<_>>()
                         .join("_");
                     let wrapper = format!("{function}__kestrel_args_{kinds}");
-                    self.compiler
-                        .c_text_calls
-                        .insert(wrapper.clone(), (parameters, result));
+                    self.compiler.c_text_calls.insert(
+                        wrapper.clone(),
+                        TextCall {
+                            parameters,
+                            result,
+                            callbacks: callbacks
+                                .iter()
+                                .map(|callback| callback.as_ref().map(|c| c.spelling()))
+                                .collect(),
+                            result_callback: result_callback.as_ref().map(|c| c.spelling()),
+                        },
+                    );
                     target = format!("c:{wrapper}");
                 }
-                let atoms = values.into_iter().map(|value| value.atom).collect();
-                return Ok(self.temporary(result, Rhs::Builtin(target, Ty::Unit, atoms), node));
+                let mut rhs = Rhs::Builtin(target, Ty::Unit, atoms);
+                if !text && result_callback.is_some() {
+                    // The C function returns a function pointer; the program carries it
+                    // as the address the boundary hands back.
+                    rhs = Rhs::Cast("void *".into(), Box::new(rhs));
+                }
+                return Ok(self.temporary(result, rhs, node));
             }
             if let Some(index) = crate::interop::C_TYPES.iter().position(|t| *t == short)
                 && values.len() == 1
@@ -13973,7 +14184,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 Ty::Record(layout)
             };
         }
-        let arguments = arguments
+        let mut arguments = arguments
             .into_iter()
             .zip(&definition.signature.parameters)
             .map(|(value, parameter)| {
@@ -13984,6 +14195,34 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
             })
             .collect::<Vec<_>>();
+        // A callback parameter takes the function's adapter, carried as the address
+        // the callee hands back to C under the header's type.
+        for (index, value) in arguments.iter_mut().enumerate() {
+            let Some(callback) = selected
+                .signature
+                .parameters
+                .get(index)
+                .and_then(|parameter| self.callback_of(&parameter.ty))
+            else {
+                continue;
+            };
+            let converted = selected
+                .arguments
+                .get(index)
+                .and_then(|argument| match argument {
+                    Argument::Supplied {
+                        expression,
+                        hole: false,
+                    } => self.checked().c_callback_values.get(expression).cloned(),
+                    _ => None,
+                });
+            if let Some(converted) = converted {
+                let atom = self.callback_atom(&converted, &callback, node)?;
+                value.atom = Atom::As(Ty::Pointer(false), "void *".into(), Box::new(atom));
+            }
+            value.native = Ty::Pointer(false);
+            value.ty = Type::named(&callback.type_name());
+        }
         let returned_parameter = if matches!(
             target,
             Callable::Declaration {

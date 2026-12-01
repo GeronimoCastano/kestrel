@@ -85,6 +85,8 @@ fn atom(atom: &Atom, uses: &mut Uses) {
             self::atom(a, uses);
             self::atom(b, uses);
         }
+        Atom::Callback(_) => {}
+        Atom::As(_, _, inner) => self::atom(inner, uses),
     }
 }
 
@@ -170,6 +172,7 @@ fn rhs(rhs: &Rhs, path: &LoopPath, uses: &mut Uses) {
             mention(*slot, uses);
             atom(a, uses);
         }
+        Rhs::Cast(_, inner) => self::rhs(inner, path, uses),
     }
 }
 

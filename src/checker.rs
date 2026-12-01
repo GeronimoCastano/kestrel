@@ -45,10 +45,20 @@ pub struct Checked {
     pub static_fields: BTreeMap<(String, String), StaticFieldInfo>,
     /// Python calls and attribute reads, keyed by the call or member expression.
     pub python: BTreeMap<Span, PythonOperation>,
+    /// Top-level functions that stand in for a C callback, keyed by the name
+    /// expression. Native lowering passes the function, or a wrapper, to C.
+    pub c_callback_values: BTreeMap<Span, CallbackValue>,
     /// `json.encode` and `json.decode` calls, with the value type the compiler
     /// writes a traversal for. Entries name the call expression.
     pub(crate) json_targets: BTreeMap<Span, Type>,
     pub(crate) environment: Environment,
+}
+
+/// A top-level function that a C callback parameter accepts.
+#[derive(Clone, Debug)]
+pub struct CallbackValue {
+    pub callable: Callable,
+    pub signature: FunctionType,
 }
 
 /// A static final field and where its lazy initializer lives.
@@ -118,6 +128,9 @@ pub(crate) struct Environment {
     /// Opaque handle types imported C headers name, by nominal type name, so the
     /// checker can resolve `.toInt()`, equality and the Int rules for each one.
     pub c_handles: BTreeMap<String, crate::interop::CHandle>,
+    /// Callback types imported C headers name, by nominal type name. A top-level
+    /// function converts to one where a C function takes it.
+    pub c_callbacks: BTreeMap<String, crate::interop::CCallback>,
     pub proofs: crate::proof::Definitions,
     /// Theorem names visible through imports, local or qualified, and their declarations.
     pub theorems: BTreeMap<String, crate::resolution::DeclarationId>,
@@ -461,6 +474,7 @@ pub(crate) fn cycle_interface(
         values,
         names,
         c_handles: checker.environment.c_handles.clone(),
+        c_callbacks: checker.environment.c_callbacks.clone(),
         definitions: std::mem::take(&mut checker.environment.definitions),
         calls,
         ..Environment::default()
@@ -502,6 +516,7 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
             theorem_requirements: BTreeSet::new(),
             theorem_bounds: BTreeMap::new(),
             python: BTreeMap::new(),
+            c_callback_values: BTreeMap::new(),
             json_targets: BTreeMap::new(),
             environment: imports,
         };
@@ -769,6 +784,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
                 (span, operation)
             })
             .collect(),
+        c_callback_values: checker.c_callback_values,
         json_targets: checker.json_targets,
         environment: checker.environment,
     }
@@ -1157,6 +1173,8 @@ struct Checker<'a> {
     json_calls: Vec<(Span, bool, Type)>,
     /// The value type of each accepted JSON call, by call span.
     json_targets: BTreeMap<Span, Type>,
+    /// Top-level functions that stand in for a C callback, by the name expression.
+    c_callback_values: BTreeMap<Span, CallbackValue>,
 }
 
 impl<'a> Checker<'a> {
@@ -1273,6 +1291,7 @@ impl<'a> Checker<'a> {
             static_fields: BTreeMap::new(),
             json_calls: Vec::new(),
             json_targets: BTreeMap::new(),
+            c_callback_values: BTreeMap::new(),
         };
         checker.builtins();
         checker
@@ -2106,6 +2125,253 @@ impl<'a> Checker<'a> {
             return handle(found);
         }
         handle(expected).filter(|_| int(found))
+    }
+
+    /// The callback a type names, when it is one an imported header declared.
+    fn callback_type(&self, ty: &Type) -> Option<crate::interop::CCallback> {
+        let Type::Named(name, args) = self.inference.resolve(ty) else {
+            return None;
+        };
+        if !args.is_empty() {
+            return None;
+        }
+        self.environment.c_callbacks.get(&name).cloned()
+    }
+
+    /// Whether a name expression denotes a top-level function declaration rather
+    /// than a local binding, a parameter or a script value.
+    fn is_top_level_function_name(&self, node: &Node) -> bool {
+        if node.kind != K::Name {
+            return false;
+        }
+        let name = self.text(node);
+        if self
+            .scopes
+            .iter()
+            .rev()
+            .any(|scope| scope.contains_key(name))
+        {
+            return false;
+        }
+        match self.environment.values.get(name) {
+            Some(symbol) => {
+                matches!(&symbol.ty, Type::Function(_) | Type::Overloaded(_))
+                    && !matches!(symbol.reference, Some(Reference::ScriptBinding(_)))
+            }
+            None => false,
+        }
+    }
+
+    /// Checks the top-level function that stands in for a C callback parameter.
+    /// Only a top-level function converts: it captures nothing, so C may call it
+    /// whenever it likes. An expression that already has the callback type, such
+    /// as a parameter of a Kestrel forwarding function, passes through.
+    fn callback_argument(&mut self, node: &Node, callback: &crate::interop::CCallback) -> Type {
+        let value = ungroup(node);
+        let label = if callback.name.is_empty() {
+            format!("`{}`", callback.kestrel_signature())
+        } else {
+            format!("`{}`", callback.name)
+        };
+        let target = Type::named(&callback.type_name());
+        if !self.is_top_level_function_name(value) {
+            let ty = self.infer(value, Some(&target));
+            let resolved = self.inference.resolve(&ty);
+            if resolved == target {
+                return resolved;
+            }
+            let what = match value.kind {
+                K::Lambda => Some("A lambda or closure"),
+                K::Member => Some("A method or qualified name"),
+                _ => match &resolved {
+                    Type::Function(function)
+                        if matches!(function.callable, Some(Callable::Closure(_))) =>
+                    {
+                        Some("A lambda or closure")
+                    }
+                    Type::Function(function)
+                        if matches!(
+                            function.callable,
+                            Some(Callable::Declaration {
+                                kind: DeclarationKind::Method | DeclarationKind::TraitMethod,
+                                ..
+                            })
+                        ) =>
+                    {
+                        Some("A method")
+                    }
+                    Type::Function(_) | Type::Overloaded(_) => Some("A function value"),
+                    _ => None,
+                },
+            };
+            match what {
+                Some(what) => self.error(
+                    value,
+                    "E_CALLBACK_VALUE",
+                    format!("{what} cannot stand in for the C callback {label}."),
+                    "Pass the name of a top-level function: it captures nothing, so C may call it whenever it likes.",
+                ),
+                None => self.error(
+                    value,
+                    "E_CALLBACK_SIGNATURE",
+                    format!("Expected the callback {label}, found {resolved}."),
+                    "Pass a top-level function whose boundary signature matches the callback.",
+                ),
+            }
+            return Type::Invalid;
+        }
+        let ty = self.infer(value, Some(&target));
+        let resolved = self.inference.resolve(&ty);
+        let functions = match &resolved {
+            Type::Function(function) => vec![function.clone()],
+            Type::Overloaded(functions) => functions.clone(),
+            _ => vec![],
+        };
+        let top_level = |function: &FunctionType| {
+            matches!(
+                &function.callable,
+                Some(Callable::Declaration {
+                    kind: DeclarationKind::Function,
+                    owner: None,
+                    ..
+                })
+            )
+        };
+        let Some(first) = functions.first().cloned() else {
+            self.error(
+                value,
+                "E_CALLBACK_SIGNATURE",
+                format!("Expected the callback {label}, found {resolved}."),
+                "Pass a top-level function whose boundary signature matches the callback.",
+            );
+            return Type::Invalid;
+        };
+        if !top_level(&first) {
+            self.error(
+                value,
+                "E_CALLBACK_VALUE",
+                format!("A function value cannot stand in for the C callback {label}."),
+                "Pass the name of a top-level function: it captures nothing, so C may call it whenever it likes.",
+            );
+            return Type::Invalid;
+        }
+        let Some(function) = functions
+            .iter()
+            .find(|function| top_level(function) && self.callback_fits(function, callback))
+            .cloned()
+        else {
+            let name = self.text(value).to_owned();
+            self.callback_mismatch(value, &name, &first, callback, &label);
+            return Type::Invalid;
+        };
+        if let Some(callable) = function.callable.clone() {
+            self.c_callback_values.insert(
+                value.span,
+                CallbackValue {
+                    callable,
+                    signature: function,
+                },
+            );
+        }
+        if let Some(entry) = self
+            .expression_types
+            .iter_mut()
+            .rev()
+            .find(|(span, _)| *span == value.span)
+        {
+            entry.1 = target.clone();
+        }
+        target
+    }
+
+    /// Whether a function's boundary signature is exactly the callback's.
+    fn callback_fits(&self, function: &FunctionType, callback: &crate::interop::CCallback) -> bool {
+        function.parameters.len() == callback.parameters.len()
+            && function
+                .parameters
+                .iter()
+                .zip(&callback.parameters)
+                .all(|(parameter, expected)| {
+                    parameter.passing != Passing::Mut
+                        && self.inference.resolve(&parameter.ty) == *expected
+                })
+            && self.inference.resolve(&function.result) == callback.result
+    }
+
+    /// Names the first difference between a function and a callback's signature.
+    fn callback_mismatch(
+        &mut self,
+        node: &Node,
+        name: &str,
+        function: &FunctionType,
+        callback: &crate::interop::CCallback,
+        label: &str,
+    ) {
+        let hint = format!(
+            "Give the function the boundary signature the header `{}` declares: the std.c types and its opaque handles.",
+            callback.header
+        );
+        let hint = hint.as_str();
+        if function.parameters.len() != callback.parameters.len() {
+            self.error(
+                node,
+                "E_CALLBACK_SIGNATURE",
+                format!(
+                    "`{name}` takes {} parameter{}, but the callback {label} takes {}.",
+                    function.parameters.len(),
+                    if function.parameters.len() == 1 {
+                        ""
+                    } else {
+                        "s"
+                    },
+                    callback.parameters.len()
+                ),
+                hint,
+            );
+            return;
+        }
+        for (index, (parameter, expected)) in function
+            .parameters
+            .iter()
+            .zip(&callback.parameters)
+            .enumerate()
+        {
+            let found = self.inference.resolve(&parameter.ty);
+            if parameter.passing == Passing::Mut {
+                self.error(
+                    node,
+                    "E_CALLBACK_SIGNATURE",
+                    format!(
+                        "Parameter {} of `{name}` is `mut {found}`, but the callback {label} takes `{expected}` by value.",
+                        index + 1
+                    ),
+                    hint,
+                );
+                return;
+            }
+            if found != *expected {
+                self.error(
+                    node,
+                    "E_CALLBACK_SIGNATURE",
+                    format!(
+                        "Parameter {} of `{name}` is `{found}`, but the callback {label} takes `{expected}`.",
+                        index + 1
+                    ),
+                    hint,
+                );
+                return;
+            }
+        }
+        let found = self.inference.resolve(&function.result);
+        self.error(
+            node,
+            "E_CALLBACK_SIGNATURE",
+            format!(
+                "`{name}` returns `{found}`, but the callback {label} returns `{}`.",
+                callback.result
+            ),
+            hint,
+        );
     }
 
     /// Refuses the one conversion the boundary leaves out: an Int is not a handle,
@@ -10062,8 +10328,15 @@ impl Checker<'_> {
                     }
                     _ => None,
                 });
+            // A top-level function name stands in for a callback parameter. A C
+            // function takes it at the boundary; a Kestrel function forwards it.
+            let callback = wanted
+                .as_ref()
+                .and_then(|wanted| self.callback_type(wanted));
             let ty = if hole {
                 self.inference.fresh()
+            } else if let Some(callback) = callback {
+                self.callback_argument(value, &callback)
             } else {
                 let mut hint = wanted.clone();
                 if let Some(Type::Indexed(inner, index)) = &hint {

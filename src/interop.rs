@@ -17,6 +17,11 @@ pub const C_TYPES: [&str; 10] = [
 /// The prefix of the internal name a header typedef keeps as an opaque handle.
 pub const HANDLE_PREFIX: &str = "c.handle.";
 
+/// The prefix of the internal name a header function pointer keeps as a callback
+/// type. A named callback carries its typedef name; an anonymous one carries its
+/// Kestrel signature, so two headers that spell one signature share a type.
+pub const CALLBACK_PREFIX: &str = "c.callback.";
+
 /// The reference prefix of a header's integer constant. It carries the value so
 /// lowering needs no second pass over the headers; C function references use `c:`.
 pub const CONSTANT_PREFIX: &str = "cconst";
@@ -72,6 +77,63 @@ impl CHandle {
     }
 }
 
+/// A function pointer a header declares, as a callable type. The boundary types
+/// say which top-level Kestrel function may stand in for it; the C spellings say
+/// how the emitted symbol is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CCallback {
+    /// The C typedef name, or empty for a function pointer written in a signature.
+    pub name: String,
+    /// The header that declared it, for diagnostics: `kui.h`.
+    pub header: String,
+    /// The Kestrel type of each parameter, in order.
+    pub parameters: Vec<Type>,
+    /// The C spelling of each parameter, as the header writes it.
+    pub parameter_types: Vec<String>,
+    /// The Kestrel type the callback returns.
+    pub result: Type,
+    /// The C spelling of the result.
+    pub result_type: String,
+}
+
+impl CCallback {
+    /// The nominal type name the checker and the lowerer share.
+    pub fn type_name(&self) -> String {
+        if self.name.is_empty() {
+            format!("{CALLBACK_PREFIX}{}", self.kestrel_signature())
+        } else {
+            format!("{CALLBACK_PREFIX}{}", self.name)
+        }
+    }
+
+    /// The signature as a Kestrel diagnostic shows it: `(CInt32) -> CInt32`.
+    pub fn kestrel_signature(&self) -> String {
+        format!(
+            "({}) -> {}",
+            self.parameters
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+            self.result
+        )
+    }
+
+    /// How a cast spells the callback in C: its typedef name when it has one,
+    /// otherwise the function pointer type itself.
+    pub fn spelling(&self) -> String {
+        if self.name.is_empty() {
+            format!(
+                "{} (*)({})",
+                self.result_type,
+                self.parameter_types.join(", ")
+            )
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
 /// An integer constant a header declares: an enum constant or an object-like macro.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CConstant {
@@ -79,14 +141,15 @@ pub struct CConstant {
     pub value: i64,
 }
 
-/// What one header declares: its functions, its constants, its opaque handles, and
-/// the names whose signatures the boundary cannot carry.
+/// What one header declares: its functions, its constants, its opaque handles,
+/// its callback types, and the names whose signatures the boundary cannot carry.
 #[derive(Clone, Debug, Default)]
 pub struct Header {
     pub functions: Vec<CFunction>,
     pub unsupported: BTreeMap<String, String>,
     pub constants: Vec<CConstant>,
     pub handles: Vec<CHandle>,
+    pub callbacks: Vec<CCallback>,
 }
 
 pub(crate) fn header_path(header: &str, directories: &[PathBuf]) -> Option<PathBuf> {
@@ -238,6 +301,7 @@ fn parse_dump(dump: &str, macros: &str, header: &str, resolved: Option<&Path>) -
     let mut unsupported = BTreeMap::new();
     let mut typedefs = BTreeMap::new();
     let mut handles = BTreeMap::new();
+    let mut declarations = Vec::new();
     for (line, file) in &tracked {
         let Some(rest) = top_level(line, "TypedefDecl ") else {
             continue;
@@ -252,6 +316,11 @@ fn parse_dump(dump: &str, macros: &str, header: &str, resolved: Option<&Path>) -
             continue;
         };
         typedefs.insert(name.to_owned(), canonical.to_owned());
+        declarations.push((
+            name.to_owned(),
+            canonical.to_owned(),
+            matches_header(*file, header, resolved),
+        ));
         // A typedef of the header itself names an opaque handle when its target is
         // a pointer or a 64-bit integer; included system headers keep their own.
         if name.starts_with('_')
@@ -284,6 +353,39 @@ fn parse_dump(dump: &str, macros: &str, header: &str, resolved: Option<&Path>) -
                 .then(|| (target.to_owned(), Type::named(&handle.type_name())))
         })
         .collect();
+    let boundary = Boundary {
+        header,
+        typedefs: &typedefs,
+        handles: &handles,
+        pointer_targets: &pointer_targets,
+    };
+    // A typedef of the header that names a function pointer becomes a callback type.
+    // One callback may take another, so the loop repeats until a round adds nothing;
+    // each round sees the callbacks the earlier ones named.
+    let mut callbacks: BTreeMap<String, CCallback> = BTreeMap::new();
+    loop {
+        let before = callbacks.len();
+        for (name, canonical, own) in &declarations {
+            if !*own
+                || name.starts_with('_')
+                || callbacks.contains_key(&format!("{CALLBACK_PREFIX}{name}"))
+            {
+                continue;
+            }
+            let Some(declaration) = declaration(canonical) else {
+                continue;
+            };
+            let CDeclaration::FunctionPointer { result, parameters } = declaration else {
+                continue;
+            };
+            if let Ok(callback) = boundary.callback(name, result, parameters, &mut callbacks) {
+                callbacks.insert(callback.type_name(), callback);
+            }
+        }
+        if callbacks.len() == before {
+            break;
+        }
+    }
     for (line, _) in &tracked {
         let Some(rest) = top_level(line, "FunctionDecl ") else {
             continue;
@@ -303,7 +405,7 @@ fn parse_dump(dump: &str, macros: &str, header: &str, resolved: Option<&Path>) -
         let Some(signature) = quoted_type(&rest[quote + 1..]) else {
             continue;
         };
-        match function(name, signature, &typedefs, &handles, &pointer_targets) {
+        match function(name, signature, &boundary, &mut callbacks) {
             Ok(function) => {
                 functions.insert(name.to_owned(), function);
             }
@@ -317,7 +419,321 @@ fn parse_dump(dump: &str, macros: &str, header: &str, resolved: Option<&Path>) -
         unsupported,
         constants: constants(&tracked, macros, header, resolved),
         handles: handles.into_values().collect(),
+        callbacks: callbacks.into_values().collect(),
     }
+}
+
+/// The typedefs, handles and record targets one header declares, as the signature
+/// reader needs them.
+struct Boundary<'a> {
+    header: &'a str,
+    typedefs: &'a BTreeMap<String, String>,
+    handles: &'a BTreeMap<String, CHandle>,
+    pointer_targets: &'a BTreeMap<String, Type>,
+}
+
+/// A C function or function pointer spelling, split into its parts.
+enum CDeclaration<'a> {
+    /// `int (int, double)`: a function.
+    Function {
+        result: &'a str,
+        parameters: &'a str,
+    },
+    /// `int (*)(int)`: a pointer to a function.
+    FunctionPointer {
+        result: &'a str,
+        parameters: &'a str,
+    },
+    /// `int (*(int))(int)`: a function whose result is a pointer to a function.
+    ReturnsFunctionPointer {
+        result: &'a str,
+        parameters: &'a str,
+        callback_parameters: &'a str,
+    },
+}
+
+/// Splits a declaration at the parentheses of its declarator. The first group is
+/// the declarator's own; a pointer inside it makes the declaration a function
+/// pointer, and the group after it, if any, holds a function's parameters.
+fn declaration(text: &str) -> Option<CDeclaration<'_>> {
+    let text = text.trim();
+    let open = text.find('(')?;
+    let result = text[..open].trim();
+    let (inner, rest) = parenthesized(&text[open..])?;
+    let Some(pointer) = inner.trim().strip_prefix('*') else {
+        return Some(CDeclaration::Function {
+            result,
+            parameters: inner,
+        });
+    };
+    let pointer = pointer
+        .trim()
+        .strip_prefix("const")
+        .map(str::trim)
+        .unwrap_or(pointer.trim());
+    if !pointer.is_empty() {
+        // `R (*(P))(Q)`: the inner group names the callback's parameters and the
+        // group after the declarator names the function's own.
+        let (callback_parameters, after) = parenthesized(pointer)?;
+        if !after.trim().is_empty() {
+            return None;
+        }
+        let (parameters, trailing) = parenthesized(rest.trim_start())?;
+        if !trailing.trim().is_empty() {
+            return None;
+        }
+        return Some(CDeclaration::ReturnsFunctionPointer {
+            result,
+            parameters: callback_parameters,
+            callback_parameters: parameters,
+        });
+    }
+    let (parameters, after) = parenthesized(rest.trim_start())?;
+    if !after.trim().is_empty() {
+        return None;
+    }
+    Some(CDeclaration::FunctionPointer { result, parameters })
+}
+
+/// The text inside the parentheses at the start of `text`, and the text after them.
+fn parenthesized(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    let rest = text.strip_prefix('(')?;
+    let mut depth = 1;
+    for (index, byte) in rest.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some((&rest[..index], &rest[index + 1..]));
+        }
+    }
+    None
+}
+
+/// The parameters of a C list, split at its top-level commas.
+fn parameters_of(list: &str) -> Vec<&str> {
+    let list = list.trim();
+    if list.is_empty() || list == "void" {
+        return vec![];
+    }
+    let mut parts = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for (index, byte) in list.bytes().enumerate() {
+        match byte {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b',' if depth == 0 => {
+                parts.push(list[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(list[start..].trim());
+    parts
+}
+
+/// Why a C spelling has no boundary type: the part itself, or a callback inside it.
+enum BoundaryError {
+    /// The part has no boundary type. The caller names the function that needs it.
+    NoType,
+    /// A callback inside the part cannot cross, with the reason naming its own part.
+    Callback(String),
+}
+
+impl<'a> Boundary<'a> {
+    /// The callback a function pointer spelling declares, with its boundary types.
+    fn callback(
+        &self,
+        name: &str,
+        result: &str,
+        parameters: &str,
+        callbacks: &mut BTreeMap<String, CCallback>,
+    ) -> Result<CCallback, BoundaryError> {
+        let spelling = format!("{result} (*)({parameters})");
+        if parameters.contains("...") {
+            return Err(BoundaryError::Callback(format!(
+                "the callback `{spelling}` takes a variable number of arguments"
+            )));
+        }
+        let mut types = Vec::new();
+        for parameter in parameters_of(parameters) {
+            let ty = self.callback_part(parameter, callbacks).map_err(|error| {
+                match error {
+                    BoundaryError::Callback(reason) => BoundaryError::Callback(reason),
+                    BoundaryError::NoType => BoundaryError::Callback(format!(
+                        "the callback `{spelling}` has no boundary type for its parameter `{parameter}`"
+                    )),
+                }
+            })?;
+            types.push(ty);
+        }
+        let result_ty = self
+            .callback_part(result, callbacks)
+            .map_err(|error| match error {
+                BoundaryError::Callback(reason) => BoundaryError::Callback(reason),
+                BoundaryError::NoType => BoundaryError::Callback(format!(
+                    "the callback `{spelling}` has no boundary type for its result `{result}`"
+                )),
+            })?;
+        Ok(CCallback {
+            name: name.to_owned(),
+            header: self.header.to_owned(),
+            parameters: types,
+            parameter_types: parameters_of(parameters)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            result: result_ty,
+            result_type: result.trim().to_owned(),
+        })
+    }
+
+    /// The callback type a part names by typedef, if the header imports one.
+    fn named_callback(&self, part: &str, callbacks: &BTreeMap<String, CCallback>) -> Option<Type> {
+        let part = bare_name(part);
+        callbacks
+            .get(&format!("{CALLBACK_PREFIX}{part}"))
+            .map(|callback| Type::named(&callback.type_name()))
+    }
+
+    /// Records an anonymous callback a part spells and returns its type name.
+    fn anonymous_callback(
+        &self,
+        part: &str,
+        callbacks: &mut BTreeMap<String, CCallback>,
+    ) -> Option<Result<Type, BoundaryError>> {
+        let declaration = declaration(part)?;
+        let CDeclaration::FunctionPointer { result, parameters } = declaration else {
+            return None;
+        };
+        Some(
+            self.callback("", result, parameters, callbacks)
+                .map(|callback| {
+                    let ty = Type::named(&callback.type_name());
+                    callbacks.insert(callback.type_name(), callback);
+                    ty
+                }),
+        )
+    }
+
+    /// A typedef name whose target is a callback the boundary cannot carry. The
+    /// caller reports the nested reason instead of the whole function.
+    fn failed_named_callback(
+        &self,
+        part: &str,
+        callbacks: &mut BTreeMap<String, CCallback>,
+    ) -> Option<BoundaryError> {
+        let canonical = self.typedefs.get(bare_name(part))?;
+        let declaration = declaration(canonical)?;
+        let CDeclaration::FunctionPointer { result, parameters } = declaration else {
+            return None;
+        };
+        self.callback("", result, parameters, callbacks)
+            .err()
+            .map(|error| match error {
+                BoundaryError::Callback(reason) => BoundaryError::Callback(reason),
+                BoundaryError::NoType => BoundaryError::NoType,
+            })
+    }
+
+    /// One parameter or result inside a callback. Text is a pointer here: the
+    /// boundary copies a String only when Kestrel calls C, not when C calls back.
+    fn callback_part(
+        &self,
+        part: &str,
+        callbacks: &mut BTreeMap<String, CCallback>,
+    ) -> Result<Type, BoundaryError> {
+        let part = part.trim();
+        if let Some(ty) = self.named_callback(part, callbacks) {
+            return Ok(ty);
+        }
+        if let Some(result) = self.anonymous_callback(part, callbacks) {
+            return result;
+        }
+        if let Some(error) = self.failed_named_callback(part, callbacks) {
+            return Err(error);
+        }
+        if let Some(handle) = handle_type(part, self.handles)
+            .or_else(|| pointer_handle_type(part, self.pointer_targets))
+        {
+            return Ok(handle);
+        }
+        kestrel_type(&resolve(part, self.typedefs)).ok_or(BoundaryError::NoType)
+    }
+
+    /// One parameter of a C function, where a String may stand for `const char *`.
+    fn parameter(
+        &self,
+        part: &str,
+        callbacks: &mut BTreeMap<String, CCallback>,
+    ) -> Result<Type, BoundaryError> {
+        let part = part.trim();
+        if let Some(ty) = self.named_callback(part, callbacks) {
+            return Ok(ty);
+        }
+        if let Some(result) = self.anonymous_callback(part, callbacks) {
+            return result;
+        }
+        if let Some(error) = self.failed_named_callback(part, callbacks) {
+            return Err(error);
+        }
+        if let Some(handle) = handle_type(part, self.handles)
+            .or_else(|| pointer_handle_type(part, self.pointer_targets))
+        {
+            return Ok(handle);
+        }
+        let resolved = resolve(part, self.typedefs);
+        if text_parameter(&resolved) {
+            return Ok(Type::union(
+                Type::named("String"),
+                Type::applied("CConstPointer", vec![Type::named("CChar")]),
+            ));
+        }
+        kestrel_type(&resolved)
+            .filter(|ty| *ty != Type::named("void"))
+            .ok_or(BoundaryError::NoType)
+    }
+
+    /// The result of a C function, which may itself be a function pointer.
+    fn result(
+        &self,
+        part: &str,
+        callbacks: &mut BTreeMap<String, CCallback>,
+    ) -> Result<Type, BoundaryError> {
+        let part = part.trim();
+        if let Some(ty) = self.named_callback(part, callbacks) {
+            return Ok(ty);
+        }
+        if let Some(result) = self.anonymous_callback(part, callbacks) {
+            return result;
+        }
+        if let Some(error) = self.failed_named_callback(part, callbacks) {
+            return Err(error);
+        }
+        if let Some(handle) = handle_type(part, self.handles)
+            .or_else(|| pointer_handle_type(part, self.pointer_targets))
+        {
+            return Ok(handle);
+        }
+        kestrel_type(&resolve(part, self.typedefs)).ok_or(BoundaryError::NoType)
+    }
+}
+
+/// A typedef name without the `const` a signature may put around it.
+fn bare_name(part: &str) -> &str {
+    let part = part.trim();
+    let part = part
+        .strip_suffix("const")
+        .map(str::trim_end)
+        .unwrap_or(part);
+    part.strip_prefix("const ")
+        .map(str::trim_start)
+        .unwrap_or(part)
 }
 
 /// Whether a dump location names the header that was imported.
@@ -582,52 +998,55 @@ fn pointer_handle_type(c: &str, targets: &BTreeMap<String, Type>) -> Option<Type
 fn function(
     name: &str,
     signature: &str,
-    typedefs: &BTreeMap<String, String>,
-    handles: &BTreeMap<String, CHandle>,
-    pointer_targets: &BTreeMap<String, Type>,
+    boundary: &Boundary,
+    callbacks: &mut BTreeMap<String, CCallback>,
 ) -> Result<CFunction, String> {
-    let Some(open) = signature.find('(') else {
+    let Some(declaration) = declaration(signature) else {
         return Err(format!("its C type `{signature}` is not a plain function"));
     };
-    let result = signature[..open].trim();
-    let parameters = signature[open + 1..]
-        .strip_suffix(')')
-        .ok_or_else(|| format!("its C type `{signature}` is not a plain function"))?;
-    if result.contains('(') || parameters.contains('(') {
-        return Err("it takes or returns a function pointer".into());
-    }
+    let (result, parameters, callback_result) = match declaration {
+        CDeclaration::Function { result, parameters } => (result, parameters, None),
+        CDeclaration::ReturnsFunctionPointer {
+            result,
+            parameters,
+            callback_parameters,
+        } => (result, parameters, Some(callback_parameters)),
+        CDeclaration::FunctionPointer { .. } => {
+            return Err(format!("its C type `{signature}` is not a plain function"));
+        }
+    };
     if parameters.contains("...") {
         return Err("it takes a variable number of arguments".into());
     }
-    let parameters = if parameters.trim().is_empty() || parameters.trim() == "void" {
-        vec![]
-    } else {
-        parameters
-            .split(',')
-            .map(|p| {
-                if let Some(handle) =
-                    handle_type(p, handles).or_else(|| pointer_handle_type(p, pointer_targets))
-                {
-                    return Some(handle);
-                }
-                let p = resolve(p, typedefs);
-                if text_parameter(&p) {
-                    return Some(Type::union(
-                        Type::named("String"),
-                        Type::applied("CConstPointer", vec![Type::named("CChar")]),
-                    ));
-                }
-                kestrel_type(&p).filter(|t| *t != Type::named("void"))
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| format!("a parameter in `{signature}` has no boundary type yet"))?
+    let parameters = parameters_of(parameters)
+        .into_iter()
+        .map(|parameter| {
+            boundary
+                .parameter(parameter, callbacks)
+                .map_err(|error| match error {
+                    BoundaryError::Callback(reason) => reason,
+                    BoundaryError::NoType => {
+                        format!("a parameter in `{signature}` has no boundary type yet")
+                    }
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let failure = |error: BoundaryError| match error {
+        BoundaryError::Callback(reason) => reason,
+        BoundaryError::NoType => {
+            format!("its result type `{result}` has no boundary type yet")
+        }
     };
-    let result = match handle_type(result, handles)
-        .or_else(|| pointer_handle_type(result, pointer_targets))
-    {
-        Some(handle) => handle,
-        None => kestrel_type(&resolve(result, typedefs))
-            .ok_or_else(|| format!("its result type `{result}` has no boundary type yet"))?,
+    let result = match callback_result {
+        Some(callback_parameters) => boundary
+            .callback("", result, callback_parameters, callbacks)
+            .map(|callback| {
+                let ty = Type::named(&callback.type_name());
+                callbacks.insert(callback.type_name(), callback);
+                ty
+            })
+            .map_err(failure)?,
+        None => boundary.result(result, callbacks).map_err(failure)?,
     };
     Ok(CFunction {
         name: name.to_owned(),
@@ -831,5 +1250,121 @@ mod tests {
             [Type::named("c.handle.Node"), Type::named("c.handle.App")]
         );
         assert_eq!(header.functions[0].result, Type::named("c.handle.App"));
+    }
+
+    #[test]
+    fn declarators_split_functions_from_function_pointers() {
+        let function = declaration("int (int (*)(int), int)").unwrap();
+        let CDeclaration::Function { result, parameters } = function else {
+            panic!("not a function");
+        };
+        assert_eq!((result, parameters), ("int", "int (*)(int), int"));
+        assert_eq!(parameters_of(parameters), ["int (*)(int)", "int"]);
+
+        let pointer = declaration("int (*)(int)").unwrap();
+        let CDeclaration::FunctionPointer { result, parameters } = pointer else {
+            panic!("not a function pointer");
+        };
+        assert_eq!((result, parameters), ("int", "int"));
+
+        let returned = declaration("int (*(void))(int)").unwrap();
+        let CDeclaration::ReturnsFunctionPointer {
+            result,
+            parameters,
+            callback_parameters,
+        } = returned
+        else {
+            panic!("not a function returning a pointer");
+        };
+        assert_eq!(
+            (result, parameters, callback_parameters),
+            ("int", "void", "int")
+        );
+
+        assert!(matches!(
+            declaration("struct Node *(*)(int)"),
+            Some(CDeclaration::FunctionPointer {
+                result: "struct Node *",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn function_pointers_become_named_and_anonymous_callback_types() {
+        let dump = "|-TypedefDecl 0x1 <./kui.h:2:1, col:25> col:25 KuiApp 'int64_t':'long long'\n|-TypedefDecl 0x2 <line:3:1, col:22> col:15 Cb 'int (*)(int)'\n|-TypedefDecl 0x3 <line:4:1, col:63> col:16 KuiKeyHandler 'void (*)(KuiApp, int, int)'\n|-FunctionDecl 0x4 <line:5:1, col:32> col:5 apply 'int (int (*)(int), int)'\n|-FunctionDecl 0x5 <line:6:1, col:28> col:5 applyNamed 'int (Cb, int)'\n`-FunctionDecl 0x6 <line:7:1, col:54> col:6 set_handler 'void (KuiApp, KuiKeyHandler)'\n";
+        let header = parse_dump(dump, "", "kui.h", Some(Path::new("./kui.h")));
+        let functions = header
+            .functions
+            .iter()
+            .map(|function| {
+                (
+                    function.name.as_str(),
+                    function.parameters.clone(),
+                    function.result.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let int32 = Type::named("CInt32");
+        let anonymous = Type::named("c.callback.(CInt32) -> CInt32");
+        assert_eq!(
+            functions,
+            [
+                (
+                    "apply",
+                    vec![anonymous.clone(), int32.clone()],
+                    int32.clone()
+                ),
+                (
+                    "applyNamed",
+                    vec![Type::named("c.callback.Cb"), int32.clone()],
+                    int32.clone()
+                ),
+                (
+                    "set_handler",
+                    vec![
+                        Type::named("c.handle.KuiApp"),
+                        Type::named("c.callback.KuiKeyHandler")
+                    ],
+                    Type::named("void")
+                ),
+            ]
+        );
+        let named = header
+            .callbacks
+            .iter()
+            .map(|callback| (callback.name.clone(), callback.kestrel_signature()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            named,
+            [
+                ("".to_owned(), "(CInt32) -> CInt32".to_owned()),
+                ("Cb".to_owned(), "(CInt32) -> CInt32".to_owned()),
+                (
+                    "KuiKeyHandler".to_owned(),
+                    "(KuiApp, CInt32, CInt32) -> void".to_owned()
+                ),
+            ]
+        );
+        let handler = header
+            .callbacks
+            .iter()
+            .find(|callback| callback.name == "KuiKeyHandler")
+            .unwrap();
+        assert_eq!(handler.parameter_types, ["KuiApp", "int", "int"]);
+        assert_eq!(handler.result_type, "void");
+    }
+
+    #[test]
+    fn a_callback_with_a_part_without_a_boundary_type_names_that_part() {
+        let dump = "|-TypedefDecl 0x1 <./kui.h:2:1, col:28> col:15 Bad 'int (*)(struct Pair)'\n`-FunctionDecl 0x2 <line:3:1, col:20> col:5 use 'int (int (*)(struct Pair))'\n";
+        let header = parse_dump(dump, "", "kui.h", Some(Path::new("./kui.h")));
+        assert!(header.callbacks.is_empty());
+        assert!(
+            header.unsupported["use"].contains("`struct Pair`"),
+            "{:?}",
+            header.unsupported
+        );
+        assert!(header.unsupported["use"].contains("has no boundary type"));
     }
 }

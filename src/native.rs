@@ -417,7 +417,19 @@ impl Emitter<'_> {
             Atom::MapItem(_, _, id) => Ty::Ref(*id),
             Atom::StepOwner(_) => Ty::Owner,
             Atom::OwnerValue(_, _, view) => *view,
+            Atom::Callback(_) => Ty::Pointer(false),
+            Atom::As(ty, _, _) => *ty,
             Atom::Unit => Ty::Unit,
+        }
+    }
+    /// The C expression of a callback binding: the adapter itself when its C
+    /// signature already matches the header's, otherwise its wrapper.
+    fn callback_symbol(&self, index: usize) -> String {
+        let binding = &self.program.callbacks[index];
+        if callback_matches(self.program, binding) {
+            format!("k_fn_{}", binding.function)
+        } else {
+            format!("k_cb_{index}")
         }
     }
     fn take(&self, atom: &Atom, ty: Ty) -> String {
@@ -434,6 +446,8 @@ impl Emitter<'_> {
     }
     fn atom(&self, atom: &Atom) -> String {
         match atom {
+            Atom::Callback(index) => self.callback_symbol(*index),
+            Atom::As(_, c, inner) => format!("(({c})({}))", self.atom(inner)),
             Atom::Nat(n) => format!("UINT64_C({n})"),
             Atom::NatPred(inner) => format!("({} - 1)", self.atom(inner)),
             Atom::StepOwner(step) => format!("{}owner", self.through(step)),
@@ -1110,6 +1124,9 @@ impl Emitter<'_> {
                     _ => return Err(format!("Unsupported native unary operator {op} on {ty:?}")),
                 }
             }
+            // A C result the program carries under another representation, such as
+            // a function pointer returned where the boundary keeps an address.
+            Rhs::Cast(c, inner) => format!("(({c})({}))", self.rhs(inner, ty, loc)?),
             Rhs::Binary(op, operand, a, b) => {
                 let (left, right) = (self.atom(a), self.atom(b));
                 match (op.as_str(), operand) {
@@ -2441,6 +2458,7 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
             .unwrap();
         }
     }
+    emit_c_callbacks(program, &mut output);
     collections::emit(program, &mut output);
     maps::emit(program, &mut output);
     emit_trait_objects(program, &mut output, session);
@@ -5793,17 +5811,24 @@ fn emit_arrays(program: &Program, output: &mut String) {
 
 /// A C function that takes `const char *` receives NUL-terminated copies, freed after the call.
 fn emit_c_text_calls(program: &Program, output: &mut String) {
-    for (function, (parameters, result)) in &program.c_text_calls {
+    for (function, call) in &program.c_text_calls {
         let actual = function
             .rsplit_once("__kestrel_args_")
             .map_or(function.as_str(), |(name, _)| name);
-        let declared = parameters
+        let declared = call
+            .parameters
             .iter()
             .enumerate()
-            .map(|(i, ty)| format!("{} a{i}", c_type(*ty)))
+            .map(|(i, ty)| match call.callbacks.get(i).cloned().flatten() {
+                Some(spelling) => c_declaration(&spelling, &format!("a{i}")),
+                None => format!("{} a{i}", c_type(*ty)),
+            })
             .collect::<Vec<_>>();
-        let texts = (0..parameters.len()).filter(|i| parameters[*i] == Ty::String);
-        let arguments = parameters
+        let texts = (0..call.parameters.len())
+            .filter(|i| call.parameters[*i] == Ty::String)
+            .collect::<Vec<_>>();
+        let arguments = call
+            .parameters
             .iter()
             .enumerate()
             .map(|(i, ty)| {
@@ -5818,25 +5843,94 @@ fn emit_c_text_calls(program: &Program, output: &mut String) {
         writeln!(
             output,
             "static {} k_c_{function}({}) {{",
-            c_type(*result),
+            c_type(call.result),
             declared.join(", ")
         )
         .unwrap();
-        for i in texts.clone() {
+        for i in &texts {
             writeln!(output, "    char *t{i} = k_c_text(a{i});").unwrap();
         }
-        if *result == Ty::Unit {
-            writeln!(output, "    {actual}({arguments});").unwrap();
+        let invocation = format!("{actual}({arguments})");
+        if call.result == Ty::Unit {
+            writeln!(output, "    {invocation};").unwrap();
+        } else if let Some(callback) = &call.result_callback {
+            // The C function returns a function pointer; C hands the program an address.
+            writeln!(
+                output,
+                "    {} r = ({callback})({invocation});",
+                c_type(call.result)
+            )
+            .unwrap();
         } else {
-            writeln!(output, "    {} r = {actual}({arguments});", c_type(*result)).unwrap();
+            writeln!(output, "    {} r = {invocation};", c_type(call.result)).unwrap();
         }
         for i in texts {
             writeln!(output, "    free(t{i});").unwrap();
         }
-        if *result != Ty::Unit {
+        if call.result != Ty::Unit {
             writeln!(output, "    return r;").unwrap();
         }
         writeln!(output, "}}").unwrap();
+    }
+}
+
+/// Declares a C parameter of a spelling with its name, placing the name inside a
+/// function pointer declarator: `int (*a0)(int)`.
+fn c_declaration(spelling: &str, name: &str) -> String {
+    match spelling.find("(*") {
+        Some(open) => format!("{}(*{name}{}", &spelling[..open + 2], &spelling[open + 2..]),
+        None => format!("{spelling} {name}"),
+    }
+}
+
+/// Whether the adapter's emitted C signature is exactly the header's callback type,
+/// in which case its address goes to C and no wrapper is written.
+fn callback_matches(program: &Program, binding: &crate::core::CallbackBinding) -> bool {
+    let function = &program.functions[binding.function];
+    function.parameters.len() == binding.callback.parameter_types.len()
+        && function
+            .parameters
+            .iter()
+            .zip(&binding.callback.parameter_types)
+            .all(|((_, ty, mode), expected)| *mode != Passing::Mut && c_type(*ty) == *expected)
+        && c_type(function.result) == binding.callback.result_type
+}
+
+/// A top-level Kestrel function passed to C: emit a wrapper carrying exactly the
+/// header's callback signature when the adapter's own C signature differs from it.
+fn emit_c_callbacks(program: &Program, output: &mut String) {
+    for (index, binding) in program.callbacks.iter().enumerate() {
+        if callback_matches(program, binding) {
+            continue;
+        }
+        let function = &program.functions[binding.function];
+        let declared = binding
+            .callback
+            .parameter_types
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| c_declaration(ty, &format!("a{i}")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let arguments = function
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(i, (_, ty, _))| format!("({})(a{i})", c_type(*ty)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let call = format!("k_fn_{}({arguments})", binding.function);
+        let body = if function.result == Ty::Unit {
+            format!("    {call};")
+        } else {
+            format!("    return ({}){call};", binding.callback.result_type)
+        };
+        writeln!(
+            output,
+            "static {} k_cb_{index}({declared}) {{\n{body}\n}}",
+            binding.callback.result_type
+        )
+        .unwrap();
     }
 }
 

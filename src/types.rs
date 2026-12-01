@@ -279,7 +279,7 @@ pub fn copies(ty: &Type) -> bool {
 fn builtin_copies(ty: &Type) -> bool {
     scalar(ty)
         || matches!(ty, Type::Rigid(name) | Type::Parameter(name) if copy_parameter(name))
-        || matches!(ty,Type::Named(name,_) if matches!(name.as_str(),"CPointer"|"CConstPointer"|"ArenaRef") || crate::interop::C_TYPES.contains(&name.as_str()) || name.starts_with(crate::interop::HANDLE_PREFIX))
+        || matches!(ty,Type::Named(name,_) if matches!(name.as_str(),"CPointer"|"CConstPointer"|"ArenaRef") || crate::interop::C_TYPES.contains(&name.as_str()) || name.starts_with(crate::interop::HANDLE_PREFIX) || name.starts_with(crate::interop::CALLBACK_PREFIX))
         || matches!(ty, Type::Named(name, _) if matches!(name.as_str(), "String" | "Bytes" | "List" | "Map" | "Set" | "SortedSet" | "Variable"))
         // A closure that changes what it captured moves; other closures share their storage (Q40).
         || matches!(ty, Type::Function(function) if !function.receiver_mutates)
