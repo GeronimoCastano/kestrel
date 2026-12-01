@@ -32,7 +32,29 @@ pub(crate) const LINALG: &[&str] = &[
     "eigh",
     "leastSquares",
 ];
-pub(crate) const STATS: &[&str] = &["mean", "variance", "stddev", "covariance", "correlation"];
+pub(crate) const STATS: &[&str] = &[
+    "mean",
+    "variance",
+    "stddev",
+    "covariance",
+    "correlation",
+    "quantile",
+    "percentile",
+    "median",
+    "mode",
+    "histogram",
+];
+/// The stats functions that answer for a `List[double]` as well as for a tensor.
+pub(crate) const STATS_LISTS: &[&str] = &[
+    "mean",
+    "variance",
+    "stddev",
+    "quantile",
+    "percentile",
+    "median",
+    "mode",
+    "histogram",
+];
 fn function(target: &str, inputs: &[(&str, Type)], result: Type) -> FunctionType {
     let Type::Function(mut f) =
         Type::function(inputs.iter().map(|(_, t)| t.clone()).collect(), result)
@@ -60,6 +82,31 @@ fn add(env: &mut Environment, module: &str, name: &str, inputs: &[(&str, Type)],
             reference: Some(Reference::Builtin(target)),
         },
     );
+}
+/// Adds one more signature to a name the module already exports. The builtin
+/// target is the same for every overload, so callers keep one dispatch name.
+fn add_overload(
+    env: &mut Environment,
+    module: &str,
+    name: &str,
+    inputs: &[(&str, Type)],
+    result: Type,
+) {
+    if !env.values.contains_key(name) {
+        add(env, module, name, inputs, result);
+        return;
+    }
+    let target = format!("{module}.{name}");
+    let f = function(&target, inputs, result);
+    let symbol = env.values.get_mut(name).unwrap();
+    match &mut symbol.ty {
+        Type::Overloaded(functions) => functions.push(f),
+        Type::Function(existing) => {
+            let existing = existing.clone();
+            symbol.ty = Type::Overloaded(vec![existing, f]);
+        }
+        _ => {}
+    }
 }
 fn class(
     env: &mut Environment,
@@ -306,18 +353,43 @@ pub(crate) fn environment(module: &str) -> Option<Environment> {
             }
         }
         "std.numeric.stats" => {
-            for name in STATS {
+            for name in ["mean", "variance", "stddev", "covariance", "correlation"] {
                 add(
                     &mut env,
                     module,
                     name,
                     &[("source", tensor.clone())],
-                    if matches!(*name, "covariance" | "correlation") {
+                    if matches!(name, "covariance" | "correlation") {
                         tensor.clone()
                     } else {
                         double.clone()
                     },
                 );
+            }
+            // The same names answer for a List of doubles, with the sample
+            // denominator and the interpolation the list forms always used.
+            let list = Type::applied("List", vec![double.clone()]);
+            let error = Type::named("Error");
+            for name in STATS_LISTS {
+                let (inputs, result) = match *name {
+                    "quantile" => (
+                        vec![("xs", list.clone()), ("q", double.clone())],
+                        Type::union(double.clone(), error.clone()),
+                    ),
+                    "percentile" => (
+                        vec![("xs", list.clone()), ("p", double.clone())],
+                        Type::union(double.clone(), error.clone()),
+                    ),
+                    "histogram" => (
+                        vec![("xs", list.clone()), ("bins", int.clone())],
+                        Type::union(Type::applied("List", vec![int.clone()]), error.clone()),
+                    ),
+                    _ => (
+                        vec![("xs", list.clone())],
+                        Type::union(double.clone(), error.clone()),
+                    ),
+                };
+                add_overload(&mut env, module, name, &inputs, result);
             }
         }
         "std.mlrt" => {
