@@ -178,6 +178,13 @@ let a := np.array([1.0, 2.0])      // Python values are checked when they run
   `Int` and a handle never convert implicitly: the compiler reports `E_C_HANDLE`
   and names the type and the header. A narrower typedef such as
   `typedef uint32_t Flags;` keeps its scalar boundary type.
+- A header function pointer is a callable type. A function-pointer typedef names
+  it (`typedef int (*Cb)(int);` gives `Cb`), and inside `unsafe` the name of a
+  top-level function converts to it when the number of parameters, the boundary
+  types and the result match exactly, `void` included. A lambda, closure, method
+  or binding reports `E_CALLBACK_VALUE`; a different signature reports
+  `E_CALLBACK_SIGNATURE`. The function captures nothing, so C may call it
+  whenever it likes.
 - Python values are checked when the code runs, so a type mistake shows up late.
 - Python worker callbacks may call Python when the bridge is idle. If another thread owns it, the nested call returns RuntimeError.Python instead of waiting. Same-thread recursion still works, and pure callbacks can copy or release PythonValue handles. Tasks spawned inside a callback follow the same rule.
 

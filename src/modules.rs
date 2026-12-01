@@ -966,6 +966,12 @@ impl Loader {
                         .entry(name.clone())
                         .or_insert_with(|| handle.clone());
                 }
+                for (name, callback) in &imported.c_callbacks {
+                    environment
+                        .c_callbacks
+                        .entry(name.clone())
+                        .or_insert_with(|| callback.clone());
+                }
                 merge_calls(&mut environment.calls, &imported.calls);
                 environment.proofs.extend(&imported.proofs);
                 let Some(names) = node.child(K::ImportNames) else {
@@ -1233,8 +1239,10 @@ fn exported_environment(module: &ModuleCheck, same_package: bool) -> Environment
         definitions: module.checked.environment.definitions.clone(),
         calls: module.checked.environment.calls.clone(),
         proofs: module.checked.environment.proofs.clone(),
-        // A handle in an exported signature must stay understandable to the importer.
+        // A handle or callback in an exported signature must stay understandable
+        // to the importer.
         c_handles: module.checked.environment.c_handles.clone(),
+        c_callbacks: module.checked.environment.c_callbacks.clone(),
         ..Environment::default()
     };
     for node in &module.parsed.root.children {
@@ -1940,6 +1948,47 @@ fn foreign_import(
             .names
             .insert(handle.name.clone(), type_name.clone());
         environment.c_handles.insert(type_name, handle);
+    }
+    // A function-pointer typedef becomes a callback type beside the handles. A
+    // function pointer written straight into a signature is not nameable, so only
+    // a typedef enters the scope of names.
+    for callback in header.callbacks {
+        let type_name = callback.type_name();
+        if let Some(existing) = environment.c_callbacks.get(&type_name) {
+            if existing == &callback {
+                continue;
+            }
+            diagnostics.push(diag(
+                node,
+                "E_DUPLICATE_IMPORT",
+                &format!(
+                    "C callback `{}` conflicts with another import.",
+                    callback.kestrel_signature()
+                ),
+                "Import one of the two headers, or rename the typedef in a wrapper.",
+            ));
+            continue;
+        }
+        if !callback.name.is_empty() {
+            if let Some(old) = environment.names.get(&callback.name)
+                && *old != type_name
+            {
+                diagnostics.push(diag(
+                    node,
+                    "E_DUPLICATE_IMPORT",
+                    &format!(
+                        "C callback `{}` conflicts with an imported type.",
+                        callback.name
+                    ),
+                    "Import one of the two headers, or rename the typedef in a wrapper.",
+                ));
+                continue;
+            }
+            environment
+                .names
+                .insert(callback.name.clone(), type_name.clone());
+        }
+        environment.c_callbacks.insert(type_name, callback);
     }
     for function in header.functions {
         for ty in function
