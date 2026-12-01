@@ -43,6 +43,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.image` | PNG images: decode, encode, resize, crop, flips, greyscale and tensors. | [documented](image.md) |
 | `std.str.text` | Edit distance, similarity, normalised words, n-grams, and a tf.idf document model. | [documented](str-text.md) |
 | `std.kesdas` | Series and DataFrames with a pandas-shaped API: grouping, joins, rolling windows, plots. | [documented](kesdas.md) |
+| `std.kesdas.sql` | A SQL query engine over a DataFrame: SELECT, WHERE, GROUP BY, ORDER BY, LIMIT. | [documented](kesdas-sql.md) |
 | `std.kesplot` | Figures, axes, styles and the SVG backend. | [documented](kesplot.md) |
 
 ## Numerics

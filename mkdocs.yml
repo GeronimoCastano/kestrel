@@ -108,6 +108,7 @@ nav:
           - std.kesdas:
               - Guide: std/kesdas.md
               - Reference: std/kesdas-api.md
+          - std.kesdas.sql: std/kesdas-sql.md
           - std.kesnet:
               - Guide: std/kesnet.md
               - Reference: std/kesnet-api.md
