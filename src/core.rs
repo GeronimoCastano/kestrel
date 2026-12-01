@@ -470,6 +470,9 @@ pub struct Program {
     pub tail_groups: Vec<Vec<usize>>,
     /// The compare helper function of each record element layout that is sorted (Q123).
     pub sort_comparators: BTreeMap<usize, usize>,
+    /// Every file declared by `fs.resource`, sorted and deduplicated. The manifest
+    /// and the generated C string constants read this list.
+    pub resources: Vec<String>,
     /// A test program runs the test whose index is its first argument (Stage 6).
     pub tests: bool,
 }
@@ -982,6 +985,13 @@ fn lower_inner(
         },
         c_text_calls: compiler.c_text_calls,
         sort_comparators: compiler.sort_comparators,
+        resources: project
+            .modules
+            .iter()
+            .flat_map(|module| module.checked.resources.iter().cloned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect(),
         python_modules: compiler.python_modules,
         python_sites: compiler.python_sites,
         closures: compiler.closures,
@@ -3090,6 +3100,8 @@ fn primitive(ty: &Type) -> Option<Ty> {
             "double" => Some(Ty::Double),
             "Bool" => Some(Ty::Bool),
             "String" | "Bytes" => Some(Ty::String),
+            // A resource is the index of its declared path in the program's sorted table.
+            "std.fs.Resource" => Some(Ty::Int),
             // A proof has no run-time value, so it has the layout of void (Q115).
             "void" | "Proof" => Some(Ty::Unit),
             "PythonValue" => Some(Ty::Python),
@@ -11806,6 +11818,42 @@ impl<'a, 'b> Builder<'a, 'b> {
             let short = name.rsplit('.').next().unwrap_or(name);
             if name == "std.json.encode" || name == "std.json.decode" {
                 return self.json_call(name == "std.json.encode", values, result_type, node);
+            }
+            // `fs.resource(path)` becomes the index of `path` in the program's sorted
+            // table. The checker accepted the literal, so it is known here.
+            if name == "std.fs.resource" {
+                let path = self
+                    .checked()
+                    .resource_calls
+                    .get(&node.span)
+                    .cloned()
+                    .ok_or_else(|| LocatedDiagnostic {
+                        module: self.module,
+                        diagnostic: Diagnostic::new(
+                            "E_RESOURCE_PATH",
+                            "This resource path was not checked.",
+                            node.span,
+                        )
+                        .with_hint(crate::resources::HINT),
+                    })?;
+                return Ok(self.temporary(
+                    result,
+                    Rhs::Builtin(
+                        "system.fs.resource".into(),
+                        Ty::Unit,
+                        vec![Atom::Text(path)],
+                    ),
+                    node,
+                ));
+            }
+            if let Some(operation) = name.strip_prefix("std.fs.Resource.") {
+                self.native_type(&Type::named("std.core.RuntimeError"), node)?;
+                let atoms = values.into_iter().map(|value| value.atom).collect();
+                return Ok(self.temporary(
+                    result,
+                    Rhs::Builtin(format!("system.fs.resource.{operation}"), Ty::Int, atoms),
+                    node,
+                ));
             }
             if name.starts_with("std.core.Bytes.")
                 || name == "std.core.String.bytes"

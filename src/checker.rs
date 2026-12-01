@@ -48,6 +48,11 @@ pub struct Checked {
     /// `json.encode` and `json.decode` calls, with the value type the compiler
     /// writes a traversal for. Entries name the call expression.
     pub(crate) json_targets: BTreeMap<Span, Type>,
+    /// Every path declared by `fs.resource` and found under the package folder,
+    /// deduplicated. The manifest and the generated C read this set.
+    pub resources: BTreeSet<String>,
+    /// The declared path of each accepted `fs.resource` call, by call span.
+    pub(crate) resource_calls: BTreeMap<Span, String>,
     pub(crate) environment: Environment,
 }
 
@@ -220,9 +225,20 @@ type TheoremSignature = FunctionType;
 
 pub fn check(parsed: &Parsed) -> Checked {
     let (environment, diagnostics) = crate::modules::source_imports(parsed);
-    let mut result = check_with_imports(parsed, "", environment);
+    // A source checked on its own still knows the package folder its name sits in.
+    let root = resource_root(&parsed.source.name);
+    let mut result = check_in(parsed, "", environment, root);
     result.diagnostics.splice(0..0, diagnostics);
     result
+}
+
+/// The package folder of a file checked without the module loader. A name that
+/// does not name a file on disk (`-`, an editor buffer) has no folder to check
+/// resources against.
+fn resource_root(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(name);
+    (name != "-" && !name.is_empty() && path.is_file())
+        .then(|| crate::resources::package_root(path))
 }
 
 /// Reuse the language's trait rules when the proof kernel checks a bound.
@@ -476,6 +492,16 @@ fn holds_borrow(ty: &Type) -> bool {
 }
 
 pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environment) -> Checked {
+    check_in(parsed, module, imports, None)
+}
+
+/// Checks one module with the folder its `fs.resource` paths are relative to.
+pub(crate) fn check_in(
+    parsed: &Parsed,
+    module: &str,
+    imports: Environment,
+    resource_root: Option<std::path::PathBuf>,
+) -> Checked {
     if !parsed.is_ok() {
         return Checked {
             binding_types: BTreeMap::new(),
@@ -499,10 +525,13 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
             theorem_bounds: BTreeMap::new(),
             python: BTreeMap::new(),
             json_targets: BTreeMap::new(),
+            resources: BTreeSet::new(),
+            resource_calls: BTreeMap::new(),
             environment: imports,
         };
     }
     let mut checker = Checker::new(&parsed.source, module, imports);
+    checker.resource_root = resource_root;
     let mut theorem_names = parsed
         .root
         .children
@@ -721,6 +750,8 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
             })
             .collect(),
         json_targets: checker.json_targets,
+        resources: checker.resources,
+        resource_calls: checker.resource_calls,
         environment: checker.environment,
     };
     // Ownership and contracts run on well-typed files only, so their messages
@@ -994,6 +1025,12 @@ struct Checker<'a> {
     json_calls: Vec<(Span, bool, Type)>,
     /// The value type of each accepted JSON call, by call span.
     json_targets: BTreeMap<Span, Type>,
+    /// The folder `fs.resource` paths are relative to, when one is known.
+    resource_root: Option<std::path::PathBuf>,
+    /// Every accepted `fs.resource` path, deduplicated.
+    resources: BTreeSet<String>,
+    /// The declared path of each accepted `fs.resource` call, by call span.
+    resource_calls: BTreeMap<Span, String>,
 }
 
 impl<'a> Checker<'a> {
@@ -1110,6 +1147,9 @@ impl<'a> Checker<'a> {
             static_fields: BTreeMap::new(),
             json_calls: Vec::new(),
             json_targets: BTreeMap::new(),
+            resource_root: None,
+            resources: BTreeSet::new(),
+            resource_calls: BTreeMap::new(),
         };
         checker.builtins();
         checker
@@ -9880,6 +9920,7 @@ impl Checker<'_> {
         }
         let result = self.apply(node, callable, &arguments, expected);
         self.note_json_call(node);
+        self.note_resource_call(node);
         if theorem.is_some() && result != Type::Invalid {
             self.theorem_evidence.insert(node.span);
             return Type::named("Proof");
@@ -11108,6 +11149,81 @@ impl Checker<'_> {
             .push((node.span, encode, ty.unwrap_or(Type::Invalid)));
     }
 
+    /// `fs.resource(path)` is a compile-time checked file. Its argument must be a
+    /// string literal naming a file under the package folder; the accepted path is
+    /// kept for lowering and for the manifest.
+    fn note_resource_call(&mut self, node: &Node) {
+        let Some(call) = self.resolved_calls.get(&node.span) else {
+            return;
+        };
+        if !matches!(&call.target, Callable::Builtin(name) if name == "std.fs.resource") {
+            return;
+        }
+        // node.children[0] is the callee; one argument follows it.
+        let Some(argument) = node.children.get(1) else {
+            return;
+        };
+        let value = ungroup(argument.children.last().unwrap_or(argument));
+        let raw = self.text(value);
+        let Some(inner) = raw
+            .strip_prefix('"')
+            .and_then(|text| text.strip_suffix('"'))
+        else {
+            self.diagnostics.push(
+                Diagnostic::new(
+                    "E_RESOURCE_PATH",
+                    "fs.resource needs a string literal path.",
+                    value.span,
+                )
+                .with_hint(crate::resources::HINT),
+            );
+            return;
+        };
+        let path = match crate::strings::decode(inner, value.span.start + 1, false) {
+            Ok(path) => path,
+            Err(diagnostic) => {
+                self.diagnostics.push(diagnostic);
+                return;
+            }
+        };
+        if let Err(invalid) = crate::resources::validate(&path) {
+            // The literal's escapes would move the offsets, so a decorated path
+            // falls back to highlighting the whole literal.
+            let range = invalid
+                .range
+                .filter(|(start, end)| start < end && inner == path);
+            let span = match range {
+                Some((start, end)) => {
+                    Span::new(value.span.start + 1 + start, value.span.start + 1 + end)
+                }
+                None => value.span,
+            };
+            self.diagnostics.push(
+                Diagnostic::new("E_RESOURCE_PATH", invalid.message, span)
+                    .with_hint(crate::resources::HINT),
+            );
+            return;
+        }
+        if let Some(root) = &self.resource_root
+            && !crate::resources::exists(root, &path)
+        {
+            self.diagnostics.push(
+                Diagnostic::new(
+                    "E_RESOURCE_PATH",
+                    format!(
+                        "The resource `{path}` is not a file under the package folder {}.",
+                        root.display()
+                    ),
+                    value.span,
+                )
+                .with_hint(crate::resources::HINT),
+            );
+            return;
+        }
+        self.resources.insert(path.clone());
+        self.resource_calls.insert(node.span, path);
+    }
+
     /// Rejects a JSON call whose value type has no JSON form, and keeps the target
     /// type for lowering. A record with a class field is refused here too.
     fn finish_json(&mut self) {
@@ -12142,6 +12258,28 @@ impl Checker<'_> {
                     vec![],
                     Type::union(Type::named("String"), Type::named("Error")),
                 ),
+                _ => None,
+            };
+        }
+        // A resource is a file the program ships beside its executable. `path` is
+        // the declared text; the other two look at the running executable's folder.
+        if ty == "std.fs.Resource" && args.is_empty() {
+            let signature = |name: &str, result: Type, effects: bool| {
+                let Type::Function(mut signature) = Type::function(vec![], result) else {
+                    unreachable!()
+                };
+                signature.effects = effects;
+                signature.callable = Some(Callable::Builtin(format!("std.fs.Resource.{name}")));
+                Type::Function(signature)
+            };
+            return match name {
+                "path" => Some(signature("path", Type::named("String"), false)),
+                "resolve" => Some(signature(
+                    "resolve",
+                    Type::union(Type::named("String"), Type::named("Error")),
+                    true,
+                )),
+                "exists" => Some(signature("exists", Type::named("Bool"), true)),
                 _ => None,
             };
         }

@@ -23,6 +23,7 @@ pub mod paths;
 mod probability;
 pub mod proof;
 pub mod resolution;
+pub mod resources;
 pub mod scaffold;
 pub mod server;
 pub mod session;

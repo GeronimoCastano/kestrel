@@ -737,6 +737,13 @@ impl Emitter<'_> {
                 "",
             )?,
             "fs.exists" => format!("k_fs_exists({})", arg(0)),
+            "fs.resource.path" => format!("k_fs_resource_path({})", arg(0)),
+            "fs.resource.resolve" => fallible(
+                format!("k_fs_resource_resolve({}, &text_, &error_)", arg(0)),
+                "text_",
+                "KString text_;",
+            )?,
+            "fs.resource.exists" => format!("k_fs_resource_exists({})", arg(0)),
             "fs.isDir" => format!("k_fs_is_dir({})", arg(0)),
             "fs.createDirs" => fallible(format!("k_fs_create_dirs({}, &error_)", arg(0)), "", "")?,
             "fs.remove" => fallible(format!("k_fs_remove({}, &error_)", arg(0)), "", "")?,
@@ -1191,6 +1198,18 @@ impl Emitter<'_> {
                         self.take(&atoms[0], Ty::Record(id)),
                         args[1]
                     ));
+                }
+                // A resource value is the index of its declared path in the sorted table.
+                if name == "system.fs.resource" {
+                    let Atom::Text(path) = &atoms[0] else {
+                        return Err("A resource value needs its declared path".into());
+                    };
+                    let index = self
+                        .program
+                        .resources
+                        .binary_search(path)
+                        .map_err(|_| "A resource path is missing from the table".to_owned())?;
+                    return Ok(format!("INT64_C({index})"));
                 }
                 if let Some(system) = name.strip_prefix("system.") {
                     return self.system_rhs(system, &args, ty, &at);
@@ -2406,6 +2425,7 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         writeln!(output, "#include \"{header}\"").unwrap();
     }
     emit_c_text_calls(program, &mut output);
+    emit_fs_resources(program, &mut output);
     emit_layouts(program, &mut output);
     emit_aggregate_copies(program, &mut output);
     for (group, members) in program.tail_groups.iter().enumerate() {
@@ -5831,6 +5851,103 @@ fn emit_c_text_calls(program: &Program, output: &mut String) {
         }
         writeln!(output, "}}").unwrap();
     }
+}
+
+/// The files declared by `fs.resource`: one sorted table of paths, the helper that
+/// returns a declared path, and the helper that finds it beside the executable.
+fn emit_fs_resources(program: &Program, output: &mut String) {
+    if program.resources.is_empty() {
+        return;
+    }
+    output.push_str(
+        "/* Files declared with fs.resource. The program looks for them beside its own\n   executable, never in the working directory. */\n#if defined(__APPLE__)\n#include <mach-o/dyld.h>\n#endif\nstatic const char *const k_fs_resource_paths[] = {\n",
+    );
+    for path in &program.resources {
+        writeln!(output, "    {},", quoted(path)).unwrap();
+    }
+    output.push_str("};\n");
+    output.push_str(
+        "#define K_FS_RESOURCE_COUNT (sizeof k_fs_resource_paths / sizeof *k_fs_resource_paths)\n",
+    );
+    output.push_str("static KString k_fs_resource_path(int64_t index) {\n");
+    output.push_str("    if (index < 0 || (size_t)index >= K_FS_RESOURCE_COUNT) k_fatal(\"Resource index out of range\");\n");
+    output.push_str("    const char *path = k_fs_resource_paths[index];\n");
+    output.push_str("    return k_string_bytes(path, strlen(path));\n");
+    output.push_str("}\n");
+    output
+        .push_str("/* The folder holding the running executable, with no trailing separator. */\n");
+    output.push_str(
+        "static bool k_fs_executable_folder(char *buffer, size_t capacity, size_t *length) {\n",
+    );
+    output.push_str("#if defined(_WIN32)\n");
+    output.push_str("    DWORD written = GetModuleFileNameA(NULL, buffer, (DWORD)capacity);\n");
+    output.push_str("    if (written == 0 || (size_t)written >= capacity) return false;\n");
+    output.push_str("    *length = (size_t)written;\n");
+    output.push_str("#elif defined(__APPLE__)\n");
+    output.push_str("    uint32_t size = (uint32_t)capacity;\n");
+    output.push_str("    if (_NSGetExecutablePath(buffer, &size) != 0 || size == 0 || (size_t)size > capacity) return false;\n");
+    output.push_str("    *length = strlen(buffer);\n");
+    output.push_str("#elif defined(__linux__)\n");
+    output.push_str("    ssize_t written = readlink(\"/proc/self/exe\", buffer, capacity - 1);\n");
+    output.push_str("    if (written <= 0 || (size_t)written >= capacity - 1) return false;\n");
+    output.push_str("    buffer[written] = 0;\n");
+    output.push_str("    *length = (size_t)written;\n");
+    output.push_str("#else\n");
+    output.push_str("    (void)buffer;\n");
+    output.push_str("    (void)capacity;\n");
+    output.push_str("    (void)length;\n");
+    output.push_str("    return false;\n");
+    output.push_str("#endif\n");
+    output.push_str("    while (*length > 0 && buffer[*length - 1] != '/' && buffer[*length - 1] != '\\\\') --*length;\n");
+    output.push_str("    return true;\n");
+    output.push_str("}\n");
+    output.push_str(
+        "static bool k_fs_resource_resolve(int64_t index, KString *out, KError *error) {\n",
+    );
+    output.push_str("    if (index < 0 || (size_t)index >= K_FS_RESOURCE_COUNT) k_fatal(\"Resource index out of range\");\n");
+    output.push_str("    char buffer[8192];\n");
+    output.push_str("    size_t folder = 0;\n");
+    output.push_str("    if (!k_fs_executable_folder(buffer, sizeof buffer, &folder)) {\n");
+    output.push_str("        KString declared = k_fs_resource_path(index);\n");
+    output.push_str("        KString pieces[] = { K_TEXT(\"Cannot find the executable folder for resource \"), declared };\n");
+    output.push_str("        KString message = k_string_join(2, pieces);\n");
+    output.push_str("        k_string_drop(&declared);\n");
+    output.push_str("        *error = k_runtime_error(3, message);\n");
+    output.push_str("        return false;\n");
+    output.push_str("    }\n");
+    output.push_str("    const char *path = k_fs_resource_paths[index];\n");
+    output.push_str(
+        "    KString parts[] = { { buffer, folder, NULL }, { path, strlen(path), NULL } };\n",
+    );
+    output.push_str("    KString absolute = k_string_join(2, parts);\n");
+    output.push_str("    if (!k_fs_exists(absolute)) {\n");
+    output.push_str("        KString declared = k_fs_resource_path(index);\n");
+    output.push_str("        KString pieces[] = { K_TEXT(\"Cannot find the resource beside the executable: \"), declared };\n");
+    output.push_str("        KString message = k_string_join(2, pieces);\n");
+    output.push_str("        k_string_drop(&declared);\n");
+    output.push_str("        k_string_drop(&absolute);\n");
+    output.push_str("        *error = k_runtime_error(3, message);\n");
+    output.push_str("        return false;\n");
+    output.push_str("    }\n");
+    output.push_str("    *out = absolute;\n");
+    output.push_str("    return true;\n");
+    output.push_str("}\n");
+    output.push_str("static bool k_fs_resource_exists(int64_t index) {\n");
+    output.push_str("    if (index < 0 || (size_t)index >= K_FS_RESOURCE_COUNT) k_fatal(\"Resource index out of range\");\n");
+    output.push_str("    char buffer[8192];\n");
+    output.push_str("    size_t folder = 0;\n");
+    output.push_str(
+        "    if (!k_fs_executable_folder(buffer, sizeof buffer, &folder)) return false;\n",
+    );
+    output.push_str("    const char *path = k_fs_resource_paths[index];\n");
+    output.push_str(
+        "    KString parts[] = { { buffer, folder, NULL }, { path, strlen(path), NULL } };\n",
+    );
+    output.push_str("    KString absolute = k_string_join(2, parts);\n");
+    output.push_str("    bool found = k_fs_exists(absolute);\n");
+    output.push_str("    k_string_drop(&absolute);\n");
+    output.push_str("    return found;\n");
+    output.push_str("}\n");
 }
 
 fn emit_c_boundary(program: &Program, output: &mut String) {
