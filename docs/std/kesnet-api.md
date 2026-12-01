@@ -35,6 +35,7 @@ optimizer.step()
 ### Types
 
 - `kesnet.Network`: The trait a module implements: a forward pass.
+- `kesnet.Loss`: The trait a loss implements: a forward pass from a prediction and a target.
 - `kesnet.Module`: A neural-network block: a forward pass and registered parameters.
 - `kesnet.Identity`: A layer that returns its input.
 - `kesnet.Linear`: A dense layer.
@@ -88,6 +89,12 @@ optimizer.step()
 | `kesnet.Module.zeroGrad` | `Module.zeroGrad() : void` | Clears the gradients. |
 | `kesnet.Module.forward` | `Module.forward(x : Variable) : Variable` | The forward pass of the module. |
 | `kesnet.Module.summary` | `Module.summary() : String` | A one-line summary of the module. |
+
+### Loss
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.Loss.forward` | `Loss.forward(prediction : Variable, target : Variable) : Variable` | The loss of a prediction against a target. |
 
 ### Identity
 
@@ -361,6 +368,7 @@ optimizer.step()
 
 ### Types
 
+- `kesnet.optim.OptimizerLike`: The optimizer surface a schedule or a trainer relies on.
 - `kesnet.optim.Optimizer`: The base class of the gradient-descent optimizers.
 - `kesnet.optim.SGD`: Gradient descent, with optional momentum.
 - `kesnet.optim.Adam`: The Adam optimizer.
@@ -369,98 +377,169 @@ optimizer.step()
 - `kesnet.optim.Adagrad`: The Adagrad optimizer.
 - `kesnet.optim.Adadelta`: The Adadelta optimizer.
 - `kesnet.optim.Adamax`: The Adamax optimizer.
+- `kesnet.optim.Scheduler`: The base class of the fixed-step schedules.
 - `kesnet.optim.StepLR`: A schedule that scales the rate every fixed number of steps.
 - `kesnet.optim.MultiStepLR`: A schedule that scales the rate at several milestones.
 - `kesnet.optim.ExponentialLR`: A schedule that scales the rate every step.
-- `kesnet.optim.CosineAnnealingLR`: A cosine schedule from the starting rate to zero.
+- `kesnet.optim.CosineAnnealingLR`: A cosine schedule from the starting rate to the minimum rate.
 - `kesnet.optim.ReduceLROnPlateau`: A schedule that lowers the rate when a metric stalls.
+- `kesnet.optim.EarlyStopping`: Stops a run when a metric stops improving.
+- `kesnet.optim.Trainer`: A model, an optimizer and a loss with a batch loop.
+
+### OptimizerLike
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.optim.OptimizerLike.currentLearningRate` | `OptimizerLike.currentLearningRate() : double` | The rate the optimizer holds. |
+| `kesnet.optim.OptimizerLike.setLearningRate` | `OptimizerLike.setLearningRate(value : double) : void` | Sets the learning rate. |
+| `kesnet.optim.OptimizerLike.zeroGrad` | `OptimizerLike.zeroGrad() : void` | Clears the gradients. |
+| `kesnet.optim.OptimizerLike.step` | `OptimizerLike.step() : void` | Updates the parameters. |
+| `kesnet.optim.OptimizerLike.stateArrays` | `OptimizerLike.stateArrays() : List[Variable]` | The buffers a checkpoint carries. |
+| `kesnet.optim.OptimizerLike.restoreState` | `OptimizerLike.restoreState(sources : List[Variable]) : void` | Copies checkpoint buffers back into the optimizer. |
 
 ### Optimizer
 
 | Member | Signature | What it does |
 |---|---|---|
 | `kesnet.optim.Optimizer.zeroGrad` | `Optimizer.zeroGrad() : void` | Clears the gradients. |
+| `kesnet.optim.Optimizer.currentLearningRate` | `Optimizer.currentLearningRate() : double` | The rate the optimizer holds. |
 | `kesnet.optim.Optimizer.setLearningRate` | `Optimizer.setLearningRate(value : double) : void` | Sets the learning rate. |
-| `kesnet.optim.Optimizer.step` | `Optimizer.step() : void` | A step plot. |
-| `kesnet.optim.Optimizer.parameterCount` | `Optimizer.parameterCount() : Int` | How many parameters the module has. |
+| `kesnet.optim.Optimizer.step` | `Optimizer.step() : void` | Updates the parameters; subclasses override it. |
+| `kesnet.optim.Optimizer.parameterCount` | `Optimizer.parameterCount() : Int` | How many parameters the optimizer updates. |
+| `kesnet.optim.Optimizer.stateArrays` | `Optimizer.stateArrays() : List[Variable]` | The optimizer buffers, empty by default. |
+| `kesnet.optim.Optimizer.restoreState` | `Optimizer.restoreState(sources : List[Variable]) : void` | Copies buffers back, a no-op by default. |
 
 ### SGD
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.SGD.step` | `SGD.step() : void` | A step plot. |
+| `kesnet.optim.SGD.step` | `SGD.step() : void` | Updates the parameters. |
+| `kesnet.optim.SGD.stateArrays` | `SGD.stateArrays() : List[Variable]` | The momentum buffers. |
+| `kesnet.optim.SGD.restoreState` | `SGD.restoreState(sources : List[Variable]) : void` | Copies the momentum buffers back. |
 
 ### Adam
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.Adam.step` | `Adam.step() : void` | A step plot. |
+| `kesnet.optim.Adam.step` | `Adam.step() : void` | Updates the parameters. |
+| `kesnet.optim.Adam.stateArrays` | `Adam.stateArrays() : List[Variable]` | Both moment buffers and the step counter. |
+| `kesnet.optim.Adam.restoreState` | `Adam.restoreState(sources : List[Variable]) : void` | Copies the moments and the step counter back. |
 
 ### AdamW
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.AdamW.step` | `AdamW.step() : void` | A step plot. |
+| `kesnet.optim.AdamW.step` | `AdamW.step() : void` | Updates the parameters. |
+| `kesnet.optim.AdamW.stateArrays` | `AdamW.stateArrays() : List[Variable]` | Both moment buffers and the step counter. |
+| `kesnet.optim.AdamW.restoreState` | `AdamW.restoreState(sources : List[Variable]) : void` | Copies the moments and the step counter back. |
 
 ### RMSprop
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.RMSprop.step` | `RMSprop.step() : void` | A step plot. |
+| `kesnet.optim.RMSprop.step` | `RMSprop.step() : void` | Updates the parameters. |
+| `kesnet.optim.RMSprop.stateArrays` | `RMSprop.stateArrays() : List[Variable]` | The squared-gradient average and the velocity buffers. |
+| `kesnet.optim.RMSprop.restoreState` | `RMSprop.restoreState(sources : List[Variable]) : void` | Copies the averages and velocities back. |
 
 ### Adagrad
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.Adagrad.step` | `Adagrad.step() : void` | A step plot. |
+| `kesnet.optim.Adagrad.step` | `Adagrad.step() : void` | Updates the parameters. |
+| `kesnet.optim.Adagrad.stateArrays` | `Adagrad.stateArrays() : List[Variable]` | The squared-gradient buffers. |
+| `kesnet.optim.Adagrad.restoreState` | `Adagrad.restoreState(sources : List[Variable]) : void` | Copies the squared gradients back. |
 
 ### Adadelta
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.Adadelta.step` | `Adadelta.step() : void` | A step plot. |
+| `kesnet.optim.Adadelta.step` | `Adadelta.step() : void` | Updates the parameters. |
+| `kesnet.optim.Adadelta.stateArrays` | `Adadelta.stateArrays() : List[Variable]` | Both squared-average buffers. |
+| `kesnet.optim.Adadelta.restoreState` | `Adadelta.restoreState(sources : List[Variable]) : void` | Copies both squared averages back. |
 
 ### Adamax
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.Adamax.step` | `Adamax.step() : void` | A step plot. |
+| `kesnet.optim.Adamax.step` | `Adamax.step() : void` | Updates the parameters. |
+| `kesnet.optim.Adamax.stateArrays` | `Adamax.stateArrays() : List[Variable]` | Both moment buffers and the step counter. |
+| `kesnet.optim.Adamax.restoreState` | `Adamax.restoreState(sources : List[Variable]) : void` | Copies the moments and the step counter back. |
+
+### Scheduler
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.optim.Scheduler.learningRate` | `Scheduler.learningRate() : double` | The rate the optimizer holds now. |
+| `kesnet.optim.Scheduler.step` | `Scheduler.step() : void` | Advances the schedule and writes the new rate. |
+| `kesnet.optim.Scheduler.steps` | `Scheduler.steps() : Int` | How many times `step` has run. |
 
 ### StepLR
 
+`StepLR[O : OptimizerLike](optimizer, stepSize, gamma)`.
+
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.StepLR.step` | `StepLR.step(optimizer : Optimizer) : void` | A step plot. |
-| `kesnet.optim.StepLR.lastLearningRate` | `StepLR.lastLearningRate(optimizer : Optimizer) : double` | The learning rate the optimizer used last. |
+| `kesnet.optim.StepLR.step` | `StepLR.step() : void` | Writes `initialRate * gamma^(steps / stepSize)`. |
 
 ### MultiStepLR
 
+`MultiStepLR[O : OptimizerLike](optimizer, milestones, gamma)`.
+
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.MultiStepLR.step` | `MultiStepLR.step(optimizer : Optimizer) : void` | A step plot. |
+| `kesnet.optim.MultiStepLR.step` | `MultiStepLR.step() : void` | Applies one factor for each milestone passed. |
 
 ### ExponentialLR
 
+`ExponentialLR[O : OptimizerLike](optimizer, gamma)`.
+
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.ExponentialLR.step` | `ExponentialLR.step(optimizer : Optimizer) : void` | A step plot. |
+| `kesnet.optim.ExponentialLR.step` | `ExponentialLR.step() : void` | Writes `initialRate * gamma^steps`. |
 
 ### CosineAnnealingLR
 
+`CosineAnnealingLR[O : OptimizerLike](optimizer, totalSteps, minimumRate)`.
+
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.CosineAnnealingLR.step` | `CosineAnnealingLR.step(optimizer : Optimizer) : void` | A step plot. |
+| `kesnet.optim.CosineAnnealingLR.step` | `CosineAnnealingLR.step() : void` | Writes the half-cosine rate, then stays at `minimumRate`. |
 
 ### ReduceLROnPlateau
 
+`ReduceLROnPlateau[O : OptimizerLike](optimizer, factor, patience, minimum)`.
+
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.ReduceLROnPlateau.step` | `ReduceLROnPlateau.step(optimizer : Optimizer, metric : double) : void` | A step plot. |
+| `kesnet.optim.ReduceLROnPlateau.learningRate` | `ReduceLROnPlateau.learningRate() : double` | The rate the optimizer holds now. |
+| `kesnet.optim.ReduceLROnPlateau.step` | `ReduceLROnPlateau.step(metric : double) : void` | Records a metric and lowers the rate after a stall. |
+
+### EarlyStopping
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.optim.EarlyStopping.shouldStop` | `EarlyStopping.shouldStop(metric : double) : Bool` | Records a value and reports whether the run should stop. |
+| `kesnet.optim.EarlyStopping.best` | `EarlyStopping.best() : double` | The lowest value seen. |
+| `kesnet.optim.EarlyStopping.badEpochs` | `EarlyStopping.badEpochs() : Int` | How many calls in a row have not improved. |
+| `kesnet.optim.EarlyStopping.reset` | `EarlyStopping.reset() : void` | Forgets the history. |
+
+### Trainer
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.optim.Trainer.batch` | `Trainer.batch(input : Variable, target : Variable) : double` | One forward pass, loss, backward pass and optimizer step. |
+| `kesnet.optim.Trainer.epoch` | `Trainer.epoch(pairs : List[(Variable, Variable)]) : double` | Runs every pair and returns the mean batch loss. |
+| `kesnet.optim.Trainer.history` | `Trainer.history() : List[double]` | The recorded batch losses. |
+| `kesnet.optim.Trainer.step` | `Trainer.step() : Int` | How many batches have run. |
 
 ### Functions
 
 | Member | Signature | What it does |
 |---|---|---|
+| `kesnet.optim.clipGradNorm` | `std.kesnet.optim.clipGradNorm(parameters : List[Variable], maxNorm : double) : double` | Scales the gradients to `maxNorm` and returns the norm before clipping. |
+| `kesnet.optim.clipGradValue` | `std.kesnet.optim.clipGradValue(parameters : List[Variable], maxValue : double) : void` | Clamps every gradient element into `[-maxValue, maxValue]`. |
+| `kesnet.optim.saveCheckpoint` | `std.kesnet.optim.saveCheckpoint(path : String, model : Module, optimizer : Optimizer, step : Int) : void or Error with Effects` | Writes the model, the optimizer state and the step count. |
+| `kesnet.optim.loadCheckpoint` | `std.kesnet.optim.loadCheckpoint(path : String, model : Module, mut optimizer : Optimizer) : Int or Error with Effects` | Restores a checkpoint and returns its step count. |
 | `kesnet.optim.warmupRate` | `std.kesnet.optim.warmupRate(base : double, step : Int, warmupSteps : Int) : double` | A learning rate that warms up over the first steps. |
 
 ## kesnet.data

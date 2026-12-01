@@ -81,8 +81,9 @@ Every layer is a `Module`, so it can go into `Sequential`.
 | `binaryCrossEntropy(logits, target)` | Binary cross-entropy from logits. |
 
 The classes `MSELoss`, `L1Loss`, `CrossEntropyLoss`, `NLLLoss` and
-`BCEWithLogitsLoss` wrap the same functions. `meanSquaredError(a, b)` returns a
-plain `double`, for reporting.
+`BCEWithLogitsLoss` wrap the same functions. They implement the `Loss` trait,
+which declares `forward(prediction, target)`, so a `Trainer` accepts any of
+them. `meanSquaredError(a, b)` returns a plain `double`, for reporting.
 
 ## Optimizers and schedules
 
@@ -91,10 +92,11 @@ plain `double`, for reporting.
 | `SGD(parameters, learningRate)` | Plain gradient descent, with momentum when asked. |
 | `Adam`, `AdamW` | Adaptive moments, with and without decoupled weight decay. |
 | `RMSprop`, `Adagrad`, `Adadelta`, `Adamax` | The other adaptive methods. |
-| `StepLR(stepSize, gamma)` | Multiply the rate by `gamma` every `stepSize` steps. |
-| `MultiStepLR`, `ExponentialLR` | The same on several milestones, or every step. |
-| `CosineAnnealingLR` | A cosine from the starting rate to zero. |
-| `ReduceLROnPlateau` | Lower the rate when a metric stops improving. |
+| `StepLR(optimizer, stepSize, gamma)` | Multiply the rate by `gamma` every `stepSize` steps. |
+| `MultiStepLR(optimizer, milestones, gamma)` | Multiply once for each milestone the schedule passes. |
+| `ExponentialLR(optimizer, gamma)` | Multiply by `gamma` on every step. |
+| `CosineAnnealingLR(optimizer, totalSteps, minimumRate)` | A half cosine from the starting rate to `minimumRate`. |
+| `ReduceLROnPlateau(optimizer, factor, patience, minimum)` | Lower the rate when a metric stops improving. |
 
 An optimizer is created from the model's parameters and then stepped after each
 `backward`:
@@ -104,6 +106,235 @@ let mut optimizer := Adam(model.parameters(), 0.03)
 optimizer.zeroGrad()
 loss.backward()
 optimizer.step()
+```
+
+## Training kit
+
+The kit adds schedules, gradient clipping, early stopping, a training loop and
+checkpoints. All of it lives in `std.kesnet.optim`.
+
+### Scheduler
+
+`Scheduler[O : OptimizerLike](optimizer)` is the base class of the fixed-step
+schedules. It owns one optimizer, records the rate it started with in
+`initialRate`, and counts the calls to `step` in `completedSteps`.
+
+| Member | Meaning |
+|---|---|
+| `step()` | Advance the schedule and write the new rate into the optimizer. |
+| `learningRate()` | The rate the optimizer holds now. |
+| `steps()` | How many times `step` has run. |
+
+### StepLR
+
+`StepLR(optimizer, stepSize, gamma = 0.1)` keeps the initial rate for the first
+`stepSize - 1` steps, multiplies it by `gamma` at step `stepSize`, and repeats
+that pattern.
+
+| Argument | Meaning |
+|---|---|
+| `optimizer` | The optimizer the schedule owns and updates. |
+| `stepSize` | How many steps each rate lasts. A value of zero or less leaves the rate unchanged. |
+| `gamma` | The factor applied at every boundary. |
+
+```kestrel
+let mut schedule := StepLR(SGD(model.parameters(), 0.1), 20, 0.5)
+for (step in range(20)) { schedule.step() }
+print(schedule.learningRate())  // 0.05 after step 20
+```
+
+### ExponentialLR
+
+`ExponentialLR(optimizer, gamma)` multiplies the initial rate by `gamma` on
+every step.
+
+| Argument | Meaning |
+|---|---|
+| `optimizer` | The optimizer the schedule owns and updates. |
+| `gamma` | The factor applied on every step. |
+
+```kestrel
+let mut schedule := ExponentialLR(SGD(model.parameters(), 0.1), 0.9)
+schedule.step()
+print(schedule.learningRate())  // 0.09
+```
+
+### CosineAnnealingLR
+
+`CosineAnnealingLR(optimizer, totalSteps, minimumRate = 0.0)` follows a half
+cosine from the initial rate to `minimumRate` over `totalSteps` steps. It stays
+at `minimumRate` after the last step.
+
+| Argument | Meaning |
+|---|---|
+| `optimizer` | The optimizer the schedule owns and updates. |
+| `totalSteps` | The number of steps the cosine covers. |
+| `minimumRate` | The rate reached at `totalSteps` and kept after it. |
+
+```kestrel
+let mut schedule := CosineAnnealingLR(SGD(model.parameters(), 0.1), 100, 0.001)
+for (step in range(120)) { schedule.step() }
+print(schedule.learningRate())  // 0.001
+```
+
+### MultiStepLR
+
+`MultiStepLR(optimizer, milestones, gamma = 0.1)` multiplies the initial rate
+by `gamma` once for each milestone the schedule has passed.
+
+| Argument | Meaning |
+|---|---|
+| `optimizer` | The optimizer the schedule owns and updates. |
+| `milestones` | Step numbers at which the rate drops. |
+| `gamma` | The factor applied at every milestone. |
+
+```kestrel
+let mut schedule := MultiStepLR(SGD(model.parameters(), 0.1), [30, 60], 0.1)
+for (step in range(30)) { schedule.step() }
+print(schedule.learningRate())  // 0.01 after milestone 30
+```
+
+### ReduceLROnPlateau
+
+`ReduceLROnPlateau(optimizer, factor = 0.1, patience = 10, minimum = 1e-6)`
+lowers the rate after a metric stops improving. It reads the metric in
+`step(metric)`.
+
+| Argument | Meaning |
+|---|---|
+| `optimizer` | The optimizer the schedule owns and updates. |
+| `factor` | The multiplier applied when the metric stalls. |
+| `patience` | How many non-improving calls to accept before lowering. |
+| `minimum` | The lowest rate the schedule writes. |
+
+```kestrel
+let mut schedule := ReduceLROnPlateau(SGD(model.parameters(), 0.1), 0.5, 2)
+schedule.step(validationLoss)
+```
+
+### clipGradNorm
+
+`clipGradNorm(parameters, maxNorm) : double` measures the global L2 norm of the
+gradients and scales them down when the norm exceeds `maxNorm`. It returns the
+norm from before clipping, so a caller can log it.
+
+| Argument | Meaning |
+|---|---|
+| `parameters` | The `Variable`s whose gradients are clipped. |
+| `maxNorm` | The largest norm allowed. A value of zero or less skips clipping. |
+
+```kestrel
+let norm := clipGradNorm(model.parameters(), 1.0)
+print(norm)
+```
+
+### clipGradValue
+
+`clipGradValue(parameters, maxValue) : void` clamps every gradient element into
+`[-maxValue, maxValue]`.
+
+| Argument | Meaning |
+|---|---|
+| `parameters` | The `Variable`s whose gradients are clipped. |
+| `maxValue` | The bound applied to each element. A negative value skips clipping. |
+
+```kestrel
+clipGradValue(model.parameters(), 0.5)
+```
+
+### EarlyStopping
+
+`EarlyStopping(patience = 5, minDelta = 0.0)` tracks a metric where lower is
+better.
+
+| Member | Meaning |
+|---|---|
+| `shouldStop(metric)` | Record a value and return whether the run should stop. |
+| `best()` | The lowest value seen, or `1e300` before the first call. |
+| `badEpochs()` | How many calls in a row have not improved. |
+| `reset()` | Forget the history and start again. |
+
+An improvement has to beat the best value by at least `minDelta`. The run stops
+once `badEpochs()` reaches `patience`.
+
+```kestrel
+let mut early := EarlyStopping(2, 0.001)
+for (epoch in range(100)) {
+    let validation := evaluate()
+    if early.shouldStop(validation) { break }
+}
+```
+
+### Trainer
+
+`Trainer(model, optimizer, loss)` owns one model, one optimizer and one loss.
+The type parameters keep the concrete classes, so the fields still work with
+the rest of the library.
+
+| Member | Meaning |
+|---|---|
+| `batch(input, target)` | One forward pass, loss, backward pass and optimizer step. Returns the batch loss. |
+| `epoch(pairs)` | Runs every `(input, target)` pair and returns the mean batch loss. |
+| `history()` | The batch losses in the order they were recorded. |
+| `step()` | How many batches have run. |
+
+```kestrel
+let model := Sequential([box(Linear(2, 8)), box(ReLU()), box(Linear(8, 1))])
+let parameters := model.parameters()
+let mut trainer := Trainer(model, SGD(parameters, 0.01), MSELoss())
+let loss := trainer.epoch([(inputs, targets)])
+print(loss)
+```
+
+`model` moves into the trainer. Read it back through `trainer.model`.
+
+### saveCheckpoint
+
+`saveCheckpoint(path, model, optimizer, step) : void or Error with Effects`
+writes every model parameter, the optimizer state and the step count. Tensors
+land in `path.model.N` and `path.optimizer.N`; the step count goes to
+`path.step`.
+
+| Argument | Meaning |
+|---|---|
+| `path` | The prefix shared by the checkpoint files. |
+| `model` | The model whose parameters are written. |
+| `optimizer` | The optimizer whose buffers are written. |
+| `step` | The step count stored next to the tensors. |
+
+```kestrel
+saveCheckpoint("runs/trial-1", model, optimizer, 40)?
+```
+
+### loadCheckpoint
+
+`loadCheckpoint(path, model, optimizer) : Int or Error with Effects` restores
+the files written by `saveCheckpoint` and returns the stored step count. It
+checks every expected file first, so a missing checkpoint returns an `Error`
+instead of stopping the program.
+
+| Argument | Meaning |
+|---|---|
+| `path` | The prefix shared by the checkpoint files. |
+| `model` | The model that receives the parameters. |
+| `optimizer` | The optimizer that receives its buffers. |
+
+```kestrel
+let step := loadCheckpoint("runs/trial-1", restored, restoredOptimizer)?
+```
+
+### stateArrays and restoreState
+
+Every optimizer exposes `stateArrays() : List[Variable]`, the buffers a
+checkpoint has to carry, and `restoreState(sources)` copies them back. `SGD`
+stores momentum, `Adam`, `AdamW` and `Adamax` store both moments and the step
+counter, `RMSprop` stores its square average and velocity, `Adagrad` stores the
+square average, and `Adadelta` stores both square averages. An optimizer
+without state returns an empty list.
+
+```kestrel
+let buffers := optimizer.stateArrays()
+optimizer.restoreState(buffers)
 ```
 
 ## Data
