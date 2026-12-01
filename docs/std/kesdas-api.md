@@ -136,10 +136,10 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.Series.loc` | `Series.loc(label : String) : Scalar` | A row or column by label. |
 | `kesdas.Series.loc` | `Series.loc(label : double) : Scalar` | A row or column by label. |
 | `kesdas.Series.loc` | `Series.loc(label : Bool) : Scalar` | A row or column by label. |
-| `kesdas.Series.at` | `Series.at(label : Int) : Scalar` | The value at a position or label. |
-| `kesdas.Series.at` | `Series.at(label : String) : Scalar` | The value at a position or label. |
-| `kesdas.Series.at` | `Series.at(label : double) : Scalar` | The value at a position or label. |
-| `kesdas.Series.at` | `Series.at(label : Bool) : Scalar` | The value at a position or label. |
+| `kesdas.Series.at` | `Series.at(position : Int) : Scalar` | A row by position; brackets use this. |
+| `kesdas.Series.at` | `Series.at(label : String) : Scalar` | A row by label. |
+| `kesdas.Series.at` | `Series.at(label : double) : Scalar` | A row by label. |
+| `kesdas.Series.at` | `Series.at(label : Bool) : Scalar` | A row by label. |
 | `kesdas.Series.filter` | `Series.filter(mask : Series) : Series` | The values whose mask is true. |
 | `kesdas.Series.where` | `Series.where(mask : Series, other : Scalar) : Series` | The values kept where a condition holds. |
 | `kesdas.Series.where` | `Series.where(mask : Series, other : Series) : Series` | The values kept where a condition holds. |
@@ -398,6 +398,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.DataFrame.keyColumn` | `DataFrame.keyColumn(name : String) : Column` | The column a group is keyed by. |
 | `kesdas.DataFrame.keyCodes` | `DataFrame.keyCodes(name : String) : (List[Int], Int)` | The integer code of each key. |
 | `kesdas.DataFrame.col` | `DataFrame.col(name : String) : Series or Error` | One column as a series. |
+| `kesdas.DataFrame.at` | `DataFrame.at(name : String) : Series` | One column as a series; brackets use this. |
 | `kesdas.DataFrame.get` | `DataFrame.get(name : String) : Option[Series]` | The value at a key or label. |
 | `kesdas.DataFrame.items` | `DataFrame.items() : List[(String, Series)]` | The values with their labels. |
 | `kesdas.DataFrame.select` | `DataFrame.select(selected : List[String]) : DataFrame or Error` | A frame with the chosen columns. |
