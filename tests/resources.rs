@@ -386,3 +386,365 @@ fn arena_borrowed_closures_cannot_change_their_captures() {
         "E_CALL_ARGUMENTS",
     );
 }
+
+// ---- Files that ship beside the executable (fs.resource) ----
+
+use kestrel::{
+    core,
+    modules::{ProjectCheck, check_path},
+    native::{self, TemporaryDirectory},
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn resource_package() -> TemporaryDirectory {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    fs::write(dir.path().join("kestrel.project"), "package fixture\n").unwrap();
+    fs::create_dir_all(dir.path().join("assets/icons")).unwrap();
+    fs::write(dir.path().join("assets/icons/home.svg"), "<svg/>").unwrap();
+    fs::write(dir.path().join("assets/logo.png"), "png").unwrap();
+    dir
+}
+
+fn checked_package(dir: &Path, source: &str) -> ProjectCheck {
+    fs::write(dir.join("main.kes"), source).unwrap();
+    check_path(dir.join("main.kes"), dir).unwrap()
+}
+
+fn resource_error(project: &ProjectCheck) -> (String, String) {
+    for module in &project.modules {
+        for diagnostic in &module.checked.diagnostics {
+            if diagnostic.code == "E_RESOURCE_PATH" {
+                return (
+                    module.parsed.source.slice(diagnostic.span).to_owned(),
+                    diagnostic.message.clone(),
+                );
+            }
+        }
+    }
+    panic!("no E_RESOURCE_PATH: {}", project.render_diagnostics());
+}
+
+#[test]
+fn a_resource_path_is_checked_when_the_program_compiles() {
+    let dir = resource_package();
+    let good = checked_package(
+        dir.path(),
+        "import std.fs\nlet a := fs.resource(\"assets/icons/home.svg\")\nlet b := fs.resource(\"assets/icons/home.svg\")\nprint(a.path())\nprint(b.path())\n",
+    );
+    assert!(good.is_ok(), "{}", good.render_diagnostics());
+    // The same path counts once, however often it is written.
+    let main = good
+        .modules
+        .iter()
+        .find(|module| module.parsed.source.name.ends_with("main.kes"))
+        .expect("the checked entry");
+    assert_eq!(main.checked.resources.len(), 1);
+    assert_eq!(
+        main.checked.resources.iter().next().map(String::as_str),
+        Some("assets/icons/home.svg")
+    );
+
+    // The package folder comes from the file, not from where the command runs.
+    let elsewhere = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let from_elsewhere = check_path(dir.path().join("main.kes"), elsewhere.path()).unwrap();
+    assert!(
+        from_elsewhere.is_ok(),
+        "{}",
+        from_elsewhere.render_diagnostics()
+    );
+
+    for (source, highlighted, message) in [
+        (
+            "import std.fs\nfs.resource(\"/etc/passwd\")\n",
+            "/",
+            "cannot start with `/`",
+        ),
+        (
+            "import std.fs\nfs.resource(\"../secret.txt\")\n",
+            "..",
+            "cannot leave the package folder",
+        ),
+        (
+            "import std.fs\nfs.resource(\"assets/missing.png\")\n",
+            "\"assets/missing.png\"",
+            "is not a file under the package folder",
+        ),
+        (
+            "import std.fs\nlet p := \"assets/logo.png\"\nfs.resource(p)\n",
+            "p",
+            "needs a string literal path",
+        ),
+        (
+            "import std.fs\nfs.resource(\"C:/assets/logo.png\")\n",
+            "C:",
+            "cannot name a drive",
+        ),
+        (
+            "import std.fs\nfs.resource(\"assets\\\\logo.png\")\n",
+            "\"assets\\\\logo.png\"",
+            "uses forward slashes",
+        ),
+        (
+            "import std.fs\nfs.resource(\"assets//logo.png\")\n",
+            "\"assets//logo.png\"",
+            "no empty segment",
+        ),
+    ] {
+        let project = checked_package(dir.path(), source);
+        let (span, found) = resource_error(&project);
+        assert_eq!(
+            span,
+            highlighted,
+            "{source}\n{}",
+            project.render_diagnostics()
+        );
+        assert!(
+            found.contains(message),
+            "{source}\n{found}\n{}",
+            project.render_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn a_resource_is_nominal_and_its_lookups_need_effects() {
+    let dir = resource_package();
+    // `exists` reads the disk, so a function without `with Effects` cannot call it.
+    let project = checked_package(
+        dir.path(),
+        "import std.fs\nfunction shown(r : fs.Resource) : String = r.path()\nfunction missing(r : Resource) : Bool = r.exists()\n",
+    );
+    assert!(!project.is_ok());
+    assert!(
+        project.render_diagnostics().contains("E_EFFECT_REQUIRED"),
+        "{}",
+        project.render_diagnostics()
+    );
+
+    let project = checked_package(
+        dir.path(),
+        "import std.fs\nfunction shown(r : fs.Resource) : Bool with Effects = r.exists()\nfunction where(r : Resource) : String or Error with Effects = r.resolve()\nprint(fs.resource(\"assets/logo.png\").path())\n",
+    );
+    assert!(project.is_ok(), "{}", project.render_diagnostics());
+}
+
+#[test]
+fn the_manifest_names_the_package_and_the_sorted_resources() {
+    let dir = resource_package();
+    fs::write(
+        dir.path().join("main.kes"),
+        "import std.fs\nlet z := fs.resource(\"assets/logo.png\")\nlet a := fs.resource(\"assets/icons/home.svg\")\nlet again := fs.resource(\"assets/logo.png\")\nprint(a.path())\nprint(z.path())\n",
+    )
+    .unwrap();
+    let output = dir.path().join("app");
+    let emitted = dir.path().join("program.c");
+    let manifest = dir.path().join("resources.json");
+    let result = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .current_dir(dir.path())
+        .args(["build", "-o"])
+        .arg(&output)
+        .arg("--emit-c")
+        .arg(&emitted)
+        .arg("--manifest")
+        .arg(&manifest)
+        .arg("main.kes")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(output.is_file() && emitted.is_file());
+    let text = fs::read_to_string(&manifest).unwrap();
+    assert_eq!(
+        text,
+        "{\"package\":\"fixture\",\"resources\":[\"assets/icons/home.svg\",\"assets/logo.png\"]}\n"
+    );
+    // The generated C keeps the same order in its string constants.
+    let c = fs::read_to_string(&emitted).unwrap();
+    let first = c.find("\"assets/icons/home.svg\"").unwrap();
+    let second = c.find("\"assets/logo.png\"").unwrap();
+    assert!(first < second);
+
+    // Without a project file the package is null and there are no resources.
+    let plain = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    fs::write(plain.path().join("main.kes"), "print(1)\n").unwrap();
+    let empty = plain.path().join("empty.json");
+    let result = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .current_dir(plain.path())
+        .args(["build", "-o"])
+        .arg(plain.path().join("plain"))
+        .arg("--manifest")
+        .arg(&empty)
+        .arg("main.kes")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&empty).unwrap(),
+        "{\"package\":null,\"resources\":[]}\n"
+    );
+
+    // A missing argument and the run command refuse the flag.
+    let result = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["build", "--manifest"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--manifest needs a file path"));
+    let result = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["run", "--manifest", "m.json", "main.kes"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Unknown option `--manifest`"));
+}
+
+#[test]
+fn kestrel_run_finds_resources_in_the_package_folder() {
+    let dir = resource_package();
+    fs::write(
+        dir.path().join("main.kes"),
+        "import std.fs\n\nlet icon := fs.resource(\"assets/icons/home.svg\")\nprint(icon.exists())\nif icon.exists() {\n    print(icon.resolve()?)\n}\n",
+    )
+    .unwrap();
+    let elsewhere = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    // Once from outside the package with an absolute path, once from inside it with
+    // the plain file name. Both must resolve under the package folder, absolutely.
+    for (folder, file) in [
+        (elsewhere.path(), dir.path().join("main.kes")),
+        (dir.path(), PathBuf::from("main.kes")),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .current_dir(folder)
+            .arg("run")
+            .arg(file)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut lines = stdout.lines();
+        assert_eq!(
+            lines.next(),
+            Some("true"),
+            "kestrel run must find the resource under the package folder: {stdout}"
+        );
+        let resolved = lines.next().expect("a resolved path");
+        assert!(
+            Path::new(resolved).is_absolute(),
+            "a development run resolves an absolute path, found {resolved}"
+        );
+        assert!(resolved.ends_with("/assets/icons/home.svg"), "{resolved}");
+        assert_eq!(lines.next(), None);
+    }
+}
+
+#[test]
+fn the_resource_root_variable_wins_and_an_empty_value_means_unset() {
+    let dir = resource_package();
+    let project = checked_package(
+        dir.path(),
+        "import std.fs\n\nlet icon := fs.resource(\"assets/icons/home.svg\")\nprint(icon.exists())\nif icon.exists() {\n    print(icon.resolve()?)\n}\n",
+    );
+    assert!(project.is_ok(), "{}", project.render_diagnostics());
+    let program = core::lower(&project).unwrap();
+    let elsewhere = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let bin = elsewhere.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let binary = bin.join("program");
+    native::build(&program, &binary).unwrap();
+    let provided = elsewhere.path().join("provided");
+    fs::create_dir_all(provided.join("assets/icons")).unwrap();
+    fs::write(provided.join("assets/icons/home.svg"), "<svg/>").unwrap();
+
+    let run = |root: Option<&str>| {
+        let mut command = Command::new(&binary);
+        command.current_dir(elsewhere.path());
+        if let Some(root) = root {
+            command.env("KESTREL_RESOURCE_ROOT", root);
+        }
+        let output = command.output().unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+
+    // An empty value is the same as leaving the variable unset: only the
+    // executable's folder is searched, and no file sits there yet.
+    let (ok, stdout, stderr) = run(Some(""));
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "false\n");
+
+    // With the file beside the executable, the empty value falls back to it.
+    fs::create_dir_all(bin.join("assets/icons")).unwrap();
+    fs::write(bin.join("assets/icons/home.svg"), "<svg/>").unwrap();
+    let (ok, stdout, stderr) = run(Some(""));
+    assert!(ok, "{stderr}");
+    assert!(stdout.starts_with("true\n"), "{stdout}");
+    assert!(stdout.ends_with("/assets/icons/home.svg\n"), "{stdout}");
+
+    // A named folder wins over the executable's own folder.
+    let (ok, stdout, stderr) = run(Some(provided.to_str().unwrap()));
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout,
+        format!("true\n{}/assets/icons/home.svg\n", provided.display())
+    );
+}
+
+#[test]
+fn a_built_program_finds_its_resources_beside_itself_from_any_folder() {
+    let package = resource_package();
+    let source = "import std.fs\n\nlet icon := fs.resource(\"assets/icons/home.svg\")\nprint(icon.path())\nprint(icon.exists())\nif icon.exists() {\n    print(icon.resolve()?.endsWith(\"/assets/icons/home.svg\"))\n}\n";
+    let project = checked_package(package.path(), source);
+    assert!(project.is_ok(), "{}", project.render_diagnostics());
+    let program = core::lower(&project).unwrap();
+    assert_eq!(program.resources, vec!["assets/icons/home.svg".to_owned()]);
+
+    let bin = package.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let binary = bin.join("app");
+    native::build(&program, &binary).unwrap();
+    fs::create_dir_all(bin.join("assets/icons")).unwrap();
+    fs::write(bin.join("assets/icons/home.svg"), "<svg/>").unwrap();
+
+    // Nothing in the program may depend on where the command starts.
+    let elsewhere = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let run = |binary: &Path| {
+        let output = Command::new(binary)
+            .current_dir(elsewhere.path())
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    let (ok, stdout, stderr) = run(&binary);
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "assets/icons/home.svg\ntrue\ntrue\n");
+
+    // Without the folder beside it, the program reports the miss and cannot resolve.
+    let empty = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let bare = empty.path().join("app");
+    fs::copy(&binary, &bare).unwrap();
+    let (ok, stdout, stderr) = run(&bare);
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "assets/icons/home.svg\nfalse\n");
+}

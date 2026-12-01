@@ -511,6 +511,20 @@ impl Loader {
         ))
     }
 
+    /// The folder one module's `fs.resource` paths are relative to: its package's
+    /// root, or the folder of the file the command named when there is no project.
+    fn resource_root(&self, path: &Path) -> Option<PathBuf> {
+        if let Some(package) = self
+            .packages
+            .iter()
+            .find(|package| path.starts_with(&package.root))
+        {
+            return Some(package.root.clone());
+        }
+        let entry = self.entry.as_deref().unwrap_or(path);
+        entry.parent().map(crate::resources::package_folder)
+    }
+
     /// Discover components before checking bodies, so certification does not
     /// depend on which member was imported first. Each source is parsed once.
     fn plan(&mut self, path: &Path) -> io::Result<()> {
@@ -713,7 +727,8 @@ impl Loader {
         let mut checked = match cached {
             Some(checked) => checked,
             None => {
-                let checked = checker::check_with_imports(&parsed, &module_name, environment);
+                let root = self.resource_root(path);
+                let checked = checker::check_in(&parsed, &module_name, environment, root);
                 if virtual_module(&module_name).is_some() && checked.diagnostics.is_empty() {
                     VIRTUAL_CHECKS
                         .lock()
@@ -1627,6 +1642,14 @@ fn standard_module(name: &str) -> Option<Environment> {
         "std.fs" => {
             let string = || Type::named("String");
             let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            // A resource names a file that ships beside the executable. The path is
+            // written in the source, so the compiler checks it before the build.
+            add(
+                "resource",
+                Type::function(vec![string()], Type::named("std.fs.Resource")),
+            );
+            env.names
+                .insert("Resource".into(), "std.fs.Resource".into());
             add("readFile", effectful(vec![string()], fallible(string())));
             add(
                 "readBytes",
@@ -2091,11 +2114,29 @@ fn prelude_environment() -> Environment {
 }
 
 pub fn check_source(name: impl Into<String>, text: impl Into<String>) -> ModuleCheck {
+    check_source_at(None, name, text)
+}
+
+/// Checks text read from standard input, with `root` as its package folder so a
+/// `fs.resource` path can be verified there.
+pub fn check_source_in(
+    root: &Path,
+    name: impl Into<String>,
+    text: impl Into<String>,
+) -> ModuleCheck {
+    check_source_at(Some(root.to_owned()), name, text)
+}
+
+fn check_source_at(
+    root: Option<PathBuf>,
+    name: impl Into<String>,
+    text: impl Into<String>,
+) -> ModuleCheck {
     let parsed = parse_file(name, text);
     let (mut environment, diagnostics) = source_imports(&parsed);
     // The editor checks its buffer as text, so the prelude and math names must reach it too.
     merge_prelude(&mut environment, &prelude_environment());
-    let mut checked = checker::check_with_imports(&parsed, "", environment);
+    let mut checked = checker::check_in(&parsed, "", environment, root);
     checked.diagnostics.splice(0..0, diagnostics);
     ModuleCheck { parsed, checked }
 }

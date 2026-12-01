@@ -120,6 +120,108 @@ The result holds names, not paths.
 for (name in fs.listDir("src")?) { print(name) }
 ```
 
+## Resources
+
+A resource is a file that ships beside the program's executable: an icon, a
+template, a data table. The path is written in the source, so the compiler
+checks it while building.
+
+```kestrel
+import std.fs
+
+let icon := fs.resource("assets/icons/home.svg")
+print(icon.path())      // assets/icons/home.svg
+print(icon.resolve()?)  // the absolute path under the resource root
+print(icon.exists())
+```
+
+The path is relative to the package folder, which is the folder that holds
+`kestrel.project`, or the folder of the main source file when the package has
+no project file. It uses forward slashes on every platform, with no drive, no
+leading slash, no `..` segment and no empty segment. The compiler refuses a
+path that breaks a rule or names no file with `E_RESOURCE_PATH`, so the
+program cannot be built. The same path written several times counts once.
+
+A resource is looked up under `KESTREL_RESOURCE_ROOT` when that variable names a
+folder, and beside the running executable otherwise. The program never reads the
+working directory.
+
+`kestrel run` sets `KESTREL_RESOURCE_ROOT` to the package folder, so a
+development run finds the files without copying them. A packaged binary normally
+leaves the variable unset: the program resolves each path beside its own
+executable, which lets the bundle decide where the files live. An empty value
+counts as unset. Copy the resource files next to the program for a packaged
+binary, or let a packager read the manifest that `kestrel build --manifest FILE`
+writes.
+
+### `fs.resource(path : String) : Resource`
+
+Names a file that ships with the program. The argument must be a string
+literal; a computed string cannot be checked at compile time.
+
+| Argument | Meaning |
+|---|---|
+| `path : String` | The file's path, relative to the package folder, with forward slashes. |
+
+```kestrel
+let logo := fs.resource("assets/logo.png")
+print(logo.path())
+```
+
+```text
+assets/logo.png
+```
+
+### `Resource.path() : String`
+
+The path exactly as it was written in the source.
+
+```kestrel
+let logo := fs.resource("assets/logo.png")
+print(logo.path())
+```
+
+```text
+assets/logo.png
+```
+
+### `Resource.resolve() : String or Error with Effects`
+
+The absolute path of the file under the resource root: `KESTREL_RESOURCE_ROOT`
+when set, else the folder of the running executable. It is an error when the
+file is not there.
+
+| Result | Meaning |
+|---|---|
+| `String` | The absolute path the program can open. |
+| `Error` | The file is not under the resource root, or no root can be found. |
+
+```kestrel
+let logo := fs.resource("assets/logo.png")
+match logo.resolve() {
+    RuntimeError.Io(message) => print("missing: " + message),
+    _ => print("ready"),
+}
+```
+
+```text
+ready
+```
+
+### `Resource.exists() : Bool with Effects`
+
+True when the resolved path names a file. A missing resource is `false`, not an
+error.
+
+```kestrel
+let logo := fs.resource("assets/logo.png")
+if logo.exists() { print("ready") }
+```
+
+```text
+ready
+```
+
 ## Changing things
 
 ### `createDirs(path : String) : void or Error`

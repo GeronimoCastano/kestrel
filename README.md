@@ -414,7 +414,7 @@ and the Visual Studio Build Tools are on `PATH`.
 | Command | What it does |
 |---|---|
 | `kestrel run FILE` | Compile and run in one step |
-| `kestrel build -o OUT FILE` | Save a standalone executable |
+| `kestrel build -o OUT FILE` | Save a standalone executable; `--manifest FILE` writes the list of files it ships |
 | `kestrel check FILE...` | Names, types, effects, moves, contracts, files, tasks |
 | `kestrel fmt FILE...` | Rewrite `.kes` files in one style |
 | `kestrel doc FOLDER --out DIR` | Write a Markdown reference for a package's modules |
@@ -433,7 +433,9 @@ and the Visual Studio Build Tools are on `PATH`.
 Any file argument accepts `-` for standard input. `check --stdin-path FILE -`
 treats that input as an unsaved version of `FILE`, which is how the editor checks
 a buffer you have not saved. `--emit-c PATH` keeps the generated C for
-inspection. `kestrel fmt --check FILE...` reports files that need formatting and
+inspection. `--manifest FILE` writes the JSON list of files declared with
+[`fs.resource`](docs/std/fs.md), which a packager copies beside the executable.
+`kestrel fmt --check FILE...` reports files that need formatting and
 exits 1; see [the formatter page](docs/formatter.md).
 
 `kestrel doc FOLDER --out DIR` writes one page per module, and
