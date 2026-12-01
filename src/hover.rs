@@ -125,33 +125,32 @@ pub fn known_names(checked: &Checked) -> Vec<KnownName> {
             },
         );
     }
-    for (name, definition) in &environment.definitions {
+    // `names` holds every type the buffer can write by its simple name, mapped
+    // to the id its definition is filed under, so an imported type keeps the
+    // kind its own declaration gave it.
+    for (name, id) in &environment.names {
+        let definition = environment.definitions.get(id);
         names.insert(
             name.clone(),
             KnownName {
                 name: name.clone(),
-                text: definition_word(definition).to_owned(),
-                kind: name_kind(definition),
+                text: definition.map_or("class".to_owned(), |definition| {
+                    definition_word(definition).to_owned()
+                }),
+                kind: definition.map_or(NameKind::Class, name_kind),
             },
         );
     }
     for name in environment.theorems.keys() {
+        if name.contains('.') {
+            continue;
+        }
         names.insert(
             name.clone(),
             KnownName {
                 name: name.clone(),
                 text: "theorem".into(),
                 kind: NameKind::Theorem,
-            },
-        );
-    }
-    for name in environment.names.keys() {
-        names.insert(
-            name.clone(),
-            KnownName {
-                name: name.clone(),
-                text: "module".into(),
-                kind: NameKind::Module,
             },
         );
     }
@@ -306,4 +305,82 @@ fn declaration_name(parsed: &Parsed, node: &Node) -> Option<String> {
         node.child(K::Name)
     };
     name.map(|name| parsed.source.slice(name.span).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::check_source;
+
+    #[test]
+    fn a_hover_signature_is_the_type_the_checker_inferred() {
+        let text = "function twice(n : Int) : Int = n * 2\nfunction use() : Int = twice(3)\n";
+        let module = check_source("-", text);
+        assert!(module.checked.is_ok());
+        let offset = text.find("twice(3)").unwrap();
+        let signature = signature_at(&module.parsed, &module.checked, offset)
+            .expect("the call's name resolves");
+        assert_eq!(signature.name, "twice");
+        assert_eq!(signature.text, "twice : (n : Int) -> Int");
+        // The documentation lives in the buffer, not in the type.
+        assert_eq!(documentation(&module.parsed, "twice"), None);
+    }
+
+    #[test]
+    fn a_doc_block_is_read_without_its_marker() {
+        let text = "/// Doubles it.\n/// Twice, in fact.\nfunction twice(n : Int) : Int = n * 2\n";
+        let module = check_source("-", text);
+        assert_eq!(
+            documentation(&module.parsed, "twice").as_deref(),
+            Some("Doubles it.\nTwice, in fact.")
+        );
+    }
+
+    #[test]
+    fn a_class_lists_the_fields_and_methods_the_checker_built() {
+        let text = "class Point {\n    new(x : Int) {\n        final this.x : Int := x\n    }\n    public function get() : Int = this.x\n}\n";
+        let module = check_source("-", text);
+        assert!(module.checked.is_ok(), "{:?}", module.checked.diagnostics);
+        let members = members_of(&module.checked, "Point");
+        assert!(
+            members
+                .iter()
+                .any(|member| member.name == "x" && !member.callable),
+            "{members:?}"
+        );
+        assert!(
+            members
+                .iter()
+                .any(|member| member.name == "get" && member.callable),
+            "{members:?}"
+        );
+        // A receiver that resolves to the class is what a member list needs.
+        let offset = text.find("this.x").unwrap();
+        assert_eq!(
+            class_at(&module.parsed, &module.checked, offset).as_deref(),
+            Some("Point")
+        );
+        // A literal receiver resolves to an Int, which has no member list here.
+        let text = "function f() : Int = 1 + 2\n";
+        let module = check_source("-", text);
+        let offset = text.find("1 + 2").unwrap();
+        assert_eq!(class_at(&module.parsed, &module.checked, offset), None);
+    }
+
+    #[test]
+    fn completion_names_are_the_ones_the_checker_can_see() {
+        let text = "/// Adds.\nfunction add(a : Int, b : Int) : Int = a + b\nclass Point {\n    new() { final this.x : Int := 0 }\n}\n";
+        let module = check_source("-", text);
+        assert!(module.checked.is_ok(), "{:?}", module.checked.diagnostics);
+        let names = known_names(&module.checked);
+        let find = |name: &str| names.iter().find(|known| known.name == name);
+        assert_eq!(
+            find("add").map(|known| known.kind),
+            Some(NameKind::Function)
+        );
+        assert_eq!(find("Point").map(|known| known.kind), Some(NameKind::Class));
+        // The prelude's `extend` functions are stored as `List.take`, and a
+        // buffer cannot write those as bare names.
+        assert!(names.iter().all(|known| !known.name.contains('.')));
+    }
 }

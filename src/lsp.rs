@@ -551,17 +551,19 @@ impl Server {
             None => true,
         };
         if stale {
-            let path = uri_to_path(uri)?;
             let root = self.root.clone();
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                match check_text(&path, &root, text.to_owned()) {
-                    Ok(project) => project
+                // A buffer that is not a file, such as an unsaved one the client
+                // named `untitled:`, is still worth checking: only the imports
+                // that need a folder to resolve from go missing.
+                let project = uri_to_path(uri)
+                    .and_then(|path| check_text(&path, &root, text.to_owned()).ok());
+                match project {
+                    Some(project) => project
                         .modules
                         .into_iter()
                         .find(|module| module.parsed.source.name == "-"),
-                    // Without a resolvable path the buffer is still worth
-                    // checking; only project-local imports are lost.
-                    Err(_) => Some(check_source("-", text)),
+                    None => Some(check_source("-", text)),
                 }
             }));
             let module = caught.ok().flatten()?;
@@ -839,8 +841,10 @@ mod tests {
 
     #[test]
     fn a_position_round_trips_through_the_conversion() {
+        // Only char boundaries are positions the editor can send. The emoji is
+        // four bytes, so the offsets inside it are not boundaries.
         let source = SourceFile::new("-", "let label := \"😀\"\nlet b := 2\n");
-        for offset in [0, 5, 14, 15, 16, 17, 18, 19, source.text.len()] {
+        for offset in [0, 5, 14, 18, 19, 20, 30, source.text.len()] {
             let position = lsp_position(&source, offset);
             assert_eq!(position_to_offset(&source, &position), offset);
         }
@@ -858,7 +862,7 @@ mod tests {
     #[test]
     fn a_member_receiver_is_only_a_name() {
         assert_eq!(member_receiver("point.", 6), Some(0));
-        assert_eq!(member_receiver("let p := point.", 15), Some(10));
+        assert_eq!(member_receiver("let p := point.", 15), Some(9));
         assert_eq!(member_receiver("f().", 4), None);
         assert_eq!(member_receiver("xs[0].", 6), None);
         assert_eq!(member_receiver("1.", 2), None);
