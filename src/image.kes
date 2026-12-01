@@ -1,0 +1,274 @@
+// std.image: PNG images as 8-bit pixels, with the operations a first vision
+// pipeline needs.
+//
+//     import std.image
+//
+//     let picture := image.readPng("logo.png")?
+//     print(picture.text())                      // Image(640 x 480, RGB)
+//     image.writePng(picture.grayscale(), "logo-grey.png")?
+//
+// A pixel holds one 8-bit value per channel, from 0 to 255, row by row from the
+// top left. The codec reads grey, RGB, palette and RGBA PNGs at 8 bits per
+// channel and writes grey, RGB or RGBA; everything that is not the file format
+// lives in this module.
+
+import std.fs
+import std.image.rt as rt
+
+// The channels a colour type expands to, in the order they are stored.
+function channelName(count : Int) : String =
+    if count == 1 then "Grey"
+    else if count == 3 then "RGB" else if count == 4 then "RGBA" else "Unknown"
+
+// A channel value clamped to the byte range. Every operation builds pixels
+// through this, so the List to Bytes conversion below cannot fail.
+function channel(value : Int) : Int = if value < 0 then 0 else if value > 255 then 255 else value
+
+function clampDouble(value : double, low : double, high : double) : double =
+    if value < low then low else if value > high then high else value
+
+// A double rounded to the nearest byte. Every value this module rounds is already
+// inside the byte range, so the checked conversion succeeds; the fallback keeps
+// the type honest without a failure a caller could see.
+function byteOf(value : double) : Int =
+    match value.round().checkedToInt() { number => channel(number), _ => 0 }
+
+// The floor of a sampling coordinate, which is always inside a positive image.
+function indexOf(value : double) : Int =
+    match value.floor().checkedToInt() { number => number, _ => 0 }
+
+// The linear blend from `a` to `b` at `t`, with `t` between 0 and 1.
+function lerp(a : double, b : double, t : double) : double = a + (b - a) * t
+
+// The bytes of a channel buffer. `channel` already keeps every value in range,
+// so the conversion has no failure a caller could see.
+function pack(values : Array[Int]) : Bytes =
+    match Bytes(values.toList()) { bytes => bytes, _ => "".bytes() }
+
+// An 8-bit image: `width * height * channels` bytes in row-major order, one
+// byte per channel. The channel counts are 1 (grey), 3 (RGB) and 4 (RGBA).
+public class Image {
+    has Text
+
+    private final w : Int
+    private final h : Int
+    private final count : Int
+    private final data : Bytes
+
+    // Only the module builds an image directly: every call site has already
+    // checked the shape. `Image.of` is the checked constructor a caller sees.
+    private new(width : Int, height : Int, channels : Int, data : Bytes) {
+        this.w = width
+        this.h = height
+        this.count = channels
+        this.data = data
+    }
+
+    // An image from a pixel buffer, checked: a positive size, one of the three
+    // channel counts, and exactly one byte per channel.
+    public static function of(width : Int, height : Int, channels : Int, data : Bytes) : Image or
+        Error {
+            if width <= 0 || height <= 0 {
+                return Error(f"std.image: a {width} x {height} image has no pixels")
+            }
+            if channels != 1 && channels != 3 && channels != 4 {
+                return Error(
+                    f"std.image: an image with {channels} channels is not grey, RGB or RGBA",
+                )
+            }
+            if data.length() != width * height * channels {
+                return Error(
+                    f"std.image: a {width} x {height} image with {channels} channels needs {width * height * channels} bytes, found {data.length()}",
+                )
+            }
+            return Image(width, height, channels, data)
+        }
+
+    // The image width in pixels.
+    public function width() : Int = this.w
+
+    // The image height in pixels.
+    public function height() : Int = this.h
+
+    // One, three or four: grey, RGB or RGBA.
+    public function channels() : Int = this.count
+
+    // The pixel buffer itself, row-major and without a header.
+    public function bytes() : Bytes = this.data
+
+    // The channel values at a pixel. An index outside the image stops the
+    // program with the call's location, as an Array index does.
+    public function pixel(x : Int, y : Int) : List[Int] {
+        let base := (y * this.w + x) * this.count
+        let values : Array[Int] = Array.empty()
+        for (c in range(this.count)) {
+            values.append(this.data.at(base + c))
+        }
+        return values.toList()
+    }
+
+    // The pixels as an H x W x C tensor with values from 0.0 to 1.0. Grey has
+    // one channel, so its shape ends in 1.
+    public function toTensor() : DynTensor[double] {
+        let values : Array[double] = Array.empty()
+        for (i in range(this.data.length())) {
+            values.append(this.data.at(i).toDouble() / 255.0)
+        }
+        return Tensor(values.toList(), shape = (this.h, this.w, this.count))
+    }
+
+    // The image a tensor describes, with the inverse scaling of `toTensor`. A
+    // value outside 0.0 to 1.0 is an error rather than a clipped byte.
+    public static function fromTensor(t : DynTensor[double]) : Image or Error {
+        if t.rank() != 3 {
+            return Error(f"std.image: an image tensor needs rank 3, found {t.rank()}")
+        }
+        let shape := t.shape()
+        let height := shape[0]
+        let width := shape[1]
+        let channels := shape[2]
+        if width <= 0 || height <= 0 {
+            return Error(f"std.image: a {width} x {height} tensor has no pixels")
+        }
+        if channels != 1 && channels != 3 && channels != 4 {
+            return Error(f"std.image: a tensor with {channels} channels is not grey, RGB or RGBA")
+        }
+        let values := t.toArray()
+        let pixels : Array[Int] = Array.empty()
+        for (i in range(values.length())) {
+            let value := values[i]
+            if !(value >= 0.0 && value <= 1.0) {
+                return Error(f"std.image: the tensor value {value} is outside 0.0 to 1.0")
+            }
+            pixels.append(byteOf(value * 255.0))
+        }
+        return Image(width, height, channels, pack(pixels))
+    }
+
+    // The luminance of each pixel, as a one-channel image. The weights are
+    // Rec. 601: 0.299 red, 0.587 green, 0.114 blue. An alpha channel is dropped.
+    public function grayscale() : Image {
+        if this.count == 1 {
+            return Image(this.w, this.h, 1, this.data)
+        }
+        let pixels : Array[Int] = Array.empty()
+        for (i in range(this.w * this.h)) {
+            let base := i * this.count
+            let red := this.data.at(base).toDouble()
+            let green := this.data.at(base + 1).toDouble()
+            let blue := this.data.at(base + 2).toDouble()
+            pixels.append(byteOf(0.299 * red + 0.587 * green + 0.114 * blue))
+        }
+        return Image(this.w, this.h, 1, pack(pixels))
+    }
+
+    // Bilinear resampling. A destination pixel reads at its own centre, so an
+    // enlargement repeats the edges and a shrink averages what falls between
+    // the source pixels; the corners of the image stay exact.
+    public function resize(width : Int, height : Int) : Image or Error {
+        if width <= 0 || height <= 0 {
+            return Error(f"std.image: resize({width}, {height}) needs a positive size")
+        }
+        let pixels : Array[Int] = Array.empty()
+        for (y in range(height)) {
+            let sourceY := (y.toDouble() + 0.5) * this.h.toDouble() / height.toDouble() - 0.5
+            let sy := clampDouble(sourceY, 0.0, (this.h - 1).toDouble())
+            let y0 := indexOf(sy)
+            let y1 := min(y0 + 1, this.h - 1)
+            let fy := sy - y0.toDouble()
+            for (x in range(width)) {
+                let sourceX := (x.toDouble() + 0.5) * this.w.toDouble() / width.toDouble() - 0.5
+                let sx := clampDouble(sourceX, 0.0, (this.w - 1).toDouble())
+                let x0 := indexOf(sx)
+                let x1 := min(x0 + 1, this.w - 1)
+                let fx := sx - x0.toDouble()
+                for (c in range(this.count)) {
+                    let top := lerp(this.sample(x0, y0, c), this.sample(x1, y0, c), fx)
+                    let bottom := lerp(this.sample(x0, y1, c), this.sample(x1, y1, c), fx)
+                    pixels.append(byteOf(lerp(top, bottom, fy)))
+                }
+            }
+        }
+        return Image(width, height, this.count, pack(pixels))
+    }
+
+    // The rectangle with its top-left corner at `x`, `y`. A rectangle that
+    // leaves the image is an error naming the request and the image size.
+    public function crop(x : Int, y : Int, width : Int, height : Int) : Image or Error {
+        if width <= 0 || height <= 0 {
+            return Error(f"std.image: crop({x}, {y}, {width}, {height}) needs a positive size")
+        }
+        if x < 0 || y < 0 || x + width > this.w || y + height > this.h {
+            return Error(
+                f"std.image: crop({x}, {y}, {width}, {height}) is outside the {this.w} x {this.h} image",
+            )
+        }
+        let pixels : Array[Int] = Array.empty()
+        for (row in range(y, y + height)) {
+            for (column in range(x, x + width)) {
+                for (c in range(this.count)) {
+                    pixels.append(this.data.at((row * this.w + column) * this.count + c))
+                }
+            }
+        }
+        return Image(width, height, this.count, pack(pixels))
+    }
+
+    // The image with its columns reversed.
+    public function flipHorizontal() : Image {
+        let pixels : Array[Int] = Array.empty()
+        for (row in range(this.h)) {
+            for (column in range(this.w)) {
+                let source := this.w - 1 - column
+                for (c in range(this.count)) {
+                    pixels.append(this.data.at((row * this.w + source) * this.count + c))
+                }
+            }
+        }
+        return Image(this.w, this.h, this.count, pack(pixels))
+    }
+
+    // The image with its rows reversed.
+    public function flipVertical() : Image {
+        let pixels : Array[Int] = Array.empty()
+        for (row in range(this.h)) {
+            let source := this.h - 1 - row
+            for (column in range(this.w)) {
+                for (c in range(this.count)) {
+                    pixels.append(this.data.at((source * this.w + column) * this.count + c))
+                }
+            }
+        }
+        return Image(this.w, this.h, this.count, pack(pixels))
+    }
+
+    public function text() : String = f"Image({this.w} x {this.h}, {channelName(this.count)})"
+
+    // One channel of one pixel as a double, for the sampling above.
+    private function sample(x : Int, y : Int, c : Int) : double =
+        this.data.at((y * this.w + x) * this.count + c).toDouble()
+}
+
+// The PNG bytes of an 8-bit grey, RGB or RGBA image, with filter None.
+public function encodePng(image : Image) : Bytes or Error =
+    rt.encode(image.bytes(), image.width(), image.height(), image.channels())
+
+// The image a PNG file describes. A format the codec does not read is an error
+// that names what it found, never a partial image.
+public function parsePng(bytes : Bytes) : Image or Error {
+    let (width, height, channels, pixels) := rt.decode(bytes)?
+    return Image(width, height, channels, pixels)
+}
+
+// The image a PNG file holds. A missing or unreadable file is
+// RuntimeError.Io; a malformed PNG is RuntimeError.Parse.
+public function readPng(path : String) : Image or Error with Effects {
+    let data := fs.readBytes(path)?
+    return parsePng(data)
+}
+
+// Writes the image beside the path, replacing any file already there.
+public function writePng(image : Image, path : String) : void or Error with Effects {
+    let png := encodePng(image)?
+    fs.writeBytes(path, png)?
+}

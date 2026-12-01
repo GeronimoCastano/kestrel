@@ -162,7 +162,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 23] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 24] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -237,6 +237,11 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 23] = [
         "std.graph",
         "kestrel_std_graph.kes",
         include_str!("graph.kes"),
+    ),
+    (
+        "std.image",
+        "kestrel_std_image.kes",
+        include_str!("image.kes"),
     ),
 ];
 
@@ -1532,6 +1537,24 @@ fn standard_module(name: &str) -> Option<Environment> {
                 Type::function(vec![bytes()], Type::applied("List", vec![int()])),
             );
             add("toHex", Type::function(vec![bytes()], text()));
+            env.names.insert("Bytes".into(), "Bytes".into());
+        }
+        // The PNG codec behind std.image: pixel bytes and a shape in, pixels back.
+        "std.image.rt" => {
+            let bytes = || Type::named("Bytes");
+            let int = || Type::named("Int");
+            let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            add(
+                "decode",
+                Type::function(
+                    vec![bytes()],
+                    fallible(Type::Tuple(vec![int(), int(), int(), bytes()])),
+                ),
+            );
+            add(
+                "encode",
+                Type::function(vec![bytes(), int(), int(), int()], fallible(bytes())),
+            );
             env.names.insert("Bytes".into(), "Bytes".into());
         }
         // Files and folders (REVIEW2 section 4). Each call needs `with Effects`.
