@@ -10139,6 +10139,19 @@ impl Checker<'_> {
     }
 
     fn constructor(&mut self, node: &Node, name: &str, args: Vec<Type>) -> Type {
+        // A handle has no constructor: only a header function can produce one.
+        if let Some(handle) = self.environment.c_handles.get(name).cloned() {
+            self.error(
+                node,
+                "E_C_HANDLE",
+                format!(
+                    "The handle `{}` from `{}` comes from a C function, not a constructor.",
+                    handle.name, handle.header
+                ),
+                "Call the header function that returns it, and keep the value it gave you.",
+            );
+            return Type::Invalid;
+        }
         if name == "Bytes" {
             let Type::Function(mut signature) = Type::function(
                 vec![Type::applied("List", vec![Type::named("Int")])],

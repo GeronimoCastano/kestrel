@@ -153,6 +153,10 @@ fn an_int_and_a_handle_do_not_convert_either_way() {
         "import c \"kui.h\"\nlet n := 5\nunsafe { kui_app_id(n) }",
         // A handle where an Int is declared.
         "import c \"kui.h\"\nlet app := unsafe { kui_app_create(\"x\") }\nlet n : Int = app\nprint(n)",
+        // A written type with a number at the other side of the binding.
+        "import c \"kui.h\"\nlet app : KuiApp = 0\nprint(app.toInt())",
+        // A constructor spelling, as a class would have.
+        "import c \"kui.h\"\nlet app : KuiApp = KuiApp(0)\nprint(app.toInt())",
         // The same rule inside a call that already has a handle argument.
         "import c \"kui.h\"\nfunction same(a : KuiApp, b : KuiApp) : Bool with Effects = unsafe { kui_app_same(a, b) == 1 }\nprint(same(1, 2))",
     ];
