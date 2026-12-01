@@ -77,6 +77,8 @@ A tree splits one feature at a time, at the midpoint between two neighbouring
 values, and keeps the split that lowers the impurity most: Gini impurity for a
 classifier and variance for a regressor. `maxDepth` stops the growth and
 `minSamples` is the smallest number of rows a split may leave on either side.
+The split search shuffles the feature order first, so `fit` needs an `rng` and
+two seeds may break a tie between equally good splits differently.
 
 ```kestrel
 import std.ml.{RandomForestClassifier}
@@ -147,10 +149,13 @@ is too small to promise anything.
 
 `calibrationCurve` and the conformal functions take rows in the same order, and a
 row whose interval covers its actual value counts once in `conformalCoverage`.
-`ConformalRegressor` holds the predictor and one width, and its `interval(x)`
-answers both ends as tensors:
+`ConformalRegressor` holds the predictor and one width, and its `interval(X)`
+answers both ends as tensors. Given a fitted model and calibration rows it never
+saw:
 
 ```kestrel
+import std.ml.{conformalCoverage, conformalRegressor}
+
 let calibrated := conformalRegressor(
     move (T : DynTensor[double]) => model.predict(T),
     calibrationX,
@@ -162,8 +167,8 @@ print(calibrated.halfWidth())
 print(conformalCoverage(lower, upper, testY))
 ```
 
-The lambda has to move the model into the interval, because a stored function
-value owns what it captured.
+The lambda moves the model into the interval, because a stored function value
+owns what it captured.
 
 ## Bayesian inference
 
