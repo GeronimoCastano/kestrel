@@ -41,6 +41,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.binary` | Fixed-width integers, floats, varints and UTF-8 text over `Bytes`. | [documented](binary.md) |
 | `std.tokenizer` | A byte-pair tokenizer: train a vocabulary, encode text to IDs, decode it back. | [documented](tokenizer.md) |
 | `std.kesdas` | Series and DataFrames with a pandas-shaped API: grouping, joins, rolling windows, plots. | [documented](kesdas.md) |
+| `std.kesdas.sql` | A SQL query engine over a DataFrame: SELECT, WHERE, GROUP BY, ORDER BY, LIMIT. | [documented](kesdas-sql.md) |
 | `std.kesplot` | Figures, axes, styles and the SVG backend. | [documented](kesplot.md) |
 
 ## Numerics
