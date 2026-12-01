@@ -1,0 +1,427 @@
+//! Tests for `std.binary`: the wire bytes of every width in both orders, the
+//! read/write round-trips, truncation, overflow and the varint boundaries.
+use kestrel::native::TemporaryDirectory;
+use std::process::{Command, Output};
+
+/// Runs a program through `kestrel run`, which loads the prelude and standard modules.
+fn run(source: &str) -> Output {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("main.kes");
+    std::fs::write(&file, source).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .arg("run")
+        .arg(&file)
+        .current_dir(dir.path())
+        .output()
+        .unwrap()
+}
+
+fn stdout(source: &str) -> String {
+    let output = run(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// A program that must stop, and the message it must stop with.
+fn failure(source: &str) -> String {
+    let output = run(source);
+    assert!(
+        !output.status.success(),
+        "the program wrote a value that does not fit"
+    );
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn every_width_writes_the_known_bytes_in_both_orders() {
+    let output = stdout(
+        r####"import std.binary
+
+let mut bytes := binary.BinaryWriter()
+bytes.u8(0)
+bytes.u8(127)
+bytes.u8(128)
+bytes.u8(255)
+print(bytes.toBytes().toHex())
+
+let mut signed := binary.BinaryWriter()
+signed.i8(-128)
+signed.i8(-1)
+signed.i8(0)
+signed.i8(127)
+print(signed.toBytes().toHex())
+
+let mut shorts := binary.BinaryWriter()
+shorts.u16le(4660)
+shorts.u16be(4660)
+print(shorts.toBytes().toHex())
+
+let mut signedShorts := binary.BinaryWriter()
+signedShorts.i16le(-2)
+signedShorts.i16be(-2)
+print(signedShorts.toBytes().toHex())
+
+let mut words := binary.BinaryWriter()
+words.u32le(305419896)
+words.u32be(305419896)
+print(words.toBytes().toHex())
+
+let mut signedWords := binary.BinaryWriter()
+signedWords.i32le(-2)
+signedWords.i32be(-2)
+print(signedWords.toBytes().toHex())
+
+let mut longs := binary.BinaryWriter()
+longs.u64le(81985529216486895)
+longs.u64be(81985529216486895)
+print(longs.toBytes().toHex())
+
+let mut signedLongs := binary.BinaryWriter()
+signedLongs.i64le(-2)
+signedLongs.i64be(-2)
+print(signedLongs.toBytes().toHex())
+
+let mut floats := binary.BinaryWriter()
+floats.f32le(1.5)
+floats.f32be(1.5)
+floats.f64le(1.5)
+floats.f64be(1.5)
+floats.f32le(-2.5)
+floats.f64le(0.1)
+floats.f64le(4.9406564584124654e-324)
+floats.f32le(9.9999999999999998e-46)
+print(floats.toBytes().toHex())
+"####,
+    );
+    assert_eq!(
+        output,
+        "007f80ff
+80ff007f
+34121234
+fefffffe
+7856341212345678
+fefffffffffffffe
+efcdab89674523010123456789abcdef
+fefffffffffffffffffffffffffffffe
+0000c03f3fc00000000000000000f83f3ff8000000000000000020c09a9999999999b93f010000000000000001000000
+"
+    );
+}
+
+#[test]
+fn every_read_round_trips_with_its_write() {
+    let output = stdout(
+        r####"import std.binary
+
+let mut writer := binary.BinaryWriter()
+writer.u8(200)
+writer.i8(-5)
+writer.u16le(40000)
+writer.u16be(40001)
+writer.u32le(3000000000)
+writer.u32be(3000000001)
+writer.u64le(1234567890123456789)
+writer.u64be(1234567890123456790)
+writer.i16le(-12345)
+writer.i16be(-12346)
+writer.i32le(-2000000000)
+writer.i32be(-2000000001)
+writer.i64le(-4000000000000000000)
+writer.i64be(-4000000000000000001)
+writer.f32le(1.5)
+writer.f32be(-2.5)
+writer.f64le(0.5)
+writer.f64be(-0.5)
+writer.varint(16384)
+writer.zigzag(-300)
+writer.text("Kestrel ✓")
+writer.bytes(Bytes([1, 2, 3])?)
+let record := writer.toBytes()
+print(record.length())
+
+let mut reader := binary.BinaryReader(record)
+print(reader.u8()?)
+print(reader.i8()?)
+print(reader.u16le()?)
+print(reader.u16be()?)
+print(reader.u32le()?)
+print(reader.u32be()?)
+print(reader.u64le()?)
+print(reader.u64be()?)
+print(reader.i16le()?)
+print(reader.i16be()?)
+print(reader.i32le()?)
+print(reader.i32be()?)
+print(reader.i64le()?)
+print(reader.i64be()?)
+print(reader.f32le()?)
+print(reader.f32be()?)
+print(reader.f64le()?)
+print(reader.f64be()?)
+print(reader.varint()?)
+print(reader.zigzag()?)
+print(reader.text(11)?)
+print(reader.bytes(3)?.toHex())
+print(reader.remaining())
+"####,
+    );
+    assert_eq!(
+        output,
+        "101
+200
+-5
+40000
+40001
+3000000000
+3000000001
+1234567890123456789
+1234567890123456790
+-12345
+-12346
+-2000000000
+-2000000001
+-4000000000000000000
+-4000000000000000001
+1.5
+-2.5
+0.5
+-0.5
+16384
+-300
+Kestrel ✓
+010203
+0
+"
+    );
+}
+
+#[test]
+fn varints_cover_every_boundary() {
+    let output = stdout(
+        r####"import std.binary
+
+for (n in [0, 127, 128, 16383, 16384, 4611686018427387903]) {
+    let mut writer := binary.BinaryWriter()
+    writer.varint(n)
+    let hex := writer.toBytes().toHex()
+    let mut reader := binary.BinaryReader(writer.toBytes())
+    let back := reader.varint()?
+    print(f"{n} {hex} {back}")
+}
+for (n in [0, -1, 1, -2, 2, -4611686018427387904, 4611686018427387903]) {
+    let mut writer := binary.BinaryWriter()
+    writer.zigzag(n)
+    let hex := writer.toBytes().toHex()
+    let mut reader := binary.BinaryReader(writer.toBytes())
+    let back := reader.zigzag()?
+    print(f"{n} {hex} {back}")
+}
+"####,
+    );
+    assert_eq!(
+        output,
+        "0 00 0
+127 7f 127
+128 8001 128
+16383 ff7f 16383
+16384 808001 16384
+4611686018427387903 ffffffffffffffff3f 4611686018427387903
+0 00 0
+-1 01 -1
+1 02 1
+-2 03 -2
+2 04 2
+-4611686018427387904 ffffffffffffffff7f -4611686018427387904
+4611686018427387903 feffffffffffffff7f 4611686018427387903
+"
+    );
+}
+
+#[test]
+fn seek_and_remaining_track_the_position() {
+    let output = stdout(
+        r####"import std.binary
+
+let mut reader := binary.BinaryReader(Bytes([10, 20, 30, 40])?)
+print(reader.remaining())
+let first := reader.u8()?
+print(first)
+reader.seek(3)?
+let last := reader.u8()?
+print(last)
+reader.seek(0)?
+let pair := reader.u16le()?
+print(pair)
+print(reader.position())
+print(reader.remaining())
+reader.seek(4)?
+print(reader.toEnd().length())
+print(reader.position())
+let nothing := reader.bytes(0)?
+print(nothing.length())
+"####,
+    );
+    assert_eq!(output, "4\n10\n40\n5130\n2\n2\n0\n4\n0\n");
+
+    let found = failure(
+        r####"import std.binary
+let mut reader := binary.BinaryReader(Bytes([1, 2])?)
+reader.seek(3)?
+"####,
+    );
+    assert!(found.contains("RuntimeError.Contract"), "{found}");
+    assert!(found.contains("seek(3) is outside 0..2"), "{found}");
+
+    let output = stdout(
+        r####"import std.binary
+
+let mut reader := binary.BinaryReader(Bytes([1, 2, 3])?)
+let first := reader.u8()?
+print(first)
+print(reader.remaining())
+match reader.u32le() {
+    value => print(value),
+    _ => print("short"),
+}
+print(reader.position())
+"####,
+    );
+    assert_eq!(output, "1\n2\nshort\n1\n");
+}
+
+#[test]
+fn a_reading_past_the_end_names_the_short_case() {
+    let found = failure(
+        r####"import std.binary
+let mut reader := binary.BinaryReader(Bytes([1])?)
+let value := reader.u32le()?
+"####,
+    );
+    assert!(found.contains("RuntimeError.EndOfFile"), "{found}");
+    assert!(
+        found.contains("a read of 4 byte(s) at position 0 has only 1"),
+        "{found}"
+    );
+
+    let found = failure(
+        r####"import std.binary
+let mut reader := binary.BinaryReader(Bytes([128])?)
+let value := reader.varint()?
+"####,
+    );
+    assert!(found.contains("RuntimeError.EndOfFile"), "{found}");
+    assert!(
+        found.contains("a varint at position 0 ends after 1 byte(s)"),
+        "{found}"
+    );
+
+    let found = failure(
+        r####"import std.binary
+let mut reader := binary.BinaryReader(Bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 255])?)
+let value := reader.varint()?
+"####,
+    );
+    assert!(found.contains("RuntimeError.Parse"), "{found}");
+    assert!(found.contains("does not fit in an Int"), "{found}");
+
+    let found = failure(
+        r####"import std.binary
+let mut reader := binary.BinaryReader(Bytes([255])?)
+let value := reader.text(1)?
+"####,
+    );
+    assert!(found.contains("RuntimeError.Message"), "{found}");
+    assert!(found.contains("are not valid UTF-8"), "{found}");
+}
+
+#[test]
+fn a_write_that_does_not_fit_stops_the_program() {
+    for (source, wanted) in [
+        (
+            "import std.binary\nlet mut writer := binary.BinaryWriter()\nlet n := 300\nwriter.u8(n)\n",
+            "value >= 0 && value < 256",
+        ),
+        (
+            "import std.binary\nlet mut writer := binary.BinaryWriter()\nlet n := -1\nwriter.u16be(n)\n",
+            "value >= 0 && value < 65536",
+        ),
+        (
+            "import std.binary\nlet mut writer := binary.BinaryWriter()\nlet n := 128\nwriter.i8(n)\n",
+            "value >= -128 && value <= 127",
+        ),
+        (
+            "import std.binary\nlet mut writer := binary.BinaryWriter()\nlet n := -1\nwriter.varint(n)\n",
+            "value >= 0",
+        ),
+    ] {
+        let found = failure(source);
+        assert!(found.contains("Postcondition failed"), "{source}\n{found}");
+        assert!(found.contains(wanted), "{source}\n{found}");
+    }
+
+    let found = failure(
+        "import std.binary\nlet mut writer := binary.BinaryWriter()\nlet x : double = 1.0e300\nwriter.f32le(x)\n",
+    );
+    assert!(found.contains("Postcondition failed"), "{found}");
+    assert!(found.contains("3.4028234663852886e38"), "{found}");
+}
+
+#[test]
+fn floats_round_trip_their_special_values() {
+    let output = stdout(
+        r####"import std.binary
+
+let mut writer := binary.BinaryWriter()
+writer.f64le(1.0 / 0.0)
+writer.f64le(-1.0 / 0.0)
+writer.f64le(0.0 / 0.0)
+writer.f32be(1.0 / 0.0)
+writer.f32be(-1.0 / 0.0)
+writer.f32be(0.0 / 0.0)
+print(writer.toBytes().toHex())
+
+let mut reader := binary.BinaryReader(writer.toBytes())
+let positive := reader.f64le()?
+print(positive)
+let negative := reader.f64le()?
+print(negative)
+let notANumber := reader.f64le()?
+print(notANumber.isNaN())
+print(reader.f32be()?)
+print(reader.f32be()?)
+let floatNaN := reader.f32be()?
+print(floatNaN.isNaN())
+
+// A payload does not survive the trip through a double, so writing a NaN
+// produces the canonical quiet NaN.
+let mut payload := binary.BinaryReader(Bytes([1, 0, 0, 0, 0, 0, 248, 127])?)
+let value := payload.f64le()?
+print(value.isNaN())
+let mut again := binary.BinaryWriter()
+again.f64le(value)
+print(again.toBytes().toHex())
+
+// The 64-bit pattern is read as two's complement, so the top bit makes it negative.
+let mut full := binary.BinaryReader(Bytes([255, 255, 255, 255, 255, 255, 255, 255])?)
+print(full.u64le()?)
+"####,
+    );
+    assert_eq!(
+        output,
+        "000000000000f07f000000000000f0ff000000000000f87f7f800000ff8000007fc00000
+inf
+-inf
+true
+inf
+-inf
+true
+true
+000000000000f87f
+-1
+"
+    );
+}
