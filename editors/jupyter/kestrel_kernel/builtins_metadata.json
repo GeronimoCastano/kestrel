@@ -781,6 +781,13 @@
       ]
     },
     {
+      "path": "std.kesdas.sql",
+      "names": [
+        "SqlError",
+        "run"
+      ]
+    },
+    {
       "path": "std.fs",
       "names": [
         "appendBytes",
@@ -3303,6 +3310,16 @@
       ],
       "documentation": "",
       "module": "std.numeric.ode"
+    },
+    {
+      "name": "run",
+      "signature": "std.kesdas.sql.run(frame : DataFrame, text : String) : DataFrame or Error",
+      "parameters": [
+        "frame : DataFrame",
+        "text : String"
+      ],
+      "documentation": "",
+      "module": "std.kesdas.sql"
     },
     {
       "name": "readFile",
@@ -23929,6 +23946,257 @@
         ],
         "documentation": "",
         "module": "std.numeric.ode"
+      }
+    ],
+    "Lexer": [
+      {
+        "name": "scan",
+        "receiver": "Lexer",
+        "signature": "Lexer.scan() : Array[Token] or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "readString",
+        "receiver": "Lexer",
+        "signature": "Lexer.readString() : Token or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "readQuoted",
+        "receiver": "Lexer",
+        "signature": "Lexer.readQuoted() : Token or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "readNumber",
+        "receiver": "Lexer",
+        "signature": "Lexer.readNumber() : Token",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "readWord",
+        "receiver": "Lexer",
+        "signature": "Lexer.readWord() : Token",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "readPunct",
+        "receiver": "Lexer",
+        "signature": "Lexer.readPunct() : Token or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      }
+    ],
+    "Query": [
+      {
+        "name": "hasAggregates",
+        "receiver": "Query",
+        "signature": "Query.hasAggregates() : Bool",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "outputNames",
+        "receiver": "Query",
+        "signature": "Query.outputNames() : List[String]",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      }
+    ],
+    "Parser": [
+      {
+        "name": "peek",
+        "receiver": "Parser",
+        "signature": "Parser.peek() : Token",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "nextIsPunct",
+        "receiver": "Parser",
+        "signature": "Parser.nextIsPunct(text : String) : Bool",
+        "parameters": [
+          "text : String"
+        ],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "atWord",
+        "receiver": "Parser",
+        "signature": "Parser.atWord(word : String) : Bool",
+        "parameters": [
+          "word : String"
+        ],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "atPunct",
+        "receiver": "Parser",
+        "signature": "Parser.atPunct(text : String) : Bool",
+        "parameters": [
+          "text : String"
+        ],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "expectKeyword",
+        "receiver": "Parser",
+        "signature": "Parser.expectKeyword(word : String, context : String) : void or Error",
+        "parameters": [
+          "word : String",
+          "context : String"
+        ],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "expectPunct",
+        "receiver": "Parser",
+        "signature": "Parser.expectPunct(text : String) : void or Error",
+        "parameters": [
+          "text : String"
+        ],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseName",
+        "receiver": "Parser",
+        "signature": "Parser.parseName(what : String) : Name or Error",
+        "parameters": [
+          "what : String"
+        ],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "readAlias",
+        "receiver": "Parser",
+        "signature": "Parser.readAlias() : String or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseQuery",
+        "receiver": "Parser",
+        "signature": "Parser.parseQuery() : Query or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "finishQuery",
+        "receiver": "Parser",
+        "signature": "Parser.finishQuery() : void or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseItems",
+        "receiver": "Parser",
+        "signature": "Parser.parseItems() : List[SelectItem] or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseItem",
+        "receiver": "Parser",
+        "signature": "Parser.parseItem() : SelectItem or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseAggregate",
+        "receiver": "Parser",
+        "signature": "Parser.parseAggregate() : SelectItem or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseGroupKeys",
+        "receiver": "Parser",
+        "signature": "Parser.parseGroupKeys() : List[String] or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseOrders",
+        "receiver": "Parser",
+        "signature": "Parser.parseOrders() : List[SortKey] or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseOrder",
+        "receiver": "Parser",
+        "signature": "Parser.parseOrder() : SortKey or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseOr",
+        "receiver": "Parser",
+        "signature": "Parser.parseOr() : Pred or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseAnd",
+        "receiver": "Parser",
+        "signature": "Parser.parseAnd() : Pred or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseUnary",
+        "receiver": "Parser",
+        "signature": "Parser.parseUnary() : Pred or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseComparison",
+        "receiver": "Parser",
+        "signature": "Parser.parseComparison() : Pred or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
+      },
+      {
+        "name": "parseOperand",
+        "receiver": "Parser",
+        "signature": "Parser.parseOperand() : Operand or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.kesdas.sql"
       }
     ],
     "MutableIndexable": [

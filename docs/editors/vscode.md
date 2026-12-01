@@ -28,8 +28,9 @@ pick **Install from VSIX...**, and select the file. Reload VS Code afterwards.
 
 ## Point it at the compiler
 
-The extension runs `kestrel serve` for diagnostics and the proof state, and
-`kestrel check` for one-off checks. It finds the compiler in this order:
+The extension runs `kestrel lsp` for diagnostics, hover, completion, formatting
+and document symbols, `kestrel serve` for the proof state, and `kestrel check`
+for one-off checks. It finds the compiler in this order:
 
 1. `kestrel.compilerPath`, when set.
 2. A release or debug binary in this checkout, when it is at least as new as the
@@ -137,6 +138,7 @@ the extension's completions also run in notebooks.
 | `kestrel.checkOnType.enabled` | `true` | Check while you type, not only on save |
 | `kestrel.checkOnType.pauseMs` | `60` | Quiet time after the last keystroke |
 | `kestrel.useServer` | `true` | Keep one `kestrel serve` per package |
+| `kestrel.useLanguageServer` | `true` | Use `kestrel lsp` for diagnostics, hover, completion and formatting; off falls back to the extension's own providers |
 | `kestrel.inlayHints.parameterNames` | `always` | `always`, `cursorLine` or `off` |
 | `kestrel.inlayHints.types` | `true` | Inferred types after `let` |
 | `kestrel.proofState.enabled` | `true` | Show the proof state view |
