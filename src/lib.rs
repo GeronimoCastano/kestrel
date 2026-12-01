@@ -4,6 +4,7 @@ pub mod completions;
 pub mod contracts;
 pub mod core;
 pub mod diagnostic;
+pub mod doc;
 pub mod doctor;
 pub mod formatter;
 pub mod game;

@@ -108,6 +108,7 @@ fn run() -> Result<bool, String> {
             | "doctor"
             | "game"
             | "fmt"
+            | "doc"
     ) {
         return Err(format!(
             "Unknown command `{command}`. Use `kestrel --help`."
@@ -140,13 +141,15 @@ fn run() -> Result<bool, String> {
     let mut column = None;
     let mut json = false;
     let mut port = None;
-    let mut root = std::env::current_dir().map_err(|e| e.to_string())?;
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut root = cwd.clone();
     let mut root_given = false;
     let mut stdin_path: Option<PathBuf> = None;
     let mut check = false;
     let mut diff = false;
     let mut stdin_flag = false;
     let mut format_version = false;
+    let mut doc_out: Option<PathBuf> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--filter" if matches!(command.as_str(), "test" | "bench") => {
@@ -239,10 +242,13 @@ fn run() -> Result<bool, String> {
             }
             "--project" => project = true,
             "--tree" => tree = true,
-            "--check" if command == "fmt" => check = true,
+            "--check" if matches!(command.as_str(), "fmt" | "doc") => check = true,
             "--diff" if command == "fmt" => diff = true,
             "--stdin" if command == "fmt" => stdin_flag = true,
             "--version" | "-V" if command == "fmt" => format_version = true,
+            "--out" if command == "doc" => {
+                doc_out = Some(args.next().ok_or("--out needs a directory path.")?.into())
+            }
             "--notebook" if command == "check" => notebook = true,
             "--trusted" if command == "check" => trusted = true,
             "--lib" if command == "new" => lib_template = true,
@@ -346,6 +352,33 @@ fn run() -> Result<bool, String> {
             return Ok(true);
         }
         return format_command(&paths, check, diff, stdin_flag);
+    }
+    if command == "doc" {
+        if project
+            || tree
+            || notebook
+            || output.is_some()
+            || emit_c.is_some()
+            || !libraries.is_empty()
+            || !script_args.is_empty()
+            || filter.is_some()
+            || jobs.is_some()
+            || timeout_given
+            || line.is_some()
+            || column.is_some()
+            || json
+            || port.is_some()
+            || stdin_path.is_some()
+            || paths.len() > 1
+        {
+            return Err(
+                "doc takes an optional package folder, --out DIRECTORY, --check and --root DIRECTORY."
+                    .into(),
+            );
+        }
+        let out = doc_out.ok_or("doc writes one page per module, so it needs --out DIRECTORY.")?;
+        let folder = paths.first().map(PathBuf::from).unwrap_or(cwd);
+        return kestrel::doc::run(&folder, &root, &out, check);
     }
     if matches!(command.as_str(), "fetch" | "update") {
         if project
@@ -1099,7 +1132,7 @@ fn help() {
         "Kestrel compiler (compiler and native session)\n\nUsage:\n  kestrel session [--root DIRECTORY] [--link LIBRARY] [-- ARG...]\n  kestrel notebook [--root DIRECTORY] [--link LIBRARY]\n  kestrel serve [--root DIRECTORY]
   kestrel lsp [--root DIRECTORY]
   kestrel goals [--root DIRECTORY] [--line N] [--column N] [--json] FILE
-  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [-o EXECUTABLE] [--emit-c FILE] [--link LIBRARY] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER] [--filter TEXT] [--cases N] [--seed N] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY]\n  kestrel bench [FOLDER] [--filter TEXT] [--iterations N] [--warmup N] [--baseline FILE] [--max-regression PCT] [--json|--markdown] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
-input as an unsaved version of FILE, so project-local imports resolve.\n\nparse checks grammar only. check resolves imports and checks supported\nnames and types, effects, mutation permissions, moves, borrows, contracts,\nfiles and tasks. build and run compile the supported native subset using\nClang. session keeps live values and runs each entry once; :quit ends it.\n:test [FILTER] runs saved package tests without clearing session values.\ntest runs the @test functions in a package's tests folder, each in its own\nprocess. @property functions there run generated cases, and bench times the\n@bench functions in the same folder after warmup. new writes a package folder with a manifest, an entry point, a module and a test. fmt rewrites files in place; --check names files that differ and\nexits 1, and --stdin reads standard input. completions prints a script for bash,\nzsh or fish. doctor reports the tools, install layout, PATH, cache, lock and editor extension without changing anything.\nSee README.md for current limits."
+  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [-o EXECUTABLE] [--emit-c FILE] [--link LIBRARY] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER] [--filter TEXT] [--cases N] [--seed N] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY]\n  kestrel bench [FOLDER] [--filter TEXT] [--iterations N] [--warmup N] [--baseline FILE] [--max-regression PCT] [--json|--markdown] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel doc [FOLDER] --out DIRECTORY [--check] [--root DIRECTORY]\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
+input as an unsaved version of FILE, so project-local imports resolve.\n\nparse checks grammar only. check resolves imports and checks supported\nnames and types, effects, mutation permissions, moves, borrows, contracts,\nfiles and tasks. build and run compile the supported native subset using\nClang. session keeps live values and runs each entry once; :quit ends it.\n:test [FILTER] runs saved package tests without clearing session values.\ntest runs the @test functions in a package's tests folder, each in its own\nprocess. @property functions there run generated cases, and bench times the\n@bench functions in the same folder after warmup. new writes a package folder with a manifest, an entry point, a module and a test. fmt rewrites files in place; --check names files that differ and\nexits 1, and --stdin reads standard input. doc writes one Markdown page per module of a package; --check names pages that differ or are missing and exits 1. completions prints a script for bash,\nzsh or fish. doctor reports the tools, install layout, PATH, cache, lock and editor extension without changing anything.\nSee README.md for current limits."
     );
 }

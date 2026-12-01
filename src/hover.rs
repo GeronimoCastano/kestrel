@@ -89,17 +89,24 @@ pub fn documentation(parsed: &Parsed, name: &str) -> Option<String> {
         if declaration_name(parsed, node).as_deref() != Some(name) {
             continue;
         }
-        let Some(doc) = node.child(K::Doc) else {
-            continue;
-        };
-        let lines = doc
-            .children
-            .iter()
-            .map(|line| parsed.source.slice(line.span))
-            .collect::<Vec<_>>();
-        return Some(lines.join("\n"));
+        if let Some(doc) = doc_block(parsed, node) {
+            return Some(doc);
+        }
     }
     None
+}
+
+/// The `///` lines above `node`, joined with newlines and without their
+/// markers. The parser keeps the block on the declaration it touches, so this
+/// reads the text once for both the hover and `kestrel doc`.
+pub fn doc_block(parsed: &Parsed, node: &Node) -> Option<String> {
+    let doc = node.child(K::Doc)?;
+    let lines = doc
+        .children
+        .iter()
+        .map(|line| parsed.source.slice(line.span))
+        .collect::<Vec<_>>();
+    Some(lines.join("\n"))
 }
 
 /// Every name the checked buffer can use, for a completion list.
