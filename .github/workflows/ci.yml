@@ -170,7 +170,7 @@ jobs:
           test "$("$kestrel" run "$folder/hello.kes")" = "Hello, Kestrel!"
           "$kestrel" build -o "$folder/hello" "$folder/hello.kes"
           test "$("$folder/hello.exe")" = "Hello, Kestrel!"
-          printf 'import std.linalg\nlet A := Tensor([2.0, 1.0, 1.0, 3.0], shape = (2, 2))\nprint((A @ linalg.inverse(A) - Tensor([1.0, 0.0, 0.0, 1.0], shape = (2, 2))).norm() < 1e-12)\ntheorem positive(n : Int) : n > 0 requires h : n >= 1 {smt}\n' > "$folder/batteries.kes"
+          printf 'import std.numeric.linalg\nlet A := Tensor([2.0, 1.0, 1.0, 3.0], shape = (2, 2))\nprint((A @ linalg.inverse(A) - Tensor([1.0, 0.0, 0.0, 1.0], shape = (2, 2))).norm() < 1e-12)\ntheorem positive(n : Int) : n > 0 requires h : n >= 1 {smt}\n' > "$folder/batteries.kes"
           test "$("$kestrel" run "$folder/batteries.kes")" = true
           printf 'let n := 40\nprint(n + 2)\n:quit\n' | "$kestrel" session --root "$folder" | tee "$folder/session.txt"
           grep -qx 42 "$folder/session.txt"

@@ -73,7 +73,7 @@ class Kestrel < Formula
     (testpath/"hello.kes").write 'print("Hello, Kestrel!")'
     assert_equal "Hello, Kestrel!", shell_output("#{bin}/kestrel run #{testpath}/hello.kes").strip
     (testpath/"batteries.kes").write <<~KES
-      import std.linalg
+      import std.numeric.linalg
       let A := Tensor([2.0, 1.0, 1.0, 3.0], shape = (2, 2))
       print((A @ linalg.inverse(A) - Tensor([1.0, 0.0, 0.0, 1.0], shape = (2, 2))).norm() < 1e-12)
       theorem positive(n : Int) : n > 0 requires h : n >= 1 {smt}

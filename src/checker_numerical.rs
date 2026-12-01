@@ -224,7 +224,7 @@ impl Checker<'_> {
         }
         function.effects = !has_rng;
         function.callable = Some(Callable::Builtin(format!(
-            "std.prob.{}.sample",
+            "std.numeric.prob.{}.sample",
             distribution.name
         )));
         arguments.sort_by_key(|argument| argument.2.span.start);
@@ -252,7 +252,7 @@ impl Checker<'_> {
             let owner = self.infer(&callee.children[0], None);
             self.member_receiver = previous_receiver;
             if !matches!(&owner, Type::Namespace(_))
-                && !matches!(&owner, Type::Named(n, _) if n == "std.linalg.LU")
+                && !matches!(&owner, Type::Named(n, _) if n == "std.numeric.linalg.LU")
             {
                 return None;
             }
@@ -271,9 +271,9 @@ impl Checker<'_> {
         let target = target.clone();
         let math = target.starts_with("std.math.")
             && crate::numerical::UNARY.contains(&target.rsplit('.').next()?);
-        let stats = target.starts_with("std.stats.");
-        let lu_solve = target == "std.linalg.LU.solve";
-        if !math && !stats && !target.starts_with("std.linalg.") {
+        let stats = target.starts_with("std.numeric.stats.");
+        let lu_solve = target == "std.numeric.linalg.LU.solve";
+        if !math && !stats && !target.starts_with("std.numeric.linalg.") {
             return None;
         }
         let operation = target.rsplit('.').next().unwrap();
@@ -504,7 +504,7 @@ impl Checker<'_> {
             }
         });
         let class =
-            |name: &str, fields: Vec<Type>| Type::applied(&format!("std.linalg.{name}"), fields);
+            |name: &str, fields: Vec<Type>| Type::applied(&format!("std.numeric.linalg.{name}"), fields);
         let result = if math {
             first.clone()
         } else if stats {

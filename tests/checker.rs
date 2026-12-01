@@ -2743,7 +2743,7 @@ fn numerical_imports_static_shapes_and_errors() {
         "let a := Tensor.ones((3, 2))\nlet x := Tensor.ones((2,))\nlet y : Tensor[double, (3,)] = a @ x\nlet z : Tensor[double, (2,)] = y @ a",
     );
     good(
-        "import std.linalg\nimport std.math\nimport std.stats\nlet a := Tensor.ones((3, 2))\nlet p : Tensor[double, (2, 3)] = linalg.pinv(a)\nlet e : Tensor[double, (3, 2)] = math.exp(a)\nlet qr := linalg.qr(a)\nlet q : Tensor[double, (3, 2)] = qr.q.copy()\nlet svd := linalg.svd(a)\nlet s : Tensor[double, (2,)] = svd.s.copy()\nlet v : Tensor[double, (2,)] = stats.variance(a, axis = 0)",
+        "import std.numeric.linalg\nimport std.math\nimport std.numeric.stats\nlet a := Tensor.ones((3, 2))\nlet p : Tensor[double, (2, 3)] = linalg.pinv(a)\nlet e : Tensor[double, (3, 2)] = math.exp(a)\nlet qr := linalg.qr(a)\nlet q : Tensor[double, (3, 2)] = qr.q.copy()\nlet svd := linalg.svd(a)\nlet s : Tensor[double, (2,)] = svd.s.copy()\nlet v : Tensor[double, (2,)] = stats.variance(a, axis = 0)",
     );
     refuses("let x := exp(1.0)", "E_UNKNOWN_NAME");
     good(
@@ -2757,7 +2757,7 @@ fn numerical_imports_static_shapes_and_errors() {
         "E_UNKNOWN_NAME",
     );
     refuses(
-        "import std.stats\nlet x := stats.covariance(Tensor.ones((3,)))",
+        "import std.numeric.stats\nlet x := stats.covariance(Tensor.ones((3,)))",
         "E_LINALG_RANK",
     );
     refuses(
@@ -2765,19 +2765,19 @@ fn numerical_imports_static_shapes_and_errors() {
         "E_CALL_ARGUMENTS",
     );
     refuses(
-        "import std.linalg\nlet x := linalg.inverse(Tensor.ones((2, 3)))",
+        "import std.numeric.linalg\nlet x := linalg.inverse(Tensor.ones((2, 3)))",
         "E_LINALG_SHAPE",
     );
     refuses(
-        "import std.linalg\nlet x := linalg.dot(Tensor.ones((2,)), Tensor.ones((3,)))",
+        "import std.numeric.linalg\nlet x := linalg.dot(Tensor.ones((2,)), Tensor.ones((3,)))",
         "E_LINALG_SHAPE",
     );
     refuses(
-        "import std.linalg\nlet x := linalg.solve(Tensor.ones((2, 2)), Tensor.ones((3,)))",
+        "import std.numeric.linalg\nlet x := linalg.solve(Tensor.ones((2, 2)), Tensor.ones((3,)))",
         "E_LINALG_SHAPE",
     );
     refuses(
-        "import std.linalg\nlet x := linalg.qr(Tensor.ones((2,)))",
+        "import std.numeric.linalg\nlet x := linalg.qr(Tensor.ones((2,)))",
         "E_LINALG_RANK",
     );
 }
@@ -2785,10 +2785,10 @@ fn numerical_imports_static_shapes_and_errors() {
 #[test]
 fn numerical_shapes_and_mutation_permissions_remain_checked() {
     good(
-        "import std.linalg\nimport std.random.{Rng}\nimport std.prob.{Normal}\nlet A := Tensor.ones((3, 2))\nlet factor := linalg.lu(A)\nlet pivots : Array[Int] = Array(factor.pivots)\nfunction draw(mut rng : Rng) : double = rng.normal(0.0, 1.0)\nfunction sample(normal : Normal, mut rng : Rng) : double = normal.sample(rng)",
+        "import std.numeric.linalg\nimport std.random.{Rng}\nimport std.numeric.prob.{Normal}\nlet A := Tensor.ones((3, 2))\nlet factor := linalg.lu(A)\nlet pivots : Array[Int] = Array(factor.pivots)\nfunction draw(mut rng : Rng) : double = rng.normal(0.0, 1.0)\nfunction sample(normal : Normal, mut rng : Rng) : double = normal.sample(rng)",
     );
     refuses(
-        "import std.linalg\nlet factor := linalg.lu(Tensor.ones((2, 2)))\nlet x := factor.solve(Tensor.ones((3,)))",
+        "import std.numeric.linalg\nlet factor := linalg.lu(Tensor.ones((2, 2)))\nlet x := factor.solve(Tensor.ones((3,)))",
         "E_LINALG_SHAPE",
     );
     refuses(
@@ -2831,26 +2831,26 @@ let n : Complex = z.power(2)",
 #[test]
 fn probability_static_api_shapes_effects_and_parameter_names_are_checked() {
     good(
-        "import std.prob.{Normal, Bernoulli, Binomial}\nimport std.random.{Rng}\nlet rng := Rng.seeded(1)\nlet a : double = Normal.sample(mean = 0.0, sigma = 1.0)\nlet b : Int = Bernoulli.sample(p = 0.5)\nlet c : Tensor[double, (5,)] = Normal.sample(mean = 0.0, sigma = 1.0, shape = 5)\nlet d : Tensor[double, (2, 3)] = Normal.sample(mean = 0.0, sigma = 1.0, shape = (2, 3))\nlet e : DynTensor[double] = Normal.sample(mean = 0.0, sigma = 1.0, shape = Array([2, 3]))\nfunction draw(mut rng : Rng) : double = Normal.sample(rng, mean = 0.0, sigma = 1.0)\nlet f : double = draw(rng)",
+        "import std.numeric.prob.{Normal, Bernoulli, Binomial}\nimport std.random.{Rng}\nlet rng := Rng.seeded(1)\nlet a : double = Normal.sample(mean = 0.0, sigma = 1.0)\nlet b : Int = Bernoulli.sample(p = 0.5)\nlet c : Tensor[double, (5,)] = Normal.sample(mean = 0.0, sigma = 1.0, shape = 5)\nlet d : Tensor[double, (2, 3)] = Normal.sample(mean = 0.0, sigma = 1.0, shape = (2, 3))\nlet e : DynTensor[double] = Normal.sample(mean = 0.0, sigma = 1.0, shape = Array([2, 3]))\nfunction draw(mut rng : Rng) : double = Normal.sample(rng, mean = 0.0, sigma = 1.0)\nlet f : double = draw(rng)",
     );
     refuses(
-        "import std.prob.{Normal}\nfunction pure() : double = Normal.sample(mean = 0.0, sigma = 1.0)",
+        "import std.numeric.prob.{Normal}\nfunction pure() : double = Normal.sample(mean = 0.0, sigma = 1.0)",
         "E_EFFECT_REQUIRED",
     );
     refuses(
-        "import std.prob.{Normal}\nlet a := Normal.sample(mean = 0.0, sigma = 1.0, shape = -1)",
+        "import std.numeric.prob.{Normal}\nlet a := Normal.sample(mean = 0.0, sigma = 1.0, shape = -1)",
         "E_PROB_SHAPE",
     );
     refuses(
-        "import std.prob.{Normal}\nlet a := Normal.sample(mean = 0.0)",
+        "import std.numeric.prob.{Normal}\nlet a := Normal.sample(mean = 0.0)",
         "E_CALL_ARGUMENTS",
     );
     refuses(
-        "import std.prob.{Normal}\nlet a := Normal.create(mean = 0.0, stddev = 1.0)",
+        "import std.numeric.prob.{Normal}\nlet a := Normal.create(mean = 0.0, stddev = 1.0)",
         "E_CALL_ARGUMENTS",
     );
     refuses(
-        "import std.prob.{Normal}\nlet a := Normal.create(0.0, 1.0)\nlet b := a.stddev",
+        "import std.numeric.prob.{Normal}\nlet a := Normal.create(0.0, 1.0)\nlet b := a.stddev",
         "E_UNKNOWN_MEMBER",
     );
 }

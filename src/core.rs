@@ -12022,7 +12022,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             if name.starts_with("std.core.Variable.") {
                 return self.variable_call_value(short, values, result, node);
             }
-            if name.starts_with("std.prob.") {
+            if name.starts_with("std.numeric.prob.") {
                 return self.probability_call_value(
                     name,
                     values,
@@ -12031,11 +12031,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                     node,
                 );
             }
-            if name.starts_with("std.linalg.")
-                || name.starts_with("std.stats.")
+            if name.starts_with("std.numeric.linalg.")
+                || name.starts_with("std.numeric.stats.")
                 || name.starts_with("std.mlrt.")
                 || name.starts_with("std.random.")
-                || name.starts_with("std.prob.")
+                || name.starts_with("std.numeric.prob.")
                 || name.starts_with("std.math.")
                     && crate::numerical::UNARY.contains(&short)
                     && values

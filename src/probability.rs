@@ -181,7 +181,7 @@ pub(crate) fn find(name: &str) -> Option<&'static Distribution> {
 
 impl Distribution {
     pub fn class_path(&self) -> String {
-        format!("std.prob.{}", self.name)
+        format!("std.numeric.prob.{}", self.name)
     }
 
     pub fn probability_name(&self) -> &'static str {

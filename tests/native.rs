@@ -7963,9 +7963,9 @@ fn numerical_example_shows_vector_math_statistics_and_seeded_sampling() {
 fn numerical_modules_vectors_and_native_factorizations() {
     prints(
         r#"
-import std.linalg
+import std.numeric.linalg
 import std.math
-import std.stats
+import std.numeric.stats
 let A := Tensor([4.0, 2.0, 2.0, 3.0], shape = (2, 2))
 let x := Tensor([1.0, 2.0])
 print(A @ x)
@@ -8006,9 +8006,9 @@ print(stats.covariance(A))
 fn numerical_scalar_math_triangular_solves_and_three_dimensional_statistics() {
     prints(
         r#"
-import std.linalg
+import std.numeric.linalg
 import std.math
-import std.stats
+import std.numeric.stats
 let L := Tensor([2.0, 0.0, 3.0, 4.0], shape = (2, 2))
 print(linalg.solveLower(L, Tensor([2.0, 11.0])))
 let U := Tensor([2.0, 3.0, 0.0, 4.0], shape = (2, 2))
@@ -8036,10 +8036,10 @@ print(stats.variance(C, axis = 2))
 fn numerical_rectangular_solves_statistics_and_random_generators() {
     prints(
         r#"
-import std.linalg as la
-import std.stats as st
+import std.numeric.linalg as la
+import std.numeric.stats as st
 import std.random.{Rng}
-import std.prob.{Normal, Uniform}
+import std.numeric.prob.{Normal, Uniform}
 let A := Tensor([1.0, 0.0, 0.0, 1.0, 1.0, 1.0], shape = (3, 2))
 let b := Tensor([1.0, 2.0, 3.0])
 print((la.leastSquares(A, b) - Tensor([1.0, 2.0])).norm() < 1e-12)
@@ -8121,7 +8121,7 @@ fn probability_example_uses_objects_static_methods_and_shapes() {
 fn probability_objects_expose_named_parameters_and_instance_methods() {
     prints_close(
         r#"
-import std.prob.{Normal, Binomial, Poisson, NegativeBinomial, Hypergeometric, DiscreteUniform, Bernoulli}
+import std.numeric.prob.{Normal, Binomial, Poisson, NegativeBinomial, Hypergeometric, DiscreteUniform, Bernoulli}
 import std.random.{Rng}
 let n := Normal.create(mean = 0.5, sigma = 2.0)
 print(n.mean)
@@ -8158,7 +8158,7 @@ print(Bernoulli.create(0.5).sample(rng) >= 0)
 fn probability_static_sampling_covers_continuous_and_discrete_distributions() {
     prints(
         r#"
-import std.prob.{Normal, Uniform, Exponential, Gamma, Beta, ChiSquared, StudentT, Cauchy, Laplace, Logistic, Weibull, Lognormal, Pareto, Gumbel, Rayleigh, Triangular, Bernoulli, Binomial, Poisson, Geometric, NegativeBinomial, Hypergeometric, DiscreteUniform}
+import std.numeric.prob.{Normal, Uniform, Exponential, Gamma, Beta, ChiSquared, StudentT, Cauchy, Laplace, Logistic, Weibull, Lognormal, Pareto, Gumbel, Rayleigh, Triangular, Bernoulli, Binomial, Poisson, Geometric, NegativeBinomial, Hypergeometric, DiscreteUniform}
 import std.random.{Rng, seed}
 let rng := Rng.seeded(7)
 print(Normal.sample(rng, mean = 0.0, sigma = 1.0).isFinite())
@@ -8234,7 +8234,7 @@ fn probability_parameter_failures_stop_with_clear_messages() {
         ),
     ] {
         let source = format!(
-            "import std.prob.{{Normal, Beta, Binomial, Poisson, Hypergeometric, NegativeBinomial, DiscreteUniform}}\nlet result := {expression}"
+            "import std.numeric.prob.{{Normal, Beta, Binomial, Poisson, Hypergeometric, NegativeBinomial, DiscreteUniform}}\nlet result := {expression}"
         );
         let output = execute(&source);
         assert!(!output.status.success(), "{source}");
@@ -8250,7 +8250,7 @@ fn probability_parameter_failures_stop_with_clear_messages() {
 fn probability_densities_and_cdfs_match_reference_values() {
     prints(
         r#"
-import std.prob.{Normal, Uniform, Exponential, Gamma, Beta, ChiSquared, StudentT, Cauchy, Laplace, Logistic, Weibull, Lognormal, Pareto, Gumbel, Rayleigh, Triangular, Bernoulli, Binomial, Poisson, Geometric, NegativeBinomial, Hypergeometric, DiscreteUniform}
+import std.numeric.prob.{Normal, Uniform, Exponential, Gamma, Beta, ChiSquared, StudentT, Cauchy, Laplace, Logistic, Weibull, Lognormal, Pareto, Gumbel, Rayleigh, Triangular, Bernoulli, Binomial, Poisson, Geometric, NegativeBinomial, Hypergeometric, DiscreteUniform}
 print((Normal.pdf(x = 0.5, mean = 0.3, sigma = 1.2) - 0.3278664300849499).abs() < 1e-12)
 print((Normal.cdf(x = 0.5, mean = 0.3, sigma = 1.2) - 0.5661838326109037).abs() < 1e-12)
 print((Uniform.pdf(x = 0.5, low = 0.1, high = 1.7) - 0.625).abs() < 1e-12)
@@ -8307,7 +8307,7 @@ fn numerical_distribution_tails_and_seeded_integer_bounds() {
     prints(
         r#"
 import std.random.{Rng}
-import std.prob.{Normal, Uniform}
+import std.numeric.prob.{Normal, Uniform}
 let normal := Normal.create(0.0, 1.0)
 print((normal.logPdf(0.0) + 0.9189385332046727).abs() < 1e-15)
 print(normal.cdf(-40.0))
@@ -8370,7 +8370,7 @@ fn numerical_failures_stop_with_clear_runtime_messages() {
         ("Rng.seeded(42).integers(1, 1)", "low < high"),
     ] {
         let source = format!(
-            "import std.linalg\nimport std.stats\nimport std.random.{{Rng}}\nimport std.prob.{{Normal, Uniform}}\nlet result := {expression}"
+            "import std.numeric.linalg\nimport std.numeric.stats\nimport std.random.{{Rng}}\nimport std.numeric.prob.{{Normal, Uniform}}\nlet result := {expression}"
         );
         let output = execute(&source);
         assert!(!output.status.success(), "{source}");
@@ -8386,10 +8386,10 @@ fn numerical_failures_stop_with_clear_runtime_messages() {
 fn numerical_zero_shapes_rank_deficiency_and_seeded_samples() {
     prints(
         r#"
-import std.linalg
-import std.stats
+import std.numeric.linalg
+import std.numeric.stats
 import std.random.{Rng}
-import std.prob.{Normal, Uniform}
+import std.numeric.prob.{Normal, Uniform}
 print(Tensor.ones((3, 0)) @ Tensor.ones((0,)))
 print(Tensor.ones((0,)) @ Tensor.ones((0, 2)))
 print(Tensor([]).norm())
@@ -8605,8 +8605,8 @@ fn numerical_modules_materialize_transpose_views() {
     prints(
         r#"
 import std.math
-import std.stats
-import std.linalg
+import std.numeric.stats
+import std.numeric.linalg
 let M := Tensor([1.0, 2.0, 3.0, 5.0], shape = (2, 2))
 print(math.exp(M.T))
 print(stats.mean(M.T))

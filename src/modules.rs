@@ -248,6 +248,28 @@ fn virtual_path(root: &Path, file: &str) -> PathBuf {
     root.join(file)
 }
 
+/// The old module names the Numerics family replaced, with their replacements.
+/// The import diagnostic names the module to use, so old code upgrades in place.
+const RENAMED_MODULES: [(&str, &str); 3] = [
+    ("std.linalg", "std.numeric.linalg"),
+    ("std.stats", "std.numeric.stats"),
+    ("std.prob", "std.numeric.prob"),
+];
+
+/// The replacement for an old module name, also when the import omitted `std.`.
+fn renamed_module(name: &str) -> Option<&'static str> {
+    let qualified = format!("std.{name}");
+    let full = if name.starts_with("std.") {
+        name
+    } else {
+        qualified.as_str()
+    };
+    RENAMED_MODULES
+        .iter()
+        .find(|(old, _)| *old == full)
+        .map(|(_, replacement)| *replacement)
+}
+
 /// A bare standard-module spelling, such as `kesdas` for `std.kesdas`.
 /// `c` and `python` stay qualified because those words also start foreign imports.
 fn standard_alias(name: &str) -> Option<String> {
@@ -873,11 +895,17 @@ impl Loader {
                         standard_module(&standard).unwrap_or_default()
                     }
                 } else {
+                    let hint = match renamed_module(&name) {
+                        Some(replacement) => {
+                            format!("`{name}` was replaced by `{replacement}`.")
+                        }
+                        None => "Check the module path, or import the standard module by its full `std.` name.".into(),
+                    };
                     diagnostics.push(diag(
                         node,
                         "E_MODULE_NOT_FOUND",
                         &format!("No local module or standard module matches `{name}`."),
-                        "Check the module path, or import the standard module by its full `std.` name.",
+                        &hint,
                     ));
                     continue;
                 };

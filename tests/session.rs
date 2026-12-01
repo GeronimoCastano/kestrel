@@ -1277,7 +1277,7 @@ fn uppercase_values_constructors_and_array_shapes_survive_session_entries() {
 #[test]
 fn native_numerical_modules_and_rng_state_work_across_session_entries() {
     shows(
-        "import std.linalg\nimport std.complex.{Complex}\nimport std.random.{Rng}\nlet A := Tensor([2.0, 0.0, 0.0, 4.0], shape = (2, 2))\nlet factor := linalg.lu(A)\nprint(factor.solve(Tensor([2.0, 8.0])))\nlet z := Complex(1.0, 2.0)\nprint(z * z)\nlet rng := Rng.seeded(42)\nlet same := Rng.seeded(42)\nprint(rng.integers(0, 100) == same.integers(0, 100))\nprint(rng.normal(0.0, 1.0) == same.normal(0.0, 1.0))\nprint(linalg.inverse(A))\n",
+        "import std.numeric.linalg\nimport std.complex.{Complex}\nimport std.random.{Rng}\nlet A := Tensor([2.0, 0.0, 0.0, 4.0], shape = (2, 2))\nlet factor := linalg.lu(A)\nprint(factor.solve(Tensor([2.0, 8.0])))\nlet z := Complex(1.0, 2.0)\nprint(z * z)\nlet rng := Rng.seeded(42)\nlet same := Rng.seeded(42)\nprint(rng.integers(0, 100) == same.integers(0, 100))\nprint(rng.normal(0.0, 1.0) == same.normal(0.0, 1.0))\nprint(linalg.inverse(A))\n",
         "[1.0, 2.0]\n-3.0+4.0i\ntrue\ntrue\n[[0.5, 0.0],\n [0.0, 0.25]]\n",
     );
 }

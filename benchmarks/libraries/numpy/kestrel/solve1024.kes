@@ -1,4 +1,4 @@
-import std.linalg
+import std.numeric.linalg
 
 let n := 1024
 let reps := 280

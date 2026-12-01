@@ -1,4 +1,4 @@
-import std.prob.{Normal}
+import std.numeric.prob.{Normal}
 import std.random
 
 let n := 1_000_000
