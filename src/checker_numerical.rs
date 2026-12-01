@@ -277,8 +277,62 @@ impl Checker<'_> {
             return None;
         }
         let operation = target.rsplit('.').next().unwrap();
+        // Collect the arguments before naming them: for the stats names that
+        // answer for tensors and for lists, the first value decides the form.
+        let mut raw = vec![];
+        for argument in node.children.iter().skip(1) {
+            let (named, input) = if argument.kind == K::NamedArgument {
+                (
+                    Some(self.text(&argument.children[0]).to_owned()),
+                    &argument.children[1],
+                )
+            } else {
+                (None, argument.children.last().unwrap())
+            };
+            raw.push((named, input, argument));
+        }
+        let mut first_stats = None;
+        if stats && let Some((_, input, _)) = raw.first() {
+            let ty = self.infer(input, None);
+            first_stats = Some(self.inference.resolve(&ty));
+        }
+        let list_stats = stats
+            && crate::numerical::STATS_LISTS.contains(&operation)
+            && matches!(
+                &first_stats,
+                Some(Type::Named(name, args)) if name == "List" && args.len() == 1
+            );
+        if stats
+            && !list_stats
+            && matches!(
+                operation,
+                "quantile" | "percentile" | "median" | "mode" | "histogram"
+            )
+        {
+            self.error(
+                node,
+                "E_LINALG_TYPE",
+                "This numerical operation needs a List of doubles.",
+                "Pass a List[double].",
+            );
+            return Some(Type::Invalid);
+        }
+        if list_stats
+            && let (Some((_, input, _)), Some(ty)) = (raw.first(), first_stats.clone())
+        {
+            let list = Type::applied("List", vec![Type::named("double")]);
+            self.require(input, &list, &ty);
+            first_stats = Some(self.inference.resolve(&ty));
+        }
         let labels = if math {
             vec!["value"]
+        } else if stats && list_stats {
+            match operation {
+                "quantile" => vec!["xs", "q"],
+                "percentile" => vec!["xs", "p"],
+                "histogram" => vec!["xs", "bins"],
+                _ => vec!["xs"],
+            }
         } else if stats {
             if matches!(operation, "variance" | "stddev") {
                 vec!["source", "axis", "ddof"]
@@ -303,18 +357,16 @@ impl Checker<'_> {
         };
         let mut supplied = BTreeMap::new();
         let mut positional = 0;
-        for argument in node.children.iter().skip(1) {
-            let (label, input) = if argument.kind == K::NamedArgument {
-                (
-                    self.text(&argument.children[0]).to_owned(),
-                    &argument.children[1],
-                )
-            } else {
-                let label = labels.get(positional).copied().unwrap_or("").to_owned();
-                positional += 1;
-                (label, argument.children.last().unwrap())
+        for (named, input, argument) in &raw {
+            let label = match named {
+                Some(label) => label.clone(),
+                None => {
+                    let label = labels.get(positional).copied().unwrap_or("").to_owned();
+                    positional += 1;
+                    label
+                }
             };
-            if !labels.contains(&label.as_str()) || supplied.insert(label, input).is_some() {
+            if !labels.contains(&label.as_str()) || supplied.insert(label, *input).is_some() {
                 self.error(
                     argument,
                     "E_CALL_ARGUMENTS",
@@ -324,7 +376,13 @@ impl Checker<'_> {
                 return Some(Type::Invalid);
             }
         }
-        let mandatory = if lu_solve || stats || math {
+        let mandatory = if stats && list_stats {
+            if matches!(operation, "quantile" | "percentile" | "histogram") {
+                2
+            } else {
+                1
+            }
+        } else if lu_solve || stats || math {
             1
         } else if matches!(
             operation,
@@ -350,20 +408,29 @@ impl Checker<'_> {
         let mut arguments = vec![];
         let mut parameters = vec![];
         let mut used_labels = vec![];
-        for label in labels {
+        for (index, label) in labels.into_iter().enumerate() {
             let Some(input) = supplied.get(label).copied() else {
                 continue;
             };
-            let hint = if label == "axis" || label == "ddof" {
+            let hint = if list_stats && index == 0 {
+                Some(Type::applied("List", vec![Type::named("double")]))
+            } else if matches!(label, "axis" | "ddof" | "bins") {
                 Some(Type::named("Int"))
-            } else if label == "rcond" {
+            } else if matches!(label, "q" | "p" | "rcond") {
                 Some(Type::named("double"))
             } else {
                 None
             };
-            let ty = self.infer(input, hint.as_ref());
+            let reuse = list_stats && index == 0;
+            let ty = if reuse {
+                first_stats.clone().unwrap_or_else(|| self.infer(input, None))
+            } else {
+                self.infer(input, hint.as_ref())
+            };
             let ty = self.inference.resolve(&ty);
-            if let Some(hint) = hint {
+            if let Some(hint) = hint
+                && !reuse
+            {
                 self.require(input, &hint, &ty);
             }
             arguments.push((Some(label.into()), ty.clone(), input, false));
@@ -371,7 +438,7 @@ impl Checker<'_> {
             used_labels.push(label);
         }
         let first = parameters.first()?.clone();
-        if !math && !is_tensor(&first) {
+        if !math && !is_tensor(&first) && !list_stats {
             self.error(
                 node,
                 "E_LINALG_TYPE",
@@ -508,7 +575,16 @@ impl Checker<'_> {
         let result = if math {
             first.clone()
         } else if stats {
-            if matches!(operation, "covariance" | "correlation") {
+            if list_stats {
+                if operation == "histogram" {
+                    Type::union(
+                        Type::applied("List", vec![Type::named("Int")]),
+                        Type::named("Error"),
+                    )
+                } else {
+                    Type::union(Type::named("double"), Type::named("Error"))
+                }
+            } else if matches!(operation, "covariance" | "correlation") {
                 static_tensor(a.as_ref().map(|s| vec![s[1].clone(), s[1].clone()]))
             } else if let Some(axis) = supplied.get("axis") {
                 match (a.clone(), tensor_signed_literal(self.source, axis)) {

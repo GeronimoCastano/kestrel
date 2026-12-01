@@ -8033,6 +8033,97 @@ print(stats.variance(C, axis = 2))
 }
 
 #[test]
+fn numerical_stats_answer_for_lists_and_tensors() {
+    prints(
+        r#"
+import std.numeric.stats as stats
+
+let xs := [3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0]
+print(stats.mean(xs)?)
+print(f"{stats.variance(xs)?:.4f}")
+print(f"{stats.stddev(xs)?:.4f}")
+print(stats.median(xs)?)
+print(stats.quantile(xs, 0.25)?)
+print(stats.percentile(xs, 75.0)?)
+print(stats.mode(xs)?)
+print(stats.histogram(xs, 4)?)
+print(stats.percentile(xs, 0.0)?)
+print(stats.percentile(xs, 100.0)?)
+let tied := [4.0, 1.0, 4.0, 2.0, 1.0, 2.0]
+print(stats.mode(tied)?)
+print(stats.median([1.0, 2.0, 3.0, 4.0])?)
+print(stats.quantile([7.0], 0.3)?)
+print(stats.histogram([0.0, 1.0, 2.0, 3.0, 4.0], 2)?)
+print(stats.histogram([5.0, 5.0, 5.0], 3)?)
+let frame : List[double] = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+print(stats.mean(xs = frame)?)
+print(f"{stats.stddev(frame)?:.4f}")
+print(stats.quantile(xs = frame, q = 0.5)?)
+print(stats.histogram(xs = frame, bins = 4)?)
+
+let m := Tensor([1.0, 2.0, 3.0, 4.0], shape = (2, 2))
+print(stats.mean(m))
+print(stats.variance(m))
+print(stats.stddev(m))
+print(stats.covariance(m))
+print(stats.variance(m, ddof = 1))
+let rows := Tensor([1.0, 1.0, 2.0, 2.0, 3.0, 4.0], shape = (3, 2))
+print(f"{stats.correlation(rows)[0, 1]:.4f}")
+let c := Tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], shape = (2, 2, 2))
+print(stats.mean(c, axis = 0))
+print(stats.variance(c, axis = 2))
+"#,
+        "3.875\n7.5536\n2.7484\n3.5\n1.75\n5.25\n1.0\n[3, 2, 2, 1]\n1.0\n9.0\n1.0\n2.5\n7.0\n[2, 3]\n[3, 0, 0]\n5.0\n2.1381\n4.5\n[1, 5, 1, 1]\n2.5\n1.25\n1.1180339887498949\n[[1.0, 1.0],\n [1.0, 1.0]]\n1.6666666666666667\n0.9820\n[[3.0, 4.0],\n [5.0, 6.0]]\n[[0.25, 0.25],\n [0.25, 0.25]]\n",
+    );
+}
+
+#[test]
+fn numerical_stats_list_failures_keep_their_messages() {
+    for (expression, message) in [
+        ("stats.mean([])", "mean of an empty List"),
+        (
+            "stats.variance([1.0])",
+            "variance needs at least two values",
+        ),
+        ("stats.stddev([2.0])", "variance needs at least two values"),
+        (
+            "stats.quantile([1.0, 2.0], 1.5)",
+            "quantile needs values and a fraction between 0 and 1",
+        ),
+        (
+            "stats.quantile([], 0.5)",
+            "quantile needs values and a fraction between 0 and 1",
+        ),
+        (
+            "stats.median([])",
+            "quantile needs values and a fraction between 0 and 1",
+        ),
+        (
+            "stats.percentile([1.0, 2.0], 150.0)",
+            "quantile needs values and a fraction between 0 and 1",
+        ),
+        ("stats.mode([])", "mode of an empty List"),
+        (
+            "stats.histogram([1.0], 0)",
+            "histogram needs values and at least one bin",
+        ),
+        (
+            "stats.histogram([], 2)",
+            "histogram needs values and at least one bin",
+        ),
+    ] {
+        let source = format!("import std.numeric.stats\nprint({expression}?)\n");
+        let output = execute(&source);
+        assert!(!output.status.success(), "{source}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(message),
+            "{source}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn numerical_rectangular_solves_statistics_and_random_generators() {
     prints(
         r#"

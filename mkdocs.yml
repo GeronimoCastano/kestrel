@@ -103,7 +103,6 @@ nav:
           - std.math.dual: std/dual.md
           - std.random: std/random.md
           - std.complex: std/complex.md
-          - std.statistics: std/statistics.md
           - std.numeric.ode: std/numeric-ode.md
       - Data and learning:
           - std.kesdas:

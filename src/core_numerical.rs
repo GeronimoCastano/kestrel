@@ -111,6 +111,19 @@ impl Builder<'_, '_> {
             .into_iter()
             .map(|value| self.numerical_tensor_input(value, node))
             .collect::<Result<Vec<_>>>()?;
+        // A stats call whose first value is a List takes the list form; the
+        // tensor reductions are the same targets and keep their axis and ddof.
+        let list_stats = target.starts_with("std.numeric.stats.")
+            && values.first().is_some_and(|value| {
+                let ty = match &value.ty {
+                    Type::Borrow(inner) => inner.as_ref(),
+                    ty => ty,
+                };
+                matches!(ty, Type::Named(name, args)
+                    if name == "List"
+                        && args.len() == 1
+                        && args[0] == Type::named("double"))
+            });
         let mut atoms = values.drain(..).map(|v| v.atom).collect::<Vec<_>>();
         // The runtime names its kernels `numeric.<module>.<operation>`, so the
         // module path loses the `std.` prefix and the family name gains it.
@@ -126,7 +139,7 @@ impl Builder<'_, '_> {
                 node,
             ));
         }
-        if target.starts_with("std.numeric.stats.") {
+        if target.starts_with("std.numeric.stats.") && !list_stats {
             let mut axis = Atom::Int(0);
             let mut ddof = Atom::Int(0);
             let mut total = true;

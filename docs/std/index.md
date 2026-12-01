@@ -51,12 +51,11 @@ arguments, and an example whose output is the one Kestrel prints.
 |---|---|---|
 | `std.numeric` | The Numerics family: what the stack is, its members and how to import them. | [documented](numeric.md) |
 | `std.numeric.linalg` | Matrices, vectors, solves, decompositions. | [documented](numeric-linalg.md) |
-| `std.numeric.stats` | Statistics over tensors. | [documented](numeric-stats.md) |
+| `std.numeric.stats` | Statistics over tensors and lists. | [documented](numeric-stats.md) |
 | `std.numeric.prob` | Probability distributions and their sampling. | [documented](numeric-prob.md) |
 | `std.math` | Elementary functions: `exp`, `log`, trigonometry, rounding. | [documented](math.md) |
 | `std.math.symbolic` | Expression trees: build, differentiate, simplify, evaluate, print. | [documented](symbolic.md) |
 | `std.math.dual` | Dual numbers, forward-mode derivatives, gradients and Jacobians. | [documented](dual.md) |
-| `std.statistics` | Summaries of a `List` of doubles. | [documented](statistics.md) |
 | `std.numeric.ode` | Ordinary differential equations: fixed-step and adaptive solvers, systems, and event stops. | [documented](numeric-ode.md) |
 | `std.random` | Random numbers and seeded generators. | [documented](random.md) |
 | `std.complex` | Double-precision complex numbers. | [documented](complex.md) |

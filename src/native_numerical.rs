@@ -60,6 +60,9 @@ impl Emitter<'_> {
             };
         }
         if let Some(name) = operation.strip_prefix("stats.") {
+            if let Some(list) = self.list_layout(&atoms[0]) {
+                return self.list_stats_rhs(name, atoms, list, result, &at);
+            }
             let code = match name {
                 "mean" => 0,
                 "variance" => 1,
@@ -404,3 +407,98 @@ impl Emitter<'_> {
 // The PNG codec calls go through the numerical dispatch, so native.rs only gains
 // the runtime itself.
 include!("native_image.rs");
+impl Emitter<'_> {
+    /// The layout of a `List[double]` atom, when the atom is one.
+    fn list_layout(&self, atom: &Atom) -> Option<usize> {
+        let id = match self.atom_type(atom) {
+            Ty::Record(id) | Ty::Ref(id) | Ty::Boxed(id) => id,
+            _ => return None,
+        };
+        matches!(self.program.layouts[id].kind, LayoutKind::List(Ty::Double)).then_some(id)
+    }
+
+    /// The List forms of std.numeric.stats. The moments walk the storage once;
+    /// the quantile family and mode sort a copy with the List's own runtime sort.
+    fn list_stats_rhs(
+        &self,
+        name: &str,
+        atoms: &[Atom],
+        list: usize,
+        result: Ty,
+        at: &str,
+    ) -> Result<String, String> {
+        let (id, success, failure, payload) = self.fallible_cases(result)?;
+        let fail = |message: &str| {
+            format!("k_aggregate_{id}_{failure}(k_runtime_error(0, K_TEXT(\"{message}\")))")
+        };
+        let ok = |value: &str| format!("k_aggregate_{id}_{success}({value})");
+        let source = format!(
+            "KRecord_{list} source_ = {}; size_t count_ = source_.handle ? (size_t)source_.handle->length : 0;",
+            self.atom(&atoms[0])
+        );
+        let quantile = |q: &str| {
+            format!(
+                "({{ KRecord_{list} sorted_ = k_list_{list}_sorted(source_); double position_ = ({q}) * (double)(count_ - 1); double below_ = floor(position_); size_t index_ = 0; if (isfinite(below_) && below_ >= -9223372036854775808.0 && below_ < 9223372036854775808.0) index_ = (size_t)below_; double low_ = k_list_{list}_at(sorted_, (int64_t)index_, {at}); double value_ = low_; if (index_ + 1 < count_) {{ double high_ = k_list_{list}_at(sorted_, (int64_t)(index_ + 1), {at}); value_ = low_ + (high_ - low_) * (position_ - below_); }} k_record_{list}_drop(&sorted_); {}; }})",
+                ok("value_")
+            )
+        };
+        match name {
+            "mean" => Ok(format!(
+                "(({{ {source} double total_ = 0.0; for (size_t i_ = 0; i_ < count_; ++i_) total_ += source_.handle->storage[i_].value; count_ ? {} : {}; }}))",
+                ok("total_ / (double)count_"),
+                fail("mean of an empty List")
+            )),
+            "variance" | "stddev" => {
+                let deviation = if name == "stddev" {
+                    "sqrt(squares_ / (double)(count_ - 1))"
+                } else {
+                    "squares_ / (double)(count_ - 1)"
+                };
+                // One pass: Welford keeps the running mean and the sum of
+                // squared deviations without walking the List twice.
+                let computed = format!(
+                    "({{ double mean_ = 0.0, squares_ = 0.0; for (size_t i_ = 0; i_ < count_; ++i_) {{ double value_ = source_.handle->storage[i_].value; double delta_ = value_ - mean_; mean_ += delta_ / (double)(i_ + 1); squares_ += delta_ * (value_ - mean_); }} {}; }})",
+                    ok(deviation)
+                );
+                Ok(format!(
+                    "(({{ {source} count_ < 2 ? {} : {computed}; }}))",
+                    fail("variance needs at least two values")
+                ))
+            }
+            "quantile" | "percentile" | "median" => {
+                let q = match name {
+                    "percentile" => format!("(double)({}) / 100.0", self.atom(&atoms[1])),
+                    "median" => "0.5".to_owned(),
+                    _ => format!("(double)({})", self.atom(&atoms[1])),
+                };
+                Ok(format!(
+                    "(({{ {source} double q_ = {q}; (count_ == 0 || q_ < 0.0 || q_ > 1.0) ? {} : {}; }}))",
+                    fail("quantile needs values and a fraction between 0 and 1"),
+                    quantile("q_")
+                ))
+            }
+            "mode" => {
+                let body = format!(
+                    "({{ KRecord_{list} sorted_ = k_list_{list}_sorted(source_); double best_ = 0.0, current_ = 0.0; size_t best_count_ = 0, run_ = 0; for (size_t i_ = 0; i_ < count_; ++i_) {{ double value_ = k_list_{list}_at(sorted_, (int64_t)i_, {at}); if (run_ > 0 && value_ == current_) run_ += 1; else {{ current_ = value_; run_ = 1; }} if (run_ > best_count_) {{ best_ = current_; best_count_ = run_; }} }} k_record_{list}_drop(&sorted_); {}; }})",
+                    ok("best_")
+                );
+                Ok(format!(
+                    "(({{ {source} count_ ? {body} : {}; }}))",
+                    fail("mode of an empty List")
+                ))
+            }
+            "histogram" => {
+                let Some(Ty::Record(counts)) = payload else {
+                    return Err("A histogram needs a List[Int] result".into());
+                };
+                let bins = format!("(int64_t)({})", self.atom(&atoms[1]));
+                Ok(format!(
+                    "(({{ {source} int64_t bins_ = {bins}; (count_ == 0 || bins_ < 1) ? {} : ({{ double low_ = source_.handle->storage[0].value, high_ = low_; for (size_t i_ = 1; i_ < count_; ++i_) {{ double value_ = source_.handle->storage[i_].value; if (k_compare_double(value_, low_) < 0) low_ = value_; if (k_compare_double(value_, high_) > 0) high_ = value_; }} double width_ = high_ > low_ ? (high_ - low_) / (double)bins_ : 1.0; if ((uint64_t)bins_ > SIZE_MAX / sizeof(int64_t)) k_fatal(\"Out of memory\"); int64_t *counts_ = calloc((size_t)bins_, sizeof *counts_); if (!counts_) k_fatal(\"Out of memory\"); for (size_t i_ = 0; i_ < count_; ++i_) {{ double below_ = floor((source_.handle->storage[i_].value - low_) / width_); int64_t slot_ = 0; if (isfinite(below_) && below_ >= -9223372036854775808.0 && below_ < 9223372036854775808.0) slot_ = (int64_t)below_; if (slot_ < 0) slot_ = 0; else if (slot_ >= bins_) slot_ = bins_ - 1; counts_[slot_] += 1; }} KRecord_{counts} values_ = k_list_{counts}_new((size_t)bins_, counts_); free(counts_); {}; }}); }}))",
+                    fail("histogram needs values and at least one bin"),
+                    ok("values_")
+                ))
+            }
+            _ => Err(format!("Unknown list statistic {name}")),
+        }
+    }
+}
