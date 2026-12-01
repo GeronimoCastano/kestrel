@@ -1,7 +1,9 @@
-// std.graph: undirected graphs and digraphs, their traversals, shortest paths and
-// components. Every result follows insertion order: nodes come in the order they were
-// added, and a node's neighbors come in the order their edges were added. The module
-// imports nothing; it builds on the prelude's Array, Deque, MutSet and MutMap.
+// std.graph: undirected graphs and digraphs, their traversals, shortest paths,
+// components, and heuristic search and planning over a state space. Every result follows
+// insertion order: nodes come in the order they were added, a node's neighbors come in
+// the order their edges were added, and frontier entries with equal priority pop in the
+// order they were queued. The module imports nothing; it builds on the prelude's Array,
+// Deque, MinHeap, MutSet and MutMap.
 
 // An undirected graph. A node keeps the position where it was first added, and each
 // neighbor list keeps the order of the edges that built it.
@@ -367,6 +369,88 @@ public function hasCycle[T : Equals + Copy](g : Graph[T]) : Bool {
 // True when the digraph has a cycle, including a self-loop.
 public function hasCycle[T : Equals + Copy](d : Digraph[T]) : Bool = topologicalSort(d).isNone()
 
+// What a search found. `path` runs from the start to a goal and `cost` is the sum of the
+// edge costs on it. `expanded` counts how many times the search took a state off the
+// frontier and expanded it, and `frontierPeak` is the largest number of entries the
+// frontier held at once, counting a state again each time a cheaper route reopened it. A
+// start that is already a goal gives `SearchResult([start], 0.0, 0, 0)`.
+public record SearchResult[T](
+    path : List[T],
+    cost : double,
+    expanded : Int,
+    frontierPeak : Int,
+)
+
+// A plan from an AND/OR search. `Leaf` is a goal that needs no further work; `Branch` is
+// a state whose action must solve every plan in `children`, one for each member of the
+// chosen AND group. A branch with no children is an action with no subgoals.
+public enum PlanTree[T] {
+    Leaf(T),
+    Branch(T, List[PlanTree[T]]),
+}
+
+// A best-first path search. `start` is the first state, `isGoal` tells whether a state is
+// a goal, `expand` gives a state's successors with the cost of each edge, and `heuristic`
+// estimates the remaining cost from a state to a goal.
+//
+// A* returns a cheapest path when `heuristic` is admissible: it never overestimates the
+// real remaining cost and it is zero on a goal. It is `None` when no goal is reachable or
+// when a reachable edge has a negative cost, the case Dijkstra also refuses. Equal
+// priorities pop in the order their states were queued, so the same input gives the same
+// result every time.
+public function aStar[T : Equals + Copy](
+    start : T,
+    isGoal : T -> Bool,
+    expand : T -> List[(T, double)],
+    heuristic : T -> double,
+) : Option[SearchResult[T]] = bestFirst(start, isGoal, expand, heuristic, 1.0, false)
+
+// Weighted A*: the same search as `aStar`, with the priority `cost + weight * heuristic`.
+// A weight of 1.0 is exactly `aStar`. A weight above 1.0 can expand fewer states and
+// returns a path whose cost is at most `weight` times the optimal one when the heuristic
+// is admissible, so it trades optimality for speed. The same `None` cases as `aStar`
+// apply.
+public function weightedAStar[T : Equals + Copy](
+    start : T,
+    isGoal : T -> Bool,
+    expand : T -> List[(T, double)],
+    heuristic : T -> double,
+    weight : double,
+) : Option[SearchResult[T]] = bestFirst(start, isGoal, expand, heuristic, weight, false)
+
+// Greedy best-first search: it orders the frontier by `heuristic` alone and ignores the
+// cost already paid when choosing the next state. It finds a path when one exists, but it
+// makes no optimality claim; the cost in the result is the real cost of the path it
+// found. Equal priorities pop in the order their states were queued.
+public function greedyBestFirst[T : Equals + Copy](
+    start : T,
+    isGoal : T -> Bool,
+    expand : T -> List[(T, double)],
+    heuristic : T -> double,
+) : Option[SearchResult[T]] = bestFirst(start, isGoal, expand, heuristic, 0.0, true)
+
+// An AND/OR plan search. `expand` gives the OR alternatives for a state, and each
+// alternative is an AND group: every member of the group must be solved for that
+// alternative to work. `isGoal` marks a state that needs no work. `cost` is charged once
+// for every expanded state, and leaves cost nothing.
+//
+// It returns the cheapest plan that exists. Alternatives and the members of a group are
+// tried in list order, and a tie in plan cost goes to the earlier alternative.
+// The result is `None` when no finite plan exists. A state that is already on the path is
+// not entered again, so a cycle cannot make the search run forever.
+public function andOr[T : Equals + Copy](
+    root : T,
+    isGoal : T -> Bool,
+    expand : T -> List[List[T]],
+    cost : T -> double,
+) : Option[PlanTree[T]] {
+    let open : MutMap[T, Int] = MutMap()
+    match bestPlan(root, isGoal, expand, cost, open) {
+        Some((plan, _)) => return Some(plan),
+        None => return None,
+    }
+}
+
 // The breadth-first walk behind both `breadthFirst` overloads. `seen` holds the nodes
 // that were already discovered.
 function breadthFrom[T : Equals + Copy](
@@ -577,4 +661,144 @@ function groupedByComponent[T : Equals + Copy](
         out.append(members)
     }
     return out.toList()
+}
+
+// The best-first loop behind `aStar`, `weightedAStar` and `greedyBestFirst`. The frontier
+// holds `(priority, entry)` pairs and `states[entry]` is the state of that entry, so it
+// never has to compare two states: `T` only needs `Equals`, which the best-cost map
+// already requires. A state is queued again when a cheaper route reaches it, and the
+// older entries are skipped when they pop.
+function bestFirst[T : Equals + Copy](
+    start : T,
+    isGoal : T -> Bool,
+    expand : T -> List[(T, double)],
+    heuristic : T -> double,
+    weight : double,
+    greedy : Bool,
+) : Option[SearchResult[T]] {
+    if isGoal(start) {
+        return Some(SearchResult([start], 0.0, 0, 0))
+    }
+    let states : Array[T] = Array.empty()
+    let costs : Array[double] = Array.empty()
+    let parents : Array[Int] = Array.empty()
+    let best : MutMap[T, double] = MutMap()
+    let mut frontier : MinHeap[(double, Int)] = MinHeap()
+    let mut peak := 0
+    let mut expanded := 0
+    states.append(start)
+    costs.append(0.0)
+    parents.append(-1)
+    best.put(start, 0.0)
+    frontier.push((priorityOf(heuristic(start), 0.0, weight, greedy), 0))
+    peak = frontier.size()
+    while frontier.size() > 0 {
+        let Some(top) := frontier.pop() otherwise { break }
+        let (_, index) := top
+        let current := states[index]
+        let paid := costs[index]
+        let known := match best.get(current) { Some(found) => found, None => paid }
+        if paid > known {
+            continue
+        }
+        if isGoal(current) {
+            return Some(SearchResult(tracePath(states, parents, index), paid, expanded, peak))
+        }
+        expanded += 1
+        for ((next, edge) in expand(current)) {
+            if edge < 0.0 {
+                return None
+            }
+            let candidate := paid + edge
+            let mut improves := true
+            match best.get(next) {
+                Some(found) => {
+                    if candidate >= found {
+                        improves = false
+                    }
+                },
+                None => {},
+            }
+            if improves {
+                best.put(next, candidate)
+                states.append(next)
+                costs.append(candidate)
+                parents.append(index)
+                let queued := states.length() - 1
+                frontier.push((priorityOf(heuristic(next), candidate, weight, greedy), queued))
+                if frontier.size() > peak {
+                    peak = frontier.size()
+                }
+            }
+        }
+    }
+    return None
+}
+
+// The frontier priority: `cost + weight * estimate` normally, and the estimate alone for
+// greedy best-first.
+function priorityOf(estimate : double, cost : double, weight : double, greedy : Bool) : double =
+    if greedy then estimate else cost + weight * estimate
+
+// The states on the path that ends at `index`, from the start to the goal.
+function tracePath[T : Equals + Copy](
+    states : Array[T],
+    parents : Array[Int],
+    index : Int,
+) : List[T] {
+    let backward : Array[T] = Array.empty()
+    let mut cursor := index
+    while cursor >= 0 {
+        backward.append(states[cursor])
+        cursor = parents[cursor]
+    }
+    return backward.toList().reversed()
+}
+
+// The cheapest plan for `state`, with its total cost, or `None` when no finite plan
+// exists. `open` marks the states on the path from the root to `state`; entering one of
+// them again would make the plan infinite, so that alternative fails.
+function bestPlan[T : Equals + Copy](
+    state : T,
+    isGoal : T -> Bool,
+    expand : T -> List[List[T]],
+    cost : T -> double,
+    mut open : MutMap[T, Int],
+) : Option[(PlanTree[T], double)] {
+    if isGoal(state) {
+        return Some((Leaf(state), 0.0))
+    }
+    if open.get(state, 0) > 0 {
+        return None
+    }
+    let charged := cost(state)
+    open.put(state, 1)
+    let mut chosen : Option[PlanTree[T]] = None
+    let mut chosenCost := 0.0
+    for (group in expand(state)) {
+        let children : Array[PlanTree[T]] = Array.empty()
+        let mut total := charged
+        let mut solved := true
+        for (member in group) {
+            match bestPlan(member, isGoal, expand, cost, open) {
+                Some((plan, price)) => {
+                    children.append(plan)
+                    total += price
+                },
+                None => {
+                    solved = false
+                    break
+                },
+            }
+        }
+        if solved && (chosen.isNone() || total < chosenCost) {
+            chosen = Some(Branch(state, children.toList()))
+            chosenCost = total
+        }
+    }
+    open.put(state, 0)
+    match chosen {
+        Some(plan) => return Some((plan, chosenCost)),
+        None => return None,
+    }
 }
