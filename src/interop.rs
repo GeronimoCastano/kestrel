@@ -747,15 +747,41 @@ fn bare_name(part: &str) -> &str {
 }
 
 /// Whether a dump location names the header that was imported.
+/// A path spelling that compares equal across the forms Windows and Clang use:
+/// separators unified, the `\\?\` prefix dropped, case folded on Windows.
+fn normalize_path(text: &str) -> String {
+    let mut text = text.replace('\\', "/");
+    while let Some(rest) = text.strip_prefix("./") {
+        text = rest.to_owned();
+    }
+    text = if let Some(rest) = text.strip_prefix("//?/UNC/") {
+        format!("//{rest}")
+    } else if let Some(rest) = text.strip_prefix("//?/") {
+        rest.to_owned()
+    } else {
+        text
+    };
+    if cfg!(windows) {
+        text = text.to_lowercase();
+    }
+    text
+}
+
 fn matches_header(file: Option<&str>, header: &str, resolved: Option<&Path>) -> bool {
     let Some(file) = file else {
         return false;
     };
+    let file = normalize_path(file);
     if let Some(resolved) = resolved.and_then(Path::to_str) {
-        return file == resolved;
+        let resolved = normalize_path(resolved);
+        if file == resolved {
+            return true;
+        }
+        // Clang echoes the spelling it resolved, which is relative when the include
+        // reached it through an include directory.
+        return resolved.ends_with(&format!("/{file}"));
     }
-    file.rsplit(['/', '\\']).next().unwrap_or(file)
-        == header.rsplit(['/', '\\']).next().unwrap_or(header)
+    file.rsplit('/').next() == normalize_path(header).rsplit('/').next()
 }
 
 /// The representation a typedef target gives an opaque handle. A pointer target
@@ -1146,6 +1172,26 @@ fn kestrel_type(c: &str) -> Option<Type> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn header_markers_match_the_same_file_written_another_way() {
+        let resolved = Path::new(r"C:\Users\ana\shop\cb.h");
+        assert!(matches_header(
+            Some(r"\\?\C:\Users\ana\shop\cb.h"),
+            "cb.h",
+            Some(resolved)
+        ));
+        assert!(matches_header(
+            Some(r"C:\Users\ana\shop\cb.h"),
+            "cb.h",
+            Some(resolved)
+        ));
+        assert!(matches_header(Some(r".\cb.h"), "cb.h", Some(resolved)));
+        assert!(!matches_header(
+            Some(r"C:\Users\ana\shop\other.h"),
+            "cb.h",
+            Some(resolved)
+        ));
+    }
     #[test]
     fn builtin_size_types_and_long_follow_the_target() {
         assert_eq!(kestrel_type("__size_t"), Some(Type::named("CUInt64")));

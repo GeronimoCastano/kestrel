@@ -10,6 +10,7 @@ use crate::{
     Parsed,
     hover::doc_block,
     modules::check_path,
+    paths::CanonicalPath,
     syntax::{Node, SyntaxKind as K},
 };
 use std::{
@@ -35,7 +36,7 @@ pub struct Page {
 /// message; no page is written.
 pub fn render(folder: &Path, root: &Path) -> Result<Vec<Page>, String> {
     let folder = folder
-        .canonicalize()
+        .canonical()
         .map_err(|error| format!("Cannot read {}: {error}", folder.display()))?;
     if !folder.is_dir() {
         return Err(format!(
@@ -788,7 +789,7 @@ fn page_file(module: &str) -> String {
 /// Loads one module the way `kestrel check` does, and returns its syntax tree.
 fn load(file: &Path, root: &Path) -> Result<Parsed, String> {
     let canonical = file
-        .canonicalize()
+        .canonical()
         .map_err(|error| format!("Cannot read {}: {error}", file.display()))?;
     let checked = check_path(&canonical, root)
         .map_err(|error| format!("Cannot load {}: {error}", file.display()))?;
