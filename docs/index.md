@@ -132,6 +132,10 @@ has the rules.
 - **Checked runs and timings.** `@property` generates cases from a seed,
   `@bench` measures a function, and `kestrel bench` reports the spread.
 
+- **Platform variants and resources.** `when target` picks a branch per host
+  with both branches checked, and `fs.resource` makes a shipped file a checked
+  reference instead of a path string.
+
 ## Status
 
 Kestrel is version 0.4. It runs on macOS, Linux and Windows, and CI tests all

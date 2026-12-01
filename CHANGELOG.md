@@ -43,7 +43,21 @@ bumps the minor number.
 - `kestrel lsp` is a language server over stdio with diagnostics, hover,
   completion, formatting and document symbols, for any editor.
 - The VS Code extension, version 0.6.0, uses the language server, carries
-  metadata for every new module, and highlights `@property` and `@bench`.
+  metadata for every new module, highlights the attribute forms and `when`, and
+  ships snippets for `@property` and `@bench`.
+- `when target.os == "macos" { ... } else { ... }` selects code at check time
+  from the host's `os`, `arch`, `family` and `pointerWidth`. Both branches
+  type-check, proofs included, and code generation emits one.
+- `fs.resource("assets/icons/home.svg")` checks the path against the package at
+  check time, and `kestrel build --manifest FILE` writes the list packagers
+  copy. A `Resource` gives its declared path, a resolution beside the running
+  executable, and an existence test. `kestrel run` resolves from the package.
+- C headers contribute their enum constants and integer macros, and a
+  pointer-sized typedef becomes a named handle. An `Int` where a handle is
+  declared is refused with `E_C_HANDLE`.
+- A top-level function converts to a C function pointer, so a header's callback
+  parameter works: `unsafe { kui_app_set_key_handler(app, onKey) }`. A lambda or
+  a closure is refused by name.
 - The compiler reports 0.4.0.
 
 ## 0.3.1 - 2026-11-23
