@@ -95,7 +95,7 @@ them. `meanSquaredError(a, b)` returns a plain `double`, for reporting.
 | `StepLR(optimizer, stepSize, gamma)` | Multiply the rate by `gamma` every `stepSize` steps. |
 | `MultiStepLR(optimizer, milestones, gamma)` | Multiply once for each milestone the schedule passes. |
 | `ExponentialLR(optimizer, gamma)` | Multiply by `gamma` on every step. |
-| `CosineAnnealingLR(optimizer, totalSteps, minimumRate)` | A half cosine from the starting rate to `minimumRate`. |
+| `CosineAnnealingLR(optimizer, totalSteps, minimum)` | A half cosine from the starting rate to `minimum`. |
 | `ReduceLROnPlateau(optimizer, factor, patience, minimum)` | Lower the rate when a metric stops improving. |
 
 An optimizer is created from the model's parameters and then stepped after each
@@ -111,105 +111,101 @@ optimizer.step()
 ## Training kit
 
 The kit adds schedules, gradient clipping, early stopping, a training loop and
-checkpoints. All of it lives in `std.kesnet.optim`.
+checkpoints. All of it lives in `std.kesnet.optim`. A schedule does not own the
+optimizer: `step(optimizer)` receives it, so one schedule works next to a
+`Trainer`, which already owns its optimizer.
 
 ### Scheduler
 
-`Scheduler[O : OptimizerLike](optimizer)` is the base class of the fixed-step
-schedules. It owns one optimizer, records the rate it started with in
-`initialRate`, and counts the calls to `step` in `completedSteps`.
+`Scheduler` is the base class of the fixed-step schedules. It counts the calls
+to `step` in `completedSteps`.
 
 | Member | Meaning |
 |---|---|
-| `step()` | Advance the schedule and write the new rate into the optimizer. |
-| `learningRate()` | The rate the optimizer holds now. |
+| `step(optimizer)` | Advance the schedule and write the new rate into the optimizer. |
+| `learningRate(optimizer)` | The rate the optimizer holds now. |
 | `steps()` | How many times `step` has run. |
 
 ### StepLR
 
-`StepLR(optimizer, stepSize, gamma = 0.1)` keeps the initial rate for the first
+`StepLR(stepSize, gamma = 0.1)` keeps the current rate for the first
 `stepSize - 1` steps, multiplies it by `gamma` at step `stepSize`, and repeats
 that pattern.
 
 | Argument | Meaning |
 |---|---|
-| `optimizer` | The optimizer the schedule owns and updates. |
 | `stepSize` | How many steps each rate lasts. A value of zero or less leaves the rate unchanged. |
 | `gamma` | The factor applied at every boundary. |
 
 ```kestrel
-let mut schedule := StepLR(SGD(model.parameters(), 0.1), 20, 0.5)
-for (step in range(20)) { schedule.step() }
-print(schedule.learningRate())  // 0.05 after step 20
+let mut schedule := StepLR(20, 0.5)
+for (step in range(20)) { schedule.step(optimizer) }
+print(schedule.learningRate(optimizer))  // 0.05 when the optimizer started at 0.1
 ```
 
 ### ExponentialLR
 
-`ExponentialLR(optimizer, gamma)` multiplies the initial rate by `gamma` on
-every step.
+`ExponentialLR(gamma)` multiplies the current rate by `gamma` on every step.
 
 | Argument | Meaning |
 |---|---|
-| `optimizer` | The optimizer the schedule owns and updates. |
 | `gamma` | The factor applied on every step. |
 
 ```kestrel
-let mut schedule := ExponentialLR(SGD(model.parameters(), 0.1), 0.9)
-schedule.step()
-print(schedule.learningRate())  // 0.09
+let mut schedule := ExponentialLR(0.9)
+schedule.step(optimizer)
+print(schedule.learningRate(optimizer))  // 0.09 when the optimizer started at 0.1
 ```
 
 ### CosineAnnealingLR
 
-`CosineAnnealingLR(optimizer, totalSteps, minimumRate = 0.0)` follows a half
-cosine from the initial rate to `minimumRate` over `totalSteps` steps. It stays
-at `minimumRate` after the last step.
+`CosineAnnealingLR(totalSteps, initial, minimum = 0.0)` follows a half
+cosine from `initial` to `minimum` over `totalSteps` steps. It stays at
+`minimum` after the last step.
 
 | Argument | Meaning |
 |---|---|
-| `optimizer` | The optimizer the schedule owns and updates. |
 | `totalSteps` | The number of steps the cosine covers. |
-| `minimumRate` | The rate reached at `totalSteps` and kept after it. |
+| `initial` | The rate at the first step. |
+| `minimum` | The rate reached at `totalSteps` and kept after it. |
 
 ```kestrel
-let mut schedule := CosineAnnealingLR(SGD(model.parameters(), 0.1), 100, 0.001)
-for (step in range(120)) { schedule.step() }
-print(schedule.learningRate())  // 0.001
+let mut schedule := CosineAnnealingLR(100, 0.1, 0.001)
+for (step in range(120)) { schedule.step(optimizer) }
+print(schedule.learningRate(optimizer))  // 0.001
 ```
 
 ### MultiStepLR
 
-`MultiStepLR(optimizer, milestones, gamma = 0.1)` multiplies the initial rate
-by `gamma` once for each milestone the schedule has passed.
+`MultiStepLR(milestones, gamma = 0.1)` multiplies the current rate by `gamma`
+once after each milestone has passed.
 
 | Argument | Meaning |
 |---|---|
-| `optimizer` | The optimizer the schedule owns and updates. |
 | `milestones` | Step numbers at which the rate drops. |
 | `gamma` | The factor applied at every milestone. |
 
 ```kestrel
-let mut schedule := MultiStepLR(SGD(model.parameters(), 0.1), [30, 60], 0.1)
-for (step in range(30)) { schedule.step() }
-print(schedule.learningRate())  // 0.01 after milestone 30
+let mut schedule := MultiStepLR([30, 60], 0.1)
+for (step in range(30)) { schedule.step(optimizer) }
+print(schedule.learningRate(optimizer))  // a tenth of the starting rate after milestone 30
 ```
 
 ### ReduceLROnPlateau
 
-`ReduceLROnPlateau(optimizer, factor = 0.1, patience = 10, minimum = 1e-6)`
-lowers the rate after a metric stops improving. It reads the metric in
-`step(metric)`.
+`ReduceLROnPlateau(factor = 0.1, patience = 10, minimum = 1e-6)` lowers the
+rate after a metric stops improving. It reads the metric in
+`step(optimizer, metric)`.
 
 | Argument | Meaning |
 |---|---|
-| `optimizer` | The optimizer the schedule owns and updates. |
 | `factor` | The multiplier applied when the metric stalls. |
 | `patience` | How many non-improving calls to accept before lowering. |
 | `minimum` | The lowest rate the schedule writes. |
 
 ```kestrel
-let mut schedule := ReduceLROnPlateau(SGD(model.parameters(), 0.1), 0.5, 2)
-schedule.step(validationLoss)
+let mut schedule := ReduceLROnPlateau(0.5, 2)
+schedule.step(optimizer, validationLoss)
 ```
 
 ### clipGradNorm
@@ -278,13 +274,51 @@ the rest of the library.
 | `history()` | The batch losses in the order they were recorded. |
 | `step()` | How many batches have run. |
 
+A `Trainer` owns its optimizer, and a schedule borrows it for each step, so the
+two work in one loop:
+
 ```kestrel
+import std.kesnet.{Linear, ReLU, Sequential, MSELoss}
+import std.kesnet.optim.{SGD, Trainer, StepLR}
+import std.random.{Rng}
+
+Variable.seed(7)
+let mut rng := Rng.seeded(11)
+let mut xs : Array[double] = Array.empty()
+let mut ys : Array[double] = Array.empty()
+for (i in range(8)) {
+    let x1 := rng.uniform(0.0 - 1.0, 1.0)
+    let x2 := rng.uniform(0.0 - 1.0, 1.0)
+    xs.append(x1)
+    xs.append(x2)
+    ys.append(2.0 * x1 - 3.0 * x2 + 0.5)
+}
+let inputs := Variable.fromArray(xs, (8, 2))
+let targets := Variable.fromArray(ys, (8, 1))
 let model := Sequential([box(Linear(2, 8)), box(ReLU()), box(Linear(8, 1))])
 let parameters := model.parameters()
-let mut trainer := Trainer(model, SGD(parameters, 0.01), MSELoss())
-let loss := trainer.epoch([(inputs, targets)])
-print(loss)
+let mut trainer := Trainer(model, SGD(parameters, 0.2), MSELoss())
+let mut schedule := StepLR(2, 0.5)
+let mut pairs : Array[(Variable, Variable)] = Array.empty()
+pairs.append((inputs, targets))
+let mut rates : Array[double] = Array.empty()
+let mut first := 0.0
+let mut last := 0.0
+for (epoch in range(4)) {
+    last = trainer.epoch(pairs.toList())
+    if epoch == 0 { first = last }
+    schedule.step(trainer.optimizer)
+    rates.append(trainer.optimizer.learningRate)
+}
+print((rates[0] - 0.2).abs() < 0.000000001)
+print((rates[1] - 0.1).abs() < 0.000000001)
+print((rates[2] - 0.1).abs() < 0.000000001)
+print((rates[3] - 0.05).abs() < 0.000000001)
+print(last < first)
 ```
+
+It prints five `true` values: the rate halves at steps 2 and 4, and the loss
+falls over the four epochs.
 
 `model` moves into the trainer. Read it back through `trainer.model`.
 

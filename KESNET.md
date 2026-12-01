@@ -208,15 +208,16 @@ updates parameters in place. The optimizer keeps per-parameter state in
 `Variable`s, so the state follows the same copy and lifetime rules as weights.
 
 Schedules are `StepLR`, `MultiStepLR`, `ExponentialLR`, `CosineAnnealingLR`, and
-`ReduceLROnPlateau`; `warmupRate` computes a linear warmup. A schedule owns its
-optimizer and writes the rate into it:
+`ReduceLROnPlateau`; `warmupRate` computes a linear warmup. A schedule keeps its
+own step count and receives the optimizer on each step, so it works next to a
+`Trainer`, which owns its optimizer:
 
 ```kestrel
-let mut schedule := StepLR(optimizer, 100, 0.5)
-schedule.optimizer.zeroGrad()
+let mut schedule := StepLR(100, 0.5)
+optimizer.zeroGrad()
 loss.backward()
-schedule.optimizer.step()
-schedule.step()
+optimizer.step()
+schedule.step(optimizer)
 ```
 
 `clipGradNorm` and `clipGradValue` scale or clamp the gradients before a step.

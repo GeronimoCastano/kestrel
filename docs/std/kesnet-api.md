@@ -469,50 +469,50 @@ optimizer.step()
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.Scheduler.learningRate` | `Scheduler.learningRate() : double` | The rate the optimizer holds now. |
-| `kesnet.optim.Scheduler.step` | `Scheduler.step() : void` | Advances the schedule and writes the new rate. |
+| `kesnet.optim.Scheduler.step` | `Scheduler.step(optimizer : Optimizer) : void` | Advances the schedule and writes the new rate. |
+| `kesnet.optim.Scheduler.learningRate` | `Scheduler.learningRate(optimizer : Optimizer) : double` | The rate the optimizer holds now. |
 | `kesnet.optim.Scheduler.steps` | `Scheduler.steps() : Int` | How many times `step` has run. |
 
 ### StepLR
 
-`StepLR[O : OptimizerLike](optimizer, stepSize, gamma)`.
+`StepLR(stepSize, gamma)`.
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.StepLR.step` | `StepLR.step() : void` | Writes `initialRate * gamma^(steps / stepSize)`. |
+| `kesnet.optim.StepLR.step` | `StepLR.step(optimizer : Optimizer) : void` | Multiplies the rate by `gamma` every `stepSize` steps. |
+| `kesnet.optim.StepLR.lastLearningRate` | `StepLR.lastLearningRate(optimizer : Optimizer) : double` | The rate the optimizer used last. |
 
 ### MultiStepLR
 
-`MultiStepLR[O : OptimizerLike](optimizer, milestones, gamma)`.
+`MultiStepLR(milestones, gamma)`.
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.MultiStepLR.step` | `MultiStepLR.step() : void` | Applies one factor for each milestone passed. |
+| `kesnet.optim.MultiStepLR.step` | `MultiStepLR.step(optimizer : Optimizer) : void` | Applies one factor after each milestone. |
 
 ### ExponentialLR
 
-`ExponentialLR[O : OptimizerLike](optimizer, gamma)`.
+`ExponentialLR(gamma)`.
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.ExponentialLR.step` | `ExponentialLR.step() : void` | Writes `initialRate * gamma^steps`. |
+| `kesnet.optim.ExponentialLR.step` | `ExponentialLR.step(optimizer : Optimizer) : void` | Multiplies the rate by `gamma` on every step. |
 
 ### CosineAnnealingLR
 
-`CosineAnnealingLR[O : OptimizerLike](optimizer, totalSteps, minimumRate)`.
+`CosineAnnealingLR(totalSteps, initial, minimum)`.
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.CosineAnnealingLR.step` | `CosineAnnealingLR.step() : void` | Writes the half-cosine rate, then stays at `minimumRate`. |
+| `kesnet.optim.CosineAnnealingLR.step` | `CosineAnnealingLR.step(optimizer : Optimizer) : void` | Writes the half-cosine rate, then stays at `minimum`. |
 
 ### ReduceLROnPlateau
 
-`ReduceLROnPlateau[O : OptimizerLike](optimizer, factor, patience, minimum)`.
+`ReduceLROnPlateau(factor, patience, minimum)`.
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.optim.ReduceLROnPlateau.learningRate` | `ReduceLROnPlateau.learningRate() : double` | The rate the optimizer holds now. |
-| `kesnet.optim.ReduceLROnPlateau.step` | `ReduceLROnPlateau.step(metric : double) : void` | Records a metric and lowers the rate after a stall. |
+| `kesnet.optim.ReduceLROnPlateau.step` | `ReduceLROnPlateau.step(optimizer : Optimizer, metric : double) : void` | Records a metric and lowers the rate after a stall. |
 
 ### EarlyStopping
 
