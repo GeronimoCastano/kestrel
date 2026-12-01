@@ -115,6 +115,9 @@ pub(crate) struct Environment {
     pub foreign: BTreeMap<String, String>,
     /// Project headers resolved while checking each import, before native lowering.
     pub c_headers: BTreeMap<String, std::path::PathBuf>,
+    /// Opaque handle types imported C headers name, by nominal type name, so the
+    /// checker can resolve `.toInt()`, equality and the Int rules for each one.
+    pub c_handles: BTreeMap<String, crate::interop::CHandle>,
     pub proofs: crate::proof::Definitions,
     /// Theorem names visible through imports, local or qualified, and their declarations.
     pub theorems: BTreeMap<String, crate::resolution::DeclarationId>,
@@ -457,6 +460,7 @@ pub(crate) fn cycle_interface(
     let interface = Environment {
         values,
         names,
+        c_handles: checker.environment.c_handles.clone(),
         definitions: std::mem::take(&mut checker.environment.definitions),
         calls,
         ..Environment::default()
@@ -1926,9 +1930,51 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The handle and header when an Int and an opaque handle are confused, in
+    /// either direction. A handle and an Int convert only through `.toInt()`.
+    fn handle_confusion(&self, expected: &Type, found: &Type) -> Option<(String, String)> {
+        let handle = |ty: &Type| match ty {
+            Type::Named(name, args) if args.is_empty() => self
+                .environment
+                .c_handles
+                .get(name)
+                .map(|handle| (handle.header.clone(), handle.name.clone())),
+            _ => None,
+        };
+        let int =
+            |ty: &Type| matches!(ty, Type::Named(name, args) if args.is_empty() && name == "Int");
+        if int(expected) {
+            return handle(found);
+        }
+        handle(expected).filter(|_| int(found))
+    }
+
+    /// Refuses the one conversion the boundary leaves out: an Int is not a handle,
+    /// and a handle is not an Int until `.toInt()` says so.
+    fn handle_error(&mut self, node: &Node, header: &str, handle: &str, found: &Type) {
+        let (message, hint) = if matches!(found, Type::Named(name, args)
+            if args.is_empty() && name.starts_with(crate::interop::HANDLE_PREFIX))
+        {
+            (
+                format!("The handle `{handle}` from `{header}` is not an Int."),
+                "Call .toInt() to read the number the handle carries, for a null test or a log line.",
+            )
+        } else {
+            (
+                format!("An Int cannot stand in for the handle `{handle}` from `{header}`."),
+                "Take the handle from a C function that returns one, or from another handle of the same type.",
+            )
+        };
+        self.error(node, "E_C_HANDLE", message, hint);
+    }
+
     fn mismatch(&mut self, node: &Node, expected: &Type, found: &Type) {
         let expected = self.inference.resolve(expected);
         let found = self.inference.resolve(found);
+        if let Some((header, handle)) = self.handle_confusion(&expected, &found) {
+            self.handle_error(node, &header, &handle, &found);
+            return;
+        }
         if !capture_permissions_fit(&expected, &found) {
             self.error(node, "E_CAPTURE_TYPE", "This type would erase a function's permission to change captured state.", "Keep the inferred type or use a mut function parameter. Concrete stored or returned mutable callback types are not implemented yet.");
             return;
@@ -5748,6 +5794,14 @@ impl Checker<'_> {
         if matches!(trait_name, "Equals" | "Comparable")
             && ty == Type::named("Bytes")
             && wanted.is_empty()
+        {
+            return Some(plain);
+        }
+        // Two handles of one type compare by the value C gave them.
+        if matches!(trait_name, "Equals")
+            && wanted.is_empty()
+            && matches!(&ty, Type::Named(name, args)
+                if args.is_empty() && name.starts_with(crate::interop::HANDLE_PREFIX))
         {
             return Some(plain);
         }
@@ -10099,6 +10153,19 @@ impl Checker<'_> {
     }
 
     fn constructor(&mut self, node: &Node, name: &str, args: Vec<Type>) -> Type {
+        // A handle has no constructor: only a header function can produce one.
+        if let Some(handle) = self.environment.c_handles.get(name).cloned() {
+            self.error(
+                node,
+                "E_C_HANDLE",
+                format!(
+                    "The handle `{}` from `{}` comes from a C function, not a constructor.",
+                    handle.name, handle.header
+                ),
+                "Call the header function that returns it, and keep the value it gave you.",
+            );
+            return Type::Invalid;
+        }
         if name == "Bytes" {
             let Type::Function(mut signature) = Type::function(
                 vec![Type::applied("List", vec![Type::named("Int")])],
@@ -10611,6 +10678,11 @@ impl Checker<'_> {
                                 || self.superclass_steps(&found, &expected).is_some();
                         self.inference = before;
                         if !compatible {
+                            if let Some((header, handle)) = self.handle_confusion(&expected, &found)
+                            {
+                                self.handle_error(node, &header, &handle, &found);
+                                return Type::Invalid;
+                            }
                             mismatch = Some((slot, argument, argument_node, expected, found));
                             break;
                         }
@@ -11834,6 +11906,18 @@ impl Checker<'_> {
                 };
                 return Some(Type::Function(function));
             }
+        }
+        // A handle is opaque: `toInt()` is the documented escape hatch to the
+        // number it carries, for null tests and logging.
+        let plain_receiver = match receiver {
+            Type::Borrow(inner) | Type::StoredView(inner) => inner.as_ref(),
+            other => other,
+        };
+        if let Type::Named(id, args) = plain_receiver
+            && args.is_empty()
+            && self.environment.c_handles.contains_key(id)
+        {
+            return (name == "toInt").then(|| Type::function(vec![], Type::named("Int")));
         }
         if crate::types::is_variable(receiver) {
             return self.variable_member(receiver, name);

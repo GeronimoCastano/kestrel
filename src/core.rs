@@ -50,6 +50,9 @@ pub enum Ty {
     C(usize),
     /// An opaque foreign address; constness survives its native representation.
     Pointer(bool),
+    /// An opaque C handle, by its index in `Compiler::handles`, with the
+    /// representation its typedef gives it.
+    Handle(usize, crate::interop::CRepresentation),
     /// An arena identity and slot; the layout records its phantom item type.
     ArenaRef(usize),
     /// One owned reference to a Python object.
@@ -638,6 +641,9 @@ struct Compiler<'a> {
     display_from: usize,
     process_args: Option<Slot>,
     c_text_calls: BTreeMap<String, (Vec<Ty>, Ty)>,
+    /// The opaque handle types the imported headers name, in first-import order.
+    handles: Vec<crate::interop::CHandle>,
+    handle_ids: BTreeMap<String, usize>,
     python_modules: Vec<String>,
     python_sites: Vec<PythonSite>,
     closures: Vec<ClosureCode>,
@@ -1692,6 +1698,7 @@ impl<'a> Compiler<'a> {
             Ty::Nat => Type::named("Nat"),
             Ty::Dyn(id) => self.layouts[id].source.clone(),
             Ty::C(index) => Type::named(crate::interop::C_TYPES[index]),
+            Ty::Handle(index, _) => Type::named(&self.handles[index].type_name()),
             Ty::Pointer(constant) => Type::applied(
                 if constant {
                     "CConstPointer"
@@ -2120,6 +2127,13 @@ impl<'a> Compiler<'a> {
         };
         if matches!(name.as_str(), "CPointer" | "CConstPointer") && args.len() == 1 {
             return Ok(Ty::Pointer(name == "CConstPointer"));
+        }
+        // A handle keeps the representation its typedef gives it: a 64-bit number
+        // or an address. The nominal name lives only in the source types.
+        if args.is_empty()
+            && let Some(index) = self.handle_ids.get(name).copied()
+        {
+            return Ok(Ty::Handle(index, self.handles[index].representation));
         }
         let key = if crate::types::is_tensor(ty) {
             "native double tensor".into()
@@ -2552,6 +2566,16 @@ impl<'a> Compiler<'a> {
             .iter()
             .map(|module| module.checked.expression_types.iter().cloned().collect())
             .collect();
+        let mut handles = Vec::new();
+        let mut handle_ids = BTreeMap::new();
+        for checked in project.modules.iter() {
+            for (name, handle) in &checked.checked.environment.c_handles {
+                if !handle_ids.contains_key(name) {
+                    handle_ids.insert(name.clone(), handles.len());
+                    handles.push(handle.clone());
+                }
+            }
+        }
         let mut definitions = BTreeMap::new();
         for (module, checked) in project.modules.iter().enumerate() {
             for node in checked
@@ -2647,6 +2671,8 @@ impl<'a> Compiler<'a> {
             display_from: 0,
             process_args: None,
             c_text_calls: BTreeMap::new(),
+            handles,
+            handle_ids,
             python_modules: vec![],
             python_sites: vec![],
             closures: vec![],
@@ -6215,6 +6241,17 @@ impl<'a, 'b> Builder<'a, 'b> {
                         Reference::ScriptBinding(id) if self.compiler.global_bindings.contains_key(&id) => Ok(self.borrow_value(self.compiler.global_bindings[&id].clone())),
                         Reference::ScriptBinding(id) => self.compiler.global_slots.get(&id).copied().map(|slot| self.borrow_value(Value { keepalive: BTreeSet::new(), native: self.slot_type(slot), atom: Atom::Slot(slot), ty: self.ty(node), temporary: false, callable: None })).ok_or_else(|| LocatedDiagnostic { module: self.module, diagnostic: Diagnostic::new("E_NATIVE_CAPTURE", "This script capture needs a closure environment that is not implemented yet.", node.span) }),
                         Reference::Constant(id) => self.constant(&id, &mut BTreeSet::new()),
+                        Reference::Builtin(name) if crate::interop::constant_value(&name).is_some() => {
+                            let value = crate::interop::constant_value(&name).unwrap();
+                            Ok(Value {
+                                keepalive: BTreeSet::new(),
+                                native: Ty::Int,
+                                atom: Atom::Int(value),
+                                ty: Type::named("Int"),
+                                temporary: false,
+                                callable: None,
+                            })
+                        }
                         Reference::Builtin(name) if name == "std.math.PI" || name == "std.math.E" => Ok(Value { keepalive: BTreeSet::new(), native: Ty::Double, atom: Atom::Double(if name.ends_with("PI") { std::f64::consts::PI } else { std::f64::consts::E }), ty: Type::named("double"), temporary: false, callable: None }),
                         Reference::Builtin(name) if name == "std.process.args" => {
                             let native = self.native_type(&self.ty(node), node)?;

@@ -145,6 +145,12 @@ fn c_type(ty: Ty) -> String {
         Ty::Python => "KPython".into(),
         Ty::Owner => "KOwner *".into(),
         Ty::Pointer(constant) => if constant { "const void *" } else { "void *" }.into(),
+        Ty::Handle(_, representation) => match representation {
+            crate::interop::CRepresentation::Int64 => "int64_t",
+            crate::interop::CRepresentation::UInt64 => "uint64_t",
+            crate::interop::CRepresentation::Pointer => "void *",
+        }
+        .into(),
         Ty::ArenaRef(_) => "KArenaRef".into(),
         Ty::Variable => "KVariable".into(),
     }
@@ -173,6 +179,7 @@ fn suffix(ty: Ty) -> String {
             "cpointer"
         }
         .into(),
+        Ty::Handle(index, _) => format!("handle{index}"),
         Ty::ArenaRef(_) => "arenaref".into(),
         Ty::Variable => "variable".into(),
     }

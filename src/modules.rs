@@ -945,6 +945,12 @@ impl Loader {
                     continue;
                 };
                 environment.definitions.extend(imported.definitions.clone());
+                for (name, handle) in &imported.c_handles {
+                    environment
+                        .c_handles
+                        .entry(name.clone())
+                        .or_insert_with(|| handle.clone());
+                }
                 merge_calls(&mut environment.calls, &imported.calls);
                 environment.proofs.extend(&imported.proofs);
                 let Some(names) = node.child(K::ImportNames) else {
@@ -1212,6 +1218,8 @@ fn exported_environment(module: &ModuleCheck, same_package: bool) -> Environment
         definitions: module.checked.environment.definitions.clone(),
         calls: module.checked.environment.calls.clone(),
         proofs: module.checked.environment.proofs.clone(),
+        // A handle in an exported signature must stay understandable to the importer.
+        c_handles: module.checked.environment.c_handles.clone(),
         ..Environment::default()
     };
     for node in &module.parsed.root.children {
@@ -1860,7 +1868,7 @@ fn foreign_import(
         );
         return;
     }
-    let (functions, unsupported) = match crate::interop::read_header(&target, directories) {
+    let header = match crate::interop::read_header(&target, directories) {
         Ok(header) => header,
         Err(message) => {
             diagnostics.push(diag(
@@ -1875,7 +1883,42 @@ fn foreign_import(
     if let Some(path) = crate::interop::header_path(&target, directories) {
         environment.c_headers.insert(target.clone(), path);
     }
-    for function in functions {
+    // A header typedef that names an opaque handle becomes a visible type, so a
+    // signature can say `KuiApp` everywhere the C header says `KuiApp`.
+    for handle in header.handles {
+        let type_name = handle.type_name();
+        if let Some(existing) = environment.c_handles.get(&type_name) {
+            if existing.representation == handle.representation {
+                continue;
+            }
+            diagnostics.push(diag(
+                node,
+                "E_DUPLICATE_IMPORT",
+                &format!("C handle `{}` conflicts with another import.", handle.name),
+                "Import one of the two headers, or rename the typedef in a wrapper.",
+            ));
+            continue;
+        }
+        if let Some(old) = environment.names.get(&handle.name)
+            && *old != type_name
+        {
+            diagnostics.push(diag(
+                node,
+                "E_DUPLICATE_IMPORT",
+                &format!(
+                    "C handle `{}` conflicts with an imported type.",
+                    handle.name
+                ),
+                "Import one of the two headers, or rename the typedef in a wrapper.",
+            ));
+            continue;
+        }
+        environment
+            .names
+            .insert(handle.name.clone(), type_name.clone());
+        environment.c_handles.insert(type_name, handle);
+    }
+    for function in header.functions {
         for ty in function
             .parameters
             .iter()
@@ -1939,7 +1982,45 @@ fn foreign_import(
             },
         );
     }
-    for (name, reason) in unsupported {
+    // A whole-number macro or enum constant sits in the same scope as the header's
+    // functions, as an Int. Two headers that define the same name with the same
+    // value are the same import, as two identical function declarations are.
+    for constant in header.constants {
+        let reference = crate::resolution::Reference::Builtin(format!(
+            "{}:{}:{}",
+            crate::interop::CONSTANT_PREFIX,
+            constant.value,
+            constant.name
+        ));
+        if let Some(existing) = environment.values.get(&constant.name) {
+            if existing.reference.as_ref() == Some(&reference) {
+                continue;
+            }
+            diagnostics.push(diag(
+                node,
+                "E_DUPLICATE_IMPORT",
+                &format!(
+                    "`{}` from `{target}` has the same name as another import.",
+                    constant.name
+                ),
+                "Import one of the two headers, or leave the name out.",
+            ));
+            continue;
+        }
+        environment.values.insert(
+            constant.name.clone(),
+            Symbol {
+                ty: Type::named("Int"),
+                quantified: BTreeSet::new(),
+                mutable: false,
+                visibility: Visibility::Private,
+                access: None,
+                origin: None,
+                reference: Some(reference),
+            },
+        );
+    }
+    for (name, reason) in header.unsupported {
         environment.foreign.entry(name).or_insert(reason);
     }
 }
