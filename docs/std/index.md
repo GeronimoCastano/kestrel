@@ -45,6 +45,8 @@ arguments, and an example whose output is the one Kestrel prints.
 | Module | What it holds | Page |
 |---|---|---|
 | `std.math` | Elementary functions: `exp`, `log`, trigonometry, rounding. | [documented](math.md) |
+| `std.math.symbolic` | Expression trees: build, differentiate, simplify, evaluate, print. | [documented](symbolic.md) |
+| `std.math.dual` | Dual numbers, forward-mode derivatives, gradients and Jacobians. | [documented](dual.md) |
 | `std.linalg` | Matrices, vectors, solves, decompositions. | [documented](linalg.md) |
 | `std.stats` | Statistics over tensors. | [documented](stats.md) |
 | `std.statistics` | Summaries of a `List` of doubles. | [documented](statistics.md) |

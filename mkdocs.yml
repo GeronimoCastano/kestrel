@@ -90,6 +90,8 @@ nav:
           - std.encoding: std/encoding.md
       - Numbers:
           - std.math: std/math.md
+          - std.math.symbolic: std/symbolic.md
+          - std.math.dual: std/dual.md
           - std.random: std/random.md
           - std.complex: std/complex.md
           - std.prob: std/prob.md
