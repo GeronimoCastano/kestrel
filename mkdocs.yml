@@ -92,6 +92,7 @@ nav:
           - std.binary: std/binary.md
           - std.tokenizer: std/tokenizer.md
           - std.image: std/image.md
+          - std.str.text: std/str-text.md
       - Numerics:
           - Overview: std/numeric.md
           - std.numeric.linalg: std/numeric-linalg.md

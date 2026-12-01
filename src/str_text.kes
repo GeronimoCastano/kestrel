@@ -1,0 +1,228 @@
+// std.str.text: text analysis over strings and documents.
+//
+//     import str.text
+//
+//     print("kitten".editDistance("sitting"))      // 3
+//     print("kitten".similarity("sitting"))        // 0.5714285714285714
+//     print("  Hello, world!  ".normalizedWords()) // [hello, world]
+//     print("abc".charNgrams(2)?)                  // [ab, bc]
+//
+//     let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
+//     print(model.search("cat", 2))                // [(2, 0.6053...), (0, 0.5773...)]
+//
+// The edit distance and the character n-grams count graphemes, so an emoji is
+// one character even when its encoding has several code points. Words are letter
+// and digit runs; every other grapheme ends a word, including hyphens and
+// punctuation, and case is folded to lower case.
+//
+// `text.tfidf` builds a bag-of-words model. The inverse document frequency is
+// smoothed: `ln((1 + documents) / (1 + containing)) + 1`, where `containing` is
+// the number of documents that hold the term. A term the corpus does not have
+// has no idf, reported as `0.0`, and a document with no vocabulary term has the
+// empty vector. An empty corpus has no vocabulary and no documents, so every
+// similarity is `0.0` and every search is empty.
+
+import std.math
+
+// The graphemes of `value`, one String each.
+function graphemeList(value : String) : List[String] = [part for part in value.graphemes()]
+
+// The dot product of two L2-normalised document vectors.
+function dotProduct(left : Map[String, double], right : Map[String, double]) : double {
+    let mut total := 0.0
+    for ((term, weight) in left) {
+        let other := match right.get(term) { Some(value) => value, None => 0.0 }
+        total += weight * other
+    }
+    return total
+}
+
+extend String {
+    // The Levenshtein distance over graphemes: the fewest insertions, deletions
+    // and substitutions that turn `text` into `other`. Two rolling rows stand in
+    // for the full matrix.
+    public function editDistance(text : String, other : String) : Int {
+        let left := graphemeList(text)
+        let right := graphemeList(other)
+        let rows := left.length()
+        let columns := right.length()
+        let mut previous : Array[Int] = Array(columns + 1, 0)
+        for (j in range(columns + 1)) {
+            previous[j] = j
+        }
+        let mut current : Array[Int] = Array(columns + 1, 0)
+        for (i in range(1, rows + 1)) {
+            current[0] = i
+            for (j in range(1, columns + 1)) {
+                let cost := if left.at(i - 1) == right.at(j - 1) then 0 else 1
+                let deletion := previous[j] + 1
+                let insertion := current[j - 1] + 1
+                let substitution := previous[j - 1] + cost
+                current[j] = deletion.min(insertion).min(substitution)
+            }
+            for (j in range(columns + 1)) {
+                previous[j] = current[j]
+            }
+        }
+        return previous[columns]
+    }
+
+    // The edit distance divided by the longer grapheme length, taken away from
+    // one. Two empty strings are identical, so their similarity is `1.0`.
+    public function similarity(text : String, other : String) : double {
+        let longer := text.graphemeLength().max(other.graphemeLength())
+        if longer == 0 {
+            return 1.0
+        }
+        return 1.0 - text.editDistance(other).toDouble() / longer.toDouble()
+    }
+
+    // The words of `text`: lower case, with every grapheme that is not a letter
+    // or a digit ending the current word. Runs of whitespace and hyphens split
+    // words the same way, and empty pieces are dropped.
+    public function normalizedWords(text : String) : List[String] {
+        let out : Array[String] = Array.empty()
+        let mut word := ""
+        for (part in text.graphemes()) {
+            if part.isalnum() {
+                word = word + part.toLower()
+            } else if word != "" {
+                out.append(word)
+                word = ""
+            }
+        }
+        if word != "" {
+            out.append(word)
+        }
+        return out.toList()
+    }
+
+    // Every run of `n` consecutive graphemes, in order. `n` below one or above
+    // the grapheme length has no answer, so it is refused by name.
+    public function charNgrams(text : String, n : Int) : List[String] or Error {
+        let parts := graphemeList(text)
+        let count := parts.length()
+        if n < 1 || n > count {
+            return Error(
+                "E_TEXT_NGRAM_RANGE: charNgrams needs n from 1 to " +
+                    count.text() + ", got " + n.text() + ".",
+            )
+        }
+        return [parts.slice(i, i + n).join("") for i in range(count - n + 1)]
+    }
+}
+
+// The words of a document, tokenised the way `String.normalizedWords` does, so
+// a query and the documents it searches share one vocabulary.
+public function words(value : String) : List[String] = value.normalizedWords()
+
+// Every window of `n` consecutive words, joined by one space. A window that
+// does not fit in the list, or `n` below one, gives no n-grams.
+public function wordNgrams(words : List[String], n : Int) : List[String] {
+    let count := words.length()
+    if n < 1 || n > count {
+        return []
+    }
+    return [words.slice(i, i + n).join(" ") for i in range(count - n + 1)]
+}
+
+// A bag-of-words model over a list of documents. Build one with `text.tfidf`.
+public class TfIdf {
+    private final corpus : List[String]
+    private final terms : List[String]
+    private final idfs : Map[String, double]
+    private final documentCount : Int
+
+    private new(documents : List[String]) {
+        this.corpus = documents
+        this.documentCount = documents.length()
+        let containing : MutMap[String, Int] = MutMap()
+        let seen : Array[String] = Array.empty()
+        for (document in documents) {
+            for (word in document.normalizedWords().distinct()) {
+                if !containing.contains(word) {
+                    seen.append(word)
+                }
+                containing.put(word, match containing.get(word) { Some(n) => n + 1, None => 1 })
+            }
+        }
+        let sorted := seen.toList().sorted()
+        let mut table : Map[String, double] = Map()
+        for (term in sorted) {
+            let documentsWithTerm := match containing.get(term) { Some(n) => n, None => 0 }
+            let smoothed := (1 + this.documentCount).toDouble() / (1 + documentsWithTerm).toDouble()
+            table = table.put(term, math.log(smoothed) + 1.0)
+        }
+        this.terms = sorted
+        this.idfs = table
+    }
+
+    // The terms of the corpus, in one deterministic order.
+    public function vocabulary() : List[String] = this.terms
+
+    // The smoothed inverse document frequency of `term`, or `0.0` when the
+    // corpus does not hold it.
+    public function idf(term : String) : double {
+        return match this.idfs.get(term) { Some(value) => value, None => 0.0 }
+    }
+
+    // The term weights of one document: its term counts times the idf, scaled to
+    // unit L2 length. A document with no vocabulary term gives the empty map.
+    public function vector(document : String) : Map[String, double] {
+        let counts : MutMap[String, Int] = MutMap()
+        for (word in document.normalizedWords()) {
+            counts.put(word, match counts.get(word) { Some(n) => n + 1, None => 1 })
+        }
+        let weighted : Array[(String, double)] = Array.empty()
+        let mut norm := 0.0
+        for (term in this.terms) {
+            let count := match counts.get(term) { Some(n) => n, None => 0 }
+            if count > 0 {
+                let weight := count.toDouble() * this.idf(term)
+                weighted.append((term, weight))
+                norm += weight * weight
+            }
+        }
+        let scale := if norm > 0.0 then 1.0 / norm.sqrt() else 0.0
+        let mut result : Map[String, double] = Map()
+        for ((term, weight) in weighted) {
+            result = result.put(term, weight * scale)
+        }
+        return result
+    }
+
+    // The cosine of the two documents' vectors. An empty vector, on either
+    // side, gives `0.0`.
+    public function similarity(left : String, right : String) : double {
+        let first := this.vector(left)
+        if first.keys().length() == 0 {
+            return 0.0
+        }
+        return dotProduct(first, this.vector(right))
+    }
+
+    // Up to `limit` documents with a positive score, best first. A tie goes to
+    // the smaller document index. A query with no known term scores nothing, so
+    // the result is empty.
+    public function search(query : String, limit : Int) : List[(Int, double)] {
+        if limit < 1 {
+            return []
+        }
+        let queryVector := this.vector(query)
+        if queryVector.keys().length() == 0 {
+            return []
+        }
+        let mut scored : List[(Int, double)] = []
+        for (index in range(this.corpus.length())) {
+            let score := dotProduct(queryVector, this.vector(this.corpus.at(index)))
+            if score > 0.0 {
+                scored = scored + [(index, score)]
+            }
+        }
+        return scored.sorted(key = pair => 0.0 - pair[1]).take(limit)
+    }
+}
+
+// Builds the bag-of-words model of `documents`. An empty list is a corpus with
+// no terms.
+public function tfidf(documents : List[String]) : TfIdf = TfIdf(documents)
