@@ -1,12 +1,14 @@
 # std.encoding
 
-Base64, hex, CRC-32 and SHA-256, all over the UTF-8 bytes of a `String`.
+Base64, hex and percent escapes, CRC-32, SHA-256 and HMAC-SHA256 over the
+UTF-8 bytes of a `String`, plus version 4 and version 7 UUIDs.
 
 ```kestrel
 import std.encoding
 
 print(encoding.base64Encode("hello"))    // aGVsbG8=
 print(encoding.hexEncode("hello"))       // 68656c6c6f
+print(encoding.percentEncode("a b&c"))   // a%20b%26c
 print(encoding.crc32("hello"))           // 907060870
 print(encoding.sha256("hello"))
 ```
@@ -51,6 +53,37 @@ error.
 |---|---|
 | `text : String` | The hexadecimal text. |
 
+### `percentEncode(text : String) : String`
+
+RFC 3986 percent encoding. The unreserved characters `A-Z`, `a-z`, `0-9`, `-`,
+`.`, `_` and `~` stay as they are; every other byte becomes `%XX` with uppercase
+hex digits. A space becomes `%20`, not `+`, and `+` itself becomes `%2B`.
+
+| Argument | Meaning |
+|---|---|
+| `text : String` | The text to encode, as UTF-8 bytes. |
+
+```kestrel
+print(encoding.percentEncode("a b&c"))   // a%20b%26c
+print(encoding.percentEncode("café"))    // caf%C3%A9
+```
+
+### `percentDecode(text : String) : String or Error`
+
+Decodes RFC 3986 percent escapes. A `%` that is not followed by two hexadecimal
+digits is an error that names the byte where the escape starts, and decoded
+bytes that are not valid UTF-8 are also an error. A `+` is not a space: it stays
+a `+`.
+
+| Argument | Meaning |
+|---|---|
+| `text : String` | The text with percent escapes. |
+
+```kestrel
+print(encoding.percentDecode("a%20b%26c")?)   // a b&c
+print(encoding.percentDecode("a+b")?)         // a+b
+```
+
 ### `crc32(text : String) : Int`
 
 The CRC-32 checksum, as an unsigned 32-bit value in an `Int`.
@@ -67,10 +100,70 @@ The SHA-256 digest, as 64 lower-case hexadecimal characters.
 |---|---|
 | `text : String` | The text to hash. |
 
+### `hmacSha256(key : String, message : String) : String`
+
+HMAC-SHA256 as RFC 2104 defines it, as 64 lower-case hexadecimal characters.
+The key is hashed first when it is longer than the 64-byte block.
+
+| Argument | Meaning |
+|---|---|
+| `key : String` | The secret key or password. |
+| `message : String` | The message to authenticate. |
+
+```kestrel
+print(encoding.hmacSha256("key", "The quick brown fox jumps over the lazy dog"))
+```
+
+```text
+f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8
+```
+
+### `uuidV4(mut rng : Rng) : String`
+
+A random version 4 UUID in lower-case `8-4-4-4-12` form, with the version nibble
+`4` and the RFC 4122 variant bits `10xx`. The generator advances, so it is
+passed as `mut`.
+
+| Argument | Meaning |
+|---|---|
+| `rng : Rng` | The random generator to advance. |
+
+```kestrel
+import std.random.{Rng}
+
+let mut rng := Rng.seeded(7)
+print(encoding.uuidV4(rng))   // dc281ba4-2a12-4be7-a5ef-e5b8dcfe069d
+```
+
+### `uuidV7(unixMillis : Int, mut rng : Rng) : String`
+
+A version 7 UUID. The first 48 bits are the Unix millisecond timestamp in
+big-endian order; the version nibble is `7` and the rest is random. Two values
+made with increasing timestamps sort in text order, but two values in the same
+millisecond are random and do not.
+
+| Argument | Meaning |
+|---|---|
+| `unixMillis : Int` | Unix time in milliseconds, from 0 to 2^48 - 1. |
+| `rng : Rng` | The random generator to advance. |
+
+```kestrel
+let mut rng := Rng.seeded(7)
+print(encoding.uuidV7(1700000000000, rng))   // 018bcfe5-6800-7be7-a5ef-e5b8dcfe069d
+print(encoding.uuidV7(1700000000001, rng))   // 018bcfe5-6801-77e8-89fb-84e88e33752a
+```
+
 ## Notes
 
 - Every function works on the UTF-8 bytes of the string, so a multi-byte
   character contributes several bytes.
-- `hexDecode(hexEncode(x))` and `base64Decode(base64Encode(x))` return `x`.
-- SHA-256 is in the compiler's own SHA-256 implementation; there is no OpenSSL
-  dependency.
+- `hexDecode(hexEncode(x))`, `base64Decode(base64Encode(x))` and
+  `percentDecode(percentEncode(x))` return `x`.
+- `percentDecode` does not treat `+` as a space. A form body that uses `+` for
+  spaces needs the `+` characters replaced with `%20` before decoding.
+- SHA-256 and HMAC-SHA256 use the compiler's own SHA-256 implementation; there
+  is no OpenSSL dependency.
+- `uuidV7` values sort in text order because the timestamp is the prefix. The
+  random rest is not ordered.
+- The generator in [`std.random`](random.md) is not cryptographically secure, so
+  `uuidV4` and `uuidV7` are suitable as identifiers, not as secrets.

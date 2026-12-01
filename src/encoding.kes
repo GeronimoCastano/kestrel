@@ -1,4 +1,7 @@
-// std.encoding: Base64, hex, CRC-32 and SHA-256 over the UTF-8 bytes of a String.
+// std.encoding: Base64, hex, percent escapes, CRC-32, SHA-256, HMAC-SHA256 and
+// UUIDs over the UTF-8 bytes of a String.
+
+import std.random.{Rng}
 
 const ALPHABET : String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -124,6 +127,50 @@ public function hexDecode(text : String) : String or Error {
     return fromLatin1(parts.join(""))
 }
 
+function nibble(b : Int) : Int =
+    if b >= 48 && b <= 57 then b - 48
+    else if b >= 65 && b <= 70 then b - 55 else if b >= 97 && b <= 102 then b - 87 else -1
+
+// RFC 3986 percent encoding over the UTF-8 bytes: the unreserved set stays as
+// it is and every other byte becomes %XX with uppercase hex digits.
+public function percentEncode(text : String) : String {
+    let parts : Array[String] = Array.empty()
+    for (b in bytesOf(text)) {
+        let keep :=
+            (b >= 65 && b <= 90) ||
+            (b >= 97 && b <= 122) ||
+            (b >= 48 && b <= 57) ||
+            b == 45 || b == 46 || b == 95 || b == 126
+        parts.append(if keep then b.chr() else f"%{b:02X}")
+    }
+    return parts.join("")
+}
+
+// RFC 3986 percent decoding. A `+` stays a `+`; only %XX escapes change.
+public function percentDecode(text : String) : String or Error {
+    let parts : Array[String] = Array.empty()
+    let mut i := 0
+    while i < text.byteLength() {
+        let b := text.byteAt(i)
+        if b == 37 {
+            if i + 2 >= text.byteLength() {
+                return Error(f"Percent escape at byte {i + 1} is incomplete")
+            }
+            let high := nibble(text.byteAt(i + 1))
+            let low := nibble(text.byteAt(i + 2))
+            if high < 0 || low < 0 {
+                return Error(f"Percent escape at byte {i + 1} is not two hexadecimal digits")
+            }
+            parts.append((high * 16 + low).chr())
+            i += 3
+        } else {
+            parts.append(b.chr())
+            i += 1
+        }
+    }
+    return fromLatin1(parts.join(""))
+}
+
 // CRC-32 (IEEE 802.3), as zlib computes it.
 public function crc32(text : String) : Int {
     let mut crc := 4294967295
@@ -206,9 +253,8 @@ const K : List[Int] =
 
 function rotr(x : Int, n : Int) : Int = ((x >> n) | (x << (32 - n))) & 4294967295
 
-// The SHA-256 digest of the text's UTF-8 bytes, as 64 lowercase hex digits.
-public function sha256(text : String) : String {
-    let bytes := bytesOf(text)
+// The SHA-256 digest of a byte list, as 32 bytes.
+function sha256Bytes(bytes : List[Int]) : List[Int] {
     let bits := bytes.length() * 8
     let padded : Array[Int] = Array.empty()
     for (b in bytes) {
@@ -285,5 +331,81 @@ public function sha256(text : String) : String {
         h[7] = (h[7] + hh) & 4294967295
         chunk += 64
     }
-    return h.toList().map(v => f"{v:08x}").join("")
+    let digest : Array[Int] = Array.empty()
+    for (v in h) {
+        for (k in range(4)) {
+            digest.append((v >> (24 - 8 * k)) & 255)
+        }
+    }
+    return digest.toList()
+}
+
+// The SHA-256 digest of the text's UTF-8 bytes, as 64 lowercase hex digits.
+public function sha256(text : String) : String =
+    sha256Bytes(bytesOf(text)).map(b => f"{b:02x}").join("")
+
+const SHA256_BLOCK_SIZE : Int = 64
+
+// HMAC-SHA256, as RFC 2104 defines it: a key longer than one 64-byte block is
+// hashed first, then the key is padded and used for the inner and outer hashes.
+public function hmacSha256(key : String, message : String) : String {
+    let given := bytesOf(key)
+    let compact := if given.length() > SHA256_BLOCK_SIZE then sha256Bytes(given) else given
+    let inner : Array[Int] = Array.empty()
+    let outer : Array[Int] = Array.empty()
+    for (b in compact) {
+        inner.append(b ^ 54)
+        outer.append(b ^ 92)
+    }
+    while inner.length() < SHA256_BLOCK_SIZE {
+        inner.append(54)
+        outer.append(92)
+    }
+    for (b in bytesOf(message)) {
+        inner.append(b)
+    }
+    for (b in sha256Bytes(inner.toList())) {
+        outer.append(b)
+    }
+    return sha256Bytes(outer.toList()).map(b => f"{b:02x}").join("")
+}
+
+function randomBytes(mut rng : Rng) : Array[Int] {
+    let bytes : Array[Int] = Array.empty()
+    for (i in range(16)) {
+        bytes.append(rng.integers(0, 256))
+    }
+    return bytes
+}
+
+function uuidText(bytes : Array[Int]) : String {
+    let parts : Array[String] = Array.empty()
+    for (i in range(16)) {
+        if i == 4 || i == 6 || i == 8 || i == 10 {
+            parts.append("-")
+        }
+        parts.append(f"{bytes[i]:02x}")
+    }
+    return parts.join("")
+}
+
+// A random version 4 UUID: 122 random bits, with version 4 and the RFC 4122
+// variant bits set.
+public function uuidV4(mut rng : Rng) : String {
+    let bytes := randomBytes(rng)
+    bytes[6] = (bytes[6] & 15) | 64
+    bytes[8] = (bytes[8] & 63) | 128
+    return uuidText(bytes)
+}
+
+// A version 7 UUID: a 48-bit big-endian Unix millisecond timestamp followed by
+// random bits, so values with increasing timestamps sort in text order.
+public function uuidV7(unixMillis : Int, mut rng : Rng) : String {
+    let bytes := randomBytes(rng)
+    for (k in range(6)) {
+        bytes[k] = (unixMillis >> (40 - 8 * k)) & 255
+    }
+    bytes[6] = (bytes[6] & 15) | 112
+    bytes[8] = (bytes[8] & 63) | 128
+    return uuidText(bytes)
 }
