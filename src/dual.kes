@@ -32,13 +32,13 @@ public record Dual(value : double, derivative : double) {
 
     public function subtract(other : double) : Dual = Dual(this.value - other, this.derivative)
 
-    public function rightSubtract(left : double) : Dual =
-        Dual(left - this.value, -this.derivative)
+    public function rightSubtract(left : double) : Dual = Dual(left - this.value, -this.derivative)
 
-    public function multiply(other : Dual) : Dual = Dual(
-        this.value * other.value,
-        this.derivative * other.value + this.value * other.derivative,
-    )
+    public function multiply(other : Dual) : Dual =
+        Dual(
+            this.value * other.value,
+            this.derivative * other.value + this.value * other.derivative,
+        )
 
     public function multiply(other : double) : Dual =
         Dual(this.value * other, this.derivative * other)
@@ -62,10 +62,11 @@ public record Dual(value : double, derivative : double) {
 
     public function negate() : Dual = Dual(-this.value, -this.derivative)
 
-    public function power(exponent : double) : Dual = Dual(
-        math.pow(this.value, exponent),
-        exponent * math.pow(this.value, exponent - 1.0) * this.derivative,
-    )
+    public function power(exponent : double) : Dual =
+        Dual(
+            math.pow(this.value, exponent),
+            exponent * math.pow(this.value, exponent - 1.0) * this.derivative,
+        )
 
     public function power(exponent : Int) : Dual = this.power(exponent.toDouble())
 
@@ -73,7 +74,8 @@ public record Dual(value : double, derivative : double) {
     public function pow(exponent : double) : Dual = this.power(exponent)
 
     /// The sine, with derivative $\cos(x) \cdot x'$.
-    public function sin() : Dual = Dual(math.sin(this.value), this.derivative * math.cos(this.value))
+    public function sin() : Dual =
+        Dual(math.sin(this.value), this.derivative * math.cos(this.value))
 
     /// The cosine, with derivative $-\sin(x) \cdot x'$.
     public function cos() : Dual =
@@ -92,8 +94,7 @@ public record Dual(value : double, derivative : double) {
     }
 
     /// The natural logarithm, with derivative $x' / x$.
-    public function log() : Dual =
-        Dual(math.log(this.value), this.derivative / this.value)
+    public function log() : Dual = Dual(math.log(this.value), this.derivative / this.value)
 
     /// The square root, with derivative $x' / (2\sqrt{x})$.
     public function sqrt() : Dual {

@@ -67,8 +67,7 @@ public record Expr(kind : ExprKind) {
 
     public function rightSubtract(left : double) : Expr = Expr(Subtract(Constant(left), this.kind))
 
-    public function rightMultiply(left : double) : Expr =
-        Expr(Multiply(Constant(left), this.kind))
+    public function rightMultiply(left : double) : Expr = Expr(Multiply(Constant(left), this.kind))
 
     public function rightDivide(left : double) : Expr = Expr(Divide(Constant(left), this.kind))
 
@@ -110,21 +109,18 @@ function derivative(kind : ExprKind, name : String) : ExprKind = match kind {
     ExprKind.Variable(found) => if found == name then Constant(1.0) else Constant(0.0),
     Add(left, right) => Add(derivative(left, name), derivative(right, name)),
     Subtract(left, right) => Subtract(derivative(left, name), derivative(right, name)),
-    Multiply(left, right) => Add(
-        Multiply(derivative(left, name), right),
-        Multiply(left, derivative(right, name)),
-    ),
-    Divide(left, right) => Divide(
-        Subtract(
-            Multiply(derivative(left, name), right),
-            Multiply(left, derivative(right, name)),
+    Multiply(left, right) =>
+        Add(Multiply(derivative(left, name), right), Multiply(left, derivative(right, name))),
+    Divide(left, right) =>
+        Divide(
+            Subtract(
+                Multiply(derivative(left, name), right),
+                Multiply(left, derivative(right, name)),
+            ),
+            Multiply(right, right),
         ),
-        Multiply(right, right),
-    ),
-    Power(base, exponent) => Multiply(
-        Multiply(Constant(exponent), Power(base, exponent - 1.0)),
-        derivative(base, name),
-    ),
+    Power(base, exponent) =>
+        Multiply(Multiply(Constant(exponent), Power(base, exponent - 1.0)), derivative(base, name)),
     Negate(inner) => Negate(derivative(inner, name)),
     Sin(inner) => Multiply(Cos(inner), derivative(inner, name)),
     Cos(inner) => Negate(Multiply(Sin(inner), derivative(inner, name))),
@@ -157,21 +153,22 @@ public function simplify(expr : Expr) : Expr {
     return current
 }
 
-function simplifyKind(kind : ExprKind) : ExprKind = match kind {
-    Constant(value) => Constant(value),
-    ExprKind.Variable(name) => ExprKind.Variable(name),
-    Add(left, right) => simplifySum(Add(simplifyKind(left), simplifyKind(right))),
-    Subtract(left, right) => simplifySum(Subtract(simplifyKind(left), simplifyKind(right))),
-    Multiply(left, right) => simplifyProduct(Multiply(simplifyKind(left), simplifyKind(right))),
-    Divide(left, right) => simplifyQuotient(simplifyKind(left), simplifyKind(right)),
-    Power(base, exponent) => simplifyPower(simplifyKind(base), exponent),
-    Negate(inner) => simplifyNegate(simplifyKind(inner)),
-    Sin(inner) => simplifySin(simplifyKind(inner)),
-    Cos(inner) => simplifyCos(simplifyKind(inner)),
-    Exponential(inner) => simplifyExp(simplifyKind(inner)),
-    Log(inner) => simplifyLog(simplifyKind(inner)),
-    Sqrt(inner) => simplifySqrt(simplifyKind(inner)),
-}
+function simplifyKind(kind : ExprKind) : ExprKind =
+    match kind {
+        Constant(value) => Constant(value),
+        ExprKind.Variable(name) => ExprKind.Variable(name),
+        Add(left, right) => simplifySum(Add(simplifyKind(left), simplifyKind(right))),
+        Subtract(left, right) => simplifySum(Subtract(simplifyKind(left), simplifyKind(right))),
+        Multiply(left, right) => simplifyProduct(Multiply(simplifyKind(left), simplifyKind(right))),
+        Divide(left, right) => simplifyQuotient(simplifyKind(left), simplifyKind(right)),
+        Power(base, exponent) => simplifyPower(simplifyKind(base), exponent),
+        Negate(inner) => simplifyNegate(simplifyKind(inner)),
+        Sin(inner) => simplifySin(simplifyKind(inner)),
+        Cos(inner) => simplifyCos(simplifyKind(inner)),
+        Exponential(inner) => simplifyExp(simplifyKind(inner)),
+        Log(inner) => simplifyLog(simplifyKind(inner)),
+        Sqrt(inner) => simplifySqrt(simplifyKind(inner)),
+    }
 
 // A sum is split into one constant and a list of terms, then rebuilt with the
 // first-occurrence order of the bodies.
@@ -207,10 +204,7 @@ function splitSum(kind : ExprKind) : Split = match kind {
     Add(left, right) => {
         let leftPart := splitSum(left)
         let rightPart := splitSum(right)
-        return Split(
-            leftPart.constant + rightPart.constant,
-            leftPart.terms + rightPart.terms,
-        )
+        return Split(leftPart.constant + rightPart.constant, leftPart.terms + rightPart.terms)
     },
     Subtract(left, right) => {
         let leftPart := splitSum(left)
@@ -338,10 +332,7 @@ function splitProduct(kind : ExprKind) : Split = match kind {
     Multiply(left, right) => {
         let leftPart := splitProduct(left)
         let rightPart := splitProduct(right)
-        return Split(
-            leftPart.constant * rightPart.constant,
-            leftPart.terms + rightPart.terms,
-        )
+        return Split(leftPart.constant * rightPart.constant, leftPart.terms + rightPart.terms)
     },
     Constant(value) => Split(value, []),
     Negate(inner) => {
@@ -470,26 +461,17 @@ function simplifyPower(base : ExprKind, exponent : double) : ExprKind {
     }
 }
 
-function simplifyNegate(inner : ExprKind) : ExprKind = match inner {
-    Constant(value) => Constant(-value),
-    Negate(rest) => rest,
-    _ => Negate(inner),
-}
+function simplifyNegate(inner : ExprKind) : ExprKind =
+    match inner { Constant(value) => Constant(-value), Negate(rest) => rest, _ => Negate(inner) }
 
-function simplifySin(inner : ExprKind) : ExprKind = match inner {
-    Constant(value) => Constant(math.sin(value)),
-    _ => Sin(inner),
-}
+function simplifySin(inner : ExprKind) : ExprKind =
+    match inner { Constant(value) => Constant(math.sin(value)), _ => Sin(inner) }
 
-function simplifyCos(inner : ExprKind) : ExprKind = match inner {
-    Constant(value) => Constant(math.cos(value)),
-    _ => Cos(inner),
-}
+function simplifyCos(inner : ExprKind) : ExprKind =
+    match inner { Constant(value) => Constant(math.cos(value)), _ => Cos(inner) }
 
-function simplifyExp(inner : ExprKind) : ExprKind = match inner {
-    Constant(value) => Constant(math.exp(value)),
-    _ => Exponential(inner),
-}
+function simplifyExp(inner : ExprKind) : ExprKind =
+    match inner { Constant(value) => Constant(math.exp(value)), _ => Exponential(inner) }
 
 function simplifyLog(inner : ExprKind) : ExprKind = match inner {
     Constant(value) => if value > 0.0 then Constant(math.log(value)) else Log(inner),
@@ -515,14 +497,15 @@ public function evalAt(expr : Expr, name : String, value : double) : double or E
 
 function evalKind(kind : ExprKind, bindings : Map[String, double]) : double or Error = match kind {
     Constant(value) => value,
-    ExprKind.Variable(name) => match bindings.get(name) {
-        Some(value) => value,
-        None => Error(f"Symbolic: no binding for `{name}`."),
-    },
-    Add(left, right) => evalKind(left, bindings)? + evalKind(right, bindings)?,
-    Subtract(left, right) => evalKind(left, bindings)? - evalKind(right, bindings)?,
-    Multiply(left, right) => evalKind(left, bindings)? * evalKind(right, bindings)?,
-    Divide(left, right) => evalKind(left, bindings)? / evalKind(right, bindings)?,
+    ExprKind.Variable(name) =>
+        match bindings.get(name) {
+            Some(value) => value,
+            None => Error(f"Symbolic: no binding for `{name}`."),
+        },
+    Add(left, right) => evalKind(left, bindings)?+ evalKind(right, bindings)?,
+    Subtract(left, right) => evalKind(left, bindings)?- evalKind(right, bindings)?,
+    Multiply(left, right) => evalKind(left, bindings)?* evalKind(right, bindings)?,
+    Divide(left, right) => evalKind(left, bindings)?/ evalKind(right, bindings)?,
     Power(base, exponent) => math.pow(evalKind(base, bindings)?, exponent),
     Negate(inner) => -evalKind(inner, bindings)?,
     Sin(inner) => math.sin(evalKind(inner, bindings)?),
@@ -534,15 +517,16 @@ function evalKind(kind : ExprKind, bindings : Map[String, double]) : double or E
 
 // Printing. A coefficient sits next to what it multiplies (`2x`), powers use
 // `^`, and parentheses appear only where precedence needs them.
-function precedence(kind : ExprKind) : Int = match kind {
-    Add(_, _) => 1,
-    Subtract(_, _) => 1,
-    Multiply(_, _) => 2,
-    Divide(_, _) => 2,
-    Power(_, _) => 3,
-    Negate(_) => 3,
-    _ => 4,
-}
+function precedence(kind : ExprKind) : Int =
+    match kind {
+        Add(_, _) => 1,
+        Subtract(_, _) => 1,
+        Multiply(_, _) => 2,
+        Divide(_, _) => 2,
+        Power(_, _) => 3,
+        Negate(_) => 3,
+        _ => 4,
+    }
 
 function render(kind : ExprKind, outer : Int) : String {
     let body := piece(kind)
@@ -552,21 +536,22 @@ function render(kind : ExprKind, outer : Int) : String {
     return body
 }
 
-function piece(kind : ExprKind) : String = match kind {
-    Constant(value) => numberText(value),
-    ExprKind.Variable(name) => name,
-    Add(left, right) => render(left, 1) + " + " + render(right, 1),
-    Subtract(left, right) => render(left, 1) + " - " + render(right, 2),
-    Multiply(left, right) => renderProduct(left, right),
-    Divide(left, right) => render(left, 2) + " / " + render(right, 3),
-    Power(base, exponent) => render(base, 4) + "^" + numberText(exponent),
-    Negate(inner) => "-" + render(inner, 2),
-    Sin(inner) => "sin(" + render(inner, 0) + ")",
-    Cos(inner) => "cos(" + render(inner, 0) + ")",
-    Exponential(inner) => "exp(" + render(inner, 0) + ")",
-    Log(inner) => "log(" + render(inner, 0) + ")",
-    Sqrt(inner) => "sqrt(" + render(inner, 0) + ")",
-}
+function piece(kind : ExprKind) : String =
+    match kind {
+        Constant(value) => numberText(value),
+        ExprKind.Variable(name) => name,
+        Add(left, right) => render(left, 1) + " + " + render(right, 1),
+        Subtract(left, right) => render(left, 1) + " - " + render(right, 2),
+        Multiply(left, right) => renderProduct(left, right),
+        Divide(left, right) => render(left, 2) + " / " + render(right, 3),
+        Power(base, exponent) => render(base, 4) + "^" + numberText(exponent),
+        Negate(inner) => "-" + render(inner, 2),
+        Sin(inner) => "sin(" + render(inner, 0) + ")",
+        Cos(inner) => "cos(" + render(inner, 0) + ")",
+        Exponential(inner) => "exp(" + render(inner, 0) + ")",
+        Log(inner) => "log(" + render(inner, 0) + ")",
+        Sqrt(inner) => "sqrt(" + render(inner, 0) + ")",
+    }
 
 function renderProduct(left : ExprKind, right : ExprKind) : String = match left {
     Constant(value) => match right {

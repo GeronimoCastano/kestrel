@@ -1755,7 +1755,9 @@ public class Series {
     // at reads one cell: an Int is a position, as in iat and brackets, and the
     // other keys are labels, as in loc. A position outside the series stops the
     // program, as an Array index does.
-    public function at(position : Int) : Scalar ensures position >= -this.data.size && position < this.data.size {
+    public function at(
+        position : Int,
+    ) : Scalar ensures position >= -this.data.size && position < this.data.size {
         this.iloc(position)
     }
 

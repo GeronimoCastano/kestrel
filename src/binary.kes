@@ -250,10 +250,7 @@ public class BinaryWriter {
 
     // The bytes written so far, in order. A write never removes or reorders one.
     public function toBytes() : Bytes ensures this.partsFit() =
-        match Bytes(this.parts.toList()) {
-            value => value,
-            _ => "".bytes(),
-        }
+        match Bytes(this.parts.toList()) { value => value, _ => "".bytes() }
 
     private function partsFit() : Bool = this.parts.all(b => b >= 0 && b < 256)
 
@@ -281,25 +278,23 @@ public class BinaryWriter {
         this.put(value, 2, true)
     public mut function i16be(value : Int) : void ensures value >= -32768 && value <= 32767 =
         this.put(value, 2, false)
-    public mut function i32le(
-        value : Int,
-    ) : void ensures value >= -2147483648 && value <= 2147483647 = this.put(value, 4, true)
-    public mut function i32be(
-        value : Int,
-    ) : void ensures value >= -2147483648 && value <= 2147483647 = this.put(value, 4, false)
+    public mut function i32le(value : Int,) : void ensures value >= -2147483648 &&
+            value <= 2147483647 =
+        this.put(value, 4, true)
+    public mut function i32be(value : Int,) : void ensures value >= -2147483648 &&
+            value <= 2147483647 =
+        this.put(value, 4, false)
     public mut function i64le(value : Int) : void = this.put(value, 8, true)
     public mut function i64be(value : Int) : void = this.put(value, 8, false)
 
     // The nearest single-precision value, in IEEE-754 binary32. A finite double
     // beyond the binary32 range does not fit, so the postcondition stops the
     // program instead of writing an infinity in its place.
-    public mut function f32le(
-        value : double,
-    ) : void ensures value.isNaN() || !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
+    public mut function f32le(value : double,) : void ensures value.isNaN() ||
+            !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
         this.putBytes(floatBytes(value), true)
-    public mut function f32be(
-        value : double,
-    ) : void ensures value.isNaN() || !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
+    public mut function f32be(value : double,) : void ensures value.isNaN() ||
+            !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
         this.putBytes(floatBytes(value), false)
 
     public mut function f64le(value : double) : void = this.putBytes(doubleBytes(value), true)
@@ -311,15 +306,14 @@ public class BinaryWriter {
 
     // Signed LEB128: the values 0, -1, 1, -2, 2, ... in order, so the largest
     // magnitude a 63-bit encoding holds is -2^62 or 2^62 - 1.
-    public mut function zigzag(
-        value : Int,
-    ) : void ensures value >= -4611686018427387904 && value <= 4611686018427387903 {
-        if value >= 0 {
-            this.putVarint(value * 2)
-        } else {
-            this.putVarint((-value - 1) * 2 + 1)
+    public mut function zigzag(value : Int,) : void ensures value >= -4611686018427387904 &&
+        value <= 4611686018427387903 {
+            if value >= 0 {
+                this.putVarint(value * 2)
+            } else {
+                this.putVarint((-value - 1) * 2 + 1)
+            }
         }
-    }
 
     // The UTF-8 bytes of the text.
     public mut function text(value : String) : void {
@@ -414,8 +408,7 @@ function doubleBytes(value : double) : List[Int] {
         return [0, 0, 0, 0, 0, 0, 248, 127]
     }
     if !value.isFinite() {
-        return if value < 0.0 then [0, 0, 0, 0, 0, 0, 240, 255]
-        else [0, 0, 0, 0, 0, 0, 240, 127]
+        return if value < 0.0 then [0, 0, 0, 0, 0, 0, 240, 255] else [0, 0, 0, 0, 0, 0, 240, 127]
     }
     let negative := if value == 0.0 then 1.0 / value < 0.0 else value < 0.0
     let magnitude := value.abs()
@@ -462,17 +455,18 @@ function doubleBytes(value : double) : List[Int] {
 function doubleFrom(bytes : List[Int]) : double {
     let sign := (bytes.at(7) & 128) != 0
     let field := ((bytes.at(7) & 127) << 4) | ((bytes.at(6) >> 4) & 15)
-    let mantissa := ((bytes.at(6) & 15) << 48) | (bytes.at(5) << 40) |
-        (bytes.at(4) << 32) | (bytes.at(3) << 24) | (bytes.at(2) << 16) |
-        (bytes.at(1) << 8) | bytes.at(0)
-    let magnitude :=
-        if field == 2047 {
-            if mantissa == 0 { 1.0 / 0.0 } else { 0.0 / 0.0 }
-        } else if field == 0 {
-            if mantissa == 0 { 0.0 } else { mantissa.toDouble() * twoTo(-1074) }
-        } else {
-            (1.0 + mantissa.toDouble() / 4503599627370496.0) * twoTo(field - 1023)
-        }
+    let mantissa :=
+        ((bytes.at(6) & 15) << 48) |
+            (bytes.at(5) << 40) |
+            (bytes.at(4) << 32) |
+            (bytes.at(3) << 24) | (bytes.at(2) << 16) | (bytes.at(1) << 8) | bytes.at(0)
+    let magnitude := if field == 2047 {
+        if mantissa == 0 { 1.0 / 0.0 } else { 0.0 / 0.0 }
+    } else if field == 0 {
+        if mantissa == 0 { 0.0 } else { mantissa.toDouble() * twoTo(-1074) }
+    } else {
+        (1.0 + mantissa.toDouble() / 4503599627370496.0) * twoTo(field - 1023)
+    }
     return if sign then -magnitude else magnitude
 }
 
@@ -542,13 +536,12 @@ function floatFrom(bytes : List[Int]) : double {
     let sign := (bytes.at(3) & 128) != 0
     let field := ((bytes.at(3) & 127) << 1) | ((bytes.at(2) >> 7) & 1)
     let mantissa := ((bytes.at(2) & 127) << 16) | (bytes.at(1) << 8) | bytes.at(0)
-    let magnitude :=
-        if field == 255 {
-            if mantissa == 0 { 1.0 / 0.0 } else { 0.0 / 0.0 }
-        } else if field == 0 {
-            if mantissa == 0 { 0.0 } else { mantissa.toDouble() * twoTo(-149) }
-        } else {
-            (1.0 + mantissa.toDouble() / 8388608.0) * twoTo(field - 127)
-        }
+    let magnitude := if field == 255 {
+        if mantissa == 0 { 1.0 / 0.0 } else { 0.0 / 0.0 }
+    } else if field == 0 {
+        if mantissa == 0 { 0.0 } else { mantissa.toDouble() * twoTo(-149) }
+    } else {
+        (1.0 + mantissa.toDouble() / 8388608.0) * twoTo(field - 127)
+    }
     return if sign then -magnitude else magnitude
 }

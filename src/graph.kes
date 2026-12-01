@@ -374,12 +374,7 @@ public function hasCycle[T : Equals + Copy](d : Digraph[T]) : Bool = topological
 // frontier and expanded it, and `frontierPeak` is the largest number of entries the
 // frontier held at once, counting a state again each time a cheaper route reopened it. A
 // start that is already a goal gives `SearchResult([start], 0.0, 0, 0)`.
-public record SearchResult[T](
-    path : List[T],
-    cost : double,
-    expanded : Int,
-    frontierPeak : Int,
-)
+public record SearchResult[T](path : List[T], cost : double, expanded : Int, frontierPeak : Int)
 
 // A plan from an AND/OR search. `Leaf` is a goal that needs no further work; `Branch` is
 // a state whose action must solve every plan in `children`, one for each member of the

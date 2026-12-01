@@ -1,10 +1,10 @@
 // A small, classical machine-learning layer. Models are fitted values: a
 // static fit method returns an immutable-in-spirit object with learned state.
-import std.numeric.linalg
 import std.math
 import std.mlrt.{knnPredict}
-import std.random.{Rng}
+import std.numeric.linalg
 import std.numeric.stats
+import std.random.{Rng}
 
 public class FittedStandardScaler {
     public var means : DynTensor[double]
