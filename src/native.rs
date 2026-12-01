@@ -508,16 +508,17 @@ impl Emitter<'_> {
                     ),
                     _ => false,
                 };
+                // A list reached through a borrow is iterated through its pointer.
                 if scalar_list {
                     format!(
-                        "({}).handle->storage[{}].value",
-                        self.atom(owner),
+                        "{}handle->storage[{}].value",
+                        self.through(owner),
                         self.atom(index)
                     )
                 } else {
                     format!(
-                        "({}).handle->items[{}]->value",
-                        self.atom(owner),
+                        "{}handle->items[{}]->value",
+                        self.through(owner),
                         self.atom(index)
                     )
                 }
@@ -1642,11 +1643,13 @@ impl Emitter<'_> {
                         format!("k_checked_cuint64ToInt_{id}({})", args[0])
                     }
                     "toInt" => format!("((int64_t)({}))", args[0]),
+                    // A JSON number that a decode already proved in range becomes a Nat.
+                    "json.natOfInt" | "json.natOfDouble" => format!("((uint64_t)({}))", args[0]),
                     "checkedAdd" | "checkedSubtract" | "checkedMultiply" | "checkedDivide" => {
                         let Ty::Record(id) = ty else { unreachable!() };
                         format!("k_checked_{name}_{id}({}, {})", args[0], args[1])
                     }
-                    "parseInt" | "parseDouble" | "parseBigInt" | "checkedToInt" => {
+                    "parseInt" | "parseNat" | "parseDouble" | "parseBigInt" | "checkedToInt" => {
                         let Ty::Record(id) = ty else { unreachable!() };
                         format!("k_checked_{name}_{id}({})", args[0])
                     }
@@ -3964,6 +3967,9 @@ fn emit_checked_operations(program: &Program, output: &mut String) {
             }
             crate::types::Type::Named(name, _) if name == "double" => {
                 writeln!(output,"static KRecord_{id} k_checked_bigint_checkedToDouble_{id}(const KBigInt *value) {{double result;if(!k_bigint_to_double(value,&result)) return k_aggregate_{id}_{error}(k_runtime_error(0,K_TEXT(\"BigInt is outside the finite double range\")));return k_aggregate_{id}_{success}(result);}}").unwrap();
+            }
+            crate::types::Type::Named(name, _) if name == "Nat" => {
+                writeln!(output,"static KRecord_{id} k_checked_parseNat_{id}(KString text) {{uint64_t result;if(!k_parse_nat_value(text,&result)) return k_aggregate_{id}_{error}(k_runtime_error(2,k_string_concat(K_TEXT(\"Cannot parse Nat: \"),text)));return k_aggregate_{id}_{success}(result);}}").unwrap();
             }
             crate::types::Type::Named(name, _) if name == "BigInt" => {
                 let Ty::Record(big) = cases[success].fields[0] else {

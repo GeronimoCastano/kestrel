@@ -45,6 +45,9 @@ pub struct Checked {
     pub static_fields: BTreeMap<(String, String), StaticFieldInfo>,
     /// Python calls and attribute reads, keyed by the call or member expression.
     pub python: BTreeMap<Span, PythonOperation>,
+    /// `json.encode` and `json.decode` calls, with the value type the compiler
+    /// writes a traversal for. Entries name the call expression.
+    pub(crate) json_targets: BTreeMap<Span, Type>,
     pub(crate) environment: Environment,
 }
 
@@ -495,6 +498,7 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
             theorem_requirements: BTreeSet::new(),
             theorem_bounds: BTreeMap::new(),
             python: BTreeMap::new(),
+            json_targets: BTreeMap::new(),
             environment: imports,
         };
     }
@@ -539,6 +543,7 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
         }
     }
     checker.finish_to_array();
+    checker.finish_json();
     let expression_types: Vec<(Span, Type)> = std::mem::take(&mut checker.expression_types)
         .into_iter()
         .map(|(span, ty)| (span, checker.inference.resolve(&ty)))
@@ -715,6 +720,7 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
                 (span, operation)
             })
             .collect(),
+        json_targets: checker.json_targets,
         environment: checker.environment,
     };
     // Ownership and contracts run on well-typed files only, so their messages
@@ -983,6 +989,11 @@ struct Checker<'a> {
     constant_initializer: bool,
     static_references: BTreeMap<Span, (String, String)>,
     static_fields: BTreeMap<(String, String), StaticFieldInfo>,
+    /// Calls to `json.encode` and `json.decode`: the call, whether it encodes,
+    /// and the value type the traversal works on.
+    json_calls: Vec<(Span, bool, Type)>,
+    /// The value type of each accepted JSON call, by call span.
+    json_targets: BTreeMap<Span, Type>,
 }
 
 impl<'a> Checker<'a> {
@@ -1097,6 +1108,8 @@ impl<'a> Checker<'a> {
             constant_initializer: false,
             static_references: BTreeMap::new(),
             static_fields: BTreeMap::new(),
+            json_calls: Vec::new(),
+            json_targets: BTreeMap::new(),
         };
         checker.builtins();
         checker
@@ -9866,6 +9879,7 @@ impl Checker<'_> {
             };
         }
         let result = self.apply(node, callable, &arguments, expected);
+        self.note_json_call(node);
         if theorem.is_some() && result != Type::Invalid {
             self.theorem_evidence.insert(node.span);
             return Type::named("Proof");
@@ -11013,6 +11027,223 @@ impl Checker<'_> {
         plain
     }
 
+    /// Whether this imported namespace is the `std.json` module. An import stores
+    /// each member as `alias.name`, so the module shows through its declarations.
+    fn json_namespace(&self, namespace: &str) -> bool {
+        let prefix = format!("{namespace}.");
+        self.environment.values.iter().any(|(name, symbol)| {
+            name.starts_with(&prefix)
+                && match &symbol.ty {
+                    Type::Function(function) => matches!(
+                        &function.callable,
+                        Some(Callable::Declaration { id, .. }) if id.file == "std.json"
+                    ),
+                    Type::Overloaded(functions) => functions.iter().any(|function| {
+                        matches!(
+                            &function.callable,
+                            Some(Callable::Declaration { id, .. }) if id.file == "std.json"
+                        )
+                    }),
+                    _ => false,
+                }
+        })
+    }
+
+    /// `json.encode` and `json.decode` are compiler builtins: the compiler writes
+    /// their bodies from the value's static type, which no Kestrel declaration can
+    /// express. `decode` takes its target type from the expected type.
+    fn json_member(&mut self, node: &Node, name: &str) -> Type {
+        if self.direct_callee != Some(node.span) {
+            self.error(
+                node,
+                "E_JSON_CALL",
+                format!("json.{name} is written by the compiler and must be called directly."),
+                "Call it as json.encode(value) or json.decode(text).",
+            );
+            return Type::Invalid;
+        }
+        let parameter = |name: &str, ty: Type| Parameter {
+            name: Some(name.into()),
+            ty,
+            default: false,
+            passing: Passing::Borrow,
+        };
+        let (parameters, result) = if name == "encode" {
+            (
+                vec![parameter("value", Type::Parameter("T".into()))],
+                Type::named("String"),
+            )
+        } else {
+            (
+                vec![parameter("text", Type::named("String"))],
+                Type::union(Type::Parameter("T".into()), Type::named("Error")),
+            )
+        };
+        let mut function =
+            match Type::function(parameters.iter().map(|p| p.ty.clone()).collect(), result) {
+                Type::Function(function) => function,
+                _ => unreachable!(),
+            };
+        function.parameters = parameters;
+        function.callable = Some(Callable::Builtin(format!("std.json.{name}")));
+        Type::Function(function)
+    }
+
+    /// Records the value type of a `json.encode` or `json.decode` call. It is
+    /// checked in `finish_json`, once the whole file's inference settles.
+    fn note_json_call(&mut self, node: &Node) {
+        let Some(call) = self.resolved_calls.get(&node.span) else {
+            return;
+        };
+        let (encode, ty) = match &call.target {
+            Callable::Builtin(name) if name == "std.json.encode" => {
+                (true, call.type_arguments.get("T").cloned())
+            }
+            Callable::Builtin(name) if name == "std.json.decode" => {
+                (false, call.type_arguments.get("T").cloned())
+            }
+            _ => return,
+        };
+        self.json_calls
+            .push((node.span, encode, ty.unwrap_or(Type::Invalid)));
+    }
+
+    /// Rejects a JSON call whose value type has no JSON form, and keeps the target
+    /// type for lowering. A record with a class field is refused here too.
+    fn finish_json(&mut self) {
+        for (span, encode, ty) in std::mem::take(&mut self.json_calls) {
+            let ty = self.inference.resolve(&ty);
+            if ty == Type::Invalid {
+                continue;
+            }
+            let unknown = {
+                let mut open = false;
+                ty.map(&mut |part| {
+                    if matches!(part, Type::Variable(_))
+                        || matches!(part, Type::Parameter(name) if !name.is_empty())
+                    {
+                        open = true;
+                    }
+                    None
+                });
+                open
+            };
+            if unknown {
+                let name = if encode { "encode" } else { "decode" };
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        "E_JSON_TARGET",
+                        format!("json.{name} needs a concrete type, and this one is not known yet."),
+                        span,
+                    )
+                    .with_hint(if encode {
+                        "Annotate the value, for example `let n : Int := 1`."
+                    } else {
+                        "Annotate the result, for example `let p : Point or Error := json.decode(text)`."
+                    }),
+                );
+                continue;
+            }
+            if let Err(reason) = self.json_form(&ty, encode, &mut BTreeSet::new()) {
+                let name = if encode { "encode" } else { "decode" };
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        "E_JSON_TYPE",
+                        format!("json.{name} does not support {reason}."),
+                        span,
+                    )
+                    .with_hint("Supported: Int, Nat, double, Bool, String, Option, List, Set, a Map with String keys, tuples, and records and enums of these."),
+                );
+                continue;
+            }
+            let ty = match ty {
+                Type::Borrow(inner) | Type::StoredView(inner) => *inner,
+                other => other,
+            };
+            self.json_targets.insert(span, ty);
+        }
+    }
+
+    /// Why a value of this type has no JSON form, or `Ok` when it has one.
+    fn json_form(
+        &self,
+        ty: &Type,
+        encode: bool,
+        seen: &mut BTreeSet<String>,
+    ) -> std::result::Result<(), String> {
+        match ty {
+            Type::Named(name, args) => match name.as_str() {
+                "Int" | "Nat" | "double" | "Bool" | "String" if args.is_empty() => Ok(()),
+                "Option" | "List" | "Set" if args.len() == 1 => {
+                    self.json_form(&args[0], encode, seen)
+                }
+                "Map" if args.len() == 2 => {
+                    if args[0] != Type::named("String") {
+                        return Err(format!(
+                            "`{ty}`, because a Map becomes an object only with String keys"
+                        ));
+                    }
+                    self.json_form(&args[1], encode, seen)
+                }
+                _ => self.json_named(ty, name, args, encode, seen),
+            },
+            Type::Tuple(parts) => {
+                for part in parts {
+                    self.json_form(part, encode, seen)?;
+                }
+                Ok(())
+            }
+            Type::Borrow(inner) | Type::StoredView(inner) => {
+                if !encode {
+                    return Err(format!("`{ty}`"));
+                }
+                self.json_form(inner, encode, seen)
+            }
+            Type::Parameter(_) | Type::Rigid(_) | Type::Variable(_) => {
+                Err("a type that is not known yet".into())
+            }
+            Type::Function(_) | Type::Overloaded(_) => Err("a function value".into()),
+            other => Err(format!("`{other}`")),
+        }
+    }
+
+    fn json_named(
+        &self,
+        ty: &Type,
+        name: &str,
+        args: &[Type],
+        encode: bool,
+        seen: &mut BTreeSet<String>,
+    ) -> std::result::Result<(), String> {
+        if !seen.insert(ty.to_string()) {
+            return Ok(());
+        }
+        let Some(definition) = self.environment.definitions.get(name) else {
+            return Err(format!("`{ty}`"));
+        };
+        if definition.kind != K::Enum && !definition.record {
+            return Err(format!("the class `{ty}`"));
+        }
+        let substitutions = definition
+            .parameters
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        if definition.kind == K::Enum {
+            for variant in &definition.variants {
+                for field in &variant.fields {
+                    self.json_form(&field.replace_parameters(&substitutions), encode, seen)?;
+                }
+            }
+            return Ok(());
+        }
+        for field in definition.fields.values() {
+            self.json_form(&field.replace_parameters(&substitutions), encode, seen)?;
+        }
+        Ok(())
+    }
+
     fn member(&mut self, node: &Node) -> Type {
         let name = self.text(&node.children[1]).to_owned();
         let receiver = if node.children[0].kind == K::Name
@@ -11050,6 +11281,9 @@ impl Checker<'_> {
                 || self.environment.names.contains_key(&qualified)
             {
                 return self.lookup(node, &qualified, self.member_expected.clone().as_ref());
+            }
+            if matches!(name.as_str(), "encode" | "decode") && self.json_namespace(namespace) {
+                return self.json_member(node, &name);
             }
             self.error(
                 node,

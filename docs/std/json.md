@@ -85,9 +85,122 @@ text as `stringify`.
 print(json.pretty(value, indent = 4))
 ```
 
+### `encode(value : T) : String`
+
+Writes `value` as compact JSON text. `T` is the static type of the argument, and
+the compiler builds the traversal from it.
+
+| Argument | Meaning |
+|---|---|
+| `value : T` | The value to write; any type in the table below. |
+
+```kestrel
+record Point(x : Int, y : Int)
+
+print(json.encode(Point(1, 2)))
+print(json.encode([1, 2, 3]))
+```
+
+```text
+{"x":1,"y":2}
+[1,2,3]
+```
+
+An enum keeps its case name. A case without payloads writes that name as a
+string; a case with payloads writes an object whose one key holds the payloads as
+an array.
+
+```kestrel
+enum Shape { Dot, Circle(double), Rect(double, double) }
+
+print(json.encode(Shape.Dot))
+print(json.encode(Shape.Circle(2.5)))
+```
+
+```text
+"Dot"
+{"Circle":[2.5]}
+```
+
+The written names are the field names and the case names. `json.encode` refuses
+a type with no JSON form at check time (`E_JSON_TYPE`): a class, a function
+value, an `Array`, or a `Map` whose keys are not `String`.
+
+### `decode(text : String) : T or Error`
+
+Reads `text` as `T`. Kestrel calls cannot take type arguments, so the target type
+comes from the expected type of the expression.
+
+| Argument | Meaning |
+|---|---|
+| `text : String` | The JSON text. |
+
+```kestrel
+record Point(x : Int, y : Int)
+
+let decoded : Point or Error := json.decode("{\"x\": 1, \"y\": 2}")
+let p := decoded?
+print(p.x + p.y)
+```
+
+```text
+3
+```
+
+Without an expected type the compiler reports `E_JSON_TARGET` and asks for the
+annotation. Decoding is strict. A missing field, an unknown field, a wrong JSON
+kind, a number out of range for `Int`, a string that is not a number for `Int`,
+and malformed text each return a `RuntimeError.Message` error.
+
+```kestrel
+let bad : Point or Error := json.decode("{\"x\": 1}")
+print(match bad {
+    RuntimeError.Message(message) => message,
+    _ => "no error",
+})
+```
+
+```text
+JSON: Point is missing field "y".
+```
+
+## The JSON form of each type
+
+| Kestrel type | JSON |
+|---|---|
+| `Int`, `Nat` | a number, or a string past the exact double range |
+| `double` | a number |
+| `Bool` | `true` or `false` |
+| `String` | a string |
+| `Option[T]` | `null` for `None`, the item itself for `Some` |
+| `List[T]`, `Set[T]` | an array |
+| `Map[String, T]` | an object |
+| a tuple | an array of its items |
+| a record | an object with one member per field |
+| an enum | the case name for a case without payloads, otherwise an object whose one key holds the payload array |
+
+### Integers past the exact double range
+
+`Json` stores a number as `double`, which holds every integer up to
+$2^{53} - 1 = 9007199254740991$ exactly. An `Int` or `Nat` outside that range is
+written as a JSON string, and `decode` accepts both the number and the string.
+
+```kestrel
+print(json.encode(9007199254740992))
+let n : Int or Error := json.decode("\"9007199254740992\"")
+print(n?)
+```
+
+```text
+"9007199254740992"
+9007199254740992
+```
+
 ## Notes
 
 - Keys are ordinary strings; a duplicate key stays in the list of fields rather
-  than replacing the earlier one.
+  than replacing the earlier one. A repeated field name takes the last value when
+  a record or a `Map` reads the object.
+- `Some(None)` and `None` both write `null`, so a decode cannot tell them apart.
 - `stringify` escapes what JSON requires and leaves other characters as they are,
   so the output is UTF-8 text rather than ASCII with `\u` escapes.
