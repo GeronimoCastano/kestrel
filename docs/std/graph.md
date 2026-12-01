@@ -375,6 +375,7 @@ expanded, and a goal leaf costs nothing.
 group are tried in list order, and a tie in plan cost goes to the earlier
 alternative. A state already on the current path is not entered again, so a
 cycle cannot make the search run forever; `None` means no finite plan exists.
+A root that is already a goal gives `Some(Leaf(root))`.
 
 ```kestrel
 function done(s : String) : Bool = s == "clean" || s == "paint"
