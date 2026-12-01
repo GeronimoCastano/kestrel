@@ -98,6 +98,7 @@ nav:
           - std.linalg: std/linalg.md
           - std.stats: std/stats.md
           - std.statistics: std/statistics.md
+          - std.numeric.ode: std/numeric-ode.md
       - Data and learning:
           - std.kesdas:
               - Guide: std/kesdas.md

@@ -50,6 +50,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.linalg` | Matrices, vectors, solves, decompositions. | [documented](linalg.md) |
 | `std.stats` | Statistics over tensors. | [documented](stats.md) |
 | `std.statistics` | Summaries of a `List` of doubles. | [documented](statistics.md) |
+| `std.numeric.ode` | Ordinary differential equations: fixed-step and adaptive solvers, systems, and event stops. | [documented](numeric-ode.md) |
 | `std.prob` | Probability distributions and their sampling. | [documented](prob.md) |
 | `std.random` | Random numbers and seeded generators. | [documented](random.md) |
 | `std.complex` | Double-precision complex numbers. | [documented](complex.md) |
