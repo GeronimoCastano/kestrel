@@ -159,8 +159,19 @@ pub fn known_names(checked: &Checked) -> Vec<KnownName> {
 
 /// The fields and methods of `class`, or nothing when the checker recorded no
 /// such definition.
+///
+/// A definition from another module is filed under its qualified id, so the
+/// visible-name table names the one the buffer can write.
 pub fn members_of(checked: &Checked, class: &str) -> Vec<Member> {
-    let Some(definition) = checked.environment.definitions.get(class) else {
+    let definitions = &checked.environment.definitions;
+    let definition = definitions.get(class).or_else(|| {
+        checked
+            .environment
+            .names
+            .get(class)
+            .and_then(|id| definitions.get(id))
+    });
+    let Some(definition) = definition else {
         return vec![];
     };
     let mut members = vec![];

@@ -82,8 +82,11 @@ the fields and methods of the class the receiver resolves to. When the receiver
 does not resolve to a class, the server offers nothing rather than a guess.
 
 The server does not check a buffer with a syntax error, because the checker
-needs a complete program. Hover and completion therefore have less to say until
-the syntax closes again, while formatting and the outline keep working.
+needs a complete program. Completion after a dot is the exception: the server
+checks a copy of the buffer with a placeholder name after the dot, which leaves
+the receiver where it was and gives the checker a complete program to read.
+Hover and the rest of completion wait until the syntax closes again, while
+formatting and the outline keep working.
 
 ## Neovim
 

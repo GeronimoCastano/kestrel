@@ -492,42 +492,54 @@ impl Server {
         };
         let source = SourceFile::new(uri, &text);
         let offset = position_to_offset(&source, position);
+        if let Some(receiver) = member_receiver(&text, offset) {
+            let items = self.members_after_dot(uri, &text, offset, receiver);
+            return json!({"isIncomplete": false, "items": items});
+        }
         let Some(module) = self.checked(uri, &text) else {
             return json!({"isIncomplete": false, "items": []});
         };
-        let items = match member_receiver(&text, offset) {
-            Some(receiver) => hover::class_at(&module.parsed, &module.checked, receiver)
-                .map(|class| {
-                    hover::members_of(&module.checked, &class)
-                        .into_iter()
-                        .map(|member| {
-                            json!({
-                                "label": member.name,
-                                "kind": if member.callable { COMPLETION_METHOD } else { COMPLETION_FIELD },
-                                "detail": member.text,
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            None => {
-                let mut items = KEYWORDS
-                    .iter()
-                    .map(|keyword| {
-                        json!({"label": keyword, "kind": COMPLETION_KEYWORD})
-                    })
-                    .collect::<Vec<_>>();
-                items.extend(hover::known_names(&module.checked).into_iter().map(|name| {
-                    json!({
-                        "label": name.name,
-                        "kind": completion_kind(name.kind),
-                        "detail": name.text,
-                    })
-                }));
-                items
-            }
-        };
+        let mut items = KEYWORDS
+            .iter()
+            .map(|keyword| json!({"label": keyword, "kind": COMPLETION_KEYWORD}))
+            .collect::<Vec<_>>();
+        items.extend(hover::known_names(&module.checked).into_iter().map(|name| {
+            json!({
+                "label": name.name,
+                "kind": completion_kind(name.kind),
+                "detail": name.text,
+            })
+        }));
         json!({"isIncomplete": false, "items": items})
+    }
+
+    /// The fields and methods of the receiver that ends at the cursor's dot.
+    ///
+    /// A buffer that ends in `p.` has a syntax error, so the checker has no
+    /// types for it. Checking a copy with a placeholder name after the dot
+    /// leaves everything up to the dot where it was, and the type the checker
+    /// gives the receiver there is its own answer for the real buffer.
+    fn members_after_dot(
+        &mut self,
+        uri: &str,
+        text: &str,
+        offset: usize,
+        receiver: usize,
+    ) -> Vec<Value> {
+        if let Some(module) = self.checked(uri, text) {
+            let members = members_of(module, receiver);
+            if !members.is_empty() {
+                return members;
+            }
+        }
+        let Some(rest) = text.get(offset..) else {
+            return vec![];
+        };
+        let patched = format!("{}placeholder{rest}", &text[..offset]);
+        match self.checked(uri, &patched) {
+            Some(module) => members_of(module, receiver),
+            None => vec![],
+        }
     }
 
     /// The buffer as the client sees it, or the file on disk when it has not
@@ -612,6 +624,23 @@ fn is_record(parsed: &crate::Parsed, node: &Node) -> bool {
     node.children
         .iter()
         .any(|child| child.kind == K::Modifier && parsed.source.slice(child.span) == "record")
+}
+
+/// The completion items for the class the receiver at `offset` resolves to.
+fn members_of(module: &ModuleCheck, offset: usize) -> Vec<Value> {
+    let Some(class) = hover::class_at(&module.parsed, &module.checked, offset) else {
+        return vec![];
+    };
+    hover::members_of(&module.checked, &class)
+        .into_iter()
+        .map(|member| {
+            json!({
+                "label": member.name,
+                "kind": if member.callable { COMPLETION_METHOD } else { COMPLETION_FIELD },
+                "detail": member.text,
+            })
+        })
+        .collect()
 }
 
 fn completion_kind(kind: hover::NameKind) -> u64 {

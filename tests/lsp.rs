@@ -478,3 +478,76 @@ fn a_closed_input_ends_the_server() {
         .unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
+
+#[test]
+fn completion_after_a_dot_lists_the_class_members() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "member.kes");
+    // The buffer ends in `p.`, so it does not parse. The members still have to
+    // be the ones the checker recorded for `Point`.
+    let text = concat!(
+        "class Point {\n",
+        "    new(x : Int) {\n",
+        "        final this.x : Int := x\n",
+        "    }\n",
+        "    public function get() : Int = this.x\n",
+        "}\n",
+        "\n",
+        "function f(p : Point) : Int = p.",
+    );
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 7, "character": 32},
+        }),
+    );
+    let items = response["result"]["items"].as_array().expect("a list");
+    let found = items
+        .iter()
+        .map(|item| {
+            (
+                item["label"].as_str().unwrap().to_owned(),
+                item["kind"].as_u64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    // A method is 2 and a field is 5.
+    assert_eq!(found, vec![("get".into(), 2), ("x".into(), 5)]);
+    // Anywhere else the list is the keywords and the names in scope. A buffer
+    // that parses is needed for the second half: the checker stops at the first
+    // syntax error, so a broken buffer offers keywords only.
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "class Point {\n    new() { final this.x : Int := 0 }\n}\n"}],
+        }),
+    );
+    let response = client.request(
+        3,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": 0},
+        }),
+    );
+    let items = response["result"]["items"].as_array().expect("a list");
+    assert!(
+        items
+            .iter()
+            .any(|item| item["label"] == "function" && item["kind"] == 14),
+        "a keyword is offered"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item["label"] == "Point" && item["kind"] == 7),
+        "a class in scope is offered"
+    );
+    assert_eq!(client.finish(), 0);
+}
