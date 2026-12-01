@@ -80,7 +80,7 @@
           ],
           "default": "always",
           "markdownDescription": "When to show the gray parameter names at call arguments, such as `value =`. Run **Kestrel: Cycle Parameter Name Hints** to switch between modes.",
-          "order": 5
+          "order": 6
         },
         "kestrel.inlayHints.parameterNameStyle": {
           "type": "string",
@@ -94,13 +94,13 @@
           ],
           "default": "equals",
           "markdownDescription": "How a parameter name is written before its argument.",
-          "order": 6
+          "order": 7
         },
         "kestrel.inlayHints.skipMatchingNames": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Hide a parameter name when the argument is already a name of the same spelling, as in `value(value)`.",
-          "order": 7
+          "order": 8
         },
         "kestrel.inlayHints.minimumArguments": {
           "type": "number",
@@ -108,13 +108,13 @@
           "minimum": 1,
           "maximum": 10,
           "markdownDescription": "Show parameter names only for calls with at least this many arguments.",
-          "order": 8
+          "order": 9
         },
         "kestrel.inlayHints.types": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Show gray inferred types after `let` and `var` names, such as `tree : Node[Int]`.",
-          "order": 9
+          "order": 10
         },
         "kestrel.proofState.enabled": {
           "type": "boolean",
@@ -138,6 +138,12 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Expand `\\in`, `\\mem`, `\\subseteq`, `\\cup`, `\\cap`, `\\compl`, `\\forall`, `\\exists`, `\\to`, `\\larr`, `\\leftarrow`, `\\ot`, `\\iff`, `\\land`, `\\lor`, `\\not`, `\\neg`, `\\notin`, `\\ge`, `\\le` and `\\ne` into their symbols when you type a space. The parser also accepts these spellings directly."
+        },
+        "kestrel.useLanguageServer": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run `kestrel lsp` for diagnostics, hover, completion, formatting and document symbols. The server uses the binary named by `kestrel.compilerPath`, or `kestrel` on the `PATH`. Turn off to use the extension's own providers and one compiler check per edit.",
+          "order": 5
         }
       }
     },
