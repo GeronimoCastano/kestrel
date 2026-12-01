@@ -27,7 +27,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.graph` | Graphs and digraphs: traversals, shortest paths, components, cycles. | [documented](graph.md) |
 | `std.nat` | Natural numbers as structural functions, for proofs by induction. | [documented](nat.md) |
 | `std.real` | `Real`, an alias for `double`. | [documented](real.md) |
-| `std.test` | Assertions and helpers for `@test` functions. | [documented](test.md) |
+| `std.test` | Assertions and helpers for `@test`, `@property` and `@bench` functions. | [documented](test.md) |
 
 ## Text and data
 

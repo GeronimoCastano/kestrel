@@ -100,6 +100,7 @@ fn run() -> Result<bool, String> {
             | "completions"
             | "session"
             | "test"
+            | "bench"
             | "notebook"
             | "serve"
             | "goals"
@@ -127,6 +128,13 @@ fn run() -> Result<bool, String> {
     let mut jobs = None;
     let mut timeout = None;
     let mut timeout_given = false;
+    let mut cases = None;
+    let mut seed = None;
+    let mut iterations = None;
+    let mut warmup = None;
+    let mut baseline: Option<PathBuf> = None;
+    let mut max_regression = None;
+    let mut markdown = false;
     let mut line = None;
     let mut column = None;
     let mut json = false;
@@ -140,7 +148,7 @@ fn run() -> Result<bool, String> {
     let mut format_version = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--filter" if command == "test" => {
+            "--filter" if matches!(command.as_str(), "test" | "bench") => {
                 filter = Some(args.next().ok_or("--filter needs some text to match.")?)
             }
             "--jobs" if command == "test" => {
@@ -175,6 +183,55 @@ fn run() -> Result<bool, String> {
                         })?,
                 );
             }
+            "--cases" if command == "test" => {
+                let value = args.next().ok_or("--cases needs a number of cases.")?;
+                cases = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|count| *count > 0)
+                        .ok_or(format!("`{value}` is not a positive number of cases."))?,
+                );
+            }
+            "--seed" if command == "test" => {
+                let value = args.next().ok_or("--seed needs a number.")?;
+                seed = Some(
+                    parse_seed(&value)
+                        .ok_or(format!("`{value}` is not an unsigned 64-bit seed."))?,
+                );
+            }
+            "--iterations" if command == "bench" => {
+                let value = args.next().ok_or("--iterations needs a number of calls.")?;
+                iterations = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|count| *count > 0)
+                        .ok_or(format!("`{value}` is not a positive number of iterations."))?,
+                );
+            }
+            "--warmup" if command == "bench" => {
+                let value = args.next().ok_or("--warmup needs a number of calls.")?;
+                warmup = Some(
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| format!("`{value}` is not a number of warmup calls."))?,
+                );
+            }
+            "--baseline" if command == "bench" => {
+                baseline = Some(args.next().ok_or("--baseline needs a file path.")?.into())
+            }
+            "--max-regression" if command == "bench" => {
+                let value = args.next().ok_or("--max-regression needs a percentage.")?;
+                max_regression = Some(
+                    value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|percent| percent.is_finite() && *percent >= 0.0)
+                        .ok_or(format!("`{value}` is not a non-negative percentage."))?,
+                );
+            }
+            "--markdown" if command == "bench" => markdown = true,
             "--" if matches!(command.as_str(), "run" | "session") => {
                 script_args.extend(args);
                 break;
@@ -209,7 +266,7 @@ fn run() -> Result<bool, String> {
                         .map_err(|_| "--column needs a positive number.")?,
                 )
             }
-            "--json" if matches!(command.as_str(), "goals" | "doctor") => json = true,
+            "--json" if matches!(command.as_str(), "goals" | "doctor" | "bench") => json = true,
             "--port" if command == "game" => {
                 port = Some(
                     args.next()
@@ -244,6 +301,21 @@ fn run() -> Result<bool, String> {
             _ if arg.starts_with('-') => return Err(format!("Unknown option `{arg}`.")),
             _ => paths.push(arg),
         }
+    }
+    if command != "test" && (cases.is_some() || seed.is_some()) {
+        return Err("--cases and --seed belong to kestrel test.".into());
+    }
+    if command != "bench"
+        && (iterations.is_some()
+            || warmup.is_some()
+            || baseline.is_some()
+            || max_regression.is_some()
+            || markdown)
+    {
+        return Err(
+            "--iterations, --warmup, --baseline, --max-regression and --markdown belong to kestrel bench."
+                .into(),
+        );
     }
     if command == "fmt" {
         if project
@@ -348,7 +420,7 @@ fn run() -> Result<bool, String> {
     if command == "test" {
         if project || tree || paths.len() > 1 || output.is_some() || emit_c.is_some() {
             return Err(
-                "test takes an optional package folder, --filter, --jobs, --timeout and --link."
+                "test takes an optional package folder, --filter, --cases, --seed, --jobs, --timeout and --link."
                     .into(),
             );
         }
@@ -367,7 +439,50 @@ fn run() -> Result<bool, String> {
                 .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get())),
             libraries,
         };
-        return kestrel::testing::run(&folder, &options, &mut io::stdout());
+        let properties = kestrel::testing::PropertyOptions {
+            cases: cases.unwrap_or(kestrel::testing::DEFAULT_CASES),
+            seed: seed.unwrap_or(kestrel::testing::DEFAULT_SEED),
+        };
+        return kestrel::testing::run_with(&folder, &options, &properties, &mut io::stdout());
+    }
+    if command == "bench" {
+        if json && markdown {
+            return Err("`--json` and `--markdown` exclude each other.".into());
+        }
+        if max_regression.is_some() && baseline.is_none() {
+            return Err("--max-regression needs --baseline.".into());
+        }
+        if project
+            || tree
+            || notebook
+            || paths.len() > 1
+            || output.is_some()
+            || emit_c.is_some()
+            || !script_args.is_empty()
+        {
+            return Err(
+                "bench takes an optional package folder, --filter, --iterations, --warmup, --baseline, --max-regression, --json, --markdown and --link."
+                    .into(),
+            );
+        }
+        let folder = paths.first().map(PathBuf::from).unwrap_or(root);
+        let format = if json {
+            kestrel::testing::bench::Format::Json
+        } else if markdown {
+            kestrel::testing::bench::Format::Markdown
+        } else {
+            kestrel::testing::bench::Format::Plain
+        };
+        let options = kestrel::testing::bench::Options {
+            filter,
+            iterations: iterations.unwrap_or(100),
+            warmup: warmup.unwrap_or(10),
+            baseline,
+            max_regression: max_regression.unwrap_or(5.0),
+            format,
+            libraries,
+        };
+        return kestrel::testing::bench::run(&folder, &options, &mut io::stdout());
     }
     if command == "notebook" {
         if project || tree || !paths.is_empty() || output.is_some() || emit_c.is_some() {
@@ -952,11 +1067,23 @@ fn native_command(
     }
 }
 
+/// Parses a seed written in decimal or with a `0x` prefix.
+fn parse_seed(text: &str) -> Option<u64> {
+    let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(hex) => (hex, 16),
+        None => (text, 10),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    u64::from_str_radix(digits, radix).ok()
+}
+
 fn help() {
     println!(
         "Kestrel compiler (compiler and native session)\n\nUsage:\n  kestrel session [--root DIRECTORY] [--link LIBRARY] [-- ARG...]\n  kestrel notebook [--root DIRECTORY] [--link LIBRARY]\n  kestrel serve [--root DIRECTORY]
   kestrel goals [--root DIRECTORY] [--line N] [--column N] [--json] FILE
-  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [-o EXECUTABLE] [--emit-c FILE] [--link LIBRARY] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER] [--filter TEXT] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
-input as an unsaved version of FILE, so project-local imports resolve.\n\nparse checks grammar only. check resolves imports and checks supported\nnames and types, effects, mutation permissions, moves, borrows, contracts,\nfiles and tasks. build and run compile the supported native subset using\nClang. session keeps live values and runs each entry once; :quit ends it.\n:test [FILTER] runs saved package tests without clearing session values.\ntest runs the @test functions in a package's tests folder, each in its own\nprocess. new writes a package folder with a manifest, an entry point, a module and a test. fmt rewrites files in place; --check names files that differ and\nexits 1, and --stdin reads standard input. completions prints a script for bash,\nzsh or fish. doctor reports the tools, install layout, PATH, cache, lock and editor extension without changing anything.\nSee README.md for current limits."
+  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [-o EXECUTABLE] [--emit-c FILE] [--link LIBRARY] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER] [--filter TEXT] [--cases N] [--seed N] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY]\n  kestrel bench [FOLDER] [--filter TEXT] [--iterations N] [--warmup N] [--baseline FILE] [--max-regression PCT] [--json|--markdown] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
+input as an unsaved version of FILE, so project-local imports resolve.\n\nparse checks grammar only. check resolves imports and checks supported\nnames and types, effects, mutation permissions, moves, borrows, contracts,\nfiles and tasks. build and run compile the supported native subset using\nClang. session keeps live values and runs each entry once; :quit ends it.\n:test [FILTER] runs saved package tests without clearing session values.\ntest runs the @test functions in a package's tests folder, each in its own\nprocess. @property functions there run generated cases, and bench times the\n@bench functions in the same folder after warmup. new writes a package folder with a manifest, an entry point, a module and a test. fmt rewrites files in place; --check names files that differ and\nexits 1, and --stdin reads standard input. completions prints a script for bash,\nzsh or fish. doctor reports the tools, install layout, PATH, cache, lock and editor extension without changing anything.\nSee README.md for current limits."
     );
 }
