@@ -641,14 +641,15 @@ fn lapack_check(environment: &Environment, probe: &dyn Probe) -> Check {
     }
     let detail = match (&override_value, &override_error) {
         (Some(value), Some(error)) if beside => format!(
-            "the OpenBLAS beside the compiler ({}) does not load ({error}); no BLAS library found, so std.linalg will use plain loops (correct, slower)",
+            "the OpenBLAS beside the compiler ({}) does not load ({error}); no BLAS library found, so std.numeric.linalg will use plain loops (correct, slower)",
             Path::new(value).display()
         ),
         (Some(value), Some(error)) => format!(
-            "KESTREL_LAPACK names {}, which does not load ({error}); no BLAS library found, so std.linalg will use plain loops (correct, slower)",
+            "KESTREL_LAPACK names {}, which does not load ({error}); no BLAS library found, so std.numeric.linalg will use plain loops (correct, slower)",
             Path::new(value).display()
         ),
-        _ => "no BLAS library found, so std.linalg will use plain loops (correct, slower)".into(),
+        _ => "no BLAS library found, so std.numeric.linalg will use plain loops (correct, slower)"
+            .into(),
     };
     warning("lapack", detail, lapack_install(environment))
 }

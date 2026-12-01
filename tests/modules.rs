@@ -835,7 +835,7 @@ fn whole_module_imports_bind_their_types_unqualified() {
 
     // Values and functions still need the qualifier.
     for source in [
-        "import std.linalg as la\nsolve(1)",
+        "import std.numeric.linalg as la\nsolve(1)",
         "import std.kesdas as kd\nreadCsv(\"x\")",
     ] {
         let result = check_source("types.kes", source);
@@ -1766,4 +1766,34 @@ fn text_checks_see_the_prelude_and_math_names() {
         "function local() : Int {\n    let max := 3\n    return max\n}\nlet min : Int = 4\nprint(local() + min)\n",
     );
     assert!(locals.checked.is_ok(), "{:#?}", locals.checked.diagnostics);
+}
+
+#[test]
+fn old_numerical_module_names_hint_at_the_numerics_family() {
+    for (old, replacement) in [
+        ("std.linalg", "std.numeric.linalg"),
+        ("std.stats", "std.numeric.stats"),
+        ("std.prob", "std.numeric.prob"),
+        ("linalg", "std.numeric.linalg"),
+        ("stats", "std.numeric.stats"),
+        ("prob", "std.numeric.prob"),
+    ] {
+        let project = Project::new(&[("main.kes", &format!("import {old}\n"))]);
+        let result = project.check("main.kes");
+        assert!(
+            result
+                .modules
+                .iter()
+                .flat_map(|module| &module.checked.diagnostics)
+                .any(|diagnostic| {
+                    diagnostic.code == "E_MODULE_NOT_FOUND"
+                        && diagnostic
+                            .hint
+                            .as_deref()
+                            .is_some_and(|hint| hint.contains(replacement))
+                }),
+            "{old}: {:#?}",
+            result.modules
+        );
+    }
 }

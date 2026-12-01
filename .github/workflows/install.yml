@@ -150,7 +150,7 @@ jobs:
           kestrel build -o hello hello.kes
           if ((.\hello.exe) -ne 'Hello, Kestrel!') { throw 'the built program failed' }
           Set-Content batteries.kes @(
-            'import std.linalg',
+            'import std.numeric.linalg',
             'let A := Tensor([2.0, 1.0, 1.0, 3.0], shape = (2, 2))',
             'print((A @ linalg.inverse(A) - Tensor([1.0, 0.0, 0.0, 1.0], shape = (2, 2))).norm() < 1e-12)',
             'theorem positive(n : Int) : n > 0 requires h : n >= 1 {smt}'

@@ -153,8 +153,8 @@ fn probability_parameter((name, kind): &(&'static str, Parameter)) -> (&'static 
 }
 
 fn probability_class(env: &mut Environment, distribution: &Distribution) {
-    let module = "std.prob";
-    let class_path = format!("std.prob.{}", distribution.name);
+    let module = "std.numeric.prob";
+    let class_path = format!("std.numeric.prob.{}", distribution.name);
     let fields: Vec<(&str, Type)> = distribution
         .parameters
         .iter()
@@ -226,7 +226,7 @@ pub(crate) fn environment(module: &str) -> Option<Environment> {
     let double = Type::named("double");
     let int = Type::named("Int");
     match module {
-        "std.linalg" => {
+        "std.numeric.linalg" => {
             for (name, params, fields) in [
                 (
                     "LU",
@@ -274,7 +274,7 @@ pub(crate) fn environment(module: &str) -> Option<Environment> {
             }
             method(
                 &mut env,
-                "std.linalg.LU",
+                "std.numeric.linalg.LU",
                 "solve",
                 &[("b", tensor.clone())],
                 tensor.clone(),
@@ -294,18 +294,18 @@ pub(crate) fn environment(module: &str) -> Option<Environment> {
                     "dot" | "norm" | "frobeniusNorm" | "spectralNorm" | "det" => double.clone(),
                     "rank" => int.clone(),
                     "lu" => Type::applied(
-                        "std.linalg.LU",
+                        "std.numeric.linalg.LU",
                         vec![tensor.clone(), Type::applied("Array", vec![int.clone()])],
                     ),
-                    "qr" => Type::applied("std.linalg.QR", vec![tensor.clone(); 2]),
-                    "svd" => Type::applied("std.linalg.SVD", vec![tensor.clone(); 3]),
-                    "eigh" => Type::applied("std.linalg.Eigh", vec![tensor.clone(); 2]),
+                    "qr" => Type::applied("std.numeric.linalg.QR", vec![tensor.clone(); 2]),
+                    "svd" => Type::applied("std.numeric.linalg.SVD", vec![tensor.clone(); 3]),
+                    "eigh" => Type::applied("std.numeric.linalg.Eigh", vec![tensor.clone(); 2]),
                     _ => tensor.clone(),
                 };
                 add(&mut env, module, name, &inputs, result);
             }
         }
-        "std.stats" => {
+        "std.numeric.stats" => {
             for name in STATS {
                 add(
                     &mut env,
@@ -396,7 +396,7 @@ pub(crate) fn environment(module: &str) -> Option<Environment> {
                 },
             );
         }
-        "std.prob" => {
+        "std.numeric.prob" => {
             // `sample`'s mutable argument needs the canonical Rng definition even
             // when the caller imports only a distribution.
             env.definitions

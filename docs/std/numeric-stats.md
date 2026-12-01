@@ -1,10 +1,12 @@
-# std.stats
+# std.numeric.stats
+
+Part of the [Numerics](numeric.md) family.
 
 Summaries of a tensor. The functions work on the entries as one sample, except
 `covariance` and `correlation`, which treat the rows as observations.
 
 ```kestrel
-import std.stats
+import numeric.stats
 
 let m := Tensor([1.0, 2.0, 3.0, 4.0], shape = (2, 2))
 print(stats.mean(m))       // 2.5

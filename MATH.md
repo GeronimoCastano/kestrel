@@ -579,7 +579,7 @@ sketch. `src/game.rs` holds them, and `src/game.html` is the client.
 | `std.real` | `Real = double`, `PI`, `E`, `abs`, `sqrt`, `min`, `max`, `isFinite`. |
 | `std.algebra` | `Group` and `Ring` traits, a `Z2Group` instance, finite `Z/2Z`, and checked associativity, identity, inverse and distributivity laws. |
 | `std.complex` | The existing double-precision complex class. |
-| `std.linalg` | The existing dot, norms, solves, decompositions and matrix operations over `Tensor`. |
+| `std.numeric.linalg` | The existing dot, norms, solves, decompositions and matrix operations over `Tensor`. |
 | `std.math` | The existing scalar functions and constants. |
 
 `testdata/language/math.kes` exercises the first five modules together.

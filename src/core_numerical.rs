@@ -7,7 +7,7 @@ impl Builder<'_, '_> {
         result: Ty,
         node: &Node,
     ) -> Result<Value> {
-        let Some(rest) = target.strip_prefix("std.prob.") else {
+        let Some(rest) = target.strip_prefix("std.numeric.prob.") else {
             return self.unsupported(node, "this probability target");
         };
         let Some((class, method)) = rest.split_once('.') else {
@@ -112,7 +112,13 @@ impl Builder<'_, '_> {
             .map(|value| self.numerical_tensor_input(value, node))
             .collect::<Result<Vec<_>>>()?;
         let mut atoms = values.drain(..).map(|v| v.atom).collect::<Vec<_>>();
-        let mut operation = target.strip_prefix("std.").unwrap().to_owned();
+        // The runtime names its kernels `numeric.<module>.<operation>`, so the
+        // module path loses the `std.` prefix and the family name gains it.
+        let mut operation = target
+            .strip_prefix("std.numeric.")
+            .or_else(|| target.strip_prefix("std."))
+            .unwrap()
+            .to_owned();
         if target == "std.random.seed" {
             return Ok(self.temporary(
                 result,
@@ -120,7 +126,7 @@ impl Builder<'_, '_> {
                 node,
             ));
         }
-        if target.starts_with("std.stats.") {
+        if target.starts_with("std.numeric.stats.") {
             let mut axis = Atom::Int(0);
             let mut ddof = Atom::Int(0);
             let mut total = true;
@@ -139,7 +145,7 @@ impl Builder<'_, '_> {
         }
         if matches!(
             target,
-            "std.linalg.pinv" | "std.linalg.rank" | "std.linalg.leastSquares"
+            "std.numeric.linalg.pinv" | "std.numeric.linalg.rank" | "std.numeric.linalg.leastSquares"
         ) {
             let has_tolerance = signature
                 .parameters
@@ -150,7 +156,7 @@ impl Builder<'_, '_> {
             }
             atoms.push(Atom::Bool(!has_tolerance));
         }
-        if target == "std.linalg.LU.solve" {
+        if target == "std.numeric.linalg.LU.solve" {
             operation = "linalg.factorSolve".into();
         }
         Ok(self.temporary(

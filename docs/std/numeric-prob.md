@@ -1,9 +1,11 @@
-# std.prob
+# std.numeric.prob
+
+Part of the [Numerics](numeric.md) family.
 
 Probability distributions with a density, a cumulative probability and sampling.
 
 ```kestrel
-import std.prob
+import numeric.prob
 import std.random
 
 let normal := Normal.create(mean = 0.0, sigma = 1.0)

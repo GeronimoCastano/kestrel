@@ -1,9 +1,11 @@
-# std.linalg
+# std.numeric.linalg
+
+Part of the [Numerics](numeric.md) family.
 
 Vectors and matrices as tensors, with products, solves and decompositions.
 
 ```kestrel
-import std.linalg
+import numeric.linalg
 
 let a := Tensor([4.0, 2.0, 2.0, 3.0], shape = (2, 2))
 print(linalg.det(a))        // 8.0

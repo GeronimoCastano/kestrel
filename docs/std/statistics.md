@@ -1,7 +1,7 @@
 # std.statistics
 
 Summaries of a `List` of doubles. Tensors and data frames carry their own
-statistics in [std.stats](index.md#numbers) and [std.kesdas](index.md#text-and-data).
+statistics in [std.numeric.stats](numeric-stats.md) and [std.kesdas](index.md#text-and-data).
 
 ```kestrel
 import std.statistics

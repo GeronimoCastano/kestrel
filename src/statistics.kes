@@ -1,4 +1,4 @@
-// std.statistics: summaries of a List of doubles. Tensors have their own std.stats.
+// std.statistics: summaries of a List of doubles. Tensors have their own std.numeric.stats.
 
 public function mean(xs : List[double]) : double or Error {
     if xs.isEmpty() {

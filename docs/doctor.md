@@ -32,7 +32,7 @@ Each line names a check and its result. A `fix:` line names the command that cha
 | `commit` | warning | The build hash. `unknown` means the binary was built outside a Git checkout. |
 | `layout` | warning | The install shape: the Windows bundle, Homebrew, a source build, or a standalone binary. |
 | `clang` | required | `KESTREL_CC`, then the Clang shipped beside the binary, then `clang` on `PATH`. Doctor runs the candidate on a small C file. |
-| `lapack` | warning | `KESTREL_LAPACK`, then Accelerate, then the OpenBLAS and BLAS names `std.linalg` tries. Doctor loads the library and looks for `cblas_dgemm`. |
+| `lapack` | warning | `KESTREL_LAPACK`, then Accelerate, then the OpenBLAS and BLAS names `std.numeric.linalg` tries. Doctor loads the library and looks for `cblas_dgemm`. |
 | `z3` | warning | `KESTREL_Z3`, then the Z3 shipped beside the binary, then `z3` on `PATH`. Doctor sends one query and checks the answer. |
 | `path` | warning | The first `kestrel` on `PATH`, compared with the binary you ran. |
 | `cache` | warning | The package cache. Doctor writes one file there and removes it. |
@@ -41,7 +41,7 @@ Each line names a check and its result. A `fix:` line names the command that cha
 
 A failed required check makes the exit status 1. A warning leaves it at 0.
 
-`lapack` warns instead of failing because `std.linalg` falls back to plain loops when no BLAS library loads. The result is correct and slower. `z3` warns because only `smt` proofs use it.
+`lapack` warns instead of failing because `std.numeric.linalg` falls back to plain loops when no BLAS library loads. The result is correct and slower. `z3` warns because only `smt` proofs use it.
 
 A malformed `kestrel.lock` fails the check when the project declares dependencies and warns otherwise. A dependency without a pin, a pin with a changed Git source, or a pin without a cached copy warns, and `kestrel fetch` resolves it.
 

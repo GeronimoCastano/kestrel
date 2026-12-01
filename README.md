@@ -243,7 +243,7 @@ Matrices and vectors use the same type system. `A.T` is a read-only view with no
 copy. `@` multiplies:
 
 ```kestrel
-import std.linalg
+import std.numeric.linalg
 
 let A := Tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], shape = (2, 3))
 let x := Tensor([1.0, 0.0, -1.0])
@@ -377,7 +377,7 @@ Every [release](https://github.com/GeronimoCastano/kestrel/releases) also has th
 archives these commands use: `kestrel-<target>.tar.gz` for macOS and Linux, and a
 complete `kestrel-x86_64-pc-windows-msvc.zip`, with `SHA256SUMS`. An unpacked
 macOS or Linux archive needs Clang on `PATH`; Linux also wants `liblapack` or
-OpenBLAS from your distribution for `std.linalg`.
+OpenBLAS from your distribution for `std.numeric.linalg`.
 
 From source, with Rust 1.95 or newer and Clang:
 

@@ -1,4 +1,4 @@
-import std.stats
+import std.numeric.stats
 
 let n := 2000000
 let reps := 22
