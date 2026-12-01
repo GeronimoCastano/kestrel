@@ -580,135 +580,123 @@ public class Adamax extends Optimizer {
 
 // ------------------------------------------------------------------ schedules
 
-/// The shared surface of the learning-rate schedules. A schedule owns its
-/// optimizer: `step` advances the schedule and writes the resulting rate into
-/// the optimizer, and `learningRate` reads it back.
-public class Scheduler[O : OptimizerLike] {
-    public var optimizer : O
-    public var initialRate : double
+/// The shared surface of the fixed-step schedules. A schedule counts its own
+/// steps; `step` receives the optimizer, advances the schedule and writes the
+/// new rate into it. Passing the optimizer keeps one schedule usable with a
+/// `Trainer`, which already owns its optimizer.
+public class Scheduler {
     public var completedSteps : Int
 
-    new(move optimizer : O) {
-        this.initialRate = optimizer.currentLearningRate()
-        this.optimizer = optimizer
-        this.completedSteps = 0
-    }
+    new() { this.completedSteps = 0 }
 
-    public function learningRate() : double = this.optimizer.currentLearningRate()
+    /// The rate the optimizer holds now.
+    public function learningRate(optimizer : Optimizer) : double = optimizer.learningRate
 
-    public mut function step() : void {}
-
+    /// How many times `step` has run.
     public function steps() : Int = this.completedSteps
+
+    public mut function step(mut optimizer : Optimizer) : void {}
 }
 
-/// StepLR multiplies the initial rate by `gamma` every `stepSize` steps. Step 1
+/// StepLR multiplies the current rate by `gamma` every `stepSize` steps. Step 1
 /// keeps the initial rate; step `stepSize` applies the first factor.
-public class StepLR[O : OptimizerLike] extends Scheduler[O] {
+public class StepLR extends Scheduler {
     public var stepSize : Int
     public var gamma : double
 
-    new(move optimizer : O, stepSize : Int, gamma : double = 0.1) {
-        this.initialRate = optimizer.currentLearningRate()
-        this.optimizer = optimizer
+    new(stepSize : Int, gamma : double = 0.1) {
         this.completedSteps = 0
         this.stepSize = stepSize
         this.gamma = gamma
     }
 
     @override
-    public mut function step() : void {
+    public mut function step(mut optimizer : Optimizer) : void {
         this.completedSteps += 1
-        if this.stepSize <= 0 { return }
-        let exponent := this.completedSteps / this.stepSize
-        this.optimizer.setLearningRate(this.initialRate * pow(this.gamma, exponent.toDouble()))
+        if this.stepSize > 0 && this.completedSteps % this.stepSize == 0 {
+            optimizer.setLearningRate(optimizer.learningRate * this.gamma)
+        }
     }
+
+    public function lastLearningRate(optimizer : Optimizer) : double = optimizer.learningRate
 }
 
-/// MultiStepLR multiplies the initial rate by `gamma` once for each milestone
-/// that the schedule has passed.
-public class MultiStepLR[O : OptimizerLike] extends Scheduler[O] {
+/// MultiStepLR multiplies the current rate by `gamma` once after each milestone
+/// has passed.
+public class MultiStepLR extends Scheduler {
     public var milestones : List[Int]
     public var gamma : double
 
-    new(move optimizer : O, milestones : List[Int], gamma : double = 0.1) {
-        this.initialRate = optimizer.currentLearningRate()
-        this.optimizer = optimizer
+    new(milestones : List[Int], gamma : double = 0.1) {
         this.completedSteps = 0
         this.milestones = milestones
         this.gamma = gamma
     }
 
     @override
-    public mut function step() : void {
+    public mut function step(mut optimizer : Optimizer) : void {
         this.completedSteps += 1
-        let mut passed := 0
         for (milestone in this.milestones) {
-            if this.completedSteps >= milestone { passed += 1 }
+            if milestone == this.completedSteps {
+                optimizer.setLearningRate(optimizer.learningRate * this.gamma)
+            }
         }
-        this.optimizer.setLearningRate(this.initialRate * pow(this.gamma, passed.toDouble()))
     }
 }
 
-/// ExponentialLR multiplies the initial rate by `gamma` on every step.
-public class ExponentialLR[O : OptimizerLike] extends Scheduler[O] {
+/// ExponentialLR multiplies the current rate by `gamma` on every step.
+public class ExponentialLR extends Scheduler {
     public var gamma : double
 
-    new(move optimizer : O, gamma : double) {
-        this.initialRate = optimizer.currentLearningRate()
-        this.optimizer = optimizer
+    new(gamma : double) {
         this.completedSteps = 0
         this.gamma = gamma
     }
 
     @override
-    public mut function step() : void {
+    public mut function step(mut optimizer : Optimizer) : void {
         this.completedSteps += 1
-        this.optimizer.setLearningRate(
-            this.initialRate * pow(this.gamma, this.completedSteps.toDouble()),
-        )
+        optimizer.setLearningRate(optimizer.learningRate * this.gamma)
     }
 }
 
-/// CosineAnnealingLR follows a half cosine from the initial rate to
-/// `minimumRate` over `totalSteps` steps, and stays at `minimumRate` after.
-public class CosineAnnealingLR[O : OptimizerLike] extends Scheduler[O] {
+/// CosineAnnealingLR follows a half cosine from `initial` to `minimum` over
+/// `totalSteps` steps, and stays at `minimum` after the last step.
+public class CosineAnnealingLR extends Scheduler {
     public var totalSteps : Int
-    public var minimumRate : double
+    public var initial : double
+    public var minimum : double
 
-    new(move optimizer : O, totalSteps : Int, minimumRate : double = 0.0) {
-        this.initialRate = optimizer.currentLearningRate()
-        this.optimizer = optimizer
+    new(totalSteps : Int, initial : double, minimum : double = 0.0) {
         this.completedSteps = 0
         this.totalSteps = totalSteps
-        this.minimumRate = minimumRate
+        this.initial = initial
+        this.minimum = minimum
     }
 
     @override
-    public mut function step() : void {
+    public mut function step(mut optimizer : Optimizer) : void {
         this.completedSteps += 1
         let ratio :=
             if this.totalSteps <= 0 then 1.0
             else min(1.0, this.completedSteps.toDouble() / this.totalSteps.toDouble())
         let next :=
-            this.minimumRate +
-                (this.initialRate - this.minimumRate) *
-                    (1.0 + math.cos(3.141592653589793 * ratio)) * 0.5
-        this.optimizer.setLearningRate(next)
+            this.minimum +
+                (this.initial - this.minimum) * (1.0 + math.cos(3.141592653589793 * ratio)) * 0.5
+        optimizer.setLearningRate(next)
     }
 }
 
 /// ReduceLROnPlateau lowers the rate when a metric stops improving. It is
-/// driven by `step(metric)` rather than by a fixed schedule.
-public class ReduceLROnPlateau[O : OptimizerLike] {
-    public var optimizer : O
+/// driven by `step(optimizer, metric)` rather than by a fixed schedule.
+public class ReduceLROnPlateau {
     public var factor : double
     public var patience : Int
     public var minimum : double
     public var best : double
     public var waiting : Int
 
-    new(move optimizer : O, factor : double = 0.1, patience : Int = 10, minimum : double = 0.000001) {
-        this.optimizer = optimizer
+    new(factor : double = 0.1, patience : Int = 10, minimum : double = 0.000001) {
         this.factor = factor
         this.patience = patience
         this.minimum = minimum
@@ -716,17 +704,15 @@ public class ReduceLROnPlateau[O : OptimizerLike] {
         this.waiting = 0
     }
 
-    public function learningRate() : double = this.optimizer.currentLearningRate()
-
-    public mut function step(metric : double) : void {
+    public mut function step(mut optimizer : Optimizer, metric : double) : void {
         if metric < this.best {
             this.best = metric
             this.waiting = 0
         } else {
             this.waiting += 1
             if this.waiting > this.patience {
-                let next := this.optimizer.currentLearningRate() * this.factor
-                this.optimizer.setLearningRate(if next < this.minimum then this.minimum else next)
+                let next := optimizer.learningRate * this.factor
+                optimizer.setLearningRate(if next < this.minimum then this.minimum else next)
                 this.waiting = 0
             }
         }

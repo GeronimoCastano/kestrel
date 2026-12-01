@@ -371,48 +371,107 @@ print((p7.data()[0] - 3.0).abs() < 0.01)
 fn learning_rate_schedules_change_the_optimizer_rate() {
     let output = run_program(
         r#"
-import std.kesnet.optim.{SGD, StepLR, MultiStepLR, ExponentialLR, CosineAnnealingLR, ReduceLROnPlateau}
+import std.kesnet.optim.{SGD, StepLR, MultiStepLR, ExponentialLR, CosineAnnealingLR, ReduceLROnPlateau, Scheduler, Optimizer}
+function advance(mut schedule : Scheduler, mut optimizer : Optimizer) : void {
+    schedule.step(optimizer)
+}
 let p1 := Variable.parameter([0.0].toArray())
-let mut step := StepLR(SGD([p1], 1.0), 2, 0.5)
-step.step()
-print((step.learningRate() - 1.0).abs() < 0.000000001)
-step.step()
-print((step.learningRate() - 0.5).abs() < 0.000000001)
-step.step()
-print((step.learningRate() - 0.5).abs() < 0.000000001)
+let mut optimizer1 := SGD([p1], 1.0)
+let mut step := StepLR(2, 0.5)
+step.step(optimizer1)
+print((step.learningRate(optimizer1) - 1.0).abs() < 0.000000001)
+step.step(optimizer1)
+print((step.learningRate(optimizer1) - 0.5).abs() < 0.000000001)
+step.step(optimizer1)
+print((step.learningRate(optimizer1) - 0.5).abs() < 0.000000001)
 let p2 := Variable.parameter([0.0].toArray())
-let mut exponential := ExponentialLR(SGD([p2], 1.0), 0.5)
-exponential.step()
-print((exponential.learningRate() - 0.5).abs() < 0.000000001)
-exponential.step()
-print((exponential.learningRate() - 0.25).abs() < 0.000000001)
+let mut optimizer2 := SGD([p2], 1.0)
+let mut exponential := ExponentialLR(0.5)
+exponential.step(optimizer2)
+print((exponential.learningRate(optimizer2) - 0.5).abs() < 0.000000001)
+exponential.step(optimizer2)
+print((exponential.learningRate(optimizer2) - 0.25).abs() < 0.000000001)
 let p3 := Variable.parameter([0.0].toArray())
-let mut cosine := CosineAnnealingLR(SGD([p3], 1.0), 2, 0.0)
-cosine.step()
-print((cosine.learningRate() - 0.5).abs() < 0.000000001)
-cosine.step()
-print(cosine.learningRate() < 0.000000001)
-cosine.step()
-print(cosine.learningRate() < 0.000000001)
+let mut optimizer3 := SGD([p3], 1.0)
+let mut cosine := CosineAnnealingLR(2, 1.0, 0.0)
+cosine.step(optimizer3)
+print((cosine.learningRate(optimizer3) - 0.5).abs() < 0.000000001)
+cosine.step(optimizer3)
+print(cosine.learningRate(optimizer3) < 0.000000001)
+cosine.step(optimizer3)
+print(cosine.learningRate(optimizer3) < 0.000000001)
 let p4 := Variable.parameter([0.0].toArray())
-let mut milestones := MultiStepLR(SGD([p4], 1.0), [1, 3], 0.1)
-milestones.step()
-print((milestones.learningRate() - 0.1).abs() < 0.000000001)
-milestones.step()
-print((milestones.learningRate() - 0.1).abs() < 0.000000001)
-milestones.step()
-print((milestones.learningRate() - 0.01).abs() < 0.000000001)
+let mut optimizer4 := SGD([p4], 1.0)
+let mut milestones := MultiStepLR([1, 3], 0.1)
+milestones.step(optimizer4)
+print((milestones.learningRate(optimizer4) - 0.1).abs() < 0.000000001)
+milestones.step(optimizer4)
+print((milestones.learningRate(optimizer4) - 0.1).abs() < 0.000000001)
+milestones.step(optimizer4)
+print((milestones.learningRate(optimizer4) - 0.01).abs() < 0.000000001)
 let p5 := Variable.parameter([0.0].toArray())
-let mut plateau := ReduceLROnPlateau(SGD([p5], 1.0), 0.5, 0, 0.0)
-plateau.step(1.0)
-plateau.step(2.0)
-print((plateau.learningRate() - 0.5).abs() < 0.000000001)
+let mut optimizer5 := SGD([p5], 1.0)
+let mut plateau := ReduceLROnPlateau(0.5, 0, 0.0)
+plateau.step(optimizer5, 1.0)
+plateau.step(optimizer5, 2.0)
+print((optimizer5.learningRate - 0.5).abs() < 0.000000001)
+let p6 := Variable.parameter([0.0].toArray())
+let mut optimizer6 := SGD([p6], 1.0)
+let mut generic := StepLR(1, 0.5)
+advance(generic, optimizer6)
+print((optimizer6.learningRate - 0.5).abs() < 0.000000001)
 "#,
     );
     assert_eq!(
         output,
-        "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n"
+        "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n"
     );
+}
+
+#[test]
+fn a_trainer_and_a_scheduler_share_the_optimizer() {
+    let output = run_program(
+        r#"
+import std.kesnet.{Linear, ReLU, Sequential, MSELoss}
+import std.kesnet.optim.{SGD, Trainer, StepLR}
+import std.random.{Rng}
+
+Variable.seed(7)
+let mut rng := Rng.seeded(11)
+let mut xs : Array[double] = Array.empty()
+let mut ys : Array[double] = Array.empty()
+for (i in range(8)) {
+    let x1 := rng.uniform(0.0 - 1.0, 1.0)
+    let x2 := rng.uniform(0.0 - 1.0, 1.0)
+    xs.append(x1)
+    xs.append(x2)
+    ys.append(2.0 * x1 - 3.0 * x2 + 0.5)
+}
+let inputs := Variable.fromArray(xs, (8, 2))
+let targets := Variable.fromArray(ys, (8, 1))
+let model := Sequential([box(Linear(2, 8)), box(ReLU()), box(Linear(8, 1))])
+let parameters := model.parameters()
+let mut trainer := Trainer(model, SGD(parameters, 0.2), MSELoss())
+let mut schedule := StepLR(2, 0.5)
+let mut pairs : Array[(Variable, Variable)] = Array.empty()
+pairs.append((inputs, targets))
+let mut rates : Array[double] = Array.empty()
+let mut first := 0.0
+let mut last := 0.0
+for (epoch in range(4)) {
+    last = trainer.epoch(pairs.toList())
+    if epoch == 0 { first = last }
+    schedule.step(trainer.optimizer)
+    rates.append(trainer.optimizer.learningRate)
+}
+print((rates[0] - 0.2).abs() < 0.000000001)
+print((rates[1] - 0.1).abs() < 0.000000001)
+print((rates[2] - 0.1).abs() < 0.000000001)
+print((rates[3] - 0.05).abs() < 0.000000001)
+print(last < first)
+"#,
+    );
+    assert_eq!(output, "true\ntrue\ntrue\ntrue\ntrue\n");
 }
 
 #[test]
