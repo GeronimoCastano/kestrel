@@ -649,6 +649,9 @@ struct Compiler<'a> {
     /// Generated equality (0), text (1) and debug (2) helpers of enums and records
     /// that compare and print by their fields (REVIEW 2.2).
     structural: BTreeMap<(usize, u8), usize>,
+    /// Generated JSON traversal helpers: the encoder and decoder of one layout.
+    json_encoders: BTreeMap<usize, usize>,
+    json_decoders: BTreeMap<usize, usize>,
     /// Functions declared inside another function, by declaration: the module, the
     /// declaration and the enclosing locals it reads, passed as hidden borrowed
     /// arguments after the declared ones (REVIEW 1.4).
@@ -2652,6 +2655,8 @@ impl<'a> Compiler<'a> {
             layout_ids: BTreeMap::new(),
             sort_comparators: BTreeMap::new(),
             structural: BTreeMap::new(),
+            json_encoders: BTreeMap::new(),
+            json_decoders: BTreeMap::new(),
             local_functions: BTreeMap::new(),
             building_layouts: BTreeSet::new(),
             project,
@@ -11799,6 +11804,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             let receiver = receiver.map(|value| self.unbox_cell(value));
             let mut values = receiver.into_iter().chain(arguments).collect::<Vec<_>>();
             let short = name.rsplit('.').next().unwrap_or(name);
+            if name == "std.json.encode" || name == "std.json.decode" {
+                return self.json_call(name == "std.json.encode", values, result_type, node);
+            }
             if name.starts_with("std.core.Bytes.")
                 || name == "std.core.String.bytes"
                 || name == "std.core.String.nextCharBoundary"
@@ -14880,3 +14888,4 @@ fn trait_name_and_args(ty: &Type) -> Option<(String, Vec<Type>, BTreeMap<String,
 
 include!("core_variable.rs");
 include!("core_numerical.rs");
+include!("core_json.rs");

@@ -710,6 +710,19 @@ static bool k_parse_int_value(KString text, int64_t *result) {
     *result = negative ? (magnitude == UINT64_C(9223372036854775808) ? INT64_MIN : -(int64_t)magnitude) : (int64_t)magnitude;
     return true;
 }
+static bool k_parse_nat_value(KString text, uint64_t *result) {
+    if (text.length == 0) return false;
+    uint64_t value = 0;
+    for (size_t i = 0; i < text.length; ++i) {
+        unsigned char ch = (unsigned char)text.data[i];
+        if (ch < '0' || ch > '9') return false;
+        unsigned digit = ch - '0';
+        if (value > (UINT64_MAX - digit) / 10) return false;
+        value = value * 10 + digit;
+    }
+    *result = value;
+    return true;
+}
 static bool k_parse_double_value(KString text, double *result) {
     size_t i = 0, digits = 0;
     bool nonzero = false;
