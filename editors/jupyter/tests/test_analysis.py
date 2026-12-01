@@ -134,7 +134,7 @@ class AnalysisTest(unittest.TestCase):
 
     def test_numerical_namespace_imports_complete_and_type(self):
         source = (
-            "import std.linalg\n"
+            "import std.numeric.linalg\n"
             "import std.math\n"
             "import std.ml\n"
             "import std.random\n"

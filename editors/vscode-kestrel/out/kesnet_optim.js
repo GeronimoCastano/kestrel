@@ -54,6 +54,16 @@ const entries = [
     "documentation": "Member of Optimizer."
   },
   {
+    "name": "currentLearningRate",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Optimizer",
+    "signature": "Optimizer.currentLearningRate() : double",
+    "parameters": [],
+    "documentation": "Member of Optimizer."
+  },
+  {
     "name": "setLearningRate",
     "module": "std.kesnet.optim",
     "gated": true,
@@ -83,6 +93,28 @@ const entries = [
     "receiver": "Optimizer",
     "signature": "Optimizer.parameterCount() : Int",
     "parameters": [],
+    "documentation": "Member of Optimizer."
+  },
+  {
+    "name": "stateArrays",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Optimizer",
+    "signature": "Optimizer.stateArrays() : List[Variable]",
+    "parameters": [],
+    "documentation": "Member of Optimizer."
+  },
+  {
+    "name": "restoreState",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Optimizer",
+    "signature": "Optimizer.restoreState(sources : List[Variable]) : void",
+    "parameters": [
+      "sources : List[Variable]"
+    ],
     "documentation": "Member of Optimizer."
   },
   {
@@ -157,6 +189,28 @@ const entries = [
     "receiver": "SGD",
     "signature": "SGD.step() : void",
     "parameters": [],
+    "documentation": "Member of SGD."
+  },
+  {
+    "name": "stateArrays",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "SGD",
+    "signature": "SGD.stateArrays() : List[Variable]",
+    "parameters": [],
+    "documentation": "Member of SGD."
+  },
+  {
+    "name": "restoreState",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "SGD",
+    "signature": "SGD.restoreState(sources : List[Variable]) : void",
+    "parameters": [
+      "sources : List[Variable]"
+    ],
     "documentation": "Member of SGD."
   },
   {
@@ -265,6 +319,28 @@ const entries = [
     "documentation": "Member of Adam."
   },
   {
+    "name": "stateArrays",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Adam",
+    "signature": "Adam.stateArrays() : List[Variable]",
+    "parameters": [],
+    "documentation": "Member of Adam."
+  },
+  {
+    "name": "restoreState",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Adam",
+    "signature": "Adam.restoreState(sources : List[Variable]) : void",
+    "parameters": [
+      "sources : List[Variable]"
+    ],
+    "documentation": "Member of Adam."
+  },
+  {
     "name": "AdamW",
     "module": "std.kesnet.optim",
     "gated": true,
@@ -370,6 +446,28 @@ const entries = [
     "documentation": "Member of AdamW."
   },
   {
+    "name": "stateArrays",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "AdamW",
+    "signature": "AdamW.stateArrays() : List[Variable]",
+    "parameters": [],
+    "documentation": "Member of AdamW."
+  },
+  {
+    "name": "restoreState",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "AdamW",
+    "signature": "AdamW.restoreState(sources : List[Variable]) : void",
+    "parameters": [
+      "sources : List[Variable]"
+    ],
+    "documentation": "Member of AdamW."
+  },
+  {
     "name": "RMSprop",
     "module": "std.kesnet.optim",
     "gated": true,
@@ -465,6 +563,28 @@ const entries = [
     "documentation": "Member of RMSprop."
   },
   {
+    "name": "stateArrays",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "RMSprop",
+    "signature": "RMSprop.stateArrays() : List[Variable]",
+    "parameters": [],
+    "documentation": "Member of RMSprop."
+  },
+  {
+    "name": "restoreState",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "RMSprop",
+    "signature": "RMSprop.restoreState(sources : List[Variable]) : void",
+    "parameters": [
+      "sources : List[Variable]"
+    ],
+    "documentation": "Member of RMSprop."
+  },
+  {
     "name": "Adagrad",
     "module": "std.kesnet.optim",
     "gated": true,
@@ -525,6 +645,28 @@ const entries = [
     "receiver": "Adagrad",
     "signature": "Adagrad.step() : void",
     "parameters": [],
+    "documentation": "Member of Adagrad."
+  },
+  {
+    "name": "stateArrays",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Adagrad",
+    "signature": "Adagrad.stateArrays() : List[Variable]",
+    "parameters": [],
+    "documentation": "Member of Adagrad."
+  },
+  {
+    "name": "restoreState",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Adagrad",
+    "signature": "Adagrad.restoreState(sources : List[Variable]) : void",
+    "parameters": [
+      "sources : List[Variable]"
+    ],
     "documentation": "Member of Adagrad."
   },
   {
@@ -609,6 +751,28 @@ const entries = [
     "receiver": "Adadelta",
     "signature": "Adadelta.step() : void",
     "parameters": [],
+    "documentation": "Member of Adadelta."
+  },
+  {
+    "name": "stateArrays",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Adadelta",
+    "signature": "Adadelta.stateArrays() : List[Variable]",
+    "parameters": [],
+    "documentation": "Member of Adadelta."
+  },
+  {
+    "name": "restoreState",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Adadelta",
+    "signature": "Adadelta.restoreState(sources : List[Variable]) : void",
+    "parameters": [
+      "sources : List[Variable]"
+    ],
     "documentation": "Member of Adadelta."
   },
   {
@@ -717,6 +881,90 @@ const entries = [
     "documentation": "Member of Adamax."
   },
   {
+    "name": "stateArrays",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Adamax",
+    "signature": "Adamax.stateArrays() : List[Variable]",
+    "parameters": [],
+    "documentation": "Member of Adamax."
+  },
+  {
+    "name": "restoreState",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Adamax",
+    "signature": "Adamax.restoreState(sources : List[Variable]) : void",
+    "parameters": [
+      "sources : List[Variable]"
+    ],
+    "documentation": "Member of Adamax."
+  },
+  {
+    "name": "Scheduler",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "type": true,
+    "signature": "Scheduler",
+    "parameters": [],
+    "documentation": "Imported Scheduler from std.kesnet.optim."
+  },
+  {
+    "name": "completedSteps",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "Scheduler",
+    "field": true,
+    "signature": "Scheduler.completedSteps : Int",
+    "parameters": [],
+    "documentation": "Field completedSteps of Scheduler."
+  },
+  {
+    "name": "Scheduler",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "signature": "Scheduler() : Scheduler",
+    "parameters": [],
+    "documentation": "Constructs a Scheduler."
+  },
+  {
+    "name": "learningRate",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Scheduler",
+    "signature": "Scheduler.learningRate(optimizer : Optimizer) : double",
+    "parameters": [
+      "optimizer : Optimizer"
+    ],
+    "documentation": "Member of Scheduler."
+  },
+  {
+    "name": "steps",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Scheduler",
+    "signature": "Scheduler.steps() : Int",
+    "parameters": [],
+    "documentation": "Member of Scheduler."
+  },
+  {
+    "name": "step",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Scheduler",
+    "signature": "Scheduler.step(mut optimizer : Optimizer) : void",
+    "parameters": [
+      "mut optimizer : Optimizer"
+    ],
+    "documentation": "Member of Scheduler."
+  },
+  {
     "name": "StepLR",
     "module": "std.kesnet.optim",
     "gated": true,
@@ -744,16 +992,6 @@ const entries = [
     "signature": "StepLR.gamma : double",
     "parameters": [],
     "documentation": "Field gamma of StepLR."
-  },
-  {
-    "name": "completed",
-    "module": "std.kesnet.optim",
-    "gated": true,
-    "receiver": "StepLR",
-    "field": true,
-    "signature": "StepLR.completed : Int",
-    "parameters": [],
-    "documentation": "Field completed of StepLR."
   },
   {
     "name": "StepLR",
@@ -819,16 +1057,6 @@ const entries = [
     "signature": "MultiStepLR.gamma : double",
     "parameters": [],
     "documentation": "Field gamma of MultiStepLR."
-  },
-  {
-    "name": "completed",
-    "module": "std.kesnet.optim",
-    "gated": true,
-    "receiver": "MultiStepLR",
-    "field": true,
-    "signature": "MultiStepLR.completed : Int",
-    "parameters": [],
-    "documentation": "Field completed of MultiStepLR."
   },
   {
     "name": "MultiStepLR",
@@ -916,16 +1144,6 @@ const entries = [
     "documentation": "Field totalSteps of CosineAnnealingLR."
   },
   {
-    "name": "minimum",
-    "module": "std.kesnet.optim",
-    "gated": true,
-    "receiver": "CosineAnnealingLR",
-    "field": true,
-    "signature": "CosineAnnealingLR.minimum : double",
-    "parameters": [],
-    "documentation": "Field minimum of CosineAnnealingLR."
-  },
-  {
     "name": "initial",
     "module": "std.kesnet.optim",
     "gated": true,
@@ -936,14 +1154,14 @@ const entries = [
     "documentation": "Field initial of CosineAnnealingLR."
   },
   {
-    "name": "completed",
+    "name": "minimum",
     "module": "std.kesnet.optim",
     "gated": true,
     "receiver": "CosineAnnealingLR",
     "field": true,
-    "signature": "CosineAnnealingLR.completed : Int",
+    "signature": "CosineAnnealingLR.minimum : double",
     "parameters": [],
-    "documentation": "Field completed of CosineAnnealingLR."
+    "documentation": "Field minimum of CosineAnnealingLR."
   },
   {
     "name": "CosineAnnealingLR",
@@ -1067,6 +1285,287 @@ const entries = [
       "warmupSteps : Int"
     ],
     "documentation": "Free function from std.kesnet.optim."
+  },
+  {
+    "name": "clipGradNorm",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "signature": "clipGradNorm(parameters : List[Variable], maxNorm : double) : double",
+    "parameters": [
+      "parameters : List[Variable]",
+      "maxNorm : double"
+    ],
+    "documentation": "Free function from std.kesnet.optim."
+  },
+  {
+    "name": "clipGradValue",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "signature": "clipGradValue(parameters : List[Variable], maxValue : double) : void",
+    "parameters": [
+      "parameters : List[Variable]",
+      "maxValue : double"
+    ],
+    "documentation": "Free function from std.kesnet.optim."
+  },
+  {
+    "name": "EarlyStopping",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "type": true,
+    "signature": "EarlyStopping",
+    "parameters": [],
+    "documentation": "Imported EarlyStopping from std.kesnet.optim."
+  },
+  {
+    "name": "patience",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "EarlyStopping",
+    "field": true,
+    "signature": "EarlyStopping.patience : Int",
+    "parameters": [],
+    "documentation": "Field patience of EarlyStopping."
+  },
+  {
+    "name": "minDelta",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "EarlyStopping",
+    "field": true,
+    "signature": "EarlyStopping.minDelta : double",
+    "parameters": [],
+    "documentation": "Field minDelta of EarlyStopping."
+  },
+  {
+    "name": "bestMetric",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "EarlyStopping",
+    "field": true,
+    "signature": "EarlyStopping.bestMetric : double",
+    "parameters": [],
+    "documentation": "Field bestMetric of EarlyStopping."
+  },
+  {
+    "name": "bad",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "EarlyStopping",
+    "field": true,
+    "signature": "EarlyStopping.bad : Int",
+    "parameters": [],
+    "documentation": "Field bad of EarlyStopping."
+  },
+  {
+    "name": "started",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "EarlyStopping",
+    "field": true,
+    "signature": "EarlyStopping.started : Bool",
+    "parameters": [],
+    "documentation": "Field started of EarlyStopping."
+  },
+  {
+    "name": "EarlyStopping",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "signature": "EarlyStopping(patience : Int = 5, minDelta : double = 0.0) : EarlyStopping",
+    "parameters": [
+      "patience : Int = 5",
+      "minDelta : double = 0.0"
+    ],
+    "documentation": "Constructs a EarlyStopping."
+  },
+  {
+    "name": "shouldStop",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "EarlyStopping",
+    "signature": "EarlyStopping.shouldStop(metric : double) : Bool",
+    "parameters": [
+      "metric : double"
+    ],
+    "documentation": "Member of EarlyStopping."
+  },
+  {
+    "name": "best",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "EarlyStopping",
+    "signature": "EarlyStopping.best() : double",
+    "parameters": [],
+    "documentation": "Member of EarlyStopping."
+  },
+  {
+    "name": "badEpochs",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "EarlyStopping",
+    "signature": "EarlyStopping.badEpochs() : Int",
+    "parameters": [],
+    "documentation": "Member of EarlyStopping."
+  },
+  {
+    "name": "reset",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "EarlyStopping",
+    "signature": "EarlyStopping.reset() : void",
+    "parameters": [],
+    "documentation": "Member of EarlyStopping."
+  },
+  {
+    "name": "Trainer",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "type": true,
+    "signature": "Trainer",
+    "parameters": [],
+    "documentation": "Imported Trainer from std.kesnet.optim."
+  },
+  {
+    "name": "model",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "Trainer",
+    "field": true,
+    "signature": "Trainer.model : M",
+    "parameters": [],
+    "documentation": "Field model of Trainer."
+  },
+  {
+    "name": "optimizer",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "Trainer",
+    "field": true,
+    "signature": "Trainer.optimizer : O",
+    "parameters": [],
+    "documentation": "Field optimizer of Trainer."
+  },
+  {
+    "name": "loss",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "Trainer",
+    "field": true,
+    "signature": "Trainer.loss : L",
+    "parameters": [],
+    "documentation": "Field loss of Trainer."
+  },
+  {
+    "name": "losses",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "Trainer",
+    "field": true,
+    "signature": "Trainer.losses : Array[double]",
+    "parameters": [],
+    "documentation": "Field losses of Trainer."
+  },
+  {
+    "name": "completedSteps",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "receiver": "Trainer",
+    "field": true,
+    "signature": "Trainer.completedSteps : Int",
+    "parameters": [],
+    "documentation": "Field completedSteps of Trainer."
+  },
+  {
+    "name": "Trainer",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "signature": "Trainer(move model : M, move optimizer : O, move loss : L) : Trainer",
+    "parameters": [
+      "move model : M",
+      "move optimizer : O",
+      "move loss : L"
+    ],
+    "documentation": "Constructs a Trainer."
+  },
+  {
+    "name": "batch",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Trainer",
+    "signature": "Trainer.batch(input : Variable, target : Variable) : double",
+    "parameters": [
+      "input : Variable",
+      "target : Variable"
+    ],
+    "documentation": "Member of Trainer."
+  },
+  {
+    "name": "epoch",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Trainer",
+    "signature": "Trainer.epoch(pairs : List[(Variable, Variable)]) : double",
+    "parameters": [
+      "pairs : List[(Variable, Variable)]"
+    ],
+    "documentation": "Member of Trainer."
+  },
+  {
+    "name": "history",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Trainer",
+    "signature": "Trainer.history() : List[double]",
+    "parameters": [],
+    "documentation": "Member of Trainer."
+  },
+  {
+    "name": "step",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "receiver": "Trainer",
+    "signature": "Trainer.step() : Int",
+    "parameters": [],
+    "documentation": "Member of Trainer."
+  },
+  {
+    "name": "saveCheckpoint",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "signature": "saveCheckpoint(path : String, model : Module, optimizer : Optimizer, step : Int) : void or Error with Effects",
+    "parameters": [
+      "path : String",
+      "model : Module",
+      "optimizer : Optimizer",
+      "step : Int"
+    ],
+    "documentation": "Free function from std.kesnet.optim."
+  },
+  {
+    "name": "loadCheckpoint",
+    "module": "std.kesnet.optim",
+    "gated": true,
+    "named": true,
+    "signature": "loadCheckpoint(path : String, model : Module, mut optimizer : Optimizer) : Int or Error with Effects",
+    "parameters": [
+      "path : String",
+      "model : Module",
+      "mut optimizer : Optimizer"
+    ],
+    "documentation": "Free function from std.kesnet.optim."
   }
 ];
 
@@ -1075,9 +1574,12 @@ const names = [
   "parameters",
   "learningRate",
   "zeroGrad",
+  "currentLearningRate",
   "setLearningRate",
   "step",
   "parameterCount",
+  "stateArrays",
+  "restoreState",
   "SGD",
   "momentum",
   "weightDecay",
@@ -1100,24 +1602,45 @@ const names = [
   "gradientSquares",
   "updateSquares",
   "Adamax",
+  "Scheduler",
+  "completedSteps",
   "StepLR",
   "stepSize",
   "gamma",
-  "completed",
   "lastLearningRate",
   "MultiStepLR",
   "milestones",
   "ExponentialLR",
   "CosineAnnealingLR",
   "totalSteps",
-  "minimum",
   "initial",
+  "minimum",
   "ReduceLROnPlateau",
   "factor",
   "patience",
   "best",
   "waiting",
-  "warmupRate"
+  "warmupRate",
+  "clipGradNorm",
+  "clipGradValue",
+  "EarlyStopping",
+  "minDelta",
+  "bestMetric",
+  "bad",
+  "started",
+  "shouldStop",
+  "badEpochs",
+  "reset",
+  "Trainer",
+  "model",
+  "optimizer",
+  "loss",
+  "losses",
+  "batch",
+  "epoch",
+  "history",
+  "saveCheckpoint",
+  "loadCheckpoint"
 ];
 const types = [
   "Optimizer",
@@ -1128,17 +1651,20 @@ const types = [
   "Adagrad",
   "Adadelta",
   "Adamax",
+  "Scheduler",
   "StepLR",
   "MultiStepLR",
   "ExponentialLR",
   "CosineAnnealingLR",
-  "ReduceLROnPlateau"
+  "ReduceLROnPlateau",
+  "EarlyStopping",
+  "Trainer"
 ];
 const fieldTypes = new Map();
 for (const entry of entries) {
   if (entry.field) fieldTypes.set(`${entry.receiver}.${entry.name}`, entry.signature.slice(entry.signature.lastIndexOf(':') + 1).trim());
 }
 
-const parents = {"SGD":"Optimizer","Adam":"Optimizer","AdamW":"Optimizer","RMSprop":"Optimizer","Adagrad":"Optimizer","Adadelta":"Optimizer","Adamax":"Optimizer"};
+const parents = {"SGD":"Optimizer","Adam":"Optimizer","AdamW":"Optimizer","RMSprop":"Optimizer","Adagrad":"Optimizer","Adadelta":"Optimizer","Adamax":"Optimizer","StepLR":"Scheduler","MultiStepLR":"Scheduler","ExponentialLR":"Scheduler","CosineAnnealingLR":"Scheduler"};
 
 module.exports = { types, names, entries, fieldTypes, parents };

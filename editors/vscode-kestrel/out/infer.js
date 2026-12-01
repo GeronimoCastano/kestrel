@@ -905,6 +905,40 @@ function tensorMethodResult(receiver, name, raw, model, scope, depth) {
     const result = tensorOperator(name === 'divide' ? '/' : name.toLowerCase().includes('multiply') ? '*' : name.toLowerCase().includes('subtract') ? '-' : '+', receiver, other);
     return result ? receiver : '';
   }
+  if (['square', 'sqrt', 'exp', 'log', 'abs', 'tanh', 'sigmoid'].includes(name)) {
+    return raw.length ? '' : receiver;
+  }
+  if (name === 'clamp') {
+    const args = orderedArguments(raw, ['lo', 'hi']);
+    if (!args || args.length !== 2) return '';
+    const types = args.map(argument => infer(argument, model, scope, depth + 1));
+    return types.every(type => type === 'double' || type === 'Int') ? receiver : '';
+  }
+  if (name === 'argmax' || name === 'argmin') return raw.length ? '' : 'Int';
+  if (name === 'toArray') return raw.length ? '' : 'Array[double]';
+  if (name === 'toList') return raw.length ? '' : 'List[double]';
+  if (name === 'concat') {
+    const args = orderedArguments(raw, ['other', 'axis']);
+    if (!args || args[0] === undefined) return '';
+    if (!isTensorType(infer(args[0], model, scope, depth + 1))) return '';
+    let axis = 0;
+    if (args[1] !== undefined) {
+      const written = args[1].trim().replace(/_/g, '');
+      if (!/^-?(?:0[xX][0-9a-fA-F]+|[0-9]+)$/.test(written)) return 'DynTensor[double]';
+      axis = Number(written);
+    }
+    const source = tensorDimensions(receiver);
+    const target = tensorDimensions(infer(args[0], model, scope, depth + 1));
+    if (!source || !target) return 'DynTensor[double]';
+    if (source.length !== target.length) return '';
+    if (!Number.isSafeInteger(axis) || axis < 0 || axis >= source.length) return '';
+    if (source.some((dimension, index) => index !== axis && dimension !== target[index])) return '';
+    const dimensions = source.slice();
+    const left = literalDimension(dimensions[axis]);
+    const right = literalDimension(target[axis]);
+    dimensions[axis] = left === null || right === null ? null : String(left + right);
+    return dimensions.some(dimension => dimension === null) ? 'DynTensor[double]' : tensorType(dimensions);
+  }
   return null;
 }
 

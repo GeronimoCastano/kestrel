@@ -482,10 +482,10 @@ for (const [expression, expected] of [
   ['A.norm()', 'double'],
   ['stats.variance(A, axis = 0)', 'Tensor[double, (2,)]']
 ]) {
-  const source = `import std.linalg\nimport std.math\nimport std.stats\nlet A := Tensor.ones((3, 2))\nlet result := ${expression}\n`;
+  const source = `import std.numeric.linalg\nimport std.math\nimport std.numeric.stats\nlet A := Tensor.ones((3, 2))\nlet result := ${expression}\n`;
   assert(hintsFor(source).some(hint => hint.kind === 'Type' && hint.label === `: ${expected}`
     && hint.position.offset === source.indexOf('result') + 6), source);
 }
-const solveSource = 'import std.linalg\nlinalg.solve(';
+const solveSource = 'import std.numeric.linalg\nlinalg.solve(';
 const solveDoc = { getText: () => solveSource, offsetAt: n => n, positionAt: n => n };
-assert(registered.signature.provideSignatureHelp(solveDoc, solveSource.length).signatures[0].label.includes('std.linalg.solve'));
+assert(registered.signature.provideSignatureHelp(solveDoc, solveSource.length).signatures[0].label.includes('std.numeric.linalg.solve'));

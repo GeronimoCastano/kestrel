@@ -779,7 +779,7 @@ class Analyzer:
     # ---- notebook imports --------------------------------------------
 
     def imports(self, code: str) -> Dict[str, str]:
-        """Namespace aliases from `import std.linalg` or `import std.linalg as la`."""
+        """Namespace aliases from `import std.numeric.linalg` or `import std.numeric.linalg as la`."""
         found: Dict[str, str] = {}
         for line in strip_comments(code).splitlines():
             match = re.match(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)\s*(?:as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*$", line)

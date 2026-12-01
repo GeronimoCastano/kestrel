@@ -283,25 +283,15 @@
     ]
   },
   "statics": {
-    "DataError": [
-      {
-        "name": "MissingColumn",
-        "signature": "DataError.MissingColumn(name : String) : DataError",
-        "parameters": [
-          "name : String"
-        ],
-        "documentation": "A frame operation named a column that is not there."
-      },
-      {
-        "name": "BadArgument",
-        "signature": "DataError.BadArgument(message : String) : DataError",
-        "parameters": [
-          "message : String"
-        ],
-        "documentation": "A frame operation received an unusable argument."
-      }
-    ],
     "Column": [
+      {
+        "name": "ids",
+        "signature": "Column.ids(count : Int) : Column",
+        "parameters": [
+          "count : Int"
+        ],
+        "documentation": "A column of consecutive integer identifiers."
+      },
       {
         "name": "ints",
         "signature": "Column.ints(values : List[Int]) : Column",
@@ -386,6 +376,24 @@
           "size : Int"
         ],
         "documentation": "A column of one kind whose entries are all missing."
+      }
+    ],
+    "DataError": [
+      {
+        "name": "MissingColumn",
+        "signature": "DataError.MissingColumn(name : String) : DataError",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "A frame operation named a column that is not there."
+      },
+      {
+        "name": "BadArgument",
+        "signature": "DataError.BadArgument(message : String) : DataError",
+        "parameters": [
+          "message : String"
+        ],
+        "documentation": "A frame operation received an unusable argument."
       }
     ],
     "Scalar": [
@@ -490,6 +498,22 @@
   },
   "methods": {
     "Column": [
+      {
+        "name": "tile",
+        "signature": "Column.tile(times : Int) : Column",
+        "parameters": [
+          "times : Int"
+        ],
+        "documentation": "Repeats this column's values."
+      },
+      {
+        "name": "concat",
+        "signature": "Column.concat(other : Column) : Column",
+        "parameters": [
+          "other : Column"
+        ],
+        "documentation": "Joins another column after this one."
+      },
       {
         "name": "copy",
         "signature": "Column.copy() : Column",

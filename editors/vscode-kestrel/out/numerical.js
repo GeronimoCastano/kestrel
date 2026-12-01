@@ -16,14 +16,21 @@ function result(module, name, raw, h) {
     if (input === 'double' || h.isTensor(input)) return input;
     return /^[+-]?(?:0[xX][0-9a-fA-F]+|[0-9][0-9_]*)$/.test(args[0].trim()) ? 'double' : '';
   }
-  const stats = module === 'std.stats';
-  if (!stats && module !== 'std.linalg') return null;
-  const labels = stats ? name === 'mean' ? ['source', 'axis'] : ['variance', 'stddev'].includes(name) ? ['source', 'axis', 'ddof'] : ['source', 'ddof']
+  const stats = module === 'std.numeric.stats';
+  if (!stats && module !== 'std.numeric.linalg') return null;
+  const listStats = stats && ['quantile', 'percentile', 'median', 'mode', 'histogram'].includes(name);
+  const labels = listStats
+    ? name === 'quantile' ? ['xs', 'q'] : name === 'percentile' ? ['xs', 'p'] : name === 'histogram' ? ['xs', 'bins'] : ['xs']
+    : stats ? name === 'mean' ? ['source', 'axis'] : ['variance', 'stddev'].includes(name) ? ['source', 'axis', 'ddof'] : ['source', 'ddof']
     : ['pinv', 'rank'].includes(name) ? ['a', 'rcond'] : name === 'leastSquares' ? ['a', 'b', 'rcond']
       : ['dot', 'outer', 'solve', 'solveLower', 'solveUpper'].includes(name) ? ['a', 'b'] : ['a'];
   const args = h.ordered(raw, labels);
   if (!args || args[0] === undefined) return '';
   const first = h.infer(args[0]);
+  if (listStats) {
+    if (first !== 'List[double]') return '';
+    return name === 'histogram' ? 'List[Int] or Error' : 'double or Error';
+  }
   if (!h.isTensor(first)) return '';
   const a = h.dimensions(first);
   const tensor = dims => dims ? h.tensor(dims) : 'DynTensor[double]';

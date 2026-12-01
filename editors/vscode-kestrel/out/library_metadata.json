@@ -271,89 +271,6 @@
       "documentation": ""
     },
     {
-      "name": "mean",
-      "signature": "std.statistics.mean(xs : List[double]) : double or Error",
-      "parameters": [
-        "xs : List[double]"
-      ],
-      "module": "std.statistics",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "variance",
-      "signature": "std.statistics.variance(xs : List[double]) : double or Error",
-      "parameters": [
-        "xs : List[double]"
-      ],
-      "module": "std.statistics",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "stddev",
-      "signature": "std.statistics.stddev(xs : List[double]) : double or Error",
-      "parameters": [
-        "xs : List[double]"
-      ],
-      "module": "std.statistics",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "quantile",
-      "signature": "std.statistics.quantile(xs : List[double], q : double) : double or Error",
-      "parameters": [
-        "xs : List[double]",
-        "q : double"
-      ],
-      "module": "std.statistics",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "median",
-      "signature": "std.statistics.median(xs : List[double]) : double or Error",
-      "parameters": [
-        "xs : List[double]"
-      ],
-      "module": "std.statistics",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "percentile",
-      "signature": "std.statistics.percentile(xs : List[double], p : double) : double or Error",
-      "parameters": [
-        "xs : List[double]",
-        "p : double"
-      ],
-      "module": "std.statistics",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "mode",
-      "signature": "std.statistics.mode(xs : List[double]) : double or Error",
-      "parameters": [
-        "xs : List[double]"
-      ],
-      "module": "std.statistics",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "histogram",
-      "signature": "std.statistics.histogram(xs : List[double], bins : Int) : List[Int] or Error",
-      "parameters": [
-        "xs : List[double]",
-        "bins : Int"
-      ],
-      "module": "std.statistics",
-      "gated": true,
-      "documentation": ""
-    },
-    {
       "name": "base64Encode",
       "signature": "std.encoding.base64Encode(text : String) : String",
       "parameters": [
@@ -394,6 +311,26 @@
       "documentation": ""
     },
     {
+      "name": "percentEncode",
+      "signature": "std.encoding.percentEncode(text : String) : String",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "percentDecode",
+      "signature": "std.encoding.percentDecode(text : String) : String or Error",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "crc32",
       "signature": "std.encoding.crc32(text : String) : Int",
       "parameters": [
@@ -408,6 +345,38 @@
       "signature": "std.encoding.sha256(text : String) : String",
       "parameters": [
         "text : String"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "hmacSha256",
+      "signature": "std.encoding.hmacSha256(key : String, message : String) : String",
+      "parameters": [
+        "key : String",
+        "message : String"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "uuidV4",
+      "signature": "std.encoding.uuidV4(rng : Rng) : String",
+      "parameters": [
+        "rng : Rng"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "uuidV7",
+      "signature": "std.encoding.uuidV7(unixMillis : Int, rng : Rng) : String",
+      "parameters": [
+        "unixMillis : Int",
+        "rng : Rng"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -1249,7 +1218,7 @@
     },
     {
       "name": "fitTransform",
-      "signature": "PolynomialFeatures.fitTransform(X : DynTensor[double], bias : Bool) : DynTensor[double]",
+      "signature": "PolynomialFeatures.fitTransform(X : DynTensor[double], bias : Bool) : DynTensor[\n        double\n    ]",
       "parameters": [
         "X : DynTensor[double]",
         "bias : Bool"
@@ -1473,6 +1442,464 @@
       "documentation": ""
     },
     {
+      "name": "reserve",
+      "signature": "CartLayout.reserve() : Int",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "CartLayout",
+      "documentation": ""
+    },
+    {
+      "name": "setSplit",
+      "signature": "CartLayout.setSplit(index : Int, feature : Int, threshold : double, left : Int, right : Int) : void",
+      "parameters": [
+        "index : Int",
+        "feature : Int",
+        "threshold : double",
+        "left : Int",
+        "right : Int"
+      ],
+      "module": "std.ml",
+      "receiver": "CartLayout",
+      "documentation": ""
+    },
+    {
+      "name": "setLeaf",
+      "signature": "CartLayout.setLeaf(index : Int, value : double, probability : double) : void",
+      "parameters": [
+        "index : Int",
+        "value : double",
+        "probability : double"
+      ],
+      "module": "std.ml",
+      "receiver": "CartLayout",
+      "documentation": ""
+    },
+    {
+      "name": "addImportance",
+      "signature": "CartLayout.addImportance(feature : Int, amount : double) : void",
+      "parameters": [
+        "feature : Int",
+        "amount : double"
+      ],
+      "module": "std.ml",
+      "receiver": "CartLayout",
+      "documentation": ""
+    },
+    {
+      "name": "predict",
+      "signature": "CartTree.predict(X : DynTensor[double]) : DynTensor[double]",
+      "parameters": [
+        "X : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "CartTree",
+      "documentation": ""
+    },
+    {
+      "name": "predictProba",
+      "signature": "CartTree.predictProba(X : DynTensor[double]) : DynTensor[double]",
+      "parameters": [
+        "X : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "CartTree",
+      "documentation": ""
+    },
+    {
+      "name": "importance",
+      "signature": "CartTree.importance() : DynTensor[double]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "CartTree",
+      "documentation": ""
+    },
+    {
+      "name": "isEmpty",
+      "signature": "CartTree.isEmpty() : Bool",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "CartTree",
+      "documentation": ""
+    },
+    {
+      "name": "predict",
+      "signature": "FittedDecisionTreeClassifier.predict(X : DynTensor[double]) : DynTensor[double]",
+      "parameters": [
+        "X : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "FittedDecisionTreeClassifier",
+      "documentation": ""
+    },
+    {
+      "name": "predictProba",
+      "signature": "FittedDecisionTreeClassifier.predictProba(X : DynTensor[double]) : DynTensor[double]",
+      "parameters": [
+        "X : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "FittedDecisionTreeClassifier",
+      "documentation": ""
+    },
+    {
+      "name": "importance",
+      "signature": "FittedDecisionTreeClassifier.importance() : DynTensor[double]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "FittedDecisionTreeClassifier",
+      "documentation": ""
+    },
+    {
+      "name": "fit",
+      "signature": "DecisionTreeClassifier.fit(X : DynTensor[double], y : DynTensor[double], maxDepth : Int, minSamples : Int, rng : Rng) : FittedDecisionTreeClassifier",
+      "parameters": [
+        "X : DynTensor[double]",
+        "y : DynTensor[double]",
+        "maxDepth : Int",
+        "minSamples : Int",
+        "rng : Rng"
+      ],
+      "module": "std.ml",
+      "static": "DecisionTreeClassifier",
+      "documentation": ""
+    },
+    {
+      "name": "predict",
+      "signature": "FittedRandomForestClassifier.predict(X : DynTensor[double]) : DynTensor[double]",
+      "parameters": [
+        "X : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "FittedRandomForestClassifier",
+      "documentation": ""
+    },
+    {
+      "name": "predictProba",
+      "signature": "FittedRandomForestClassifier.predictProba(X : DynTensor[double]) : DynTensor[double]",
+      "parameters": [
+        "X : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "FittedRandomForestClassifier",
+      "documentation": ""
+    },
+    {
+      "name": "accuracy",
+      "signature": "FittedRandomForestClassifier.accuracy(X : DynTensor[double], y : DynTensor[double]) : double",
+      "parameters": [
+        "X : DynTensor[double]",
+        "y : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "FittedRandomForestClassifier",
+      "documentation": ""
+    },
+    {
+      "name": "importance",
+      "signature": "FittedRandomForestClassifier.importance() : DynTensor[double]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "FittedRandomForestClassifier",
+      "documentation": ""
+    },
+    {
+      "name": "fit",
+      "signature": "RandomForestClassifier.fit(X : DynTensor[double], y : DynTensor[double], trees : Int, maxDepth : Int, minSamples : Int, features : Int, rng : Rng) : FittedRandomForestClassifier",
+      "parameters": [
+        "X : DynTensor[double]",
+        "y : DynTensor[double]",
+        "trees : Int",
+        "maxDepth : Int",
+        "minSamples : Int",
+        "features : Int",
+        "rng : Rng"
+      ],
+      "module": "std.ml",
+      "static": "RandomForestClassifier",
+      "documentation": ""
+    },
+    {
+      "name": "predict",
+      "signature": "FittedRandomForestRegressor.predict(X : DynTensor[double]) : DynTensor[double]",
+      "parameters": [
+        "X : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "FittedRandomForestRegressor",
+      "documentation": ""
+    },
+    {
+      "name": "r2Score",
+      "signature": "FittedRandomForestRegressor.r2Score(X : DynTensor[double], y : DynTensor[double]) : double",
+      "parameters": [
+        "X : DynTensor[double]",
+        "y : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "FittedRandomForestRegressor",
+      "documentation": ""
+    },
+    {
+      "name": "importance",
+      "signature": "FittedRandomForestRegressor.importance() : DynTensor[double]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "FittedRandomForestRegressor",
+      "documentation": ""
+    },
+    {
+      "name": "fit",
+      "signature": "RandomForestRegressor.fit(X : DynTensor[double], y : DynTensor[double], trees : Int, maxDepth : Int, minSamples : Int, features : Int, rng : Rng) : FittedRandomForestRegressor",
+      "parameters": [
+        "X : DynTensor[double]",
+        "y : DynTensor[double]",
+        "trees : Int",
+        "maxDepth : Int",
+        "minSamples : Int",
+        "features : Int",
+        "rng : Rng"
+      ],
+      "module": "std.ml",
+      "static": "RandomForestRegressor",
+      "documentation": ""
+    },
+    {
+      "name": "fractions",
+      "signature": "CalibrationCurve.fractions() : DynTensor[double]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "CalibrationCurve",
+      "documentation": ""
+    },
+    {
+      "name": "means",
+      "signature": "CalibrationCurve.means() : DynTensor[double]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "CalibrationCurve",
+      "documentation": ""
+    },
+    {
+      "name": "counts",
+      "signature": "CalibrationCurve.counts() : DynTensor[double]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "CalibrationCurve",
+      "documentation": ""
+    },
+    {
+      "name": "expectedCalibrationError",
+      "signature": "CalibrationCurve.expectedCalibrationError() : double",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "CalibrationCurve",
+      "documentation": ""
+    },
+    {
+      "name": "calibrationCurve",
+      "signature": "std.ml.calibrationCurve(probabilities : DynTensor[double], labels : DynTensor[double], bins : Int) : CalibrationCurve",
+      "parameters": [
+        "probabilities : DynTensor[double]",
+        "labels : DynTensor[double]",
+        "bins : Int"
+      ],
+      "module": "std.ml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "conformalQuantile",
+      "signature": "std.ml.conformalQuantile(residuals : DynTensor[double], alpha : double) : double",
+      "parameters": [
+        "residuals : DynTensor[double]",
+        "alpha : double"
+      ],
+      "module": "std.ml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "conformalInterval",
+      "signature": "std.ml.conformalInterval(prediction : double, halfWidth : double) : (double, double)",
+      "parameters": [
+        "prediction : double",
+        "halfWidth : double"
+      ],
+      "module": "std.ml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "conformalCoverage",
+      "signature": "std.ml.conformalCoverage(lower : DynTensor[double], upper : DynTensor[double], actual : DynTensor[double]) : double",
+      "parameters": [
+        "lower : DynTensor[double]",
+        "upper : DynTensor[double]",
+        "actual : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "conformalScore",
+      "signature": "std.ml.conformalScore(probability : double) : double",
+      "parameters": [
+        "probability : double"
+      ],
+      "module": "std.ml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "conformalThreshold",
+      "signature": "std.ml.conformalThreshold(scores : List[double], alpha : double) : double",
+      "parameters": [
+        "scores : List[double]",
+        "alpha : double"
+      ],
+      "module": "std.ml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "conformalSet",
+      "signature": "std.ml.conformalSet(probabilities : List[double], threshold : double) : List[Int]",
+      "parameters": [
+        "probabilities : List[double]",
+        "threshold : double"
+      ],
+      "module": "std.ml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "halfWidth",
+      "signature": "ConformalRegressor.halfWidth() : double",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "ConformalRegressor",
+      "documentation": ""
+    },
+    {
+      "name": "predict",
+      "signature": "ConformalRegressor.predict(X : DynTensor[double]) : DynTensor[double]",
+      "parameters": [
+        "X : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "ConformalRegressor",
+      "documentation": ""
+    },
+    {
+      "name": "interval",
+      "signature": "ConformalRegressor.interval(X : DynTensor[double]) : (DynTensor[double], DynTensor[double])",
+      "parameters": [
+        "X : DynTensor[double]"
+      ],
+      "module": "std.ml",
+      "receiver": "ConformalRegressor",
+      "documentation": ""
+    },
+    {
+      "name": "conformalRegressor",
+      "signature": "std.ml.conformalRegressor(predictor : (DynTensor[double]) -> DynTensor[double], calibrationX : DynTensor[double], calibrationY : DynTensor[double], alpha : double) : ConformalRegressor",
+      "parameters": [
+        "predictor : (DynTensor[double]) -> DynTensor[double]",
+        "calibrationX : DynTensor[double]",
+        "calibrationY : DynTensor[double]",
+        "alpha : double"
+      ],
+      "module": "std.ml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "length",
+      "signature": "Chains.length() : Int",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "Chains",
+      "documentation": ""
+    },
+    {
+      "name": "dimension",
+      "signature": "Chains.dimension() : Int",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "Chains",
+      "documentation": ""
+    },
+    {
+      "name": "trace",
+      "signature": "Chains.trace(parameter : Int) : List[double]",
+      "parameters": [
+        "parameter : Int"
+      ],
+      "module": "std.ml",
+      "receiver": "Chains",
+      "documentation": ""
+    },
+    {
+      "name": "mean",
+      "signature": "Chains.mean() : List[double]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "Chains",
+      "documentation": ""
+    },
+    {
+      "name": "sd",
+      "signature": "Chains.sd() : List[double]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "Chains",
+      "documentation": ""
+    },
+    {
+      "name": "quantile",
+      "signature": "Chains.quantile(parameter : Int, q : double) : double",
+      "parameters": [
+        "parameter : Int",
+        "q : double"
+      ],
+      "module": "std.ml",
+      "receiver": "Chains",
+      "documentation": ""
+    },
+    {
+      "name": "acceptance",
+      "signature": "Chains.acceptance() : double",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "Chains",
+      "documentation": ""
+    },
+    {
+      "name": "summary",
+      "signature": "Chains.summary() : List[String]",
+      "parameters": [],
+      "module": "std.ml",
+      "receiver": "Chains",
+      "documentation": ""
+    },
+    {
+      "name": "metropolis",
+      "signature": "std.ml.metropolis(target : (List[double]) -> double, start : List[double], steps : Int, burnIn : Int, proposalScale : double, rng : Rng) : Chains",
+      "parameters": [
+        "target : (List[double]) -> double",
+        "start : List[double]",
+        "steps : Int",
+        "burnIn : Int",
+        "proposalScale : double",
+        "rng : Rng"
+      ],
+      "module": "std.ml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "FittedStandardScaler",
       "type": true,
       "module": "std.ml",
@@ -1613,6 +2040,87 @@
       "module": "std.ml",
       "gated": true,
       "signature": "class PCA",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "FittedDecisionTreeClassifier",
+      "type": true,
+      "module": "std.ml",
+      "gated": true,
+      "signature": "class FittedDecisionTreeClassifier",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "DecisionTreeClassifier",
+      "type": true,
+      "module": "std.ml",
+      "gated": true,
+      "signature": "class DecisionTreeClassifier",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "FittedRandomForestClassifier",
+      "type": true,
+      "module": "std.ml",
+      "gated": true,
+      "signature": "class FittedRandomForestClassifier",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "RandomForestClassifier",
+      "type": true,
+      "module": "std.ml",
+      "gated": true,
+      "signature": "class RandomForestClassifier",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "FittedRandomForestRegressor",
+      "type": true,
+      "module": "std.ml",
+      "gated": true,
+      "signature": "class FittedRandomForestRegressor",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "RandomForestRegressor",
+      "type": true,
+      "module": "std.ml",
+      "gated": true,
+      "signature": "class RandomForestRegressor",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "CalibrationCurve",
+      "type": true,
+      "module": "std.ml",
+      "gated": true,
+      "signature": "class CalibrationCurve",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "ConformalRegressor",
+      "type": true,
+      "module": "std.ml",
+      "gated": true,
+      "signature": "class ConformalRegressor",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Chains",
+      "type": true,
+      "module": "std.ml",
+      "gated": true,
+      "signature": "class Chains",
       "parameters": [],
       "documentation": ""
     },
@@ -2321,9 +2829,9 @@
     },
     {
       "name": "at",
-      "signature": "Series.at(label : Int) : Scalar",
+      "signature": "Series.at(position : Int) : Scal",
       "parameters": [
-        "label : Int"
+        "position : Int"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4577,6 +5085,16 @@
       "documentation": ""
     },
     {
+      "name": "at",
+      "signature": "DataFrame.at(name : String) : Seri",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.kesdas",
+      "receiver": "DataFrame",
+      "documentation": ""
+    },
+    {
       "name": "get",
       "signature": "DataFrame.get(name : String) : Option[Series]",
       "parameters": [
@@ -5335,7 +5853,7 @@
     },
     {
       "name": "dropDuplicates",
-      "signature": "DataFrame.dropDuplicates(subset : List[String], keep : String) : DataFrame or Error",
+      "signature": "DataFrame.dropDuplicates(subset : List[String], keep : String) : DataFrame or",
       "parameters": [
         "subset : List[String]",
         "keep : String"
@@ -7416,6 +7934,15 @@
       "documentation": ""
     },
     {
+      "name": "Loss",
+      "type": true,
+      "module": "std.kesnet",
+      "gated": true,
+      "signature": "trait Loss",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "Module",
       "type": true,
       "module": "std.kesnet",
@@ -7784,6 +8311,14 @@
       "documentation": ""
     },
     {
+      "name": "currentLearningRate",
+      "signature": "Optimizer.currentLearningRate() : double",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Optimizer",
+      "documentation": ""
+    },
+    {
       "name": "setLearningRate",
       "signature": "Optimizer.setLearningRate(value : double) : void",
       "parameters": [
@@ -7810,9 +8345,45 @@
       "documentation": ""
     },
     {
+      "name": "stateArrays",
+      "signature": "Optimizer.stateArrays() : List[Variable]",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Optimizer",
+      "documentation": ""
+    },
+    {
+      "name": "restoreState",
+      "signature": "Optimizer.restoreState(sources : List[Variable]) : void",
+      "parameters": [
+        "sources : List[Variable]"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "Optimizer",
+      "documentation": ""
+    },
+    {
       "name": "step",
       "signature": "SGD.step() : void",
       "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "SGD",
+      "documentation": ""
+    },
+    {
+      "name": "stateArrays",
+      "signature": "SGD.stateArrays() : List[Variable]",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "SGD",
+      "documentation": ""
+    },
+    {
+      "name": "restoreState",
+      "signature": "SGD.restoreState(sources : List[Variable]) : void",
+      "parameters": [
+        "sources : List[Variable]"
+      ],
       "module": "std.kesnet.optim",
       "receiver": "SGD",
       "documentation": ""
@@ -7826,9 +8397,45 @@
       "documentation": ""
     },
     {
+      "name": "stateArrays",
+      "signature": "Adam.stateArrays() : List[Variable]",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Adam",
+      "documentation": ""
+    },
+    {
+      "name": "restoreState",
+      "signature": "Adam.restoreState(sources : List[Variable]) : void",
+      "parameters": [
+        "sources : List[Variable]"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "Adam",
+      "documentation": ""
+    },
+    {
       "name": "step",
       "signature": "AdamW.step() : void",
       "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "AdamW",
+      "documentation": ""
+    },
+    {
+      "name": "stateArrays",
+      "signature": "AdamW.stateArrays() : List[Variable]",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "AdamW",
+      "documentation": ""
+    },
+    {
+      "name": "restoreState",
+      "signature": "AdamW.restoreState(sources : List[Variable]) : void",
+      "parameters": [
+        "sources : List[Variable]"
+      ],
       "module": "std.kesnet.optim",
       "receiver": "AdamW",
       "documentation": ""
@@ -7842,9 +8449,45 @@
       "documentation": ""
     },
     {
+      "name": "stateArrays",
+      "signature": "RMSprop.stateArrays() : List[Variable]",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "RMSprop",
+      "documentation": ""
+    },
+    {
+      "name": "restoreState",
+      "signature": "RMSprop.restoreState(sources : List[Variable]) : void",
+      "parameters": [
+        "sources : List[Variable]"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "RMSprop",
+      "documentation": ""
+    },
+    {
       "name": "step",
       "signature": "Adagrad.step() : void",
       "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Adagrad",
+      "documentation": ""
+    },
+    {
+      "name": "stateArrays",
+      "signature": "Adagrad.stateArrays() : List[Variable]",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Adagrad",
+      "documentation": ""
+    },
+    {
+      "name": "restoreState",
+      "signature": "Adagrad.restoreState(sources : List[Variable]) : void",
+      "parameters": [
+        "sources : List[Variable]"
+      ],
       "module": "std.kesnet.optim",
       "receiver": "Adagrad",
       "documentation": ""
@@ -7858,11 +8501,75 @@
       "documentation": ""
     },
     {
+      "name": "stateArrays",
+      "signature": "Adadelta.stateArrays() : List[Variable]",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Adadelta",
+      "documentation": ""
+    },
+    {
+      "name": "restoreState",
+      "signature": "Adadelta.restoreState(sources : List[Variable]) : void",
+      "parameters": [
+        "sources : List[Variable]"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "Adadelta",
+      "documentation": ""
+    },
+    {
       "name": "step",
       "signature": "Adamax.step() : void",
       "parameters": [],
       "module": "std.kesnet.optim",
       "receiver": "Adamax",
+      "documentation": ""
+    },
+    {
+      "name": "stateArrays",
+      "signature": "Adamax.stateArrays() : List[Variable]",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Adamax",
+      "documentation": ""
+    },
+    {
+      "name": "restoreState",
+      "signature": "Adamax.restoreState(sources : List[Variable]) : void",
+      "parameters": [
+        "sources : List[Variable]"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "Adamax",
+      "documentation": ""
+    },
+    {
+      "name": "learningRate",
+      "signature": "Scheduler.learningRate(optimizer : Optimizer) : double",
+      "parameters": [
+        "optimizer : Optimizer"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "Scheduler",
+      "documentation": ""
+    },
+    {
+      "name": "steps",
+      "signature": "Scheduler.steps() : Int",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Scheduler",
+      "documentation": ""
+    },
+    {
+      "name": "step",
+      "signature": "Scheduler.step(optimizer : Optimizer) : void",
+      "parameters": [
+        "optimizer : Optimizer"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "Scheduler",
       "documentation": ""
     },
     {
@@ -7939,6 +8646,133 @@
       "documentation": ""
     },
     {
+      "name": "clipGradNorm",
+      "signature": "std.kesnet.optim.clipGradNorm(parameters : List[Variable], maxNorm : double) : double",
+      "parameters": [
+        "parameters : List[Variable]",
+        "maxNorm : double"
+      ],
+      "module": "std.kesnet.optim",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "clipGradValue",
+      "signature": "std.kesnet.optim.clipGradValue(parameters : List[Variable], maxValue : double) : void",
+      "parameters": [
+        "parameters : List[Variable]",
+        "maxValue : double"
+      ],
+      "module": "std.kesnet.optim",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "shouldStop",
+      "signature": "EarlyStopping.shouldStop(metric : double) : Bool",
+      "parameters": [
+        "metric : double"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "EarlyStopping",
+      "documentation": ""
+    },
+    {
+      "name": "best",
+      "signature": "EarlyStopping.best() : double",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "EarlyStopping",
+      "documentation": ""
+    },
+    {
+      "name": "badEpochs",
+      "signature": "EarlyStopping.badEpochs() : Int",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "EarlyStopping",
+      "documentation": ""
+    },
+    {
+      "name": "reset",
+      "signature": "EarlyStopping.reset() : void",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "EarlyStopping",
+      "documentation": ""
+    },
+    {
+      "name": "batch",
+      "signature": "Trainer.batch(input : Variable, target : Variable) : double",
+      "parameters": [
+        "input : Variable",
+        "target : Variable"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "epoch",
+      "signature": "Trainer.epoch(pairs : List[(Variable, Variable)]) : double",
+      "parameters": [
+        "pairs : List[(Variable, Variable)]"
+      ],
+      "module": "std.kesnet.optim",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "history",
+      "signature": "Trainer.history() : List[double]",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "step",
+      "signature": "Trainer.step() : Int",
+      "parameters": [],
+      "module": "std.kesnet.optim",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "saveCheckpoint",
+      "signature": "std.kesnet.optim.saveCheckpoint(path : String, model : Module, optimizer : Optimizer, step : Int) : void or Error with Effects",
+      "parameters": [
+        "path : String",
+        "model : Module",
+        "optimizer : Optimizer",
+        "step : Int"
+      ],
+      "module": "std.kesnet.optim",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "loadCheckpoint",
+      "signature": "std.kesnet.optim.loadCheckpoint(path : String, model : Module, optimizer : Optimizer) : Int or Error with Effects",
+      "parameters": [
+        "path : String",
+        "model : Module",
+        "optimizer : Optimizer"
+      ],
+      "module": "std.kesnet.optim",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "OptimizerLike",
+      "type": true,
+      "module": "std.kesnet.optim",
+      "gated": true,
+      "signature": "trait OptimizerLike",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "Optimizer",
       "type": true,
       "module": "std.kesnet.optim",
@@ -8011,6 +8845,15 @@
       "documentation": ""
     },
     {
+      "name": "Scheduler",
+      "type": true,
+      "module": "std.kesnet.optim",
+      "gated": true,
+      "signature": "class Scheduler",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "StepLR",
       "type": true,
       "module": "std.kesnet.optim",
@@ -8052,6 +8895,24 @@
       "module": "std.kesnet.optim",
       "gated": true,
       "signature": "class ReduceLROnPlateau",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "EarlyStopping",
+      "type": true,
+      "module": "std.kesnet.optim",
+      "gated": true,
+      "signature": "class EarlyStopping",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Trainer",
+      "type": true,
+      "module": "std.kesnet.optim",
+      "gated": true,
+      "signature": "class Trainer[M : Network, O : OptimizerLike, L : Loss]",
       "parameters": [],
       "documentation": ""
     },
@@ -10373,7 +11234,7 @@
     },
     {
       "name": "plotFrame",
-      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or Error",
+      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10394,7 +11255,7 @@
     },
     {
       "name": "plotFrame",
-      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or Error",
+      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10415,7 +11276,7 @@
     },
     {
       "name": "barFrame",
-      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10432,7 +11293,7 @@
     },
     {
       "name": "barFrame",
-      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10449,7 +11310,7 @@
     },
     {
       "name": "barhFrame",
-      "signature": "Figure.barhFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, colors : List[String], labels : List[String]) : void or Error",
+      "signature": "Figure.barhFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, colors : List[String], labels : List[String]) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10464,7 +11325,7 @@
     },
     {
       "name": "areaFrame",
-      "signature": "Figure.areaFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.areaFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10479,7 +11340,7 @@
     },
     {
       "name": "stepFrame",
-      "signature": "Figure.stepFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String]) : void or Error",
+      "signature": "Figure.stepFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String]) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10493,7 +11354,7 @@
     },
     {
       "name": "scatterFrame",
-      "signature": "Figure.scatterFrame(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or Error",
+      "signature": "Figure.scatterFrame(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10512,7 +11373,7 @@
     },
     {
       "name": "histFrame",
-      "signature": "Figure.histFrame(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.histFrame(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -10530,7 +11391,7 @@
     },
     {
       "name": "histFrame",
-      "signature": "Figure.histFrame(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.histFrame(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "column : String",
@@ -10548,7 +11409,7 @@
     },
     {
       "name": "boxFrame",
-      "signature": "Figure.boxFrame(frame : DataFrame, columns : List[String], labels : List[String], color : String, width : double) : void or Error",
+      "signature": "Figure.boxFrame(frame : DataFrame, columns : List[String], labels : List[String], color : String, width : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -10562,7 +11423,7 @@
     },
     {
       "name": "heatmapFrame",
-      "signature": "Figure.heatmapFrame(frame : DataFrame, columns : List[String], cmap : String, colorbar : Bool, colorbarLabel : String) : void or Error",
+      "signature": "Figure.heatmapFrame(frame : DataFrame, columns : List[String], cmap : String, colorbar : Bool, colorbarLabel : String) : void or",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -10576,7 +11437,7 @@
     },
     {
       "name": "pieFrame",
-      "signature": "Figure.pieFrame(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or Error",
+      "signature": "Figure.pieFrame(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or",
       "parameters": [
         "frame : DataFrame",
         "values : String",
@@ -10709,7 +11570,7 @@
     },
     {
       "name": "stackPlotFrame",
-      "signature": "Figure.stackPlotFrame(frame : DataFrame, x : String, y : List[String], labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.stackPlotFrame(frame : DataFrame, x : String, y : List[String], labels : List[String], colors : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10857,7 +11718,7 @@
     },
     {
       "name": "contourFrame",
-      "signature": "Figure.contourFrame(frame : DataFrame, columns : List[String], levels : Int, cmap : String, lineWidth : double, colorbar : Bool, colorbarLabel : String) : void or Error",
+      "signature": "Figure.contourFrame(frame : DataFrame, columns : List[String], levels : Int, cmap : String, lineWidth : double, colorbar : Bool, colorbarLabel : String) : void or",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -10910,7 +11771,7 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or Error",
+      "signature": "Figure.plot(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10929,7 +11790,7 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or Error",
+      "signature": "Figure.plot(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10948,7 +11809,7 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.bar(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10965,7 +11826,7 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.bar(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -10982,7 +11843,7 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or Error",
+      "signature": "Figure.scatter(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -11001,7 +11862,7 @@
     },
     {
       "name": "hist",
-      "signature": "Figure.hist(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.hist(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -11019,7 +11880,7 @@
     },
     {
       "name": "hist",
-      "signature": "Figure.hist(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.hist(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or",
       "parameters": [
         "frame : DataFrame",
         "column : String",
@@ -11037,7 +11898,7 @@
     },
     {
       "name": "pie",
-      "signature": "Figure.pie(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or Error",
+      "signature": "Figure.pie(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or",
       "parameters": [
         "frame : DataFrame",
         "values : String",
@@ -11221,6 +12082,569 @@
       "documentation": ""
     },
     {
+      "name": "add",
+      "signature": "Expr.add(other : Expr) : Expr",
+      "parameters": [
+        "other : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "add",
+      "signature": "Expr.add(other : double) : Expr",
+      "parameters": [
+        "other : double"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "subtract",
+      "signature": "Expr.subtract(other : Expr) : Expr",
+      "parameters": [
+        "other : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "subtract",
+      "signature": "Expr.subtract(other : double) : Expr",
+      "parameters": [
+        "other : double"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "multiply",
+      "signature": "Expr.multiply(other : Expr) : Expr",
+      "parameters": [
+        "other : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "multiply",
+      "signature": "Expr.multiply(other : double) : Expr",
+      "parameters": [
+        "other : double"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "divide",
+      "signature": "Expr.divide(other : Expr) : Expr",
+      "parameters": [
+        "other : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "divide",
+      "signature": "Expr.divide(other : double) : Expr",
+      "parameters": [
+        "other : double"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "power",
+      "signature": "Expr.power(exponent : double) : Expr",
+      "parameters": [
+        "exponent : double"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "power",
+      "signature": "Expr.power(exponent : Int) : Expr",
+      "parameters": [
+        "exponent : Int"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "negate",
+      "signature": "Expr.negate() : Expr",
+      "parameters": [],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "rightAdd",
+      "signature": "Expr.rightAdd(left : double) : Expr",
+      "parameters": [
+        "left : double"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "rightSubtract",
+      "signature": "Expr.rightSubtract(left : double) : Expr",
+      "parameters": [
+        "left : double"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "rightMultiply",
+      "signature": "Expr.rightMultiply(left : double) : Expr",
+      "parameters": [
+        "left : double"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "rightDivide",
+      "signature": "Expr.rightDivide(left : double) : Expr",
+      "parameters": [
+        "left : double"
+      ],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "text",
+      "signature": "Expr.text() : String",
+      "parameters": [],
+      "module": "std.math.symbolic",
+      "receiver": "Expr",
+      "documentation": ""
+    },
+    {
+      "name": "variable",
+      "signature": "std.math.symbolic.variable(name : String) : Expr",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "constant",
+      "signature": "std.math.symbolic.constant(value : double) : Expr",
+      "parameters": [
+        "value : double"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "sin",
+      "signature": "std.math.symbolic.sin(expr : Expr) : Expr",
+      "parameters": [
+        "expr : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "cos",
+      "signature": "std.math.symbolic.cos(expr : Expr) : Expr",
+      "parameters": [
+        "expr : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "exp",
+      "signature": "std.math.symbolic.exp(expr : Expr) : Expr",
+      "parameters": [
+        "expr : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "log",
+      "signature": "std.math.symbolic.log(expr : Expr) : Expr",
+      "parameters": [
+        "expr : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "sqrt",
+      "signature": "std.math.symbolic.sqrt(expr : Expr) : Expr",
+      "parameters": [
+        "expr : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "power",
+      "signature": "std.math.symbolic.power(expr : Expr, exponent : double) : Expr",
+      "parameters": [
+        "expr : Expr",
+        "exponent : double"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "diff",
+      "signature": "std.math.symbolic.diff(expr : Expr, name : String) : Expr",
+      "parameters": [
+        "expr : Expr",
+        "name : String"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "simplify",
+      "signature": "std.math.symbolic.simplify(expr : Expr) : Expr",
+      "parameters": [
+        "expr : Expr"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "eval",
+      "signature": "std.math.symbolic.eval(expr : Expr, bindings : Map[String, double]) : double or Error",
+      "parameters": [
+        "expr : Expr",
+        "bindings : Map[String, double]"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "evalAt",
+      "signature": "std.math.symbolic.evalAt(expr : Expr, name : String, value : double) : double or Error",
+      "parameters": [
+        "expr : Expr",
+        "name : String",
+        "value : double"
+      ],
+      "module": "std.math.symbolic",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "ExprKind",
+      "type": true,
+      "module": "std.math.symbolic",
+      "gated": true,
+      "signature": "enum ExprKind",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Expr",
+      "type": true,
+      "module": "std.math.symbolic",
+      "gated": true,
+      "signature": "record Expr",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "add",
+      "signature": "Dual.add(other : Dual) : Dual",
+      "parameters": [
+        "other : Dual"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "add",
+      "signature": "Dual.add(other : double) : Dual",
+      "parameters": [
+        "other : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "rightAdd",
+      "signature": "Dual.rightAdd(left : double) : Dual",
+      "parameters": [
+        "left : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "subtract",
+      "signature": "Dual.subtract(other : Dual) : Dual",
+      "parameters": [
+        "other : Dual"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "subtract",
+      "signature": "Dual.subtract(other : double) : Dual",
+      "parameters": [
+        "other : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "rightSubtract",
+      "signature": "Dual.rightSubtract(left : double) : Dual",
+      "parameters": [
+        "left : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "multiply",
+      "signature": "Dual.multiply(other : Dual) : Dual",
+      "parameters": [
+        "other : Dual"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "multiply",
+      "signature": "Dual.multiply(other : double) : Dual",
+      "parameters": [
+        "other : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "rightMultiply",
+      "signature": "Dual.rightMultiply(left : double) : Dual",
+      "parameters": [
+        "left : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "divide",
+      "signature": "Dual.divide(other : Dual) : Dual",
+      "parameters": [
+        "other : Dual"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "divide",
+      "signature": "Dual.divide(other : double) : Dual",
+      "parameters": [
+        "other : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "rightDivide",
+      "signature": "Dual.rightDivide(left : double) : Dual",
+      "parameters": [
+        "left : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "negate",
+      "signature": "Dual.negate() : Dual",
+      "parameters": [],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "power",
+      "signature": "Dual.power(exponent : double) : Dual",
+      "parameters": [
+        "exponent : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "power",
+      "signature": "Dual.power(exponent : Int) : Dual",
+      "parameters": [
+        "exponent : Int"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "pow",
+      "signature": "Dual.pow(exponent : double) : Dual",
+      "parameters": [
+        "exponent : double"
+      ],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "sin",
+      "signature": "Dual.sin() : Dual",
+      "parameters": [],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "cos",
+      "signature": "Dual.cos() : Dual",
+      "parameters": [],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "tan",
+      "signature": "Dual.tan() : Dual",
+      "parameters": [],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "exp",
+      "signature": "Dual.exp() : Dual",
+      "parameters": [],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "log",
+      "signature": "Dual.log() : Dual",
+      "parameters": [],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "sqrt",
+      "signature": "Dual.sqrt() : Dual",
+      "parameters": [],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "tanh",
+      "signature": "Dual.tanh() : Dual",
+      "parameters": [],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "sigmoid",
+      "signature": "Dual.sigmoid() : Dual",
+      "parameters": [],
+      "module": "std.math.dual",
+      "receiver": "Dual",
+      "documentation": ""
+    },
+    {
+      "name": "grad",
+      "signature": "std.math.dual.grad(f : (Dual) -> Dual, x : double) : double",
+      "parameters": [
+        "f : (Dual) -> Dual",
+        "x : double"
+      ],
+      "module": "std.math.dual",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "gradient",
+      "signature": "std.math.dual.gradient(f : (List[Dual]) -> Dual, xs : List[double]) : List[double]",
+      "parameters": [
+        "f : (List[Dual]) -> Dual",
+        "xs : List[double]"
+      ],
+      "module": "std.math.dual",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "jacobian",
+      "signature": "std.math.dual.jacobian(f : (List[Dual]) -> List[Dual], xs : List[double]) : List[List[double]]",
+      "parameters": [
+        "f : (List[Dual]) -> List[Dual]",
+        "xs : List[double]"
+      ],
+      "module": "std.math.dual",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "Dual",
+      "type": true,
+      "module": "std.math.dual",
+      "gated": true,
+      "signature": "record Dual",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "plus",
       "signature": "std.nat.plus(a : Nat, b : Nat) : Nat",
       "parameters": [
@@ -11356,6 +12780,1485 @@
       ],
       "module": "std.set",
       "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "position",
+      "signature": "BinaryReader.position() : Int",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "remaining",
+      "signature": "BinaryReader.remaining() : Int",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "seek",
+      "signature": "BinaryReader.seek(position : Int) : void or Error",
+      "parameters": [
+        "position : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "u8",
+      "signature": "BinaryReader.u8() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "i8",
+      "signature": "BinaryReader.i8() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "u16le",
+      "signature": "BinaryReader.u16le() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "u16be",
+      "signature": "BinaryReader.u16be() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "u32le",
+      "signature": "BinaryReader.u32le() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "u32be",
+      "signature": "BinaryReader.u32be() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "u64le",
+      "signature": "BinaryReader.u64le() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "u64be",
+      "signature": "BinaryReader.u64be() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "i16le",
+      "signature": "BinaryReader.i16le() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "i16be",
+      "signature": "BinaryReader.i16be() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "i32le",
+      "signature": "BinaryReader.i32le() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "i32be",
+      "signature": "BinaryReader.i32be() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "i64le",
+      "signature": "BinaryReader.i64le() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "i64be",
+      "signature": "BinaryReader.i64be() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "f32le",
+      "signature": "BinaryReader.f32le() : double or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "f32be",
+      "signature": "BinaryReader.f32be() : double or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "f64le",
+      "signature": "BinaryReader.f64le() : double or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "f64be",
+      "signature": "BinaryReader.f64be() : double or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "varint",
+      "signature": "BinaryReader.varint() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "zigzag",
+      "signature": "BinaryReader.zigzag() : Int or Error",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "text",
+      "signature": "BinaryReader.text(byteCount : Int) : String or Error",
+      "parameters": [
+        "byteCount : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "bytes",
+      "signature": "BinaryReader.bytes(byteCount : Int) : Bytes or Error",
+      "parameters": [
+        "byteCount : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "toEnd",
+      "signature": "BinaryReader.toEnd() : Bytes",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryReader",
+      "documentation": ""
+    },
+    {
+      "name": "length",
+      "signature": "BinaryWriter.length() : Int",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "toBytes",
+      "signature": "BinaryWriter.toBytes() : Byt",
+      "parameters": [],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "u8",
+      "signature": "BinaryWriter.u8(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "i8",
+      "signature": "BinaryWriter.i8(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "u16le",
+      "signature": "BinaryWriter.u16le(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "u16be",
+      "signature": "BinaryWriter.u16be(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "u32le",
+      "signature": "BinaryWriter.u32le(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "u32be",
+      "signature": "BinaryWriter.u32be(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "u64le",
+      "signature": "BinaryWriter.u64le(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "u64be",
+      "signature": "BinaryWriter.u64be(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "i16le",
+      "signature": "BinaryWriter.i16le(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "i16be",
+      "signature": "BinaryWriter.i16be(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "i32le",
+      "signature": "BinaryWriter.i32le(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "i32be",
+      "signature": "BinaryWriter.i32be(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "i64le",
+      "signature": "BinaryWriter.i64le(value : Int) : void",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "i64be",
+      "signature": "BinaryWriter.i64be(value : Int) : void",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "f32le",
+      "signature": "BinaryWriter.f32le(value : double) : vo",
+      "parameters": [
+        "value : double"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "f32be",
+      "signature": "BinaryWriter.f32be(value : double) : vo",
+      "parameters": [
+        "value : double"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "f64le",
+      "signature": "BinaryWriter.f64le(value : double) : void",
+      "parameters": [
+        "value : double"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "f64be",
+      "signature": "BinaryWriter.f64be(value : double) : void",
+      "parameters": [
+        "value : double"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "varint",
+      "signature": "BinaryWriter.varint(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "zigzag",
+      "signature": "BinaryWriter.zigzag(value : Int) : vo",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "text",
+      "signature": "BinaryWriter.text(value : String) : void",
+      "parameters": [
+        "value : String"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "bytes",
+      "signature": "BinaryWriter.bytes(value : Bytes) : void",
+      "parameters": [
+        "value : Bytes"
+      ],
+      "module": "std.binary",
+      "receiver": "BinaryWriter",
+      "documentation": ""
+    },
+    {
+      "name": "BinaryReader",
+      "type": true,
+      "module": "std.binary",
+      "gated": true,
+      "signature": "class BinaryReader",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "BinaryWriter",
+      "type": true,
+      "module": "std.binary",
+      "gated": true,
+      "signature": "class BinaryWriter",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "addNode",
+      "signature": "Graph.addNode(value : T) : void",
+      "parameters": [
+        "value : T"
+      ],
+      "module": "std.graph",
+      "receiver": "Graph",
+      "documentation": ""
+    },
+    {
+      "name": "addEdge",
+      "signature": "Graph.addEdge(from : T, to : T) : void",
+      "parameters": [
+        "from : T",
+        "to : T"
+      ],
+      "module": "std.graph",
+      "receiver": "Graph",
+      "documentation": ""
+    },
+    {
+      "name": "nodes",
+      "signature": "Graph.nodes() : List[T]",
+      "parameters": [],
+      "module": "std.graph",
+      "receiver": "Graph",
+      "documentation": ""
+    },
+    {
+      "name": "neighbors",
+      "signature": "Graph.neighbors(of : T) : List[T]",
+      "parameters": [
+        "of : T"
+      ],
+      "module": "std.graph",
+      "receiver": "Graph",
+      "documentation": ""
+    },
+    {
+      "name": "hasNode",
+      "signature": "Graph.hasNode(value : T) : Bool",
+      "parameters": [
+        "value : T"
+      ],
+      "module": "std.graph",
+      "receiver": "Graph",
+      "documentation": ""
+    },
+    {
+      "name": "nodeCount",
+      "signature": "Graph.nodeCount() : Int",
+      "parameters": [],
+      "module": "std.graph",
+      "receiver": "Graph",
+      "documentation": ""
+    },
+    {
+      "name": "edgeCount",
+      "signature": "Graph.edgeCount() : Int",
+      "parameters": [],
+      "module": "std.graph",
+      "receiver": "Graph",
+      "documentation": ""
+    },
+    {
+      "name": "addNode",
+      "signature": "Digraph.addNode(value : T) : void",
+      "parameters": [
+        "value : T"
+      ],
+      "module": "std.graph",
+      "receiver": "Digraph",
+      "documentation": ""
+    },
+    {
+      "name": "addEdge",
+      "signature": "Digraph.addEdge(from : T, to : T) : void",
+      "parameters": [
+        "from : T",
+        "to : T"
+      ],
+      "module": "std.graph",
+      "receiver": "Digraph",
+      "documentation": ""
+    },
+    {
+      "name": "nodes",
+      "signature": "Digraph.nodes() : List[T]",
+      "parameters": [],
+      "module": "std.graph",
+      "receiver": "Digraph",
+      "documentation": ""
+    },
+    {
+      "name": "neighbors",
+      "signature": "Digraph.neighbors(from : T) : List[T]",
+      "parameters": [
+        "from : T"
+      ],
+      "module": "std.graph",
+      "receiver": "Digraph",
+      "documentation": ""
+    },
+    {
+      "name": "hasNode",
+      "signature": "Digraph.hasNode(value : T) : Bool",
+      "parameters": [
+        "value : T"
+      ],
+      "module": "std.graph",
+      "receiver": "Digraph",
+      "documentation": ""
+    },
+    {
+      "name": "nodeCount",
+      "signature": "Digraph.nodeCount() : Int",
+      "parameters": [],
+      "module": "std.graph",
+      "receiver": "Digraph",
+      "documentation": ""
+    },
+    {
+      "name": "edgeCount",
+      "signature": "Digraph.edgeCount() : Int",
+      "parameters": [],
+      "module": "std.graph",
+      "receiver": "Digraph",
+      "documentation": ""
+    },
+    {
+      "name": "breadthFirst",
+      "signature": "std.graph.breadthFirst[T : Equals + Copy](g : Graph[T], start : T) : List[T]",
+      "parameters": [
+        "g : Graph[T]",
+        "start : T"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "breadthFirst",
+      "signature": "std.graph.breadthFirst[T : Equals + Copy](d : Digraph[T], start : T) : List[T]",
+      "parameters": [
+        "d : Digraph[T]",
+        "start : T"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "depthFirst",
+      "signature": "std.graph.depthFirst[T : Equals + Copy](g : Graph[T], start : T) : List[T]",
+      "parameters": [
+        "g : Graph[T]",
+        "start : T"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "depthFirst",
+      "signature": "std.graph.depthFirst[T : Equals + Copy](d : Digraph[T], start : T) : List[T]",
+      "parameters": [
+        "d : Digraph[T]",
+        "start : T"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "shortestPath",
+      "signature": "std.graph.shortestPath[T : Equals + Copy](g : Graph[T], from : T, to : T) : Option[List[T]]",
+      "parameters": [
+        "g : Graph[T]",
+        "from : T",
+        "to : T"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "shortestPath",
+      "signature": "std.graph.shortestPath[T : Equals + Copy](d : Digraph[T], from : T, to : T) : Option[List[T]]",
+      "parameters": [
+        "d : Digraph[T]",
+        "from : T",
+        "to : T"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "dijkstra",
+      "signature": "std.graph.dijkstra[T : Equals + Copy](g : Graph[T], from : T, weight : (T, T) -> double) : Map[T, double]",
+      "parameters": [
+        "g : Graph[T]",
+        "from : T",
+        "weight : (T, T) -> double"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "dijkstra",
+      "signature": "std.graph.dijkstra[T : Equals + Copy](d : Digraph[T], from : T, weight : (T, T) -> double) : Map[T, double]",
+      "parameters": [
+        "d : Digraph[T]",
+        "from : T",
+        "weight : (T, T) -> double"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "topologicalSort",
+      "signature": "std.graph.topologicalSort[T : Equals + Copy](d : Digraph[T]) : Option[List[T]]",
+      "parameters": [
+        "d : Digraph[T]"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "connectedComponents",
+      "signature": "std.graph.connectedComponents[T : Equals + Copy](g : Graph[T]) : List[List[T]]",
+      "parameters": [
+        "g : Graph[T]"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "stronglyConnected",
+      "signature": "std.graph.stronglyConnected[T : Equals + Copy](d : Digraph[T]) : List[List[T]]",
+      "parameters": [
+        "d : Digraph[T]"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "hasCycle",
+      "signature": "std.graph.hasCycle[T : Equals + Copy](g : Graph[T]) : Bool",
+      "parameters": [
+        "g : Graph[T]"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "hasCycle",
+      "signature": "std.graph.hasCycle[T : Equals + Copy](d : Digraph[T]) : Bool",
+      "parameters": [
+        "d : Digraph[T]"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "aStar",
+      "signature": "std.graph.aStar[T : Equals + Copy](start : T, isGoal : T -> Bool, expand : T -> List[(T, double)], heuristic : T -> double) : Option[SearchResult[T]]",
+      "parameters": [
+        "start : T",
+        "isGoal : T -> Bool",
+        "expand : T -> List[(T, double)]",
+        "heuristic : T -> double"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "weightedAStar",
+      "signature": "std.graph.weightedAStar[T : Equals + Copy](start : T, isGoal : T -> Bool, expand : T -> List[(T, double)], heuristic : T -> double, weight : double) : Option[SearchResult[T]]",
+      "parameters": [
+        "start : T",
+        "isGoal : T -> Bool",
+        "expand : T -> List[(T, double)]",
+        "heuristic : T -> double",
+        "weight : double"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "greedyBestFirst",
+      "signature": "std.graph.greedyBestFirst[T : Equals + Copy](start : T, isGoal : T -> Bool, expand : T -> List[(T, double)], heuristic : T -> double) : Option[SearchResult[T]]",
+      "parameters": [
+        "start : T",
+        "isGoal : T -> Bool",
+        "expand : T -> List[(T, double)]",
+        "heuristic : T -> double"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "andOr",
+      "signature": "std.graph.andOr[T : Equals + Copy](root : T, isGoal : T -> Bool, expand : T -> List[List[T]], cost : T -> double) : Option[PlanTree[T]]",
+      "parameters": [
+        "root : T",
+        "isGoal : T -> Bool",
+        "expand : T -> List[List[T]]",
+        "cost : T -> double"
+      ],
+      "module": "std.graph",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "Graph",
+      "type": true,
+      "module": "std.graph",
+      "gated": true,
+      "signature": "class Graph[T : Equals + Copy]",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Digraph",
+      "type": true,
+      "module": "std.graph",
+      "gated": true,
+      "signature": "class Digraph[T : Equals + Copy]",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "SearchResult",
+      "type": true,
+      "module": "std.graph",
+      "gated": true,
+      "signature": "record SearchResult[T]",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "PlanTree",
+      "type": true,
+      "module": "std.graph",
+      "gated": true,
+      "signature": "enum PlanTree[T]",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "add",
+      "signature": "Chunks.add(ids : List[Int]) : Int",
+      "parameters": [
+        "ids : List[Int]"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Chunks",
+      "documentation": ""
+    },
+    {
+      "name": "size",
+      "signature": "Trainer.size() : Int",
+      "parameters": [],
+      "module": "std.tokenizer",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "addPair",
+      "signature": "Trainer.addPair(left : Int, right : Int, position : Int) : void",
+      "parameters": [
+        "left : Int",
+        "right : Int",
+        "position : Int"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "countPair",
+      "signature": "Trainer.countPair(left : Int, right : Int, position : Int) : Int",
+      "parameters": [
+        "left : Int",
+        "right : Int",
+        "position : Int"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "dropPair",
+      "signature": "Trainer.dropPair(left : Int, right : Int) : void",
+      "parameters": [
+        "left : Int",
+        "right : Int"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "best",
+      "signature": "Trainer.best() : Option[(Int, Int, Int)]",
+      "parameters": [],
+      "module": "std.tokenizer",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "build",
+      "signature": "Trainer.build(text : String) : void",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "merge",
+      "signature": "Trainer.merge(left : Int, right : Int) : void",
+      "parameters": [
+        "left : Int",
+        "right : Int"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Trainer",
+      "documentation": ""
+    },
+    {
+      "name": "train",
+      "signature": "Tokenizer.train(text : String, vocabularySize : Int, minimumFrequency : Int) : Tokenizer",
+      "parameters": [
+        "text : String",
+        "vocabularySize : Int",
+        "minimumFrequency : Int"
+      ],
+      "module": "std.tokenizer",
+      "static": "Tokenizer",
+      "documentation": ""
+    },
+    {
+      "name": "vocabularySize",
+      "signature": "Tokenizer.vocabularySize() : Int",
+      "parameters": [],
+      "module": "std.tokenizer",
+      "receiver": "Tokenizer",
+      "documentation": ""
+    },
+    {
+      "name": "tokenText",
+      "signature": "Tokenizer.tokenText(id : Int) : String",
+      "parameters": [
+        "id : Int"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Tokenizer",
+      "documentation": ""
+    },
+    {
+      "name": "encode",
+      "signature": "Tokenizer.encode(text : String) : List[Int]",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Tokenizer",
+      "documentation": ""
+    },
+    {
+      "name": "decode",
+      "signature": "Tokenizer.decode(ids : List[Int]) : String",
+      "parameters": [
+        "ids : List[Int]"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Tokenizer",
+      "documentation": ""
+    },
+    {
+      "name": "save",
+      "signature": "Tokenizer.save(path : String) : void or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "module": "std.tokenizer",
+      "receiver": "Tokenizer",
+      "documentation": ""
+    },
+    {
+      "name": "load",
+      "signature": "Tokenizer.load(path : String) : Tokenizer or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "module": "std.tokenizer",
+      "static": "Tokenizer",
+      "documentation": ""
+    },
+    {
+      "name": "Tokenizer",
+      "type": true,
+      "module": "std.tokenizer",
+      "gated": true,
+      "signature": "class Tokenizer",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "of",
+      "signature": "Image.of(width : Int, height : Int, channels : Int, data : Bytes) : Image or",
+      "parameters": [
+        "width : Int",
+        "height : Int",
+        "channels : Int",
+        "data : Bytes"
+      ],
+      "module": "std.image",
+      "static": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "width",
+      "signature": "Image.width() : Int",
+      "parameters": [],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "height",
+      "signature": "Image.height() : Int",
+      "parameters": [],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "channels",
+      "signature": "Image.channels() : Int",
+      "parameters": [],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "bytes",
+      "signature": "Image.bytes() : Bytes",
+      "parameters": [],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "pixel",
+      "signature": "Image.pixel(x : Int, y : Int) : List[Int]",
+      "parameters": [
+        "x : Int",
+        "y : Int"
+      ],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "toTensor",
+      "signature": "Image.toTensor() : DynTensor[double]",
+      "parameters": [],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "fromTensor",
+      "signature": "Image.fromTensor(t : DynTensor[double]) : Image or Error",
+      "parameters": [
+        "t : DynTensor[double]"
+      ],
+      "module": "std.image",
+      "static": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "grayscale",
+      "signature": "Image.grayscale() : Image",
+      "parameters": [],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "resize",
+      "signature": "Image.resize(width : Int, height : Int) : Image or Error",
+      "parameters": [
+        "width : Int",
+        "height : Int"
+      ],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "crop",
+      "signature": "Image.crop(x : Int, y : Int, width : Int, height : Int) : Image or Error",
+      "parameters": [
+        "x : Int",
+        "y : Int",
+        "width : Int",
+        "height : Int"
+      ],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "flipHorizontal",
+      "signature": "Image.flipHorizontal() : Image",
+      "parameters": [],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "flipVertical",
+      "signature": "Image.flipVertical() : Image",
+      "parameters": [],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "text",
+      "signature": "Image.text() : String",
+      "parameters": [],
+      "module": "std.image",
+      "receiver": "Image",
+      "documentation": ""
+    },
+    {
+      "name": "encodePng",
+      "signature": "std.image.encodePng(image : Image) : Bytes or Error",
+      "parameters": [
+        "image : Image"
+      ],
+      "module": "std.image",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "parsePng",
+      "signature": "std.image.parsePng(bytes : Bytes) : Image or Error",
+      "parameters": [
+        "bytes : Bytes"
+      ],
+      "module": "std.image",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "readPng",
+      "signature": "std.image.readPng(path : String) : Image or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "module": "std.image",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "writePng",
+      "signature": "std.image.writePng(image : Image, path : String) : void or Error with Effects",
+      "parameters": [
+        "image : Image",
+        "path : String"
+      ],
+      "module": "std.image",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "Image",
+      "type": true,
+      "module": "std.image",
+      "gated": true,
+      "signature": "class Image",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "editDistance",
+      "signature": "String.editDistance(other : String) : Int",
+      "parameters": [
+        "other : String"
+      ],
+      "module": "std.str.text",
+      "receiver": "String",
+      "documentation": ""
+    },
+    {
+      "name": "similarity",
+      "signature": "String.similarity(other : String) : double",
+      "parameters": [
+        "other : String"
+      ],
+      "module": "std.str.text",
+      "receiver": "String",
+      "documentation": ""
+    },
+    {
+      "name": "normalizedWords",
+      "signature": "String.normalizedWords() : List[String]",
+      "parameters": [],
+      "module": "std.str.text",
+      "receiver": "String",
+      "documentation": ""
+    },
+    {
+      "name": "charNgrams",
+      "signature": "String.charNgrams(n : Int) : List[String] or Error",
+      "parameters": [
+        "n : Int"
+      ],
+      "module": "std.str.text",
+      "receiver": "String",
+      "documentation": ""
+    },
+    {
+      "name": "words",
+      "signature": "std.str.text.words(value : String) : List[String]",
+      "parameters": [
+        "value : String"
+      ],
+      "module": "std.str.text",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "wordNgrams",
+      "signature": "std.str.text.wordNgrams(words : List[String], n : Int) : List[String]",
+      "parameters": [
+        "words : List[String]",
+        "n : Int"
+      ],
+      "module": "std.str.text",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "vocabulary",
+      "signature": "TfIdf.vocabulary() : List[String]",
+      "parameters": [],
+      "module": "std.str.text",
+      "receiver": "TfIdf",
+      "documentation": ""
+    },
+    {
+      "name": "idf",
+      "signature": "TfIdf.idf(term : String) : double",
+      "parameters": [
+        "term : String"
+      ],
+      "module": "std.str.text",
+      "receiver": "TfIdf",
+      "documentation": ""
+    },
+    {
+      "name": "vector",
+      "signature": "TfIdf.vector(document : String) : Map[String, double]",
+      "parameters": [
+        "document : String"
+      ],
+      "module": "std.str.text",
+      "receiver": "TfIdf",
+      "documentation": ""
+    },
+    {
+      "name": "similarity",
+      "signature": "TfIdf.similarity(left : String, right : String) : double",
+      "parameters": [
+        "left : String",
+        "right : String"
+      ],
+      "module": "std.str.text",
+      "receiver": "TfIdf",
+      "documentation": ""
+    },
+    {
+      "name": "search",
+      "signature": "TfIdf.search(query : String, limit : Int) : List[(Int, double)]",
+      "parameters": [
+        "query : String",
+        "limit : Int"
+      ],
+      "module": "std.str.text",
+      "receiver": "TfIdf",
+      "documentation": ""
+    },
+    {
+      "name": "tfidf",
+      "signature": "std.str.text.tfidf(documents : List[String]) : TfIdf",
+      "parameters": [
+        "documents : List[String]"
+      ],
+      "module": "std.str.text",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "TfIdf",
+      "type": true,
+      "module": "std.str.text",
+      "gated": true,
+      "signature": "class TfIdf",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "times",
+      "signature": "Solution.times() : List[double]",
+      "parameters": [],
+      "module": "std.numeric.ode",
+      "receiver": "Solution",
+      "documentation": ""
+    },
+    {
+      "name": "values",
+      "signature": "Solution.values() : List[double]",
+      "parameters": [],
+      "module": "std.numeric.ode",
+      "receiver": "Solution",
+      "documentation": ""
+    },
+    {
+      "name": "steps",
+      "signature": "Solution.steps() : Int",
+      "parameters": [],
+      "module": "std.numeric.ode",
+      "receiver": "Solution",
+      "documentation": ""
+    },
+    {
+      "name": "finalValue",
+      "signature": "Solution.finalValue() : double",
+      "parameters": [],
+      "module": "std.numeric.ode",
+      "receiver": "Solution",
+      "documentation": ""
+    },
+    {
+      "name": "at",
+      "signature": "Solution.at(t : double) : double or Error",
+      "parameters": [
+        "t : double"
+      ],
+      "module": "std.numeric.ode",
+      "receiver": "Solution",
+      "documentation": ""
+    },
+    {
+      "name": "times",
+      "signature": "SystemSolution.times() : List[double]",
+      "parameters": [],
+      "module": "std.numeric.ode",
+      "receiver": "SystemSolution",
+      "documentation": ""
+    },
+    {
+      "name": "values",
+      "signature": "SystemSolution.values() : List[List[double]]",
+      "parameters": [],
+      "module": "std.numeric.ode",
+      "receiver": "SystemSolution",
+      "documentation": ""
+    },
+    {
+      "name": "steps",
+      "signature": "SystemSolution.steps() : Int",
+      "parameters": [],
+      "module": "std.numeric.ode",
+      "receiver": "SystemSolution",
+      "documentation": ""
+    },
+    {
+      "name": "finalValue",
+      "signature": "SystemSolution.finalValue() : List[double]",
+      "parameters": [],
+      "module": "std.numeric.ode",
+      "receiver": "SystemSolution",
+      "documentation": ""
+    },
+    {
+      "name": "at",
+      "signature": "SystemSolution.at(t : double) : List[double] or Error",
+      "parameters": [
+        "t : double"
+      ],
+      "module": "std.numeric.ode",
+      "receiver": "SystemSolution",
+      "documentation": ""
+    },
+    {
+      "name": "solve",
+      "signature": "std.numeric.ode.solve(f : (double, double) -> double, y0 : double, from : double, to : double, step : double) : Solution or Error",
+      "parameters": [
+        "f : (double, double) -> double",
+        "y0 : double",
+        "from : double",
+        "to : double",
+        "step : double"
+      ],
+      "module": "std.numeric.ode",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "solveAdaptive",
+      "signature": "std.numeric.ode.solveAdaptive(f : (double, double) -> double, y0 : double, from : double, to : double, tolerance : double, initialStep : double, maxSteps : Int) : Solution or Error",
+      "parameters": [
+        "f : (double, double) -> double",
+        "y0 : double",
+        "from : double",
+        "to : double",
+        "tolerance : double",
+        "initialStep : double",
+        "maxSteps : Int"
+      ],
+      "module": "std.numeric.ode",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "system",
+      "signature": "std.numeric.ode.system(f : (double, List[double]) -> List[double], y0 : List[double], from : double, to : double, step : double) : SystemSolution or Error",
+      "parameters": [
+        "f : (double, List[double]) -> List[double]",
+        "y0 : List[double]",
+        "from : double",
+        "to : double",
+        "step : double"
+      ],
+      "module": "std.numeric.ode",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "until",
+      "signature": "std.numeric.ode.until(f : (double, double) -> double, y0 : double, from : double, to : double, step : double, event : (double, double) -> Bool) : Solution or Error",
+      "parameters": [
+        "f : (double, double) -> double",
+        "y0 : double",
+        "from : double",
+        "to : double",
+        "step : double",
+        "event : (double, double) -> Bool"
+      ],
+      "module": "std.numeric.ode",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "OdeError",
+      "type": true,
+      "module": "std.numeric.ode",
+      "gated": true,
+      "signature": "enum OdeError",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Solution",
+      "type": true,
+      "module": "std.numeric.ode",
+      "gated": true,
+      "signature": "class Solution",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "SystemSolution",
+      "type": true,
+      "module": "std.numeric.ode",
+      "gated": true,
+      "signature": "class SystemSolution",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "setAt",
+      "signature": "MutableIndexable.setAt(key : Key, value : Item) : void",
+      "parameters": [
+        "key : Key",
+        "value : Item"
+      ],
+      "module": "std.core",
+      "receiver": "MutableIndexable",
       "documentation": ""
     },
     {
@@ -11622,6 +14525,24 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "BitSet",
+      "documentation": ""
+    },
+    {
+      "name": "Indexable",
+      "type": true,
+      "module": "std.core",
+      "gated": false,
+      "signature": "trait Indexable[Key, Item]",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "MutableIndexable",
+      "type": true,
+      "module": "std.core",
+      "gated": false,
+      "signature": "trait MutableIndexable[Key, Item]",
+      "parameters": [],
       "documentation": ""
     },
     {
@@ -11960,7 +14881,7 @@
     },
     {
       "name": "keep",
-      "signature": "Map[K, V].keep[K : Equals + Copy, V : Copy](test : (K, V) -> Bool) : Map[K, V]",
+      "signature": "Map[K, V].keep[K : Equals + Copy, V : Copy](test : (K, V) -> Bool) : Map[\n        K,\n        V,\n    ]",
       "parameters": [
         "test : (K, V) -> Bool"
       ],
@@ -12715,19 +15636,6 @@
       ]
     },
     {
-      "path": "std.statistics",
-      "names": [
-        "histogram",
-        "mean",
-        "median",
-        "mode",
-        "percentile",
-        "quantile",
-        "stddev",
-        "variance"
-      ]
-    },
-    {
       "path": "std.encoding",
       "names": [
         "base64Decode",
@@ -12735,7 +15643,12 @@
         "crc32",
         "hexDecode",
         "hexEncode",
-        "sha256"
+        "hmacSha256",
+        "percentDecode",
+        "percentEncode",
+        "sha256",
+        "uuidV4",
+        "uuidV7"
       ]
     },
     {
@@ -12809,6 +15722,11 @@
     {
       "path": "std.ml",
       "names": [
+        "CalibrationCurve",
+        "Chains",
+        "ConformalRegressor",
+        "DecisionTreeClassifier",
+        "FittedDecisionTreeClassifier",
         "FittedKMeans",
         "FittedKNeighborsClassifier",
         "FittedLinearRegression",
@@ -12816,6 +15734,8 @@
         "FittedMinMaxScaler",
         "FittedPCA",
         "FittedPolynomialFeatures",
+        "FittedRandomForestClassifier",
+        "FittedRandomForestRegressor",
         "FittedStandardScaler",
         "KMeans",
         "KNeighborsClassifier",
@@ -12824,13 +15744,24 @@
         "MinMaxScaler",
         "PCA",
         "PolynomialFeatures",
+        "RandomForestClassifier",
+        "RandomForestRegressor",
         "StandardScaler",
         "accuracy",
+        "calibrationCurve",
+        "conformalCoverage",
+        "conformalInterval",
+        "conformalQuantile",
+        "conformalRegressor",
+        "conformalScore",
+        "conformalSet",
+        "conformalThreshold",
         "confusionMatrix",
         "f1Score",
         "foldIndices",
         "meanAbsoluteError",
         "meanSquaredError",
+        "metropolis",
         "precision",
         "r2Score",
         "recall",
@@ -12886,6 +15817,7 @@
         "LeakyReLU",
         "Linear",
         "LogSoftmax",
+        "Loss",
         "MLP",
         "MSELoss",
         "MaxPool2d",
@@ -12940,13 +15872,21 @@
         "AdamW",
         "Adamax",
         "CosineAnnealingLR",
+        "EarlyStopping",
         "ExponentialLR",
         "MultiStepLR",
         "Optimizer",
+        "OptimizerLike",
         "RMSprop",
         "ReduceLROnPlateau",
         "SGD",
+        "Scheduler",
         "StepLR",
+        "Trainer",
+        "clipGradNorm",
+        "clipGradValue",
+        "loadCheckpoint",
+        "saveCheckpoint",
         "warmupRate"
       ]
     },
@@ -12989,6 +15929,34 @@
       ]
     },
     {
+      "path": "std.math.symbolic",
+      "names": [
+        "Expr",
+        "ExprKind",
+        "constant",
+        "cos",
+        "diff",
+        "eval",
+        "evalAt",
+        "exp",
+        "log",
+        "power",
+        "simplify",
+        "sin",
+        "sqrt",
+        "variable"
+      ]
+    },
+    {
+      "path": "std.math.dual",
+      "names": [
+        "Dual",
+        "grad",
+        "gradient",
+        "jacobian"
+      ]
+    },
+    {
       "path": "std.nat",
       "names": [
         "plus",
@@ -13017,14 +15985,81 @@
       ]
     },
     {
+      "path": "std.binary",
+      "names": [
+        "BinaryReader",
+        "BinaryWriter"
+      ]
+    },
+    {
+      "path": "std.graph",
+      "names": [
+        "Digraph",
+        "Graph",
+        "PlanTree",
+        "SearchResult",
+        "aStar",
+        "andOr",
+        "breadthFirst",
+        "connectedComponents",
+        "depthFirst",
+        "dijkstra",
+        "greedyBestFirst",
+        "hasCycle",
+        "shortestPath",
+        "stronglyConnected",
+        "topologicalSort",
+        "weightedAStar"
+      ]
+    },
+    {
+      "path": "std.tokenizer",
+      "names": [
+        "Tokenizer"
+      ]
+    },
+    {
+      "path": "std.image",
+      "names": [
+        "Image",
+        "encodePng",
+        "parsePng",
+        "readPng",
+        "writePng"
+      ]
+    },
+    {
+      "path": "std.str.text",
+      "names": [
+        "TfIdf",
+        "tfidf",
+        "wordNgrams",
+        "words"
+      ]
+    },
+    {
+      "path": "std.numeric.ode",
+      "names": [
+        "OdeError",
+        "Solution",
+        "SystemSolution",
+        "solve",
+        "solveAdaptive",
+        "system",
+        "until"
+      ]
+    },
+    {
       "path": "std.core",
       "names": [
         "BitSet",
         "Bytes",
         "Counter",
         "Deque",
+        "Indexable",
         "MaxHeap",
         "MinHeap",
+        "MutableIndexable",
         "Queue",
         "Stack",
         "TextCursor"

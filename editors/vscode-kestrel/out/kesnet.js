@@ -3,49 +3,6 @@
 // Generated from src/kesnet.kes by tools/export_kesnet_metadata.js.
 const entries = [
   {
-    "name": "inputGates",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTMCell",
-    "field": true,
-    "signature": "LSTMCell.inputGates : Linear",
-    "parameters": [],
-    "documentation": "Field inputGates of LSTMCell."
-  },
-  {
-    "name": "hiddenGates",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTMCell",
-    "field": true,
-    "signature": "LSTMCell.hiddenGates : Linear",
-    "parameters": [],
-    "documentation": "Field hiddenGates of LSTMCell."
-  },
-  {
-    "name": "inputSize",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTM",
-    "field": true,
-    "signature": "LSTM.inputSize : Int",
-    "parameters": [],
-    "documentation": "Field inputSize of LSTM."
-  },
-  {
-    "name": "stepProjected",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTMCell",
-    "signature": "LSTMCell.stepProjected(projected : Variable, hidden : Variable, cell : Variable) : (Variable, Variable)",
-    "parameters": [
-      "projected : Variable",
-      "hidden : Variable",
-      "cell : Variable"
-    ],
-    "documentation": "Advances the cell from already projected input."
-  },
-  {
     "name": "Module",
     "module": "std.kesnet",
     "gated": true,
@@ -2071,84 +2028,24 @@ const entries = [
     "documentation": "Imported LSTMCell from std.kesnet."
   },
   {
-    "name": "inputInput",
+    "name": "inputGates",
     "module": "std.kesnet",
     "gated": true,
     "receiver": "LSTMCell",
     "field": true,
-    "signature": "LSTMCell.inputInput : Linear",
+    "signature": "LSTMCell.inputGates : Linear",
     "parameters": [],
-    "documentation": "Field inputInput of LSTMCell."
+    "documentation": "Field inputGates of LSTMCell."
   },
   {
-    "name": "inputForget",
+    "name": "hiddenGates",
     "module": "std.kesnet",
     "gated": true,
     "receiver": "LSTMCell",
     "field": true,
-    "signature": "LSTMCell.inputForget : Linear",
+    "signature": "LSTMCell.hiddenGates : Linear",
     "parameters": [],
-    "documentation": "Field inputForget of LSTMCell."
-  },
-  {
-    "name": "inputCell",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTMCell",
-    "field": true,
-    "signature": "LSTMCell.inputCell : Linear",
-    "parameters": [],
-    "documentation": "Field inputCell of LSTMCell."
-  },
-  {
-    "name": "inputOutput",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTMCell",
-    "field": true,
-    "signature": "LSTMCell.inputOutput : Linear",
-    "parameters": [],
-    "documentation": "Field inputOutput of LSTMCell."
-  },
-  {
-    "name": "hiddenInput",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTMCell",
-    "field": true,
-    "signature": "LSTMCell.hiddenInput : Linear",
-    "parameters": [],
-    "documentation": "Field hiddenInput of LSTMCell."
-  },
-  {
-    "name": "hiddenForget",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTMCell",
-    "field": true,
-    "signature": "LSTMCell.hiddenForget : Linear",
-    "parameters": [],
-    "documentation": "Field hiddenForget of LSTMCell."
-  },
-  {
-    "name": "hiddenCell",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTMCell",
-    "field": true,
-    "signature": "LSTMCell.hiddenCell : Linear",
-    "parameters": [],
-    "documentation": "Field hiddenCell of LSTMCell."
-  },
-  {
-    "name": "hiddenOutput",
-    "module": "std.kesnet",
-    "gated": true,
-    "receiver": "LSTMCell",
-    "field": true,
-    "signature": "LSTMCell.hiddenOutput : Linear",
-    "parameters": [],
-    "documentation": "Field hiddenOutput of LSTMCell."
+    "documentation": "Field hiddenGates of LSTMCell."
   },
   {
     "name": "hiddenSize",
@@ -2198,6 +2095,20 @@ const entries = [
     "documentation": "Member of LSTMCell."
   },
   {
+    "name": "stepProjected",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "LSTMCell",
+    "signature": "LSTMCell.stepProjected(projected : Variable, hidden : Variable, cell : Variable) : (Variable, Variable)",
+    "parameters": [
+      "projected : Variable",
+      "hidden : Variable",
+      "cell : Variable"
+    ],
+    "documentation": "Member of LSTMCell."
+  },
+  {
     "name": "zeros",
     "module": "std.kesnet",
     "gated": true,
@@ -2237,6 +2148,16 @@ const entries = [
     "signature": "LSTM.hiddenSize : Int",
     "parameters": [],
     "documentation": "Field hiddenSize of LSTM."
+  },
+  {
+    "name": "inputSize",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "LSTM",
+    "field": true,
+    "signature": "LSTM.inputSize : Int",
+    "parameters": [],
+    "documentation": "Field inputSize of LSTM."
   },
   {
     "name": "LSTM",
@@ -2877,19 +2798,15 @@ const names = [
   "feedforwardDim",
   "TransformerEncoder",
   "LSTMCell",
-  "inputInput",
-  "inputForget",
-  "inputCell",
-  "inputOutput",
-  "hiddenInput",
-  "hiddenForget",
-  "hiddenCell",
-  "hiddenOutput",
+  "inputGates",
+  "hiddenGates",
   "hiddenSize",
   "step",
+  "stepProjected",
   "zeros",
   "LSTM",
   "cell",
+  "inputSize",
   "GRUCell",
   "inputReset",
   "inputUpdate",

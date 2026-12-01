@@ -88,13 +88,13 @@ icon in the activity bar.
 ## Imports
 
 ```kestrel
-import std.linalg                 // linalg.solve(A, b)
-import std.linalg as la           // la.solve(A, b)
-import std.linalg.{solve, lu}     // solve(A, b), lu(A)
+import std.numeric.linalg                 // linalg.solve(A, b)
+import std.numeric.linalg as la           // la.solve(A, b)
+import std.numeric.linalg.{solve, lu}     // solve(A, b), lu(A)
 ```
 
 The editor completes standard module paths and their exported names. Typing a
-dot after a complete module path, as in `import std.linalg.`, offers that
+dot after a complete module path, as in `import std.numeric.linalg.`, offers that
 module's names and inserts the one you pick as a selective import.
 
 ## Settings

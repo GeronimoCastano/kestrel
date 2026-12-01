@@ -61,7 +61,7 @@ offers the DataFrame members after `df.`. A selected column keeps its type
 through `?`: `df.col("v")?.` offers Series methods, `df.col("v")?.mean().`
 offers Scalar methods, and `df.groupBy("v")?.` offers GroupBy methods. Fields
 such as `df.names`, `s.data` and `s.index` carry their own types too. Namespace
-imports of every standard module complete their names, so `import std.linalg`
+imports of every standard module complete their names, so `import std.numeric.linalg`
 makes `linalg.` offer `inverse`, `svd` and the other functions, and
 `Tensor([0, 0])` keeps the static type `Tensor[double, (2,)]`. The
 kernel uses the same metadata as the VS Code extension, generated with:

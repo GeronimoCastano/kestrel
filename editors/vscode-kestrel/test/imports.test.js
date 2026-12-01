@@ -53,7 +53,7 @@ import planning.action.{Action}
 assert.strictEqual(imports.resolve(heuristics, 'planning.problem'), path.join(planning, 'problem.kes'));
 assert.strictEqual(imports.resolve(planning, 'facts'), facts);
 assert.strictEqual(imports.resolve(heuristics, 'facts'), '');
-assert.strictEqual(imports.resolve(heuristics, 'std.linalg'), '');
+assert.strictEqual(imports.resolve(heuristics, 'std.numeric.linalg'), '');
 assert.strictEqual(imports.resolve(heuristics, 'planning.absent'), '');
 
 // A dependency's public declarations reach the model, with fields, methods and
