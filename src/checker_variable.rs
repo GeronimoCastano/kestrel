@@ -130,7 +130,7 @@ impl Checker<'_> {
             Type::named("Bool")
         } else if matches!(name.as_str(), "text" | "debug" | "dtype" | "device") {
             Type::named("String")
-        } else if name == "seed" || name == "backward" || name == "zeroGrad" || name == "setTraining" || name == "setGradEnabled" || name == "save" || name == "copyFromFile" || name == "adamStep" {
+        } else if name == "seed" || name == "backward" || name == "zeroGrad" || name == "setTraining" || name == "setGradEnabled" || name == "save" || name == "copyFromFile" || name == "__scaleGrad" || name == "__clampGrad" || name == "adamStep" {
             Type::named("void")
         } else if name == "isTraining" || name == "isGradEnabled" {
             Type::named("Bool")
@@ -518,6 +518,8 @@ fn variable_method(name: &str) -> Option<VariableSpec> {
             | "layerNorm"
             | "save"
             | "copyFromFile"
+            | "__scaleGrad"
+            | "__clampGrad"
             | "retainGrad"
             | "lstmCell"
             | "lstmHidden"
@@ -547,6 +549,8 @@ fn variable_labels(name: &str, arity: usize) -> Option<Vec<Option<&'static str>>
         ("requiresGrad_", 1) => &[Some("requiresGrad")],
         ("to", 1) => &[Some("dtype")],
         ("save" | "copyFromFile", 1) => &[Some("path")],
+        ("__scaleGrad", 1) => &[Some("factor")],
+        ("__clampGrad", 2) => &[Some("minimum"), Some("maximum")],
         ("retainGrad", 0) => &[],
         ("sum" | "mean" | "max" | "min" | "argmax" | "argmin", 1) => {
             &[Some("axis")]

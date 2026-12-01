@@ -2644,6 +2644,26 @@ static KVariable k_ad_grad_variable(KVariable value, KLocation loc) {
     return result;
 }
 
+// In-place writes to the gradient stored on a leaf. They exist for the standard
+// library's gradient clipping, which has to scale the values the next optimizer
+// step will read; `gradVariable` hands out a copy.
+static void k_ad_scale_grad(KVariable value, double factor, KLocation loc) {
+    if (!value.node) k_ad_trap(loc, "Variable.__scaleGrad needs a value");
+    if (!value.node->grad) return;
+    for (int64_t i = 0; i < value.node->length; ++i) value.node->grad[i] *= factor;
+}
+
+static void k_ad_clamp_grad(KVariable value, double minimum, double maximum, KLocation loc) {
+    if (!value.node) k_ad_trap(loc, "Variable.__clampGrad needs a value");
+    if (!value.node->grad) return;
+    for (int64_t i = 0; i < value.node->length; ++i) {
+        double gradient = value.node->grad[i];
+        if (gradient < minimum) gradient = minimum;
+        if (gradient > maximum) gradient = maximum;
+        value.node->grad[i] = gradient;
+    }
+}
+
 static KVariable k_ad_softmax(KVariable value, int64_t axis, bool log_mode, KLocation loc) {
     if (!value.node) k_ad_trap(loc, "Variable.softmax needs a value");
     KAdNode *a = value.node;
