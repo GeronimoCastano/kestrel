@@ -3026,6 +3026,8 @@ struct Builder<'a, 'b> {
     compiler: &'b mut Compiler<'a>,
     /// Set while rendering a debug view, so Strings inside containers show quoted.
     debug_render: bool,
+    /// Set while print shows a value: a large tensor is shortened there, while text() stays exact.
+    display_render: bool,
     /// Set while a session or notebook shows a result: Strings there stay unquoted.
     plain_strings: bool,
     module: usize,
@@ -3174,6 +3176,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             result_boxes: BTreeSet::new(),
             result_box_calls: BTreeMap::new(),
             debug_render: false,
+            display_render: false,
             plain_strings: false,
             active_defaults: BTreeSet::new(),
             ensures: vec![],
@@ -11348,13 +11351,16 @@ impl<'a, 'b> Builder<'a, 'b> {
             && crate::types::is_tensor(&self.compiler.layouts[id].source)
         {
             let value = self.borrow_value(value);
+            let operation = if debug {
+                "tensor.debug"
+            } else if self.display_render {
+                "tensor.display"
+            } else {
+                "tensor.text"
+            };
             return Ok(self.temporary(
                 Ty::String,
-                Rhs::Builtin(
-                    if debug { "tensor.debug" } else { "tensor.text" }.into(),
-                    Ty::Unit,
-                    vec![value.atom],
-                ),
+                Rhs::Builtin(operation.into(), Ty::Unit, vec![value.atom]),
                 node,
             ));
         }
@@ -11621,6 +11627,51 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.code.push(Statement::Store(
                     Atom::Field(Box::new(Atom::Slot(object)), position, ty),
                     ty,
+                    rhs,
+                    self.location(node),
+                ));
+            }
+            return Ok(Value {
+                keepalive: BTreeSet::new(),
+                atom: Atom::Slot(object),
+                native,
+                ty: result_type.clone(),
+                temporary: true,
+                callable: None,
+            });
+        }
+        // A record update builds a new record the same way: each named field takes its argument
+        // and every other field copies or moves out of the receiver (record update).
+        if let Callable::Builtin(name) = &selected.target
+            && name.starts_with("kestrel.record-update.")
+            && let Some(value) = receiver.as_ref()
+        {
+            let native = self.native_type(&result_type, node)?;
+            let Ty::Record(id) = native else {
+                return self.unsupported(node, "this record update");
+            };
+            let fields = self.compiler.layouts[id].fields.clone();
+            let object = self.local(native, false, true);
+            for (index, field) in fields.iter().enumerate() {
+                let rhs = if let Some(position) =
+                    selected.signature.parameters.iter().position(|parameter| {
+                        parameter.name.as_deref() == Some(field.name.as_str())
+                    }) {
+                    self.transfer(arguments[position].clone(), field.ty, node)?
+                } else {
+                    let carried = Value {
+                        keepalive: value.keepalive.clone(),
+                        atom: Atom::Field(Box::new(value.atom.clone()), index, field.ty),
+                        native: field.ty,
+                        ty: self.compiler.source_type(field.ty),
+                        temporary: false,
+                        callable: None,
+                    };
+                    self.transfer(carried, field.ty, node)?
+                };
+                self.code.push(Statement::Store(
+                    Atom::Field(Box::new(Atom::Slot(object)), index, field.ty),
+                    field.ty,
                     rhs,
                     self.location(node),
                 ));
@@ -13499,7 +13550,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                         | Ty::Error
                         | Ty::C(_)
                 ) {
-                    self.render(value, false, node)?
+                    // Print is a display: a tensor too large for a terminal is shortened.
+                    let previous = std::mem::replace(&mut self.display_render, true);
+                    let rendered = self.render(value, false, node);
+                    self.display_render = previous;
+                    rendered?
                 } else {
                     value
                 };

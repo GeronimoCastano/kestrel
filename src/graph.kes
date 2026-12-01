@@ -1,0 +1,580 @@
+// std.graph: undirected graphs and digraphs, their traversals, shortest paths and
+// components. Every result follows insertion order: nodes come in the order they were
+// added, and a node's neighbors come in the order their edges were added. The module
+// imports nothing; it builds on the prelude's Array, Deque, MutSet and MutMap.
+
+// An undirected graph. A node keeps the position where it was first added, and each
+// neighbor list keeps the order of the edges that built it.
+public class Graph[T : Equals + Copy] {
+    private var values : Array[T]
+    private var links : MutMap[T, List[T]]
+    private var edgeTotal : Int
+
+    new() {
+        this.values = Array.empty()
+        this.links = MutMap()
+        this.edgeTotal = 0
+    }
+
+    // Adds the node. A node that is already there is left alone, so its position and
+    // its neighbors do not change.
+    public mut function addNode(value : T) : void {
+        if this.links.contains(value) {
+            return
+        }
+        this.values.append(value)
+        this.links.put(value, [])
+    }
+
+    // Adds an edge between two nodes, adding an endpoint that is missing. The edge joins
+    // the neighbor lists in the order the calls arrive. An edge that is already there, or
+    // a repeated self-loop, changes nothing.
+    public mut function addEdge(from : T, to : T) : void {
+        this.addNode(from)
+        this.addNode(to)
+        if this.neighbors(from).contains(to) {
+            return
+        }
+        this.link(from, to)
+        if from != to {
+            this.link(to, from)
+        }
+        this.edgeTotal += 1
+    }
+
+    // Appends `to` to the neighbor list of `from`.
+    private mut function link(from : T, to : T) : void {
+        let existing := this.neighbors(from)
+        this.links.put(from, existing + [to])
+    }
+
+    // The nodes, in the order they were added.
+    public function nodes() : List[T] = this.values.toList()
+
+    // The nodes joined to `of`, in the order those edges were added. An unknown node has
+    // no neighbors, so the result is empty.
+    public function neighbors(of : T) : List[T] =
+        match this.links.get(of) { Some(found) => found, None => [] }
+
+    public function hasNode(value : T) : Bool = this.links.contains(value)
+
+    public function nodeCount() : Int = this.values.length()
+
+    // The number of edges. A self-loop counts once.
+    public function edgeCount() : Int = this.edgeTotal
+}
+
+// A directed graph. A node keeps the position where it was first added, and each
+// successor list keeps the order of the edges that built it.
+public class Digraph[T : Equals + Copy] {
+    private var values : Array[T]
+    private var links : MutMap[T, List[T]]
+    private var edgeTotal : Int
+
+    new() {
+        this.values = Array.empty()
+        this.links = MutMap()
+        this.edgeTotal = 0
+    }
+
+    // Adds the node. A node that is already there is left alone.
+    public mut function addNode(value : T) : void {
+        if this.links.contains(value) {
+            return
+        }
+        this.values.append(value)
+        this.links.put(value, [])
+    }
+
+    // Adds the directed edge `from -> to`, adding an endpoint that is missing. An edge
+    // that is already there, or a repeated self-loop, changes nothing.
+    public mut function addEdge(from : T, to : T) : void {
+        this.addNode(from)
+        this.addNode(to)
+        if this.neighbors(from).contains(to) {
+            return
+        }
+        this.link(from, to)
+        this.edgeTotal += 1
+    }
+
+    // Appends `to` to the successor list of `from`.
+    private mut function link(from : T, to : T) : void {
+        let existing := this.neighbors(from)
+        this.links.put(from, existing + [to])
+    }
+
+    // The nodes, in the order they were added.
+    public function nodes() : List[T] = this.values.toList()
+
+    // The nodes that `from` points to, in the order those edges were added. An unknown
+    // node has no successors, so the result is empty.
+    public function neighbors(from : T) : List[T] =
+        match this.links.get(from) { Some(found) => found, None => [] }
+
+    public function hasNode(value : T) : Bool = this.links.contains(value)
+
+    public function nodeCount() : Int = this.values.length()
+
+    // The number of edges. A self-loop counts once.
+    public function edgeCount() : Int = this.edgeTotal
+}
+
+// The breadth-first order of the nodes reachable from `start`. `start` comes first, then
+// its neighbors in insertion order, then their neighbors, and so on. A node that appears
+// twice is listed once, at its first visit. An unknown `start` gives an empty list.
+public function breadthFirst[T : Equals + Copy](g : Graph[T], start : T) : List[T] {
+    if !g.hasNode(start) {
+        return []
+    }
+    let out : Array[T] = Array.empty()
+    let seen : MutSet[T] = MutSet()
+    breadthFrom(x => g.neighbors(x), seen, start, out)
+    return out.toList()
+}
+
+// The breadth-first order of the nodes reachable from `start`, over directed edges.
+// An unknown `start` gives an empty list.
+public function breadthFirst[T : Equals + Copy](d : Digraph[T], start : T) : List[T] {
+    if !d.hasNode(start) {
+        return []
+    }
+    let out : Array[T] = Array.empty()
+    let seen : MutSet[T] = MutSet()
+    breadthFrom(x => d.neighbors(x), seen, start, out)
+    return out.toList()
+}
+
+// The depth-first preorder of the nodes reachable from `start`: a node comes before the
+// nodes it reaches, and among a node's neighbors the first added is visited first. A node
+// that appears twice is listed once, at its first visit. An unknown `start` gives an
+// empty list.
+public function depthFirst[T : Equals + Copy](g : Graph[T], start : T) : List[T] {
+    if !g.hasNode(start) {
+        return []
+    }
+    let out : Array[T] = Array.empty()
+    let seen : MutSet[T] = MutSet()
+    depthFrom(x => g.neighbors(x), seen, start, out)
+    return out.toList()
+}
+
+// The depth-first preorder over directed edges. An unknown `start` gives an empty list.
+public function depthFirst[T : Equals + Copy](d : Digraph[T], start : T) : List[T] {
+    if !d.hasNode(start) {
+        return []
+    }
+    let out : Array[T] = Array.empty()
+    let seen : MutSet[T] = MutSet()
+    depthFrom(x => d.neighbors(x), seen, start, out)
+    return out.toList()
+}
+
+// A shortest path from `from` to `to` counted in edges, or `None` when either endpoint is
+// unknown or `to` cannot be reached. With several shortest paths, the walk that follows
+// insertion order comes back.
+public function shortestPath[T : Equals + Copy](g : Graph[T], from : T, to : T) : Option[List[T]] {
+    if !g.hasNode(from) || !g.hasNode(to) {
+        return None
+    }
+    return pathFrom(x => g.neighbors(x), from, to)
+}
+
+// A shortest path over directed edges, or `None` when either endpoint is unknown or `to`
+// cannot be reached from `from`.
+public function shortestPath[T : Equals + Copy](d : Digraph[T], from : T, to : T) : Option[List[T]] {
+    if !d.hasNode(from) || !d.hasNode(to) {
+        return None
+    }
+    return pathFrom(x => d.neighbors(x), from, to)
+}
+
+// The length of the shortest path from `from` to every node it can reach, as distances
+// from `from`. A node that cannot be reached has no entry in the map. An unknown `from`
+// gives an empty map. Weights must be finite and non-negative; when a reachable edge
+// carries a negative weight the result is an empty map rather than a wrong distance.
+public function dijkstra[T : Equals + Copy](
+    g : Graph[T],
+    from : T,
+    weight : (T, T) -> double,
+) : Map[T, double] {
+    if !g.hasNode(from) {
+        return Map()
+    }
+    return distancesFrom(g.nodes(), x => g.neighbors(x), from, weight)
+}
+
+// The distance to every node reachable from `from` over directed edges. An unknown
+// `from` gives an empty map, and a reachable negative weight gives an empty map too.
+public function dijkstra[T : Equals + Copy](
+    d : Digraph[T],
+    from : T,
+    weight : (T, T) -> double,
+) : Map[T, double] {
+    if !d.hasNode(from) {
+        return Map()
+    }
+    return distancesFrom(d.nodes(), x => d.neighbors(x), from, weight)
+}
+
+// A node order in which every edge points forward, or `None` when the digraph has a
+// cycle. Among the nodes that are ready to come next, the one added first comes first.
+public function topologicalSort[T : Equals + Copy](d : Digraph[T]) : Option[List[T]] {
+    let nodes := d.nodes()
+    let counts : MutMap[T, Int] = MutMap()
+    for (node in nodes) {
+        counts.put(node, 0)
+    }
+    for (node in nodes) {
+        for (next in d.neighbors(node)) {
+            let current := counts.get(next, 0)
+            counts.put(next, current + 1)
+        }
+    }
+    let mut frontier : Deque[T] = Deque()
+    for (node in nodes) {
+        if counts.get(node, -1) == 0 {
+            frontier.pushBack(node)
+        }
+    }
+    let out : Array[T] = Array.empty()
+    while !frontier.isEmpty() {
+        let Some(current) := frontier.popFront() otherwise { break }
+        out.append(current)
+        for (next in d.neighbors(current)) {
+            let remaining := counts.get(next, 1) - 1
+            counts.put(next, remaining)
+            if remaining == 0 {
+                frontier.pushBack(next)
+            }
+        }
+    }
+    if out.length() != nodes.length() {
+        return None
+    }
+    return Some(out.toList())
+}
+
+// The connected components of an undirected graph. Components come in the order of their
+// first node, and the nodes inside one come in the order they were added. An empty graph
+// has no components.
+public function connectedComponents[T : Equals + Copy](g : Graph[T]) : List[List[T]] {
+    let nodes := g.nodes()
+    let componentOf : MutMap[T, Int] = MutMap()
+    let mut nextId := 0
+    for (node in nodes) {
+        if !componentOf.contains(node) {
+            let id := nextId
+            nextId += 1
+            markComponent(x => g.neighbors(x), componentOf, node, id)
+        }
+    }
+    return groupedByComponent(nodes, componentOf, nextId)
+}
+
+// The strongly connected components of a digraph. Components come in the order of their
+// first node, and the nodes inside one come in the order they were added. An empty
+// digraph has no components.
+public function stronglyConnected[T : Equals + Copy](d : Digraph[T]) : List[List[T]] {
+    let nodes := d.nodes()
+    let finished : Array[T] = Array.empty()
+    let seen : MutSet[T] = MutSet()
+    for (node in nodes) {
+        if !seen.contains(node) {
+            finishFrom(x => d.neighbors(x), seen, node, finished)
+        }
+    }
+    let back : MutMap[T, List[T]] = MutMap()
+    for (node in nodes) {
+        back.put(node, [])
+    }
+    for (node in nodes) {
+        for (next in d.neighbors(node)) {
+            let existing := match back.get(next) { Some(found) => found, None => [] }
+            back.put(next, existing + [node])
+        }
+    }
+    let componentOf : MutMap[T, Int] = MutMap()
+    let mut nextId := 0
+    for (node in finished.toList().reversed()) {
+        if !componentOf.contains(node) {
+            let id := nextId
+            nextId += 1
+            markComponent(
+                x => match back.get(x) { Some(found) => found, None => [] },
+                componentOf,
+                node,
+                id,
+            )
+        }
+    }
+    // The finishing order numbers the components; renumber them by their first node.
+    let renamed : MutMap[Int, Int] = MutMap()
+    let mut label := 0
+    for (node in nodes) {
+        let old := componentOf.get(node, -1)
+        if !renamed.contains(old) {
+            renamed.put(old, label)
+            label += 1
+        }
+    }
+    let finalOf : MutMap[T, Int] = MutMap()
+    for (node in nodes) {
+        finalOf.put(node, renamed.get(componentOf.get(node, -1), -1))
+    }
+    return groupedByComponent(nodes, finalOf, label)
+}
+
+// True when the undirected graph has a cycle: a self-loop, or a path that leaves a node
+// and comes back to it without reusing an edge.
+public function hasCycle[T : Equals + Copy](g : Graph[T]) : Bool {
+    let seen : MutSet[T] = MutSet()
+    let parents : MutMap[T, T] = MutMap()
+    let mut stack : Array[T] = Array.empty()
+    for (root in g.nodes()) {
+        if seen.contains(root) {
+            continue
+        }
+        seen.add(root)
+        stack.append(root)
+        while stack.length() > 0 {
+            let Some(current) := stack.pop() otherwise { break }
+            let mut parentKnown := false
+            let mut parent : T = current
+            match parents.get(current) {
+                Some(found) => {
+                    parentKnown = true
+                    parent = found
+                },
+                None => {},
+            }
+            for (next in g.neighbors(current)) {
+                if seen.contains(next) {
+                    if !parentKnown || parent != next {
+                        return true
+                    }
+                } else {
+                    seen.add(next)
+                    parents.put(next, current)
+                    stack.append(next)
+                }
+            }
+        }
+    }
+    return false
+}
+
+// True when the digraph has a cycle, including a self-loop.
+public function hasCycle[T : Equals + Copy](d : Digraph[T]) : Bool = topologicalSort(d).isNone()
+
+// The breadth-first walk behind both `breadthFirst` overloads. `seen` holds the nodes
+// that were already discovered.
+function breadthFrom[T : Equals + Copy](
+    next : T -> List[T],
+    mut seen : MutSet[T],
+    start : T,
+    mut out : Array[T],
+) : void {
+    let mut frontier : Deque[T] = Deque()
+    seen.add(start)
+    frontier.pushBack(start)
+    while !frontier.isEmpty() {
+        let Some(current) := frontier.popFront() otherwise { break }
+        out.append(current)
+        for (adjacent in next(current)) {
+            if !seen.contains(adjacent) {
+                seen.add(adjacent)
+                frontier.pushBack(adjacent)
+            }
+        }
+    }
+}
+
+// The depth-first walk behind both `depthFirst` overloads. Neighbors are pushed in
+// reverse so the first one added is the first one visited.
+function depthFrom[T : Equals + Copy](
+    next : T -> List[T],
+    mut seen : MutSet[T],
+    start : T,
+    mut out : Array[T],
+) : void {
+    let mut stack : Array[T] = Array.empty()
+    seen.add(start)
+    stack.append(start)
+    while stack.length() > 0 {
+        let Some(current) := stack.pop() otherwise { break }
+        out.append(current)
+        for (adjacent in next(current).reversed()) {
+            if !seen.contains(adjacent) {
+                seen.add(adjacent)
+                stack.append(adjacent)
+            }
+        }
+    }
+}
+
+// Breadth-first search for the first path from `from` to `to`. Both endpoints are known
+// to be in the graph; `None` means `to` is unreachable.
+function pathFrom[T : Equals + Copy](next : T -> List[T], from : T, to : T) : Option[List[T]] {
+    let mut frontier : Deque[T] = Deque()
+    let seen : MutSet[T] = MutSet()
+    let parents : MutMap[T, T] = MutMap()
+    seen.add(from)
+    frontier.pushBack(from)
+    let mut found := false
+    while !frontier.isEmpty() {
+        let Some(current) := frontier.popFront() otherwise { break }
+        if current == to {
+            found = true
+            break
+        }
+        for (adjacent in next(current)) {
+            if !seen.contains(adjacent) {
+                seen.add(adjacent)
+                parents.put(adjacent, current)
+                frontier.pushBack(adjacent)
+            }
+        }
+    }
+    if !found {
+        return None
+    }
+    let path : Array[T] = Array.empty()
+    let mut cursor := to
+    path.append(cursor)
+    while cursor != from {
+        let previous := match parents.get(cursor) {
+            Some(parent) => parent,
+            None => return None,
+        }
+        cursor = previous
+        path.append(cursor)
+    }
+    return Some(path.toList().reversed())
+}
+
+// Dijkstra's algorithm over `nodes` and their neighbor lists. The smallest unsettled
+// distance wins; a tie goes to the node added first. A reachable negative weight makes
+// the result an empty map, because Dijkstra's invariant assumes no such edge.
+function distancesFrom[T : Equals + Copy](
+    nodes : List[T],
+    next : T -> List[T],
+    from : T,
+    weight : (T, T) -> double,
+) : Map[T, double] {
+    let distances : MutMap[T, double] = MutMap()
+    let settled : MutSet[T] = MutSet()
+    distances.put(from, 0.0)
+    let mut exploring := true
+    while exploring {
+        let mut found := false
+        let mut chosen := from
+        let mut best := 0.0
+        for (node in nodes) {
+            if !settled.contains(node) {
+                match distances.get(node) {
+                    Some(known) => {
+                        if !found || known < best {
+                            found = true
+                            chosen = node
+                            best = known
+                        }
+                    },
+                    None => {},
+                }
+            }
+        }
+        if !found {
+            break
+        }
+        let current := chosen
+        settled.add(current)
+        for (adjacent in next(current)) {
+            let cost := weight(current, adjacent)
+            if cost < 0.0 {
+                return Map()
+            }
+            let candidate := best + cost
+            match distances.get(adjacent) {
+                Some(known) => {
+                    if candidate < known {
+                        distances.put(adjacent, candidate)
+                    }
+                },
+                None => {
+                    distances.put(adjacent, candidate)
+                },
+            }
+        }
+    }
+    let mut result : Map[T, double] = Map()
+    for (node in nodes) {
+        match distances.get(node) {
+            Some(distance) => {
+                result = result.put(node, distance)
+            },
+            None => {},
+        }
+    }
+    return result
+}
+
+// Gives every node reachable from `start` the component id, in the order a depth-first
+// walk finds them. A node with an id is already part of a component.
+function markComponent[T : Equals + Copy](
+    next : T -> List[T],
+    mut componentOf : MutMap[T, Int],
+    start : T,
+    id : Int,
+) : void {
+    let mut stack : Array[T] = Array.empty()
+    componentOf.put(start, id)
+    stack.append(start)
+    while stack.length() > 0 {
+        let Some(current) := stack.pop() otherwise { break }
+        for (adjacent in next(current)) {
+            if !componentOf.contains(adjacent) {
+                componentOf.put(adjacent, id)
+                stack.append(adjacent)
+            }
+        }
+    }
+}
+
+// The finishing order of a depth-first walk from `start`: a node is recorded after every
+// node it reaches.
+function finishFrom[T : Equals + Copy](
+    next : T -> List[T],
+    mut seen : MutSet[T],
+    start : T,
+    mut finished : Array[T],
+) : void {
+    seen.add(start)
+    for (adjacent in next(start)) {
+        if !seen.contains(adjacent) {
+            finishFrom(next, seen, adjacent, finished)
+        }
+    }
+    finished.append(start)
+}
+
+// Turns per-node component ids into the component lists, with components in id order and
+// the nodes of one component in `nodes` order.
+function groupedByComponent[T : Equals + Copy](
+    nodes : List[T],
+    componentOf : MutMap[T, Int],
+    count : Int,
+) : List[List[T]] {
+    let groups : MutMap[Int, List[T]] = MutMap()
+    for (node in nodes) {
+        let id := componentOf.get(node, -1)
+        let existing := match groups.get(id) { Some(found) => found, None => [] }
+        groups.put(id, existing + [node])
+    }
+    let out : Array[List[T]] = Array.empty()
+    for (id in range(count)) {
+        let members := match groups.get(id) { Some(found) => found, None => [] }
+        out.append(members)
+    }
+    return out.toList()
+}

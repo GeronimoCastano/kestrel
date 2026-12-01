@@ -1370,6 +1370,36 @@ print(seen.length())                     // 1
 - A record that writes its own `text()` or `equals()` keeps its own version. A class still writes `has Equals` and `equals` itself.
 - Enums, records and tuples hash by their parts, so they work as fast Map and Set keys.
 
+## Updating a record
+
+```kestrel
+record Point(x : Int, y : Int)
+let p := Point(1, 2)
+let q := p.update(y = 9)
+print(p)                                 // Point(x = 1, y = 2)
+print(q)                                 // Point(x = 1, y = 9)
+print(q.update())                        // Point(x = 1, y = 9)
+```
+
+- `p.update(y = 9)` builds a new record of the same type. Every field it does not name is carried over from the receiver, and `p.update()` copies every field.
+- Fields are named, never positional, and each field appears at most once. A name that is not a field, a repeated field and a positional argument all report `E_RECORD_UPDATE_FIELD`. The call is written directly on the record; storing `p.update` as a value reports `E_RECORD_UPDATE_CALL`.
+- The value must fit the field's type. Anything else reports `E_RECORD_UPDATE_TYPE`.
+- When every field type copies, the receiver is read and stays usable. When a field type does not copy, such as a class instance, the carried-over fields move out of the receiver, so `p` is moved and a later use is the usual move error, `E_USE_AFTER_MOVE`. `p.update()` moves the receiver the same way.
+- A class changes in place, so it refuses `update` with `E_CLASS_UPDATE`. Change the object through its methods, or give it a `copy()` method and change the copy.
+- The call makes one new record, the same as writing the literal by hand; no runtime helper runs.
+
+A generic record updates like any other; the field types come from its type arguments.
+
+```kestrel
+record Pair[A, B](first : A, second : B)
+let p := Pair(1, "x")
+let q := p.update(second = "y")          // Pair(first = 1, second = y)
+```
+
+Both fields are Int and String, so `p` stays usable. In a generic function, a type parameter copies only when it is bounded by `Copy`, so `function replace[A : Copy, B : Copy](p : Pair[A, B], value : B) : Pair[A, B] = p.update(second = value)` keeps `p` readable. Without those bounds the carried-over field may move and the receiver must be owned.
+
+This is not `MutMap.update`, which changes a value stored in a map in place.
+
 ## Changing values stored in a MutMap
 
 ```kestrel

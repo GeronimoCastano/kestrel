@@ -9652,6 +9652,14 @@ impl Checker<'_> {
         } else {
             callee
         };
+        // A record update takes the fields it names and fills the rest from the receiver, so it
+        // checks and records its call itself.
+        if let Type::Function(function) = &callable
+            && matches!(&function.callable, Some(Callable::Builtin(name)) if name.starts_with("kestrel.record-update."))
+        {
+            let function = function.clone();
+            return self.record_update(node, &function);
+        }
         let preview_type = self.preview_expected(&callable, expected);
         let preview = self.call_preview(&callable, preview_type.as_ref());
         let inputs = &node.children[1..];
@@ -10722,6 +10730,186 @@ impl Checker<'_> {
         }
     }
 
+    /// `p.update(y = 9)` builds another record of the same type: the fields it names take the
+    /// new values and every field it leaves out carries over from the receiver.
+    fn record_update(&mut self, node: &Node, function: &FunctionType) -> Type {
+        let Some(receiver) = function.receiver.as_deref() else {
+            return Type::Invalid;
+        };
+        let receiver = self.inference.resolve(receiver);
+        let plain = match receiver {
+            Type::Borrow(inner) | Type::StoredView(inner) => *inner,
+            other => other,
+        };
+        let plain = self.expand(&plain, &mut BTreeSet::new()).unwrap_or(plain);
+        let Type::Named(id, args) = &plain else {
+            return Type::Invalid;
+        };
+        let Some((type_parameters, constructor)) =
+            self.environment.definitions.get(id).map(|definition| {
+                (
+                    definition.parameters.clone(),
+                    definition.constructors.first().cloned(),
+                )
+            })
+        else {
+            return Type::Invalid;
+        };
+        let Some(constructor) = constructor else {
+            return Type::Invalid;
+        };
+        let substitutions: BTreeMap<String, Type> = type_parameters
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        let fields: Vec<(String, Type)> = constructor
+            .parameters
+            .iter()
+            .filter_map(|parameter| {
+                Some((
+                    parameter.name.clone()?,
+                    parameter.ty.replace_parameters(&substitutions),
+                ))
+            })
+            .collect();
+        let display = id.rsplit('.').next().unwrap_or(id);
+        let mut parameters = vec![];
+        let mut arguments = vec![];
+        let mut evaluation_order = vec![];
+        let mut seen = BTreeSet::new();
+        let mut invalid = false;
+        for argument in &node.children[1..] {
+            let value = argument.children.last().unwrap();
+            let Some(label) = (argument.kind == K::NamedArgument)
+                .then(|| self.text(&argument.children[0]).to_owned())
+            else {
+                self.error(
+                    argument,
+                    "E_RECORD_UPDATE_FIELD",
+                    "A record update names the field it changes.",
+                    "Write the field name, as in p.update(y = 9).",
+                );
+                invalid = true;
+                continue;
+            };
+            let Some(index) = fields.iter().position(|(field, _)| *field == label) else {
+                let names = fields
+                    .iter()
+                    .map(|(field, _)| field.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.error(
+                    argument,
+                    "E_RECORD_UPDATE_FIELD",
+                    if names.is_empty() {
+                        format!("Record `{display}` has no field `{label}`.")
+                    } else {
+                        format!(
+                            "Record `{display}` has no field `{label}`. Its fields are ({names})."
+                        )
+                    },
+                    "Name one of the record's fields.",
+                );
+                invalid = true;
+                continue;
+            };
+            if !seen.insert(index) {
+                self.error(
+                    argument,
+                    "E_RECORD_UPDATE_FIELD",
+                    format!("Field `{label}` is updated more than once."),
+                    "Name each field at most once.",
+                );
+                invalid = true;
+                continue;
+            }
+            if value.kind == K::Hole {
+                self.error(
+                    value,
+                    "E_RECORD_UPDATE_FIELD",
+                    format!("Field `{label}` needs a value."),
+                    "Pass a value for the field, or leave it out to keep the receiver's.",
+                );
+                invalid = true;
+                continue;
+            }
+            let (name, ty) = &fields[index];
+            let found = self.infer(value, Some(ty));
+            let expected = self.inference.resolve(ty);
+            let found_display = self.inference.resolve(&found);
+            let saved = self.inference.clone();
+            let mut obligations = vec![];
+            if self.constrain_argument(ty, &found, &mut obligations) {
+                self.check_obligations(value, &obligations);
+            } else {
+                self.inference = saved.clone();
+                obligations.clear();
+                if self.box_content(ty, &found, &mut obligations) {
+                    self.autoboxed.insert(value.span, ty.clone());
+                    self.check_obligations(value, &obligations);
+                } else {
+                    self.inference = saved;
+                    self.error(
+                        value,
+                        "E_RECORD_UPDATE_TYPE",
+                        format!(
+                            "Field `{name}` of record `{display}` expects `{expected}`, but the value has type `{found_display}`."
+                        ),
+                        "Pass a value of the field's type.",
+                    );
+                    invalid = true;
+                }
+            }
+            self.argument_modes.insert(value.span, Passing::Move);
+            parameters.push(Parameter {
+                name: Some(name.clone()),
+                ty: ty.clone(),
+                default: false,
+                passing: Passing::Move,
+            });
+            arguments.push(ResolvedArgument::Supplied {
+                expression: value.span,
+                hole: false,
+            });
+            evaluation_order.push(value.span);
+        }
+        if invalid {
+            return Type::Invalid;
+        }
+        let Some(callee) = node.children.first().map(ungroup) else {
+            return Type::Invalid;
+        };
+        let Some(receiver) = (callee.kind == K::Member).then(|| callee.children[0].span) else {
+            return Type::Invalid;
+        };
+        let signature = FunctionType {
+            parameters,
+            result: Box::new(plain.clone()),
+            bounds: BTreeMap::new(),
+            requirements: vec![],
+            effects: false,
+            receiver_mutates: false,
+            callable: function.callable.clone(),
+            receiver: Some(Box::new(plain.clone())),
+        };
+        self.resolved_calls.insert(
+            node.span,
+            ResolvedCall {
+                target: signature.callable.clone().unwrap_or(Callable::Indirect),
+                callee: Some(callee.span),
+                overload: 0,
+                signature,
+                type_arguments: BTreeMap::new(),
+                arguments,
+                evaluation_order,
+                receiver: Some(receiver),
+                partial: false,
+            },
+        );
+        plain
+    }
+
     fn member(&mut self, node: &Node) -> Type {
         let name = self.text(&node.children[1]).to_owned();
         let receiver = if node.children[0].kind == K::Name
@@ -11122,6 +11310,37 @@ impl Checker<'_> {
                 return self.extension_member(node, &receiver, Type::Function(function));
             }
         }
+        // A class changes in place, so it has no record update; point at copy instead.
+        if name == "update"
+            && let Some(id) = base_name(&receiver)
+            && let Some((record, class)) = self
+                .environment
+                .definitions
+                .get(id)
+                .map(|definition| (definition.record, definition.kind == K::Class))
+        {
+            let id = id.rsplit('.').next().unwrap_or(id).to_owned();
+            if class && !record {
+                self.error(
+                    node,
+                    "E_CLASS_UPDATE",
+                    format!("Class `{id}` changes in place, so it has no record update."),
+                    "Change the object through its methods, or write a copy() method and change the copy.",
+                );
+                return Type::Invalid;
+            }
+            // A stored method cannot say later which fields to replace, so update is only called
+            // on the record.
+            if record && self.direct_callee != Some(node.span) {
+                self.error(
+                    node,
+                    "E_RECORD_UPDATE_CALL",
+                    format!("`{id}.update` is called on the record, as in p.update(y = 9)."),
+                    "Call update directly; the fields to replace are chosen at the call.",
+                );
+                return Type::Invalid;
+            }
+        }
         if let Some(ty) = self.builtin_member(&receiver, &name) {
             if self.direct_callee != Some(node.span)
                 && matches!(&ty, Type::Function(function) if function.receiver_mutates)
@@ -11130,7 +11349,15 @@ impl Checker<'_> {
             }
             let mut ty = self.bind_receiver(ty, &dispatch_receiver);
             let owner = base_name(&receiver).unwrap_or("protocol");
-            let callable = Callable::Builtin(format!("std.core.{owner}.{name}"));
+            // A record update names the builtin that lowers it; every other builtin member
+            // reaches the core under its owner and member name.
+            let callable = match &ty {
+                Type::Function(function) => function
+                    .callable
+                    .clone()
+                    .unwrap_or_else(|| Callable::Builtin(format!("std.core.{owner}.{name}"))),
+                _ => Callable::Builtin(format!("std.core.{owner}.{name}")),
+            };
             match &mut ty {
                 Type::Function(function) => function.callable = Some(callable),
                 Type::Overloaded(functions) => {
@@ -11220,6 +11447,55 @@ impl Checker<'_> {
                 && self.implements(&plain, &Type::named("Comparable"), &mut BTreeSet::new())
             {
                 return Some(Type::function(vec![plain], Type::named("Int")));
+            }
+        }
+        // A record offers update, which builds another record of the same type from the named
+        // fields and the rest of the receiver.
+        if name == "update" {
+            let resolved = self.inference.resolve(receiver);
+            let plain = match &resolved {
+                Type::Borrow(inner) | Type::StoredView(inner) => inner.as_ref().clone(),
+                other => other.clone(),
+            };
+            let plain = self.expand(&plain, &mut BTreeSet::new()).unwrap_or(plain);
+            if let Type::Named(id, args) = &plain
+                && let Some((record, parameters, constructor)) =
+                    self.environment.definitions.get(id).map(|definition| {
+                        (
+                            definition.record,
+                            definition.parameters.clone(),
+                            definition.constructors.first().cloned(),
+                        )
+                    })
+                && record
+            {
+                let constructor = constructor?;
+                let substitutions: BTreeMap<String, Type> = parameters
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                let parameters = constructor
+                    .parameters
+                    .iter()
+                    .map(|parameter| Parameter {
+                        name: parameter.name.clone(),
+                        ty: parameter.ty.replace_parameters(&substitutions),
+                        default: true,
+                        passing: Passing::Move,
+                    })
+                    .collect();
+                let function = FunctionType {
+                    parameters,
+                    result: Box::new(plain.clone()),
+                    bounds: BTreeMap::new(),
+                    requirements: vec![],
+                    effects: false,
+                    receiver_mutates: false,
+                    callable: Some(Callable::Builtin(format!("kestrel.record-update.{id}"))),
+                    receiver: None,
+                };
+                return Some(Type::Function(function));
             }
         }
         if crate::types::is_variable(receiver) {

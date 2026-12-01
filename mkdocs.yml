@@ -79,6 +79,7 @@ nav:
           - std.func: std/func.md
           - std.algebra: std/algebra.md
           - std.set: std/set.md
+          - std.graph: std/graph.md
           - std.nat: std/nat.md
           - std.real: std/real.md
           - std.test: std/test.md
