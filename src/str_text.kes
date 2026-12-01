@@ -10,8 +10,8 @@
 //     let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
 //     print(model.search("cat", 2))                // [(2, 0.6053...), (0, 0.5773...)]
 //
-// The edit distance and the n-grams count graphemes, so an emoji is one
-// character even when its encoding has several code points. Words are letter
+// The edit distance and the character n-grams count graphemes, so an emoji is
+// one character even when its encoding has several code points. Words are letter
 // and digit runs; every other grapheme ends a word, including hyphens and
 // punctuation, and case is folded to lower case.
 //

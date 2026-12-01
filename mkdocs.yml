@@ -90,6 +90,7 @@ nav:
           - std.regex: std/regex.md
           - std.encoding: std/encoding.md
           - std.tokenizer: std/tokenizer.md
+          - std.str.text: std/str-text.md
       - Numbers:
           - std.math: std/math.md
           - std.random: std/random.md
