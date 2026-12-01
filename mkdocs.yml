@@ -99,7 +99,6 @@ nav:
           - std.math: std/math.md
           - std.random: std/random.md
           - std.complex: std/complex.md
-          - std.statistics: std/statistics.md
       - Data and learning:
           - std.kesdas:
               - Guide: std/kesdas.md

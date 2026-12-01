@@ -8,7 +8,7 @@ sampling imports one family instead of three unrelated modules.
 | Module | What it holds | Page |
 |---|---|---|
 | `std.numeric.linalg` | Vectors and matrices: products, norms, solves, decompositions. | [documented](numeric-linalg.md) |
-| `std.numeric.stats` | Summaries of tensors: mean, variance, stddev, covariance, correlation. | [documented](numeric-stats.md) |
+| `std.numeric.stats` | Summaries of tensors and lists: moments, quantiles, `mode`, `histogram`. | [documented](numeric-stats.md) |
 | `std.numeric.prob` | Probability distributions with density, CDF and sampling. | [documented](numeric-prob.md) |
 
 `integrate` and `ode` join the family in a later release. Until then the three
