@@ -873,8 +873,10 @@ function growClassifier(
                     }
                     let gain :=
                         impurity -
-                            (leftCount.toDouble() * leftImpurity +
-                                rightCount.toDouble() * rightImpurity) *
+                            (
+                                leftCount.toDouble() * leftImpurity +
+                                    rightCount.toDouble() * rightImpurity
+                            ) *
                                 inverseCount
                     if gain > bestGain + 1.0e-12 {
                         bestFeature = feature
@@ -901,34 +903,36 @@ function growClassifier(
             rightRows.append(row)
         }
     }
-    let leftChild := growClassifier(
-        layout,
-        matrix,
-        featureCount,
-        labels,
-        classOf,
-        leftRows,
-        depth + 1,
-        maxDepth,
-        minSamples,
-        featuresToTry,
-        total,
-        rng,
-    )
-    let rightChild := growClassifier(
-        layout,
-        matrix,
-        featureCount,
-        labels,
-        classOf,
-        rightRows,
-        depth + 1,
-        maxDepth,
-        minSamples,
-        featuresToTry,
-        total,
-        rng,
-    )
+    let leftChild :=
+        growClassifier(
+            layout,
+            matrix,
+            featureCount,
+            labels,
+            classOf,
+            leftRows,
+            depth + 1,
+            maxDepth,
+            minSamples,
+            featuresToTry,
+            total,
+            rng,
+        )
+    let rightChild :=
+        growClassifier(
+            layout,
+            matrix,
+            featureCount,
+            labels,
+            classOf,
+            rightRows,
+            depth + 1,
+            maxDepth,
+            minSamples,
+            featuresToTry,
+            total,
+            rng,
+        )
     layout.setSplit(node, bestFeature, bestThreshold, leftChild, rightChild)
     return node
 }
@@ -1017,8 +1021,10 @@ function growRegressor(
                     }
                     let gain :=
                         impurity -
-                            (leftCount.toDouble() * leftVariance +
-                                rightCount.toDouble() * rightVariance) *
+                            (
+                                leftCount.toDouble() * leftVariance +
+                                    rightCount.toDouble() * rightVariance
+                            ) *
                                 inverseCount
                     if gain > bestGain + 1.0e-12 {
                         bestFeature = feature
@@ -1045,32 +1051,34 @@ function growRegressor(
             rightRows.append(row)
         }
     }
-    let leftChild := growRegressor(
-        layout,
-        matrix,
-        featureCount,
-        targets,
-        leftRows,
-        depth + 1,
-        maxDepth,
-        minSamples,
-        featuresToTry,
-        total,
-        rng,
-    )
-    let rightChild := growRegressor(
-        layout,
-        matrix,
-        featureCount,
-        targets,
-        rightRows,
-        depth + 1,
-        maxDepth,
-        minSamples,
-        featuresToTry,
-        total,
-        rng,
-    )
+    let leftChild :=
+        growRegressor(
+            layout,
+            matrix,
+            featureCount,
+            targets,
+            leftRows,
+            depth + 1,
+            maxDepth,
+            minSamples,
+            featuresToTry,
+            total,
+            rng,
+        )
+    let rightChild :=
+        growRegressor(
+            layout,
+            matrix,
+            featureCount,
+            targets,
+            rightRows,
+            depth + 1,
+            maxDepth,
+            minSamples,
+            featuresToTry,
+            total,
+            rng,
+        )
     layout.setSplit(node, bestFeature, bestThreshold, leftChild, rightChild)
     return node
 }
@@ -1587,7 +1595,7 @@ public class Chains {
         if count == 0 || parameter < 0 || parameter >= this.dimension() {
             return []
         }
-        return this.samples[0:count, parameter].toList()
+        return this.samples[0 : count, parameter].toList()
     }
 
     public function mean() : List[double] {
