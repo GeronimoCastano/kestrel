@@ -48,11 +48,38 @@ This is the guide. The [reference](kesdas-api.md) lists every member of `std.kes
 | Method | Meaning |
 |---|---|
 | `frame.col("x")` | The column as a `Series`, or an error. |
+| `frame["x"]` | The column as a `Series`; a missing name stops the program. |
+| `series[i]` | The value at a position; a position outside the series stops the program. |
 | `frame.select(["a", "b"])` | A frame with those columns. |
 | `frame.head(n)`, `frame.tail(n)` | The first or last rows. |
 | `frame.length()`, `frame.shape()`, `frame.width` | Row count, shape, and column count. |
 | `frame.describe()` | Count, mean, std, min, quartiles and max per numeric column. |
 | `print(frame)` | Draws the frame as a table. |
+
+## Bracket indexing
+
+`frame["x"]` reads a column, and `series[i]` reads one value by position:
+
+```kestrel
+let units := sales["units"]
+print(units[0])
+print(units[-1])
+```
+
+The brackets are the short forms of `at`. They stop the program when the
+column name is missing or the position is outside the series, the way `Array`
+and `String` brackets do. Positions count from the start; `-1` is the last row,
+as in `iloc`.
+
+Use `col()` when a missing column is a case to handle. It returns
+`Series or Error`, so `?` passes a `DataError.MissingColumn` to the caller
+instead of stopping the program:
+
+```kestrel
+function revenue(frame : DataFrame) : Series or Error {
+    frame.col("units")?
+}
+```
 
 ## Changing a frame
 
@@ -109,7 +136,7 @@ The complete member list, with every signature and argument, is in the [std.kesd
 
 ## Notes
 
-- Columns are found by name, not by position.
+- Columns are found by name, not by position; a series reads its rows by position.
 - A frame stores each column's type. Mixing a number into a text column is an
   error rather than a silent conversion.
 - Plotting lives in [`std.kesplot`](index.md#text-and-data), and reading typed
