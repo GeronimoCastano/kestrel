@@ -1,0 +1,156 @@
+// Dual numbers: a value paired with its derivative. Every arithmetic operation
+// and every elementary function carries the chain rule, so forwarding a number
+// through a function built from them returns the derivative in the second
+// component. Loaded as the virtual standard module `std.math.dual`.
+
+import std.math
+
+/// A number and its derivative with respect to one input.
+public record Dual(value : double, derivative : double) {
+    has (
+        Addable,
+        Subtractable,
+        Multipliable,
+        Divisible,
+        Powerable,
+        Negatable,
+        RightAddable[double],
+        RightSubtractable[double],
+        RightMultipliable[double],
+        RightDivisible[double],
+    )
+
+    public function add(other : Dual) : Dual =
+        Dual(this.value + other.value, this.derivative + other.derivative)
+
+    public function add(other : double) : Dual = Dual(this.value + other, this.derivative)
+
+    public function rightAdd(left : double) : Dual = Dual(left + this.value, this.derivative)
+
+    public function subtract(other : Dual) : Dual =
+        Dual(this.value - other.value, this.derivative - other.derivative)
+
+    public function subtract(other : double) : Dual = Dual(this.value - other, this.derivative)
+
+    public function rightSubtract(left : double) : Dual =
+        Dual(left - this.value, -this.derivative)
+
+    public function multiply(other : Dual) : Dual = Dual(
+        this.value * other.value,
+        this.derivative * other.value + this.value * other.derivative,
+    )
+
+    public function multiply(other : double) : Dual =
+        Dual(this.value * other, this.derivative * other)
+
+    public function rightMultiply(left : double) : Dual =
+        Dual(left * this.value, left * this.derivative)
+
+    public function divide(other : Dual) : Dual {
+        let denominator := other.value * other.value
+        return Dual(
+            this.value / other.value,
+            (this.derivative * other.value - this.value * other.derivative) / denominator,
+        )
+    }
+
+    public function divide(other : double) : Dual =
+        Dual(this.value / other, this.derivative / other)
+
+    public function rightDivide(left : double) : Dual =
+        Dual(left / this.value, -left * this.derivative / (this.value * this.value))
+
+    public function negate() : Dual = Dual(-this.value, -this.derivative)
+
+    public function power(exponent : double) : Dual = Dual(
+        math.pow(this.value, exponent),
+        exponent * math.pow(this.value, exponent - 1.0) * this.derivative,
+    )
+
+    public function power(exponent : Int) : Dual = this.power(exponent.toDouble())
+
+    /// `this` raised to a constant exponent; the same rule as `power`.
+    public function pow(exponent : double) : Dual = this.power(exponent)
+
+    /// The sine, with derivative $\cos(x) \cdot x'$.
+    public function sin() : Dual = Dual(math.sin(this.value), this.derivative * math.cos(this.value))
+
+    /// The cosine, with derivative $-\sin(x) \cdot x'$.
+    public function cos() : Dual =
+        Dual(math.cos(this.value), -this.derivative * math.sin(this.value))
+
+    /// The tangent, with derivative $(1 + \tan^2 x) \cdot x'$.
+    public function tan() : Dual {
+        let tangent := math.tan(this.value)
+        return Dual(tangent, this.derivative * (1.0 + tangent * tangent))
+    }
+
+    /// $e^{x}$, with derivative $e^{x} \cdot x'$.
+    public function exp() : Dual {
+        let exponential := math.exp(this.value)
+        return Dual(exponential, this.derivative * exponential)
+    }
+
+    /// The natural logarithm, with derivative $x' / x$.
+    public function log() : Dual =
+        Dual(math.log(this.value), this.derivative / this.value)
+
+    /// The square root, with derivative $x' / (2\sqrt{x})$.
+    public function sqrt() : Dual {
+        let root := math.sqrt(this.value)
+        return Dual(root, this.derivative / (2.0 * root))
+    }
+
+    /// The hyperbolic tangent, with derivative $(1 - \tanh^2 x) \cdot x'$.
+    public function tanh() : Dual {
+        let tangent := math.tanh(this.value)
+        return Dual(tangent, this.derivative * (1.0 - tangent * tangent))
+    }
+
+    /// The logistic function $1 / (1 + e^{-x})$, with derivative
+    /// $\sigma(x)(1 - \sigma(x)) \cdot x'$.
+    public function sigmoid() : Dual {
+        let value := 1.0 / (1.0 + math.exp(-this.value))
+        return Dual(value, this.derivative * value * (1.0 - value))
+    }
+}
+
+/// The derivative of `f` at `x`.
+public function grad(f : (Dual) -> Dual, x : double) : double {
+    let result := f(Dual(x, 1.0))
+    return result.derivative
+}
+
+/// The gradient of `f` at `xs`, one partial derivative per input.
+public function gradient(f : (List[Dual]) -> Dual, xs : List[double]) : List[double] {
+    let mut out : Array[double] = Array.empty()
+    for (at in range(xs.length())) {
+        let result := f(seeds(xs, at))
+        out.append(result.derivative)
+    }
+    return out.toList()
+}
+
+/// The Jacobian of `f` at `xs`: one row per output, one column per input.
+public function jacobian(f : (List[Dual]) -> List[Dual], xs : List[double]) : List[List[double]] {
+    let rows : Array[List[double]] = Array.empty()
+    let first := f(seeds(xs, 0))
+    for (output in first) {
+        let empty : List[double] = []
+        rows.append(empty)
+    }
+    for (at in range(xs.length())) {
+        let outputs := f(seeds(xs, at))
+        let mut index := 0
+        for (output in outputs) {
+            rows[index] = rows[index] + [output.derivative]
+            index += 1
+        }
+    }
+    return rows.toList()
+}
+
+// One seed per input: the input being differentiated carries derivative 1 and
+// every other input carries 0.
+function seeds(xs : List[double], at : Int) : List[Dual] =
+    [Dual(xs.at(index), if index == at then 1.0 else 0.0) for index in range(xs.length())]
