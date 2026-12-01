@@ -6,9 +6,6 @@ bumps the minor number.
 
 ## 0.4.0 - 2026-12-01
 
-This release moves the numerical modules into one family, adds a language server,
-and fills in the standard library around data, images and learning.
-
 - `record` values gain `p.update(y = 9)`, which builds a new record from the
   fields it names and carries the rest over. When a field cannot copy, the
   receiver moves; a class refuses `update` with `E_CLASS_UPDATE` and points at
@@ -19,13 +16,12 @@ and fills in the standard library around data, images and learning.
 - Tensors gain `square`, `sqrt`, `exp`, `log`, `abs`, `tanh`, `sigmoid`,
   `clamp`, `argmax`, `argmin`, `toArray`, `toList` and `concat`. `print` shows a
   bounded form of a large tensor, and `text()` stays exact.
-- `@property` functions run generated cases from a seed you can replay, and
-  `@bench` functions run under `kestrel bench`, which reports median, mean, p90
-  and spread and compares against a saved baseline.
+- `@property` functions run generated cases from a seed you can replay.
+  `kestrel bench` runs `@bench` functions and reports median, mean, p90 and
+  spread, and compares against a saved baseline.
 - The numerical modules are now `std.numeric.linalg`, `std.numeric.stats` and
-  `std.numeric.prob`. `std.statistics` is folded into `numeric.stats`, which
-  answers for a tensor or a `List[double]`. Importing an old name reports the
-  replacement.
+  `std.numeric.prob`. `numeric.stats` answers for a tensor or a `List[double]`,
+  and `std.statistics` is gone. Importing an old name reports the replacement.
 - `std.graph` adds traversals, shortest paths, Dijkstra, topological order and
   components, plus heuristic search: `aStar`, `weightedAStar`,
   `greedyBestFirst` and AND/OR planning with search statistics.
