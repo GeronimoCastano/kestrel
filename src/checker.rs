@@ -2412,6 +2412,7 @@ impl<'a> Checker<'a> {
             }
             match (name.as_str(), node.kind, top_level) {
                 ("test", K::Function, true) | ("simp", K::Theorem, true) => {}
+                ("property", K::Function, true) | ("bench", K::Function, true) => {}
                 ("skip", K::Function, true) if node.children.iter().any(|child| child.kind == K::Attribute && child.children.first().is_some_and(|name| self.text(name) == "test")) => {}
                 ("skip", _, _) => self.error(attribute, "E_ATTRIBUTE_CONTEXT", "@skip belongs on a top-level @test function.", "Use @test and @skip on the same function."),
                 ("test", K::Function, false) => self.error(
@@ -2419,6 +2420,12 @@ impl<'a> Checker<'a> {
                     "E_ATTRIBUTE_CONTEXT",
                     "A test marks a top-level function, not a method.",
                     "Move the test to the package's tests folder as a top-level function.",
+                ),
+                ("property", _, _) | ("bench", _, _) => self.error(
+                    attribute,
+                    "E_ATTRIBUTE_CONTEXT",
+                    format!("`@{name}` marks a top-level function in the package's tests folder."),
+                    "Move it to tests/ as a top-level function, not a method.",
                 ),
                 ("override", K::Function, false) => {}
                 ("override", _, _) => self.error(
@@ -2437,7 +2444,7 @@ impl<'a> Checker<'a> {
                     attribute,
                     "E_ATTRIBUTE_UNKNOWN",
                     format!("Unknown attribute `@{name}`."),
-                    "Use @test, @skip, @simp, or @override.",
+                    "Use @test, @skip, @property, @bench, @simp, or @override.",
                 ),
             }
         }
@@ -6583,6 +6590,83 @@ impl Checker<'_> {
         self.function_body_inner(node, signature, owner);
         crate::types::pop_copy_parameters();
     }
+    /// `@property` takes generated values and answers with one Bool per case.
+    fn property_signature(&mut self, node: &Node, signature: &FunctionType) {
+        if node.child(K::TypeParameters).is_some() {
+            self.error(
+                node,
+                "E_PROPERTY_SIGNATURE",
+                "A @property function cannot be generic.",
+                "The runner generates its arguments, so every parameter type has to be known when the package is checked.",
+            );
+            return;
+        }
+        if *signature.result.as_ref() != Type::named("Bool") {
+            self.error(
+                node,
+                "E_PROPERTY_RESULT",
+                "A @property function returns Bool.",
+                "Return true when the property holds and false when a case fails.",
+            );
+        }
+        for parameter in &signature.parameters {
+            let name = parameter.name.clone().unwrap_or_else(|| "value".into());
+            if parameter.passing != Passing::Borrow {
+                self.error(
+                    node,
+                    "E_PROPERTY_TYPE",
+                    format!(
+                        "The runner generates read-only values, but `{name}` is declared `mut` or `move`."
+                    ),
+                    "Remove the permission: a @property reads its parameters.",
+                );
+                continue;
+            }
+            if crate::testing::generator_type(&parameter.ty).is_none() {
+                self.error(
+                    node,
+                    "E_PROPERTY_TYPE",
+                    format!(
+                        "The runner cannot generate a value for parameter `{name}` of type `{}`. A @property parameter is Int, Nat, Bool, double, String, List[T], or Option[T], nested to any depth.",
+                        parameter.ty
+                    ),
+                    "Use one of: Int, Nat, Bool, double, String, List[T], Option[T].",
+                );
+            }
+        }
+    }
+    /// `@bench` is called with no arguments; a value result is consumed by the
+    /// harness so a pure computation is still measured.
+    fn bench_signature(&mut self, node: &Node, signature: &FunctionType) {
+        if node.child(K::TypeParameters).is_some() {
+            self.error(
+                node,
+                "E_BENCH_SIGNATURE",
+                "A @bench function cannot be generic.",
+                "The runner calls it with no arguments, so give it concrete types.",
+            );
+            return;
+        }
+        if !signature.parameters.is_empty() {
+            self.error(
+                node,
+                "E_BENCH_SIGNATURE",
+                "A @bench function takes no parameters.",
+                "Do the setup inside the function; the runner times the call itself.",
+            );
+        }
+        if crate::testing::bench_result(&signature.result).is_none() {
+            self.error(
+                node,
+                "E_BENCH_SIGNATURE",
+                format!(
+                    "A @bench function returns void or a scalar, not `{}`.",
+                    signature.result
+                ),
+                "Return nothing, or Int, Nat, Bool, or double.",
+            );
+        }
+    }
     fn function_body_inner(
         &mut self,
         node: &Node,
@@ -6612,6 +6696,25 @@ impl Checker<'_> {
                     "A @test function takes no parameters and returns void or `void or Error`.",
                     "Build the test's inputs inside it, and use ? or assertEq for failures.",
                 );
+            }
+        }
+        if owner.is_none() {
+            let marked = |checker: &Self, name: &str| {
+                node.children.iter().any(|child| {
+                    child.kind == K::Attribute
+                        && child
+                            .children
+                            .first()
+                            .is_some_and(|first| checker.text(first) == name)
+                })
+            };
+            let property = marked(self, "property");
+            let bench = marked(self, "bench");
+            if property {
+                self.property_signature(node, signature);
+            }
+            if bench {
+                self.bench_signature(node, signature);
             }
         }
         if signature.receiver_mutates

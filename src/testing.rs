@@ -1,11 +1,15 @@
-//! `kestrel test`: finds `@test` functions in a package's tests folder, builds one
-//! program per test file, and runs each test as its own process, several at a time.
+//! `kestrel test`: finds `@test` and `@property` functions in a package's tests
+//! folder, builds one program per test file, and runs each test as its own
+//! process, several at a time. `kestrel bench` runs `@bench` functions from the
+//! same folder.
 use crate::paths::CanonicalPath;
 use crate::{
     core::{self, Program},
     modules::{self, PROJECT_FILE},
     native::{self, TemporaryDirectory},
+    source::{SourceFile, Span},
     syntax::{Node, SyntaxKind as K},
+    types::{FunctionType, Type},
 };
 use std::{
     collections::VecDeque,
@@ -17,6 +21,30 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+/// The cases a `@property` runs when `--cases` is not given.
+pub const DEFAULT_CASES: usize = 100;
+/// The seed a `@property` starts from when `--seed` is not given. It spells
+/// `kestrel` in ASCII, so a report can name the fixed default.
+pub const DEFAULT_SEED: u64 = 0x006b_6573_7472_656c;
+/// The most container levels the runner nests when it generates a value.
+const MAX_GENERATOR_DEPTH: usize = 4;
+
+/// How many cases each `@property` runs, and where its values come from.
+#[derive(Clone, Debug)]
+pub struct PropertyOptions {
+    pub cases: usize,
+    pub seed: u64,
+}
+
+impl Default for PropertyOptions {
+    fn default() -> Self {
+        Self {
+            cases: DEFAULT_CASES,
+            seed: DEFAULT_SEED,
+        }
+    }
+}
 
 pub struct Options {
     /// Only tests whose name or file path contains this text run.
@@ -37,6 +65,9 @@ struct Case {
     skipped: bool,
     /// The `kestrel` fence this case runs, when it is a doctest.
     doctest: Option<Doctest>,
+    /// Text pairs replaced in a generated program's output, so a runtime error
+    /// names the file the user wrote instead of the temporary copy.
+    replace: Vec<(String, String)>,
 }
 
 /// One `// =>` expectation: the line it sits on and the text it expects.
@@ -112,8 +143,278 @@ struct Outcome {
     output: String,
 }
 
+/// A type whose values the property runner knows how to generate, and how to
+/// write as a Kestrel literal. It is the supported set the diagnostics name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GeneratorType {
+    Int,
+    Nat,
+    Bool,
+    Double,
+    String,
+    List(Box<GeneratorType>),
+    Option(Box<GeneratorType>),
+}
+
+/// The generator form of a parameter type, or `None` when `@property` cannot
+/// take it. The checker and the runner both call this, so their answers agree.
+pub(crate) fn generator_type(ty: &Type) -> Option<GeneratorType> {
+    match ty {
+        Type::Named(name, args) if args.is_empty() => match name.as_str() {
+            "Int" => Some(GeneratorType::Int),
+            "Nat" => Some(GeneratorType::Nat),
+            "Bool" => Some(GeneratorType::Bool),
+            "double" => Some(GeneratorType::Double),
+            "String" => Some(GeneratorType::String),
+            _ => None,
+        },
+        Type::Named(name, args) if name == "List" && args.len() == 1 => {
+            Some(GeneratorType::List(Box::new(generator_type(&args[0])?)))
+        }
+        Type::Named(name, args) if name == "Option" && args.len() == 1 => {
+            Some(GeneratorType::Option(Box::new(generator_type(&args[0])?)))
+        }
+        _ => None,
+    }
+}
+
+/// What a `@bench` may return: nothing, or a value the harness can add into a
+/// sink so the timed call cannot be optimized away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BenchResult {
+    Void,
+    Int,
+    Nat,
+    Double,
+    Bool,
+}
+
+pub(crate) fn bench_result(ty: &Type) -> Option<BenchResult> {
+    match ty {
+        Type::Named(name, args) if args.is_empty() => match name.as_str() {
+            "void" => Some(BenchResult::Void),
+            "Int" => Some(BenchResult::Int),
+            "Nat" => Some(BenchResult::Nat),
+            "double" => Some(BenchResult::Double),
+            "Bool" => Some(BenchResult::Bool),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A small deterministic generator: splitmix64. Every operation is wrapping
+/// u64 arithmetic, so a seed gives the same sequence on every platform.
+struct SplitMix64 {
+    state: u64,
+}
+
+impl SplitMix64 {
+    fn next(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut value = self.state;
+        value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        value ^ (value >> 31)
+    }
+
+    /// A value in `[0, bound)`. The caller never passes zero.
+    fn below(&mut self, bound: u64) -> u64 {
+        self.next() % bound
+    }
+}
+
+const INT_CASES: [i64; 12] = [0, 1, -1, 2, -2, 3, 7, -7, 42, 100, -100, i64::MAX];
+const NAT_CASES: [u64; 9] = [0, 1, 2, 3, 7, 42, 100, 1000, u64::MAX];
+const DOUBLE_CASES: [f64; 12] = [
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    0.5,
+    -0.5,
+    2.0,
+    std::f64::consts::PI,
+    -2.5,
+    1e300,
+    -1e300,
+    1e-300,
+];
+const STRING_ALPHABET: &[u8] = b"abcXYZ019 _-.";
+const MAX_STRING: u64 = 8;
+const MAX_LIST: u64 = 4;
+
+/// One generated value as Kestrel source.
+fn generated_value(ty: &GeneratorType, depth: usize, rng: &mut SplitMix64) -> String {
+    match ty {
+        GeneratorType::Int => INT_CASES[rng.below(INT_CASES.len() as u64) as usize].to_string(),
+        GeneratorType::Nat => NAT_CASES[rng.below(NAT_CASES.len() as u64) as usize].to_string(),
+        GeneratorType::Bool => (rng.below(2) == 1).to_string(),
+        GeneratorType::Double => {
+            let value = DOUBLE_CASES[rng.below(DOUBLE_CASES.len() as u64) as usize];
+            // `Debug` gives the shortest text that reads back as the same value.
+            format!("{value:?}")
+        }
+        GeneratorType::String => {
+            let length = rng.below(MAX_STRING + 1) as usize;
+            let text = (0..length)
+                .map(|_| STRING_ALPHABET[rng.below(STRING_ALPHABET.len() as u64) as usize] as char)
+                .collect::<String>();
+            serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".into())
+        }
+        GeneratorType::List(element) => {
+            if depth >= MAX_GENERATOR_DEPTH {
+                return "[]".into();
+            }
+            let length = rng.below(MAX_LIST + 1) as usize;
+            let items = (0..length)
+                .map(|_| generated_value(element, depth + 1, rng))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{items}]")
+        }
+        GeneratorType::Option(inner) => {
+            if depth >= MAX_GENERATOR_DEPTH || rng.below(2) == 0 {
+                "None".into()
+            } else {
+                format!("Some({})", generated_value(inner, depth + 1, rng))
+            }
+        }
+    }
+}
+
+/// The property function a file declares, with resolved parameter types.
+struct PropertyRun {
+    name: String,
+    function: String,
+    parameters: Vec<(String, GeneratorType, String)>,
+    cases: Vec<Vec<String>>,
+}
+
+impl PropertyRun {
+    fn new(
+        name: String,
+        function: String,
+        signature: &FunctionType,
+        cases: usize,
+        seed: u64,
+    ) -> Option<Self> {
+        let mut rng = SplitMix64 { state: seed };
+        let mut parameters = vec![];
+        for parameter in &signature.parameters {
+            let ty = generator_type(&parameter.ty)?;
+            parameters.push((
+                parameter.name.clone().unwrap_or_else(|| "value".into()),
+                ty.clone(),
+                parameter.ty.to_string(),
+            ));
+        }
+        let mut generated = vec![];
+        for _ in 0..cases {
+            let values = parameters
+                .iter()
+                .map(|(_, ty, _)| generated_value(ty, 0, &mut rng))
+                .collect();
+            generated.push(values);
+        }
+        Some(Self {
+            name,
+            function,
+            parameters,
+            cases: generated,
+        })
+    }
+}
+
+/// A generated test file that runs a property's cases. The original file's text
+/// comes first, byte for byte, so a diagnostic in it keeps its line and column;
+/// the harness is appended below it.
+fn property_source(original: &str, runs: &[PropertyRun], cases: usize, seed: u64) -> String {
+    let mut text = original.to_owned();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for run in runs {
+        text.push_str(&format!(
+            "\n@test\nfunction {}() : void or Error with Effects {{\n",
+            run.function
+        ));
+        for (index, values) in run.cases.iter().enumerate() {
+            for (position, (_, _, ty)) in run.parameters.iter().enumerate() {
+                text.push_str(&format!(
+                    "    let c{index}_{position} : {ty} := {}\n",
+                    values[position]
+                ));
+            }
+            let arguments = (0..run.parameters.len())
+                .map(|position| format!("c{index}_{position}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            text.push_str(&format!("    if !{}({arguments}) {{\n", run.name));
+            text.push_str(&format!(
+                "        print(\"property `{}` failed on case {index} of {cases}\")\n",
+                run.name
+            ));
+            text.push_str(&format!("        print(\"seed: {seed}\")\n"));
+            for (position, (name, _, _)) in run.parameters.iter().enumerate() {
+                text.push_str(&format!(
+                    "        print(\"  {name} = \" + c{index}_{position}.text())\n"
+                ));
+            }
+            text.push_str("        return Error(\"property failed\")\n    }\n");
+        }
+        text.push_str("}\n");
+    }
+    text
+}
+
+/// The resolved signature of a property or bench whose declaration is at `span`.
+fn function_signature(
+    module: &modules::ModuleCheck,
+    name: &str,
+    span: Span,
+) -> Option<FunctionType> {
+    let symbol = module.checked.environment.values.get(name)?;
+    let signatures = match &symbol.ty {
+        Type::Function(signature) => vec![signature.clone()],
+        Type::Overloaded(signatures) => signatures.clone(),
+        _ => return None,
+    };
+    signatures.into_iter().find(|signature| {
+        matches!(
+            &signature.callable,
+            Some(crate::resolution::Callable::Declaration { id, .. })
+                if id.span == span && id.file == module.parsed.source.name
+        )
+    })
+}
+
+/// Whether a node carries the named attribute.
+fn has_attribute(node: &Node, parsed: &crate::Parsed, name: &str) -> bool {
+    node.children.iter().any(|child| {
+        child.kind == K::Attribute
+            && child
+                .children
+                .first()
+                .is_some_and(|n| parsed.source.slice(n.span) == name)
+    })
+}
+
 /// Runs the package's tests and writes the report. Returns whether every test passed.
 pub fn run(package: &Path, options: &Options, out: &mut impl Write) -> Result<bool, String> {
+    run_with(package, options, &PropertyOptions::default(), out)
+}
+
+/// `run` with the property case count and seed the command line gave.
+pub fn run_with(
+    package: &Path,
+    options: &Options,
+    properties: &PropertyOptions,
+    out: &mut impl Write,
+) -> Result<bool, String> {
+    if properties.cases == 0 {
+        return Err("A property case count must be positive.".into());
+    }
     if options.timeout.is_some_and(|timeout| timeout.is_zero()) {
         return Err("A test timeout must be positive.".into());
     }
@@ -131,7 +432,8 @@ pub fn run(package: &Path, options: &Options, out: &mut impl Write) -> Result<bo
     files.sort();
     let temp = TemporaryDirectory::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
     let mut cases = vec![];
-    // A @test outside tests/ fails the run even when no test imports its file (Q61).
+    // A @test or @property outside tests/ fails the run even when no test
+    // imports its file (Q61).
     let mut code = vec![];
     collect(&package, &mut code);
     code.sort();
@@ -144,30 +446,41 @@ pub fn run(package: &Path, options: &Options, out: &mut impl Write) -> Result<bo
             continue;
         };
         let parsed = crate::parse_file(file.display().to_string(), text);
-        let misplaced = parsed
-            .root
-            .children
-            .iter()
-            .filter(|node| modules::is_test(node, &parsed))
-            .map(|node| {
-                crate::diagnostic::Diagnostic::new(
+        let mut misplaced = vec![];
+        for node in &parsed.root.children {
+            if modules::is_test(node, &parsed) {
+                misplaced.push((
                     "E_TEST_LOCATION",
                     "A @test function belongs in the package's tests folder.",
+                    "Move it to tests/, under the same path as the file it tests (Q61).",
+                    "(misplaced @test)",
                     node.span,
-                )
-                .with_hint("Move it to tests/, under the same path as the file it tests (Q61).")
-                .render(&parsed.source)
-            })
-            .collect::<String>();
-        if !misplaced.is_empty() {
+                ));
+            }
+            if has_attribute(node, &parsed, "property") {
+                misplaced.push((
+                    "E_PROPERTY_LOCATION",
+                    "A @property function belongs in the package's tests folder.",
+                    "Move it to tests/, under the same path as the file it tests.",
+                    "(misplaced @property)",
+                    node.span,
+                ));
+            }
+        }
+        for (code, message, hint, name, span) in misplaced {
             cases.push(Case {
                 file: package_name(file, &package),
-                name: "(misplaced @test)".into(),
+                name: name.into(),
                 binary: None,
                 index: 0,
-                failure: Some(misplaced),
+                failure: Some(
+                    crate::diagnostic::Diagnostic::new(code, message, span)
+                        .with_hint(hint)
+                        .render(&parsed.source),
+                ),
                 skipped: false,
                 doctest: None,
+                replace: vec![],
             });
         }
         if parsed.is_ok() {
@@ -182,6 +495,7 @@ pub fn run(package: &Path, options: &Options, out: &mut impl Write) -> Result<bo
         }
     }
     let mut builds = vec![];
+    let mut generated: Option<TemporaryDirectory> = None;
     for (number, file) in files.iter().enumerate() {
         let shown = package_name(file, &package);
         let project = modules::check_path(file, &package)
@@ -220,62 +534,257 @@ pub fn run(package: &Path, options: &Options, out: &mut impl Write) -> Result<bo
                 failure: Some(project.render_diagnostics()),
                 skipped: false,
                 doctest: None,
+                replace: vec![],
             });
             continue;
         }
-        if chosen.is_empty() {
-            continue;
+        if !chosen.is_empty() {
+            let skipped = module
+                .parsed
+                .root
+                .children
+                .iter()
+                .filter(|node| has_attribute(node, &module.parsed, "skip"))
+                .map(|node| node.span)
+                .collect::<std::collections::BTreeSet<_>>();
+            let spans = tests
+                .iter()
+                .filter(|(span, _)| !skipped.contains(span))
+                .map(|(span, _)| *span)
+                .collect::<Vec<_>>();
+            let binary = temp.path().join(format!("test{number}"));
+            let first = cases.len();
+            for (span, name) in &chosen {
+                cases.push(Case {
+                    file: shown.clone(),
+                    name: name.clone(),
+                    binary: Some(binary.clone()),
+                    index: spans.iter().position(|s| s == span).unwrap_or(0),
+                    failure: None,
+                    skipped: skipped.contains(span),
+                    doctest: None,
+                    replace: vec![],
+                });
+            }
+            if chosen.iter().any(|(span, _)| !skipped.contains(span)) {
+                match core::lower_tests(&project, &spans) {
+                    Ok(mut program) => {
+                        program.c_libraries = options.libraries.clone();
+                        builds.push((program, binary, first..cases.len()));
+                    }
+                    Err(errors) => {
+                        let text = errors
+                            .iter()
+                            .map(|e| {
+                                e.diagnostic
+                                    .render(&project.modules[e.module].parsed.source)
+                            })
+                            .collect::<String>();
+                        for case in &mut cases[first..] {
+                            case.failure = Some(text.clone());
+                        }
+                    }
+                }
+            }
         }
-        let skipped = module
+        // A @property runs from a generated file that repeats the original text
+        // and appends one @test harness per property, so it can call a private
+        // property without an import.
+        let declared = module
             .parsed
             .root
             .children
             .iter()
-            .filter(|node| {
-                node.children.iter().any(|child| {
-                    child.kind == crate::syntax::SyntaxKind::Attribute
-                        && child
-                            .children
-                            .first()
-                            .is_some_and(|name| module.parsed.source.slice(name.span) == "skip")
-                })
+            .filter(|node| has_attribute(node, &module.parsed, "property"))
+            .map(|node| {
+                let name = node
+                    .child(K::Name)
+                    .map(|n| module.parsed.source.slice(n.span).to_owned())
+                    .unwrap_or_default();
+                (node.span, name)
             })
-            .map(|node| node.span)
-            .collect::<std::collections::BTreeSet<_>>();
-        let spans = tests
-            .iter()
-            .filter(|(span, _)| !skipped.contains(span))
-            .map(|(span, _)| *span)
             .collect::<Vec<_>>();
-        let binary = temp.path().join(format!("test{number}"));
-        let first = cases.len();
-        for (span, name) in &chosen {
-            cases.push(Case {
-                file: shown.clone(),
-                name: name.clone(),
-                binary: Some(binary.clone()),
-                index: spans.iter().position(|s| s == span).unwrap_or(0),
-                failure: None,
-                skipped: skipped.contains(span),
-                doctest: None,
-            });
-        }
-        if chosen.iter().all(|(span, _)| skipped.contains(span)) {
+        let chosen_properties = declared
+            .iter()
+            .filter(|(_, name)| {
+                options
+                    .filter
+                    .as_ref()
+                    .is_none_or(|f| name.contains(f.as_str()) || shown.contains(f.as_str()))
+            })
+            .collect::<Vec<_>>();
+        if chosen_properties.is_empty() {
             continue;
         }
-        match core::lower_tests(&project, &spans) {
+        let tests_folder = package.join("tests");
+        if generated.is_none() {
+            generated = Some(TemporaryDirectory::new(&tests_folder).map_err(|e| e.to_string())?);
+        }
+        let path = generated
+            .as_ref()
+            .unwrap()
+            .path()
+            .join(format!("property{number}.kes"));
+        let text =
+            fs::read_to_string(file).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
+        let mut runs = vec![];
+        let mut unprepared = vec![];
+        for (span, name) in &chosen_properties {
+            let run = function_signature(module, name, *span).and_then(|signature| {
+                PropertyRun::new(
+                    (*name).clone(),
+                    harness_name(&shown, name),
+                    &signature,
+                    properties.cases,
+                    properties.seed,
+                )
+            });
+            match run {
+                Some(run) => runs.push(run),
+                None => unprepared.push((*name).clone()),
+            }
+        }
+        let mut failure = None;
+        if !unprepared.is_empty() {
+            failure = Some(format!(
+                "The runner cannot read the signature of {}.\n",
+                unprepared
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if let Err(error) = fs::write(
+            &path,
+            property_source(&text, &runs, properties.cases, properties.seed),
+        ) {
+            failure = Some(format!("Cannot write the property harness: {error}\n"));
+        }
+        if let Some(failure) = failure {
+            for name in runs.iter().map(|run| &run.name).chain(unprepared.iter()) {
+                cases.push(Case {
+                    file: shown.clone(),
+                    name: name.clone(),
+                    binary: None,
+                    index: 0,
+                    failure: Some(failure.clone()),
+                    skipped: false,
+                    doctest: None,
+                    replace: vec![],
+                });
+            }
+            continue;
+        }
+        let generated_project = match modules::check_path(&path, &package) {
+            Ok(project) => Some(project),
+            Err(error) => {
+                for run in &runs {
+                    cases.push(Case {
+                        file: shown.clone(),
+                        name: run.name.clone(),
+                        binary: None,
+                        index: 0,
+                        failure: Some(format!("Cannot check the property harness: {error}\n")),
+                        skipped: false,
+                        doctest: None,
+                        replace: vec![],
+                    });
+                }
+                None
+            }
+        };
+        let Some(generated_project) = generated_project else {
+            continue;
+        };
+        let original_source = SourceFile::new(module.parsed.source.name.clone(), text);
+        let generated_path = generated_display(&path);
+        if !generated_project.is_ok() {
+            let failure = rendered_errors(&generated_project, &generated_path, &original_source, 0);
+            for run in &runs {
+                cases.push(Case {
+                    file: shown.clone(),
+                    name: run.name.clone(),
+                    binary: None,
+                    index: 0,
+                    failure: Some(failure.clone()),
+                    skipped: false,
+                    doctest: None,
+                    replace: vec![],
+                });
+            }
+            continue;
+        }
+        let generated_module = generated_project
+            .modules
+            .iter()
+            .find(|module| module.parsed.source.name == generated_path)
+            .unwrap_or_else(|| generated_project.modules.last().unwrap());
+        let names = runs
+            .iter()
+            .map(|run| run.function.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut harnesses = vec![];
+        for node in &generated_module.parsed.root.children {
+            if !modules::is_test(node, &generated_module.parsed) {
+                continue;
+            }
+            let Some(name) = node.child(K::Name) else {
+                continue;
+            };
+            let name = generated_module.parsed.source.slice(name.span);
+            if names.contains(name) {
+                harnesses.push((node.span, name.to_owned()));
+            }
+        }
+        if harnesses.len() != runs.len() {
+            let failure = "The runner could not find the generated property harness.\n".to_owned();
+            for run in &runs {
+                cases.push(Case {
+                    file: shown.clone(),
+                    name: run.name.clone(),
+                    binary: None,
+                    index: 0,
+                    failure: Some(failure.clone()),
+                    skipped: false,
+                    doctest: None,
+                    replace: vec![],
+                });
+            }
+            continue;
+        }
+        let spans = harnesses.iter().map(|(span, _)| *span).collect::<Vec<_>>();
+        let binary = temp.path().join(format!("property{number}"));
+        let first = cases.len();
+        for run in &runs {
+            let index = harnesses
+                .iter()
+                .position(|(_, name)| name == &run.function)
+                .unwrap_or(0);
+            cases.push(Case {
+                file: shown.clone(),
+                name: run.name.clone(),
+                binary: Some(binary.clone()),
+                index,
+                failure: None,
+                skipped: false,
+                doctest: None,
+                replace: vec![(generated_path.clone(), module.parsed.source.name.clone())],
+            });
+        }
+        match core::lower_tests(&generated_project, &spans) {
             Ok(mut program) => {
                 program.c_libraries = options.libraries.clone();
                 builds.push((program, binary, first..cases.len()));
             }
             Err(errors) => {
-                let text = errors
-                    .iter()
-                    .map(|e| {
-                        e.diagnostic
-                            .render(&project.modules[e.module].parsed.source)
-                    })
-                    .collect::<String>();
+                let text = rendered_located(
+                    &generated_project,
+                    &errors,
+                    &generated_path,
+                    &original_source,
+                    0,
+                );
                 for case in &mut cases[first..] {
                     case.failure = Some(text.clone());
                 }
@@ -306,6 +815,7 @@ pub fn run(package: &Path, options: &Options, out: &mut impl Write) -> Result<bo
                 failure: Some(format!("{origin}\n{text}")),
                 skipped: false,
                 doctest: None,
+                replace: vec![],
             };
             if let Err(error) = fs::write(&path, doctest.source()) {
                 cases.push(failure(format!("Cannot write the doctest file: {error}\n")));
@@ -349,6 +859,7 @@ pub fn run(package: &Path, options: &Options, out: &mut impl Write) -> Result<bo
                         failure: None,
                         skipped: false,
                         doctest: Some(doctest),
+                        replace: vec![],
                     });
                     builds.push((program, binary, first..cases.len()));
                 }
@@ -438,7 +949,14 @@ fn collect(folder: &Path, files: &mut Vec<PathBuf>) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        // A folder with its own project file is another package.
+        // A folder with its own project file is another package. A hidden folder
+        // belongs to the tooling, such as a temporary build a killed run left.
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+        {
+            continue;
+        }
         if path.is_dir() && !path.join(PROJECT_FILE).is_file() {
             collect(&path, files);
         } else if path.extension().is_some_and(|e| e == "kes") {
@@ -533,6 +1051,10 @@ fn run_all(cases: &[Case], jobs: usize, timeout: Option<Duration>) -> Vec<Outcom
                         },
                         None => outcome,
                     };
+                    let mut outcome = outcome;
+                    for (from, to) in &case.replace {
+                        outcome.output = outcome.output.replace(from, to);
+                    }
                     outcomes.lock().unwrap()[index] = Some(outcome);
                 }
             });
@@ -640,6 +1162,90 @@ fn package_name(file: &Path, package: &Path) -> String {
     } else {
         relative.display().to_string()
     }
+}
+
+/// The generated harness name for one property. Function names are camelCase
+/// and take no underscores, so the name is a prefix plus a hex digest.
+fn harness_name(shown: &str, declaration: &str) -> String {
+    format!("kestrelProperty{}", hash(&format!("{shown}:{declaration}")))
+}
+
+/// The same for one benchmark.
+fn bench_name(shown: &str, declaration: &str) -> String {
+    format!("kestrelBench{}", hash(&format!("{shown}:{declaration}")))
+}
+
+/// The path a checked module reports for a generated file.
+fn generated_display(path: &Path) -> String {
+    path.canonical()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|_| path.display().to_string())
+}
+
+/// Renders one diagnostic. A span in the generated file's copy of the original
+/// text is moved back onto the original, so a line and column still name the
+/// file the user wrote.
+fn render_diagnostic(
+    diagnostic: &crate::diagnostic::Diagnostic,
+    source: &SourceFile,
+    generated: &str,
+    original: &SourceFile,
+    prefix: usize,
+) -> String {
+    if source.name == generated
+        && diagnostic.span.start >= prefix
+        && diagnostic.span.end <= prefix + original.text.len()
+    {
+        let mut mapped = diagnostic.clone();
+        mapped.span = Span::new(diagnostic.span.start - prefix, diagnostic.span.end - prefix);
+        mapped.render(original)
+    } else {
+        diagnostic.render(source)
+    }
+}
+
+/// Every diagnostic a generated project reported, mapped back where possible.
+fn rendered_errors(
+    project: &modules::ProjectCheck,
+    generated: &str,
+    original: &SourceFile,
+    prefix: usize,
+) -> String {
+    let mut text = String::new();
+    for module in &project.modules {
+        for diagnostic in &module.checked.diagnostics {
+            text.push_str(&render_diagnostic(
+                diagnostic,
+                &module.parsed.source,
+                generated,
+                original,
+                prefix,
+            ));
+        }
+    }
+    text
+}
+
+/// The lowering errors of a generated project, mapped back where possible.
+fn rendered_located(
+    project: &modules::ProjectCheck,
+    errors: &[core::LocatedDiagnostic],
+    generated: &str,
+    original: &SourceFile,
+    prefix: usize,
+) -> String {
+    errors
+        .iter()
+        .map(|error| {
+            render_diagnostic(
+                &error.diagnostic,
+                &project.modules[error.module].parsed.source,
+                generated,
+                original,
+                prefix,
+            )
+        })
+        .collect()
 }
 
 /// The declaration's name, without the documentation block in front of it.
@@ -892,4 +1498,760 @@ fn doctest_failure(doctest: &Doctest, output: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// `kestrel bench`: times `@bench` functions from the package's tests folder.
+///
+/// Each benchmark runs in its own process. The generated harness warms up, then
+/// times fixed batches of calls with `std.time.monotonic` inside that process;
+/// the runner only reads the batch durations back and computes the statistics.
+pub mod bench {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// How the report is written.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Format {
+        Plain,
+        Json,
+        Markdown,
+    }
+
+    pub struct Options {
+        /// Only benchmarks whose name or file path contains this text run.
+        pub filter: Option<String>,
+        /// Measured calls per benchmark. Samples are fixed batches of calls.
+        pub iterations: usize,
+        /// Calls before the first measured sample.
+        pub warmup: usize,
+        /// A JSON file to write, or to compare against when it already exists.
+        pub baseline: Option<PathBuf>,
+        /// The largest median growth, in percent, that still passes.
+        pub max_regression: f64,
+        pub format: Format,
+        pub libraries: Vec<String>,
+    }
+
+    /// 20 samples give a usable median, p90 and MAD without a long run.
+    const MAX_SAMPLES: usize = 20;
+
+    /// One benchmark's generated harness and the values the report needs.
+    struct Run {
+        name: String,
+        function: String,
+        marker: String,
+        result: BenchResult,
+    }
+
+    struct Measurement {
+        file: String,
+        name: String,
+        iterations: usize,
+        batch: usize,
+        samples: usize,
+        median: f64,
+        mean: f64,
+        p90: f64,
+        mad: f64,
+        per_second: f64,
+    }
+
+    /// The Kestrel statements that call the benchmark once. A value result is
+    /// added to a sink, so the optimizer cannot delete a pure benchmark.
+    fn consume(run: &Run) -> String {
+        match run.result {
+            BenchResult::Void => format!("{}()", run.name),
+            BenchResult::Bool => format!("kestrel_sink = kestrel_sink != {}()", run.name),
+            _ => format!("kestrel_sink = kestrel_sink + {}()", run.name),
+        }
+    }
+
+    fn sink(run: &Run) -> Option<(&'static str, &'static str)> {
+        match run.result {
+            BenchResult::Void => None,
+            BenchResult::Int => Some(("Int", "0")),
+            BenchResult::Nat => Some(("Nat", "0")),
+            BenchResult::Double => Some(("double", "0.0")),
+            BenchResult::Bool => Some(("Bool", "false")),
+        }
+    }
+
+    /// The generated file. The import for the clock is prepended, so the runner
+    /// records its byte length and maps a diagnostic back by subtracting it.
+    fn source(
+        original: &str,
+        runs: &[Run],
+        warmup: usize,
+        samples: usize,
+        batch: usize,
+    ) -> (String, usize) {
+        const PREFIX: &str = "import std.time.{monotonic}\n";
+        let mut text = PREFIX.to_owned();
+        text.push_str(original);
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        for run in runs {
+            text.push_str(&format!(
+                "\n@test\nfunction {}() : void with Effects {{\n",
+                run.function
+            ));
+            if let Some((ty, initial)) = sink(run) {
+                text.push_str(&format!("    let mut kestrel_sink : {ty} := {initial}\n"));
+            }
+            if warmup > 0 {
+                text.push_str("    let mut kestrel_warm := 0\n");
+                text.push_str(&format!("    while kestrel_warm < {warmup} {{\n"));
+                text.push_str(&format!("        {}\n", consume(run)));
+                text.push_str("        kestrel_warm = kestrel_warm + 1\n    }\n");
+            }
+            text.push_str("    let mut kestrel_sample := 0\n");
+            text.push_str(&format!("    while kestrel_sample < {samples} {{\n"));
+            text.push_str("        let kestrel_start := monotonic()\n");
+            text.push_str("        let mut kestrel_iteration := 0\n");
+            text.push_str(&format!("        while kestrel_iteration < {batch} {{\n"));
+            text.push_str(&format!("            {}\n", consume(run)));
+            text.push_str("            kestrel_iteration = kestrel_iteration + 1\n        }\n");
+            text.push_str("        let kestrel_stop := monotonic()\n");
+            text.push_str(&format!(
+                "        print(\"{}\" + (kestrel_stop - kestrel_start).text())\n",
+                run.marker
+            ));
+            text.push_str("        kestrel_sample = kestrel_sample + 1\n    }\n");
+            if sink(run).is_some() {
+                text.push_str("    print(\"__kestrelBenchSink \" + kestrel_sink.text())\n");
+            }
+            text.push_str("}\n");
+        }
+        (text, PREFIX.len())
+    }
+
+    fn median_of(sorted: &[f64]) -> f64 {
+        if sorted.is_empty() {
+            return 0.0;
+        }
+        if sorted.len() % 2 == 1 {
+            sorted[sorted.len() / 2]
+        } else {
+            (sorted[sorted.len() / 2 - 1] + sorted[sorted.len() / 2]) / 2.0
+        }
+    }
+
+    /// Median, mean, p90 (nearest rank) and MAD of one benchmark's per-call
+    /// durations, plus the derived iterations per second.
+    fn statistics(values: &[f64]) -> (f64, f64, f64, f64, f64) {
+        let mut sorted = values.to_vec();
+        sorted.sort_by(f64::total_cmp);
+        let median = median_of(&sorted);
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        let rank = ((values.len() as f64) * 0.9).ceil() as usize;
+        let p90 = sorted[rank.saturating_sub(1).min(sorted.len() - 1)];
+        let mut deviations = values
+            .iter()
+            .map(|value| (value - median).abs())
+            .collect::<Vec<_>>();
+        deviations.sort_by(f64::total_cmp);
+        let mad = median_of(&deviations);
+        let per_second = if mean > 0.0 { 1e9 / mean } else { 0.0 };
+        (median, mean, p90, mad, per_second)
+    }
+
+    fn duration(ns: f64) -> String {
+        if ns >= 1e6 {
+            format!("{:.2} ms", ns / 1e6)
+        } else if ns >= 1e3 {
+            format!("{:.2} us", ns / 1e3)
+        } else {
+            format!("{:.1} ns", ns)
+        }
+    }
+
+    fn rate(value: f64) -> String {
+        if value >= 1e9 {
+            format!("{:.2}e9", value / 1e9)
+        } else if value >= 1e6 {
+            format!("{:.2}e6", value / 1e6)
+        } else if value >= 1e3 {
+            format!("{:.2}e3", value / 1e3)
+        } else {
+            format!("{value:.0}")
+        }
+    }
+
+    fn key(file: &str, name: &str) -> String {
+        format!("{file}\u{1f}{name}")
+    }
+
+    /// A baseline's median per benchmark, keyed by file and name.
+    fn read_baseline(path: &Path) -> Result<BTreeMap<String, f64>, String> {
+        let text =
+            fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        let value: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("{} is not a benchmark baseline: {e}", path.display()))?;
+        let entries = value
+            .get("benchmarks")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| {
+                format!(
+                    "{} is not a benchmark baseline: it has no `benchmarks` list.",
+                    path.display()
+                )
+            })?;
+        let mut medians = BTreeMap::new();
+        for entry in entries {
+            let (Some(file), Some(name), Some(median)) = (
+                entry.get("file").and_then(serde_json::Value::as_str),
+                entry.get("name").and_then(serde_json::Value::as_str),
+                entry.get("median_ns").and_then(serde_json::Value::as_f64),
+            ) else {
+                return Err(format!(
+                    "{} has a benchmark entry without `file`, `name` and `median_ns`.",
+                    path.display()
+                ));
+            };
+            medians.insert(key(file, name), median);
+        }
+        Ok(medians)
+    }
+
+    fn write_baseline(
+        path: &Path,
+        results: &[Measurement],
+        options: &Options,
+    ) -> Result<(), String> {
+        let entries = results
+            .iter()
+            .map(|result| {
+                serde_json::json!({
+                    "file": result.file,
+                    "name": result.name,
+                    "iterations": result.iterations,
+                    "batch": result.batch,
+                    "samples": result.samples,
+                    "median_ns": result.median,
+                    "mean_ns": result.mean,
+                    "p90_ns": result.p90,
+                    "mad_ns": result.mad,
+                    "iterations_per_second": result.per_second,
+                })
+            })
+            .collect::<Vec<_>>();
+        let value = serde_json::json!({
+            "version": 1,
+            "max_regression": options.max_regression,
+            "benchmarks": entries,
+        });
+        let text = serde_json::to_string_pretty(&value)
+            .map_err(|e| format!("Cannot write the baseline: {e}"))?;
+        fs::write(path, format!("{text}\n"))
+            .map_err(|e| format!("Cannot write {}: {e}", path.display()))
+    }
+
+    /// Runs the package's benchmarks and writes the report. Returns whether the
+    /// run passed: a benchmark that failed stops it, and so does a median that
+    /// grew past `max_regression` when a baseline was given.
+    pub fn run(package: &Path, options: &Options, out: &mut impl Write) -> Result<bool, String> {
+        if options.iterations == 0 {
+            return Err("An iteration count must be positive.".into());
+        }
+        if !options.max_regression.is_finite() || options.max_regression < 0.0 {
+            return Err("A regression threshold is a non-negative percentage.".into());
+        }
+        let package = package
+            .canonical()
+            .map_err(|e| format!("Cannot open {}: {e}", package.display()))?;
+        if modules::load_packages(&package)?.is_empty() {
+            return Err(format!(
+                "{} has no {PROJECT_FILE}. Run kestrel bench in a package folder.",
+                package.display()
+            ));
+        }
+        // A @bench outside tests/ is reported before anything is measured.
+        let mut code = vec![];
+        collect(&package, &mut code);
+        code.sort();
+        let mut misplaced = vec![];
+        for file in code
+            .iter()
+            .filter(|file| !file.starts_with(package.join("tests")))
+        {
+            let Ok(text) = fs::read_to_string(file) else {
+                continue;
+            };
+            let parsed = crate::parse_file(file.display().to_string(), text);
+            for node in &parsed.root.children {
+                if has_attribute(node, &parsed, "bench") {
+                    misplaced.push(
+                        crate::diagnostic::Diagnostic::new(
+                            "E_BENCH_LOCATION",
+                            "A @bench function belongs in the package's tests folder.",
+                            node.span,
+                        )
+                        .with_hint("Move it to tests/, beside the tests it compares.")
+                        .render(&parsed.source),
+                    );
+                }
+            }
+        }
+        if !misplaced.is_empty() {
+            out.write_all(misplaced.concat().as_bytes())
+                .map_err(|e| format!("Cannot write the report: {e}"))?;
+            return Ok(false);
+        }
+        let mut files = vec![];
+        collect(&package.join("tests"), &mut files);
+        files.sort();
+        let temp = TemporaryDirectory::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
+        let samples = options.iterations.clamp(1, MAX_SAMPLES);
+        let batch = (options.iterations / samples).max(1);
+        let mut cases = vec![];
+        let mut specs: Vec<Option<Run>> = vec![];
+        let mut builds = vec![];
+        let mut generated: Option<TemporaryDirectory> = None;
+        for (number, file) in files.iter().enumerate() {
+            let shown = package_name(file, &package);
+            let project = modules::check_path(file, &package)
+                .map_err(|e| format!("Cannot check {shown}: {e}"))?;
+            let module = project.modules.last().unwrap();
+            let declared = module
+                .parsed
+                .root
+                .children
+                .iter()
+                .filter(|node| has_attribute(node, &module.parsed, "bench"))
+                .map(|node| {
+                    let name = node
+                        .child(K::Name)
+                        .map(|n| module.parsed.source.slice(n.span).to_owned())
+                        .unwrap_or_default();
+                    (node.span, name)
+                })
+                .collect::<Vec<_>>();
+            let chosen = declared
+                .iter()
+                .filter(|(_, name)| {
+                    options.filter.as_ref().is_none_or(|filter| {
+                        name.contains(filter.as_str()) || shown.contains(filter.as_str())
+                    })
+                })
+                .collect::<Vec<_>>();
+            if chosen.is_empty() {
+                continue;
+            }
+            let mut failure = None;
+            if !project.is_ok() {
+                failure = Some(project.render_diagnostics());
+            }
+            let mut runs = vec![];
+            if failure.is_none() {
+                for (span, name) in &chosen {
+                    let run = function_signature(module, name, *span)
+                        .and_then(|signature| {
+                            bench_result(&signature.result).map(|result| (signature, result))
+                        })
+                        .map(|(_, result)| Run {
+                            name: (*name).clone(),
+                            function: bench_name(&shown, name),
+                            marker: format!("__kestrelBench{} ", hash(&format!("{shown}:{name}"))),
+                            result,
+                        });
+                    match run {
+                        Some(run) => runs.push(run),
+                        None => {
+                            failure = Some(format!(
+                                "The runner cannot read the signature of `{name}`.\n"
+                            ));
+                            break;
+                        }
+                    }
+                }
+            }
+            let text = fs::read_to_string(file)
+                .map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
+            let tests_folder = package.join("tests");
+            if generated.is_none() && failure.is_none() {
+                generated =
+                    Some(TemporaryDirectory::new(&tests_folder).map_err(|e| e.to_string())?);
+            }
+            let path = generated
+                .as_ref()
+                .map(|folder| folder.path().join(format!("bench{number}.kes")));
+            if failure.is_none() {
+                let (source, prefix) = source(&text, &runs, options.warmup, samples, batch);
+                if let Some(path) = path.as_ref()
+                    && let Err(error) = fs::write(path, source)
+                {
+                    failure = Some(format!("Cannot write the benchmark harness: {error}\n"));
+                }
+                if failure.is_none() {
+                    let original = SourceFile::new(module.parsed.source.name.clone(), text);
+                    match bench_project(path.as_ref().unwrap(), &package) {
+                        Ok(generated_project) => {
+                            if !generated_project.is_ok() {
+                                let shown_generated = generated_display(path.as_ref().unwrap());
+                                failure = Some(rendered_errors(
+                                    &generated_project,
+                                    &shown_generated,
+                                    &original,
+                                    prefix,
+                                ));
+                            } else {
+                                let generated_path = generated_display(path.as_ref().unwrap());
+                                let generated_module = generated_project
+                                    .modules
+                                    .iter()
+                                    .find(|module| module.parsed.source.name == generated_path)
+                                    .unwrap_or_else(|| generated_project.modules.last().unwrap());
+                                let names = runs
+                                    .iter()
+                                    .map(|run| run.function.as_str())
+                                    .collect::<std::collections::BTreeSet<_>>();
+                                let mut harnesses = vec![];
+                                for node in &generated_module.parsed.root.children {
+                                    if !modules::is_test(node, &generated_module.parsed) {
+                                        continue;
+                                    }
+                                    let Some(name) = node.child(K::Name) else {
+                                        continue;
+                                    };
+                                    let name = generated_module.parsed.source.slice(name.span);
+                                    if names.contains(name) {
+                                        harnesses.push((node.span, name.to_owned()));
+                                    }
+                                }
+                                let spans =
+                                    harnesses.iter().map(|(span, _)| *span).collect::<Vec<_>>();
+                                match core::lower_tests(&generated_project, &spans) {
+                                    Ok(mut program) => {
+                                        program.c_libraries = options.libraries.clone();
+                                        let binary = temp.path().join(format!("bench{number}"));
+                                        let first = cases.len();
+                                        for run in &runs {
+                                            let index = harnesses
+                                                .iter()
+                                                .position(|(_, name)| name == &run.function)
+                                                .unwrap_or(0);
+                                            cases.push(Case {
+                                                file: shown.clone(),
+                                                name: run.name.clone(),
+                                                binary: Some(binary.clone()),
+                                                index,
+                                                failure: None,
+                                                skipped: false,
+                                                doctest: None,
+                                                replace: vec![(
+                                                    generated_path.clone(),
+                                                    module.parsed.source.name.clone(),
+                                                )],
+                                            });
+                                            specs.push(Some(Run {
+                                                name: run.name.clone(),
+                                                function: run.function.clone(),
+                                                marker: run.marker.clone(),
+                                                result: run.result,
+                                            }));
+                                        }
+                                        builds.push((program, binary, first..cases.len()));
+                                    }
+                                    Err(errors) => {
+                                        failure = Some(rendered_located(
+                                            &generated_project,
+                                            &errors,
+                                            &generated_path,
+                                            &original,
+                                            prefix,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            failure =
+                                Some(format!("Cannot check the benchmark harness: {error}\n"));
+                        }
+                    }
+                }
+            }
+            if let Some(failure) = failure {
+                for (_, name) in &chosen {
+                    cases.push(Case {
+                        file: shown.clone(),
+                        name: (*name).clone(),
+                        binary: None,
+                        index: 0,
+                        failure: Some(failure.clone()),
+                        skipped: false,
+                        doctest: None,
+                        replace: vec![],
+                    });
+                    specs.push(None);
+                }
+            }
+        }
+        for (range, failure) in build_all(builds, build_jobs()) {
+            for case in &mut cases[range] {
+                case.failure = Some(failure.clone());
+            }
+        }
+        // A benchmark measures its own process, so it runs alone.
+        let outcomes = run_all(&cases, 1, None);
+        let mut failures = String::new();
+        let mut results = vec![];
+        for ((case, spec), outcome) in cases.iter().zip(&specs).zip(&outcomes) {
+            if !outcome.passed {
+                failures.push_str(&format!(
+                    "---- {} {} ----\n{}",
+                    case.file,
+                    case.name,
+                    outcome.output.trim_end_matches('\n').to_owned() + "\n"
+                ));
+                continue;
+            }
+            let Some(spec) = spec else {
+                continue;
+            };
+            let mut durations = vec![];
+            for line in outcome.output.lines() {
+                if let Some(rest) = line.strip_prefix(&spec.marker)
+                    && let Ok(ns) = rest.trim().parse::<i64>()
+                {
+                    durations.push(ns.max(0) as f64 / batch as f64);
+                }
+            }
+            if durations.is_empty() {
+                failures.push_str(&format!(
+                    "---- {} {} ----\nThe benchmark printed no timings.\n",
+                    case.file, case.name
+                ));
+                continue;
+            }
+            let (median, mean, p90, mad, per_second) = statistics(&durations);
+            results.push(Measurement {
+                file: case.file.clone(),
+                name: spec.name.clone(),
+                iterations: samples * batch,
+                batch,
+                samples: durations.len(),
+                median,
+                mean,
+                p90,
+                mad,
+                per_second,
+            });
+        }
+        if !failures.is_empty() {
+            out.write_all(failures.as_bytes())
+                .map_err(|e| format!("Cannot write the report: {e}"))?;
+            return Ok(false);
+        }
+        if results.is_empty() {
+            match options.format {
+                Format::Json => writeln!(
+                    out,
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({ "benchmarks": [] }))
+                        .map_err(|e| format!("Cannot write the report: {e}"))?
+                )
+                .map_err(|e| format!("Cannot write the report: {e}"))?,
+                _ => writeln!(
+                    out,
+                    "No @bench functions found in {}.",
+                    package.join("tests").display()
+                )
+                .map_err(|e| format!("Cannot write the report: {e}"))?,
+            }
+            return Ok(true);
+        }
+        let mut regressions = vec![];
+        let mut written = None;
+        let mut compared = None;
+        if let Some(path) = &options.baseline {
+            if path.is_file() {
+                let baseline = read_baseline(path)?;
+                for result in &results {
+                    let Some(base) = baseline.get(&key(&result.file, &result.name)) else {
+                        continue;
+                    };
+                    let growth = if *base > 0.0 {
+                        (result.median - base) / base * 100.0
+                    } else if result.median > 0.0 {
+                        f64::INFINITY
+                    } else {
+                        0.0
+                    };
+                    if growth > options.max_regression {
+                        regressions.push((result, *base, growth));
+                    }
+                }
+                compared = Some(path.display().to_string());
+            } else {
+                write_baseline(path, &results, options)?;
+                written = Some(path.display().to_string());
+            }
+        }
+        match options.format {
+            Format::Plain => {
+                for result in &results {
+                    writeln!(
+                        out,
+                        "bench  {}  {}\n  median {}   mean {}   p90 {}   MAD {}\n  {} iterations/s ({} iterations, {} warmup, {} samples of {})",
+                        result.file,
+                        result.name,
+                        duration(result.median),
+                        duration(result.mean),
+                        duration(result.p90),
+                        duration(result.mad),
+                        rate(result.per_second),
+                        result.iterations,
+                        options.warmup,
+                        result.samples,
+                        result.batch,
+                    )
+                    .map_err(|e| format!("Cannot write the report: {e}"))?;
+                }
+                if let Some(path) = &written {
+                    writeln!(out, "baseline written to {path}")
+                        .map_err(|e| format!("Cannot write the report: {e}"))?;
+                }
+                if compared.is_some() {
+                    writeln!(
+                        out,
+                        "baseline {}: {} regression{} above {}%",
+                        compared.as_deref().unwrap_or(""),
+                        regressions.len(),
+                        if regressions.len() == 1 { "" } else { "s" },
+                        options.max_regression
+                    )
+                    .map_err(|e| format!("Cannot write the report: {e}"))?;
+                    for (result, base, growth) in &regressions {
+                        writeln!(
+                            out,
+                            "  {}  {}: {} -> {} (+{}%)",
+                            result.file,
+                            result.name,
+                            duration(*base),
+                            duration(result.median),
+                            format_percent(*growth)
+                        )
+                        .map_err(|e| format!("Cannot write the report: {e}"))?;
+                    }
+                }
+            }
+            Format::Markdown => {
+                writeln!(
+                    out,
+                    "| Benchmark | Median | Mean | p90 | MAD | Iterations/s |\n|---|---:|---:|---:|---:|---:|"
+                )
+                .map_err(|e| format!("Cannot write the report: {e}"))?;
+                for result in &results {
+                    writeln!(
+                        out,
+                        "| {} · {} | {} | {} | {} | {} | {} |",
+                        result.file,
+                        result.name,
+                        duration(result.median),
+                        duration(result.mean),
+                        duration(result.p90),
+                        duration(result.mad),
+                        rate(result.per_second)
+                    )
+                    .map_err(|e| format!("Cannot write the report: {e}"))?;
+                }
+                if let Some(path) = &written {
+                    writeln!(out, "\nBaseline written to {path}.")
+                        .map_err(|e| format!("Cannot write the report: {e}"))?;
+                }
+                if compared.is_some() {
+                    writeln!(
+                        out,
+                        "\nBaseline {}: {} regression{} above {}%.",
+                        compared.as_deref().unwrap_or(""),
+                        regressions.len(),
+                        if regressions.len() == 1 { "" } else { "s" },
+                        options.max_regression
+                    )
+                    .map_err(|e| format!("Cannot write the report: {e}"))?;
+                    for (result, base, growth) in &regressions {
+                        writeln!(
+                            out,
+                            "- {} · {}: {} -> {} (+{}%)",
+                            result.file,
+                            result.name,
+                            duration(*base),
+                            duration(result.median),
+                            format_percent(*growth)
+                        )
+                        .map_err(|e| format!("Cannot write the report: {e}"))?;
+                    }
+                }
+            }
+            Format::Json => {
+                let entries = results
+                    .iter()
+                    .map(|result| {
+                        serde_json::json!({
+                            "file": result.file,
+                            "name": result.name,
+                            "iterations": result.iterations,
+                            "batch": result.batch,
+                            "samples": result.samples,
+                            "median_ns": result.median,
+                            "mean_ns": result.mean,
+                            "p90_ns": result.p90,
+                            "mad_ns": result.mad,
+                            "iterations_per_second": result.per_second,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let mut report = serde_json::json!({ "benchmarks": entries });
+                if let Some(path) = &written {
+                    report["baseline_written"] = serde_json::json!(path);
+                }
+                if let Some(path) = &compared {
+                    let list = regressions
+                        .iter()
+                        .map(|(result, base, growth)| {
+                            serde_json::json!({
+                                "file": result.file,
+                                "name": result.name,
+                                "median_ns": result.median,
+                                "baseline_ns": base,
+                                "growth_percent": if growth.is_finite() { serde_json::json!(growth) } else { serde_json::Value::Null },
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    report["baseline"] = serde_json::json!({
+                        "file": path,
+                        "max_regression": options.max_regression,
+                        "regressions": list,
+                    });
+                }
+                writeln!(
+                    out,
+                    "{}",
+                    serde_json::to_string_pretty(&report)
+                        .map_err(|e| format!("Cannot write the report: {e}"))?
+                )
+                .map_err(|e| format!("Cannot write the report: {e}"))?;
+            }
+        }
+        Ok(regressions.is_empty())
+    }
+
+    fn format_percent(growth: f64) -> String {
+        if growth.is_finite() {
+            format!("{growth:.1}")
+        } else {
+            "unbounded".into()
+        }
+    }
+
+    fn build_jobs() -> usize {
+        std::thread::available_parallelism().map_or(4, |n| n.get())
+    }
+
+    /// `check_path` for a generated benchmark file.
+    fn bench_project(path: &Path, package: &Path) -> Result<modules::ProjectCheck, String> {
+        modules::check_path(path, package).map_err(|e| e.to_string())
+    }
 }
