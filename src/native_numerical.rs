@@ -6,6 +6,9 @@ impl Emitter<'_> {
         result: Ty,
         at: String,
     ) -> Result<String, String> {
+        if let Some(operation) = operation.strip_prefix("image.rt.") {
+            return self.image_rhs(operation, atoms, result, at);
+        }
         let args = atoms.iter().map(|a| self.atom(a)).collect::<Vec<_>>();
         let tensor = |i: usize| format!("&({}value)", self.through(&atoms[i]));
         let field = |i: usize, name: &str| -> Result<String, String> {
@@ -397,3 +400,7 @@ impl Emitter<'_> {
         Err(format!("Unknown numerical operation {operation}"))
     }
 }
+
+// The PNG codec calls go through the numerical dispatch, so native.rs only gains
+// the runtime itself.
+include!("native_image.rs");

@@ -2397,6 +2397,7 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         output.push_str(include_str!("sort_runtime.c"));
         output.push_str(include_str!("system_runtime.c"));
         output.push_str(include_str!("regex_runtime.c"));
+        output.push_str(include_str!("image_runtime.c"));
     }
     for header in &program.c_headers {
         writeln!(output, "#include \"{header}\"").unwrap();

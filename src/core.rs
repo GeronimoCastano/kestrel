@@ -12031,6 +12031,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     node,
                 );
             }
+            // The PNG codec sits behind std.image.rt, whose fixed signatures the
+            // module table declares, and runs in image_runtime.c.
+            if name.starts_with("std.image.rt.") {
+                self.native_type(&Type::named("std.core.RuntimeError"), node)?;
+                return self.numerical_call_value(name, values, &selected.signature, result, node);
+            }
             if name.starts_with("std.numeric.linalg.")
                 || name.starts_with("std.numeric.stats.")
                 || name.starts_with("std.mlrt.")
