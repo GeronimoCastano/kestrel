@@ -2760,6 +2760,21 @@ fn numerical_imports_static_shapes_and_errors() {
         "import std.numeric.stats\nlet x := stats.covariance(Tensor.ones((3,)))",
         "E_LINALG_RANK",
     );
+    good(
+        "import std.numeric.stats\nlet xs := [1.0, 2.0, 3.0]\nlet a : double or Error = stats.mean(xs)\nlet b : double or Error = stats.quantile(xs, 0.5)\nlet c : List[Int] or Error = stats.histogram(xs, 2)",
+    );
+    refuses(
+        "import std.numeric.stats\nlet x := stats.quantile(Tensor.ones((3,)), 0.5)",
+        "E_LINALG_TYPE",
+    );
+    refuses(
+        "import std.numeric.stats\nlet x := stats.histogram([1.0, 2.0])",
+        "E_CALL_ARGUMENTS",
+    );
+    refuses(
+        "import std.numeric.stats\nlet xs := [1.0, 2.0]\nlet x := stats.mean(xs, axis = 0)",
+        "E_CALL_ARGUMENTS",
+    );
     refuses(
         "import std.random.{Rng}\nlet rng := Rng.seeded(1)\nlet x := rng.normal(0.0)",
         "E_CALL_ARGUMENTS",

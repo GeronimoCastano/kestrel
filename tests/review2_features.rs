@@ -528,17 +528,17 @@ debug
 #[test]
 fn statistics_encoding_hashes_and_terminal_text() {
     let output = stdout(
-        r####"import std.statistics
+        r####"import std.numeric.stats
 import std.encoding
 import std.term
 
 let xs := [3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0]
-print(statistics.mean(xs)?)
-print(statistics.median(xs)?)
-print(statistics.quantile(xs, 0.25)?)
-print(statistics.mode(xs)?)
-print(f"{statistics.stddev(xs)?:.4f}")
-print(statistics.histogram(xs, 4)?)
+print(stats.mean(xs)?)
+print(stats.median(xs)?)
+print(stats.quantile(xs, 0.25)?)
+print(stats.mode(xs)?)
+print(f"{stats.stddev(xs)?:.4f}")
+print(stats.histogram(xs, 4)?)
 print(encoding.base64Encode("Kestrel ✓"))
 print(encoding.base64Decode(encoding.base64Encode("Kestrel ✓"))?)
 print(encoding.base64Encode("ab") + " " + encoding.base64Encode("a"))
