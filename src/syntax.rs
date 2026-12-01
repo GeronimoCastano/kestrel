@@ -85,6 +85,8 @@ pub enum SyntaxKind {
     LambdaParameters,
     Block,
     If,
+    /// `when target.<fact> ...`: a branch chosen from facts about the build host.
+    When,
     Match,
     MatchArm,
     Guard,

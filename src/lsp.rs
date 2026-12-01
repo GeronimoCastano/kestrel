@@ -116,6 +116,7 @@ const KEYWORDS: &[&str] = &[
     "unsafe",
     "using",
     "var",
+    "when",
     "while",
     "with",
 ];

@@ -626,7 +626,14 @@ impl Pass<'_> {
         let mut changes = self.callable_changes(node);
         if matches!(
             node.kind,
-            K::If | K::Match | K::MatchArm | K::Block | K::Call | K::Argument | K::NamedArgument
+            K::When
+                | K::If
+                | K::Match
+                | K::MatchArm
+                | K::Block
+                | K::Call
+                | K::Argument
+                | K::NamedArgument
         ) {
             for child in &node.children {
                 changes.extend(self.aliased_changes(child, aliases));
@@ -2315,6 +2322,7 @@ impl Pass<'_> {
                 self.scopes.pop();
                 value
             }
+            K::When => self.when_expression(node, ctx),
             K::If => self.if_expression(node, ctx),
             K::Match => self.match_expression(node, ctx),
             K::Call => {
@@ -3904,6 +3912,31 @@ impl Pass<'_> {
         let value = self.eval(node, ctx);
         let state = (!self.diverged).then(|| self.moved.clone());
         (value, state)
+    }
+
+    /// Every `when` branch is checked, and the move state after the statement is
+    /// what the branches agree on. An armless fall-through keeps the start state.
+    fn when_expression(&mut self, node: &Node, ctx: Ctx) -> Value {
+        let arms = crate::target::arms(node);
+        let start = self.moved.clone();
+        let mut values = vec![];
+        let mut states = vec![];
+        for (index, arm) in arms.iter().enumerate() {
+            self.branch_path.push(BranchStep {
+                node: node.span.start,
+                arm: index,
+            });
+            let (value, state) = self.branch(arm.body, ctx, &start);
+            self.branch_path.pop();
+            values.push(value);
+            states.push(state);
+        }
+        if arms.last().is_none_or(|arm| arm.condition.is_some()) {
+            // No `else`: the statement can finish without running a branch.
+            states.push(Some(start.clone()));
+        }
+        self.join(states, start);
+        merge_values(values)
     }
 
     fn if_expression(&mut self, node: &Node, ctx: Ctx) -> Value {

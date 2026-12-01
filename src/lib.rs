@@ -28,6 +28,7 @@ pub mod session;
 pub mod source;
 pub mod strings;
 pub mod syntax;
+mod target;
 pub mod testing;
 pub mod types;
 
@@ -42,6 +43,9 @@ pub struct Parsed {
     pub tokens: Vec<Token>,
     pub root: Node,
     pub diagnostics: Vec<Diagnostic>,
+    /// The branches of every item-level `when` that this host did not select.
+    /// The checker still checks them, in a scratch environment.
+    pub(crate) inactive_items: Vec<Vec<Node>>,
 }
 
 impl Parsed {
@@ -88,10 +92,13 @@ fn parse_with_values(
     let (root, mut diagnostics) =
         parser::parse_tokens_with_values(&source.text, &lexed.tokens, project, values);
     diagnostics.splice(0..0, lexed.diagnostics);
+    let expanded = target::expand_items(root.children, &source);
+    diagnostics.extend(expanded.diagnostics);
     Parsed {
         source,
         tokens: lexed.tokens,
-        root,
+        root: Node::new(root.kind, root.span, expanded.selected),
         diagnostics,
+        inactive_items: expanded.inactive,
     }
 }

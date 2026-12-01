@@ -560,6 +560,12 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
             symbol.ty = Type::Invalid;
         }
     }
+    // An item-level `when` keeps its unselected branches for exactly this: they
+    // are checked, but their declarations stay in a scratch environment.
+    let scratch_environment = checker.environment.clone();
+    checker
+        .diagnostics
+        .extend(check_inactive_items(parsed, module, &scratch_environment));
     // A binding whose value never settles its type, such as `let xs := []` with no
     // later use, cannot be laid out; ask for the annotation by name (REVIEW 1.4).
     if checker
@@ -750,6 +756,77 @@ pub(crate) fn check_with_imports(parsed: &Parsed, module: &str, imports: Environ
     }
     tidy_diagnostics(&mut checked.diagnostics, &parsed.source);
     checked
+}
+
+/// Checks each unselected branch of an item-level `when`. The scratch checker
+/// starts from the module as the selected branches leave it, so the branch can
+/// use imports and selected declarations. Its own declarations stay in the
+/// scratch checker, so they neither bind in the module nor collide across branches.
+fn check_inactive_items(parsed: &Parsed, module: &str, imports: &Environment) -> Vec<Diagnostic> {
+    let mut diagnostics = vec![];
+    for items in &parsed.inactive_items {
+        // A branch may reuse a name the selected branch already bound. Drop those
+        // names from the scratch environment first, so only a duplicate inside one
+        // branch is an error.
+        let mut environment = imports.clone();
+        let mut declared = BTreeSet::new();
+        for node in items {
+            match node.kind {
+                K::Function
+                | K::Class
+                | K::Trait
+                | K::Enum
+                | K::Alias
+                | K::Theorem
+                | K::Axiom
+                | K::Example => {
+                    if let Some(name) = node.child(K::Name) {
+                        declared.insert(parsed.source.slice(name.span).to_owned());
+                    }
+                }
+                K::Opaque => {
+                    if let Some(function) = node.children.first()
+                        && let Some(name) = function.child(K::Name)
+                    {
+                        declared.insert(parsed.source.slice(name.span).to_owned());
+                    }
+                }
+                K::Const => {
+                    declared.insert(binding_name(node, &parsed.source));
+                }
+                _ => {}
+            }
+        }
+        for name in &declared {
+            environment.values.remove(name);
+            environment.implicit.remove(name);
+            environment.names.remove(name);
+            environment.definitions.remove(name);
+            environment.theorems.remove(name);
+            environment.calls.remove(&(String::new(), name.clone()));
+            if !module.is_empty() {
+                let qualified = format!("{module}.{name}");
+                environment.definitions.remove(&qualified);
+                environment.theorems.remove(&qualified);
+                environment.calls.remove(&(module.to_owned(), qualified));
+            }
+        }
+        let mut checker = Checker::new(&parsed.source, module, environment);
+        checker.declarations(items);
+        checker.collect_local_theorems(items);
+        for node in items {
+            if is_declaration(node.kind) {
+                checker.check_declarations(std::slice::from_ref(node));
+            } else {
+                checker.script_level = true;
+                checker.infer(node, None);
+                checker.script_level = false;
+            }
+        }
+        checker.finish_to_array();
+        diagnostics.extend(checker.diagnostics);
+    }
+    diagnostics
 }
 
 /// One mistake reports once (REVIEW2 section 2): exact repeats go, a capture-type note
@@ -8313,6 +8390,25 @@ impl Checker<'_> {
                     }
                 }
                 Type::named("void")
+            }
+            K::When => {
+                // Every branch is checked; only one reaches code generation.
+                let arms = crate::target::arms(node);
+                let has_else = arms.last().is_some_and(|arm| arm.condition.is_none());
+                let mut never = true;
+                for arm in &arms {
+                    if let Some(condition) = arm.condition {
+                        let mut found = vec![];
+                        crate::target::evaluate(condition, self.source, &mut found);
+                        self.diagnostics.extend(found);
+                    }
+                    never &= self.infer(arm.body, expected) == Type::Never;
+                }
+                if never && has_else {
+                    Type::Never
+                } else {
+                    Type::named("void")
+                }
             }
             K::If => {
                 let condition = self.infer(&node.children[0], Some(&Type::named("Bool")));

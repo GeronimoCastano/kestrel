@@ -7001,6 +7001,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                     node,
                 ))
             }
+            K::When => {
+                // Both branches checked; exactly the selected one reaches C.
+                let body = crate::target::selected_body(
+                    node,
+                    &self.compiler.project.modules[self.module].parsed.source,
+                )
+                .cloned();
+                let before = self.scopes.last().unwrap().owned.len();
+                if let Some(body) = body {
+                    self.expression(&body)?;
+                }
+                if !ends_with_return(&self.code) {
+                    self.drop_statement_temporaries(before);
+                }
+                Ok(Value::unit())
+            }
             K::If => {
                 let condition = self.expression(&node.children[0])?;
                 let ty = self.node_native(node)?;
