@@ -1338,6 +1338,7 @@ fn is_space_keyword(value: &str) -> bool {
     matches!(
         value,
         "if" | "while"
+            | "when"
             | "for"
             | "match"
             | "return"
@@ -1542,6 +1543,7 @@ fn is_match_like(group: &Group) -> bool {
                 "let"
                     | "return"
                     | "if"
+                    | "when"
                     | "for"
                     | "while"
                     | "match"
@@ -1606,6 +1608,7 @@ fn is_statement_block(group: &Group) -> bool {
             "let"
                 | "return"
                 | "if"
+                | "when"
                 | "for"
                 | "while"
                 | "match"

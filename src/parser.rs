@@ -1255,6 +1255,7 @@ impl<'a> Parser<'a> {
         let start = self.start();
         match self.word() {
             "let" => self.binding(false),
+            "when" if self.at_when_statement() => self.when_statement(),
             "for" => self.for_loop(),
             "while" => {
                 self.bump();
@@ -2142,6 +2143,57 @@ impl<'a> Parser<'a> {
         }
         self.expect("]")?;
         Ok(self.node(K::List, start, children))
+    }
+
+    /// `when` also names values: the standard ODE solver passes its middle time
+    /// as `when`. A statement is a `when` form only when a target condition starts.
+    fn at_when_statement(&self) -> bool {
+        matches!(self.peek_word(1), "target" | "!" | "(")
+    }
+
+    fn when_statement(&mut self) -> PResult {
+        self.nested(|p| p.when_inner())
+    }
+
+    /// `when target.os == "macos" { ... } else if target.os == "linux" { ... } else { ... }`.
+    /// The `else if` chain nests one `When` in the third child.
+    fn when_inner(&mut self) -> PResult {
+        let start = self.start();
+        self.bump();
+        let condition = self.expr(0, false)?;
+        let mut children = vec![condition];
+        self.soft();
+        children.push(self.block()?);
+        self.when_tail(&mut children)?;
+        Ok(self.node(K::When, start, children))
+    }
+
+    /// The `if` of an `else if` inside a `when` chain, with its own tail.
+    fn when_else_if(&mut self) -> PResult {
+        let start = self.start();
+        self.bump();
+        let condition = self.expr(0, false)?;
+        let mut children = vec![condition];
+        self.soft();
+        children.push(self.block()?);
+        self.when_tail(&mut children)?;
+        Ok(self.node(K::When, start, children))
+    }
+
+    fn when_tail(&mut self, children: &mut Vec<Node>) -> Result<(), ()> {
+        let checkpoint = self.pos;
+        self.soft();
+        if self.eat("else") {
+            self.soft();
+            children.push(if self.at("if") {
+                self.when_else_if()?
+            } else {
+                self.block()?
+            });
+        } else {
+            self.pos = checkpoint;
+        }
+        Ok(())
     }
 
     fn if_expr(&mut self) -> PResult {

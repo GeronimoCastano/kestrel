@@ -94,6 +94,30 @@ kestrel run hello.kes
 Hello, Kestrel!
 ```
 
+## One module, two platforms
+
+`when target.<fact>` selects code at compile time from facts about the build
+host, so a module can carry platform variants without a preprocessor.
+
+```kestrel
+when target.os == "macos" {
+    function configPath() : String = "/opt/kestrel/config"
+} else if target.os == "linux" {
+    function configPath() : String = "/etc/kestrel/config"
+} else {
+    function configPath() : String = "C:/kestrel/config"
+}
+
+print(configPath())
+```
+
+The facts are `target.os` (`"macos"`, `"linux"` or `"windows"`), `target.arch`
+(`"aarch64"` or `"x86_64"`), `target.family` (`"unix"` or `"windows"`) and
+`target.pointerWidth` (`64` or `32`). Comparisons combine with `&&`, `||` and
+`!`. Both branches type-check and only the selected one compiles. An unsupported
+target fact is a refusal, not a silent default. [The manual](manual.md#platform-variants)
+has the rules.
+
 ## What's new in 0.4
 
 - **A language server.** `kestrel lsp` gives any editor diagnostics, hover,
