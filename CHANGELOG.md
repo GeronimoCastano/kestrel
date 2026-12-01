@@ -4,6 +4,18 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## 0.4.1 - 2026-12-01
+
+- `kestrel doc` runs on Windows: it canonicalized paths into the `\\?\` form
+  while the checker stored the plain drive path, so every run failed to find its
+  own module.
+- A C header's integer macros import on Windows. The preprocessor include uses
+  forward slashes and the line markers compare under one path spelling.
+- `fs.resource` resolves with forward slashes on Windows, so `resolve()` agrees
+  with the declared path and with `endsWith`.
+- The compiler reports 0.4.1. The VS Code extension stays at 0.6.0 and the
+  Jupyter kernel at 0.1.0.
+
 ## 0.4.0 - 2026-12-01
 
 - `record` values gain `p.update(y = 9)`, which builds a new record from the
