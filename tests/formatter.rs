@@ -225,6 +225,7 @@ fn every_construct_has_a_stable_round_trip() {
         "x += 1",
         "y++",
         "f(a = 1, b = 2)",
+        "let q := p.update(y = 9)",
         "let s := \"a\\\\nb\"",
         "let s := f\"{x:.2f}\"",
     ];
