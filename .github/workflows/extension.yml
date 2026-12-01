@@ -1,0 +1,55 @@
+name: Extension
+
+# Publishes editors/vscode-kestrel to the Visual Studio Marketplace with
+# Marketplace trusted publishing. GitHub OIDC replaces the personal access
+# token, so this repository stores no publishing secret.
+#
+# One-time setup: open the kestrel-lang publisher on the Marketplace, select
+# Trusted Publishing, create a policy with repository owner GeronimoCastano,
+# repository kestrel, workflow extension.yml, and no environment.
+#
+# Publish: bump editors/vscode-kestrel/package.json, merge it, then run this
+# workflow from the Actions tab or with `gh workflow run extension.yml`.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: marketplace-extension
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        working-directory: editors/vscode-kestrel
+        run: npm ci
+
+      # A repeated version fails anyway, but this check names the fix before
+      # the build runs.
+      - name: Check the version is new
+        working-directory: editors/vscode-kestrel
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          published=$(npx --yes @vscode/vsce@4.1.1 show kestrel-lang.kestrel-language --json \
+            | python3 -c 'import json,sys; print(" ".join(v["version"] for v in json.load(sys.stdin)["versions"]))')
+          if printf '%s\n' "$published" | tr ' ' '\n' | grep -qx "$version"; then
+            echo "kestrel-lang.kestrel-language $version is already published."
+            echo "Bump editors/vscode-kestrel/package.json before running this workflow."
+            exit 1
+          fi
+
+      - name: Publish
+        working-directory: editors/vscode-kestrel
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc

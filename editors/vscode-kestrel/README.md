@@ -146,3 +146,11 @@ npm run test:vscode    # drive a separate VS Code instance with an isolated prof
 ```
 
 `../package-vscode-extension.sh` builds the VSIX without installing it.
+
+## Publishing
+
+`.github/workflows/extension.yml` publishes the version in `package.json` to the
+Marketplace through trusted publishing. Bump the version, merge the change, then
+run the workflow from the Actions tab or with `gh workflow run extension.yml`.
+The publisher holds the trust policy, so the repository stores no token. The
+policy names this repository and `extension.yml`, with no environment.
