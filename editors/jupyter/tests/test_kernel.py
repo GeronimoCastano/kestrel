@@ -214,7 +214,7 @@ class KernelTest(unittest.TestCase):
         self.assertNotIn("names", names)
 
     def test_20_numerical_modules_complete_their_names(self):
-        self.run_cell("import std.linalg\nimport std.math\nimport std.ml\nimport std.random")
+        self.run_cell("import std.numeric.linalg\nimport std.math\nimport std.ml\nimport std.random")
         for alias, expected in {
             "linalg": "inverse",
             "math": "exp",

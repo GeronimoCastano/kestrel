@@ -200,15 +200,15 @@ assert(labelsAfter('let X := Tensor.ones((2, 3))\nX.').includes('divide'));
 assert(labelsAfter('let dims := Array([2, 3])\nlet X := Tensor.ones(dims)\nX.').includes('divide'));
 
 assert(!labelsAfter('let X := ').includes('svd'));
-const linearAlgebra = labelsAfter('import std.linalg as la\nla.');
+const linearAlgebra = labelsAfter('import std.numeric.linalg as la\nla.');
 for (const name of ['solve', 'svd', 'eigh', 'pinv', 'outer', 'LU']) assert(linearAlgebra.includes(name), name);
-const statistics = labelsAfter('import std.stats\nstats.');
+const statistics = labelsAfter('import std.numeric.stats\nstats.');
 for (const name of ['variance', 'stddev', 'covariance']) assert(statistics.includes(name), name);
 assert(labelsAfter('import std.random.{Rng}\nRng.').includes('seeded'));
 assert(labelsAfter('import std.random.{').includes('seed'));
 assert(labelsAfter('import std.random\nrandom.Rng.').includes('seeded'));
-assert(labelsAfter('import std.linalg\nlet A := Tensor.ones((3, 2))\nlet factor := linalg.qr(A)\nfactor.').includes('q'));
-assert(labelsAfter('import std.linalg\nlinalg.pinv(Tensor.ones((2, 2)), ').includes('rcond'));
+assert(labelsAfter('import std.numeric.linalg\nlet A := Tensor.ones((3, 2))\nlet factor := linalg.qr(A)\nfactor.').includes('q'));
+assert(labelsAfter('import std.numeric.linalg\nlinalg.pinv(Tensor.ones((2, 2)), ').includes('rcond'));
 
 // Bare standard module paths complete without the `std.` prefix.
 assert(labelsAfter('import ').includes('kesdas'));
@@ -236,16 +236,16 @@ for (const name of ['shape', 'names', 'select']) {
 assert(labelsAfter('import ').includes('std'));
 assert(labelsAfter('import st').includes('std'));
 const stdModules = labelsAfter('import std.');
-for (const name of ['collections', 'core', 'linalg', 'math', 'memory', 'prob', 'process', 'random', 'stats', 'str', 'test']) {
+for (const name of ['collections', 'core', 'numeric.linalg', 'math', 'memory', 'numeric.prob', 'process', 'random', 'numeric.stats', 'str', 'test', 'graph', 'binary', 'encoding']) {
   assert(stdModules.includes(name), `std. offers ${name}: ${stdModules}`);
 }
-assert(labelsAfter('import std.l').includes('linalg'));
-const linearAlgebraNames = labelsAfter('import std.linalg.{');
+assert(labelsAfter('import std.n').includes('numeric.linalg'));
+const linearAlgebraNames = labelsAfter('import std.numeric.linalg.{');
 for (const name of ['solve', 'svd', 'LU', 'leastSquares']) {
-  assert(linearAlgebraNames.includes(name), `std.linalg. offers ${name}: ${linearAlgebraNames}`);
+  assert(linearAlgebraNames.includes(name), `std.numeric.linalg. offers ${name}: ${linearAlgebraNames}`);
 }
-assert(labelsAfter('import std.linalg.{sol').includes('solve'));
-assert(!labelsAfter('import std.linalg.{solve, ').includes('solve'));
+assert(labelsAfter('import std.numeric.linalg.{sol').includes('solve'));
+assert(!labelsAfter('import std.numeric.linalg.{solve, ').includes('solve'));
 assert(labelsAfter('import std.random.{').includes('Rng'));
 for (const name of ['StandardScaler', 'LinearRegression', 'KNeighborsClassifier', 'KMeans', 'PCA', 'trainTestSplit', 'meanSquaredError', 'accuracy']) {
   assert(labelsAfter('import std.ml.{').includes(name), `std.ml. offers ${name}`);
@@ -254,11 +254,11 @@ const scalerStatics = labelsAfter('import std.ml.{StandardScaler}\nStandardScale
 for (const name of ['fit', 'fitTransform']) assert(scalerStatics.includes(name), `StandardScaler. offers ${name}`);
 const modelMethods = labelsAfter('import std.ml.{LinearRegression}\nlet X : DynTensor[double] = Tensor.ones((2, 2))\nlet y : DynTensor[double] = Tensor.ones((2,))\nlet m := LinearRegression.fit(X, y)\nm.');
 for (const name of ['coefficients', 'intercept', 'predict']) assert(modelMethods.includes(name), `FittedLinearRegression offers ${name}`);
-assert(labelsAfter('import std.prob.{').includes('Normal'));
+assert(labelsAfter('import std.numeric.prob.{').includes('Normal'));
 for (const name of ['Gamma', 'Beta', 'Binomial', 'Poisson', 'NegativeBinomial', 'Hypergeometric']) {
-  assert(labelsAfter('import std.prob.{').includes(name), `std.prob. offers ${name}`);
+  assert(labelsAfter('import std.numeric.prob.{').includes(name), `std.numeric.prob. offers ${name}`);
 }
-const normalStatics = labelsAfter('import std.prob.{Normal}\nNormal.');
+const normalStatics = labelsAfter('import std.numeric.prob.{Normal}\nNormal.');
 for (const name of ['create', 'pdf', 'cdf', 'sample']) {
   assert(normalStatics.includes(name), `Normal. offers ${name}: ${normalStatics}`);
 }
@@ -271,14 +271,14 @@ const operatorComplexMethods = labelsAfter('import std.complex.{Complex}\nlet z 
 for (const name of ['negate', 'power']) {
   assert(operatorComplexMethods.includes(name), `Complex offers ${name}: ${operatorComplexMethods}`);
 }
-const normalMethods = labelsAfter('import std.prob.{Normal}\nlet n := Normal.create(0.0, 1.0)\nn.');
+const normalMethods = labelsAfter('import std.numeric.prob.{Normal}\nlet n := Normal.create(0.0, 1.0)\nn.');
 for (const name of ['mean', 'sigma', 'pdf', 'logPdf', 'cdf', 'sample']) {
   assert(normalMethods.includes(name), `Normal object offers ${name}: ${normalMethods}`);
 }
-assert(labelsAfter('import std.stats.{').includes('correlation'));
+assert(labelsAfter('import std.numeric.stats.{').includes('correlation'));
 assert(labelsAfter('import std.math.{').includes('exp'));
-assert(labelsAfter('import std.linalg.{solve}\nsol').includes('solve'));
-assert.deepStrictEqual(labelsAfter('import std.linalg as '), []);
+assert(labelsAfter('import std.numeric.linalg.{solve}\nsol').includes('solve'));
+assert.deepStrictEqual(labelsAfter('import std.numeric.linalg as '), []);
 
 // Complex is a standard-library class with fields, methods and static constructors.
 assert(stdModules.includes('complex'));
@@ -424,9 +424,9 @@ assert(!staticMethods.includes('hi'), `A. does not offer its instance method: ${
 // After `import std.<module>.` the module's names are offered as selective imports.
 const mathMembers = labelsAfter('import std.math.');
 for (const name of ['PI', 'sqrt', 'exp']) assert(mathMembers.includes(name), `import std.math. offers ${name}: ${mathMembers.slice(0, 8)}`);
-const linalgMembers = labelsAfter('import std.linalg.');
-for (const name of ['inverse', 'svd', 'solve']) assert(linalgMembers.includes(name), `import std.linalg. offers ${name}: ${linalgMembers.slice(0, 8)}`);
-assert(labelsAfter('import std.linalg.in').includes('inverse'));
+const linalgMembers = labelsAfter('import std.numeric.linalg.');
+for (const name of ['inverse', 'svd', 'solve']) assert(linalgMembers.includes(name), `import std.numeric.linalg. offers ${name}: ${linalgMembers.slice(0, 8)}`);
+assert(labelsAfter('import std.numeric.linalg.in').includes('inverse'));
 
 // Constructor-declared private fields complete on this inside the class, and stay
 // hidden on an outside value.

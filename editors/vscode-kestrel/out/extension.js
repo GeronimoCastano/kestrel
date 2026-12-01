@@ -16,6 +16,8 @@ const { resolveCompiler, compilerStamp } = require('./compiler');
 const { startFormat } = require('./format');
 const path = require('path');
 const docMath = require('./documentation');
+const { setupLanguageServer } = require('./language-server');
+const { positionFromCompiler } = require('./lsp-position');
 
 function markdownString(value) {
   const kind = vscode.window.activeColorTheme?.kind;
@@ -468,7 +470,12 @@ function propertyCompletionItems(document, text, offset, model, localTypes, shif
 }
 
 class KestrelCompletionProvider {
+  constructor(languageServer) {
+    this.languageServer = languageServer;
+  }
+
   provideCompletionItems(document, position) {
+    if (this.languageServer && this.languageServer.active(document)) return null;
     // An import is a statement of this cell and its edit lands in the cell, so the
     // context stays cell-relative even when the cell has earlier cells above it.
     const importContext = kestrel.importContext(document.getText(), document.offsetAt(position));
@@ -786,7 +793,12 @@ function tacticDocumentation(tactic) {
 }
 
 class KestrelHoverProvider {
+  constructor(languageServer) {
+    this.languageServer = languageServer;
+  }
+
   provideHover(document, position) {
+    if (this.languageServer && this.languageServer.active(document)) return null;
     const comment = docMath.atComment(document.getText(), document.offsetAt(position));
     if (comment) return new vscode.Hover(markdownString(comment));
     const range = document.getWordRangeAtPosition(position, /[A-Za-z_][A-Za-z0-9_]*/);
@@ -1199,7 +1211,12 @@ class KestrelInlayHintsProvider {
 }
 
 class KestrelSymbolProvider {
+  constructor(languageServer) {
+    this.languageServer = languageServer;
+  }
+
   provideDocumentSymbols(document) {
+    if (this.languageServer && this.languageServer.active(document)) return null;
     const model = kestrel.parseDocument(document.getText());
     const symbols = [];
     const range = (start, end) => new vscode.Range(
@@ -1643,7 +1660,7 @@ class ProofStateView {
 // compiler without `serve` still works through one process per check.
 const CHECK_PAUSE_MS = 60;
 
-function setupDiagnostics(context) {
+function setupDiagnostics(context, languageServer) {
   const diagnostics = vscode.languages.createDiagnosticCollection('kestrel');
   const log = vscode.window.createOutputChannel('Kestrel');
   const pending = new Map();
@@ -1651,6 +1668,10 @@ function setupDiagnostics(context) {
   const daemons = new Map();
   const failed = new Set();
   const logged = new Set();
+  // The language server owns diagnostics for the files it can check. The
+  // compiler path below remains the fallback and keeps covering notebook
+  // cells, whose session text the server does not see.
+  const serverOwns = document => Boolean(languageServer && languageServer.active(document));
 
   const rootOf = document => checkRoot(document);
 
@@ -1663,13 +1684,11 @@ function setupDiagnostics(context) {
     return chosen.command;
   }
 
-  function toDiagnostic(item) {
-    const startLine = Math.max(0, item.line - 1);
-    const startColumn = Math.max(0, item.column - 1);
-    let endLine = Math.max(startLine, (item.endLine || item.line) - 1);
-    let endColumn = Math.max(0, (item.endColumn || item.column) - 1);
-    if (endLine === startLine && endColumn <= startColumn) endColumn = startColumn + 1;
-    const range = new vscode.Range(startLine, startColumn, endLine, endColumn);
+  function toDiagnostic(item, text) {
+    const start = positionFromCompiler(text, item.line, item.column);
+    const end = positionFromCompiler(text, item.endLine || item.line, item.endColumn || item.column);
+    if (end.line === start.line && end.character <= start.character) end.character = start.character + 1;
+    const range = new vscode.Range(start.line, start.character, end.line, end.character);
     const severity = item.severity === 'warning' ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error;
     const message = item.hint ? `${item.message}\nhint: ${item.hint}` : item.message;
     const found = new vscode.Diagnostic(range, message, severity);
@@ -1680,9 +1699,10 @@ function setupDiagnostics(context) {
 
   // The fallback reads the checker's human-readable output, including the
   // caret line that gives the error's width.
-  function toTextDiagnostic(item) {
-    const start = Math.max(0, item.column - 1);
-    const range = new vscode.Range(item.line - 1, start, item.line - 1, start + Math.max(1, item.length));
+  function toTextDiagnostic(item, text) {
+    const start = positionFromCompiler(text, item.line, item.column);
+    const end = positionFromCompiler(text, item.line, item.column + Math.max(1, item.length || 1));
+    const range = new vscode.Range(start.line, start.character, end.line, Math.max(end.character, start.character + 1));
     const severity = item.severity === 'warning' ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error;
     const message = item.hint ? `${item.message}\nhint: ${item.hint}` : item.message;
     const found = new vscode.Diagnostic(range, message, severity);
@@ -1752,6 +1772,7 @@ function setupDiagnostics(context) {
   async function run(document) {
     const key = document.uri.toString();
     pending.delete(key);
+    if (serverOwns(document)) return;
     if (running.has(key)) running.get(key).kill();
     const text = document.getText();
     const version = document.version;
@@ -1772,8 +1793,8 @@ function setupDiagnostics(context) {
       if (!failed.has(daemonKey)) {
         try {
           const result = await daemon.check({ path: sourcePath, text: checked, notebook });
-          if (!result || result.cancelled || !current()) return;
-          diagnostics.set(document.uri, inCell(result.diagnostics || [], prefixLines).map(toDiagnostic));
+          if (!result || result.cancelled || !current() || serverOwns(document)) return;
+          diagnostics.set(document.uri, inCell(result.diagnostics || [], prefixLines).map(item => toDiagnostic(item, document.getText())));
           return;
         } catch (error) {
           failed.add(daemonKey);
@@ -1789,9 +1810,9 @@ function setupDiagnostics(context) {
       const result = await check_.promise;
       if (running.get(key) !== check_) return;
       running.delete(key);
-      if (!current()) return;
+      if (!current() || serverOwns(document)) return;
       if (result.code > 1) log.appendLine(`The checker exited with ${result.code}:\n${result.output}`);
-      diagnostics.set(document.uri, inCell(check.parseCheckOutput(result.output), prefixLines).map(toTextDiagnostic));
+      diagnostics.set(document.uri, inCell(check.parseCheckOutput(result.output), prefixLines).map(item => toTextDiagnostic(item, document.getText())));
     } catch (error) {
       if (running.get(key) === check_) running.delete(key);
       log.appendLine(`Could not run the checker at ${compiler()}: ${error.message}`);
@@ -1836,6 +1857,7 @@ function setupDiagnostics(context) {
 
   function schedule(document, immediate = false) {
     if (document.languageId !== 'kestrel') return;
+    if (serverOwns(document)) return;
     const key = document.uri.toString();
     clearTimeout(pending.get(key));
     // With checking on type off, the file is checked when it is saved.
@@ -1852,9 +1874,22 @@ function setupDiagnostics(context) {
     actionsUnavailable.clear();
   }
 
+  const languageServerSubscription = languageServer && typeof languageServer.onRunningChange === 'function'
+    ? languageServer.onRunningChange(active => {
+        if (active) {
+          for (const document of vscode.workspace.textDocuments || []) {
+            if (serverOwns(document)) diagnostics.delete(document.uri);
+          }
+          return;
+        }
+        (vscode.workspace.textDocuments || []).forEach(document => schedule(document, true));
+      })
+    : null;
+
   context.subscriptions.push(
     diagnostics,
     log,
+    ...(languageServerSubscription ? [{ dispose: languageServerSubscription }] : []),
     vscode.workspace.onDidOpenTextDocument(document => schedule(document, true)),
     vscode.workspace.onDidChangeTextDocument(event => schedule(event.document)),
     vscode.workspace.onDidSaveTextDocument(document => {
@@ -1922,7 +1957,12 @@ class KestrelCodeActionProvider {
 // formatted without a save. Registering the provider is enough for VS Code's
 // `editor.formatOnSave` setting to work.
 class KestrelFormattingProvider {
-  async provideDocumentFormattingEdits(document) {
+  constructor(languageServer) {
+    this.languageServer = languageServer;
+  }
+
+  async provideDocumentFormattingEdits(document, options) {
+    if (this.languageServer && this.languageServer.active(document)) return null;
     const chosen = resolveCompiler(
       vscode.workspace.getConfiguration('kestrel').get('compilerPath') || ''
     );
@@ -1949,9 +1989,15 @@ class KestrelFormattingProvider {
   }
 }
 
+let languageServer = null;
+
 function activate(context) {
   docMath.configure(context.globalStorageUri?.fsPath);
   syncMathButton();
+  // Registration order matters only to editors that test one provider at a
+  // time: the compiler-based providers come last so they stay in front when
+  // the language server is off.
+  languageServer = setupLanguageServer(context);
   const inlay = new KestrelInlayHintsProvider();
   context.subscriptions.push(
     inlay.changed,
@@ -1978,7 +2024,7 @@ function activate(context) {
     ),
     vscode.languages.registerCompletionItemProvider(
       selector,
-      new KestrelCompletionProvider(),
+      new KestrelCompletionProvider(languageServer),
       '(', ',', '=', '.'
     ),
     vscode.languages.registerSignatureHelpProvider(
@@ -1986,13 +2032,13 @@ function activate(context) {
       new KestrelSignatureProvider(),
       '(', ','
     ),
-    vscode.languages.registerHoverProvider(selector, new KestrelHoverProvider()),
+    vscode.languages.registerHoverProvider(selector, new KestrelHoverProvider(languageServer)),
     vscode.languages.registerDefinitionProvider(selector, new KestrelDefinitionProvider()),
     vscode.languages.registerInlayHintsProvider(selector, inlay),
-    vscode.languages.registerDocumentSymbolProvider(selector, new KestrelSymbolProvider()),
+    vscode.languages.registerDocumentSymbolProvider(selector, new KestrelSymbolProvider(languageServer)),
     vscode.languages.registerDocumentFormattingEditProvider(
       selector,
-      new KestrelFormattingProvider()
+      new KestrelFormattingProvider(languageServer)
     )
   );
   if (vscode.workspace.onDidChangeTextDocument) {
@@ -2014,7 +2060,7 @@ function activate(context) {
     });
     context.subscriptions.push(symbols);
   }
-  const diagnostics = setupDiagnostics(context);
+  const diagnostics = setupDiagnostics(context, languageServer);
   context.subscriptions.push(
     vscode.languages.registerCodeActionsProvider(
       selector,
@@ -2033,7 +2079,12 @@ function activate(context) {
   }
 }
 
-function deactivate() {}
+function deactivate() {
+  if (languageServer) {
+    languageServer.dispose();
+    languageServer = null;
+  }
+}
 
 module.exports = {
   activate,

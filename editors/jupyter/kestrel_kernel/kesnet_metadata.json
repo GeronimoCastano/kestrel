@@ -48,11 +48,14 @@
     "Adagrad",
     "Adadelta",
     "Adamax",
+    "Scheduler",
     "StepLR",
     "MultiStepLR",
     "ExponentialLR",
     "CosineAnnealingLR",
     "ReduceLROnPlateau",
+    "EarlyStopping",
+    "Trainer",
     "TensorDataset",
     "DataLoader",
     "Variable"
@@ -161,19 +164,15 @@
     "feedforwardDim",
     "TransformerEncoder",
     "LSTMCell",
-    "inputInput",
-    "inputForget",
-    "inputCell",
-    "inputOutput",
-    "hiddenInput",
-    "hiddenForget",
-    "hiddenCell",
-    "hiddenOutput",
+    "inputGates",
+    "hiddenGates",
     "hiddenSize",
     "step",
+    "stepProjected",
     "zeros",
     "LSTM",
     "cell",
+    "inputSize",
     "GRUCell",
     "inputReset",
     "inputUpdate",
@@ -204,7 +203,10 @@
     "hidden",
     "Optimizer",
     "learningRate",
+    "currentLearningRate",
     "setLearningRate",
+    "stateArrays",
+    "restoreState",
     "SGD",
     "weightDecay",
     "nesterov",
@@ -224,24 +226,45 @@
     "gradientSquares",
     "updateSquares",
     "Adamax",
+    "Scheduler",
+    "completedSteps",
     "StepLR",
     "stepSize",
     "gamma",
-    "completed",
     "lastLearningRate",
     "MultiStepLR",
     "milestones",
     "ExponentialLR",
     "CosineAnnealingLR",
     "totalSteps",
-    "minimum",
     "initial",
+    "minimum",
     "ReduceLROnPlateau",
     "factor",
     "patience",
     "best",
     "waiting",
     "warmupRate",
+    "clipGradNorm",
+    "clipGradValue",
+    "EarlyStopping",
+    "minDelta",
+    "bestMetric",
+    "bad",
+    "started",
+    "shouldStop",
+    "badEpochs",
+    "reset",
+    "Trainer",
+    "model",
+    "optimizer",
+    "loss",
+    "losses",
+    "batch",
+    "epoch",
+    "history",
+    "saveCheckpoint",
+    "loadCheckpoint",
     "TensorDataset",
     "features",
     "targets",
@@ -255,9 +278,7 @@
     "shuffle",
     "dropLast",
     "seed",
-    "epoch",
     "batches",
-    "reset",
     "fromDataFrame",
     "trainTestSplit",
     "Variable"
@@ -818,6 +839,20 @@
         "documentation": "Member of LSTMCell."
       },
       {
+        "name": "stepProjected",
+        "module": "std.kesnet",
+        "gated": true,
+        "named": true,
+        "receiver": "LSTMCell",
+        "signature": "LSTMCell.stepProjected(projected : Variable, hidden : Variable, cell : Variable) : (Variable, Variable)",
+        "parameters": [
+          "projected : Variable",
+          "hidden : Variable",
+          "cell : Variable"
+        ],
+        "documentation": "Member of LSTMCell."
+      },
+      {
         "name": "zeros",
         "module": "std.kesnet",
         "gated": true,
@@ -952,6 +987,16 @@
         "documentation": "Member of Optimizer."
       },
       {
+        "name": "currentLearningRate",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Optimizer",
+        "signature": "Optimizer.currentLearningRate() : double",
+        "parameters": [],
+        "documentation": "Member of Optimizer."
+      },
+      {
         "name": "setLearningRate",
         "module": "std.kesnet.optim",
         "gated": true,
@@ -982,6 +1027,28 @@
         "signature": "Optimizer.parameterCount() : Int",
         "parameters": [],
         "documentation": "Member of Optimizer."
+      },
+      {
+        "name": "stateArrays",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Optimizer",
+        "signature": "Optimizer.stateArrays() : List[Variable]",
+        "parameters": [],
+        "documentation": "Member of Optimizer."
+      },
+      {
+        "name": "restoreState",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Optimizer",
+        "signature": "Optimizer.restoreState(sources : List[Variable]) : void",
+        "parameters": [
+          "sources : List[Variable]"
+        ],
+        "documentation": "Member of Optimizer."
       }
     ],
     "SGD": [
@@ -993,6 +1060,28 @@
         "receiver": "SGD",
         "signature": "SGD.step() : void",
         "parameters": [],
+        "documentation": "Member of SGD."
+      },
+      {
+        "name": "stateArrays",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "SGD",
+        "signature": "SGD.stateArrays() : List[Variable]",
+        "parameters": [],
+        "documentation": "Member of SGD."
+      },
+      {
+        "name": "restoreState",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "SGD",
+        "signature": "SGD.restoreState(sources : List[Variable]) : void",
+        "parameters": [
+          "sources : List[Variable]"
+        ],
         "documentation": "Member of SGD."
       }
     ],
@@ -1006,6 +1095,28 @@
         "signature": "Adam.step() : void",
         "parameters": [],
         "documentation": "Member of Adam."
+      },
+      {
+        "name": "stateArrays",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Adam",
+        "signature": "Adam.stateArrays() : List[Variable]",
+        "parameters": [],
+        "documentation": "Member of Adam."
+      },
+      {
+        "name": "restoreState",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Adam",
+        "signature": "Adam.restoreState(sources : List[Variable]) : void",
+        "parameters": [
+          "sources : List[Variable]"
+        ],
+        "documentation": "Member of Adam."
       }
     ],
     "AdamW": [
@@ -1017,6 +1128,28 @@
         "receiver": "AdamW",
         "signature": "AdamW.step() : void",
         "parameters": [],
+        "documentation": "Member of AdamW."
+      },
+      {
+        "name": "stateArrays",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "AdamW",
+        "signature": "AdamW.stateArrays() : List[Variable]",
+        "parameters": [],
+        "documentation": "Member of AdamW."
+      },
+      {
+        "name": "restoreState",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "AdamW",
+        "signature": "AdamW.restoreState(sources : List[Variable]) : void",
+        "parameters": [
+          "sources : List[Variable]"
+        ],
         "documentation": "Member of AdamW."
       }
     ],
@@ -1030,6 +1163,28 @@
         "signature": "RMSprop.step() : void",
         "parameters": [],
         "documentation": "Member of RMSprop."
+      },
+      {
+        "name": "stateArrays",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "RMSprop",
+        "signature": "RMSprop.stateArrays() : List[Variable]",
+        "parameters": [],
+        "documentation": "Member of RMSprop."
+      },
+      {
+        "name": "restoreState",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "RMSprop",
+        "signature": "RMSprop.restoreState(sources : List[Variable]) : void",
+        "parameters": [
+          "sources : List[Variable]"
+        ],
+        "documentation": "Member of RMSprop."
       }
     ],
     "Adagrad": [
@@ -1041,6 +1196,28 @@
         "receiver": "Adagrad",
         "signature": "Adagrad.step() : void",
         "parameters": [],
+        "documentation": "Member of Adagrad."
+      },
+      {
+        "name": "stateArrays",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Adagrad",
+        "signature": "Adagrad.stateArrays() : List[Variable]",
+        "parameters": [],
+        "documentation": "Member of Adagrad."
+      },
+      {
+        "name": "restoreState",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Adagrad",
+        "signature": "Adagrad.restoreState(sources : List[Variable]) : void",
+        "parameters": [
+          "sources : List[Variable]"
+        ],
         "documentation": "Member of Adagrad."
       }
     ],
@@ -1054,6 +1231,28 @@
         "signature": "Adadelta.step() : void",
         "parameters": [],
         "documentation": "Member of Adadelta."
+      },
+      {
+        "name": "stateArrays",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Adadelta",
+        "signature": "Adadelta.stateArrays() : List[Variable]",
+        "parameters": [],
+        "documentation": "Member of Adadelta."
+      },
+      {
+        "name": "restoreState",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Adadelta",
+        "signature": "Adadelta.restoreState(sources : List[Variable]) : void",
+        "parameters": [
+          "sources : List[Variable]"
+        ],
+        "documentation": "Member of Adadelta."
       }
     ],
     "Adamax": [
@@ -1066,6 +1265,64 @@
         "signature": "Adamax.step() : void",
         "parameters": [],
         "documentation": "Member of Adamax."
+      },
+      {
+        "name": "stateArrays",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Adamax",
+        "signature": "Adamax.stateArrays() : List[Variable]",
+        "parameters": [],
+        "documentation": "Member of Adamax."
+      },
+      {
+        "name": "restoreState",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Adamax",
+        "signature": "Adamax.restoreState(sources : List[Variable]) : void",
+        "parameters": [
+          "sources : List[Variable]"
+        ],
+        "documentation": "Member of Adamax."
+      }
+    ],
+    "Scheduler": [
+      {
+        "name": "learningRate",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Scheduler",
+        "signature": "Scheduler.learningRate(optimizer : Optimizer) : double",
+        "parameters": [
+          "optimizer : Optimizer"
+        ],
+        "documentation": "Member of Scheduler."
+      },
+      {
+        "name": "steps",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Scheduler",
+        "signature": "Scheduler.steps() : Int",
+        "parameters": [],
+        "documentation": "Member of Scheduler."
+      },
+      {
+        "name": "step",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Scheduler",
+        "signature": "Scheduler.step(mut optimizer : Optimizer) : void",
+        "parameters": [
+          "mut optimizer : Optimizer"
+        ],
+        "documentation": "Member of Scheduler."
       }
     ],
     "StepLR": [
@@ -1149,6 +1406,97 @@
           "metric : double"
         ],
         "documentation": "Member of ReduceLROnPlateau."
+      }
+    ],
+    "EarlyStopping": [
+      {
+        "name": "shouldStop",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "EarlyStopping",
+        "signature": "EarlyStopping.shouldStop(metric : double) : Bool",
+        "parameters": [
+          "metric : double"
+        ],
+        "documentation": "Member of EarlyStopping."
+      },
+      {
+        "name": "best",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "EarlyStopping",
+        "signature": "EarlyStopping.best() : double",
+        "parameters": [],
+        "documentation": "Member of EarlyStopping."
+      },
+      {
+        "name": "badEpochs",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "EarlyStopping",
+        "signature": "EarlyStopping.badEpochs() : Int",
+        "parameters": [],
+        "documentation": "Member of EarlyStopping."
+      },
+      {
+        "name": "reset",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "EarlyStopping",
+        "signature": "EarlyStopping.reset() : void",
+        "parameters": [],
+        "documentation": "Member of EarlyStopping."
+      }
+    ],
+    "Trainer": [
+      {
+        "name": "batch",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Trainer",
+        "signature": "Trainer.batch(input : Variable, target : Variable) : double",
+        "parameters": [
+          "input : Variable",
+          "target : Variable"
+        ],
+        "documentation": "Member of Trainer."
+      },
+      {
+        "name": "epoch",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Trainer",
+        "signature": "Trainer.epoch(pairs : List[(Variable, Variable)]) : double",
+        "parameters": [
+          "pairs : List[(Variable, Variable)]"
+        ],
+        "documentation": "Member of Trainer."
+      },
+      {
+        "name": "history",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Trainer",
+        "signature": "Trainer.history() : List[double]",
+        "parameters": [],
+        "documentation": "Member of Trainer."
+      },
+      {
+        "name": "step",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "receiver": "Trainer",
+        "signature": "Trainer.step() : Int",
+        "parameters": [],
+        "documentation": "Member of Trainer."
       }
     ],
     "TensorDataset": [
@@ -3863,6 +4211,17 @@
         "documentation": "Constructs a Adamax."
       }
     ],
+    "Scheduler": [
+      {
+        "name": "Scheduler",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "signature": "Scheduler() : Scheduler",
+        "parameters": [],
+        "documentation": "Constructs a Scheduler."
+      }
+    ],
     "StepLR": [
       {
         "name": "StepLR",
@@ -3945,6 +4304,94 @@
           "base : double",
           "step : Int",
           "warmupSteps : Int"
+        ],
+        "documentation": "Free function from std.kesnet.optim."
+      }
+    ],
+    "clipGradNorm": [
+      {
+        "name": "clipGradNorm",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "signature": "clipGradNorm(parameters : List[Variable], maxNorm : double) : double",
+        "parameters": [
+          "parameters : List[Variable]",
+          "maxNorm : double"
+        ],
+        "documentation": "Free function from std.kesnet.optim."
+      }
+    ],
+    "clipGradValue": [
+      {
+        "name": "clipGradValue",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "signature": "clipGradValue(parameters : List[Variable], maxValue : double) : void",
+        "parameters": [
+          "parameters : List[Variable]",
+          "maxValue : double"
+        ],
+        "documentation": "Free function from std.kesnet.optim."
+      }
+    ],
+    "EarlyStopping": [
+      {
+        "name": "EarlyStopping",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "signature": "EarlyStopping(patience : Int = 5, minDelta : double = 0.0) : EarlyStopping",
+        "parameters": [
+          "patience : Int = 5",
+          "minDelta : double = 0.0"
+        ],
+        "documentation": "Constructs a EarlyStopping."
+      }
+    ],
+    "Trainer": [
+      {
+        "name": "Trainer",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "signature": "Trainer(move model : M, move optimizer : O, move loss : L) : Trainer",
+        "parameters": [
+          "move model : M",
+          "move optimizer : O",
+          "move loss : L"
+        ],
+        "documentation": "Constructs a Trainer."
+      }
+    ],
+    "saveCheckpoint": [
+      {
+        "name": "saveCheckpoint",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "signature": "saveCheckpoint(path : String, model : Module, optimizer : Optimizer, step : Int) : void or Error with Effects",
+        "parameters": [
+          "path : String",
+          "model : Module",
+          "optimizer : Optimizer",
+          "step : Int"
+        ],
+        "documentation": "Free function from std.kesnet.optim."
+      }
+    ],
+    "loadCheckpoint": [
+      {
+        "name": "loadCheckpoint",
+        "module": "std.kesnet.optim",
+        "gated": true,
+        "named": true,
+        "signature": "loadCheckpoint(path : String, model : Module, mut optimizer : Optimizer) : Int or Error with Effects",
+        "parameters": [
+          "path : String",
+          "model : Module",
+          "mut optimizer : Optimizer"
         ],
         "documentation": "Free function from std.kesnet.optim."
       }
@@ -4133,20 +4580,15 @@
       "layers": "List[Box[dyn Network]]"
     },
     "LSTMCell": {
-      "inputInput": "Linear",
-      "inputForget": "Linear",
-      "inputCell": "Linear",
-      "inputOutput": "Linear",
-      "hiddenInput": "Linear",
-      "hiddenForget": "Linear",
-      "hiddenCell": "Linear",
-      "hiddenOutput": "Linear",
+      "inputGates": "Linear",
+      "hiddenGates": "Linear",
       "hiddenSize": "Int",
       "hasBias": "Bool"
     },
     "LSTM": {
       "cell": "LSTMCell",
-      "hiddenSize": "Int"
+      "hiddenSize": "Int",
+      "inputSize": "Int"
     },
     "GRUCell": {
       "inputReset": "Linear",
@@ -4232,24 +4674,24 @@
       "secondMoments": "Array[Variable]",
       "steps": "Int"
     },
+    "Scheduler": {
+      "completedSteps": "Int"
+    },
     "StepLR": {
       "stepSize": "Int",
-      "gamma": "double",
-      "completed": "Int"
+      "gamma": "double"
     },
     "MultiStepLR": {
       "milestones": "List[Int]",
-      "gamma": "double",
-      "completed": "Int"
+      "gamma": "double"
     },
     "ExponentialLR": {
       "gamma": "double"
     },
     "CosineAnnealingLR": {
       "totalSteps": "Int",
-      "minimum": "double",
       "initial": "double",
-      "completed": "Int"
+      "minimum": "double"
     },
     "ReduceLROnPlateau": {
       "factor": "double",
@@ -4257,6 +4699,20 @@
       "minimum": "double",
       "best": "double",
       "waiting": "Int"
+    },
+    "EarlyStopping": {
+      "patience": "Int",
+      "minDelta": "double",
+      "bestMetric": "double",
+      "bad": "Int",
+      "started": "Bool"
+    },
+    "Trainer": {
+      "model": "M",
+      "optimizer": "O",
+      "loss": "L",
+      "losses": "Array[double]",
+      "completedSteps": "Int"
     },
     "TensorDataset": {
       "features": "DynTensor[double]",
@@ -4313,7 +4769,11 @@
     "RMSprop": "Optimizer",
     "Adagrad": "Optimizer",
     "Adadelta": "Optimizer",
-    "Adamax": "Optimizer"
+    "Adamax": "Optimizer",
+    "StepLR": "Scheduler",
+    "MultiStepLR": "Scheduler",
+    "ExponentialLR": "Scheduler",
+    "CosineAnnealingLR": "Scheduler"
   },
   "module": "std.kesnet",
   "modules": [
@@ -4423,19 +4883,15 @@
         "feedforwardDim",
         "TransformerEncoder",
         "LSTMCell",
-        "inputInput",
-        "inputForget",
-        "inputCell",
-        "inputOutput",
-        "hiddenInput",
-        "hiddenForget",
-        "hiddenCell",
-        "hiddenOutput",
+        "inputGates",
+        "hiddenGates",
         "hiddenSize",
         "step",
+        "stepProjected",
         "zeros",
         "LSTM",
         "cell",
+        "inputSize",
         "GRUCell",
         "inputReset",
         "inputUpdate",
@@ -4473,9 +4929,12 @@
         "parameters",
         "learningRate",
         "zeroGrad",
+        "currentLearningRate",
         "setLearningRate",
         "step",
         "parameterCount",
+        "stateArrays",
+        "restoreState",
         "SGD",
         "momentum",
         "weightDecay",
@@ -4498,24 +4957,45 @@
         "gradientSquares",
         "updateSquares",
         "Adamax",
+        "Scheduler",
+        "completedSteps",
         "StepLR",
         "stepSize",
         "gamma",
-        "completed",
         "lastLearningRate",
         "MultiStepLR",
         "milestones",
         "ExponentialLR",
         "CosineAnnealingLR",
         "totalSteps",
-        "minimum",
         "initial",
+        "minimum",
         "ReduceLROnPlateau",
         "factor",
         "patience",
         "best",
         "waiting",
-        "warmupRate"
+        "warmupRate",
+        "clipGradNorm",
+        "clipGradValue",
+        "EarlyStopping",
+        "minDelta",
+        "bestMetric",
+        "bad",
+        "started",
+        "shouldStop",
+        "badEpochs",
+        "reset",
+        "Trainer",
+        "model",
+        "optimizer",
+        "loss",
+        "losses",
+        "batch",
+        "epoch",
+        "history",
+        "saveCheckpoint",
+        "loadCheckpoint"
       ]
     },
     {

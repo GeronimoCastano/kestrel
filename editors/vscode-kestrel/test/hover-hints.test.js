@@ -238,9 +238,9 @@ const parameterLabels = labelsAt(providers, `${basics}function inside(a : Int) :
 assert(parameterLabels.includes('a'), 'a parameter is offered inside its function');
 
 // Import paths and selective names are completed.
-assert(labelsAt(providers, 'import std.', 'import std.'.length).includes('linalg'), 'module path completion');
-assert(labelsAt(providers, 'import std.linalg.{', 'import std.linalg.{'.length).includes('solve'), 'selective import completion');
-assert.deepStrictEqual(labelsAt(providers, 'import std.linalg as ', 'import std.linalg as '.length), [], 'an alias position offers no names');
+assert(labelsAt(providers, 'import std.', 'import std.'.length).includes('numeric.linalg'), 'module path completion');
+assert(labelsAt(providers, 'import std.numeric.linalg.{', 'import std.numeric.linalg.{'.length).includes('solve'), 'selective import completion');
+assert.deepStrictEqual(labelsAt(providers, 'import std.numeric.linalg as ', 'import std.numeric.linalg as '.length), [], 'an alias position offers no names');
 
 // A record constructs by name and its fields are the parameters, so hover,
 // signature help and the parameter hints name the same fields.

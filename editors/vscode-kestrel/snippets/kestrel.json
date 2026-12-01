@@ -41,5 +41,21 @@
       "if ${1:condition} then ${2:value} else ${0:other}"
     ],
     "description": "A Kestrel if expression"
+  },
+  "Property": {
+    "prefix": "property",
+    "body": [
+      "@property",
+      "function ${1:name}(${2:value} : ${3:Int}) : Bool = ${0:true}"
+    ],
+    "description": "A Kestrel @property function, checked over generated cases"
+  },
+  "Benchmark": {
+    "prefix": "bench",
+    "body": [
+      "@bench",
+      "function ${1:name}() : ${2:Int} with Effects = ${0:1}"
+    ],
+    "description": "A Kestrel @bench function, timed by kestrel bench"
   }
 }

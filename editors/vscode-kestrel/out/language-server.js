@@ -1,0 +1,476 @@
+'use strict';
+
+// The editor side of `kestrel lsp`: one server per workspace folder, normal
+// VS Code providers in front of it, and the compiler-based providers as the
+// fallback whenever the server is off or gone.
+//
+// The protocol itself lives in lsp-client.js and lsp-transport.js, which do not
+// import VS Code. This file only turns their messages into editor objects.
+
+const vscode = require('vscode');
+const path = require('path');
+const { resolveCompiler } = require('./compiler');
+const { LanguageServerClient } = require('./lsp-client');
+const { rangeFromLsp } = require('./lsp-position');
+
+const selector = { language: 'kestrel' };
+
+const SYMBOL_KINDS = {
+  2: 'Module',
+  3: 'Namespace',
+  4: 'Package',
+  5: 'Class',
+  6: 'Method',
+  7: 'Property',
+  8: 'Field',
+  9: 'Constructor',
+  10: 'Enum',
+  11: 'Interface',
+  12: 'Function',
+  13: 'Variable',
+  14: 'Constant',
+  15: 'String',
+  16: 'Number',
+  17: 'Boolean',
+  18: 'Array',
+  19: 'Object',
+  20: 'Key',
+  21: 'Null',
+  22: 'EnumMember',
+  23: 'Struct',
+  24: 'Event',
+  25: 'Operator',
+  26: 'TypeParameter'
+};
+
+const COMPLETION_KINDS = {
+  1: 'Text',
+  2: 'Method',
+  3: 'Function',
+  4: 'Constructor',
+  5: 'Field',
+  6: 'Variable',
+  7: 'Class',
+  8: 'Interface',
+  9: 'Module',
+  10: 'Property',
+  11: 'Unit',
+  12: 'Value',
+  13: 'Enum',
+  14: 'Keyword',
+  15: 'Snippet',
+  16: 'Color',
+  17: 'File',
+  18: 'Reference',
+  19: 'Folder',
+  20: 'EnumMember',
+  21: 'Constant',
+  22: 'Struct',
+  23: 'Event',
+  24: 'Operator',
+  25: 'TypeParameter'
+};
+
+function isLspDocument(document) {
+  if (!document || document.languageId !== 'kestrel') return false;
+  const scheme = (document.uri && document.uri.scheme) || 'file';
+  return scheme === 'file' && !document.notebook;
+}
+
+function folderPath(folder) {
+  return (folder && folder.uri && (folder.uri.fsPath || folder.uri.path)) || '';
+}
+
+function setupLanguageServer(context) {
+  const diagnostics = vscode.languages.createDiagnosticCollection('kestrel-lsp');
+  let log = null;
+  try {
+    log = vscode.window.createOutputChannel('Kestrel Language Server');
+  } catch (error) {
+    log = null;
+  }
+
+  let client = null;
+  let state = 'stopped';
+  let starting = null;
+  let root = '';
+  const runningListeners = new Set();
+
+  function setting(key, fallback) {
+    try {
+      const value = vscode.workspace.getConfiguration('kestrel').get(key);
+      return value === undefined ? fallback : value;
+    } catch (error) {
+      return fallback;
+    }
+  }
+
+  function appendLog(text) {
+    if (log && text) log.appendLine(text);
+  }
+
+  function running() {
+    return state === 'running' && client !== null;
+  }
+
+  function active(document) {
+    return running() && isLspDocument(document);
+  }
+
+  function setState(next) {
+    if (state === next) return;
+    state = next;
+    for (const listener of [...runningListeners]) {
+      try {
+        listener(next === 'running');
+      } catch (error) {
+        // A broken listener must not take the server down.
+      }
+    }
+  }
+
+  function clearDiagnostics() {
+    if (typeof diagnostics.clear === 'function') {
+      diagnostics.clear();
+      return;
+    }
+    for (const document of vscode.workspace.textDocuments || []) {
+      try {
+        diagnostics.delete(document.uri);
+      } catch (error) {
+        // The collection may already be disposed.
+      }
+    }
+  }
+
+  function clearDocument(document) {
+    try {
+      diagnostics.delete(document.uri);
+    } catch (error) {
+      // The collection may already be disposed.
+    }
+  }
+
+  function receiveDiagnostics(params) {
+    const text = params && params.uri;
+    if (!text) return;
+    let uri;
+    try {
+      if (typeof vscode.Uri.parse === 'function') uri = vscode.Uri.parse(text);
+      else if (typeof vscode.Uri.file === 'function') uri = vscode.Uri.file(text.replace(/^file:\/\//, ''));
+      else return;
+    } catch (error) {
+      return;
+    }
+    diagnostics.set(uri, (params.diagnostics || []).map(toDiagnostic));
+  }
+
+  function toDiagnostic(item) {
+    const range = rangeFromLsp(item.range);
+    const found = new vscode.Diagnostic(
+      new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character),
+      item.message || '',
+      severityOf(item.severity)
+    );
+    if (item.code !== undefined && item.code !== null) found.code = item.code;
+    found.source = item.source || 'kestrel';
+    return found;
+  }
+
+  function severityOf(severity) {
+    const kinds = vscode.DiagnosticSeverity || {};
+    switch (severity) {
+      case 1: return kinds.Error;
+      case 2: return kinds.Warning;
+      case 3: return kinds.Information === undefined ? kinds.Warning : kinds.Information;
+      case 4: return kinds.Hint === undefined ? kinds.Warning : kinds.Hint;
+      default: return kinds.Error;
+    }
+  }
+
+  function commandForServer() {
+    return resolveCompiler(setting('compilerPath', '') || '').command;
+  }
+
+  function folderFor(document) {
+    const folders = Array.isArray(vscode.workspace.workspaceFolders) ? vscode.workspace.workspaceFolders : [];
+    if (!folders.length) return null;
+    if (document && typeof vscode.workspace.getWorkspaceFolder === 'function') {
+      try {
+        const found = vscode.workspace.getWorkspaceFolder(document.uri);
+        if (found) return found;
+      } catch (error) {
+        // Fall through to the first folder.
+      }
+    }
+    return folders[0];
+  }
+
+  function sendOpen(document) {
+    if (!client || !running() || !isLspDocument(document)) return;
+    try {
+      client.didOpen(document.uri.toString(), document.getText(), document.languageId, document.version || 1);
+    } catch (error) {
+      appendLog(`Could not open ${document.uri.toString()} in kestrel lsp: ${error.message}`);
+    }
+  }
+
+  function syncOpenDocuments() {
+    for (const document of vscode.workspace.textDocuments || []) sendOpen(document);
+  }
+
+  function start() {
+    if (starting) return starting;
+    if (!setting('useLanguageServer', true)) return Promise.resolve(false);
+    const folder = folderFor(undefined);
+    const nextRoot = folderPath(folder);
+    if (!nextRoot) return Promise.resolve(false);
+    const command = commandForServer();
+    const next = new LanguageServerClient({
+      command,
+      root: nextRoot,
+      onDiagnostics: receiveDiagnostics,
+      onLog: appendLog,
+      onExit: info => {
+        if (client !== next) return;
+        client = null;
+        setState('stopped');
+        clearDiagnostics();
+        if (info && info.error) {
+          appendLog(`kestrel lsp stopped; using the compiler directly: ${info.error.message}`);
+        }
+      }
+    });
+    client = next;
+    root = nextRoot;
+    state = 'starting';
+    starting = next
+      .start()
+      .then(() => {
+        starting = null;
+        if (client !== next) return false;
+        setState('running');
+        syncOpenDocuments();
+        return true;
+      })
+      .catch(error => {
+        starting = null;
+        if (client === next) client = null;
+        setState('stopped');
+        appendLog(`Could not start kestrel lsp at ${command}: ${error.message}`);
+        return false;
+      });
+    return starting;
+  }
+
+  async function stop() {
+    const current = client;
+    client = null;
+    root = '';
+    setState('stopped');
+    clearDiagnostics();
+    if (current) {
+      try {
+        await current.shutdown();
+      } catch (error) {
+        appendLog(`Could not stop kestrel lsp cleanly: ${error.message}`);
+      }
+    }
+  }
+
+  async function restart() {
+    await stop();
+    return start();
+  }
+
+  function hoverText(contents) {
+    if (!contents) return '';
+    if (typeof contents === 'string') return contents;
+    if (Array.isArray(contents)) return contents.map(hoverText).filter(Boolean).join('\n\n');
+    if (typeof contents.value === 'string') return contents.value;
+    return '';
+  }
+
+  function completionItem(item) {
+    const name = COMPLETION_KINDS[item.kind] || 'Text';
+    const kind = vscode.CompletionItemKind[name] === undefined
+      ? vscode.CompletionItemKind.Text
+      : vscode.CompletionItemKind[name];
+    const found = new vscode.CompletionItem(item.label, kind);
+    found.detail = item.detail;
+    if (item.documentation) {
+      found.documentation = new vscode.MarkdownString(hoverText(item.documentation));
+    }
+    if (item.insertText) found.insertText = item.insertText;
+    if (item.sortText) found.sortText = item.sortText;
+    return found;
+  }
+
+  function symbolOf(item) {
+    const name = SYMBOL_KINDS[item.kind] || 'Variable';
+    const kind = vscode.SymbolKind[name] === undefined ? vscode.SymbolKind.Variable : vscode.SymbolKind[name];
+    if (item.location) {
+      const location = rangeFromLsp(item.location.range);
+      const range = new vscode.Range(location.start.line, location.start.character, location.end.line, location.end.character);
+      return new vscode.DocumentSymbol(item.name || '', '', kind, range, range);
+    }
+    const range = rangeFromLsp(item.range);
+    const selection = rangeFromLsp(item.selectionRange || item.range);
+    return new vscode.DocumentSymbol(
+      item.name || '',
+      item.detail || '',
+      kind,
+      new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character),
+      new vscode.Range(selection.start.line, selection.start.character, selection.end.line, selection.end.character)
+    );
+  }
+
+  const disposables = [];
+  function register(value) {
+    if (value) disposables.push(value);
+    return value;
+  }
+
+  register(vscode.languages.registerHoverProvider(selector, {
+    async provideHover(document, position) {
+      if (!active(document)) return null;
+      try {
+        const result = await client.request('textDocument/hover', {
+          textDocument: { uri: document.uri.toString() },
+          position: { line: position.line, character: position.character }
+        });
+        const markdown = hoverText(result && result.contents);
+        if (!markdown) return null;
+        const range = result.range ? rangeFromLsp(result.range) : null;
+        return new vscode.Hover(
+          new vscode.MarkdownString(markdown),
+          range ? new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character) : undefined
+        );
+      } catch (error) {
+        return null;
+      }
+    }
+  }));
+
+  register(vscode.languages.registerCompletionItemProvider(selector, {
+    async provideCompletionItems(document, position) {
+      if (!active(document)) return null;
+      try {
+        const result = await client.request('textDocument/completion', {
+          textDocument: { uri: document.uri.toString() },
+          position: { line: position.line, character: position.character }
+        });
+        const items = Array.isArray(result) ? result : (result && result.items) || [];
+        if (!items.length) return null;
+        return items.map(completionItem);
+      } catch (error) {
+        return null;
+      }
+    }
+  }, '.'));
+
+  register(vscode.languages.registerDocumentSymbolProvider(selector, {
+    async provideDocumentSymbols(document) {
+      if (!active(document)) return null;
+      try {
+        const result = await client.request('textDocument/documentSymbol', {
+          textDocument: { uri: document.uri.toString() }
+        });
+        const items = Array.isArray(result) ? result : [];
+        return items.length ? items.map(symbolOf) : null;
+      } catch (error) {
+        return null;
+      }
+    }
+  }));
+
+  register(vscode.languages.registerDocumentFormattingEditProvider(selector, {
+    async provideDocumentFormattingEdits(document, options) {
+      if (!active(document)) return null;
+      try {
+        const result = await client.request('textDocument/formatting', {
+          textDocument: { uri: document.uri.toString() },
+          options: {
+            tabSize: (options && options.tabSize) || 2,
+            insertSpaces: options ? options.insertSpaces !== false : true
+          }
+        });
+        if (!Array.isArray(result) || !result.length) return null;
+        return result.map(edit => {
+          const range = rangeFromLsp(edit.range);
+          return new vscode.TextEdit(
+            new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character),
+            edit.newText
+          );
+        });
+      } catch (error) {
+        return null;
+      }
+    }
+  }));
+
+  function listen(value) {
+    if (value) context.subscriptions.push(value);
+  }
+
+  listen(diagnostics);
+  if (log) listen(log);
+  for (const disposable of disposables) listen(disposable);
+
+  listen(vscode.workspace.onDidOpenTextDocument(document => sendOpen(document)));
+  listen(vscode.workspace.onDidChangeTextDocument(event => {
+    if (!client || !running() || !isLspDocument(event.document)) return;
+    try {
+      client.didChange(event.document.uri.toString(), event.document.getText(), event.document.version || 1);
+    } catch (error) {
+      appendLog(`Could not update ${event.document.uri.toString()}: ${error.message}`);
+    }
+  }));
+  listen(vscode.workspace.onDidCloseTextDocument(document => {
+    clearDocument(document);
+    if (!client || !running() || !isLspDocument(document)) return;
+    try {
+      client.didClose(document.uri.toString());
+    } catch (error) {
+      // The server will clear the list when it notices the closed input.
+    }
+  }));
+  listen(vscode.workspace.onDidChangeConfiguration(event => {
+    if (!event || typeof event.affectsConfiguration !== 'function') return;
+    if (event.affectsConfiguration('kestrel.useLanguageServer') || event.affectsConfiguration('kestrel.compilerPath')) {
+      restart();
+    }
+  }));
+  listen(vscode.workspace.onDidChangeWorkspaceFolders ? vscode.workspace.onDidChangeWorkspaceFolders(() => {
+    const next = folderPath(folderFor(undefined));
+    if (next !== root) restart();
+  }) : null);
+
+  context.subscriptions.push({ dispose: () => { stop(); } });
+  start();
+
+  return {
+    active,
+    running,
+    onRunningChange(listener) {
+      runningListeners.add(listener);
+      return () => runningListeners.delete(listener);
+    },
+    restart,
+    stop,
+    dispose() {
+      for (const disposable of disposables) {
+        try {
+          disposable.dispose();
+        } catch (error) {
+          // Already disposed.
+        }
+      }
+      disposables.length = 0;
+      runningListeners.clear();
+      stop();
+    }
+  };
+}
+
+module.exports = { setupLanguageServer, isLspDocument };

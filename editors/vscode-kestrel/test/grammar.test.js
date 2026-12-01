@@ -43,6 +43,17 @@ for (const glyph of ['←', '→', '∈', '⋃', '⋂']) {
   assert(operators.test(glyph), `${glyph} is an operator`);
 }
 
+// The attributes that change what a declaration means are their own token, and
+// the specific rule runs before the catch-all annotation rule.
+assert(includes.includes('#attributes'));
+assert(includes.indexOf('#attributes') < includes.indexOf('#annotations'));
+const attributes = grammar.repository.attributes.patterns;
+const attribute = new RegExp(attributes[0].match);
+for (const word of ['@test', '@skip', '@property', '@bench', '@override', '@simp']) {
+  assert(attribute.test(word), `${word} is an attribute`);
+}
+assert(!attribute.test('@documented'), 'an unknown attribute falls through to the annotation rule');
+
 console.log('kestrel grammar tests pass');
 
 // Value declarations and constants use the same theme scope as ordinary variables.

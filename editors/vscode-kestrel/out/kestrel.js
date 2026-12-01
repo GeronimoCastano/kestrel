@@ -1589,7 +1589,7 @@ function importContext(text, offset) {
     return { kind: 'module', prefix: trimmed, start: prefixStart, end: offset };
   }
   // The standard modules are leaves today, but a dotted path may name a module
-  // or a member of one. `import std.linalg.` and `import std.linalg.in` offer
+  // or a member of one. `import std.numeric.linalg.` and `import std.numeric.linalg.in` offer
   // the module's exported names, inserted inside `{...}`.
   const modulePaths = modules.modules.map(module => module.path);
   const trailingDot = trimmed.endsWith('.');
