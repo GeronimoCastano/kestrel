@@ -424,6 +424,7 @@ and the Visual Studio Build Tools are on `PATH`.
 | `kestrel session` | Keep values alive between entries |
 | `kestrel notebook` | Jupyter kernel for `.kes` cells |
 | `kestrel serve` | Editor server behind the VS Code extension |
+| `kestrel lsp` | Language Server Protocol over stdio, for any LSP editor |
 | `kestrel goals FILE --line N --column N` | Print the proof goals at a position |
 | `kestrel parse` / `kestrel tokens` | Stop after the grammar / after the lexer |
 | `kestrel fetch` / `kestrel update` | Dependencies pinned in `kestrel.lock` (not the compiler) |
@@ -514,6 +515,10 @@ it works right after an install without restarting the editor.
 From a checkout, `./editors/install-vscode-extension.sh` builds and installs it.
 [docs/editors/vscode.md](docs/editors/vscode.md) covers the compiler path, Code
 Runner, tasks, the settings that matter and troubleshooting.
+
+`kestrel lsp` is a language server over stdio: diagnostics,
+formatting, an outline, hover and completion for any LSP client. The
+[docs page](docs/editors/lsp.md) lists what it answers and has a Neovim setup.
 
 `kestrel notebook` backs a Jupyter kernel. Each cell is one session entry, only
 the last expression displays, and completion knows about `DataFrame`, `Series`
