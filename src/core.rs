@@ -11634,6 +11634,51 @@ impl<'a, 'b> Builder<'a, 'b> {
                 callable: None,
             });
         }
+        // A record update builds a new record the same way: each named field takes its argument
+        // and every other field copies or moves out of the receiver (record update).
+        if let Callable::Builtin(name) = &selected.target
+            && name.starts_with("kestrel.record-update.")
+            && let Some(value) = receiver.as_ref()
+        {
+            let native = self.native_type(&result_type, node)?;
+            let Ty::Record(id) = native else {
+                return self.unsupported(node, "this record update");
+            };
+            let fields = self.compiler.layouts[id].fields.clone();
+            let object = self.local(native, false, true);
+            for (index, field) in fields.iter().enumerate() {
+                let rhs = if let Some(position) =
+                    selected.signature.parameters.iter().position(|parameter| {
+                        parameter.name.as_deref() == Some(field.name.as_str())
+                    }) {
+                    self.transfer(arguments[position].clone(), field.ty, node)?
+                } else {
+                    let carried = Value {
+                        keepalive: value.keepalive.clone(),
+                        atom: Atom::Field(Box::new(value.atom.clone()), index, field.ty),
+                        native: field.ty,
+                        ty: self.compiler.source_type(field.ty),
+                        temporary: false,
+                        callable: None,
+                    };
+                    self.transfer(carried, field.ty, node)?
+                };
+                self.code.push(Statement::Store(
+                    Atom::Field(Box::new(Atom::Slot(object)), index, field.ty),
+                    field.ty,
+                    rhs,
+                    self.location(node),
+                ));
+            }
+            return Ok(Value {
+                keepalive: BTreeSet::new(),
+                atom: Atom::Slot(object),
+                native,
+                ty: result_type.clone(),
+                temporary: true,
+                callable: None,
+            });
+        }
         if let Callable::Builtin(name) = &selected.target
             && let Some(value) = receiver.as_ref()
             && let Some(id) = self.compiler.bigint_layout(value.native)
