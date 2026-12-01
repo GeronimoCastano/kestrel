@@ -184,3 +184,64 @@ print("interval: " + low.text() + " " + high.text())
         "calibrated small: true\noverconfident large: true\nhalf width sane: true\ncoverage close: true\nwrapped width: true\nwrapped close: true\nthreshold exact: true\nmembers: 2\nfirst: 0\nsecond: 2\nscore exact: true\ninterval: 0.5 1.5\n"
     );
 }
+
+#[test]
+fn metropolis_chains_recover_a_standard_normal_and_repeat() {
+    let output = run_program(
+        r#"
+import std.ml.{Chains, metropolis}
+import std.math
+import std.random.{Rng}
+
+// Standard normal target, written as an unnormalised log density.
+function logNormal(theta : List[double]) : double {
+    let value := theta.at(0)
+    return -0.5 * value * value
+}
+
+let first := Rng.seeded(31)
+let chain := metropolis(logNormal, [0.0], 6000, 1000, 1.0, first)
+print("length: " + chain.length().text())
+print("dimension: " + chain.dimension().text())
+print("mean close: " + (chain.mean().at(0).abs() < 0.1).text())
+print("sd close: " + ((chain.sd().at(0) - 1.0).abs() < 0.1).text())
+print("acceptance sane: " + (chain.acceptance() > 0.2 && chain.acceptance() < 0.8).text())
+print("quantiles: " + ((chain.quantile(0, 0.025) < -1.5) && (chain.quantile(0, 0.975) > 1.5)).text())
+print("trace length: " + (chain.trace(0).length() == chain.length()).text())
+print("summary lines: " + (chain.summary().length() == 2).text())
+
+// The same seed gives the same chain.
+let second := Rng.seeded(31)
+let repeat := metropolis(logNormal, [0.0], 6000, 1000, 1.0, second)
+print("repeat mean: " + (repeat.mean().at(0) == chain.mean().at(0)).text())
+print("repeat acceptance: " + (repeat.acceptance() == chain.acceptance()).text())
+
+// Two parameters, a correlated target.
+function logBivariate(theta : List[double]) : double {
+    let first := theta.at(0)
+    let second := theta.at(1)
+    return -0.5 * (first * first + second * second)
+}
+let third := Rng.seeded(8)
+let bivariate := metropolis(logBivariate, [0.0, 0.0], 4000, 500, 1.0, third)
+print("dimension two: " + (bivariate.dimension() == 2).text())
+print("two means: " + ((bivariate.mean().at(0).abs() < 0.15 && bivariate.mean().at(1).abs() < 0.15)).text())
+
+// A target that is not finite outside the unit interval keeps the chain there.
+function square(theta : List[double]) : double {
+    let value := theta.at(0)
+    if value.abs() > 1.0 {
+        return -1.0 / 0.0
+    }
+    return 0.0
+}
+let fourth := Rng.seeded(4)
+let bounded := metropolis(square, [0.0], 2000, 200, 1.0, fourth)
+print("bounded: " + (bounded.quantile(0, 0.0) >= -1.0 && bounded.quantile(0, 1.0) <= 1.0).text())
+"#,
+    );
+    assert_eq!(
+        output,
+        "length: 5000\ndimension: 1\nmean close: true\nsd close: true\nacceptance sane: true\nquantiles: true\ntrace length: true\nsummary lines: true\nrepeat mean: true\nrepeat acceptance: true\ndimension two: true\ntwo means: true\nbounded: true\n"
+    );
+}

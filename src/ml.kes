@@ -1551,3 +1551,175 @@ public function conformalRegressor(
     let residuals := (calibrationY - predictions).map(value => value.abs())
     return ConformalRegressor(predictor, conformalQuantile(residuals, alpha))
 }
+
+// ---------------------------------------------------------------------------
+// Bayesian inference
+// ---------------------------------------------------------------------------
+
+// The kept states of one chain, one row per step and one column per parameter.
+public class Chains {
+    private var samples : DynTensor[double]
+    private var accepted : Int
+    private var proposed : Int
+
+    new(move samples : DynTensor[double], accepted : Int, proposed : Int) {
+        this.samples = samples
+        this.accepted = accepted
+        this.proposed = proposed
+    }
+
+    public function length() : Int {
+        if this.samples.shape().length() < 2 {
+            return 0
+        }
+        return this.samples.shape()[0]
+    }
+
+    public function dimension() : Int {
+        if this.samples.shape().length() < 2 {
+            return 0
+        }
+        return this.samples.shape()[1]
+    }
+
+    public function trace(parameter : Int) : List[double] {
+        let count := this.length()
+        if count == 0 || parameter < 0 || parameter >= this.dimension() {
+            return []
+        }
+        return this.samples[0:count, parameter].toList()
+    }
+
+    public function mean() : List[double] {
+        if this.length() == 0 {
+            return []
+        }
+        return stats.mean(this.samples, axis = 0).toList()
+    }
+
+    // The sample standard deviation, dividing by one less than the count.
+    public function sd() : List[double] {
+        let count := this.length()
+        if count == 0 {
+            return []
+        }
+        let centers := this.mean()
+        let mut deviations : Array[double] = Array([])
+        for (let parameter = 0; parameter < this.dimension(); parameter++) {
+            let center := centers.at(parameter)
+            let mut total := 0.0
+            for (let index = 0; index < count; index++) {
+                let difference := this.samples[index, parameter] - center
+                total = total + difference * difference
+            }
+            let denominator := if count > 1 then (count - 1).toDouble() else 1.0
+            deviations.append((total / denominator).sqrt())
+        }
+        return deviations.toList()
+    }
+
+    public function quantile(parameter : Int, q : double) : double {
+        let values := this.trace(parameter).sorted()
+        let count := values.length()
+        if count == 0 {
+            return 0.0
+        }
+        let clipped := if q < 0.0 then 0.0 else if q > 1.0 then 1.0 else q
+        let scaled := clipped * (count - 1).toDouble()
+        let mut index := 0
+        while index + 1 < count && scaled >= (index + 1).toDouble() {
+            index++
+        }
+        let lower := values.at(index)
+        if index + 1 >= count {
+            return lower
+        }
+        let upper := values.at(index + 1)
+        return lower + (upper - lower) * (scaled - index.toDouble())
+    }
+
+    public function acceptance() : double {
+        if this.proposed == 0 {
+            return 0.0
+        }
+        return this.accepted.toDouble() / this.proposed.toDouble()
+    }
+
+    public function summary() : List[String] {
+        let mut lines : List[String] = []
+        if this.length() > 0 {
+            let centers := this.mean()
+            let deviations := this.sd()
+            for (let parameter : Int in range(this.dimension())) {
+                let lower := this.quantile(parameter, 0.025)
+                let upper := this.quantile(parameter, 0.975)
+                let mut line := "parameter " + parameter.text() + ": mean "
+                line = line + centers.at(parameter).text() + ", sd "
+                line = line + deviations.at(parameter).text()
+                line = line + ", 95% interval [" + lower.text() + ", " + upper.text() + "]"
+                lines = lines.concat([line])
+            }
+        }
+        let acceptance := "acceptance " + this.acceptance().text()
+        lines = lines.concat([acceptance + " over " + this.length().text() + " kept steps"])
+        return lines
+    }
+}
+
+// Metropolis-Hastings with symmetric Gaussian proposals. The target is an
+// unnormalised log density, so it may be shifted by any constant. A proposal
+// that lands where the target is not finite is rejected, and so is the starting
+// point; the chain keeps the last finite state.
+public function metropolis(
+    target : (List[double]) -> double,
+    start : List[double],
+    steps : Int = 10000,
+    burnIn : Int = 1000,
+    proposalScale : double = 0.1,
+    mut rng : Rng,
+) : Chains {
+    let dimension := start.length()
+    let total := if steps < 1 then 1 else steps
+    let burn := if burnIn < 0 then 0 else if burnIn > total then total else burnIn
+    if dimension == 0 {
+        return Chains(Tensor.filled((0, 0), 0.0), 0, 0)
+    }
+    let mut current := start
+    let mut currentScore := target(current)
+    let mut accepted := 0
+    let mut kept := 0
+    let mut values : Array[double] = Array([])
+    for (let step = 0; step < total; step++) {
+        let mut proposal : Array[double] = Array([])
+        for (let parameter = 0; parameter < dimension; parameter++) {
+            let drift := rng.normal(0.0, proposalScale)
+            proposal.append(current.at(parameter) + drift)
+        }
+        let candidate := proposal.toList()
+        let candidateScore := target(candidate)
+        let mut keep := false
+        if candidateScore.isFinite() {
+            let ratio := candidateScore - currentScore
+            if ratio >= 0.0 {
+                keep = true
+            } else if rng.uniform(0.0, 1.0) < math.exp(ratio) {
+                keep = true
+            }
+        }
+        if keep {
+            current = candidate
+            currentScore = candidateScore
+            accepted++
+        }
+        if step >= burn {
+            for (let parameter = 0; parameter < dimension; parameter++) {
+                values.append(current.at(parameter))
+            }
+            kept++
+        }
+    }
+    if kept == 0 {
+        return Chains(Tensor.filled((0, dimension), 0.0), accepted, total)
+    }
+    return Chains(Tensor.fromArray(values).reshape((kept, dimension)), accepted, total)
+}

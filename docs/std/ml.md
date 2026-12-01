@@ -1,8 +1,8 @@
 # std.ml
 
 Classical machine learning: preprocessing, regression, classification, trees
-and ensembles, calibration, conformal prediction, clustering, decomposition,
-splitting and metrics.
+and ensembles, calibration, conformal prediction, Bayesian inference, clustering,
+decomposition, splitting and metrics.
 
 ```kestrel
 import std.ml.{LinearRegression, StandardScaler, meanSquaredError}
@@ -164,6 +164,49 @@ print(conformalCoverage(lower, upper, testY))
 
 The lambda has to move the model into the interval, because a stored function
 value owns what it captured.
+
+## Bayesian inference
+
+`metropolis(target, start, steps, burnIn, proposalScale, rng)` runs a
+Metropolis-Hastings chain with symmetric Gaussian proposals and returns a
+`Chains`.
+
+| Member | Meaning |
+|---|---|
+| `length()` | Kept steps, the ones after the burn-in. |
+| `dimension()` | Number of parameters. |
+| `trace(parameter)` | One column of the chain. |
+| `mean()` | The mean of each parameter. |
+| `sd()` | The sample standard deviation of each parameter. |
+| `quantile(parameter, q)` | A quantile of one parameter, with linear interpolation. |
+| `acceptance()` | Accepted proposals over all proposals, burn-in included. |
+| `summary()` | One readable line per parameter, then the acceptance line. |
+
+The target is an unnormalised log density: only ratios of its values matter, so
+adding a constant to the whole target changes nothing. A proposal that lands
+where the target is not finite is rejected. `proposalScale` sets the width of
+the Gaussian proposal and must be positive; a small scale accepts nearly every
+step and explores slowly, a large one rejects most steps.
+
+```kestrel
+import std.ml.{metropolis}
+import std.random.{Rng}
+
+function logNormal(theta : List[double]) : double {
+    let value := theta.at(0)
+    return -0.5 * value * value
+}
+
+let rng := Rng.seeded(31)
+let chain := metropolis(logNormal, [0.0], 6000, 1000, 1.0, rng)
+print(chain.mean())        // near 0.0
+print(chain.sd())          // near 1.0
+print(chain.acceptance())  // 0.2 to 0.8 for a well-sized proposal
+print(chain.summary())
+```
+
+The same seed and the same start give exactly the same chain, so a run can be
+repeated.
 
 ## Clustering and decomposition
 

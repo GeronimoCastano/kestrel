@@ -42,6 +42,7 @@ let score := accuracy(y, model.predict(scaler.transform(x)))
 - `ml.RandomForestRegressor`: A random forest for regression.
 - `ml.CalibrationCurve`: A reliability curve with its expected calibration error.
 - `ml.ConformalRegressor`: A point predictor with a conformal interval.
+- `ml.Chains`: The kept states of one Metropolis chain.
 
 ### FittedStandardScaler
 
@@ -84,6 +85,7 @@ let score := accuracy(y, model.predict(scaler.transform(x)))
 | `ml.conformalThreshold` | `std.ml.conformalThreshold(scores : List[double], alpha : double) : double` | The score threshold a target coverage needs. |
 | `ml.conformalSet` | `std.ml.conformalSet(probabilities : List[double], threshold : double) : List[Int]` | The label positions whose score is at most the threshold. |
 | `ml.conformalRegressor` | `std.ml.conformalRegressor(predictor : (DynTensor[double]) -> DynTensor[double], calibrationX : DynTensor[double], calibrationY : DynTensor[double], alpha : double) : ConformalRegressor` | Wraps a point predictor with a calibrated interval. |
+| `ml.metropolis` | `std.ml.metropolis(target : (List[double]) -> double, start : List[double], steps : Int, burnIn : Int, proposalScale : double, rng : Rng) : Chains` | Runs a Metropolis-Hastings chain over an unnormalised log density. |
 | `ml.foldIndices` | `std.ml.foldIndices(count : Int, folds : Int, fold : Int) : (Array[Int], Array[Int])` | The train and test positions of one cross-validation fold. |
 | `ml.confusionMatrix` | `std.ml.confusionMatrix(actual : DynTensor[double], predicted : DynTensor[double]) : (double, double, double, double)` | The four counts of a binary classifier. |
 | `ml.precision` | `std.ml.precision(actual : DynTensor[double], predicted : DynTensor[double]) : double` | True positives over predicted positives. |
@@ -174,4 +176,17 @@ let score := accuracy(y, model.predict(scaler.transform(x)))
 | `ml.ConformalRegressor.halfWidth` | `ConformalRegressor.halfWidth() : double` | The calibrated distance from the prediction to either end. |
 | `ml.ConformalRegressor.predict` | `ConformalRegressor.predict(X : DynTensor[double]) : DynTensor[double]` | The point prediction for each row. |
 | `ml.ConformalRegressor.interval` | `ConformalRegressor.interval(X : DynTensor[double]) : (DynTensor[double], DynTensor[double])` | The lower and upper ends for each row. |
+
+### Chains
+
+| Member | Signature | What it does |
+|---|---|---|
+| `ml.Chains.length` | `Chains.length() : Int` | The number of kept steps. |
+| `ml.Chains.dimension` | `Chains.dimension() : Int` | The number of parameters. |
+| `ml.Chains.trace` | `Chains.trace(parameter : Int) : List[double]` | One column of the chain. |
+| `ml.Chains.mean` | `Chains.mean() : List[double]` | The mean of each parameter. |
+| `ml.Chains.sd` | `Chains.sd() : List[double]` | The sample standard deviation of each parameter. |
+| `ml.Chains.quantile` | `Chains.quantile(parameter : Int, q : double) : double` | A quantile of one parameter. |
+| `ml.Chains.acceptance` | `Chains.acceptance() : double` | Accepted proposals over all proposals. |
+| `ml.Chains.summary` | `Chains.summary() : List[String]` | One line per parameter, then the acceptance line. |
 
