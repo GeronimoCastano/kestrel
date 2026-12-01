@@ -546,6 +546,17 @@ impl Emitter<'_> {
                 if atoms.len() > 1 { self.atom(&atoms[1]) } else { "false".into() }
             )),
             "zeroGrad" => Ok(format!("k_ad_zero_grad({})", pointer(0)?)),
+            "__scaleGrad" => Ok(format!(
+                "k_ad_scale_grad({}, {}, {at})",
+                pointer(0)?,
+                as_double(1)?
+            )),
+            "__clampGrad" => Ok(format!(
+                "k_ad_clamp_grad({}, {}, {}, {at})",
+                pointer(0)?,
+                as_double(1)?,
+                as_double(2)?
+            )),
             "requiresGrad_" => Ok(format!(
                 "({{ k_ad_set_requires_grad({}, {}, {at}); k_variable_copy({}); }})",
                 pointer(0)?,

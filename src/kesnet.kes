@@ -26,6 +26,12 @@ public trait Network {
     function parameters() : List[Variable]
 }
 
+/// The two-argument forward pass of a loss. `Trainer` accepts any loss behind
+/// this trait, so a model and its loss can be written independently.
+public trait Loss {
+    function forward(prediction : Variable, target : Variable) : Variable
+}
+
 /// The base class for models and layers. Parameters are registered explicitly
 /// (Kestrel has no field reflection): call `addParameter` in the constructor.
 public class Module {
@@ -302,6 +308,7 @@ public class ModuleList extends Module {
 // ------------------------------------------------------------------ losses
 
 public class MSELoss {
+    has Loss
     public var reduction : String
     new(reduction : String = "mean") { this.reduction = reduction }
     public function forward(prediction : Variable, target : Variable) : Variable {
@@ -313,6 +320,7 @@ public class MSELoss {
 }
 
 public class L1Loss {
+    has Loss
     public var reduction : String
     new(reduction : String = "mean") { this.reduction = reduction }
     public function forward(prediction : Variable, target : Variable) : Variable {
@@ -323,18 +331,21 @@ public class L1Loss {
 }
 
 public class CrossEntropyLoss {
+    has Loss
     new() {}
     public function forward(logits : Variable, target : Variable) : Variable =
         logits.crossEntropy(target)
 }
 
 public class NLLLoss {
+    has Loss
     new() {}
     public function forward(logProbabilities : Variable, target : Variable) : Variable =
         logProbabilities.nllLoss(target)
 }
 
 public class BCEWithLogitsLoss {
+    has Loss
     new() {}
     public function forward(logits : Variable, target : Variable) : Variable =
         logits.binaryCrossEntropy(target)

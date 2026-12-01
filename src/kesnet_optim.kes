@@ -1,13 +1,29 @@
-// KesNet optimizers and learning-rate schedules.
+// KesNet optimizers, learning-rate schedules, gradient clipping, early
+// stopping, the training loop and checkpoints.
 
+import std.fs
+import std.kesnet.{Loss, Module, Network}
 import std.math
 //
 // Parameters are Variables, so every update is an ordinary autograd operation
 // on a leaf. Optimizers hold per-parameter state in Arrays of Variables, which
 // makes momentum and moment buffers share the parameter's native storage rules.
 
+/// The optimizer surface that a schedule or a trainer relies on. `Optimizer`
+/// implements it, and every optimizer subclass inherits the implementation, so
+/// a schedule can hold the concrete optimizer it was built from.
+public trait OptimizerLike {
+    function currentLearningRate() : double
+    mut function setLearningRate(value : double) : void
+    function zeroGrad() : void
+    mut function step() : void
+    function stateArrays() : List[Variable]
+    mut function restoreState(sources : List[Variable]) : void
+}
+
 /// Shared optimizer surface. Subclasses write `step`.
 public class Optimizer {
+    has OptimizerLike
     public var parameters : List[Variable]
     public var learningRate : double
 
@@ -20,6 +36,8 @@ public class Optimizer {
         for (parameter in this.parameters) { parameter.zeroGrad() }
     }
 
+    public function currentLearningRate() : double = this.learningRate
+
     public mut function setLearningRate(value : double) : void {
         this.learningRate = value
     }
@@ -27,6 +45,18 @@ public class Optimizer {
     public mut function step() : void {}
 
     public function parameterCount() : Int = this.parameters.length()
+
+    /// The per-parameter buffers that a checkpoint has to carry, in a stable
+    /// order. An optimizer without state returns an empty list.
+    public function stateArrays() : List[Variable] {
+        let values : Array[Variable] = Array.empty()
+        values.toList()
+    }
+
+    /// Copies buffers written by `stateArrays` back into this optimizer. The
+    /// caller passes the same list, in the same order, that `stateArrays`
+    /// returned when the checkpoint was saved.
+    public mut function restoreState(sources : List[Variable]) : void {}
 }
 
 /// Stochastic gradient descent with optional momentum, Nesterov momentum and
@@ -72,6 +102,23 @@ public class SGD extends Optimizer {
                 gradient
             }
             parameter.add_(update * (0.0 - this.learningRate))
+            index += 1
+        }
+    }
+
+    @override
+    public function stateArrays() : List[Variable] {
+        let values : Array[Variable] = Array.empty()
+        for (velocity in this.velocities) { values.append(velocity) }
+        values.toList()
+    }
+
+    @override
+    public mut function restoreState(sources : List[Variable]) : void {
+        let buffers := sources.toArray()
+        let mut index := 0
+        for (velocity in this.velocities) {
+            velocity.copy_(buffers[index])
             index += 1
         }
     }
@@ -139,6 +186,30 @@ public class Adam extends Optimizer {
             index += 1
         }
     }
+
+    @override
+    public function stateArrays() : List[Variable] {
+        let values : Array[Variable] = Array.empty()
+        for (moment in this.firstMoments) { values.append(moment) }
+        for (moment in this.secondMoments) { values.append(moment) }
+        values.append(Variable.parameter([this.steps.toDouble()].toArray()))
+        values.toList()
+    }
+
+    @override
+    public mut function restoreState(sources : List[Variable]) : void {
+        let buffers := sources.toArray()
+        let mut index := 0
+        for (moment in this.firstMoments) {
+            moment.copy_(buffers[index])
+            index += 1
+        }
+        for (moment in this.secondMoments) {
+            moment.copy_(buffers[index])
+            index += 1
+        }
+        this.steps = match buffers[index].data()[0].checkedToInt() { value => value, _ => 0 }
+    }
 }
 
 /// AdamW: Adam's moments with decoupled weight decay.
@@ -195,6 +266,30 @@ public class AdamW extends Optimizer {
             parameter.add_((correctedFirst / denominator) * (0.0 - this.learningRate))
             index += 1
         }
+    }
+
+    @override
+    public function stateArrays() : List[Variable] {
+        let values : Array[Variable] = Array.empty()
+        for (moment in this.firstMoments) { values.append(moment) }
+        for (moment in this.secondMoments) { values.append(moment) }
+        values.append(Variable.parameter([this.steps.toDouble()].toArray()))
+        values.toList()
+    }
+
+    @override
+    public mut function restoreState(sources : List[Variable]) : void {
+        let buffers := sources.toArray()
+        let mut index := 0
+        for (moment in this.firstMoments) {
+            moment.copy_(buffers[index])
+            index += 1
+        }
+        for (moment in this.secondMoments) {
+            moment.copy_(buffers[index])
+            index += 1
+        }
+        this.steps = match buffers[index].data()[0].checkedToInt() { value => value, _ => 0 }
     }
 }
 
@@ -253,6 +348,28 @@ public class RMSprop extends Optimizer {
             index += 1
         }
     }
+
+    @override
+    public function stateArrays() : List[Variable] {
+        let values : Array[Variable] = Array.empty()
+        for (square in this.squares) { values.append(square) }
+        for (velocity in this.velocities) { values.append(velocity) }
+        values.toList()
+    }
+
+    @override
+    public mut function restoreState(sources : List[Variable]) : void {
+        let buffers := sources.toArray()
+        let mut index := 0
+        for (square in this.squares) {
+            square.copy_(buffers[index])
+            index += 1
+        }
+        for (velocity in this.velocities) {
+            velocity.copy_(buffers[index])
+            index += 1
+        }
+    }
 }
 
 /// Adagrad: accumulated squared gradients, one per parameter.
@@ -284,6 +401,23 @@ public class Adagrad extends Optimizer {
             let square := this.squares[index]
             square.add_(gradient * gradient)
             parameter.add_((gradient / (square.sqrt() + this.epsilon)) * (0.0 - this.learningRate))
+            index += 1
+        }
+    }
+
+    @override
+    public function stateArrays() : List[Variable] {
+        let values : Array[Variable] = Array.empty()
+        for (square in this.squares) { values.append(square) }
+        values.toList()
+    }
+
+    @override
+    public mut function restoreState(sources : List[Variable]) : void {
+        let buffers := sources.toArray()
+        let mut index := 0
+        for (square in this.squares) {
+            square.copy_(buffers[index])
             index += 1
         }
     }
@@ -333,6 +467,28 @@ public class Adadelta extends Optimizer {
             updateSquare.mul_(this.rho)
             updateSquare.add_((delta * delta) * (1.0 - this.rho))
             parameter.add_(delta * (0.0 - this.learningRate))
+            index += 1
+        }
+    }
+
+    @override
+    public function stateArrays() : List[Variable] {
+        let values : Array[Variable] = Array.empty()
+        for (square in this.gradientSquares) { values.append(square) }
+        for (square in this.updateSquares) { values.append(square) }
+        values.toList()
+    }
+
+    @override
+    public mut function restoreState(sources : List[Variable]) : void {
+        let buffers := sources.toArray()
+        let mut index := 0
+        for (square in this.gradientSquares) {
+            square.copy_(buffers[index])
+            index += 1
+        }
+        for (square in this.updateSquares) {
+            square.copy_(buffers[index])
             index += 1
         }
     }
@@ -391,6 +547,30 @@ public class Adamax extends Optimizer {
         }
     }
 
+    @override
+    public function stateArrays() : List[Variable] {
+        let values : Array[Variable] = Array.empty()
+        for (moment in this.firstMoments) { values.append(moment) }
+        for (moment in this.secondMoments) { values.append(moment) }
+        values.append(Variable.parameter([this.steps.toDouble()].toArray()))
+        values.toList()
+    }
+
+    @override
+    public mut function restoreState(sources : List[Variable]) : void {
+        let buffers := sources.toArray()
+        let mut index := 0
+        for (moment in this.firstMoments) {
+            moment.copy_(buffers[index])
+            index += 1
+        }
+        for (moment in this.secondMoments) {
+            moment.copy_(buffers[index])
+            index += 1
+        }
+        this.steps = match buffers[index].data()[0].checkedToInt() { value => value, _ => 0 }
+    }
+
     function maximumOf(left : Variable, right : Variable) : Variable {
         // A branch-free expression using (a+b+|a-b|)/2, which is differentiable
         // except at equality (where either branch is a valid subgradient).
@@ -400,21 +580,40 @@ public class Adamax extends Optimizer {
 
 // ------------------------------------------------------------------ schedules
 
-/// StepLR multiplies the learning rate by `gamma` every `stepSize` steps.
-public class StepLR {
+/// The shared surface of the fixed-step schedules. A schedule counts its own
+/// steps; `step` receives the optimizer, advances the schedule and writes the
+/// new rate into it. Passing the optimizer keeps one schedule usable with a
+/// `Trainer`, which already owns its optimizer.
+public class Scheduler {
+    public var completedSteps : Int
+
+    new() { this.completedSteps = 0 }
+
+    /// The rate the optimizer holds now.
+    public function learningRate(optimizer : Optimizer) : double = optimizer.learningRate
+
+    /// How many times `step` has run.
+    public function steps() : Int = this.completedSteps
+
+    public mut function step(mut optimizer : Optimizer) : void {}
+}
+
+/// StepLR multiplies the current rate by `gamma` every `stepSize` steps. Step 1
+/// keeps the initial rate; step `stepSize` applies the first factor.
+public class StepLR extends Scheduler {
     public var stepSize : Int
     public var gamma : double
-    public var completed : Int
 
     new(stepSize : Int, gamma : double = 0.1) {
+        this.completedSteps = 0
         this.stepSize = stepSize
         this.gamma = gamma
-        this.completed = 0
     }
 
+    @override
     public mut function step(mut optimizer : Optimizer) : void {
-        this.completed += 1
-        if this.stepSize > 0 && this.completed % this.stepSize == 0 {
+        this.completedSteps += 1
+        if this.stepSize > 0 && this.completedSteps % this.stepSize == 0 {
             optimizer.setLearningRate(optimizer.learningRate * this.gamma)
         }
     }
@@ -422,58 +621,65 @@ public class StepLR {
     public function lastLearningRate(optimizer : Optimizer) : double = optimizer.learningRate
 }
 
-/// MultiStepLR multiplies once after each milestone has passed.
-public class MultiStepLR {
+/// MultiStepLR multiplies the current rate by `gamma` once after each milestone
+/// has passed.
+public class MultiStepLR extends Scheduler {
     public var milestones : List[Int]
     public var gamma : double
-    public var completed : Int
 
     new(milestones : List[Int], gamma : double = 0.1) {
+        this.completedSteps = 0
         this.milestones = milestones
         this.gamma = gamma
-        this.completed = 0
     }
 
+    @override
     public mut function step(mut optimizer : Optimizer) : void {
-        this.completed += 1
+        this.completedSteps += 1
         for (milestone in this.milestones) {
-            if milestone == this.completed {
+            if milestone == this.completedSteps {
                 optimizer.setLearningRate(optimizer.learningRate * this.gamma)
             }
         }
     }
 }
 
-/// ExponentialLR applies `gamma` on every step.
-public class ExponentialLR {
+/// ExponentialLR multiplies the current rate by `gamma` on every step.
+public class ExponentialLR extends Scheduler {
     public var gamma : double
 
-    new(gamma : double) { this.gamma = gamma }
+    new(gamma : double) {
+        this.completedSteps = 0
+        this.gamma = gamma
+    }
 
+    @override
     public mut function step(mut optimizer : Optimizer) : void {
+        this.completedSteps += 1
         optimizer.setLearningRate(optimizer.learningRate * this.gamma)
     }
 }
 
-/// CosineAnnealingLR follows a half cosine from `initial` to `minimum`.
-public class CosineAnnealingLR {
+/// CosineAnnealingLR follows a half cosine from `initial` to `minimum` over
+/// `totalSteps` steps, and stays at `minimum` after the last step.
+public class CosineAnnealingLR extends Scheduler {
     public var totalSteps : Int
-    public var minimum : double
     public var initial : double
-    public var completed : Int
+    public var minimum : double
 
     new(totalSteps : Int, initial : double, minimum : double = 0.0) {
+        this.completedSteps = 0
         this.totalSteps = totalSteps
-        this.minimum = minimum
         this.initial = initial
-        this.completed = 0
+        this.minimum = minimum
     }
 
+    @override
     public mut function step(mut optimizer : Optimizer) : void {
-        this.completed += 1
+        this.completedSteps += 1
         let ratio :=
             if this.totalSteps <= 0 then 1.0
-            else min(1.0, this.completed.toDouble() / this.totalSteps.toDouble())
+            else min(1.0, this.completedSteps.toDouble() / this.totalSteps.toDouble())
         let next :=
             this.minimum +
                 (this.initial - this.minimum) * (1.0 + math.cos(3.141592653589793 * ratio)) * 0.5
@@ -481,7 +687,8 @@ public class CosineAnnealingLR {
     }
 }
 
-/// ReduceLROnPlateau lowers the rate when a metric stops improving.
+/// ReduceLROnPlateau lowers the rate when a metric stops improving. It is
+/// driven by `step(optimizer, metric)` rather than by a fixed schedule.
 public class ReduceLROnPlateau {
     public var factor : double
     public var patience : Int
@@ -518,4 +725,191 @@ public function warmupRate(base : double, step : Int, warmupSteps : Int) : doubl
     if warmupSteps <= 0 { return base }
     let fraction := step.toDouble() / warmupSteps.toDouble()
     if fraction >= 1.0 then base else base * fraction
+}
+
+// ------------------------------------------------------------------ clipping
+
+/// Scales every gradient down so the global L2 norm is at most `maxNorm`, and
+/// returns the norm measured before clipping. A non-positive `maxNorm` leaves
+/// the gradients alone.
+public function clipGradNorm(parameters : List[Variable], maxNorm : double) : double {
+    let mut squared := 0.0
+    for (parameter in parameters) {
+        let gradient := parameter.gradVariable()
+        squared += (gradient * gradient).sum().item()
+    }
+    let norm := squared.sqrt()
+    if maxNorm > 0.0 && norm > maxNorm {
+        let factor := maxNorm / norm
+        for (parameter in parameters) { parameter.__scaleGrad(factor) }
+    }
+    norm
+}
+
+/// Clamps every gradient element into `[-maxValue, maxValue]`. A negative
+/// `maxValue` leaves the gradients alone.
+public function clipGradValue(parameters : List[Variable], maxValue : double) : void {
+    if maxValue < 0.0 { return }
+    for (parameter in parameters) { parameter.__clampGrad(0.0 - maxValue, maxValue) }
+}
+
+// ------------------------------------------------------------------ early stopping
+
+/// Stops training when a metric has not improved by `minDelta` for `patience`
+/// consecutive calls. Lower metric values are better.
+public class EarlyStopping {
+    public var patience : Int
+    public var minDelta : double
+    public var bestMetric : double
+    public var bad : Int
+    public var started : Bool
+
+    new(patience : Int = 5, minDelta : double = 0.0) {
+        this.patience = patience
+        this.minDelta = minDelta
+        this.bestMetric = 1.0e300
+        this.bad = 0
+        this.started = false
+    }
+
+    /// Records one metric value and reports whether training should stop. The
+    /// first call always starts the run; an improvement of at least `minDelta`
+    /// clears the counter.
+    public mut function shouldStop(metric : double) : Bool {
+        if !this.started || metric < this.bestMetric - this.minDelta {
+            this.bestMetric = metric
+            this.bad = 0
+            this.started = true
+            return false
+        }
+        this.bad += 1
+        this.bad >= this.patience
+    }
+
+    public function best() : double = this.bestMetric
+
+    public function badEpochs() : Int = this.bad
+
+    public mut function reset() : void {
+        this.bestMetric = 1.0e300
+        this.bad = 0
+        this.started = false
+    }
+}
+
+// ------------------------------------------------------------------ trainer
+
+/// One model, one optimizer and one loss, with a history of the batch losses.
+/// The trainer owns the three values it is built from. The type parameters keep
+/// the concrete classes, so the fields can be handed to `saveCheckpoint`.
+public class Trainer[M : Network, O : OptimizerLike, L : Loss] {
+    public var model : M
+    public var optimizer : O
+    public var loss : L
+    public var losses : Array[double]
+    public var completedSteps : Int
+
+    new(move model : M, move optimizer : O, move loss : L) {
+        this.model = model
+        this.optimizer = optimizer
+        this.loss = loss
+        this.losses = Array.empty()
+        this.completedSteps = 0
+    }
+
+    /// One forward pass, loss, backward pass and optimizer update. Returns the
+    /// scalar loss of the batch and records it in `history`.
+    public mut function batch(input : Variable, target : Variable) : double {
+        let value := this.loss.forward(this.model.forward(input), target)
+        value.backward()
+        this.optimizer.step()
+        this.optimizer.zeroGrad()
+        let scalar := value.item()
+        this.losses.append(scalar)
+        this.completedSteps += 1
+        scalar
+    }
+
+    /// Runs every pair through `batch` and returns the mean batch loss.
+    public mut function epoch(pairs : List[(Variable, Variable)]) : double {
+        if pairs.length() == 0 { return 0.0 }
+        let mut total := 0.0
+        for (pair in pairs) {
+            let (input, target) := pair
+            total += this.batch(input, target)
+        }
+        total / pairs.length().toDouble()
+    }
+
+    public function history() : List[double] = this.losses.toList()
+
+    public function step() : Int = this.completedSteps
+}
+
+// ------------------------------------------------------------------ checkpoints
+
+/// Writes the model parameters, the optimizer state and the step count next to
+/// `path`. Tensors use the names `path.model.N` and `path.optimizer.N`; the step
+/// count is the text file `path.step`.
+public function saveCheckpoint(
+    path : String,
+    model : Module,
+    optimizer : Optimizer,
+    step : Int,
+) : void or Error with Effects {
+    // The text file goes first: a missing directory fails here with an Error,
+    // before any tensor save could trap.
+    fs.writeFile(path + ".step", step.text())?
+    let mut index := 0
+    for (parameter in model.parameters()) {
+        parameter.save(path + ".model." + index.text())
+        index += 1
+    }
+    index = 0
+    for (state in optimizer.stateArrays()) {
+        state.save(path + ".optimizer." + index.text())
+        index += 1
+    }
+}
+
+/// Restores a checkpoint written by `saveCheckpoint` and returns its step
+/// count. Every expected file is checked before the first tensor is read, so a
+/// missing checkpoint reports an `Error` instead of a runtime trap.
+public function loadCheckpoint(
+    path : String,
+    model : Module,
+    mut optimizer : Optimizer,
+) : Int or Error with Effects {
+    if !fs.exists(path + ".step") {
+        return Error(f"Checkpoint not found: {path}")
+    }
+    let mut index := 0
+    for (parameter in model.parameters()) {
+        if !fs.exists(path + ".model." + index.text()) {
+            return Error(f"Checkpoint {path} is missing model tensor {index}")
+        }
+        index += 1
+    }
+    let states := optimizer.stateArrays()
+    index = 0
+    for (state in states) {
+        if !fs.exists(path + ".optimizer." + index.text()) {
+            return Error(f"Checkpoint {path} is missing optimizer tensor {index}")
+        }
+        index += 1
+    }
+    let step := parseInt(fs.readFile(path + ".step")?)?
+    index = 0
+    for (parameter in model.parameters()) {
+        parameter.copyFromFile(path + ".model." + index.text())
+        index += 1
+    }
+    let sources : Array[Variable] = Array.empty()
+    index = 0
+    for (state in states) {
+        sources.append(Variable.load(path + ".optimizer." + index.text()))
+        index += 1
+    }
+    optimizer.restoreState(sources.toList())
+    step
 }

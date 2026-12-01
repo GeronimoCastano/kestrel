@@ -208,13 +208,22 @@ updates parameters in place. The optimizer keeps per-parameter state in
 `Variable`s, so the state follows the same copy and lifetime rules as weights.
 
 Schedules are `StepLR`, `MultiStepLR`, `ExponentialLR`, `CosineAnnealingLR`, and
-`ReduceLROnPlateau`; `warmupRate` computes a linear warmup. A schedule takes the
-optimizer as a `mut` argument:
+`ReduceLROnPlateau`; `warmupRate` computes a linear warmup. A schedule keeps its
+own step count and receives the optimizer on each step, so it works next to a
+`Trainer`, which owns its optimizer:
 
 ```kestrel
 let mut schedule := StepLR(100, 0.5)
+optimizer.zeroGrad()
+loss.backward()
+optimizer.step()
 schedule.step(optimizer)
 ```
+
+`clipGradNorm` and `clipGradValue` scale or clamp the gradients before a step.
+`EarlyStopping` tracks a metric, `Trainer` runs batches and epochs, and
+`saveCheckpoint` and `loadCheckpoint` carry the model parameters and the
+optimizer state. The guide in `docs/std/kesnet.md` shows each one.
 
 ## Data
 
@@ -346,6 +355,8 @@ arbitrary leading dimensions are written by reshaping to rank 3.
   `fromDataFrame`, and batched training.
 - [`examples/kesnetstate.kes`](testdata/language/kesnetstate.kes) — saving and loading a
   model's parameters.
+- [`examples/kesnetkit.kes`](testdata/language/kesnetkit.kes): the training kit,
+  with a `Trainer`, early stopping and a checkpoint.
 
 Run one with:
 

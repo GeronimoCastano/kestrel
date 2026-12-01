@@ -1,0 +1,40 @@
+// A Trainer and a schedule in one loop: the Trainer owns the optimizer and the
+// schedule borrows it for each step.
+// Run with: kestrel run examples/kesnetkit.kes
+import std.kesnet.{Linear, MSELoss, ReLU, Sequential}
+import std.kesnet.optim.{SGD, StepLR, Trainer}
+import std.random.{Rng}
+
+Variable.seed(7)
+let mut rng := Rng.seeded(11)
+let mut xs : Array[double] = Array.empty()
+let mut ys : Array[double] = Array.empty()
+for (i in range(8)) {
+    let x1 := rng.uniform(0.0 - 1.0, 1.0)
+    let x2 := rng.uniform(0.0 - 1.0, 1.0)
+    xs.append(x1)
+    xs.append(x2)
+    ys.append(2.0 * x1 - 3.0 * x2 + 0.5)
+}
+let inputs := Variable.fromArray(xs, (8, 2))
+let targets := Variable.fromArray(ys, (8, 1))
+let model := Sequential([box(Linear(2, 8)), box(ReLU()), box(Linear(8, 1))])
+let parameters := model.parameters()
+let mut trainer := Trainer(model, SGD(parameters, 0.2), MSELoss())
+let mut schedule := StepLR(2, 0.5)
+let mut pairs : Array[(Variable, Variable)] = Array.empty()
+pairs.append((inputs, targets))
+let mut rates : Array[double] = Array.empty()
+let mut first := 0.0
+let mut last := 0.0
+for (epoch in range(4)) {
+    last = trainer.epoch(pairs.toList())
+    if epoch == 0 { first = last }
+    schedule.step(trainer.optimizer)
+    rates.append(trainer.optimizer.learningRate)
+}
+print((rates[0] - 0.2).abs() < 0.000000001)
+print((rates[1] - 0.1).abs() < 0.000000001)
+print((rates[2] - 0.1).abs() < 0.000000001)
+print((rates[3] - 0.05).abs() < 0.000000001)
+print(last < first)
