@@ -40,6 +40,8 @@ let score := accuracy(y, model.predict(scaler.transform(x)))
 - `ml.RandomForestClassifier`: A random forest for classification.
 - `ml.FittedRandomForestRegressor`: A fitted random forest of regression trees.
 - `ml.RandomForestRegressor`: A random forest for regression.
+- `ml.CalibrationCurve`: A reliability curve with its expected calibration error.
+- `ml.ConformalRegressor`: A point predictor with a conformal interval.
 
 ### FittedStandardScaler
 
@@ -74,6 +76,14 @@ let score := accuracy(y, model.predict(scaler.transform(x)))
 | `ml.DecisionTreeClassifier.fit` | `DecisionTreeClassifier.fit(X : DynTensor[double], y : DynTensor[double], maxDepth : Int, minSamples : Int, rng : Rng) : FittedDecisionTreeClassifier` | Trains a classification tree and returns a fitted value. |
 | `ml.RandomForestClassifier.fit` | `RandomForestClassifier.fit(X : DynTensor[double], y : DynTensor[double], trees : Int, maxDepth : Int, minSamples : Int, features : Int, rng : Rng) : FittedRandomForestClassifier` | Trains a random forest and returns a fitted value. |
 | `ml.RandomForestRegressor.fit` | `RandomForestRegressor.fit(X : DynTensor[double], y : DynTensor[double], trees : Int, maxDepth : Int, minSamples : Int, features : Int, rng : Rng) : FittedRandomForestRegressor` | Trains a random forest regressor and returns a fitted value. |
+| `ml.calibrationCurve` | `std.ml.calibrationCurve(probabilities : DynTensor[double], labels : DynTensor[double], bins : Int) : CalibrationCurve` | Bins the predicted probabilities and records the observed frequency in each bin. |
+| `ml.conformalQuantile` | `std.ml.conformalQuantile(residuals : DynTensor[double], alpha : double) : double` | The conformal quantile of absolute residuals, with the finite-sample correction. |
+| `ml.conformalInterval` | `std.ml.conformalInterval(prediction : double, halfWidth : double) : (double, double)` | The two ends of one interval. |
+| `ml.conformalCoverage` | `std.ml.conformalCoverage(lower : DynTensor[double], upper : DynTensor[double], actual : DynTensor[double]) : double` | The fraction of actual values inside their intervals. |
+| `ml.conformalScore` | `std.ml.conformalScore(probability : double) : double` | One minus the probability of a label. |
+| `ml.conformalThreshold` | `std.ml.conformalThreshold(scores : List[double], alpha : double) : double` | The score threshold a target coverage needs. |
+| `ml.conformalSet` | `std.ml.conformalSet(probabilities : List[double], threshold : double) : List[Int]` | The label positions whose score is at most the threshold. |
+| `ml.conformalRegressor` | `std.ml.conformalRegressor(predictor : (DynTensor[double]) -> DynTensor[double], calibrationX : DynTensor[double], calibrationY : DynTensor[double], alpha : double) : ConformalRegressor` | Wraps a point predictor with a calibrated interval. |
 | `ml.foldIndices` | `std.ml.foldIndices(count : Int, folds : Int, fold : Int) : (Array[Int], Array[Int])` | The train and test positions of one cross-validation fold. |
 | `ml.confusionMatrix` | `std.ml.confusionMatrix(actual : DynTensor[double], predicted : DynTensor[double]) : (double, double, double, double)` | The four counts of a binary classifier. |
 | `ml.precision` | `std.ml.precision(actual : DynTensor[double], predicted : DynTensor[double]) : double` | True positives over predicted positives. |
@@ -147,4 +157,21 @@ let score := accuracy(y, model.predict(scaler.transform(x)))
 | `ml.FittedRandomForestRegressor.predict` | `FittedRandomForestRegressor.predict(X : DynTensor[double]) : DynTensor[double]` | The mean prediction of the trees for each row. |
 | `ml.FittedRandomForestRegressor.r2Score` | `FittedRandomForestRegressor.r2Score(X : DynTensor[double], y : DynTensor[double]) : double` | The coefficient of determination, $R^{2}$. |
 | `ml.FittedRandomForestRegressor.importance` | `FittedRandomForestRegressor.importance() : DynTensor[double]` | The mean impurity decrease of each feature, scaled to sum to one. |
+
+### CalibrationCurve
+
+| Member | Signature | What it does |
+|---|---|---|
+| `ml.CalibrationCurve.fractions` | `CalibrationCurve.fractions() : DynTensor[double]` | The observed positive fraction of each bin. |
+| `ml.CalibrationCurve.means` | `CalibrationCurve.means() : DynTensor[double]` | The mean predicted probability of each bin. |
+| `ml.CalibrationCurve.counts` | `CalibrationCurve.counts() : DynTensor[double]` | The number of rows in each bin. |
+| `ml.CalibrationCurve.expectedCalibrationError` | `CalibrationCurve.expectedCalibrationError() : double` | The weighted gap between the observed frequency and the mean probability. |
+
+### ConformalRegressor
+
+| Member | Signature | What it does |
+|---|---|---|
+| `ml.ConformalRegressor.halfWidth` | `ConformalRegressor.halfWidth() : double` | The calibrated distance from the prediction to either end. |
+| `ml.ConformalRegressor.predict` | `ConformalRegressor.predict(X : DynTensor[double]) : DynTensor[double]` | The point prediction for each row. |
+| `ml.ConformalRegressor.interval` | `ConformalRegressor.interval(X : DynTensor[double]) : (DynTensor[double], DynTensor[double])` | The lower and upper ends for each row. |
 

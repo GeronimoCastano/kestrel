@@ -1358,3 +1358,196 @@ public class RandomForestRegressor {
         return FittedRandomForestRegressor(estimators, featureCount)
     }
 }
+
+// ---------------------------------------------------------------------------
+// Calibration and conformal prediction
+// ---------------------------------------------------------------------------
+
+// A reliability curve: predicted probability against observed frequency, one
+// pair per bin of the unit interval.
+public class CalibrationCurve {
+    private var binFractions : DynTensor[double]
+    private var binMeans : DynTensor[double]
+    private var binCounts : DynTensor[double]
+
+    new(
+        move binFractions : DynTensor[double],
+        move binMeans : DynTensor[double],
+        move binCounts : DynTensor[double],
+    ) {
+        this.binFractions = binFractions
+        this.binMeans = binMeans
+        this.binCounts = binCounts
+    }
+
+    public function fractions() : DynTensor[double] = this.binFractions
+
+    public function means() : DynTensor[double] = this.binMeans
+
+    public function counts() : DynTensor[double] = this.binCounts
+
+    // The weighted gap between the observed frequency and the mean predicted
+    // probability, with the bin size as the weight.
+    public function expectedCalibrationError() : double {
+        let total := this.binCounts.sum()
+        if total == 0.0 {
+            return 0.0
+        }
+        let mut error := 0.0
+        let bins := this.binCounts.count()
+        for (let index = 0; index < bins; index++) {
+            let count := this.binCounts[index]
+            if count > 0.0 {
+                let gap := (this.binFractions[index] - this.binMeans[index]).abs()
+                error = error + (count / total) * gap
+            }
+        }
+        return error
+    }
+}
+
+// Bins the unit interval evenly. Probabilities outside [0, 1] are clamped into
+// the first and last bin, and a bin with no rows reports zeros.
+public function calibrationCurve(
+    probabilities : DynTensor[double],
+    labels : DynTensor[double],
+    bins : Int = 10,
+) : CalibrationCurve {
+    let width := if bins < 1 then 1 else bins
+    let available := labels.count()
+    let count := probabilities.count()
+    let used := if available < count then available else count
+    let mut counts := Array(width, 0.0)
+    let mut totals := Array(width, 0.0)
+    let mut positives := Array(width, 0.0)
+    for (let index = 0; index < used; index++) {
+        let probability := probabilities[index]
+        let scaled := probability * width.toDouble()
+        let mut bin := 0
+        while bin + 1 < width && scaled >= (bin + 1).toDouble() {
+            bin++
+        }
+        counts[bin] = counts[bin] + 1.0
+        totals[bin] = totals[bin] + probability
+        if labels[index] == 1.0 {
+            positives[bin] = positives[bin] + 1.0
+        }
+    }
+    let mut fractions : Array[double] = Array([])
+    let mut means : Array[double] = Array([])
+    for (let bin = 0; bin < width; bin++) {
+        if counts[bin] > 0.0 {
+            fractions.append(positives[bin] / counts[bin])
+            means.append(totals[bin] / counts[bin])
+        } else {
+            fractions.append(0.0)
+            means.append(0.0)
+        }
+    }
+    return CalibrationCurve(
+        Tensor.fromArray(fractions),
+        Tensor.fromArray(means),
+        Tensor.fromArray(counts),
+    )
+}
+
+// The conformal quantile of nonconformity scores. Residuals are used as
+// absolute values. The finite-sample correction asks for the
+// ceil((n + 1) * (1 - alpha))-th smallest score, and reports infinity when the
+// sample is too small to promise that coverage.
+public function conformalQuantile(residuals : DynTensor[double], alpha : double) : double {
+    let values := residuals.map(value => value.abs()).toList().sorted()
+    let count := values.length()
+    if count == 0 {
+        return 0.0
+    }
+    let target := (count + 1).toDouble() * (1.0 - alpha)
+    if target <= 0.0 {
+        return values.at(0)
+    }
+    if target > count.toDouble() {
+        return 1.0 / 0.0
+    }
+    let mut rank := 1
+    while rank.toDouble() < target {
+        rank++
+    }
+    return values.at(rank - 1)
+}
+
+public function conformalInterval(prediction : double, halfWidth : double) : (double, double) {
+    return (prediction - halfWidth, prediction + halfWidth)
+}
+
+public function conformalCoverage(
+    lower : DynTensor[double],
+    upper : DynTensor[double],
+    actual : DynTensor[double],
+) : double {
+    let count := actual.count()
+    if count == 0 {
+        return 0.0
+    }
+    let mut covered := 0
+    for (let index = 0; index < count; index++) {
+        if lower[index] <= actual[index] && actual[index] <= upper[index] {
+            covered++
+        }
+    }
+    return covered.toDouble() / count.toDouble()
+}
+
+// The nonconformity score of one label: one minus its probability.
+public function conformalScore(probability : double) : double = 1.0 - probability
+
+// The threshold a target coverage needs, from the scores of the calibration
+// rows.
+public function conformalThreshold(scores : List[double], alpha : double) : double {
+    return conformalQuantile(Tensor.fromArray(scores.toArray()), alpha)
+}
+
+// The labels whose nonconformity score is at most the threshold.
+public function conformalSet(probabilities : List[double], threshold : double) : List[Int] {
+    let mut selected : List[Int] = []
+    for (let index : Int in range(probabilities.length())) {
+        if conformalScore(probabilities.at(index)) <= threshold {
+            selected = selected.concat([index])
+        }
+    }
+    return selected
+}
+
+// A point predictor with a fixed interval width, so one call gives the whole
+// interval for a batch of rows.
+public class ConformalRegressor {
+    private final predictor : (DynTensor[double]) -> DynTensor[double]
+    private final width : double
+
+    new(move predictor : (DynTensor[double]) -> DynTensor[double], halfWidth : double) {
+        this.predictor = predictor
+        this.width = halfWidth
+    }
+
+    public function halfWidth() : double = this.width
+
+    public function predict(X : DynTensor[double]) : DynTensor[double] = this.predictor(X)
+
+    public function interval(X : DynTensor[double]) : (DynTensor[double], DynTensor[double]) {
+        let predictions := this.predictor(X)
+        return (predictions - this.width, predictions + this.width)
+    }
+}
+
+// Wraps a point predictor and measures its interval on held-out rows. The
+// predictor is a function value, so the call has to move a lambda:
+// `conformalRegressor(move (T) => model.predict(T), x, y)`.
+public function conformalRegressor(
+    move predictor : (DynTensor[double]) -> DynTensor[double],
+    calibrationX : DynTensor[double],
+    calibrationY : DynTensor[double],
+    alpha : double = 0.1,
+) : ConformalRegressor {
+    let predictions := predictor(calibrationX)
+    let residuals := (calibrationY - predictions).map(value => value.abs())
+    return ConformalRegressor(predictor, conformalQuantile(residuals, alpha))
+}

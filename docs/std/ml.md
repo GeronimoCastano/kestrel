@@ -1,7 +1,8 @@
 # std.ml
 
 Classical machine learning: preprocessing, regression, classification, trees
-and ensembles, clustering, decomposition, splitting and metrics.
+and ensembles, calibration, conformal prediction, clustering, decomposition,
+splitting and metrics.
 
 ```kestrel
 import std.ml.{LinearRegression, StandardScaler, meanSquaredError}
@@ -106,6 +107,63 @@ result can be reproduced.
 leaf probabilities of the positive class, the last label in sorted order, which
 is `1.0` for labels `0.0` and `1.0`. `importance` is the mean impurity decrease
 of each feature, scaled to sum to one.
+
+## Calibration and conformal prediction
+
+| Function | Meaning |
+|---|---|
+| `calibrationCurve(probabilities, labels, bins)` | Bins the predicted probabilities and records the observed frequency in each bin. |
+| `conformalQuantile(residuals, alpha)` | The conformal quantile of absolute residuals, with the finite-sample correction. |
+| `conformalInterval(prediction, halfWidth)` | The two ends of one interval. |
+| `conformalCoverage(lower, upper, actual)` | The fraction of actual values inside their intervals. |
+| `conformalScore(probability)` | One minus the probability of a label. |
+| `conformalThreshold(scores, alpha)` | The score threshold a target coverage needs. |
+| `conformalSet(probabilities, threshold)` | The label positions whose score is at most the threshold. |
+| `conformalRegressor(predictor, calibrationX, calibrationY, alpha)` | Wraps a point predictor with a calibrated interval. |
+
+`calibrationCurve` returns a `CalibrationCurve` with `fractions()`, `means()`,
+`counts()` and `expectedCalibrationError()`. A calibrated predictor has an error
+near zero; one that always says `0.9` while half the labels are positive has a
+large one.
+
+```kestrel
+import std.ml.{calibrationCurve, conformalQuantile}
+
+// A predictor that says 0.9 while half of the labels are positive.
+let probabilities := Tensor([0.9, 0.9, 0.9, 0.9])
+let labels := Tensor([1.0, 0.0, 1.0, 0.0])
+let curve := calibrationCurve(probabilities, labels, 10)
+print(curve.expectedCalibrationError())     // 0.4
+
+// Five calibration residuals and a target coverage of 0.8.
+let residuals := Tensor([0.1, 0.4, 0.2, 0.5, 0.3])
+print(conformalQuantile(residuals, 0.2))    // 0.5
+```
+
+`conformalQuantile` asks for the $\lceil (n+1)(1-\alpha) \rceil$-th smallest
+residual, so a finite calibration set still gives the promised coverage. When
+that rank is past the end of the sample it returns infinity: the calibration set
+is too small to promise anything.
+
+`calibrationCurve` and the conformal functions take rows in the same order, and a
+row whose interval covers its actual value counts once in `conformalCoverage`.
+`ConformalRegressor` holds the predictor and one width, and its `interval(x)`
+answers both ends as tensors:
+
+```kestrel
+let calibrated := conformalRegressor(
+    move (T : DynTensor[double]) => model.predict(T),
+    calibrationX,
+    calibrationY,
+    0.1,
+)
+let (lower, upper) := calibrated.interval(testX)
+print(calibrated.halfWidth())
+print(conformalCoverage(lower, upper, testY))
+```
+
+The lambda has to move the model into the interval, because a stored function
+value owns what it captured.
 
 ## Clustering and decomposition
 
