@@ -1,0 +1,7 @@
+// A package the runner tests copy from. `additionIdentity` passes and
+// `alwaysFails` fails on purpose, so `kestrel test` here exits 1.
+@property
+function additionIdentity(x : Int) : Bool = x + 0 == x
+
+@property
+function alwaysFails(x : Int, s : String, xs : List[Nat]) : Bool = false

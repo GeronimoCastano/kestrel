@@ -1,0 +1,6 @@
+import std.process.{cwd}
+
+// Reading the working directory does real work on every call, so the measured
+// loop cannot be folded away.
+@bench
+function workingDirectory() : Int with Effects = cwd().length()
