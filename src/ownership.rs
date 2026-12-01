@@ -2903,6 +2903,26 @@ impl Pass<'_> {
         None
     }
 
+    /// A record update carries the fields it does not name out of the receiver, so the
+    /// receiver moves unless every field can copy.
+    fn record_update_moves(&self, span: Span) -> bool {
+        let Some(call) = self.checked.resolved_calls.get(&span) else {
+            return false;
+        };
+        if !matches!(&call.target, crate::resolution::Callable::Builtin(name) if name.starts_with("kestrel.record-update."))
+        {
+            return false;
+        }
+        let Some(receiver) = &call.signature.receiver else {
+            return false;
+        };
+        let mut ty = receiver.as_ref();
+        while let Type::Borrow(inner) | Type::StoredView(inner) = ty {
+            ty = inner;
+        }
+        !crate::types::copies(ty)
+    }
+
     fn call(&mut self, node: &Node) -> Value {
         self.call_with_piped(node, None)
     }
@@ -2980,6 +3000,10 @@ impl Pass<'_> {
                 } else {
                     receiver_place = self.place_of(base);
                     let value = self.eval(base, Ctx::Borrow);
+                    // A record update with a field that cannot copy hands the receiver over.
+                    if self.record_update_moves(node.span) {
+                        self.take(base.span, &value);
+                    }
                     if self.checked.mutated_receivers.contains(&base.span) && value.readonly {
                         self.error(
                             base.span,

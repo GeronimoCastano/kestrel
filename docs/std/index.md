@@ -24,6 +24,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.func` | Function helpers such as `identity`. | [documented](func.md) |
 | `std.algebra` | Traits for algebraic structures: `Group`, `Ring`, order. | [documented](algebra.md) |
 | `std.set` | Set operations: union, intersection, difference, subsets. | [documented](set.md) |
+| `std.graph` | Graphs and digraphs: traversals, shortest paths, components, cycles. | [documented](graph.md) |
 | `std.nat` | Natural numbers as structural functions, for proofs by induction. | [documented](nat.md) |
 | `std.real` | `Real`, an alias for `double`. | [documented](real.md) |
 | `std.test` | Assertions and helpers for `@test` functions. | [documented](test.md) |
@@ -38,6 +39,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.regex` | Regular expressions: match, search, replace, capture. | [documented](regex.md) |
 | `std.encoding` | Base64, hex, CRC-32 and SHA-256 over the UTF-8 bytes of a string. | [documented](encoding.md) |
 | `std.binary` | Fixed-width integers, floats, varints and UTF-8 text over `Bytes`. | [documented](binary.md) |
+| `std.tokenizer` | A byte-pair tokenizer: train a vocabulary, encode text to IDs, decode it back. | [documented](tokenizer.md) |
 | `std.kesdas` | Series and DataFrames with a pandas-shaped API: grouping, joins, rolling windows, plots. | [documented](kesdas.md) |
 | `std.kesplot` | Figures, axes, styles and the SVG backend. | [documented](kesplot.md) |
 

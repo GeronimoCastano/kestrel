@@ -52,6 +52,23 @@ file. `import std.core` only makes the names explicit.
 | `sorted()`, `sortedBy(key)` | A sorted copy. |
 | `binarySearch(value)` | The position in a sorted list. |
 
+## Tensor conversions
+
+A tensor cannot be a `List` or an `Array`, but it can leave the tensor world as
+an owned row-major copy. All its other methods live in
+[std/linalg](linalg.md).
+
+| Method | Returns |
+|---|---|
+| `toArray()` | `Array[double]`, row-major. |
+| `toList()` | `List[double]`, row-major. |
+
+```kestrel
+let t := Tensor([1.0, 2.0, 3.0, 4.0], shape = (2, 2))
+print(t.toArray())   // [1.0, 2.0, 3.0, 4.0]
+print(t.toList())    // [1.0, 2.0, 3.0, 4.0]
+```
+
 ## Option
 
 | Method | Meaning |

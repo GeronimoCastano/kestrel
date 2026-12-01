@@ -452,6 +452,7 @@ fn variable_method(name: &str) -> Option<VariableSpec> {
             | "bmm"
             | "dot"
             | "power"
+            | "square"
             | "negate"
             | "abs"
             | "exp"
@@ -535,7 +536,7 @@ fn variable_labels(name: &str, arity: usize) -> Option<Vec<Option<&'static str>>
     let labels: &[Option<&'static str>] = match (name, arity) {
         ("shape" | "rank" | "count" | "dtype" | "device" | "requiresGrad" | "isLeaf"
         | "grad" | "gradVariable" | "data" | "toTensor" | "item" | "copy" | "clone" | "detach" | "text"
-        | "debug" | "zeroGrad" | "negate" | "abs" | "exp" | "expm1" | "log" | "log1p"
+        | "debug" | "zeroGrad" | "negate" | "square" | "abs" | "exp" | "expm1" | "log" | "log1p"
         | "log2" | "log10" | "sqrt" | "rsqrt" | "sin" | "cos" | "tan" | "asin" | "acos"
         | "atan" | "sinh" | "cosh" | "tanh" | "sigmoid" | "relu" | "silu" | "gelu"
         | "sum" | "mean" | "prod" | "max" | "min" | "argmax" | "argmin" | "norm"

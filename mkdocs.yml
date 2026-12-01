@@ -79,6 +79,7 @@ nav:
           - std.func: std/func.md
           - std.algebra: std/algebra.md
           - std.set: std/set.md
+          - std.graph: std/graph.md
           - std.nat: std/nat.md
           - std.real: std/real.md
           - std.test: std/test.md
@@ -89,6 +90,7 @@ nav:
           - std.regex: std/regex.md
           - std.encoding: std/encoding.md
           - std.binary: std/binary.md
+          - std.tokenizer: std/tokenizer.md
       - Numbers:
           - std.math: std/math.md
           - std.random: std/random.md

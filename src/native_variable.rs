@@ -354,6 +354,8 @@ impl Emitter<'_> {
                 self.atom(&atoms[3])
             )),
             "negate" => Ok(format!("k_ad_unary({}, 0, {at})", pointer(0)?)),
+            // x squared differentiates as 2x, which the scalar power rule already gives.
+            "square" => Ok(format!("k_ad_pow_scalar({}, 2.0, {at})", pointer(0)?)),
             "exp" => Ok(format!("k_ad_unary({}, 1, {at})", pointer(0)?)),
             "log" => Ok(format!("k_ad_unary({}, 2, {at})", pointer(0)?)),
             "sqrt" => Ok(format!("k_ad_unary({}, 3, {at})", pointer(0)?)),

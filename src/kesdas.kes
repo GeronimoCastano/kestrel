@@ -1576,6 +1576,7 @@ function ewmColumn(
 public class Series {
     has (
         Text,
+        Indexable[Int, Scalar],
         Addable,
         Subtractable,
         Multipliable,
@@ -1751,8 +1752,13 @@ public class Series {
     public function loc(label : Bool) : Scalar =
         match this.positionOf(label) { Some(p) => scalarAt(this.data, p), None => Scalar.missing() }
 
-    // at and iat are the label and position spellings for one cell.
-    public function at(label : Int) : Scalar = this.loc(label)
+    // at reads one cell: an Int is a position, as in iat and brackets, and the
+    // other keys are labels, as in loc. A position outside the series stops the
+    // program, as an Array index does.
+    public function at(position : Int) : Scalar ensures position >= -this.data.size && position < this.data.size {
+        this.iloc(position)
+    }
+
     public function at(label : String) : Scalar = this.loc(label)
     public function at(label : double) : Scalar = this.loc(label)
     public function at(label : Bool) : Scalar = this.loc(label)
@@ -3328,7 +3334,7 @@ public enum DataError extends Error {
 }
 
 public class DataFrame {
-    has Text
+    has (Text, Indexable[String, Series])
 
     public final names : List[String]
     private var store : Array[Column]
@@ -3531,6 +3537,17 @@ public class DataFrame {
         let gone := this.firstMissing([name])
         if gone != "" { return MissingColumn(gone) }
         this.seriesAt(this.position(name))
+    }
+
+    // Brackets and at read a column by name and stop when the frame lacks it;
+    // col returns the missing column as an Error instead.
+    public function at(name : String) : Series ensures this.hasColumn(name) {
+        let found := this.position(name)
+        if found < 0 {
+            let none : List[Int] = []
+            return Series(none, name = name)
+        }
+        this.seriesAt(found)
     }
 
     public function get(name : String) : Option[Series] =
