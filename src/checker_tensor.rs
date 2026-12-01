@@ -103,7 +103,7 @@ impl Checker<'_> {
                 node,
                 "E_TENSOR_SHAPE",
                 format!("Elementwise `{op}` requires equal shapes; found {left} and {right}."),
-                "Use equal shapes, or broadcastTo explicitly before multiplying.",
+                "Use equal shapes, or call broadcastTo on the operand that needs it.",
             );
             return Type::Invalid;
         }
