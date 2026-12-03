@@ -166,6 +166,17 @@ let a := np.array([1.0, 2.0])      // Python values are checked when they run
 ```
 
 - C calls go inside an `unsafe` block, so the risk is visible where it happens.
+- A reviewed engine ABI may instead be imported as trusted:
+
+```kestrel
+import trusted "kui.h"             // module-scoped trusted declarations
+let running := kui_app_running(app) // no unsafe in this module
+```
+
+  Only the declaring module may call the header without `unsafe`; every other
+  module still needs `import c` and `unsafe`. Trusted imports remain
+  direct-call-only. Use them for an engine-owned header whose wrappers are
+  reviewed, not for general platform libraries.
 - A C enum constant and an object-like integer macro become an `Int` constant in
   the same scope as the header's functions, so after `import c "kui.h"` a program
   writes `KIND_COLUMN`. The compiler skips function-like macros, text macros, and
