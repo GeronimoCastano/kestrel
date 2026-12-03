@@ -308,7 +308,7 @@ fn renamed_module(name: &str) -> Option<&'static str> {
 /// A bare standard-module spelling, such as `kesdas` for `std.kesdas`.
 /// `c` and `python` stay qualified because those words also start foreign imports.
 fn standard_alias(name: &str) -> Option<String> {
-    if matches!(name, "c" | "python") {
+    if matches!(name, "c" | "python" | "trusted") {
         return None;
     }
     let candidate = format!("std.{name}");
@@ -317,7 +317,7 @@ fn standard_alias(name: &str) -> Option<String> {
 }
 
 fn standard_virtual_alias(name: &str) -> Option<(&'static str, &'static str)> {
-    if matches!(name, "c" | "python") {
+    if matches!(name, "c" | "python" | "trusted") {
         return None;
     }
     virtual_module(&format!("std.{name}"))
@@ -552,7 +552,7 @@ impl Loader {
                         queue.push(target);
                         continue;
                     }
-                    if matches!(name.as_str(), "c" | "python") {
+                    if matches!(name.as_str(), "c" | "python" | "trusted") {
                         continue;
                     }
                     if let Ok(Some((_, _, files))) = self.local_import(&path, &name) {
@@ -853,7 +853,7 @@ impl Loader {
                     continue;
                 };
                 let name = crate::lexer::path_name(parsed.source.slice(head.span));
-                if matches!(name.as_str(), "c" | "python") {
+                if matches!(name.as_str(), "c" | "python" | "trusted") {
                     let directories = [
                         path.parent().unwrap_or(&self.root).to_owned(),
                         source_root.clone(),
@@ -867,7 +867,7 @@ impl Loader {
                     );
                     continue;
                 }
-                if !matches!(name.as_str(), "c" | "python")
+                if !matches!(name.as_str(), "c" | "python" | "trusted")
                     && let Err((code, message, hint)) = self.local_import(path, &name)
                 {
                     diagnostics.push(diag(node, code, &message, hint));
@@ -1857,6 +1857,9 @@ fn foreign_import(
         ));
         return;
     };
+    if kind == "trusted" {
+        environment.trusted_c = true;
+    }
     if kind == "python" {
         // The module is imported the first time the program uses it (Q46).
         let local = match node.children.get(2) {
@@ -2211,7 +2214,7 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
             continue;
         };
         let name = crate::lexer::path_name(parsed.source.slice(head.span));
-        if matches!(name.as_str(), "c" | "python") {
+        if matches!(name.as_str(), "c" | "python" | "trusted") {
             let directories = std::env::current_dir().into_iter().collect::<Vec<_>>();
             foreign_import(
                 import,

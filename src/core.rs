@@ -982,7 +982,7 @@ fn lower_inner(
                 .children
                 .first()
                 .map(|h| module.parsed.source.slice(h.span));
-            if head == Some("c")
+            if matches!(head, Some("c") | Some("trusted"))
                 && let Some(header) = crate::modules::foreign_name(node, &module.parsed)
             {
                 let header = module

@@ -572,7 +572,7 @@ impl<'a> Parser<'a> {
         let start = self.start();
         self.bump();
         let mut children = vec![];
-        if matches!(self.word(), "c" | "python") {
+        if matches!(self.word(), "c" | "python" | "trusted") {
             children.push(Node::leaf(K::Name, self.bump().span));
             if self.token().kind != TokenKind::String {
                 self.err(

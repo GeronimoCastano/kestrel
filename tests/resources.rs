@@ -220,6 +220,11 @@ fn c_functions_need_unsafe_direct_calls_effects_and_boundary_types() {
         "E_EFFECT_REQUIRED",
     );
     good("import c \"math.h\"\nfunction root() : double with Effects = unsafe { sqrt(2.0) }");
+    good("import trusted \"math.h\"\nfunction root() : double with Effects = sqrt(2.0)");
+    refuses(
+        "import trusted \"math.h\"\nlet f := sqrt",
+        "E_UNSAFE_CALL",
+    );
     // Q51/Q64: text arguments and typed opaque pointer results.
     good("import c \"string.h\"\nlet n := unsafe { strlen(\"x\") }");
     good("import c \"string.h\"\nlet n := unsafe { strdup(\"x\") }");

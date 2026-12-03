@@ -136,6 +136,7 @@ pub(crate) struct Environment {
     /// Callback types imported C headers name, by nominal type name. A top-level
     /// function converts to one where a C function takes it.
     pub c_callbacks: BTreeMap<String, crate::interop::CCallback>,
+    pub trusted_c: bool,
     pub proofs: crate::proof::Definitions,
     /// Theorem names visible through imports, local or qualified, and their declarations.
     pub theorems: BTreeMap<String, crate::resolution::DeclarationId>,
@@ -7949,7 +7950,7 @@ impl Checker<'_> {
             {
                 if self.direct_callee != Some(node.span) {
                     self.error(node, "E_UNSAFE_CALL", format!("The C function `{name}` can only be called directly."), "Call it inside unsafe { ... }; C functions cannot be passed around as values.");
-                } else if self.unsafe_depth == 0 {
+                } else if self.unsafe_depth == 0 && !self.environment.trusted_c {
                     self.error(node, "E_UNSAFE_CALL", format!("A call to the C function `{name}` must sit inside an unsafe block."), "Write unsafe { ... } around the call; the compiler cannot check what C code does.");
                 }
             }
