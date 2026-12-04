@@ -100,7 +100,7 @@
           }
         },
         {
-          "match": "\\b(class|trait|enum|record|alias)\\s+([A-Z][A-Za-z0-9_]*)",
+          "match": "\\b(class|trait|enum|record|alias|handle)\\s+([A-Z][A-Za-z0-9_]*)",
           "captures": {
             "1": {
               "name": "storage.type.kestrel"
@@ -150,7 +150,7 @@
         },
         {
           "name": "keyword.other.kestrel",
-          "match": "\\b(let|function|class|trait|enum|record|alias|const|new|theorem|example|axiom|infixl|infixr|infix|proof|by|forall|exists)\\b"
+          "match": "\\b(boundary|let|function|class|trait|enum|record|alias|handle|const|new|theorem|example|axiom|infixl|infixr|infix|proof|by|forall|exists)\\b"
         },
         {
           "name": "variable.language.kestrel",

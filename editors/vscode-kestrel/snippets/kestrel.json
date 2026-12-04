@@ -57,5 +57,22 @@
       "function ${1:name}() : ${2:Int} with Effects = ${0:1}"
     ],
     "description": "A Kestrel @bench function, timed by kestrel bench"
+  },
+  "Boundary file": {
+    "prefix": "boundary",
+    "body": [
+      "boundary",
+      "import c \"${1:header.h}\"",
+      "",
+      "${0}"
+    ],
+    "description": "A boundary file, the only kind that may write C"
+  },
+  "Declared handle": {
+    "prefix": "handle",
+    "body": [
+      "public handle ${1:Name} : double"
+    ],
+    "description": "An opaque double handle that a boundary file makes"
   }
 }
