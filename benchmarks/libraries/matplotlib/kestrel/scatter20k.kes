@@ -1,5 +1,6 @@
 // scatter20k: 20,000 scatter points with per-point sizes.
 boundary
+
 import c "stdlib.h"
 import std.kesplot as plt
 import std.math.{sin}

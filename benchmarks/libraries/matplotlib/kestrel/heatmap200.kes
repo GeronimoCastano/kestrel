@@ -1,5 +1,6 @@
 // heatmap200: a 200x200 matrix drawn with the heatmap renderer and a colorbar.
 boundary
+
 import c "stdlib.h"
 import std.kesplot as plt
 import std.math.{cos, sin}

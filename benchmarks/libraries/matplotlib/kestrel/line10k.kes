@@ -1,5 +1,6 @@
 // line10k: two 5,000-point line series, title, labels, legend and grid.
 boundary
+
 import c "stdlib.h"
 import std.kesplot as plt
 import std.math.{cos, sin}

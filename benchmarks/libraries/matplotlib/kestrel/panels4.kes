@@ -1,5 +1,6 @@
 // panels4: a 2x2 grid of four 1,000-point line panels.
 boundary
+
 import c "stdlib.h"
 import std.kesplot as plt
 import std.math.{cos, sin}

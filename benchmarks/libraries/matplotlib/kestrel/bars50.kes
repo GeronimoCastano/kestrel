@@ -1,5 +1,6 @@
 // bars50: 50 groups, two grouped bar series, title and legend.
 boundary
+
 import c "stdlib.h"
 import std.kesplot as plt
 
