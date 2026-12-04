@@ -58,16 +58,20 @@ pub enum CRepresentation {
     UInt64,
     /// An address, from a pointer typedef such as `typedef struct Node *NodeRef;`.
     Pointer,
+    /// A double, as the engine's own handles are: `handle AppRef : double`.
+    Double,
 }
 
-/// A header typedef that names an opaque handle rather than a scalar.
+/// An opaque handle: a header typedef, or a `handle` a boundary file declares.
 #[derive(Clone, Debug)]
 pub struct CHandle {
     /// The C typedef name, written as is in Kestrel: `KuiApp`.
     pub name: String,
-    /// The header that declared it, for diagnostics: `kui.h`.
+    /// The header that declared it, for diagnostics: `kui.h`, or the boundary file.
     pub header: String,
     pub representation: CRepresentation,
+    /// Whether a Kestrel `handle` declaration made it, rather than a header typedef.
+    pub declared: bool,
 }
 
 impl CHandle {
@@ -347,6 +351,7 @@ fn parse_dump(dump: &str, macros: &str, header: &str, resolved: Option<&Path>) -
                     name: name.to_owned(),
                     header: header.to_owned(),
                     representation,
+                    declared: false,
                 },
             );
         }
@@ -710,6 +715,37 @@ impl<'a> Boundary<'a> {
             .ok_or(BoundaryError::NoType)
     }
 
+    /// The element of a read-only array: `const T *` where a Kestrel `Array` holds `T` as it
+    /// is. Writable pointers and other element types keep their own mapping.
+    fn array_element(&self, part: &str) -> Option<Type> {
+        let resolved = resolve(part, self.typedefs);
+        let resolved = resolved.trim();
+        let resolved = resolved.strip_suffix("restrict").unwrap_or(resolved).trim();
+        let base = resolved.strip_suffix('*')?.trim();
+        let element = trailing_qualifier(base, "const")
+            .or_else(|| base.strip_prefix("const "))?
+            .trim();
+        match resolve(element, self.typedefs).as_str() {
+            "double" => Some(Type::named("double")),
+            "long long" => Some(Type::named("Int")),
+            "long" if !cfg!(windows) => Some(Type::named("Int")),
+            "_Bool" | "bool" => Some(Type::named("Bool")),
+            _ => None,
+        }
+    }
+
+    /// An integer count, which a `const T *` before it takes as the array's length.
+    fn is_count(&self, part: &str) -> bool {
+        let resolved = resolve(part, self.typedefs);
+        kestrel_type(&resolved).is_some_and(|ty| {
+            [
+                "CInt8", "CUInt8", "CInt16", "CUInt16", "CInt32", "CUInt32", "CInt64", "CUInt64",
+            ]
+            .into_iter()
+            .any(|name| ty == Type::named(name))
+        })
+    }
+
     /// The result of a C function, which may itself be a function pointer.
     fn result(
         &self,
@@ -1055,19 +1091,37 @@ fn function(
     if parameters.contains("...") {
         return Err("it takes a variable number of arguments".into());
     }
-    let parameters = parameters_of(parameters)
-        .into_iter()
-        .map(|parameter| {
-            boundary
-                .parameter(parameter, callbacks)
-                .map_err(|error| match error {
-                    BoundaryError::Callback(reason) => reason,
-                    BoundaryError::NoType => {
-                        format!("a parameter in `{signature}` has no boundary type yet")
-                    }
-                })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let parameter_failure = |error: BoundaryError| match error {
+        BoundaryError::Callback(reason) => reason,
+        BoundaryError::NoType => {
+            format!("a parameter in `{signature}` has no boundary type yet")
+        }
+    };
+    let parts = parameters_of(parameters);
+    let mut converted = Vec::new();
+    let mut index = 0;
+    while index < parts.len() {
+        // `const T *` followed by an integer count is one `Array[T]`. The native call passes
+        // the items and then the length, so the Kestrel signature has no count.
+        let counted = parts
+            .get(index + 1)
+            .is_some_and(|count| boundary.is_count(count));
+        match boundary.array_element(parts[index]) {
+            Some(element) if counted => {
+                converted.push(Type::applied("Array", vec![element]));
+                index += 2;
+            }
+            _ => {
+                converted.push(
+                    boundary
+                        .parameter(parts[index], callbacks)
+                        .map_err(&parameter_failure)?,
+                );
+                index += 1;
+            }
+        }
+    }
+    let parameters = converted;
     let failure = |error: BoundaryError| match error {
         BoundaryError::Callback(reason) => reason,
         BoundaryError::NoType => {

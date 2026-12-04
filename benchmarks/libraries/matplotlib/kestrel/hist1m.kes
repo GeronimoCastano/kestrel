@@ -1,4 +1,5 @@
 // hist1m: histogram of 1,000,000 deterministic values in [0, 100), 50 bins.
+boundary
 import c "stdlib.h"
 import std.kesplot as plt
 

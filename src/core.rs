@@ -887,6 +887,8 @@ fn lower_inner(
         if matches!(
             node.kind,
             K::Import
+                | K::Boundary
+                | K::Handle
                 | K::Function
                 | K::Class
                 | K::Trait
@@ -12030,6 +12032,19 @@ impl<'a, 'b> Builder<'a, 'b> {
             let receiver = receiver.map(|value| self.unbox_cell(value));
             let mut values = receiver.into_iter().chain(arguments).collect::<Vec<_>>();
             let short = name.rsplit('.').next().unwrap_or(name);
+            // A declared handle is made from the double it carries: the value is kept.
+            if name.starts_with("handle.") {
+                let input = values[0].native;
+                return Ok(self.temporary(
+                    result,
+                    Rhs::Builtin(
+                        name.clone(),
+                        input,
+                        values.into_iter().map(|value| value.atom).collect(),
+                    ),
+                    node,
+                ));
+            }
             if name == "std.json.encode" || name == "std.json.decode" {
                 return self.json_call(name == "std.json.encode", values, result_type, node);
             }

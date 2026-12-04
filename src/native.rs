@@ -149,6 +149,7 @@ fn c_type(ty: Ty) -> String {
             crate::interop::CRepresentation::Int64 => "int64_t",
             crate::interop::CRepresentation::UInt64 => "uint64_t",
             crate::interop::CRepresentation::Pointer => "void *",
+            crate::interop::CRepresentation::Double => "double",
         }
         .into(),
         Ty::ArenaRef(_) => "KArenaRef".into(),
@@ -443,6 +444,15 @@ impl Emitter<'_> {
     fn through(&self, owner: &Atom) -> String {
         let arrow = matches!(self.atom_type(owner), Ty::Ref(_) | Ty::Boxed(_));
         format!("({}){}", self.atom(owner), if arrow { "->" } else { "." })
+    }
+    /// Whether an atom is an Array, which a header's `const T *` and count take as two arguments.
+    fn is_array_value(&self, atom: &Atom) -> bool {
+        match self.atom_type(atom) {
+            Ty::Record(id) | Ty::Ref(id) | Ty::Boxed(id) => {
+                matches!(self.program.layouts[id].kind, LayoutKind::Array(_))
+            }
+            _ => false,
+        }
     }
     fn atom(&self, atom: &Atom) -> String {
         match atom {
@@ -1207,6 +1217,10 @@ impl Emitter<'_> {
                     };
                     return Ok(format!("((KRecord_{id} *)({}))", args[0]));
                 }
+                // A declared handle is the double it carries, so making one keeps the value.
+                if name.starts_with("handle.") {
+                    return Ok(args[0].clone());
+                }
                 if let Some(id) = name.strip_prefix("mapRemove.") {
                     let map = if matches!(self.atom_type(&atoms[0]), Ty::Ref(_)) {
                         self.atom(&atoms[0])
@@ -1358,7 +1372,18 @@ impl Emitter<'_> {
                     if self.program.c_text_calls.contains_key(function) {
                         return Ok(format!("k_c_{function}({})", args.join(", ")));
                     }
-                    return Ok(format!("{function}({})", args.join(", ")));
+                    // An Array argument is a header's `const T *` and its count: the items,
+                    // then the length. Atoms are plain reads, so repeating one is safe.
+                    let mut c_args = Vec::new();
+                    for (atom, arg) in atoms.iter().zip(&args) {
+                        if self.is_array_value(atom) {
+                            c_args.push(format!("{}items", self.through(atom)));
+                            c_args.push(format!("{}length", self.through(atom)));
+                        } else {
+                            c_args.push(arg.clone());
+                        }
+                    }
+                    return Ok(format!("{function}({})", c_args.join(", ")));
                 }
                 if name == "testSelected" {
                     return Ok(format!("(k_test_index == {})", args[0]));

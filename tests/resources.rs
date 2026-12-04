@@ -208,36 +208,38 @@ fn loop_jumps_cannot_leave_blocks_whose_exit_can_fail() {
 #[test]
 fn c_functions_need_unsafe_direct_calls_effects_and_boundary_types() {
     refuses(
-        "import c \"math.h\"\nfunction root() : double with Effects = sqrt(2.0)",
+        "boundary\nimport c \"math.h\"\nfunction root() : double with Effects = sqrt(2.0)",
         "E_UNSAFE_CALL",
     );
     refuses(
-        "import c \"math.h\"\nlet f := unsafe { sqrt }",
+        "boundary\nimport c \"math.h\"\nlet f := unsafe { sqrt }",
         "E_UNSAFE_CALL",
     );
     refuses(
-        "import c \"math.h\"\nfunction root() : double = unsafe { sqrt(2.0) }",
+        "boundary\nimport c \"math.h\"\nfunction root() : double = unsafe { sqrt(2.0) }",
         "E_EFFECT_REQUIRED",
     );
-    good("import c \"math.h\"\nfunction root() : double with Effects = unsafe { sqrt(2.0) }");
-    good("import trusted \"math.h\"\nfunction root() : double with Effects = sqrt(2.0)");
+    good(
+        "boundary\nimport c \"math.h\"\nfunction root() : double with Effects = unsafe { sqrt(2.0) }",
+    );
+    good("boundary\nimport trusted \"math.h\"\nfunction root() : double with Effects = sqrt(2.0)");
     refuses(
-        "import trusted \"math.h\"\nlet f := sqrt",
+        "boundary\nimport trusted \"math.h\"\nlet f := sqrt",
         "E_UNSAFE_CALL",
     );
     // Q51/Q64: text arguments and typed opaque pointer results.
-    good("import c \"string.h\"\nlet n := unsafe { strlen(\"x\") }");
-    good("import c \"string.h\"\nlet n := unsafe { strdup(\"x\") }");
+    good("boundary\nimport c \"string.h\"\nlet n := unsafe { strlen(\"x\") }");
+    good("boundary\nimport c \"string.h\"\nlet n := unsafe { strdup(\"x\") }");
     refuses(
-        "import c \"string.h\"\nlet n := unsafe { strlen(3) }",
+        "boundary\nimport c \"string.h\"\nlet n := unsafe { strlen(3) }",
         "E_CALL_ARGUMENTS",
     );
     refuses(
         // A numeral adapts to CInt, but an Int value needs an explicit conversion.
-        "import c \"stdlib.h\"\nlet x := 3\nlet n := unsafe { abs(x) }",
+        "boundary\nimport c \"stdlib.h\"\nlet x := 3\nlet n := unsafe { abs(x) }",
         "E_CALL_ARGUMENTS",
     );
-    refuses("import c \"no-such-header.h\"", "E_C_HEADER");
+    refuses("boundary\nimport c \"no-such-header.h\"", "E_C_HEADER");
     good(
         "import std.c.{CInt32, CUInt64}\nfunction f(n : CInt32, m : CUInt64) : Int or Error { let a := n.toInt()\nlet b := m.checkedToInt()?\na + b }",
     );

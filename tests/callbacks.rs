@@ -96,7 +96,8 @@ fn a_top_level_function_crosses_as_a_c_callback() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt32}
+        r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 
 function doubled(value : CInt32) : CInt32 with Effects = unsafe { callback_double(value) }
@@ -121,7 +122,8 @@ fn a_callback_typedef_is_a_named_type() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt32}
+        r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 
 function doubled(value : CInt32) : CInt32 with Effects = unsafe { callback_double(value) }
@@ -153,7 +155,8 @@ fn a_void_callback_prints_from_kestrel() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt32}
+        r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 
 function onValue(app : CbApp, value : CInt32) : void with Effects {
@@ -181,7 +184,8 @@ fn a_callback_receives_an_opaque_handle_read_from_the_header() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt32}
+        r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 
 function onValue(app : CbApp, value : CInt32) : void with Effects {
@@ -209,7 +213,8 @@ fn a_kestrel_function_forwards_a_callback_parameter() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt32}
+        r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 
 function onValue(app : CbApp, value : CInt32) : void with Effects {
@@ -240,7 +245,8 @@ fn a_callback_with_a_text_parameter_reads_bytes() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt32, CConstPointer, CChar}
+        r#"boundary
+import std.c.{CInt32, CConstPointer, CChar}
 import c "callback.h"
 
 function onText(text : CConstPointer[CChar]) : CInt32 with Effects = unsafe { callback_double(1) }
@@ -267,7 +273,8 @@ fn only_a_top_level_function_becomes_a_callback() {
     let cases = [
         // A lambda passed directly.
         (
-            r#"import std.c.{CInt32}
+            r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 print(unsafe { apply((value : CInt32) => value, 21) })
 "#,
@@ -275,7 +282,8 @@ print(unsafe { apply((value : CInt32) => value, 21) })
         ),
         // A lambda bound before the call.
         (
-            r#"import std.c.{CInt32}
+            r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 let f := (value : CInt32) => value
 print(unsafe { apply(f, 21) })
@@ -284,7 +292,8 @@ print(unsafe { apply(f, 21) })
         ),
         // A closure bound at the top level.
         (
-            r#"import std.c.{CInt32}
+            r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 function doubled(value : CInt32) : CInt32 with Effects = unsafe { callback_double(value) }
 let f := doubled
@@ -294,7 +303,8 @@ print(unsafe { apply(f, 21) })
         ),
         // A method value.
         (
-            r#"import std.c.{CInt32}
+            r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 function doubled(value : CInt32) : CInt32 with Effects = unsafe { callback_double(value) }
 class Holder {
@@ -322,7 +332,8 @@ fn a_signature_that_differs_is_refused_with_both_types() {
     let cases = [
         // A different number of parameters.
         (
-            r#"import std.c.{CInt32}
+            r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 function doubled(first : CInt32, second : CInt32) : CInt32 = first
 print(unsafe { apply(doubled, 21) })
@@ -331,7 +342,8 @@ print(unsafe { apply(doubled, 21) })
         ),
         // A different parameter type.
         (
-            r#"import std.c.{CInt32, CUInt32}
+            r#"boundary
+import std.c.{CInt32, CUInt32}
 import c "callback.h"
 function doubled(value : CUInt32) : CInt32 with Effects = unsafe { callback_double(1) }
 print(unsafe { apply(doubled, 21) })
@@ -340,7 +352,8 @@ print(unsafe { apply(doubled, 21) })
         ),
         // A different result type.
         (
-            r#"import std.c.{CInt32}
+            r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 function doubled(value : CInt32) : Int = value.toInt()
 print(unsafe { apply(doubled, 21) })
@@ -349,7 +362,8 @@ print(unsafe { apply(doubled, 21) })
         ),
         // A type the boundary cannot carry.
         (
-            r#"import std.c.{CInt32}
+            r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 function doubled(value : String) : CInt32 with Effects = unsafe { callback_double(CInt32(1)?) }
 print(unsafe { apply(doubled, 21) })
@@ -370,7 +384,8 @@ fn a_callback_call_outside_unsafe_keeps_the_unsafe_rule() {
     fixture(dir.path());
     let text = rejected(
         dir.path(),
-        r#"import std.c.{CInt32}
+        r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 function doubled(value : CInt32) : CInt32 with Effects = unsafe { callback_double(value) }
 print(apply(doubled, 21))
@@ -389,7 +404,7 @@ fn a_header_callback_with_a_part_without_a_boundary_type_is_refused() {
     .unwrap();
     fs::write(
         dir.path().join("app.kes"),
-        "import c \"broken.h\"\nprint(unsafe { use_pair(1) })\n",
+        "boundary\nimport c \"broken.h\"\nprint(unsafe { use_pair(1) })\n",
     )
     .unwrap();
     let project = check_path(dir.path().join("app.kes"), dir.path()).unwrap();
@@ -408,7 +423,8 @@ fn one_wrapper_per_function_and_callback_type_is_emitted() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt32}
+        r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 
 function doubled(value : CInt32) : CInt32 with Effects = unsafe { callback_double(value) }
@@ -442,7 +458,8 @@ fn a_callback_and_a_text_parameter_share_one_call() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt32}
+        r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 
 function identity(value : CInt32) : CInt32 = value
@@ -474,7 +491,8 @@ fn a_callback_returned_by_c_is_passed_back_to_c() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt32}
+        r#"boundary
+import std.c.{CInt32}
 import c "callback.h"
 
 let handler := unsafe { make_doubler() }
@@ -498,7 +516,8 @@ fn a_matching_c_signature_passes_the_function_itself() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import c "callback.h"
+        r#"boundary
+import c "callback.h"
 function hello() : void with Effects { print(7) }
 unsafe { ping(hello) }
 "#,

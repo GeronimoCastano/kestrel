@@ -475,7 +475,13 @@ impl Pass<'_> {
                         }
                     }
                 }
-                K::Enum | K::Alias | K::Const | K::Import | K::Theorem => {}
+                K::Enum
+                | K::Alias
+                | K::Const
+                | K::Import
+                | K::Boundary
+                | K::Handle
+                | K::Theorem => {}
                 _ => self.walk(node),
             }
         }

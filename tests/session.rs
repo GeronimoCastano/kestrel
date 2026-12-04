@@ -484,7 +484,7 @@ fn native_calls_and_session_arguments_work_after_other_entries() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    process.stdin.take().unwrap().write_all(b"import std.process.{args}\nargs\nlet copy := args\nimport c \"math.h\"\nunsafe { sqrt(9.0) }\ncopy\n").unwrap();
+    process.stdin.take().unwrap().write_all(b"boundary\nimport std.process.{args}\nargs\nlet copy := args\nimport c \"math.h\"\nunsafe { sqrt(9.0) }\ncopy\n").unwrap();
     let output = process.wait_with_output().unwrap();
     assert!(
         output.status.success(),
@@ -561,7 +561,7 @@ fn session_with_project_c(dir: &std::path::Path) -> std::process::Output {
         .take()
         .unwrap()
         .write_all(
-            b"import c \"local.h\"\nunsafe { next().toInt() }\n0\nunsafe { next().toInt() }\n",
+            b"boundary\nimport c \"local.h\"\nunsafe { next().toInt() }\n0\nunsafe { next().toInt() }\n",
         )
         .unwrap();
     process.wait_with_output().unwrap()

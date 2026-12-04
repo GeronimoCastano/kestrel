@@ -2616,7 +2616,8 @@ fn c_headers_supply_signatures_and_boundary_numbers_check_their_range() {
     .unwrap();
     fs::write(
         dir.path().join("app.kes"),
-        r#"import c "math.h"
+        r#"boundary
+import c "math.h"
 import c "stdlib.h"
 import c "local.h"
 import std.c.{CInt32, CFloat32}
@@ -2673,7 +2674,8 @@ fn c_text_parameters_copy_strings_and_project_c_files_compile_beside_headers() {
     .unwrap();
     fs::write(
         dir.path().join("app.kes"),
-        r#"import c "string.h"
+        r#"boundary
+import c "string.h"
 import c "stdlib.h"
 import c "lib/vowels.h"
 import std.c.{CInt32}
@@ -3616,7 +3618,8 @@ const char *fixed_text(void) {return "hello";}
 "#,
     )
     .unwrap();
-    let source = r#"import std.c.{CInt32, CChar, CConstPointer}
+    let source = r#"boundary
+import std.c.{CInt32, CChar, CConstPointer}
 import c "pointers.h"
 function read(handle : CConstPointer[Handle]) : Int with Effects = unsafe {read_handle(handle).toInt()}
 function run() : void or Error with Effects {
@@ -3663,7 +3666,7 @@ print(match run() { RuntimeError.Io(message) => message, _ => "done", })
     ] {
         fs::write(
             &file,
-            format!("import std.c.{{CInt32}}\nimport c \"pointers.h\"\n{body}"),
+            format!("boundary\nimport std.c.{{CInt32}}\nimport c \"pointers.h\"\n{body}"),
         )
         .unwrap();
         assert!(!check_path(&file, dir.path()).unwrap().is_ok(), "{body}");
@@ -4859,7 +4862,8 @@ def result():
     )
     .unwrap();
     let source = format!(
-        r#"import std.python.{{PythonValue}}
+        r#"boundary
+import std.python.{{PythonValue}}
 import std.str.{{contains}}
 import python "sys" as sys
 import python "driver" as driver

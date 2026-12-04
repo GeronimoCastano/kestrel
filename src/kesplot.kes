@@ -15,6 +15,7 @@
 // Geometry is measured in PostScript points (1/72 inch), the same unit SVG and
 // matplotlib use for fonts. A figure records its width and height in inches.
 
+boundary
 import c "stdlib.h"
 import std.kesdas.{Column, DataFrame, Scalar, Series}
 import std.math.{cos, exp, log10, log2, sin}

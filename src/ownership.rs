@@ -4350,6 +4350,8 @@ fn is_statement(kind: K) -> bool {
             | K::Alias
             | K::Const
             | K::Import
+            | K::Boundary
+            | K::Handle
             | K::Theorem
             | K::Axiom
             | K::Example

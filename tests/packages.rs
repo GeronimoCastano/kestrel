@@ -394,7 +394,7 @@ void writer_child(const char *path) {
     let log = dir.path().join("child.log");
     let early_log = dir.path().join("early-child.log");
     let source = format!(
-        "import c \"writer.h\"\nimport std.test.{{assertEq}}\n@test function hangs() : void with Effects {{unsafe {{writer_child({:?})}}\nwhile true {{}}}}\n@test function verbose() : void with Effects {{for (let i : Int = 0; i < 1000; i = i + 1) {{print(\"{}\")}}}}\n@test function stillRuns() : void {{assertEq(1,1)}}\n@test function returnsBeforeChild() : void with Effects {{unsafe {{writer_child({:?})}}}}\n",
+        "boundary\nimport c \"writer.h\"\nimport std.test.{{assertEq}}\n@test function hangs() : void with Effects {{unsafe {{writer_child({:?})}}\nwhile true {{}}}}\n@test function verbose() : void with Effects {{for (let i : Int = 0; i < 1000; i = i + 1) {{print(\"{}\")}}}}\n@test function stillRuns() : void {{assertEq(1,1)}}\n@test function returnsBeforeChild() : void with Effects {{unsafe {{writer_child({:?})}}}}\n",
         log.to_str().unwrap(),
         "x".repeat(2000),
         early_log.to_str().unwrap()

@@ -27,6 +27,8 @@ struct History {
     value_names: BTreeSet<String>,
     /// Diagnostics count lines from this offset of `original` (a notebook cell's start).
     view_start: Option<usize>,
+    /// Whether an entry began with `boundary`, so the session may write C (see parse_session_entry).
+    boundary: bool,
 }
 impl History {
     /// Keeps an aborted entry's lines as blank lines, so later entries report the
@@ -147,13 +149,22 @@ impl History {
         } else {
             "<session>"
         };
-        let parsed = crate::parse_file_with_values(name, text, &self.value_names);
+        let parsed = crate::parse_session_entry(name, text, &self.value_names, self.boundary);
         if !parsed.is_ok() {
             return Err(parsed
                 .diagnostics
                 .iter()
                 .map(|d| d.render(&parsed.source))
                 .collect());
+        }
+        if parsed
+            .root
+            .children
+            .iter()
+            .any(|node| node.kind == K::Boundary)
+        {
+            // The first entry that begins with `boundary` sets the mode for the session.
+            self.boundary = true;
         }
         for token in &parsed.tokens {
             let name = parsed.source.slice(token.span);
@@ -574,7 +585,7 @@ fn walk(
                 edits.insert(span, alias.clone());
             }
         }
-        K::Import => {}
+        K::Import | K::Boundary | K::Handle => {}
         K::AssociatedTypeDeclaration => {}
         K::AssociatedType => {
             if let Some(value) = node.children.get(1) {
@@ -1038,6 +1049,8 @@ fn shows_value(kind: K) -> bool {
     !matches!(
         kind,
         K::Import
+            | K::Boundary
+            | K::Handle
             | K::Function
             | K::Class
             | K::Trait

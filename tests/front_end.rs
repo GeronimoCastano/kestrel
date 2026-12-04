@@ -266,7 +266,7 @@ fn comprehensions_and_destructuring_patterns() {
 #[test]
 fn resources_effects_and_error_propagation() {
     let parsed = good(
-        "function line(path : String) : String or Error with Effects { using f := open(path)? { f.readLine()? } }\nunsafe { sqrt(2.0) }\nscope { spawn save(report) }",
+        "boundary\nfunction line(path : String) : String or Error with Effects { using f := open(path)? { f.readLine()? } }\nunsafe { sqrt(2.0) }\nscope { spawn save(report) }",
     );
     for kind in [
         K::Effects,

@@ -27,6 +27,11 @@ pub enum SyntaxKind {
     /// One line of a documentation block, without the `///` marker.
     DocLine,
     Modifier,
+    /// The `boundary` line that starts a file allowed to write C: `import c`,
+    /// `import trusted` and `unsafe`. Only that file may bind C.
+    Boundary,
+    /// `handle Name : double`: an opaque type that only a boundary file makes.
+    Handle,
     Has,
     TypeParameters,
     TypeParameter,

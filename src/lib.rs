@@ -71,16 +71,19 @@ pub fn parse_project(name: impl Into<String>, text: impl Into<String>) -> Parsed
     parse(name, text, true)
 }
 
-pub(crate) fn parse_file_with_values(
+/// One entry of a session. An entry that is `boundary` makes the session a boundary file,
+/// and every later entry is parsed as part of it.
+pub(crate) fn parse_session_entry(
     name: impl Into<String>,
     text: impl Into<String>,
     values: &std::collections::BTreeSet<String>,
+    boundary: bool,
 ) -> Parsed {
-    parse_with_values(name, text, false, values)
+    parse_with_values(name, text, false, values, boundary)
 }
 
 fn parse(name: impl Into<String>, text: impl Into<String>, project: bool) -> Parsed {
-    parse_with_values(name, text, project, &Default::default())
+    parse_with_values(name, text, project, &Default::default(), false)
 }
 
 fn parse_with_values(
@@ -88,11 +91,12 @@ fn parse_with_values(
     text: impl Into<String>,
     project: bool,
     values: &std::collections::BTreeSet<String>,
+    boundary: bool,
 ) -> Parsed {
     let source = SourceFile::new(name, text);
     let lexed = lexer::lex(&source.text);
     let (root, mut diagnostics) =
-        parser::parse_tokens_with_values(&source.text, &lexed.tokens, project, values);
+        parser::parse_tokens_with_values(&source.text, &lexed.tokens, project, values, boundary);
     diagnostics.splice(0..0, lexed.diagnostics);
     let expanded = target::expand_items(root.children, &source);
     diagnostics.extend(expanded.diagnostics);

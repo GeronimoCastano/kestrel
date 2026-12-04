@@ -137,6 +137,8 @@ pub(crate) struct Environment {
     /// function converts to one where a C function takes it.
     pub c_callbacks: BTreeMap<String, crate::interop::CCallback>,
     pub trusted_c: bool,
+    /// Whether this file starts with `boundary`, so it may declare and make handles.
+    pub boundary: bool,
     pub proofs: crate::proof::Definitions,
     /// Theorem names visible through imports, local or qualified, and their declarations.
     pub theorems: BTreeMap<String, crate::resolution::DeclarationId>,
@@ -326,7 +328,7 @@ pub(crate) fn cycle_certifiable(parsed: &Parsed) -> bool {
                     .any(|part| matches!(part.kind, K::Call | K::Pipe))
         })
         && parsed.root.children.iter().all(|node| match node.kind {
-            K::Import | K::Alias => true,
+            K::Import | K::Boundary | K::Handle | K::Alias => true,
             // A cycle header records a constant's written type; its value is
             // checked with the member's body after the headers settle.
             K::Const => node.children.iter().any(|child| is_type(child.kind)),
@@ -1047,6 +1049,8 @@ pub(crate) fn session_display(
         if matches!(
             node.kind,
             K::Import
+                | K::Boundary
+                | K::Handle
                 | K::Function
                 | K::Class
                 | K::Trait
@@ -9210,7 +9214,7 @@ impl Checker<'_> {
                 self.spawn(node);
                 Type::named("void")
             }
-            K::OperatorDeclaration => Type::named("void"),
+            K::OperatorDeclaration | K::Boundary | K::Handle => Type::named("void"),
             K::Record => {
                 self.error(
                     node,
@@ -10645,8 +10649,36 @@ impl Checker<'_> {
         }
     }
 
+    /// `Name(value)` makes a declared handle from the double it carries. Only a boundary
+    /// file does that, since the handles are the framework's own values to hand out.
+    fn declared_handle(&mut self, node: &Node, handle: &crate::interop::CHandle) -> Type {
+        if !self.environment.boundary {
+            self.error(
+                node,
+                "E_BOUNDARY_ONLY",
+                format!("Only a boundary file makes the handle `{}`.", handle.name),
+                "Take the handle from the framework function that returns it, and keep the value it gave you.",
+            );
+            return Type::Invalid;
+        }
+        // The call checks its one double like any constructor argument, and the builtin keeps it.
+        let Type::Function(mut signature) = Type::function(
+            vec![Type::named("double")],
+            Type::named(&handle.type_name()),
+        ) else {
+            unreachable!()
+        };
+        signature.callable = Some(Callable::Builtin(format!("handle.{}", handle.type_name())));
+        Type::Function(signature)
+    }
+
     fn constructor(&mut self, node: &Node, name: &str, args: Vec<Type>) -> Type {
-        // A handle has no constructor: only a header function can produce one.
+        if let Some(handle) = self.environment.c_handles.get(name).cloned()
+            && handle.declared
+        {
+            return self.declared_handle(node, &handle);
+        }
+        // A header handle has no constructor: only a header function can produce one.
         if let Some(handle) = self.environment.c_handles.get(name).cloned() {
             self.error(
                 node,
@@ -12483,9 +12515,15 @@ impl Checker<'_> {
         };
         if let Type::Named(id, args) = plain_receiver
             && args.is_empty()
-            && self.environment.c_handles.contains_key(id)
+            && let Some(handle) = self.environment.c_handles.get(id)
         {
-            return (name == "toInt").then(|| Type::function(vec![], Type::named("Int")));
+            // A double handle reads back as a double, and an address or number as an Int.
+            let double = crate::interop::CRepresentation::Double;
+            return match (name, handle.representation == double) {
+                ("toDouble", true) => Some(Type::function(vec![], Type::named("double"))),
+                ("toInt", false) => Some(Type::function(vec![], Type::named("Int"))),
+                _ => None,
+            };
         }
         if crate::types::is_variable(receiver) {
             return self.variable_member(receiver, name);

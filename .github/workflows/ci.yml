@@ -177,7 +177,7 @@ jobs:
           # A project C file loads once per session, so its state carries across entries.
           printf '#include <stdint.h>\nint64_t next(void);\n' > "$folder/counter.h"
           printf '#include "counter.h"\nstatic int64_t count;\nint64_t next(void) { return ++count; }\n' > "$folder/counter.c"
-          printf 'import c "counter.h"\nunsafe { next().toInt() }\nunsafe { next().toInt() }\n:quit\n' | "$kestrel" session --root "$folder" | tee "$folder/counter.txt"
+          printf 'boundary\nimport c "counter.h"\nunsafe { next().toInt() }\nunsafe { next().toInt() }\n:quit\n' | "$kestrel" session --root "$folder" | tee "$folder/counter.txt"
           test "$(tr -d '\r' < "$folder/counter.txt")" = "$(printf '1\n2')"
           # Python interop embeds the CPython beside kestrel.exe; the bundled leg has
           # no runner Python on PATH, so this proves the shipped one.

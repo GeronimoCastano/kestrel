@@ -13,9 +13,11 @@ pub(crate) fn parse_tokens_with_values(
     tokens: &[Token],
     project: bool,
     values: &std::collections::BTreeSet<String>,
+    boundary: bool,
 ) -> (Node, Vec<Diagnostic>) {
     let mut parser = Parser::new(text, tokens, 0);
     parser.value_names = values.clone();
+    parser.boundary = boundary;
     let root = if project {
         parser.project()
     } else {
@@ -51,6 +53,8 @@ struct Parser<'a> {
     /// read as a lambda parameter.
     guard_arrow: Option<usize>,
     custom_operators: std::collections::BTreeMap<String, CustomOperator>,
+    /// Set by a leading `boundary` line: this file may write C.
+    boundary: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -70,6 +74,7 @@ impl<'a> Parser<'a> {
             binding_pattern: false,
             guard_arrow: None,
             custom_operators: Default::default(),
+            boundary: false,
         }
     }
 
@@ -254,6 +259,16 @@ impl<'a> Parser<'a> {
     fn file(&mut self) -> Node {
         let mut children = vec![];
         self.separators();
+        if self.boundary {
+            // A session entry after its `boundary` line: the entry is a boundary file too.
+            children.push(Node::leaf(K::Boundary, Span::new(0, 0)));
+        } else if self.word() == "boundary" {
+            let start = self.start();
+            self.bump();
+            self.boundary = true;
+            children.push(self.node(K::Boundary, start, vec![]));
+            self.finish_item();
+        }
         while !self.eof() {
             let before = self.pos;
             let start = self.start();
@@ -489,6 +504,30 @@ impl<'a> Parser<'a> {
         self.nested(|p| p.item_inner(member))
     }
 
+    /// `handle Name : ...` starts a declaration. Any other `handle` is an ordinary name.
+    fn at_handle_declaration(&self) -> bool {
+        self.word() == "handle"
+            && self.tokens.get(self.pos + 1).is_some_and(|token| {
+                token.kind == TokenKind::Word && !reserved(&self.text[token.span.range()])
+            })
+            && self.peek_word(2) == ":"
+    }
+
+    fn handle_declaration(&mut self, start: usize) -> PResult {
+        if !self.boundary {
+            self.err(
+                "E_BOUNDARY_ONLY",
+                "`handle` declares a C binding, and only a boundary file may do that.",
+                "Declare the handle in the framework's boundary file. Other files receive it from there.",
+            );
+        }
+        self.bump();
+        let name = self.name()?;
+        self.expect(":")?;
+        let representation = self.name()?;
+        Ok(self.node(K::Handle, start, vec![name, representation]))
+    }
+
     fn item_inner(&mut self, member: bool) -> PResult {
         let start = self.start();
         if !member && self.at_constructor_field() {
@@ -522,6 +561,9 @@ impl<'a> Parser<'a> {
                 self.expect("=")?;
                 let ty = self.ty()?;
                 self.node(K::Alias, start, vec![name, ty])
+            }
+            "handle" if !member && self.at_handle_declaration() => {
+                self.handle_declaration(start)?
             }
             "const" => self.binding(true)?,
             "has" if member => self.has()?,
@@ -573,6 +615,13 @@ impl<'a> Parser<'a> {
         self.bump();
         let mut children = vec![];
         if matches!(self.word(), "c" | "python" | "trusted") {
+            if matches!(self.word(), "c" | "trusted") && !self.boundary {
+                self.err(
+                    "E_BOUNDARY_ONLY",
+                    format!("`import {}` writes C, and only a boundary file may do that.", self.word()),
+                    "Call the framework instead. Only a file that starts with `boundary` may write C.",
+                );
+            }
             children.push(Node::leaf(K::Name, self.bump().span));
             if self.token().kind != TokenKind::String {
                 self.err(
@@ -1798,6 +1847,13 @@ impl<'a> Parser<'a> {
             "(" => self.group(),
             "unsafe" | "scope" => {
                 let kind = if self.at("unsafe") {
+                    if !self.boundary {
+                        self.err(
+                            "E_BOUNDARY_ONLY",
+                            "`unsafe` belongs in a boundary file.",
+                            "Call the framework instead. Only a file that starts with `boundary` may write C.",
+                        );
+                    }
                     K::Unsafe
                 } else {
                     K::Scope

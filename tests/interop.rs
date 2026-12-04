@@ -90,7 +90,8 @@ fn header_constants_and_handles_cross_the_boundary() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt64, CUInt32}
+        r#"boundary
+import std.c.{CInt64, CUInt32}
 import c "kui.h"
 
 function tagOf(node : KuiNode) : Int with Effects = unsafe { kui_node_tag(node).toInt() }
@@ -148,17 +149,17 @@ fn an_int_and_a_handle_do_not_convert_either_way() {
     fixture(dir.path());
     let cases = [
         // An integer literal where a handle is declared.
-        "import c \"kui.h\"\nunsafe { kui_app_id(0) }",
+        "boundary\nimport c \"kui.h\"\nunsafe { kui_app_id(0) }",
         // An Int value where a handle is declared.
-        "import c \"kui.h\"\nlet n := 5\nunsafe { kui_app_id(n) }",
+        "boundary\nimport c \"kui.h\"\nlet n := 5\nunsafe { kui_app_id(n) }",
         // A handle where an Int is declared.
-        "import c \"kui.h\"\nlet app := unsafe { kui_app_create(\"x\") }\nlet n : Int = app\nprint(n)",
+        "boundary\nimport c \"kui.h\"\nlet app := unsafe { kui_app_create(\"x\") }\nlet n : Int = app\nprint(n)",
         // A written type with a number at the other side of the binding.
-        "import c \"kui.h\"\nlet app : KuiApp = 0\nprint(app.toInt())",
+        "boundary\nimport c \"kui.h\"\nlet app : KuiApp = 0\nprint(app.toInt())",
         // A constructor spelling, as a class would have.
-        "import c \"kui.h\"\nlet app : KuiApp = KuiApp(0)\nprint(app.toInt())",
+        "boundary\nimport c \"kui.h\"\nlet app : KuiApp = KuiApp(0)\nprint(app.toInt())",
         // The same rule inside a call that already has a handle argument.
-        "import c \"kui.h\"\nfunction same(a : KuiApp, b : KuiApp) : Bool with Effects = unsafe { kui_app_same(a, b) == 1 }\nprint(same(1, 2))",
+        "boundary\nimport c \"kui.h\"\nfunction same(a : KuiApp, b : KuiApp) : Bool with Effects = unsafe { kui_app_same(a, b) == 1 }\nprint(same(1, 2))",
     ];
     for source in cases {
         fs::write(dir.path().join("app.kes"), source).unwrap();
@@ -177,7 +178,8 @@ fn a_handle_of_one_type_is_not_a_handle_of_another() {
     fixture(dir.path());
     fs::write(
         dir.path().join("app.kes"),
-        r#"import std.c.{CInt64}
+        r#"boundary
+import std.c.{CInt64}
 import c "kui.h"
 let node := unsafe { kui_node_new(CInt64(1)?) }
 unsafe { kui_app_id(node) }
@@ -204,7 +206,7 @@ fn only_whole_integer_names_enter_the_scope() {
     .unwrap();
     fs::write(
         dir.path().join("app.kes"),
-        "import c \"plain.h\"\nprint(KUI_VERSION)\n",
+        "boundary\nimport c \"plain.h\"\nprint(KUI_VERSION)\n",
     )
     .unwrap();
     let project = check_path(dir.path().join("app.kes"), dir.path()).unwrap();
@@ -219,7 +221,7 @@ fn only_whole_integer_names_enter_the_scope() {
     for name in ["KUI_ADD", "KUI_TOO_BIG", "KUI_BODY"] {
         fs::write(
             dir.path().join("app.kes"),
-            format!("import c \"plain.h\"\nprint({name})\n"),
+            format!("boundary\nimport c \"plain.h\"\nprint({name})\n"),
         )
         .unwrap();
         let project = check_path(dir.path().join("app.kes"), dir.path()).unwrap();
@@ -240,7 +242,7 @@ fn two_headers_share_a_constant_only_when_the_value_matches() {
     fs::write(dir.path().join("third.h"), "#define SHARED 2\n").unwrap();
     fs::write(
         dir.path().join("app.kes"),
-        "import c \"first.h\"\nimport c \"second.h\"\nprint(SHARED)\n",
+        "boundary\nimport c \"first.h\"\nimport c \"second.h\"\nprint(SHARED)\n",
     )
     .unwrap();
     let project = check(dir.path()).unwrap_or_else(|diagnostics| panic!("{diagnostics}"));
@@ -249,7 +251,7 @@ fn two_headers_share_a_constant_only_when_the_value_matches() {
     assert_eq!(output.stdout, b"1\n");
     fs::write(
         dir.path().join("app.kes"),
-        "import c \"first.h\"\nimport c \"third.h\"\nprint(SHARED)\n",
+        "boundary\nimport c \"first.h\"\nimport c \"third.h\"\nprint(SHARED)\n",
     )
     .unwrap();
     let project = check_path(dir.path().join("app.kes"), dir.path()).unwrap();

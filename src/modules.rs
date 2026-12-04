@@ -835,8 +835,24 @@ impl Loader {
         let mut environment = Environment::default();
         let mut diagnostics = vec![];
         let mut after_imports = false;
+        environment.boundary = parsed
+            .root
+            .children
+            .iter()
+            .any(|node| node.kind == K::Boundary);
         if parsed.is_ok() {
+            for node in parsed
+                .root
+                .children
+                .iter()
+                .filter(|node| node.kind == K::Handle)
+            {
+                declare_handle(node, parsed, &mut environment, &mut diagnostics);
+            }
             for node in &parsed.root.children {
+                if node.kind == K::Boundary {
+                    continue;
+                }
                 if node.kind != K::Import {
                     after_imports = true;
                     continue;
@@ -1221,6 +1237,8 @@ pub fn is_script(parsed: &Parsed) -> bool {
         !matches!(
             node.kind,
             K::Import
+                | K::Boundary
+                | K::Handle
                 | K::Function
                 | K::Class
                 | K::Trait
@@ -1232,6 +1250,57 @@ pub fn is_script(parsed: &Parsed) -> bool {
                 | K::Example
         )
     })
+}
+
+/// A `handle Name : double` declaration: a nominal type the boundary file makes. Its name
+/// lives in `names`, and `c_handles` carries the representation to every importer.
+fn declare_handle(
+    node: &Node,
+    parsed: &Parsed,
+    environment: &mut Environment,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    // Prefix modifiers come first in the node, so the name and the representation are
+    // the two Name children.
+    let names: Vec<&Node> = node
+        .children
+        .iter()
+        .filter(|child| child.kind == K::Name)
+        .collect();
+    let [name, representation] = names.as_slice() else {
+        return;
+    };
+    let name = parsed.source.slice(name.span).to_owned();
+    let representation = parsed.source.slice(representation.span);
+    if representation != "double" {
+        diagnostics.push(diag(
+            node,
+            "E_HANDLE_REPRESENTATION",
+            &format!("A handle carries a double, not `{representation}`."),
+            "Write handle Name : double.",
+        ));
+        return;
+    }
+    if environment.names.contains_key(&name) {
+        diagnostics.push(diag(
+            node,
+            "E_DUPLICATE_NAME",
+            &format!("`{name}` is already declared in this file."),
+            "Give the handle a name that no other declaration uses.",
+        ));
+        return;
+    }
+    let type_name = format!("{}{name}", crate::interop::HANDLE_PREFIX);
+    environment.names.insert(name.clone(), type_name.clone());
+    environment.c_handles.insert(
+        type_name,
+        crate::interop::CHandle {
+            name,
+            header: parsed.source.name.clone(),
+            representation: crate::interop::CRepresentation::Double,
+            declared: true,
+        },
+    );
 }
 
 fn exported_environment(module: &ModuleCheck, same_package: bool) -> Environment {
@@ -1255,6 +1324,27 @@ fn exported_environment(module: &ModuleCheck, same_package: bool) -> Environment
         let Some(name) = name.map(|n| module.parsed.source.slice(n.span)) else {
             continue;
         };
+        if node.kind == K::Handle {
+            // A handle is exported by its own modifier, like a type declaration.
+            let modifier = |word: &str| {
+                node.children
+                    .iter()
+                    .any(|n| n.kind == K::Modifier && module.parsed.source.slice(n.span) == word)
+            };
+            let visibility = if modifier("public") {
+                Visibility::Public
+            } else if modifier("package") {
+                Visibility::Package
+            } else {
+                Visibility::Private
+            };
+            if accessible(visibility, same_package)
+                && let Some(type_name) = module.checked.environment.names.get(name)
+            {
+                result.names.insert(name.into(), type_name.clone());
+            }
+            continue;
+        }
         if matches!(node.kind, K::Theorem | K::Axiom) {
             let modifier = |word: &str| {
                 node.children
@@ -1325,9 +1415,11 @@ fn visible_interface(interface: &Environment, same_package: bool) -> Environment
         .retain(|_, symbol| accessible(symbol.visibility, same_package));
     let definitions = &interface.definitions;
     interface.names.retain(|_, id| {
-        definitions
-            .get(id)
-            .is_some_and(|d| accessible(d.visibility, same_package))
+        // A handle has no definition of its own, and exported_environment checked its modifier.
+        id.starts_with(crate::interop::HANDLE_PREFIX)
+            || definitions
+                .get(id)
+                .is_some_and(|d| accessible(d.visibility, same_package))
     });
     interface
 }
@@ -2198,6 +2290,9 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
     let mut diagnostics = vec![];
     let mut after_imports = false;
     for import in &parsed.root.children {
+        if import.kind == K::Boundary {
+            continue;
+        }
         if import.kind != K::Import {
             after_imports = true;
             continue;
