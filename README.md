@@ -552,7 +552,7 @@ feature bumps the minor number: `0.4.0`. Every release is listed in
 
 ## Limits
 
-Kestrel is version 0.4. It refuses some programs on purpose. Each refusal comes
+Kestrel is version 0.5. It refuses some programs on purpose. Each refusal comes
 with a named diagnostic such as `E_NATIVE_OWNERSHIP` or `E_TRAIT_CONFLICT`,
 never with silent bad output. The short list:
 

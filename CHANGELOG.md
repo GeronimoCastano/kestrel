@@ -4,6 +4,24 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## 0.5.0 - 2026-12-04
+
+- A file that starts with `boundary` is the only file that may write C: `import c`,
+  `import trusted`, `unsafe` and `handle`. Any other file that uses them is refused
+  with `E_BOUNDARY_ONLY`. Application code calls the Kestrel functions a boundary
+  file provides.
+- A `const T *` parameter followed by an integer count in a C header is one
+  `Array[T]` parameter, for `double`, `Int` (a 64-bit integer) and `Bool`. The
+  count leaves the signature, and the call passes the items and then the length.
+  Other pointers keep their own types.
+- `handle Name : double` declares an opaque value that a boundary file makes.
+  Importers pass it to functions, compare it with `==` and `!=`, and call
+  `toDouble()`. Outside a declaration, `handle` is an ordinary name again.
+- A session whose first entry is `boundary` may write C in its later entries.
+- The VS Code grammar highlights `boundary` and `handle`. The extension moves to
+  0.7.0.
+- The compiler reports 0.5.0.
+
 ## 0.4.1 - 2026-12-01
 
 - `kestrel doc` runs on Windows: it canonicalized paths into the `\\?\` form

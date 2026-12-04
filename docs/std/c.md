@@ -1,22 +1,53 @@
 # std.c
 
 Call C. The compiler reads a header, brings its function signatures into scope,
-and every call sits inside an `unsafe` block so the risk is visible.
+and every call sits inside an `unsafe` block so the risk is visible. Only a file
+that starts with `boundary` may write C. Other files call the functions a boundary
+file provides; see [Boundary files](#boundary-files).
 
 ```kestrel
+boundary
 import c "math.h"
 
 let root := unsafe { sqrt(2.0) }
 print(root)              // 1.4142135623730951
 ```
 
+## Boundary files
+
+A file that starts with `boundary` is the only file that may write C: `import c`,
+`import trusted`, `unsafe` and `handle`. Any other file that writes one of them
+reports `E_BOUNDARY_ONLY`. Application code calls the Kestrel functions that a
+boundary file provides, so the C stays in one place.
+
+In `kit.kes`:
+
+```kestrel
+boundary
+import c "arrays.h"
+
+public function sum(values : Array[double]) : double with Effects = unsafe { arr_sum(values) }
+```
+
+In `app.kes`:
+
+```kestrel
+import kit.{sum}
+
+print(sum([1.5, 2.5, 4.0].toArray()))   // 8.0
+```
+
+The C names of a boundary file stay in that file. `app.kes` cannot call `arr_sum`,
+because a direct call writes `unsafe`, and only `kit.kes` may write it.
+
 ## Foreign imports
 
 `import c "header.h"` reads the header and adds what it declares. The header must
 be findable by the C compiler that builds the program; use a system header or a
-path relative to the package.
+path relative to the package. Only a boundary file may write the import.
 
 ```kestrel
+boundary
 import std.c.{CUInt64}
 import c "stdlib.h"
 
@@ -46,6 +77,7 @@ enum KuiKind { KIND_COLUMN = 1, KIND_ROW, KIND_BOX = 7 };
 ```
 
 ```kestrel
+boundary
 import c "kui.h"
 
 print(KIND_COLUMN)   // 1
@@ -84,6 +116,7 @@ int64_t kui_node_tag(struct KuiNode *node);
 ```
 
 ```kestrel
+boundary
 import std.c.{CInt64}
 import c "kui.h"
 
@@ -138,6 +171,7 @@ int double_value(int value);
 ```
 
 ```kestrel
+boundary
 import std.c.{CInt32}
 import c "callback.h"
 
@@ -184,6 +218,66 @@ error[E_CALLBACK_SIGNATURE]: Parameter 1 of `doubled` is `Int`, but the callback
 - A function pointer whose parameters or result have no boundary type keeps the
   `E_INTEROP_TYPE` refusal, naming the part that cannot cross.
 
+## Arrays
+
+A header parameter `const T *` followed by an integer count is one parameter of
+type `Array[T]`. `T` is `double`, `int64_t` (`Int`) or `_Bool` (`Bool`). The count
+leaves the Kestrel signature. The call passes the items, then their length.
+
+```c
+/* arrays.h */
+double arr_sum(const double *values, int count);
+```
+
+```kestrel
+boundary
+import c "arrays.h"
+
+function sum(values : Array[double]) : double with Effects = unsafe { arr_sum(values) }
+print(sum([1.5, 2.5, 4.0].toArray()))   // 8.0
+```
+
+- Passing the count is an error. `arr_sum(values, 3)` reports `E_CALL_ARGUMENTS`.
+- The element type must match. An `Array[Int]` where the header takes
+  `const double *` reports `E_TYPE`.
+- A `const T *` without a count keeps its own type.
+- Any `const T *` followed by an integer parameter is read as an array, even when
+  the two are unrelated. Write a C wrapper for a header that pairs them differently.
+
+## Declared handles
+
+A boundary file declares an opaque value with `handle Name : double`. The boundary
+makes it with `Name(value)`, and no other file may. Other files receive the handle
+through an import. They pass it to functions, compare it with `==` and `!=`, and
+read its number with `toDouble()`.
+
+In `kit.kes`:
+
+```kestrel
+boundary
+public handle AppRef : double
+public function make(x : double) : AppRef = AppRef(x)
+public function value(app : AppRef) : double = app.toDouble()
+```
+
+In `app.kes`:
+
+```kestrel
+import kit.{AppRef, make, value}
+
+let a := make(2.5)
+print(value(a))           // 2.5
+print(a == make(2.5))     // true
+```
+
+- `public` exports the handle. Without it an import reports `E_PRIVATE_IMPORT`.
+  `package` exports it to the files in its folder.
+- The representation must be `double`. Another representation reports
+  `E_HANDLE_REPRESENTATION`.
+- `toInt()` does not apply to a `double` handle. The call reports `E_UNKNOWN_MEMBER`.
+- Outside a `handle` declaration, `handle` is an ordinary name: `let handle := 3`
+  is valid.
+
 ## The types
 
 | Name | Meaning |
@@ -198,6 +292,7 @@ Linux and 32 bits on Windows.
 
 ## Safety
 
+- Only a boundary file writes `unsafe`, `import c`, `import trusted` or `handle`.
 - Every C call and every dereference goes inside `unsafe { ... }`.
 - A pointer has `isNull()`; there is no automatic check when it is used.
 - A C string is a pointer to bytes. Converting it to `String` requires a length;

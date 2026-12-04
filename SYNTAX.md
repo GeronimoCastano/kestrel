@@ -157,7 +157,13 @@ f"a set is {{1, 2}} and the total is {3}"     // prints: a set is {1, 2} and the
 
 ## Calling C and Python
 
+Only a file whose first line is `boundary` may write C. In that file `import c`,
+`import trusted`, `unsafe` and `handle` are allowed. Every other file that writes
+one of them is refused with `E_BOUNDARY_ONLY`, so application code calls the
+boundary's Kestrel functions and never C.
+
 ```kestrel
+boundary
 import c "math.h"                  // the compiler reads the signatures from the header
 let r := unsafe { sqrt(2.0) }      // unchecked call, marked by the unsafe block
 
@@ -166,17 +172,36 @@ let a := np.array([1.0, 2.0])      // Python values are checked when they run
 ```
 
 - C calls go inside an `unsafe` block, so the risk is visible where it happens.
-- A reviewed engine ABI may instead be imported as trusted:
-
-```kestrel
-import trusted "kui.h"             // module-scoped trusted declarations
-let running := kui_app_running(app) // no unsafe in this module
-```
-
-  Only the declaring module may call the header without `unsafe`; every other
-  module still needs `import c` and `unsafe`. Trusted imports remain
+- `import trusted "kui.h"` declares the header's functions as module-scoped
+  trusted bindings: the boundary file that declares them calls the header without
+  `unsafe`, and no other module can reach them. Trusted imports remain
   direct-call-only. Use them for an engine-owned header whose wrappers are
   reviewed, not for general platform libraries.
+- A `const T *` parameter followed by an integer count is one `Array[T]`
+  parameter. `T` is `double`, `Int` (a 64-bit integer) or `Bool`. The count leaves
+  the Kestrel signature, and the call passes the array's items and then its
+  length, in the header's order. Other pointers keep their own types.
+
+```kestrel
+boundary
+import c "arrays.h"    // double arr_sum(const double *values, int count);
+function sum(values : Array[double]) : double with Effects = unsafe { arr_sum(values) }
+print(sum([1.5, 2.5].toArray()))   // 4.0
+```
+
+- `handle Name : double` declares an opaque value that a boundary file makes and
+  passes on. Other files receive it through an import, pass it to functions,
+  compare it with `==` and `!=`, and read its double with `toDouble()`. Only the
+  boundary file writes `Name(value)`, and `toInt()` does not apply to it. A
+  handle is visible to importers only when its declaration is `public`, or
+  `package` within its folder.
+
+```kestrel
+boundary
+public handle AppRef : double
+public function make(x : double) : AppRef = AppRef(x)
+public function value(app : AppRef) : double = app.toDouble()
+```
 - A C enum constant and an object-like integer macro become an `Int` constant in
   the same scope as the header's functions, so after `import c "kui.h"` a program
   writes `KIND_COLUMN`. The compiler skips function-like macros, text macros, and
@@ -842,6 +867,7 @@ print(heap.pop())
 ## Opaque C pointers
 
 ```kestrel
+boundary
 import std.c.{CUInt64}
 import c "stdlib.h"
 
@@ -860,7 +886,7 @@ match allocate() {
 
 - `CPointer[T]` and `CConstPointer[T]` carry an address and a target type. They copy the address and release nothing on scope exit. The programmer keeps the address valid and frees it through the C library.
 - A mutable pointer can become a const pointer; either can become the matching void pointer. The reverse conversions require a C wrapper.
-- `isNull()` compares an address with null. C calls still require `unsafe` and Effects. Dereference, pointer arithmetic, structs by value and variadic functions require C wrappers.
+- `isNull()` compares an address with null. C calls still require `unsafe` and Effects, and only a boundary file makes them. Dereference, pointer arithmetic, structs by value and variadic functions require C wrappers.
 - `CChar` follows the C target's plain-char range and signedness. Its checked constructor returns `CChar or Error`; `toInt()` returns Int.
 
 ## Dynamic iteration
