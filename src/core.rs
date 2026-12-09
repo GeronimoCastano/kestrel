@@ -6967,6 +6967,56 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let previous = std::mem::replace(&mut self.consume_receiver, consume);
                 let value = self.expression(rhs)?;
                 self.consume_receiver = previous;
+                // A name that borrows cannot keep the address of a temporary: the temporary
+                // is released at the end of this statement. The new value moves into storage
+                // that lives as long as the name, and the name borrows that storage.
+                let value = if let (Ty::Ref(id), Ty::Record(source)) =
+                    (self.slot_type(slot), value.native)
+                    && id == source
+                    && value.temporary
+                    && !slot.global
+                {
+                    if self
+                        .compiler
+                        .holds_borrow(value.native, &mut BTreeSet::new())
+                    {
+                        return self.error(node, "E_NATIVE_OWNERSHIP", "This assignment stores a new value that holds a borrow in a name that borrows; keeping both alive is not implemented yet.");
+                    }
+                    let depth = self.locals[slot.id].scope;
+                    let storage = Slot {
+                        id: self.locals.len(),
+                        global: false,
+                    };
+                    self.locals.push(Local {
+                        scope: depth,
+                        ty: value.native,
+                        parameter: false,
+                        owned: true,
+                    });
+                    self.scopes[depth].owned.push(storage);
+                    // The name keeps the storage, so the statement does not release it.
+                    if let Some(named) = self
+                        .scopes
+                        .iter_mut()
+                        .rev()
+                        .find_map(|scope| scope.names.get_mut(name))
+                    {
+                        named.keepalive.insert(storage);
+                    }
+                    let rhs = self.transfer(value, Ty::Record(id), node)?;
+                    self.code
+                        .push(Statement::Set(storage, rhs, self.location(node)));
+                    Value {
+                        keepalive: BTreeSet::from([storage]),
+                        native: Ty::Record(id),
+                        atom: Atom::Slot(storage),
+                        ty: self.compiler.source_type(Ty::Record(id)),
+                        temporary: false,
+                        callable: None,
+                    }
+                } else {
+                    value
+                };
                 self.assign(slot, value, node)?;
                 Ok(Value::unit())
             }

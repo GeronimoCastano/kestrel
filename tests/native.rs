@@ -8940,3 +8940,43 @@ fn a_blocked_launch_says_what_blocked_it() {
     let message = native::launch_failure("Cannot execute compiled program", &missing);
     assert!(!message.contains("Smart App Control"));
 }
+#[test]
+fn a_changing_name_that_starts_as_a_borrow_keeps_each_new_value_alive() {
+    // `cursor` borrows the parameter at first. Each assignment stores an owned value
+    // that must outlive the statement, or the loop reads released storage.
+    let output = execute(
+        r#"class Link {
+    public final depth : Int
+    public final label : String
+    new(depth : Int, label : String) {
+        this.depth = depth
+        this.label = label
+    }
+}
+function up(link : Link) : Link = Link(link.depth - 1, f"{link.label}^")
+function walk(start : Link, target : Int) : Bool {
+    let mut cursor := start
+    while cursor.depth != 0 {
+        if cursor.depth == target { return true }
+        cursor = up(cursor)
+    }
+    false
+}
+function last(start : Link) : String {
+    let mut cursor := start
+    while cursor.depth > 1 { cursor = up(cursor) }
+    cursor.label
+}
+print(f"{walk(Link(5, "a"), 3)} {walk(Link(5, "a"), 9)} {last(Link(4, "a"))}")
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true false a^^^\n"
+    );
+}
