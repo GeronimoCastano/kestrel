@@ -18,6 +18,264 @@ fn lower(source: &str) -> Program {
 fn execute(source: &str) -> Output {
     execute_program(&lower(source))
 }
+
+#[test]
+fn inferred_signatures_and_optional_fallback_run_natively() {
+    let output = execute(
+        r#"
+function square(x : Int) = x * x
+function log(x : Int) { print(x) }
+function parse(s : String) { let n := parseInt(s)?; n + 1 }
+function fallback() { print("fallback"); "guest" }
+let yes : String? = Some("Ada")
+let no : String? = None
+print(yes ?? fallback())
+print(yes ?? fallback())
+print(no ?? fallback())
+log(square(parse("2")?))
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"Ada\nAda\nfallback\nguest\n9\n");
+}
+
+#[test]
+fn constructors_literal_unions_optional_chains_and_error_regions_execute() {
+    let output = execute(
+        r#"
+alias Method = "GET" or "POST"
+function request(method : Method) : String = match method { "GET" => "get", "POST" => "post" }
+function read(input : String) : String = if input == "GET" then request(input) else "invalid"
+class Message(public final id : Int, public final body : String, public final edited : Bool = false)
+class Counter {
+    public var count := 0
+    new() {}
+    public mut function increment() { this.count = this.count + 1 }
+}
+record Profile(name : String)
+record User(profile : Profile?)
+let message := Message(id = 4, body = "hello")
+print(message.id)
+print(message.edited)
+let mut a := Counter()
+let b := Counter()
+a.increment()
+print(a.count)
+print(b.count)
+let user : User? = Some(User(Some(Profile("Ada"))))
+let missing : User? = None
+print(user?.profile?.name ?? "Guest")
+print(missing?.profile?.name ?? "Guest")
+print(read("GET"))
+function step(value : String) : Int or Error with Effects { print(value); parseInt(value) }
+let result := try {
+    let first := step("2")
+    let second := step("bad")
+    let third := step("3")
+    first + second + third
+} catch error { 42 }
+print(result)
+let nested := try { let recovered := try { step("bad") } catch error { 6 }; recovered + 1 }
+print(nested?)
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout,
+        b"4\nfalse\n1\n0\nAda\nGuest\nget\n2\nbad\n42\nbad\n7\n"
+    );
+}
+
+#[test]
+fn optional_methods_are_lazy_and_flatten_optional_results() {
+    let output = execute(
+        r#"
+class Person(public final name : String) {
+    public function greet(prefix : String) = prefix + this.name
+    public function nickname() : String? = None
+}
+function prefix() { print("prefix"); "Hello " }
+let person : Person? = Some(Person("Ada"))
+let none : Person? = None
+print(person?.greet(prefix()) ?? "Guest")
+print(none?.greet(prefix()) ?? "Guest")
+print(person?.nickname() ?? "Anonymous")
+let text : String? = Some("abc")
+print(text?.length() ?? 0)
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"prefix\nHello Ada\nGuest\nAnonymous\n3\n");
+}
+
+#[test]
+fn typed_tasks_execute_concurrently_and_preserve_results_and_errors() {
+    let output = execute(
+        r#"
+async function square(x : Int) = x * x
+async function nested(x : Int) {
+    let n := await square(x)
+    n + 1
+}
+async function cancellable() {
+    while !isCancelled() {}
+    "cancelled"
+}
+function parse(s : String) : Int or Error = parseInt(s)
+scope {
+    let first := square(9)
+    let second := cancellable()
+    cancel second
+    print(await first)
+    print(await second)
+}
+print(await nested(3))
+scope {
+    let number := async parse("7")
+    print((await number)?)
+}?
+let failed := scope {
+    let number := async parse("bad")
+}
+match failed {
+    Error(_) => print("unawaited error"),
+    _ => print("lost failure")
+}
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"81\ncancelled\n10\n7\nunawaited error\n");
+}
+
+#[test]
+fn typed_tasks_return_plain_records_and_tuples() {
+    let output = execute(
+        r#"
+record Label(text : String, size : Int)
+record Shape(label : Label, pair : (Int, String))
+async function shape(n : Int) : Shape = Shape(Label("shape", n), (n, "pair"))
+async function pair(n : Int) : (Int, String) = (n * 2, "tuple")
+scope {
+    let work := shape(4)
+    let found := await work
+    print(found.label.text)
+    print(found.label.size)
+    let (number, text) := found.pair
+    print(number)
+    print(text)
+}
+scope {
+    let work := pair(5)
+    let (number, text) := await work
+    print(number)
+    print(text)
+}
+scope {
+    let unused := shape(6)
+}
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"shape\n4\n4\npair\n10\ntuple\n");
+}
+
+#[test]
+fn typed_tasks_accept_generic_functions_with_copied_arguments() {
+    let output = execute(
+        r#"
+async function identity[T](value : T) : T = value
+async function measure[T](value : T) : Int = 7
+scope {
+    let number := identity(5)
+    let text := identity("text")
+    let counted := measure("ignored")
+    print(await number)
+    print(await text)
+    print(await counted)
+}
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"5\ntext\n7\n");
+}
+
+#[test]
+fn async_results_integration_program() {
+    prints(
+        include_str!("../testdata/language/async-results.kes"),
+        "shape\n4\n4\npair\n10\ntuple\n5\ntext\n7\naccepted\nrefused\n",
+    );
+}
+
+#[test]
+fn try_closes_files_after_failure_and_runs_finally() {
+    let directory = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = directory.path().join("try.txt");
+    let code = format!(
+        r#"
+function writeFile(path : String) {{
+    try {{
+        using writer := create(path) {{
+            writer.writeLine("before")
+            let n := parseInt("bad")
+            writer.writeLine("after")
+        }}
+    }} catch error {{
+        print("caught")
+    }} finally {{
+        print("finished")
+    }}
+}}
+writeFile({:?})
+"#,
+        file.to_string_lossy()
+    );
+    let output = execute(&code);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"caught\nfinished\n");
+    assert_eq!(fs::read(&file).unwrap(), b"before\n");
+}
+
+#[test]
+fn inferred_void_function_runs_with_mutable_arguments() {
+    let output = execute(
+        "function setFirst(mut xs : Array[Int]) { xs[0] = 42 }\nlet mut xs := Array[Int](1, 0)\nsetFirst(xs)\nprint(xs[0])",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"42\n");
+}
 #[test]
 fn primitive_import_cycles_share_function_identities_and_tail_call_groups() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -8939,6 +9197,52 @@ fn a_blocked_launch_says_what_blocked_it() {
     let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
     let message = native::launch_failure("Cannot execute compiled program", &missing);
     assert!(!message.contains("Smart App Control"));
+}
+
+#[test]
+fn restricted_string_error_unions_pack_narrowed_names_and_match_literals() {
+    prints(
+        r#"
+alias Method = "GET" or "POST"
+function request(s : String) : Method or Error {
+    if s == "GET" { return s }
+    if s == "POST" { return s }
+    Error("unsupported")
+}
+function read(value : Method) = match value { "GET" => "read", "POST" => "write" }
+print(read(request("POST")?))
+let result := request("bad")
+print(match result { "GET" => "get", "POST" => "post", Error(_) => "error" })
+print(match request("GET") { "GET" => 1, "POST" => 2, Error(_) => 3 })
+"#,
+        "write\nerror\n1\n",
+    );
+}
+
+#[test]
+fn units_are_distinct_and_scale_in_native_code() {
+    let directory = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let path = directory.path().join("units.kes");
+    fs::write(
+        &path,
+        r#"
+import std.units.{duration, degrees, radians}
+print((duration(200) + duration(50)).milliseconds())
+print((degrees(45) * 2.0).degrees())
+print((radians(4) - radians(1)).radians)
+"#,
+    )
+    .unwrap();
+    let project = check_path(&path, directory.path()).unwrap();
+    assert!(project.is_ok(), "{}", project.render_diagnostics());
+    let program = core::lower(&project).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let output = execute_program(&program);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"250.0\n90.0\n3.0\n");
 }
 #[test]
 fn a_changing_name_that_starts_as_a_borrow_keeps_each_new_value_alive() {

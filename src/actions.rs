@@ -197,6 +197,9 @@ fn binders(fields: &[Type], owner: &Type, induction: bool) -> Vec<String> {
 /// One case pattern for a missing case, or `None` when the compiler's internal
 /// case name has no surface spelling (`error:other`, a union alternative).
 fn case_pattern(case: &str, fields: &[Type], owner: &Type) -> Option<String> {
+    if let Some(value) = case.strip_prefix("literal-string:") {
+        return Some(format!("{value:?}"));
+    }
     match case {
         "error:other" => return None,
         "union:0" | "union:1" | "union:2" | "union:3" => return None,

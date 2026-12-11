@@ -6,6 +6,8 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Type {
     Named(String, Vec<Type>),
+    /// A finite, statically checked set of string values.
+    LiteralStrings(BTreeSet<String>),
     Parameter(String),
     Rigid(String),
     Variable(usize),
@@ -43,6 +45,7 @@ pub struct FunctionType {
     pub bounds: BTreeMap<String, Vec<Type>>,
     pub requirements: Vec<(Type, Type)>,
     pub effects: bool,
+    pub asynchronous: bool,
     pub receiver_mutates: bool,
     pub callable: Option<crate::resolution::Callable>,
     pub receiver: Option<Box<Type>>,
@@ -278,6 +281,7 @@ pub fn copies(ty: &Type) -> bool {
 }
 fn builtin_copies(ty: &Type) -> bool {
     scalar(ty)
+        || matches!(ty, Type::LiteralStrings(_))
         || matches!(ty, Type::Rigid(name) | Type::Parameter(name) if copy_parameter(name))
         || matches!(ty,Type::Named(name,_) if matches!(name.as_str(),"CPointer"|"CConstPointer"|"ArenaRef") || crate::interop::C_TYPES.contains(&name.as_str()) || name.starts_with(crate::interop::HANDLE_PREFIX) || name.starts_with(crate::interop::CALLBACK_PREFIX))
         || matches!(ty, Type::Named(name, _) if matches!(name.as_str(), "String" | "Bytes" | "List" | "Map" | "Set" | "SortedSet" | "Variable"))
@@ -336,6 +340,7 @@ impl Type {
             bounds: BTreeMap::new(),
             requirements: vec![],
             effects: false,
+            asynchronous: false,
             receiver_mutates: false,
             callable: None,
             receiver: None,
@@ -343,6 +348,8 @@ impl Type {
     }
     pub fn union(left: Type, right: Type) -> Self {
         let mut members = vec![];
+        let mut literal_values = BTreeSet::new();
+        let mut literal_position = None;
         for ty in [left, right] {
             let parts = if let Type::Union(parts) = ty {
                 parts
@@ -350,10 +357,27 @@ impl Type {
                 vec![ty]
             };
             for part in parts {
-                if !members.contains(&part) {
+                if let Type::LiteralStrings(values) = part {
+                    literal_position.get_or_insert(members.len());
+                    literal_values.extend(values);
+                } else if !members.contains(&part) {
                     members.push(part);
                 }
             }
+        }
+        if let Some(position) = literal_position
+            && !members.contains(&Self::named("String"))
+        {
+            if members.is_empty() {
+                return Self::LiteralStrings(literal_values);
+            }
+            members.insert(
+                position.min(members.len()),
+                Self::LiteralStrings(literal_values),
+            );
+        }
+        if literal_position.is_some() && members.len() == 1 && members[0] == Self::named("String") {
+            return members.pop().unwrap();
         }
         Self::Union(members)
     }
@@ -496,6 +520,7 @@ impl FunctionType {
                 .map(|(key, bounds)| (key.clone(), bounds.iter().map(|t| t.map(f)).collect()))
                 .collect(),
             effects: self.effects,
+            asynchronous: self.asynchronous,
             receiver_mutates: self.receiver_mutates,
             callable: self.callable.clone(),
             receiver: self.receiver.as_ref().map(|ty| Box::new(ty.map(f))),
@@ -683,6 +708,7 @@ impl Inference {
             (Type::Function(a), Type::Function(b)) => {
                 a.parameters.len() == b.parameters.len()
                     && a.effects == b.effects
+                    && a.asynchronous == b.asynchronous
                     && a.receiver_mutates == b.receiver_mutates
                     && a.parameters
                         .iter()
@@ -1193,6 +1219,9 @@ impl fmt::Display for Type {
                     if shape.len() == 1 { "," } else { "" }
                 )
             }
+            Self::Named(name, args) if name == "$Task" && args.len() == 2 => {
+                write!(f, "Task[{}]", args[0])
+            }
             Self::Named(name, args) | Self::Constructor(name, args) => {
                 write!(f, "{}", name.rsplit('.').next().unwrap_or(name))?;
                 if !args.is_empty() {
@@ -1200,6 +1229,15 @@ impl fmt::Display for Type {
                 }
                 Ok(())
             }
+            Self::LiteralStrings(values) => write!(
+                f,
+                "{}",
+                values
+                    .iter()
+                    .map(|value| format!("{value:?}"))
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            ),
             Self::Parameter(name) | Self::Rigid(name) => write!(f, "{name}"),
             Self::Variable(id) => write!(f, "?{id}"),
             Self::Namespace(name) => write!(f, "module {name}"),
@@ -1222,6 +1260,9 @@ impl fmt::Display for Type {
             ),
             Self::Indexed(inner, index) => write!(f, "{inner}({index})"),
             Self::Function(fun) => {
+                if fun.asynchronous {
+                    write!(f, "async ")?;
+                }
                 if fun.receiver_mutates {
                     write!(f, "mut (")?;
                 }

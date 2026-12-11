@@ -551,3 +551,35 @@ fn completion_after_a_dot_lists_the_class_members() {
     );
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn inferred_signatures_and_restricted_literal_completion_while_typing() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "inference.kes");
+    client.open(
+        &uri,
+        "alias Method = \"GET\" or \"POST\"\nfunction request(method : Method) = method\nrequest(",
+    );
+    let params = json!({
+        "textDocument": {"uri": uri},
+        "position": {"line": 2, "character": 8}
+    });
+    let signature = client.request(2, "textDocument/signatureHelp", params.clone());
+    let label = signature["result"]["signatures"][0]["label"]
+        .as_str()
+        .expect("signature");
+    assert!(
+        label.contains("method :") && label.contains("GET") && label.contains("POST"),
+        "{label}"
+    );
+    let response = client.request(3, "textDocument/completion", params);
+    let items = response["result"]["items"].as_array().unwrap();
+    let labels = items
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, vec!["\"GET\"", "\"POST\""]);
+    assert_eq!(client.finish(), 0);
+}

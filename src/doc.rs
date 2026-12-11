@@ -698,6 +698,8 @@ fn is_type(kind: K) -> bool {
         kind,
         K::TypeName
             | K::TypeApplication
+            | K::OptionalType
+            | K::LiteralType
             | K::IndexedType
             | K::TupleType
             | K::ShapeType

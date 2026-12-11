@@ -32,8 +32,9 @@ extension runs both `kestrel lsp` and the command-line tools from that path.
 
 The compiler stays the source of truth for types, effects and ownership. The
 language server (`kestrel lsp`) answers diagnostics, hover, completion,
-formatting and document symbols; the extension answers signature help, go to
-definition, inlay hints, code actions and the proof state. Both read the same
+signature help, formatting and document symbols. The extension answers go to
+definition, inlay hints, code actions, color swatches and the proof state, and
+it takes over signature help when the server is off. Both read the same
 standard-library metadata, so a name completes and hovers the same way in
 either path.
 
@@ -60,6 +61,8 @@ file has one set of diagnostics.
 - Snippets for `function`, `class`, `test`, `match`, `if`, `@property` and
   `@bench`.
 - Inlay hints for inferred `let` and `var` types, such as `tree : Node[Int]`.
+- Color swatches for hex string literals, such as `"#6366F1"`. Pick a color in
+  the swatch to rewrite the literal as an uppercase `#RRGGBB` or `#RRGGBBAA`.
 - Gray parameter names at call arguments, `value = 3`, on every call or only on
   the cursor's line.
 - Quick fixes for a class's missing trait methods, uncovered `match` arms and
@@ -176,10 +179,11 @@ script takes `--check` and fails when the committed output is stale.
 
 ## Limits
 
-- The language server owns diagnostics, hover, completion, formatting and
-  document symbols. Signature help, go to definition, inlay hints, quick fixes
-  and the proof state still run in the extension, so a language-server-only
-  feature is not available from another language client without those parts.
+- The language server owns diagnostics, hover, completion, signature help,
+  formatting and document symbols while it is running. Go to definition, inlay
+  hints, quick fixes, color swatches and the proof state still run in the
+  extension, so a language-server-only feature is not available from another
+  language client without those parts.
 - Quick fixes need the warm checker (`kestrel.useServer`). An older compiler
   without the `actions` operation reports errors but offers no light bulb.
 - A namespace import, such as `import facts`, adds the qualifier but not its

@@ -1,0 +1,37 @@
+// Signed time intervals and angles, independent of clocks and coordinate systems.
+import std.math.{PI}
+
+/// A signed interval stored in seconds. It does not name a point in time.
+public record Duration(seconds : double) {
+    has Addable, Subtractable, Multipliable[double], RightMultipliable[double], Divisible[double], Negatable
+
+    public function milliseconds() : double = this.seconds * 1000.0
+    public function add(other : Duration) : Duration = Duration(this.seconds + other.seconds)
+    public function subtract(other : Duration) : Duration = Duration(this.seconds - other.seconds)
+    public function multiply(scale : double) : Duration = Duration(this.seconds * scale)
+    public function rightMultiply(scale : double) : Duration = this.multiply(scale)
+    public function divide(scale : double) : Duration = Duration(this.seconds / scale)
+    public function negate() : Duration = Duration(-this.seconds)
+}
+
+/// Build a duration from milliseconds.
+public function duration(milliseconds : double) : Duration = Duration(milliseconds / 1000.0)
+
+/// An angle stored in radians. Angles may span more than a full revolution.
+public record Angle(radians : double) {
+    has Addable, Subtractable, Multipliable[double], RightMultipliable[double], Divisible[double], Negatable
+
+    public function degrees() : double = this.radians * 180.0 / PI
+    public function add(other : Angle) : Angle = Angle(this.radians + other.radians)
+    public function subtract(other : Angle) : Angle = Angle(this.radians - other.radians)
+    public function multiply(scale : double) : Angle = Angle(this.radians * scale)
+    public function rightMultiply(scale : double) : Angle = this.multiply(scale)
+    public function divide(scale : double) : Angle = Angle(this.radians / scale)
+    public function negate() : Angle = Angle(-this.radians)
+}
+
+/// Build an angle from degrees.
+public function degrees(value : double) : Angle = Angle(value * PI / 180.0)
+
+/// Build an angle from radians.
+public function radians(value : double) : Angle = Angle(value)

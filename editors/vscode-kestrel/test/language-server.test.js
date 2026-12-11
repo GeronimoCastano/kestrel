@@ -38,7 +38,22 @@ class FakeClient {
       });
     }
     if (method === 'textDocument/completion') {
-      return Promise.resolve({ isIncomplete: false, items: [{ label: 'f', kind: 3, detail: 'f() : Int' }] });
+      return Promise.resolve({
+        isIncomplete: false,
+        items: [{
+          label: 'f',
+          kind: 3,
+          detail: 'f() : Int',
+          textEdit: { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, newText: 'f' }
+        }]
+      });
+    }
+    if (method === 'textDocument/signatureHelp') {
+      return Promise.resolve({
+        signatures: [{ label: 'f : (x : Int) -> Int', parameters: [{ label: 'x : Int' }], activeParameter: 0 }],
+        activeSignature: 0,
+        activeParameter: 0
+      });
     }
     if (method === 'textDocument/documentSymbol') {
       return Promise.resolve([{
@@ -109,6 +124,15 @@ function load({ folders, configuration = {} }) {
     },
     TextEdit: class TextEdit {
       constructor(range, newText) { Object.assign(this, { range, newText }); }
+    },
+    SignatureHelp: class SignatureHelp {
+      constructor() { this.signatures = []; this.activeSignature = 0; this.activeParameter = 0; }
+    },
+    SignatureInformation: class SignatureInformation {
+      constructor(label) { this.label = label; this.parameters = []; }
+    },
+    ParameterInformation: class ParameterInformation {
+      constructor(label) { this.label = label; }
     },
     Uri: { parse: value => ({ toString: () => value, scheme: 'file', fsPath: value }) },
     window: {
@@ -192,6 +216,18 @@ function tick() {
     assert.strictEqual(completions[0].label, 'f');
     const symbols = await providers.symbols.provideDocumentSymbols(document);
     assert.strictEqual(symbols[0].name, 'f');
+
+    // A server completion replaces the range it names, not just the text after the cursor.
+    assert.strictEqual(completions[0].insertText, 'f');
+    assert.deepStrictEqual(completions[0].range.start, { line: 0, character: 0 });
+    assert.deepStrictEqual(completions[0].range.end, { line: 0, character: 1 });
+
+    // Signature help is the server's checked signature, with its active parameter.
+    const help = await languageServer.signatureHelp(document, { line: 0, character: 2 });
+    assert.strictEqual(help.signatures[0].label, 'f : (x : Int) -> Int');
+    assert.strictEqual(help.signatures[0].parameters[0].label, 'x : Int');
+    assert.strictEqual(help.activeSignature, 0);
+    assert.strictEqual(help.activeParameter, 0);
     const edits = await providers.formatting.provideDocumentFormattingEdits(document, { tabSize: 2, insertSpaces: true });
     assert.strictEqual(edits[0].newText, 'formatted');
 
@@ -227,6 +263,7 @@ function tick() {
     assert.deepStrictEqual(states, [false]);
     assert.strictEqual(languageServer.active(document), false);
     assert.strictEqual(await providers.hover.provideHover(document, { line: 0, character: 1 }), null);
+    assert.strictEqual(await languageServer.signatureHelp(document, { line: 0, character: 1 }), null);
     assert.strictEqual(sets.length, 0, 'diagnostics were cleared');
   }
 

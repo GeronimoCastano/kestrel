@@ -162,7 +162,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 30] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -184,6 +184,11 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 30] = [
         include_str!("datetime.kes"),
     ),
     ("std.args", "kestrel_std_args.kes", include_str!("args.kes")),
+    (
+        "std.units",
+        "kestrel_std_units.kes",
+        include_str!("units.kes"),
+    ),
     (
         "std.complex",
         "kestrel_std_complex.kes",
@@ -1650,6 +1655,7 @@ fn standard_module(name: &str) -> Option<Environment> {
                 bounds: BTreeMap::from([("T".into(), vec![Type::named("Equals")])]),
                 requirements: vec![],
                 effects: false,
+                asynchronous: false,
                 receiver_mutates: false,
                 callable: None,
                 receiver: None,

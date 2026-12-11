@@ -85,12 +85,176 @@ fn constructor_bodies_produce_no_value() {
 }
 
 #[test]
+fn grammar_improvements_reject_invalid_values_and_preserve_types() {
+    good(
+        r#"
+alias HttpMethod = "GET" or "POST"
+function request(method : HttpMethod) : String = method
+function read(input : String) : String = if input == "GET" then request(input) else "invalid"
+function verb(method : HttpMethod) : Int = match method {
+    "GET" => 1,
+    "POST" => 2
+}
+class Message(public final id : Int, public final body : String, public final edited : Bool = false)
+class Counter {
+    public var count := 0
+    new() {}
+}
+record Profile(name : String)
+record User(profile : Profile?)
+let user : User? = Some(User(Some(Profile("Ada"))))
+let label := user?.profile?.name ?? "Guest"
+let outcome := try { parseInt("1") } catch error { 0 }
+let result : Int or Error = try { parseInt("bad") }
+request("GET")
+"#,
+    );
+    refuses(
+        r#"alias HttpMethod = "GET" or "POST"
+function request(method : HttpMethod) : String = method
+request("GTE")"#,
+        "E_CALL_ARGUMENTS",
+    );
+    refuses(
+        r#"alias HttpMethod = "GET" or "POST"
+function request(method : HttpMethod) : String = method
+let s := "GET"
+request(s)"#,
+        "E_CALL_ARGUMENTS",
+    );
+    refuses(
+        r#"alias HttpMethod = "GET" or "POST"
+function request(method : HttpMethod) : Int = match method { "GET" => 1 }"#,
+        "E_MATCH_EXHAUSTIVE",
+    );
+    refuses(
+        r#"alias Method = "GET" or "POST"
+function change(mut value : String) : void { value = "bad" }
+let mut method : Method = "GET"
+change(method)"#,
+        "E_LITERAL_MUTATION",
+    );
+    refuses(
+        "class Buffer(public var values : Array[Int])",
+        "E_PRIMARY_OWNERSHIP",
+    );
+    refuses(
+        "class Counter { public var count := []\nnew() {} }",
+        "E_FIELD_INFERENCE",
+    );
+    refuses("let x := 3?.field", "E_OPTION_MEMBER");
+    refuses(
+        "let x := try { parseInt(\"bad\") } catch error { true }",
+        "E_TYPE",
+    );
+}
+
+#[test]
+fn scoped_tasks_cannot_escape_or_be_awaited_twice() {
+    good(
+        r#"
+async function square(x : Int) = x * x
+scope { let task := square(9); let n := await task; print(n) }
+"#,
+    );
+    refuses(
+        "async function work() = 1\nlet task := work()",
+        "E_ASYNC_SCOPE",
+    );
+    refuses(
+        "function work() = 1\nscope { let task := async work(); print(task) }",
+        "E_TASK_HANDLE_ESCAPE",
+    );
+    refuses(
+        "function work() = 1\nscope { let task := async work(); let a := await task; let b := await task }",
+        "E_USE_AFTER_MOVE",
+    );
+    refuses(
+        "function work(mut value : Int) : void { value = 1 }\nscope { let mut value := 0; let task := async work(value) }",
+        "E_ASYNC_CALL",
+    );
+}
+
+#[test]
+fn task_results_and_generic_arguments_follow_the_copy_rules() {
+    good(
+        r#"
+record Label(text : String, size : Int)
+record Shape(label : Label, pair : (Int, String))
+async function shape(n : Int) : Shape = Shape(Label("shape", n), (n, "pair"))
+scope { let task := shape(4); let found := await task; print(found.label.size) }
+"#,
+    );
+    refuses(
+        "record Bag(items : List[Int])\nasync function bag(n : Int) : Bag = Bag([n])\nscope { let task := bag(1) }",
+        "E_ASYNC_RESULT",
+    );
+    refuses(
+        "record Wrap[T](value : T)\nasync function wrapped(n : Int) : Wrap[Int] = Wrap(n)\nscope { let task := wrapped(1) }",
+        "E_ASYNC_RESULT",
+    );
+    good(
+        "async function identity[T](value : T) : T = value\nscope { let task := identity(5); print(await task) }",
+    );
+}
+
+#[test]
 fn constructors_do_not_write_return_types() {
     refuses(
         "class C { final x : Int\nnew() : Int {this.x=1} }",
         "E_CONSTRUCTOR_RETURN",
     );
     good("class C { final x : Int\nnew() {this.x=1} }");
+}
+
+#[test]
+fn omitted_signatures_infer_from_declarations_not_callers() {
+    good(
+        r#"
+function empty() {}
+function store(mut xs : Array[Int]) { xs[0] = 3 }
+function setup() { let n := 1 }
+function forward(x : Int) = square(x)
+function square(x : Int) = x * x
+function early(x : Int) { if x > 0 { return x }; 0 }
+function parse(s : String) { let n := parseInt(s)?; n + 1 }
+function identity[T](x : T) = x
+function log() { print(1) }
+infer function relay() : void { log() }
+pure function calculate(x : Int) = square(x)
+let n : Int = identity(forward(4))
+relay()
+"#,
+    );
+    refuses("function value() = value()", "E_SIGNATURE_ANNOTATION");
+    refuses(
+        "function value() = []\nlet xs : List[Int] = value()",
+        "E_SIGNATURE_ANNOTATION",
+    );
+    refuses(
+        "trait Abstract { function missing() }",
+        "E_SIGNATURE_ANNOTATION",
+    );
+    refuses("pure function log() { print(1) }", "E_EFFECT_REQUIRED");
+    refuses(
+        "function log() { print(1) }\nfunction legacy() : void { log() }",
+        "E_EFFECT_REQUIRED",
+    );
+}
+
+#[test]
+fn optional_type_and_lazy_fallback_check() {
+    good(
+        r#"
+alias Label = String?
+function label(x : Label) : String = x ?? "guest"
+let nested : Int?? = Some(Some(3))
+let x : Int? = nested ?? None
+let y : Int = x ?? 0
+"#,
+    );
+    refuses("let x := 3 ?? 0", "E_OPTION_FALLBACK");
+    refuses("let x : Int? = Some(3)\nlet y := x ?? \"no\"", "E_TYPE");
 }
 
 #[test]
@@ -3039,5 +3203,20 @@ let d : Nat = match n { 0 => 0, _ => 1 }",
     refuses(
         "let n : Nat = 1\nlet a : Bool = match n { -1 => true, _ => false }",
         "E_INTEGER_LITERAL_RANGE",
+    );
+}
+
+#[test]
+fn tuple_literals_get_context_from_overload_shape() {
+    good(
+        r#"
+record Dimensions(width : double, height : double)
+function measure(size : Dimensions) : double = size.width
+function measure(size : (double, double)) : double = size[0]
+let result : double = measure(size = (12, 34))
+function setFrame(size : Dimensions, padding : (double, double)) : double = padding[0]
+function setFrame(size : (double, double), padding : Dimensions) : double = size[0]
+let n : double = setFrame(Dimensions(12, 34), (8, 16))
+"#,
     );
 }

@@ -2984,7 +2984,17 @@ impl<'a> Kernel<'a> {
             }
             return;
         }
-        let reason = if node.child(K::Effects).is_some() {
+        let declared_effects = self
+            .signature_entry(&self.signatures[&span].0, span.span)
+            .or_else(|| {
+                let info = self.method_infos.get(&span)?;
+                let definition = self.checked.environment.definitions.get(&info.owner)?;
+                definition.methods.get(&info.name)?.iter().find(|f| {
+                    matches!(&f.callable, Some(Callable::Declaration { id, .. }) if id == &span)
+                }).cloned()
+            })
+            .is_some_and(|f| f.effects || f.asynchronous);
+        let reason = if declared_effects || node.child(K::Effects).is_some() {
             Some("it does outside work (with Effects)")
         } else if node.child(K::Ensures).is_some() {
             Some("its postcondition has not been proved by the kernel")
@@ -3251,6 +3261,13 @@ impl<'a> Kernel<'a> {
                         return;
                     }
                 }
+            }
+        }
+        if node.child(K::PrimaryConstructor).is_some() {
+            for (name, ty) in &params {
+                let value = Term::Var(name.clone());
+                assigned.insert(name.clone(), value.clone());
+                scope = scope.with(&format!("this.{name}"), value, ty.clone());
             }
         }
         let mut parent_value = None;
@@ -3938,6 +3955,23 @@ impl<'a> Kernel<'a> {
 
     /// Elaborates an expression into a term and its type.
     fn term(&mut self, node: &Node, expected: Option<&Type>, scope: &Scope) -> Found<(Term, Type)> {
+        if node.kind == K::OptionalMember && self.checked.propagated_members.contains(&node.span) {
+            return self.term(
+                &node.propagated_member(&self.parsed.source),
+                expected,
+                scope,
+            );
+        }
+        if node.kind == K::Call
+            && node.children.first().is_some_and(|callee| {
+                callee.kind == K::OptionalMember
+                    && self.checked.propagated_members.contains(&callee.span)
+            })
+        {
+            let mut ordinary = node.clone();
+            ordinary.children[0] = node.children[0].propagated_member(&self.parsed.source);
+            return self.term(&ordinary, expected, scope);
+        }
         // A `Prop` parameter is instantiated at a proposition, which may be
         // compound: quote the proposition into a term.
         if matches!(expected, Some(Type::Named(id, args)) if id == "Prop" && args.is_empty()) {
@@ -4882,6 +4916,7 @@ impl<'a> Kernel<'a> {
             bounds: BTreeMap::new(),
             requirements: vec![],
             effects: false,
+            asynchronous: false,
             receiver_mutates: false,
             callable: None,
             receiver: None,
@@ -6253,11 +6288,16 @@ impl Kernel<'_> {
                     bounds: BTreeMap::new(),
                     requirements: vec![],
                     effects: false,
+                    asynchronous: false,
                     receiver_mutates: false,
                     callable: None,
                     receiver: None,
                 }))
             }
+            K::OptionalType => Ok(Type::applied(
+                "Option",
+                vec![self.quantified_type(&node.children[0], scope)?],
+            )),
             K::TypeApplication if !node.children.is_empty() => {
                 let base = &node.children[0];
                 let name = self.text(base);
@@ -7271,28 +7311,30 @@ impl Kernel<'_> {
         }) else {
             return Ok(None);
         };
-        let Some(field_annotation) = binding.children.iter().find(|child| {
-            matches!(
-                child.kind,
-                K::TypeName
-                    | K::TypeApplication
-                    | K::IndexedType
-                    | K::TupleType
-                    | K::ShapeType
-                    | K::FunctionType
-                    | K::UnionType
-                    | K::BorrowType
-                    | K::MutableType
-                    | K::DynType
-            )
-        }) else {
-            return Ok(None);
-        };
-        let Some(initializer) = binding
+        let field_annotation = binding
             .children
-            .last()
-            .filter(|last| last.span.start >= field_annotation.span.end)
-        else {
+            .iter()
+            .find(|child| {
+                matches!(
+                    child.kind,
+                    K::TypeName
+                        | K::TypeApplication
+                        | K::OptionalType
+                        | K::LiteralType
+                        | K::IndexedType
+                        | K::TupleType
+                        | K::ShapeType
+                        | K::FunctionType
+                        | K::UnionType
+                        | K::BorrowType
+                        | K::MutableType
+                        | K::DynType
+                )
+            })
+            .or_else(|| binding.child(K::Name));
+        let Some(initializer) = binding.children.last().filter(|last| {
+            field_annotation.is_some_and(|annotation| last.span.start >= annotation.span.end)
+        }) else {
             return Ok(None);
         };
         let Some((_, field_type)) = self

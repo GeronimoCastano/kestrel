@@ -180,7 +180,7 @@ fn cleanups(cleanups: &[Cleanup], uses: &mut Uses) {
     for cleanup in cleanups {
         match cleanup {
             Cleanup::Drop(_) => {}
-            Cleanup::File(a) => atom(a, uses),
+            Cleanup::File(a, _) => atom(a, uses),
             Cleanup::Join(slot, _) => mention(*slot, uses),
         }
     }

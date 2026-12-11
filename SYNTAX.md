@@ -74,7 +74,7 @@ function report(total : Int) : void with Effects {
 ```
 
 - `print` writes a value as text.
-- A function that prints, or does any other outside work, is marked `with Effects`. The compiler rejects outside work without that mark. Mutation uses separate mut permissions.
+- A function that prints or does other outside work has effects. Write `with Effects` to declare them, or let the compiler infer them as described under Functions. Mutation uses separate mut permissions.
 
 ## Reading files
 
@@ -137,6 +137,18 @@ let quotient := 7.checkedDivide(0)     // Int or Error
 
 - `Int` is 64-bit and fast. `BigInt` holds numbers of any size.
 - Overflow and division by zero stop the program. The `checked` versions return `Int or Error`.
+
+### Units
+
+```kestrel
+import std.units.{duration, degrees, radians}
+let delay := duration(200) + duration(50)
+let angle := degrees(45) * 2.0
+print(delay.milliseconds())
+print(angle.radians)
+```
+
+The standard library provides `Duration` (stored in seconds) and `Angle` (stored in radians). The constructors above name the source unit. Both support addition, subtraction, negation, and scaling by a double. Mixing an angle and a duration is a type error. Integer literals may adopt an expected double type; an already-typed Int value still requires an explicit conversion.
 
 ## Converting values to text
 
@@ -254,6 +266,36 @@ function describe(n : Int) : String {
 - Names before one annotation share it: `function pow(base exp : double) : double` means `base : double, exp : double`. The same form works in theorem parameters and lambdas. A grouped default is rejected.
 - A `_` marks a slot that is left open. `add(1.0, _)` is a new function that waits for the second number.
 - The pipe `|>` passes a value along from left to right: `3.0 |> add(_, 1.0)` means `add(3.0, 1.0)`.
+
+### Inferred signatures
+
+```kestrel
+function square(x : Int) = x * x
+function report(x : Int) { print(square(x)) }
+infer function logSquare(x : Int) : void { report(x) }
+pure function twice(x : Int) = 2 * x
+function parse(s : String) { let n := parseInt(s)?; n + 1 }
+```
+
+- Omitting the result annotation infers the return type and effects. An empty body or statement-only body returns `void`. Explicit returns participate in the inferred result; propagating an Error adds it to the result.
+- `infer function` also asks for effect inference when the result is written. Effects propagate through calls, including methods, default arguments and imported functions. `pure function` forbids effects, and `with Effects` declares them.
+- An existing declaration with a written result and no effect modifier remains pure. This preserves the meaning of earlier code.
+- Parameters still need types. Write a result annotation when the compiler cannot determine a unique type, for example for some recursive declarations. Inferred effects do not grant permission to mutate a value or use a function in a proof.
+
+### Restricted strings
+
+```kestrel
+alias Method = "GET" or "POST"
+function request(method : Method) = match method {
+    "GET" => "read",
+    "POST" => "write"
+}
+
+function fromText(value : String) : String =
+    if value == "GET" then request(value) else "unsupported"
+```
+
+A restricted string type contains only its listed literals. A matching literal or a smaller restricted type can be passed to it. Every restricted string can be used as a String; an arbitrary String cannot be used as a restricted string without checking it. An equality branch on an immutable name can establish the narrower type. Matches must cover every permitted literal or supply a fallback.
 
 ## Small inline functions (lambdas)
 
@@ -446,6 +488,27 @@ match c.receive() {
 - Shared data that changes is behind a `Mutex`, changed in a `using` block.
 - Shared data that never changes, such as a `Map`, needs no lock.
 
+### Typed asynchronous tasks
+
+```kestrel
+async function square(x : Int) = x * x
+async function calculate(x : Int) {
+    let n := await square(x)
+    n + 1
+}
+
+scope {
+    let work := calculate(9)
+    let other := async calculate(4)
+    print(await work)
+    print(await other)
+}
+```
+
+Calling an async function into a binding, or prefixing a direct function call with `async`, starts a worker in the enclosing scope. `await` waits and consumes its handle, returning the function's typed result. A direct `await calculate(9)` can also run without an explicit scope. Handles cannot escape their scope, be copied, or be awaited twice. An unawaited Error is reported by the scope.
+
+`cancel work` requests cooperative cancellation; a worker can check `isCancelled()`. Cancellation does not forcibly interrupt native calls. Abrupt scope exits cancel pending children and join them before releasing resources. The native implementation runs direct named functions, generic ones included, when every argument copies or moves into the task. A task returns a scalar, String, void, a typed Error union, or a record or tuple whose parts are scalars, String, or further records and tuples. A record must not inherit or use traits. It rejects other results and borrowed mutable inputs.
+
 ## Classes
 
 ```kestrel
@@ -467,6 +530,18 @@ public class Account {
 - `new(...)` builds the object. `this` means the current object.
 - `final` fields are set once. `var` fields can change.
 - A private field may be declared inside the constructor with `final this.name : Type := value` or `var this.name : Type := value`, as in `new(start : Int) { final this.start : Int := start }`. The declaration is a direct statement of `new`, needs a written type, and is private. Public and package fields stay in the class body. A class with constructor-declared fields cannot be extended, because constructors do not chain and a subclass could not initialize those private fields.
+- A class can declare its constructor parameters and fields together:
+
+```kestrel
+class Message(public final id : Int, public final body : String, public final edited : Bool = false)
+class Counter {
+    public var count := 0
+    new() {}
+    public mut function increment() { this.count = this.count + 1 }
+}
+```
+
+  Primary constructor parameters become fields and use ordinary named and default arguments. Owned fields require `move` when ownership transfer is necessary. An initialized field declared with `:=` infers its type and is initialized for each instance, not shared between instances. Explicit constructors remain available.
 - `requires` states a condition the input must meet.
 - `public`, `private`, `package`, and `static` set who can see a member. `static` also marks static methods and static final fields; see Static fields at the end.
 - A class can name traits in its body with `has`. A trait method may declare a signature or supply a default body. A class may omit a method with a default; replacing it requires `@override`. Distinct defaults for one signature require an explicit class method and otherwise report `E_TRAIT_CONFLICT`. Traits declare methods and associated types, not fields; a property requirement is a method such as `name()`.
@@ -510,11 +585,33 @@ function totalOrZero(a : String) : Int = match parse(a) {
 - The current function's return type must include `Error`, or the compiler refuses the `?`. At the top level of a script, `?` prints the Error on standard error and ends the program with exit status 1.
 - A result that can be an Error cannot be thrown away. A call such as `save()` on its own line, when `save` returns `void or Error`, reports E_UNUSED_ERROR. Pass it on with `?`, handle it with `match`, or discard it on purpose with `let _ := save()`.
 - `?` after an `Option` gives the value inside `Some`. If the value is `None`, the current function returns `None` at once, so it must return `Option`. Inside a class method, `this.left?` reads the field as a borrow, the same as a match.
+- `T?` abbreviates `Option[T]`. `user?.name` reads an optional member and `user?.greet()` calls a read-only method only when the receiver is present. Optional results are flattened. `value ?? fallback()` returns the present value or evaluates the fallback only for None. Optional access supports copyable results; use a match for owned values.
+- Existing Error propagation followed by a member, such as `parse()?.length()`, keeps its meaning when the receiver is an Error union. Use `(option?).member` to explicitly propagate None before accessing a member.
+
 - `if let Some(child) := this.left { child.size() } else { 0 }` is an expression. It works like a `match` with two arms, and `child` exists only in the first branch. `else` is required.
 - `while h : s.size() > 0 { print(s.pop(h)) }` binds `h` as a proof that the stack is not empty. `pop(proof h : this.size() > 0)` takes that proof and returns the value, with no `Option`. `pop()` without a proof still returns `Option`, so the two overloads sit side by side. A proof parameter takes no argument at run time.
 - The claim of a proof parameter must follow from the facts on the caller's path. A `while` loop's condition is a fact in its body until a call changes the stack, so a second `pop(h)` in the same body is refused.
 - `match` handles both cases. A name pattern catches the value case.
 - Enum cases are written bare when the type is clear from context. The type name is added only when two enums share a case name.
+
+### Error-handling regions
+
+```kestrel
+function readNumber(input : String) {
+    try {
+        let n := parseInt(input)
+        n + 1
+    } catch error {
+        0
+    } finally {
+        print("finished")
+    }
+}
+```
+
+A `try` block propagates errors from direct calls, awaits, bindings, and resource blocks to its own handler rather than returning from the function. A `try` without a catch returns its value or Error. An explicitly typed Error union, match scrutinee, or deliberate discard remains a value, not an automatic exit. More deeply nested calls can use explicit postfix `?`.
+
+The catch binding is an Error. The finally block runs once after a normal result or a handled/propagated failure. It returns void; handle any new failure inside it rather than exiting through the cleanup. Resource blocks close files and scopes join tasks before control leaves the region. Errors remain ordinary typed values, not native exceptions.
 
 ## Equality
 

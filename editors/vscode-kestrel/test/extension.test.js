@@ -102,6 +102,7 @@ const vscode = {
     createDiagnosticCollection() { return { set() {}, delete() {}, dispose() {} }; },
     registerCompletionItemProvider(selector, provider) { registered.completion = provider; return {}; },
     registerSignatureHelpProvider(selector, provider) { registered.signature = provider; return {}; },
+    registerColorProvider(selector, provider) { registered.color = provider; return {}; },
     registerHoverProvider(selector, provider) { registered.hover = provider; return {}; },
     registerDefinitionProvider(selector, provider) { registered.definition = provider; return {}; },
     registerDocumentSymbolProvider(selector, provider) { registered.symbols = provider; return {}; },
@@ -119,7 +120,7 @@ Module._load = function (request, parent, isMain) {
 
 const extension = require(path.join(__dirname, '..', 'out', 'extension.js'));
 extension.activate({ subscriptions: { push() {} } });
-assert(registered.completion && registered.signature && registered.hover && registered.definition && registered.symbols && registered.inlay && registered.format);
+assert(registered.completion && registered.signature && registered.hover && registered.definition && registered.symbols && registered.inlay && registered.format && registered.color);
 
 const source = `function greet(name : String) : void with Effects {
     print(f"Hello {name}")

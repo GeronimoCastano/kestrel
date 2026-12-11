@@ -17,6 +17,7 @@ const { startFormat } = require('./format');
 const path = require('path');
 const docMath = require('./documentation');
 const { setupLanguageServer } = require('./language-server');
+const { findColorLiterals, hexLiteral } = require('./color-literals');
 const { positionFromCompiler } = require('./lsp-position');
 
 function markdownString(value) {
@@ -681,7 +682,23 @@ class KestrelCompletionProvider {
 }
 
 class KestrelSignatureProvider {
+  constructor(languageServer) {
+    this.languageServer = languageServer;
+  }
+
+  // While the language server runs it answers first, with the checked
+  // signature. The compiler-based help covers what the server has no answer
+  // for, such as proof scripts and standard-library builtins, so it also
+  // answers when the server returns nothing.
   provideSignatureHelp(document, position) {
+    if (this.languageServer && this.languageServer.active(document)) {
+      return this.languageServer.signatureHelp(document, position)
+        .then(help => help || this.compilerHelp(document, position));
+    }
+    return this.compilerHelp(document, position);
+  }
+
+  compilerHelp(document, position) {
     const session = sessionText(document, position);
     const text = session.text;
     const offset = session.offset;
@@ -1989,6 +2006,26 @@ class KestrelFormattingProvider {
   }
 }
 
+// Swatches for #RGB, #RGBA, #RRGGBB and #RRGGBBAA literals. The scan does not
+// need the compiler, so it works with the language server off as well.
+class KestrelColorProvider {
+  provideDocumentColors(document) {
+    return findColorLiterals(document.getText()).map(found => new vscode.ColorInformation(
+      new vscode.Range(document.positionAt(found.start), document.positionAt(found.end)),
+      new vscode.Color(found.red / 255, found.green / 255, found.blue / 255, found.alpha / 255)
+    ));
+  }
+
+  provideColorPresentations(color) {
+    return [new vscode.ColorPresentation(hexLiteral(
+      color.red * 255,
+      color.green * 255,
+      color.blue * 255,
+      color.alpha * 255
+    ))];
+  }
+}
+
 let languageServer = null;
 
 function activate(context) {
@@ -2029,9 +2066,10 @@ function activate(context) {
     ),
     vscode.languages.registerSignatureHelpProvider(
       selector,
-      new KestrelSignatureProvider(),
+      new KestrelSignatureProvider(languageServer),
       '(', ','
     ),
+    vscode.languages.registerColorProvider(selector, new KestrelColorProvider()),
     vscode.languages.registerHoverProvider(selector, new KestrelHoverProvider(languageServer)),
     vscode.languages.registerDefinitionProvider(selector, new KestrelDefinitionProvider()),
     vscode.languages.registerInlayHintsProvider(selector, inlay),

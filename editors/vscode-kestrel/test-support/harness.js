@@ -74,6 +74,24 @@ class ParameterInformation {
   }
 }
 
+class Color {
+  constructor(red, green, blue, alpha) {
+    Object.assign(this, { red, green, blue, alpha });
+  }
+}
+
+class ColorInformation {
+  constructor(range, color) {
+    Object.assign(this, { range, color });
+  }
+}
+
+class ColorPresentation {
+  constructor(label) {
+    this.label = label;
+  }
+}
+
 class InlayHint {
   constructor(position, label, kind) {
     this.position = position;
@@ -129,6 +147,9 @@ function loadExtension(configuration = {}) {
     SignatureHelp,
     SignatureInformation,
     ParameterInformation,
+    Color,
+    ColorInformation,
+    ColorPresentation,
     InlayHint,
     InlayHintKind: { Type: 1, Parameter: 2 },
     CodeAction,
@@ -196,6 +217,10 @@ function loadExtension(configuration = {}) {
       },
       registerInlayHintsProvider: (selector, provider) => {
         providers.inlay = provider;
+        return disposable();
+      },
+      registerColorProvider: (selector, provider) => {
+        providers.color = provider;
         return disposable();
       },
       registerDocumentSymbolProvider: (selector, provider) => {

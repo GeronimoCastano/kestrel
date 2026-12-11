@@ -138,11 +138,11 @@
       "patterns": [
         {
           "name": "keyword.control.kestrel",
-          "match": "\\b(if|when|then|else|match|for|in|while|break|continue|return|scope|spawn|using|unsafe|import|as|extends|has|otherwise|or|and|not)\\b"
+          "match": "\\b(if|when|then|else|match|for|in|while|break|continue|return|scope|spawn|using|unsafe|catch|import|as|extends|has|otherwise|or|and|not)\\b"
         },
         {
           "name": "storage.modifier.kestrel",
-          "match": "\\b(public|private|package|static|final|var|mut|move|sealed|abstract|with|Effects|requires|ensures|depends|from|at)\\b"
+          "match": "\\b(public|private|package|static|final|var|mut|move|sealed|abstract|pure|infer|with|Effects|requires|ensures|depends|from|at)\\b"
         },
         {
           "name": "keyword.control.tactic.kestrel",

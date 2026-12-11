@@ -2325,9 +2325,61 @@ impl Pass<'_> {
             K::When => self.when_expression(node, ctx),
             K::If => self.if_expression(node, ctx),
             K::Match => self.match_expression(node, ctx),
+            K::Call
+                if node
+                    .children
+                    .first()
+                    .is_some_and(|callee| callee.kind == K::OptionalMember) =>
+            {
+                let before = self.moved.clone();
+                let mut ordinary = node.clone();
+                if self
+                    .checked
+                    .propagated_members
+                    .contains(&node.children[0].span)
+                {
+                    ordinary.children[0] = node.children[0].propagated_member(self.source);
+                    let value = self.call(&ordinary);
+                    return self.apply(node.span, value, ctx);
+                }
+                ordinary.children[0].kind = K::Member;
+                let value = self.call(&ordinary);
+                self.moved = merge(&before, &self.moved);
+                let mut result = Value::owned(self.is_copy(node.span));
+                result.loans.extend(value.loans);
+                self.apply(node.span, result, ctx)
+            }
             K::Call => {
                 let value = self.call(node);
-                self.apply(node.span, value, ctx)
+                if self
+                    .checked
+                    .resolved_calls
+                    .get(&node.span)
+                    .is_some_and(|call| call.signature.asynchronous)
+                {
+                    let accesses = self.task_accesses(node);
+                    if let Some(tasks) = self.tasks.last_mut() {
+                        for (owner, path, exclusive) in accesses {
+                            tasks.push(Task {
+                                owner,
+                                path,
+                                exclusive,
+                                span: node.span,
+                            });
+                        }
+                    }
+                    if !value.loans.is_empty() && task_result_borrows(self.type_of(node.span)) {
+                        self.error(
+                            node.span,
+                            "E_ASYNC_BORROW",
+                            "An asynchronous task cannot borrow its result.".into(),
+                            "Return an owned value.",
+                        );
+                    }
+                    self.apply(node.span, Value::owned(false), ctx)
+                } else {
+                    self.apply(node.span, value, ctx)
+                }
             }
             K::Pipe => {
                 let left = &node.children[0];
@@ -2405,6 +2457,40 @@ impl Pass<'_> {
                 self.check_scope_escape(node.span, &value);
                 self.apply(node.span, value, ctx)
             }
+            K::Cancel => {
+                self.eval(&node.children[0], Ctx::Borrow);
+                Value::owned(true)
+            }
+            K::Await => {
+                self.eval(&node.children[0], Ctx::Strict);
+                let value = Value::owned(self.is_copy(node.span));
+                self.apply(node.span, value, ctx)
+            }
+            K::Async => {
+                if let Some(call) = node.children.first() {
+                    let result = self.eval(call, Ctx::Borrow);
+                    let accesses = self.task_accesses(call);
+                    if let Some(tasks) = self.tasks.last_mut() {
+                        for (owner, path, exclusive) in accesses {
+                            tasks.push(Task {
+                                owner,
+                                path,
+                                exclusive,
+                                span: node.span,
+                            });
+                        }
+                    }
+                    if !result.loans.is_empty() && task_result_borrows(self.type_of(node.span)) {
+                        self.error(
+                            node.span,
+                            "E_ASYNC_BORROW",
+                            "An asynchronous task result cannot borrow from its inputs.".into(),
+                            "Return an owned value.",
+                        );
+                    }
+                }
+                self.apply(node.span, Value::owned(false), ctx)
+            }
             K::Spawn => {
                 if let Some(call) = node.children.first() {
                     let result = self.eval(call, Ctx::Borrow);
@@ -2450,6 +2536,61 @@ impl Pass<'_> {
                     }
                 }
                 let value = Value::owned(self.is_copy(node.span));
+                self.apply(node.span, value, ctx)
+            }
+            K::Try => {
+                let before = self.moved.clone();
+                let diverged = self.diverged;
+                let left = self.eval(&node.children[0], ctx);
+                // Failure may occur after any prefix of the region. The handler
+                // must treat every value moved on the success path as possibly moved.
+                self.moved = merge(&before, &self.moved);
+                self.diverged = diverged;
+                let result = if let Some(catch) = node.child(K::Catch) {
+                    let after = self.moved.clone();
+                    self.push_scope(Boundary::None, catch.span);
+                    let name = self.text(&catch.children[0]).to_owned();
+                    self.declare(
+                        &name,
+                        Origin::Owned,
+                        &Value::owned(false),
+                        catch.children[0].span,
+                    );
+                    let right = self.eval(&catch.children[1], ctx);
+                    self.scopes.pop();
+                    self.moved = merge(&after, &self.moved);
+                    let mut value = Value::owned(self.is_copy(node.span));
+                    value.loans.extend(left.loans);
+                    value.loans.extend(right.loans);
+                    value
+                } else {
+                    let mut value = Value::owned(self.is_copy(node.span));
+                    value.loans.extend(left.loans);
+                    value
+                };
+                if let Some(cleanup) = node.child(K::Finally) {
+                    self.eval(&cleanup.children[0], Ctx::Borrow);
+                }
+                result
+            }
+            K::OptionalMember if self.checked.propagated_members.contains(&node.span) => {
+                let ordinary = node.propagated_member(self.source);
+                self.eval(&ordinary, ctx)
+            }
+            K::OptionalMember => {
+                let receiver = self.eval(&node.children[0], Ctx::Borrow);
+                let mut value = Value::owned(self.is_copy(node.span));
+                value.loans.extend(receiver.loans);
+                self.apply(node.span, value, ctx)
+            }
+            K::Coalesce => {
+                let left = self.eval(&node.children[0], Ctx::Borrow);
+                let before = self.moved.clone();
+                let right = self.eval(&node.children[2], Ctx::Borrow);
+                self.moved = merge(&before, &self.moved);
+                let mut value = Value::owned(self.is_copy(node.span));
+                value.loans.extend(left.loans);
+                value.loans.extend(right.loans);
                 self.apply(node.span, value, ctx)
             }
             K::Propagate => {
@@ -4295,6 +4436,13 @@ fn merge_values(values: Vec<Value>) -> Value {
     result
 }
 
+/// Whether a task of this type can hand back a borrow. The checker admits only
+/// owned results, so a loan that reaches a task comes from a generic call that
+/// may borrow any argument, and the owned result carries none.
+fn task_result_borrows(task: Option<&Type>) -> bool {
+    matches!(task, Some(Type::Named(name, args)) if name == "$Task" && args.first().is_some_and(contains_borrow))
+}
+
 fn contains_borrow(ty: &Type) -> bool {
     match ty {
         Type::Borrow(_) | Type::StoredView(_) | Type::Guard(_) => true,
@@ -4367,6 +4515,7 @@ fn is_expression(kind: K) -> bool {
         && !matches!(
             kind,
             K::Modifier
+                | K::PrimaryConstructor
                 | K::Operator
                 | K::TypeParameters
                 | K::TypeParameter
@@ -4379,6 +4528,8 @@ fn is_expression(kind: K) -> bool {
                 | K::Ensures
                 | K::TypeName
                 | K::TypeApplication
+                | K::OptionalType
+                | K::LiteralType
                 | K::IndexedType
                 | K::TupleType
                 | K::ShapeType

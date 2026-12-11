@@ -1797,3 +1797,33 @@ fn old_numerical_module_names_hint_at_the_numerics_family() {
         );
     }
 }
+
+#[test]
+fn inferred_effects_flow_through_imports_and_typed_recursive_cycles() {
+    let project = Project::new(&[
+        (
+            "a.kes",
+            "import b.{relay}\npublic infer function write(n : Int) : void { if n == 0 { print(n) } else { relay(n-1) } }",
+        ),
+        (
+            "b.kes",
+            "import a.{write}\npublic infer function relay(n : Int) : void { write(n) }",
+        ),
+        (
+            "main.kes",
+            "import b.{relay}\nfunction report() { relay(3) }\nreport()",
+        ),
+        (
+            "bad.kes",
+            "import b.{relay}\npure function report() : void { relay(3) }",
+        ),
+    ]);
+    let checked = project.check("main.kes");
+    assert!(checked.is_ok(), "{}", checked.render_diagnostics());
+    let rejected = project.check("bad.kes");
+    assert!(
+        rejected.render_diagnostics().contains("E_EFFECT_REQUIRED"),
+        "{}",
+        rejected.render_diagnostics()
+    );
+}

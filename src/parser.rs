@@ -543,7 +543,9 @@ impl<'a> Parser<'a> {
         while matches!(
             self.word(),
             "public" | "private" | "package" | "static" | "override" | "sealed" | "mut"
-        ) {
+        ) || (matches!(self.word(), "pure" | "infer" | "async")
+            && self.peek_word(1) == "function")
+        {
             prefix.push(Node::leaf(K::Modifier, self.bump().span));
         }
         let mut node = match self.word() {
@@ -923,10 +925,24 @@ impl<'a> Parser<'a> {
         if self.at("[") {
             children.push(self.type_parameters()?);
         }
+        let primary = kind == K::Class && self.at("(");
+        let constructor = if primary {
+            Some(self.primary_constructor(&mut children)?)
+        } else {
+            None
+        };
         if self.eat("extends") {
             children.push(self.ty_atom()?);
         }
+        let checkpoint = self.pos;
         self.soft();
+        if let Some(constructor) = constructor {
+            children.push(constructor);
+            if !self.at("{") {
+                self.pos = checkpoint;
+                return Ok(self.node(kind, start, children));
+            }
+        }
         self.expect("{")?;
         self.separators();
         while !self.eof() && !self.at("}") {
@@ -943,6 +959,59 @@ impl<'a> Parser<'a> {
         }
         self.expect("}")?;
         Ok(self.node(kind, start, children))
+    }
+
+    /// Header parameters declare ordinary fields and one constructor. Only
+    /// the constructor owns the default expressions; fields have no defaults.
+    fn primary_constructor(&mut self, fields: &mut Vec<Node>) -> PResult {
+        let start = self.start();
+        let marker = Node::leaf(K::PrimaryConstructor, self.bump().span);
+        self.soft();
+        let mut parameters = Vec::new();
+        while !self.eof() && !self.at(")") {
+            let field_start = self.start();
+            let mut modifiers = Vec::new();
+            while matches!(self.word(), "public" | "private" | "package") {
+                modifiers.push(Node::leaf(K::Modifier, self.bump().span));
+            }
+            if !matches!(self.word(), "final" | "var") {
+                self.err(
+                    "E_PRIMARY_FIELD",
+                    "A primary constructor field needs final or var.",
+                    "Write public final name : Type, or use var for a mutable field.",
+                );
+                return Err(());
+            }
+            modifiers.push(Node::leaf(K::Modifier, self.bump().span));
+            let passing = if self.at("move") {
+                Some(Node::leaf(K::Modifier, self.bump().span))
+            } else {
+                None
+            };
+            let name = self.name()?;
+            self.expect(":")?;
+            let ty = self.ty()?;
+            modifiers.extend([name.clone(), ty.clone()]);
+            fields.push(self.node(K::Binding, field_start, modifiers));
+            let mut parameter = Vec::new();
+            if let Some(passing) = passing {
+                parameter.push(passing);
+            }
+            parameter.extend([name, ty]);
+            if self.eat("=") {
+                parameter.push(self.expr(0, true)?);
+            }
+            parameters.push(self.node(K::Parameter, field_start, parameter));
+            self.soft();
+            if !self.eat(",") {
+                break;
+            }
+            self.soft();
+        }
+        self.expect(")")?;
+        let list = self.node(K::ParameterList, start, parameters);
+        let body = Node::new(K::Block, Span::new(list.span.end, list.span.end), vec![]);
+        Ok(self.node(K::Constructor, start, vec![marker, list, body]))
     }
 
     /// `record Point(x : Int, y : Int) { ... }` is a class whose fields are the header's items. The fields
@@ -1014,11 +1083,15 @@ impl<'a> Parser<'a> {
         let start = self.start();
         let modifier = Node::leaf(K::Modifier, self.bump().span);
         let name = self.name()?;
-        self.expect(":")?;
-        let ty = self.ty()?;
-        let mut children = vec![modifier, name, ty];
-        if self.eat("=") {
+        let mut children = vec![modifier, name];
+        if self.eat(":=") {
             children.push(self.expr(0, true)?);
+        } else {
+            self.expect(":")?;
+            children.push(self.ty()?);
+            if self.eat("=") {
+                children.push(self.expr(0, true)?);
+            }
         }
         Ok(self.node(K::Binding, start, children))
     }
@@ -1184,7 +1257,9 @@ impl<'a> Parser<'a> {
             let inner = self.ty_atom()?;
             return Ok(self.node(K::DynType, start, vec![inner]));
         }
-        let mut ty = if self.eat("(") {
+        let mut ty = if self.token().kind == TokenKind::String {
+            Node::leaf(K::LiteralType, self.bump().span)
+        } else if self.eat("(") {
             self.soft();
             let mut types = vec![];
             while !self.eof() && !self.at(")") {
@@ -1229,7 +1304,13 @@ impl<'a> Parser<'a> {
                 );
                 return Err(());
             }
-            if self.eat("[") {
+            if self.eat("?") {
+                ty = self.node(K::OptionalType, start, vec![ty]);
+            } else if self.eat("??") {
+                let end = self.tokens[self.pos - 1].span.end;
+                ty = Node::new(K::OptionalType, Span::new(start, end - 1), vec![ty]);
+                ty = self.node(K::OptionalType, start, vec![ty]);
+            } else if self.eat("[") {
                 let mut children = vec![ty];
                 self.soft();
                 while !self.eof() && !self.at("]") {
@@ -1640,9 +1721,19 @@ impl<'a> Parser<'a> {
                 lhs = self.call(lhs)?;
                 continue;
             }
-            if self.eat(".") {
+            if self.at(".") || self.at("?.") {
+                let optional = self.at("?.");
+                self.bump();
                 let name = self.name()?;
-                lhs = self.node(K::Member, start, vec![lhs, name]);
+                lhs = self.node(
+                    if optional {
+                        K::OptionalMember
+                    } else {
+                        K::Member
+                    },
+                    start,
+                    vec![lhs, name],
+                );
                 continue;
             }
             // Only type names take bracket arguments, so `a[i]` on anything else indexes (Q53).
@@ -1752,10 +1843,17 @@ impl<'a> Parser<'a> {
                 break;
             }
             let pipe = self.at("|>");
+            let coalesce = self.at("??");
             let op = Node::leaf(K::Operator, self.bump().span);
             let rhs = self.expr(right_bp, records)?;
             lhs = self.node(
-                if pipe { K::Pipe } else { K::Binary },
+                if pipe {
+                    K::Pipe
+                } else if coalesce {
+                    K::Coalesce
+                } else {
+                    K::Binary
+                },
                 start,
                 vec![lhs, op, rhs],
             );
@@ -1769,6 +1867,49 @@ impl<'a> Parser<'a> {
             return lambda;
         }
         match self.word() {
+            "async" | "await" | "cancel"
+                if !self.proving
+                    && self
+                        .tokens
+                        .get(self.pos + 1)
+                        .is_some_and(|token| token.kind == TokenKind::Word) =>
+            {
+                let kind = match self.word() {
+                    "async" => K::Async,
+                    "cancel" => K::Cancel,
+                    _ => K::Await,
+                };
+                self.bump();
+                let expression = self.expr(12, records)?;
+                Ok(self.node(kind, start, vec![expression]))
+            }
+            "try" if !self.proving && self.peek_word(1) == "{" => {
+                self.bump();
+                let body = self.block()?;
+                let mut children = vec![body];
+                let checkpoint = self.pos;
+                self.soft();
+                if self.eat("catch") {
+                    let catch_start = self.tokens[self.pos - 1].span.start;
+                    let name = self.name()?;
+                    self.soft();
+                    let handler = self.block()?;
+                    children.push(self.node(K::Catch, catch_start, vec![name, handler]));
+                } else {
+                    self.pos = checkpoint;
+                }
+                let checkpoint = self.pos;
+                self.soft();
+                if self.eat("finally") {
+                    let finally_start = self.tokens[self.pos - 1].span.start;
+                    self.soft();
+                    let cleanup = self.block()?;
+                    children.push(self.node(K::Finally, finally_start, vec![cleanup]));
+                } else {
+                    self.pos = checkpoint;
+                }
+                Ok(self.node(K::Try, start, children))
+            }
             "proof" if !self.proving => {
                 self.bump();
                 let claim = self.expr(0, false)?;
@@ -3473,6 +3614,9 @@ fn infix(op: &str, proposition: bool) -> Option<(u8, u8)> {
     }
     if matches!(op, "↔" | "\\iff") && proposition {
         return Some((0, 1));
+    }
+    if op == "??" && !proposition {
+        return Some((2, 2));
     }
     let bp = match op {
         "|>" => 1,

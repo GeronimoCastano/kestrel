@@ -187,7 +187,7 @@ pub enum Resource {
 #[derive(Clone, Debug)]
 pub enum Cleanup {
     Drop(Slot),
-    File(Atom),
+    File(Atom, bool),
     Join(Slot, bool),
 }
 impl LayoutKind {
@@ -364,6 +364,7 @@ pub enum Statement {
     Spawn {
         id: usize,
         scope: Slot,
+        handle: Option<Slot>,
         call: Rhs,
         result: Ty,
         location: Location,
@@ -1966,6 +1967,9 @@ impl<'a> Compiler<'a> {
         Ok(id)
     }
     fn layout_type(&mut self, ty: &Type) -> std::result::Result<Ty, String> {
+        if matches!(ty, Type::Named(name, args) if name == "$Task" && args.len() == 2) {
+            return Ok(Ty::Pointer(false));
+        }
         if matches!(ty, Type::Named(name, args) if name == "Variable" && args.is_empty()) {
             return Ok(Ty::Variable);
         }
@@ -2954,26 +2958,28 @@ impl<'a> Compiler<'a> {
                 unreachable!()
             };
             for (module, field) in field_nodes {
-                let Some(annotation) = field.children.iter().find(|n| {
-                    matches!(
-                        n.kind,
-                        K::TypeName
-                            | K::TypeApplication
-                            | K::BorrowType
-                            | K::MutableType
-                            | K::TupleType
-                            | K::ShapeType
-                            | K::UnionType
-                            | K::FunctionType
-                    )
-                }) else {
-                    continue;
-                };
-                let Some(initializer) = field
+                let annotation = field
                     .children
-                    .last()
-                    .filter(|n| n.span.start >= annotation.span.end)
-                else {
+                    .iter()
+                    .find(|n| {
+                        matches!(
+                            n.kind,
+                            K::TypeName
+                                | K::TypeApplication
+                                | K::OptionalType
+                                | K::LiteralType
+                                | K::BorrowType
+                                | K::MutableType
+                                | K::TupleType
+                                | K::ShapeType
+                                | K::UnionType
+                                | K::FunctionType
+                        )
+                    })
+                    .or_else(|| field.child(K::Name));
+                let Some(initializer) = field.children.last().filter(|n| {
+                    annotation.is_some_and(|annotation| n.span.start >= annotation.span.end)
+                }) else {
                     continue;
                 };
                 let source = &builder.compiler.project.modules[module].parsed.source;
@@ -3001,6 +3007,34 @@ impl<'a> Compiler<'a> {
                     builder.location(initializer),
                 ));
                 builder.module = previous;
+            }
+        }
+        if constructor
+            && definition.node.child(K::PrimaryConstructor).is_some()
+            && let Some(this) = &this_value
+            && let Ty::Record(layout) = result
+        {
+            for parameter in &pending.signature.parameters {
+                let Some(name) = &parameter.name else {
+                    continue;
+                };
+                let Some((index, field)) = builder.compiler.layouts[layout]
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .find(|(_, field)| &field.name == name)
+                else {
+                    return builder.unsupported(&definition.node, "a primary constructor field");
+                };
+                let native = field.ty;
+                let value = builder.scopes.last().unwrap().names[name].clone();
+                let rhs = builder.transfer(value, native, &definition.node)?;
+                builder.code.push(Statement::Store(
+                    Atom::Field(Box::new(this.atom.clone()), index, native),
+                    native,
+                    rhs,
+                    builder.location(&definition.node),
+                ));
             }
         }
         if pending.checked_contract {
@@ -3134,6 +3168,12 @@ struct Builder<'a, 'b> {
     scopes: Vec<Scope>,
     code: Vec<Statement>,
     loops: Vec<(usize, usize)>,
+    /// Region exit label, scope depth, Error slot and failure flag.
+    try_exits: Vec<(usize, usize, Slot, Slot)>,
+    propagation_lowering: BTreeSet<Span>,
+    async_lowering: BTreeSet<Span>,
+    optional_values: BTreeMap<Span, Value>,
+    optional_results: BTreeMap<Span, Type>,
     next_loop: usize,
     inline_lambda: bool,
     task_scopes: Vec<(Slot, bool)>,
@@ -3173,6 +3213,7 @@ struct InvariantCheck {
 
 fn primitive(ty: &Type) -> Option<Ty> {
     match ty {
+        Type::LiteralStrings(_) => Some(Ty::String),
         Type::Named(name, args) if args.is_empty() => match name.as_str() {
             "Int" => Some(Ty::Int),
             "Nat" => Some(Ty::Nat),
@@ -3262,6 +3303,11 @@ impl<'a, 'b> Builder<'a, 'b> {
             }],
             code: vec![],
             loops: vec![],
+            try_exits: vec![],
+            propagation_lowering: BTreeSet::new(),
+            async_lowering: BTreeSet::new(),
+            optional_values: BTreeMap::new(),
+            optional_results: BTreeMap::new(),
             next_loop: 0,
             inline_lambda: false,
             task_scopes: vec![],
@@ -3444,6 +3490,23 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn ty(&self, node: &Node) -> Type {
+        if let Some(value) = self.optional_values.get(&node.span) {
+            return value.ty.clone();
+        }
+        if let Some(ty) = self.optional_results.get(&node.span) {
+            return self.mono.apply(ty);
+        }
+        if self.async_lowering.contains(&node.span)
+            && let Some(call) = self.checked().resolved_calls.get(&node.span)
+        {
+            return self.mono.apply(&call.signature.result);
+        }
+
+        if self.propagation_lowering.contains(&node.span)
+            && let Some(original) = self.checked().automatic_propagation.get(&node.span)
+        {
+            return self.mono.apply(original);
+        }
         self.mono.apply(
             self.compiler.types[self.module]
                 .get(&node.span)
@@ -3856,6 +3919,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             if let Some(case) = parts.iter().position(|part| {
                 *part == value.ty
+                    || matches!((part, &value.ty), (Type::LiteralStrings(wanted), Type::LiteralStrings(actual)) if actual.is_subset(wanted))
+                    || *part == Type::named("String") && matches!(value.ty, Type::LiteralStrings(_))
                     || *part == Type::named("Error") && self.compiler.is_error_type(&value.ty)
             }) {
                 let fields = cases[case].fields.clone();
@@ -6287,6 +6352,33 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn expression(&mut self, node: &Node) -> Result<Value> {
+        if let Some(value) = self.optional_values.get(&node.span) {
+            return Ok(value.clone());
+        }
+        if node.kind == K::Call
+            && self
+                .checked()
+                .resolved_calls
+                .get(&node.span)
+                .is_some_and(|call| call.signature.asynchronous)
+            && self.async_lowering.insert(node.span)
+        {
+            let value = self.spawn_call(node, node, true);
+            self.async_lowering.remove(&node.span);
+            let mut value = value?;
+            value.ty = self.ty(node);
+            return Ok(value);
+        }
+        if self
+            .checked()
+            .automatic_propagation
+            .contains_key(&node.span)
+            && self.propagation_lowering.insert(node.span)
+        {
+            let value = self.expression(node);
+            self.propagation_lowering.remove(&node.span);
+            return self.propagate_value(node, value?);
+        }
         if self.checked().theorem_evidence.contains(&node.span) {
             return Ok(Value::unit());
         }
@@ -6404,7 +6496,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                     value.ty = parent;
                     return Ok(value);
                 }
-                if let Some(value) = self.lookup(name) {
+                if let Some(mut value) = self.lookup(name) {
+                    // Equality and match narrow a string's checked type, not its
+                    // representation. Preserve the narrowed type for union packing.
+                    if value.native == Ty::String
+                        && matches!(self.ty(node), Type::LiteralStrings(_))
+                    {
+                        value.ty = self.ty(node);
+                    }
                     return Ok(if self.checked().owned_returns.contains(&node.span) {
                         self.move_boxed_payload(value, node)
                     } else {
@@ -6654,12 +6753,30 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             K::Match => self.match_expression(node),
             K::Propagate => self.propagate(node),
+            K::Try => self.try_expression(node),
+            K::Coalesce => self.coalesce(node),
+            K::OptionalMember if self.checked().propagated_members.contains(&node.span) => {
+                let ordinary = node
+                    .propagated_member(&self.compiler.project.modules[self.module].parsed.source);
+                self.expression(&ordinary)
+            }
+            K::OptionalMember => self.optional_member(node),
             K::Using => self.using_expression(node),
             K::Unsafe => self.expression(&node.children[0]),
             // A proof is erased: the condition it proves is not evaluated again (Q115).
             K::ProofWitness => Ok(Value::unit()),
             K::Scope => self.task_scope(node),
             K::Spawn => self.spawn(node),
+            K::Async => self.spawn(node),
+            K::Await => self.await_task(node),
+            K::Cancel => {
+                let task = self.expression(&node.children[0])?;
+                Ok(self.temporary(
+                    Ty::Unit,
+                    Rhs::Builtin("task.cancel".into(), Ty::Unit, vec![task.atom]),
+                    node,
+                ))
+            }
             // A constructor field declaration initializes one field, so the
             // existing field-assignment lowering does the same work.
             K::FieldDeclaration => {
@@ -7347,6 +7464,21 @@ impl<'a, 'b> Builder<'a, 'b> {
                     })
                     .unwrap_or_else(Value::unit))
             }
+            K::Call if node.children[0].kind == K::OptionalMember => {
+                if self
+                    .checked()
+                    .propagated_members
+                    .contains(&node.children[0].span)
+                {
+                    let mut ordinary = node.clone();
+                    ordinary.children[0] = node.children[0].propagated_member(
+                        &self.compiler.project.modules[self.module].parsed.source,
+                    );
+                    self.call(&ordinary)
+                } else {
+                    self.optional_call(node)
+                }
+            }
             K::Call | K::Pipe => self.call(node),
             K::Lambda => {
                 // Only names the body reads are captured; parameters shadow nothing.
@@ -7700,11 +7832,44 @@ impl<'a, 'b> Builder<'a, 'b> {
             })
             .unwrap_or_else(Value::unit))
     }
+    fn await_task(&mut self, node: &Node) -> Result<Value> {
+        let implicit_scope = self.task_scopes.is_empty();
+        if implicit_scope {
+            let tasks = self.local(Ty::Tasks, false, true);
+            self.task_scopes.push((tasks, false));
+        }
+        let operand = &node.children[0];
+        let task = if operand.kind == K::Call
+            && self
+                .checked()
+                .resolved_calls
+                .get(&operand.span)
+                .is_some_and(|call| !call.signature.asynchronous)
+        {
+            self.spawn_call(operand, operand, true)?
+        } else {
+            self.expression(operand)?
+        };
+        let native = self.node_native(node)?;
+        let result = self.temporary(
+            native,
+            Rhs::Builtin("task.await".into(), native, vec![task.atom]),
+            node,
+        );
+        if implicit_scope {
+            let (tasks, _) = self.task_scopes.pop().unwrap();
+            self.temporary(Ty::Error, Rhs::JoinTasks(tasks), node);
+        }
+        Ok(result)
+    }
+
     fn spawn(&mut self, node: &Node) -> Result<Value> {
+        self.spawn_call(node, &node.children[0], node.kind == K::Async)
+    }
+    fn spawn_call(&mut self, node: &Node, call: &Node, typed: bool) -> Result<Value> {
         let Some((scope, _)) = self.task_scopes.last().copied() else {
             return self.unsupported(node, "a task outside scope");
         };
-        let call = &node.children[0];
         if self
             .checked()
             .resolved_calls
@@ -7741,14 +7906,24 @@ impl<'a, 'b> Builder<'a, 'b> {
         };
         let id = self.compiler.next_task;
         self.compiler.next_task += 1;
+        let handle = typed.then(|| self.local(Ty::Pointer(false), false, false));
         self.code.push(Statement::Spawn {
             id,
             scope,
+            handle,
             call: invocation,
             result,
             location: self.location(node),
         });
-        Ok(Value::unit())
+        Ok(handle
+            .map(|slot| Value {
+                native: Ty::Pointer(false),
+                atom: Atom::Slot(slot),
+                ty: self.ty(node),
+                temporary: true,
+                ..Value::unit()
+            })
+            .unwrap_or_else(Value::unit))
     }
 
     fn using_expression(&mut self, node: &Node) -> Result<Value> {
@@ -7778,7 +7953,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 .last_mut()
                 .unwrap()
                 .finalizers
-                .push(Cleanup::File(resource.atom.clone()));
+                .push(Cleanup::File(resource.atom.clone(), false));
         }
         let name = self.text(&node.children[0]).to_owned();
         self.scopes
@@ -7855,6 +8030,305 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     /// `?` on an Option: a Some gives its payload, and a None returns None from this function (Q115).
+    fn optional_call(&mut self, node: &Node) -> Result<Value> {
+        let receiver = &node.children[0].children[0];
+        let option = self.expression(receiver)?;
+        let (Ty::Record(layout) | Ty::Ref(layout)) = option.native else {
+            return self.unsupported(node, "optional method access on a non-Option value");
+        };
+        let Some((some, payload_ty)) = self.compiler.layouts[layout]
+            .kind
+            .cases()
+            .and_then(|cases| {
+                cases
+                    .iter()
+                    .enumerate()
+                    .find(|(_, case)| case.name == "Some")
+            })
+            .and_then(|(index, case)| Some((index, *case.fields.first()?)))
+        else {
+            return self.unsupported(node, "optional method access without Some");
+        };
+        let native = self.node_native(node)?;
+        let Ty::Record(result) = native else {
+            return self.unsupported(node, "this optional method result");
+        };
+        let cases = self.compiler.layouts[result]
+            .kind
+            .cases()
+            .unwrap_or_default();
+        let Some(result_some) = cases.iter().position(|case| case.name == "Some") else {
+            return self.unsupported(node, "optional result without Some");
+        };
+        let Some(result_none) = cases.iter().position(|case| case.name == "None") else {
+            return self.unsupported(node, "optional result without None");
+        };
+        let Some(selected) = self.checked().resolved_calls.get(&node.span).cloned() else {
+            return self.unsupported(node, "unresolved optional call");
+        };
+        let condition = self.temporary(
+            Ty::Bool,
+            Rhs::Test(Test::Equal(
+                Ty::Int,
+                Atom::Tag(Box::new(option.atom.clone())),
+                Atom::Int((some + 1) as i64),
+            )),
+            node,
+        );
+        let output = self.local(native, false, native.owns());
+        let mut ordinary = node.clone();
+        ordinary.children[0].kind = K::Member;
+        let (present_result, present) = self.isolated(|builder| {
+            let mut payload = Value {
+                native: payload_ty,
+                atom: Atom::Payload(Box::new(option.atom.clone()), some, 0, payload_ty),
+                ty: builder.compiler.source_type(payload_ty),
+                keepalive: option.keepalive.clone(),
+                temporary: false,
+                callable: None,
+            };
+            payload = builder.borrow_value(payload);
+            let previous = builder.optional_values.insert(receiver.span, payload);
+            let previous_result = builder
+                .optional_results
+                .insert(node.span, *selected.signature.result.clone());
+            let value = builder.call(&ordinary);
+            if let Some(previous) = previous {
+                builder.optional_values.insert(receiver.span, previous);
+            } else {
+                builder.optional_values.remove(&receiver.span);
+            }
+            if let Some(previous) = previous_result {
+                builder.optional_results.insert(node.span, previous);
+            } else {
+                builder.optional_results.remove(&node.span);
+            }
+            let value = value?;
+            let keepalive = value.keepalive.clone();
+            let wrapped = if value.native == native {
+                value
+            } else {
+                builder.temporary(
+                    native,
+                    Rhs::Aggregate(
+                        result,
+                        Some(result_some),
+                        if value.native == Ty::Unit {
+                            vec![]
+                        } else {
+                            vec![(value.atom, value.native)]
+                        },
+                    ),
+                    node,
+                )
+            };
+            builder.assign(output, wrapped, node)?;
+            builder.promote_owners(&keepalive, builder.scopes.len() - 2);
+            Ok(Value {
+                keepalive,
+                ..Value::unit()
+            })
+        })?;
+        let (_, absent) = self.isolated(|builder| {
+            let value = builder.temporary(
+                native,
+                Rhs::Aggregate(result, Some(result_none), vec![]),
+                node,
+            );
+            builder.assign(output, value, node)?;
+            Ok(Value::unit())
+        })?;
+        self.code
+            .push(Statement::If(condition.atom, present, absent));
+        Ok(Value {
+            native,
+            atom: Atom::Slot(output),
+            ty: self.ty(node),
+            temporary: true,
+            keepalive: present_result.keepalive,
+            callable: None,
+        })
+    }
+
+    fn optional_member(&mut self, node: &Node) -> Result<Value> {
+        let value = self.expression(&node.children[0])?;
+        let (Ty::Record(layout) | Ty::Ref(layout)) = value.native else {
+            return self.unsupported(node, "optional access on a non-Option value");
+        };
+        let Some((some, payload)) = self.compiler.layouts[layout]
+            .kind
+            .cases()
+            .and_then(|cases| {
+                cases
+                    .iter()
+                    .enumerate()
+                    .find(|(_, case)| case.name == "Some")
+            })
+            .and_then(|(index, case)| Some((index, *case.fields.first()?)))
+        else {
+            return self.unsupported(node, "optional access without Some");
+        };
+        let (Ty::Record(object) | Ty::Ref(object)) = payload else {
+            return self.unsupported(node, "optional access on a non-class payload");
+        };
+        let name = self.text(&node.children[1]).to_owned();
+        let Some((index, field)) = self.compiler.layouts[object]
+            .fields
+            .iter()
+            .enumerate()
+            .find(|(_, field)| field.name == name)
+        else {
+            return self.unsupported(node, "this optional field");
+        };
+        let field = field.ty;
+        let native = self.node_native(node)?;
+        let Ty::Record(result) = native else {
+            return self.unsupported(node, "this optional result");
+        };
+        let cases = self.compiler.layouts[result]
+            .kind
+            .cases()
+            .unwrap_or_default();
+        let Some(result_some) = cases.iter().position(|case| case.name == "Some") else {
+            return self.unsupported(node, "optional result without Some");
+        };
+        let Some(result_none) = cases.iter().position(|case| case.name == "None") else {
+            return self.unsupported(node, "optional result without None");
+        };
+        let condition = self.temporary(
+            Ty::Bool,
+            Rhs::Test(Test::Equal(
+                Ty::Int,
+                Atom::Tag(Box::new(value.atom.clone())),
+                Atom::Int((some + 1) as i64),
+            )),
+            node,
+        );
+        let output = self.local(native, false, native.owns());
+        let (_, present) = self.isolated(|builder| {
+            let atom = Atom::Field(
+                Box::new(Atom::Payload(
+                    Box::new(value.atom.clone()),
+                    some,
+                    0,
+                    payload,
+                )),
+                index,
+                field,
+            );
+            let field_value = builder.temporary(field, Rhs::Copy(atom), node);
+            let wrapped = if field == native {
+                field_value
+            } else {
+                builder.temporary(
+                    native,
+                    Rhs::Aggregate(result, Some(result_some), vec![(field_value.atom, field)]),
+                    node,
+                )
+            };
+            builder.assign(output, wrapped, node)?;
+            Ok(Value::unit())
+        })?;
+        let (_, absent) = self.isolated(|builder| {
+            let none = builder.temporary(
+                native,
+                Rhs::Aggregate(result, Some(result_none), vec![]),
+                node,
+            );
+            builder.assign(output, none, node)?;
+            Ok(Value::unit())
+        })?;
+        self.code
+            .push(Statement::If(condition.atom, present, absent));
+        Ok(Value {
+            native,
+            atom: Atom::Slot(output),
+            ty: self.ty(node),
+            temporary: true,
+            keepalive: value.keepalive,
+            callable: None,
+        })
+    }
+
+    fn coalesce(&mut self, node: &Node) -> Result<Value> {
+        let value = self.expression(&node.children[0])?;
+        let (Ty::Record(layout) | Ty::Ref(layout)) = value.native else {
+            return self.unsupported(node, "fallback on a non-Option value");
+        };
+        let Some((some, native)) = self.compiler.layouts[layout]
+            .kind
+            .cases()
+            .and_then(|cases| {
+                cases
+                    .iter()
+                    .enumerate()
+                    .find(|(_, case)| case.name == "Some")
+            })
+            .map(|(index, case)| (index, case.fields.first().copied().unwrap_or(Ty::Unit)))
+        else {
+            return self.unsupported(node, "fallback on an Option without Some");
+        };
+        let condition = self.temporary(
+            Ty::Bool,
+            Rhs::Test(Test::Equal(
+                Ty::Int,
+                Atom::Tag(Box::new(value.atom.clone())),
+                Atom::Int((some + 1) as i64),
+            )),
+            node,
+        );
+        let ty = self.node_native(node)?;
+        let slot = (ty != Ty::Unit).then(|| self.local(ty, false, ty.owns()));
+        let (left, present) = self.isolated(|builder| {
+            let payload = Value {
+                native,
+                atom: if native == Ty::Unit {
+                    Atom::Unit
+                } else {
+                    Atom::Payload(Box::new(value.atom.clone()), some, 0, native)
+                },
+                ty: builder.compiler.source_type(native),
+                keepalive: value.keepalive.clone(),
+                temporary: false,
+                callable: None,
+            };
+            let owners = payload.keepalive.clone();
+            if let Some(slot) = slot {
+                let payload = builder.freeze(payload, node)?;
+                builder.assign(slot, payload, node)?;
+            }
+            Ok(Value {
+                keepalive: owners,
+                ..Value::unit()
+            })
+        })?;
+        let (right, absent) = self.isolated(|builder| {
+            let fallback = builder.expression(&node.children[2])?;
+            let owners = fallback.keepalive.clone();
+            if !ends_with_return(&builder.code)
+                && let Some(slot) = slot
+            {
+                builder.assign(slot, fallback, node)?;
+            }
+            Ok(Value {
+                keepalive: owners,
+                ..Value::unit()
+            })
+        })?;
+        self.code
+            .push(Statement::If(condition.atom, present, absent));
+        Ok(slot
+            .map(|slot| Value {
+                keepalive: left.keepalive.union(&right.keepalive).copied().collect(),
+                native: ty,
+                atom: Atom::Slot(slot),
+                ty: self.ty(node),
+                temporary: true,
+                callable: None,
+            })
+            .unwrap_or_else(Value::unit))
+    }
+
     fn propagate_option(&mut self, node: &Node, value: Value, option: usize) -> Result<Value> {
         let cases = self.compiler.layouts[option]
             .kind
@@ -7918,8 +8392,109 @@ impl<'a, 'b> Builder<'a, 'b> {
         })
     }
 
+    fn try_expression(&mut self, node: &Node) -> Result<Value> {
+        let body = &node.children[0];
+        let success_ty = self.node_native(body)?;
+        let success =
+            (success_ty != Ty::Unit).then(|| self.local(success_ty, false, success_ty.owns()));
+        let error = self.local(Ty::Error, false, true);
+        let failed = self.local(Ty::Bool, false, false);
+        self.code.push(Statement::Set(
+            failed,
+            Rhs::Copy(Atom::Bool(false)),
+            self.location(node),
+        ));
+        let id = self.next_loop;
+        self.next_loop += 1;
+        let depth = self.scopes.len();
+        self.try_exits.push((id, depth, error, failed));
+        let region = self.isolated(|builder| {
+            let value = builder.expression(body)?;
+            if !ends_with_return(&builder.code) {
+                if let Some(slot) = success {
+                    builder.assign(slot, value, body)?;
+                }
+                builder
+                    .code
+                    .push(Statement::Break(id, builder.cleanups(depth)));
+            }
+            Ok(Value::unit())
+        });
+        self.try_exits.pop();
+        let (_, region) = region?;
+        self.code.push(Statement::Loop {
+            id,
+            condition: vec![],
+            value: Atom::Bool(true),
+            body: region,
+            step: vec![],
+        });
+        let native = self.node_native(node)?;
+        let output = (native != Ty::Unit).then(|| self.local(native, false, native.owns()));
+        let error_value = Value {
+            native: Ty::Error,
+            atom: Atom::Slot(error),
+            ty: Type::named("Error"),
+            temporary: false,
+            ..Value::unit()
+        };
+        let success_value = success
+            .map(|slot| Value {
+                native: success_ty,
+                atom: Atom::Slot(slot),
+                ty: self.ty(body),
+                temporary: true,
+                ..Value::unit()
+            })
+            .unwrap_or_else(Value::unit);
+        let (_, failure) = self.isolated(|builder| {
+            let value = if let Some(catch) = node.child(K::Catch) {
+                let name = builder.text(&catch.children[0]).to_owned();
+                builder
+                    .scopes
+                    .last_mut()
+                    .unwrap()
+                    .names
+                    .insert(name, error_value.clone());
+                builder.expression(&catch.children[1])?
+            } else {
+                error_value.clone()
+            };
+            if !ends_with_return(&builder.code)
+                && let Some(output) = output
+            {
+                builder.assign(output, value, node)?;
+            }
+            Ok(Value::unit())
+        })?;
+        let (_, success_code) = self.isolated(|builder| {
+            if let Some(output) = output {
+                builder.assign(output, success_value, node)?;
+            }
+            Ok(Value::unit())
+        })?;
+        self.code
+            .push(Statement::If(Atom::Slot(failed), failure, success_code));
+        if let Some(cleanup) = node.child(K::Finally) {
+            self.expression(&cleanup.children[0])?;
+        }
+        Ok(output
+            .map(|slot| Value {
+                native,
+                atom: Atom::Slot(slot),
+                ty: self.ty(node),
+                temporary: true,
+                ..Value::unit()
+            })
+            .unwrap_or_else(Value::unit))
+    }
+
     fn propagate(&mut self, node: &Node) -> Result<Value> {
         let value = self.expression(&node.children[0])?;
+        self.propagate_value(node, value)
+    }
+
+    fn propagate_value(&mut self, node: &Node, value: Value) -> Result<Value> {
         let layout = match value.native {
             Ty::Record(id) | Ty::Ref(id) => id,
             _ => return self.unsupported(node, "propagation of this value"),
@@ -7968,7 +8543,23 @@ impl<'a, 'b> Builder<'a, 'b> {
                 node,
             );
             let (_, body) = self.isolated(|builder| {
-                if builder.entry && builder.compiler.session && builder.result == Ty::Unit {
+                if let Some((id, depth, target, failed)) = builder.try_exits.last().copied() {
+                    builder.assign(target, error, node)?;
+                    builder.code.push(Statement::Set(
+                        failed,
+                        Rhs::Copy(Atom::Bool(true)),
+                        builder.location(node),
+                    ));
+                    let cleanups = builder
+                        .cleanups(depth)
+                        .into_iter()
+                        .map(|cleanup| match cleanup {
+                            Cleanup::File(owner, _) => Cleanup::File(owner, true),
+                            other => other,
+                        })
+                        .collect();
+                    builder.code.push(Statement::Break(id, cleanups));
+                } else if builder.entry && builder.compiler.session && builder.result == Ty::Unit {
                     builder.abort_entry(error, node)?;
                 } else if builder.entry && builder.result == Ty::Unit {
                     // A script's top-level `?` reports the Error and exits with status 1.
@@ -8108,6 +8699,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                             "Int"
                         };
                         part == &Type::named(wanted)
+                            || wanted == "String" && matches!(part, Type::LiteralStrings(_))
                             || wanted == "Int"
                                 && !parts.contains(&Type::named("Int"))
                                 && part == &Type::named("BigInt")
@@ -9679,7 +10271,15 @@ impl<'a, 'b> Builder<'a, 'b> {
             let receiver = self.compiler.nodes[self.module]
                 .get(&span)
                 .copied()
-                .unwrap();
+                .or_else(|| node.descendants().find(|child| child.span == span))
+                .ok_or_else(|| LocatedDiagnostic {
+                    module: self.module,
+                    diagnostic: Diagnostic::new(
+                        "E_NATIVE_CALL",
+                        "A call receiver has no source expression.",
+                        span,
+                    ),
+                })?;
             let value = self.expression(receiver)?;
             let persistent_update = matches!(&selected.target,Callable::Builtin(name) if (name.ends_with(".put") || name.ends_with(".add") || name.ends_with(".remove")))
                 && matches!(value.native,Ty::Record(id) if matches!(self.compiler.layouts[id].kind,LayoutKind::Map(info) if !info.mutable));
@@ -14126,7 +14726,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             if !matches!(
                 short,
-                "toDouble"
+                "isCancelled"
+                    | "toDouble"
                     | "toInt"
                     | "isFinite"
                     | "abs"
@@ -14668,6 +15269,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
         }
         let old_inline = std::mem::replace(&mut self.inline_lambda, true);
+        let old_try_exits = std::mem::take(&mut self.try_exits);
         self.scopes.push(Scope {
             finalizers: vec![],
             names: captures.clone(),
@@ -14707,6 +15309,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.module = old_module;
         self.mono = old_mono;
         self.inline_lambda = old_inline;
+        self.try_exits = old_try_exits;
         Ok(value)
     }
 

@@ -498,7 +498,13 @@ fn fmt_reports_the_formatter_revision() {
         .unwrap();
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("formatter revision 1"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "formatter revision {}",
+            kestrel::formatter::FORMAT_REVISION
+        )),
+        "{text}"
+    );
     assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
 }
 

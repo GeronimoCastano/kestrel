@@ -1,0 +1,39 @@
+record Label(text : String, size : Int)
+record Shape(label : Label, pair : (Int, String))
+async function shape(n : Int) : Shape = Shape(Label("shape", n), (n, "pair"))
+async function pair(n : Int) : (Int, String) = (n * 2, "tuple")
+async function identity[T](value : T) : T = value
+async function measure[T](value : T) : Int = 7
+async function checked(n : Int) : Int or Error = if n < 0 then Error("negative") else n + 1
+scope {
+    let work := shape(4)
+    let found := await work
+    print(found.label.text)
+    print(found.label.size)
+    let (number, text) := found.pair
+    print(number)
+    print(text)
+}
+scope {
+    let work := pair(5)
+    let (number, text) := await work
+    print(number)
+    print(text)
+}
+scope {
+    let number := identity(5)
+    let text := identity("text")
+    let counted := measure("ignored")
+    print(await number)
+    print(await text)
+    print(await counted)
+}
+scope {
+    let accepted := checked(3)
+    let refused := checked(-1)
+    print(match await accepted { Error(_) => "refused", _ => "accepted" })
+    print(match await refused { Error(_) => "refused", _ => "accepted" })
+}?
+scope {
+    let unused := shape(6)
+}

@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// The formatter style revision. Bump it when formatting output changes.
-pub const FORMAT_REVISION: u32 = 1;
+pub const FORMAT_REVISION: u32 = 2;
 
 /// The widest line the formatter aims for, counted in characters.
 pub const MAX_WIDTH: usize = 100;
@@ -331,7 +331,15 @@ fn declaration_start(elements: &[Element]) -> bool {
         }
         if matches!(
             atom.text.as_str(),
-            "public" | "private" | "package" | "static" | "override" | "sealed" | "mut"
+            "public"
+                | "private"
+                | "package"
+                | "static"
+                | "override"
+                | "sealed"
+                | "mut"
+                | "pure"
+                | "infer"
         ) {
             at += 1;
             continue;
@@ -410,6 +418,7 @@ fn continues(current: &[Element], next: Option<&Element>) -> bool {
             | "->"
             | "→"
             | "|>"
+            | "??"
             | "+"
             | "-"
             | "*"
@@ -1075,7 +1084,7 @@ fn signature_end(elements: &[Element]) -> usize {
         }
         if matches!(
             atom.text.as_str(),
-            "public" | "private" | "package" | "static" | "override" | "sealed"
+            "public" | "private" | "package" | "static" | "override" | "sealed" | "pure" | "infer"
         ) {
             at += 1;
             continue;
@@ -1109,7 +1118,7 @@ fn parameter_group_index(elements: &[Element]) -> Option<usize> {
         }
         if matches!(
             atom.text.as_str(),
-            "public" | "private" | "package" | "static" | "override" | "sealed"
+            "public" | "private" | "package" | "static" | "override" | "sealed" | "pure" | "infer"
         ) {
             at += 1;
             continue;
@@ -1243,13 +1252,17 @@ fn needs_space(
     let Some(previous) = previous else {
         return false;
     };
+    // Never merge two distinct postfix tokens into a new operator.
+    if previous.text == "?" && matches!(value, "." | "?" | "??") {
+        return true;
+    }
     if matches!(
         value,
-        ")" | "]" | "," | ";" | "." | ".." | "?" | "ᶜ" | "++" | "--"
+        ")" | "]" | "," | ";" | "." | "?." | ".." | "?" | "ᶜ" | "++" | "--"
     ) {
         return false;
     }
-    if matches!(previous.text.as_str(), "(" | "[" | "." | "..") {
+    if matches!(previous.text.as_str(), "(" | "[" | "." | "?." | "..") {
         return false;
     }
     if previous.postfix {
@@ -1318,7 +1331,7 @@ fn break_precedence(value: &str) -> Option<u8> {
     Some(match value {
         "=" | ":=" | "=>" | "|>" => 0,
         "->" | "→" => 2,
-        "||" | "or" | "∨" => 3,
+        "||" | "??" | "or" | "∨" => 3,
         "&&" | "and" | "∧" => 4,
         "|" => 5,
         "^" => 6,

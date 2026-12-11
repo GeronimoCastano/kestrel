@@ -1463,6 +1463,22 @@ impl Emitter<'_> {
                         args[0], args[1]
                     ));
                 }
+                if name == "task.cancel" {
+                    return Ok(format!("k_task_cancel((KTask *){})", args[0]));
+                }
+                if name == "isCancelled" {
+                    return Ok("k_task_cancelled()".into());
+                }
+                if name == "task.await" {
+                    let waited = format!("k_task_await((KTask *){})", args[0]);
+                    return Ok(if ty == Ty::Unit {
+                        format!("(void){waited}")
+                    } else if ty.owns() {
+                        format!("k_{}_take(({} *){waited})", suffix(ty), c_type(ty))
+                    } else {
+                        format!("(*({} *){waited})", c_type(ty))
+                    });
+                }
                 if name == "scriptFail" {
                     return Ok(format!("k_script_fail({})", args[0]));
                 }
@@ -2078,7 +2094,7 @@ impl Emitter<'_> {
         for action in actions {
             match action {
                 Cleanup::Drop(slot) => self.drop_slots(&[*slot], depth),
-                Cleanup::File(owner) => {
+                Cleanup::File(owner, primary_failure) => {
                     let Ty::Ref(id) = self.atom_type(owner) else {
                         return Err("File cleanup needs a view".into());
                     };
@@ -2104,7 +2120,7 @@ impl Emitter<'_> {
                         } else if self.function.result != Ty::Error {
                             return Err("A fallible cleanup needs an Error return".into());
                         }
-                    } else {
+                    } else if !primary_failure {
                         self.line(depth + 1, "if (k_cleanup.type) k_fatal(\"Cannot close a file while leaving a loop\");");
                     }
                     self.line(depth + 1, "k_error_drop(&k_cleanup);");
@@ -2112,6 +2128,10 @@ impl Emitter<'_> {
                 }
                 Cleanup::Join(slot, fails) => {
                     self.line(depth, "{");
+                    self.line(
+                        depth + 1,
+                        &format!("k_tasks_cancel_all(&{});", self.slot(*slot)),
+                    );
                     self.line(
                         depth + 1,
                         &format!("KError k_cleanup = k_tasks_join(&{});", self.slot(*slot)),
@@ -2209,7 +2229,12 @@ impl Emitter<'_> {
                     self.line(depth, &format!("k_match_{id}: ;"));
                 }
                 Statement::Spawn {
-                    id, scope, call, ..
+                    id,
+                    scope,
+                    call,
+                    handle,
+                    result,
+                    ..
                 } => {
                     let captures = self.task_captures(call);
                     self.line(depth, "{");
@@ -2232,13 +2257,23 @@ impl Emitter<'_> {
                         };
                         self.line(depth + 1, &format!("environment->a{i} = {value};"));
                     }
-                    self.line(
-                        depth + 1,
-                        &format!(
-                            "k_tasks_start(&{},k_task_run_{id},environment);",
-                            self.slot(*scope)
-                        ),
-                    );
+                    if let Some(handle) = handle {
+                        let bytes = if *result == Ty::Unit {
+                            "1".to_owned()
+                        } else {
+                            format!("sizeof({})", c_type(*result))
+                        };
+                        self.line(depth+1, &format!("environment->result = calloc(1,{bytes}); if (!environment->result) k_fatal(\"Out of memory\");"));
+                        self.line(depth+1, &format!("{} = k_tasks_start_result(&{},k_task_run_{id},environment,environment->result,k_task_discard_{id});", self.slot(*handle), self.slot(*scope)));
+                    } else {
+                        self.line(
+                            depth + 1,
+                            &format!(
+                                "k_tasks_start(&{},k_task_run_{id},environment);",
+                                self.slot(*scope)
+                            ),
+                        );
+                    }
                     self.line(depth, "}");
                 }
                 Statement::Loop {
@@ -2699,6 +2734,7 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 call,
                 result,
                 location,
+                handle,
                 ..
             } = task
             else {
@@ -2709,6 +2745,9 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
             }
             let captures = source.task_captures(call);
             writeln!(output, "typedef struct KTaskEnv_{id} {{").unwrap();
+            if handle.is_some() {
+                writeln!(output, "    void *result;").unwrap();
+            }
             if !program.python_sites.is_empty() {
                 writeln!(output, "    bool python_callback;").unwrap();
             }
@@ -2758,6 +2797,9 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 )
                 .unwrap();
             }
+            if handle.is_some() {
+                writeln!(output, "    void *completion = environment->result;").unwrap();
+            }
             writeln!(output, "    free(environment);").unwrap();
             let call = match call {
                 Rhs::Call(target, args) => Rhs::Call(
@@ -2804,7 +2846,11 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 writeln!(output, "    {} result = {expression};", c_type(*result)).unwrap();
             }
             writeln!(output, "    KError error = {{0}};").unwrap();
-            if let Ty::Record(layout) = result {
+            if handle.is_some() {
+                if *result != Ty::Unit {
+                    writeln!(output, "    *({} *)completion = result;", c_type(*result)).unwrap();
+                }
+            } else if let Ty::Record(layout) = result {
                 let LayoutKind::Union(parts, cases) = &program.layouts[*layout].kind else {
                     return Err("Task result needs a void/Error union".into());
                 };
@@ -2846,6 +2892,41 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 writeln!(output, "    k_python_set_depth(previous_callback);").unwrap();
             }
             writeln!(output, "    return error;\n}}").unwrap();
+            if handle.is_some() {
+                writeln!(output, "static KError k_task_discard_{id}(void *completion, bool awaited) {{\n    KError error = {{0}};").unwrap();
+                if *result == Ty::Error {
+                    writeln!(
+                        output,
+                        "    if (!awaited) error = k_error_take((KError *)completion);"
+                    )
+                    .unwrap();
+                } else if let Ty::Record(layout) = result
+                    && let LayoutKind::Union(parts, cases) = &program.layouts[*layout].kind
+                {
+                    for (case, part) in parts.iter().enumerate() {
+                        if *part == crate::types::Type::named("Error") || cases[case].fields.first().is_some_and(|field| matches!(field, Ty::Record(id) | Ty::Ref(id) if program.layouts[*id].is_error)) {
+                            let native = cases[case].fields[0];
+                            let value = format!("((KRecord_{layout} *)completion)->data.c{case}.f0");
+                            let error = match native {
+                                Ty::Error => format!("k_error_take(&{value})"),
+                                Ty::Record(error_id) => format!("k_error_box_{error_id}(k_record_{error_id}_take(&{value}))"),
+                                _ => return Err("Unsupported asynchronous error layout".into()),
+                            };
+                            writeln!(output, "    if (!awaited && ((KRecord_{layout} *)completion)->tag == {}) error = {error};", case+1).unwrap();
+                        }
+                    }
+                }
+                if result.owns() {
+                    writeln!(
+                        output,
+                        "    k_{}_drop(({} *)completion);",
+                        suffix(*result),
+                        c_type(*result)
+                    )
+                    .unwrap();
+                }
+                writeln!(output, "    free(completion); return error;\n}}").unwrap();
+            }
         }
     }
     Ok(())

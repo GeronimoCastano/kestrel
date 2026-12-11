@@ -14,6 +14,8 @@ pub enum SyntaxKind {
     /// with no body and no run-time representation.
     Opaque,
     Constructor,
+    /// Marker on the synthesized constructor of a class header.
+    PrimaryConstructor,
     Class,
     Trait,
     Enum,
@@ -46,6 +48,8 @@ pub enum SyntaxKind {
     Invariant,
     TypeName,
     TypeApplication,
+    OptionalType,
+    LiteralType,
     IndexedType,
     TupleType,
     ShapeType,
@@ -80,12 +84,17 @@ pub enum SyntaxKind {
     Index,
     Slice,
     Member,
+    OptionalMember,
     Record,
     RecordField,
     Unary,
     Binary,
     Pipe,
     Propagate,
+    Coalesce,
+    Try,
+    Catch,
+    Finally,
     Lambda,
     LambdaParameters,
     Block,
@@ -109,6 +118,9 @@ pub enum SyntaxKind {
     Unsafe,
     Scope,
     Spawn,
+    Async,
+    Await,
+    Cancel,
     Otherwise,
     PatternName,
     PatternWildcard,
@@ -188,6 +200,25 @@ impl Node {
 
     pub fn child(&self, kind: SyntaxKind) -> Option<&Node> {
         self.children.iter().find(|child| child.kind == kind)
+    }
+
+    /// Before optional chaining, ?. was two tokens: postfix propagation
+    /// followed by member access. The checker keeps that meaning for Error unions.
+    pub(crate) fn propagated_member(&self, source: &SourceFile) -> Self {
+        let receiver = &self.children[0];
+        let end = source.text[receiver.span.end..self.children[1].span.start]
+            .find('?')
+            .map_or(receiver.span.end, |offset| receiver.span.end + offset + 1);
+        let propagation = Self::new(
+            SyntaxKind::Propagate,
+            Span::new(receiver.span.start, end),
+            vec![receiver.clone()],
+        );
+        Self::new(
+            SyntaxKind::Member,
+            self.span,
+            vec![propagation, self.children[1].clone()],
+        )
     }
 
     pub fn descendants(&self) -> impl Iterator<Item = &Node> {

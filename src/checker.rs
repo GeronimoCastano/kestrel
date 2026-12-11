@@ -18,6 +18,9 @@ pub struct Checked {
     pub binding_types: BTreeMap<Span, Type>,
     pub diagnostics: Vec<Diagnostic>,
     pub expression_types: Vec<(Span, Type)>,
+    /// Resolved error unions unwrapped by an enclosing try region.
+    pub(crate) automatic_propagation: BTreeMap<Span, Type>,
+    pub(crate) propagated_members: BTreeSet<Span>,
     /// Passing mode of each argument expression, from the selected overload.
     pub argument_modes: BTreeMap<Span, Passing>,
     /// Receiver expressions of calls to mut methods.
@@ -528,6 +531,8 @@ pub(crate) fn check_in(
             binding_types: BTreeMap::new(),
             diagnostics: parsed.diagnostics.clone(),
             expression_types: vec![],
+            automatic_propagation: BTreeMap::new(),
+            propagated_members: BTreeSet::new(),
             resolved_calls: BTreeMap::new(),
             references: BTreeMap::new(),
             static_references: BTreeMap::new(),
@@ -764,6 +769,12 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
             .collect(),
         diagnostics: checker.diagnostics,
         expression_types,
+        automatic_propagation: checker
+            .automatic_propagation
+            .into_iter()
+            .map(|(span, ty)| (span, checker.inference.resolve(&ty)))
+            .collect(),
+        propagated_members: checker.propagated_members,
         argument_modes: checker.argument_modes,
         mutated_receivers: checker.mutated_receivers,
         mutation_roots: checker.mutation_roots,
@@ -1134,6 +1145,12 @@ struct Checker<'a> {
     scopes: Vec<BTreeMap<String, Symbol>>,
     diagnostics: Vec<Diagnostic>,
     expression_types: Vec<(Span, Type)>,
+    automatic_propagation: BTreeMap<Span, Type>,
+    propagated_members: BTreeSet<Span>,
+    try_depth: usize,
+    task_operand: Option<Span>,
+    task_owners: Vec<Span>,
+    async_operand: Option<Span>,
     resolved_calls: BTreeMap<Span, ResolvedCall>,
     references: BTreeMap<Span, Reference>,
     argument_modes: BTreeMap<Span, Passing>,
@@ -1152,6 +1169,10 @@ struct Checker<'a> {
     /// trait. None outside both, where `Self` is an error.
     self_type: Option<Type>,
     return_type: Option<Type>,
+    inferred_signatures: BTreeMap<Span, (Type, bool)>,
+    probing_signature: Option<Type>,
+    inferred_propagation: bool,
+    last_function_effects: bool,
     /// True while checking a script's top-level statements, where `?` ends the program.
     script_level: bool,
     bounds: BTreeMap<String, Vec<Type>>,
@@ -1184,6 +1205,7 @@ struct Checker<'a> {
     member_expected: Option<Type>,
     /// The receiver span currently allowed to name a Python module.
     member_receiver: Option<Span>,
+    optional_receiver: Option<(Span, Type)>,
     /// False while a `let` pattern binds: a name there keeps the whole union, Error included.
     narrow_unions: bool,
     direct_callee: Option<Span>,
@@ -1282,6 +1304,12 @@ impl<'a> Checker<'a> {
             scopes: vec![],
             diagnostics: vec![],
             expression_types: vec![],
+            automatic_propagation: BTreeMap::new(),
+            propagated_members: BTreeSet::new(),
+            try_depth: 0,
+            task_operand: None,
+            task_owners: vec![],
+            async_operand: None,
             resolved_calls: BTreeMap::new(),
             references: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
@@ -1298,6 +1326,10 @@ impl<'a> Checker<'a> {
             owner: None,
             self_type: None,
             return_type: None,
+            inferred_signatures: BTreeMap::new(),
+            probing_signature: None,
+            inferred_propagation: false,
+            last_function_effects: false,
             script_level: false,
             bounds: BTreeMap::new(),
             loop_depth: 0,
@@ -1318,6 +1350,7 @@ impl<'a> Checker<'a> {
             extension_members: BTreeMap::new(),
             member_expected: None,
             member_receiver: None,
+            optional_receiver: None,
             narrow_unions: true,
             direct_callee: None,
             initializing_fields: None,
@@ -2065,6 +2098,20 @@ impl<'a> Checker<'a> {
             let (_, ty, expression, hole) = &arguments[*index];
             if !*hole {
                 self.record_borrowed_view(expression, &parameter.ty, ty);
+                let expected = self.inference.resolve(&parameter.ty);
+                let actual = self.inference.resolve(ty);
+                if parameter.passing == Passing::Mut
+                    && expected != actual
+                    && (matches!(expected, Type::LiteralStrings(_))
+                        || matches!(actual, Type::LiteralStrings(_)))
+                {
+                    self.error(
+                        expression,
+                        "E_LITERAL_MUTATION",
+                        "A mutable argument must retain its exact restricted string type.",
+                        "Pass a value of the same literal union, or use a read-only parameter.",
+                    );
+                }
             }
             if !*hole
                 && matches!(function.callable.as_ref(), Some(Callable::Builtin(name)) if matches!(name.as_str(), "std.core.Arena.insert" | "std.core.Arena.replace"))
@@ -2625,6 +2672,14 @@ impl<'a> Checker<'a> {
         {
             return true;
         }
+        if let Type::LiteralStrings(actual) = &found {
+            if expected == Type::named("String") {
+                return true;
+            }
+            if let Type::LiteralStrings(wanted) = &expected {
+                return actual.is_subset(wanted);
+            }
+        }
         if expected == Type::named("Error") && self.is_error_type(&found) {
             return true;
         }
@@ -2888,6 +2943,9 @@ impl<'a> Checker<'a> {
         let allowed: &[&str] = match node.kind {
             // Imports are file-local; this version has no re-export rule.
             K::Import => &[],
+            K::Function => &[
+                "public", "private", "package", "mut", "pure", "infer", "async",
+            ],
             K::Trait => &["public", "private", "package", "sealed", "mut"],
             // `record` marks the header that declares the fields of a record class (Q131).
             K::Class => &["public", "private", "package", "mut", "record"],
@@ -2898,12 +2956,18 @@ impl<'a> Checker<'a> {
 
     fn check_member_modifiers(&mut self, member: &Node, in_trait: bool) {
         match member.kind {
-            K::Function if in_trait => {
-                self.check_modifiers(member, &["public", "private", "package", "static", "mut"])
-            }
-            K::Function => {
-                self.check_modifiers(member, &["public", "private", "package", "static", "mut"])
-            }
+            K::Function if in_trait => self.check_modifiers(
+                member,
+                &[
+                    "public", "private", "package", "static", "mut", "pure", "infer",
+                ],
+            ),
+            K::Function => self.check_modifiers(
+                member,
+                &[
+                    "public", "private", "package", "static", "mut", "pure", "infer",
+                ],
+            ),
             K::Constructor => {
                 self.check_modifiers(member, &["public", "private", "package", "mut"])
             }
@@ -3153,6 +3217,7 @@ impl<'a> Checker<'a> {
             Type::Function(function)
         };
         let items = [
+            ("isCancelled", Type::function(vec![], Type::named("Bool"))),
             (
                 "print",
                 Type::function(vec![t.clone()], Type::named("void")),
@@ -3231,7 +3296,7 @@ impl<'a> Checker<'a> {
             ),
         ];
         for (name, ty) in items {
-            let ty = if matches!(name, "open" | "create" | "readLine") {
+            let ty = if matches!(name, "open" | "create" | "readLine" | "isCancelled") {
                 let Type::Function(mut function) = ty else {
                     unreachable!()
                 };
@@ -3379,6 +3444,14 @@ impl<'a> Checker<'a> {
             let name = self.named_child(function);
             self.naming(function, &name, "camelCase");
             let signature = self.signature(function);
+            if *signature.result == Type::Invalid && function.child(K::ReturnType).is_none() {
+                self.error(
+                    function,
+                    "E_SIGNATURE_ANNOTATION",
+                    "An opaque function needs its return type.",
+                    "Write an explicit return type.",
+                );
+            }
             self.add_function(function, &name, signature);
         }
         for node in nodes {
@@ -3441,8 +3514,138 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
+        self.infer_declaration_signatures(nodes);
         self.check_constructor_field_inheritance(nodes);
         self.synthesize_trait_defaults(nodes);
+    }
+
+    /// Discover closed signatures using isolated body checks. A pending result
+    /// is never exposed as a unification variable to another declaration or caller.
+    fn infer_declaration_signatures(&mut self, nodes: &[Node]) {
+        let mut pending = Vec::new();
+        for node in nodes {
+            if node.kind == K::Function {
+                pending.push((node, None));
+            } else if matches!(node.kind, K::Class | K::Trait) {
+                let owner = self.qualified(&self.named_child(node));
+                for member in node.children.iter().filter(|n| n.kind == K::Function) {
+                    pending.push((member, Some(owner.clone())));
+                }
+            }
+        }
+        pending.retain(|(node, _)| {
+            function_body(node).is_some()
+                && (node.child(K::ReturnType).is_none()
+                    || self.modifier(node, "infer")
+                    || self.modifier(node, "async"))
+        });
+        if pending.is_empty() {
+            return;
+        }
+        let _copy_definitions = crate::types::copy_definitions(&self.environment.definitions);
+        // Effects grow monotonically; results settle only after a successful
+        // probe. The finite declaration set bounds the number of useful rounds.
+        for _ in 0..=pending.len() * 2 {
+            let mut changed = false;
+            for (node, owner) in &pending {
+                let name = if owner.is_some() {
+                    self.named_child(node)
+                } else {
+                    self.function_key(node)
+                };
+                let declared = if let Some(owner) = owner {
+                    self.environment
+                        .definitions
+                        .get(owner)
+                        .and_then(|d| d.methods.get(&name))
+                        .and_then(|fs| fs.iter().find(|f| local_signature(f, self.source, node)))
+                } else {
+                    self.environment
+                        .values
+                        .get(&name)
+                        .and_then(|s| match &s.ty {
+                            Type::Function(f) if local_signature(f, self.source, node) => Some(f),
+                            Type::Overloaded(fs) => {
+                                fs.iter().find(|f| local_signature(f, self.source, node))
+                            }
+                            _ => None,
+                        })
+                };
+                let Some(mut signature) = declared.cloned() else {
+                    continue;
+                };
+                let infer_result = node.child(K::ReturnType).is_none();
+                let infer_effects =
+                    node.child(K::Effects).is_none() && !self.modifier(node, "pure");
+                let mut probe = Checker::new(self.source, self.module, self.environment.clone());
+                probe.inference = self.inference.clone();
+                probe.resource_root = self.resource_root.clone();
+                probe.inferred_signatures = self.inferred_signatures.clone();
+                if infer_result {
+                    let result = probe.inference.fresh();
+                    probe.probing_signature = Some(result.clone());
+                    *signature.result = result;
+                }
+                signature.effects |= infer_effects;
+                probe.function_body(node, &signature, owner.clone());
+                if !probe.diagnostics.is_empty()
+                    || probe.expression_types.iter().any(|(_, ty)| {
+                        let mut invalid = false;
+                        ty.map(&mut |part| {
+                            invalid |= *part == Type::Invalid;
+                            None
+                        });
+                        invalid
+                    })
+                {
+                    continue;
+                }
+                let mut result =
+                    erase_callable_identities(&probe.inference.resolve(&signature.result));
+                if infer_result && probe.inferred_propagation {
+                    result = Type::union(result, Type::named("Error"));
+                }
+                if !result.variables().is_empty() || matches!(result, Type::Invalid | Type::Never) {
+                    continue;
+                }
+                result = result.map(&mut |part| match part {
+                    Type::Rigid(name) => Some(Type::Parameter(name.clone())),
+                    _ => None,
+                });
+                let effects = infer_effects && probe.last_function_effects;
+                let next = (result.clone(), effects);
+                if self.inferred_signatures.get(&node.span) == Some(&next) {
+                    continue;
+                }
+                self.inferred_signatures.insert(node.span, next);
+                let update = |f: &mut FunctionType| {
+                    if local_signature(f, self.source, node) {
+                        *f.result = result.clone();
+                        f.effects |= effects;
+                    }
+                };
+                if let Some(owner) = owner {
+                    if let Some(fs) = self
+                        .environment
+                        .definitions
+                        .get_mut(owner)
+                        .and_then(|d| d.methods.get_mut(&name))
+                    {
+                        fs.iter_mut().for_each(update);
+                    }
+                } else if let Some(symbol) = self.environment.values.get_mut(&name) {
+                    match &mut symbol.ty {
+                        Type::Function(f) => update(f),
+                        Type::Overloaded(fs) => fs.iter_mut().for_each(update),
+                        _ => {}
+                    }
+                }
+                changed = true;
+            }
+            if !changed {
+                break;
+            }
+        }
     }
 
     fn collect_local_theorems(&mut self, nodes: &[Node]) {
@@ -3768,6 +3971,18 @@ impl<'a> Checker<'a> {
         bounds
     }
     fn signature(&mut self, node: &Node) -> FunctionType {
+        if self.modifier(node, "pure")
+            && (node.child(K::Effects).is_some()
+                || self.modifier(node, "infer")
+                || self.modifier(node, "async"))
+        {
+            self.error(
+                node,
+                "E_EFFECT_INFERENCE",
+                "A pure declaration cannot also request effects.",
+                "Choose pure, infer, or with Effects.",
+            );
+        }
         let bounds = self.parameter_bounds(node);
         for name in bounds
             .keys()
@@ -3843,13 +4058,9 @@ impl<'a> Checker<'a> {
             } else {
                 self.annotation(ty, true)
             }
+        } else if let Some((result, _)) = self.inferred_signatures.get(&node.span) {
+            result.clone()
         } else {
-            self.error(
-                node,
-                "E_SIGNATURE_ANNOTATION",
-                "A declared function needs its return type.",
-                "Write `: Type` before the body.",
-            );
             Type::Invalid
         };
         self.validate_borrow_position(node, &result, false);
@@ -3858,7 +4069,12 @@ impl<'a> Checker<'a> {
             result: Box::new(result),
             bounds,
             requirements: vec![],
-            effects: node.child(K::Effects).is_some(),
+            effects: node.child(K::Effects).is_some()
+                || self
+                    .inferred_signatures
+                    .get(&node.span)
+                    .is_some_and(|(_, effects)| *effects),
+            asynchronous: self.modifier(node, "async"),
             receiver_mutates: self.modifier(node, "mut"),
             callable: Some(self.declaration(
                 node,
@@ -4331,6 +4547,43 @@ impl<'a> Checker<'a> {
                                 "Declare each field once.",
                             );
                         }
+                    } else if let Some(initializer) = member.children.last().filter(|n| {
+                        n.kind != K::Name || n.span != member.child(K::Name).unwrap().span
+                    }) {
+                        let mut probe =
+                            Checker::new(self.source, self.module, self.environment.clone());
+                        probe.inference = self.inference.clone();
+                        probe.effects_allowed = false;
+                        let ty = probe.infer(initializer, None);
+                        let ty = erase_callable_identities(&probe.inference.resolve(&ty));
+                        if !probe.diagnostics.is_empty()
+                            || !ty.variables().is_empty()
+                            || matches!(
+                                ty,
+                                Type::Invalid
+                                    | Type::Never
+                                    | Type::Overloaded(_)
+                                    | Type::Constructor(..)
+                                    | Type::Namespace(_)
+                            )
+                        {
+                            self.error(
+                                member,
+                                "E_FIELD_INFERENCE",
+                                format!("Cannot infer the type of field `{name}`."),
+                                "Write a field type and a valid initializer.",
+                            );
+                        } else {
+                            definition.initialized_fields.insert(name.clone());
+                            if definition.fields.insert(name.clone(), ty).is_some() {
+                                self.error(
+                                    member,
+                                    "E_DUPLICATE_NAME",
+                                    format!("Field `{name}` is repeated."),
+                                    "Declare each field once.",
+                                );
+                            }
+                        }
                     }
                 }
                 K::Function => {
@@ -4637,6 +4890,7 @@ impl<'a> Checker<'a> {
                 bounds: definition.bounds.clone(),
                 requirements: vec![],
                 effects: false,
+                asynchronous: false,
                 receiver_mutates: false,
                 callable: Some(Callable::Builtin(format!(
                     "record.{id}|{}",
@@ -4717,6 +4971,19 @@ impl<'a> Checker<'a> {
                     );
                     Type::Invalid
                 }
+            }
+            K::LiteralType => {
+                let text = self.text(node);
+                match crate::strings::decode(&text[1..text.len() - 1], node.span.start + 1, false) {
+                    Ok(value) => Type::LiteralStrings(BTreeSet::from([value])),
+                    Err(error) => {
+                        self.diagnostics.push(error);
+                        Type::Invalid
+                    }
+                }
+            }
+            K::OptionalType => {
+                Type::applied("Option", vec![self.annotation(&node.children[0], implicit)])
             }
             K::TypeApplication => {
                 let head = self.annotation(&node.children[0], implicit);
@@ -5334,9 +5601,7 @@ impl Checker<'_> {
         self.effects_allowed = false;
         self.scopes.push(BTreeMap::new());
         for field in node.children.iter().filter(|n| n.kind == K::Binding) {
-            let Some(annotation) = field.children.iter().find(|n| is_type(n.kind)) else {
-                continue;
-            };
+            let annotation = field.children.iter().find(|n| is_type(n.kind));
             let name = self.named_child(field);
             let Some(expected) = definition.fields.get(&name) else {
                 continue;
@@ -5349,11 +5614,16 @@ impl Checker<'_> {
                 }
             });
             self.validate_type(field, &expected);
-            let Some(initializer) = field
-                .children
-                .last()
-                .filter(|n| n.span.start >= annotation.span.end)
-            else {
+            let Some(initializer) = field.children.last().filter(|n| {
+                annotation.map_or_else(
+                    || {
+                        field
+                            .child(K::Name)
+                            .is_some_and(|name| n.span.start >= name.span.end)
+                    },
+                    |annotation| n.span.start >= annotation.span.end,
+                )
+            }) else {
                 continue;
             };
             let found = self.infer(initializer, Some(&expected));
@@ -6118,6 +6388,9 @@ impl Checker<'_> {
         seen: &mut BTreeSet<String>,
     ) -> Option<Type> {
         let ty = self.inference.resolve(ty);
+        if matches!(ty, Type::LiteralStrings(_)) {
+            return self.trait_instance(&Type::named("String"), trait_name, wanted, seen);
+        }
         // A recursive enum or record assumes its own structural instance while its
         // payloads are checked, so `Json` holding a `List[Json]` still compares.
         if seen.contains(&format!("structural:{ty}:{trait_name}")) {
@@ -6923,6 +7196,7 @@ impl Checker<'_> {
                         bounds: BTreeMap::new(),
                         requirements: vec![],
                         effects: false,
+                        asynchronous: false,
                         receiver_mutates: false,
                         callable: None,
                         receiver: None,
@@ -6956,6 +7230,7 @@ impl Checker<'_> {
                         bounds: BTreeMap::new(),
                         requirements: vec![],
                         effects: false,
+                        asynchronous: false,
                         receiver_mutates: false,
                         callable: None,
                         receiver: None,
@@ -7292,7 +7567,27 @@ impl Checker<'_> {
             self.bounds.extend(definition.bounds.clone());
         }
         self.validate_type(node, &Type::Function(signature.clone()));
+        if node.kind == K::Function
+            && node.child(K::ReturnType).is_none()
+            && *signature.result == Type::Invalid
+        {
+            self.error(node, "E_SIGNATURE_ANNOTATION",
+                "This function's return type could not be inferred.",
+                "Write `: Type` before the body; recursive or ambiguous results need an annotation.");
+        }
         let body = function_body(node);
+        if self.modifier(node, "infer")
+            && self.probing_signature.is_none()
+            && !self.inferred_signatures.contains_key(&node.span)
+            && !signature.effects
+        {
+            self.error(
+                node,
+                "E_EFFECT_INFERENCE",
+                "This declaration's effects could not be inferred.",
+                "Write pure or with Effects and supply any missing type annotations.",
+            );
+        }
         if body.is_none() {
             if let Some(condition) = node.child(K::Ensures) {
                 self.error(
@@ -7375,8 +7670,27 @@ impl Checker<'_> {
                     .unwrap_or_default(),
             );
         }
+        if node.child(K::PrimaryConstructor).is_some() {
+            for parameter in &signature.parameters {
+                if parameter.passing != Passing::Move && !crate::types::copies(&parameter.ty) {
+                    self.error(
+                        node,
+                        "E_PRIMARY_OWNERSHIP",
+                        "A primary constructor cannot store an owned value through a borrow.",
+                        "Write final move field : Type or use an explicit constructor.",
+                    );
+                }
+                if let Some(name) = &parameter.name
+                    && let Some(fields) = &mut self.initializing_fields
+                {
+                    fields.insert(name.clone());
+                }
+            }
+        }
+        let old_try = std::mem::take(&mut self.try_depth);
         let old_loop = std::mem::replace(&mut self.loop_depth, 0);
         let old_barriers = std::mem::take(&mut self.exit_barriers);
+        let old_task_owners = std::mem::take(&mut self.task_owners);
         let old_scope = std::mem::replace(&mut self.scope_depth, 0);
         let old_parameters = std::mem::take(&mut self.borrowed_parameters);
         self.named_function_depth += 1;
@@ -7594,13 +7908,16 @@ impl Checker<'_> {
         self.owner = old_owner;
         self.self_type = old_self;
         self.return_type = old_return;
+        self.last_function_effects = self.effects_observed;
         (self.effects_allowed, self.effects_observed) = old_effects;
         self.receiver_mutable = old_receiver;
         self.initializing_fields = old_initializing;
         self.super_start = old_super;
+        self.try_depth = old_try;
         self.loop_depth = old_loop;
         self.exit_barriers = old_barriers;
         self.scope_depth = old_scope;
+        self.task_owners = old_task_owners;
         self.borrowed_parameters = old_parameters;
         self.named_function_depth -= 1;
         self.bounds = old_bounds;
@@ -7885,6 +8202,17 @@ impl Checker<'_> {
 
     fn lookup(&mut self, node: &Node, name: &str, expected: Option<&Type>) -> Type {
         if let Some(symbol) = self.scopes.iter().rev().find_map(|s| s.get(name)).cloned() {
+            if matches!(self.inference.resolve(&symbol.ty), Type::Named(name, _) if name == "$Task")
+                && self.task_operand != Some(node.span)
+            {
+                self.error(
+                    node,
+                    "E_TASK_HANDLE_ESCAPE",
+                    "A scoped task handle can only be consumed by await.",
+                    "Await it inside its owning scope.",
+                );
+                return Type::Invalid;
+            }
             return self
                 .inference
                 .instantiate_variables(&symbol.ty, &symbol.quantified);
@@ -7914,6 +8242,18 @@ impl Checker<'_> {
             .or_else(|| self.environment.implicit.get(name))
             .cloned();
         if let Some(symbol) = found {
+            if (matches!(&symbol.ty, Type::Function(f) if f.asynchronous)
+                || matches!(&symbol.ty, Type::Overloaded(fs) if fs.iter().any(|f| f.asynchronous)))
+                && self.direct_callee != Some(node.span)
+            {
+                self.error(
+                    node,
+                    "E_ASYNC_CALL",
+                    "Use an async function in a direct call.",
+                    "Start the function inside scope and await its task handle.",
+                );
+                return Type::Invalid;
+            }
             if matches!(&symbol.ty, Type::Namespace(_)) && self.member_receiver != Some(node.span) {
                 self.error(
                     node,
@@ -8321,7 +8661,115 @@ impl Checker<'_> {
         cases
     }
 
+    fn narrowed_string(&self, value: &Node, literal: &Node) -> Option<(String, Symbol)> {
+        let value = ungroup(value);
+        if value.kind != K::Name || !matches!(literal.kind, K::Literal | K::PatternLiteral) {
+            return None;
+        }
+        let text = self.text(literal);
+        if !text.starts_with('"') {
+            return None;
+        }
+        let name = self.text(value).to_owned();
+        let mut symbol = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(&name))?
+            .clone();
+        if symbol.mutable || self.borrowed_parameters.get(&name) == Some(&true) {
+            return None;
+        }
+        let literal =
+            crate::strings::decode(&text[1..text.len() - 1], literal.span.start + 1, false).ok()?;
+        let ty = self.inference.resolve(&symbol.ty);
+        if ty != Type::named("String")
+            && !matches!(&ty, Type::LiteralStrings(values) if values.contains(&literal))
+        {
+            return None;
+        }
+        symbol.ty = Type::LiteralStrings(BTreeSet::from([literal]));
+        symbol.quantified.clear();
+        Some((name, symbol))
+    }
+
+    fn equality_narrowing(&self, condition: &Node, branch: bool) -> Option<(String, Symbol)> {
+        let condition = ungroup(condition);
+        if condition.kind != K::Binary
+            || self.text(&condition.children[1]) != if branch { "==" } else { "!=" }
+        {
+            return None;
+        }
+        self.narrowed_string(&condition.children[0], &condition.children[2])
+            .or_else(|| self.narrowed_string(&condition.children[2], &condition.children[0]))
+    }
+
+    fn infer_narrowed(
+        &mut self,
+        node: &Node,
+        expected: Option<&Type>,
+        narrowed: Option<(String, Symbol)>,
+    ) -> Type {
+        if let Some((name, symbol)) = narrowed {
+            self.scopes.push(BTreeMap::from([(name, symbol)]));
+            let result = self.infer(node, expected);
+            self.scopes.pop();
+            result
+        } else {
+            self.infer(node, expected)
+        }
+    }
+
+    fn infer_try_step(&mut self, node: &Node, expected: Option<&Type>) -> Type {
+        if self.try_depth == 0
+            || !matches!(
+                node.kind,
+                K::Call | K::Pipe | K::Await | K::Using | K::Scope | K::Try
+            )
+        {
+            return self.infer(node, expected);
+        }
+        let explicit_union = expected.is_some_and(|t| self.returns_some_error(t));
+        if explicit_union {
+            return self.infer(node, expected);
+        }
+        let ty = self.infer(node, None);
+        let resolved = self.inference.resolve(&ty);
+        let Type::Union(parts) = &resolved else {
+            return ty;
+        };
+        if !parts.iter().any(|p| self.is_error_type(p)) {
+            return ty;
+        }
+        let success = parts
+            .iter()
+            .filter(|p| !self.is_error_type(p))
+            .cloned()
+            .collect::<Vec<_>>();
+        if success.len() != 1 {
+            self.error(
+                node,
+                "E_TRY_AMBIGUOUS",
+                "Automatic propagation needs one success type.",
+                "Match the result explicitly.",
+            );
+            return Type::Invalid;
+        }
+        let result = success[0].clone();
+        self.automatic_propagation.insert(node.span, resolved);
+        self.expression_types.push((node.span, result.clone()));
+        if let Some(expected) = expected {
+            self.require(node, expected, &result);
+        }
+        result
+    }
+
     fn infer(&mut self, node: &Node, expected: Option<&Type>) -> Type {
+        if let Some((span, ty)) = &self.optional_receiver
+            && *span == node.span
+        {
+            return ty.clone();
+        }
         let ty = self.infer_inner(node, expected);
         self.expression_types.push((node.span, ty.clone()));
         ty
@@ -8393,7 +8841,21 @@ impl Checker<'_> {
                 let text = self.text(node);
                 let resolved = self.value_expected(expected);
                 let ty = if text.starts_with('"') {
-                    Type::named("String")
+                    if let Some(Type::LiteralStrings(wanted)) = resolved.as_ref() {
+                        let value = crate::strings::decode(
+                            &text[1..text.len() - 1],
+                            node.span.start + 1,
+                            false,
+                        )
+                        .unwrap_or_default();
+                        if wanted.contains(&value) {
+                            Type::LiteralStrings(wanted.clone())
+                        } else {
+                            Type::LiteralStrings(BTreeSet::from([value]))
+                        }
+                    } else {
+                        Type::named("String")
+                    }
                 } else if matches!(text, "true" | "false") {
                     Type::named("Bool")
                 } else if crate::lexer::is_double_literal(text)
@@ -8457,6 +8919,104 @@ impl Checker<'_> {
                 Type::applied("List", vec![self.inference.resolve(&element)])
             }
             K::Binary => self.binary(node, expected),
+            K::OptionalMember => {
+                let ty = self.infer(&node.children[0], None);
+                let ty = self.inference.resolve(&ty);
+                if self.returns_some_error(&ty) {
+                    self.propagated_members.insert(node.span);
+                    let ordinary = node.propagated_member(self.source);
+                    let previous = self.optional_receiver.replace((node.children[0].span, ty));
+                    let found = self.infer_inner(&ordinary, expected);
+                    self.optional_receiver = previous;
+                    return found;
+                }
+                let Type::Named(option, args) = ty else {
+                    self.error(
+                        node,
+                        "E_OPTION_MEMBER",
+                        "Optional access needs an Option receiver.",
+                        "Use ordinary member access for a non-optional value.",
+                    );
+                    return Type::Invalid;
+                };
+                if option != "Option" || args.len() != 1 {
+                    self.error(
+                        node,
+                        "E_OPTION_MEMBER",
+                        "Optional access needs an Option receiver.",
+                        "Use ordinary member access for a non-optional value.",
+                    );
+                    return Type::Invalid;
+                }
+                let name = self.text(&node.children[1]).to_owned();
+                let Some((owner, field, _)) = self.field(&args[0], &name, &mut BTreeSet::new())
+                else {
+                    self.error(
+                        node,
+                        "E_OPTION_MEMBER",
+                        format!("No readable field `{name}` on {}.", args[0]),
+                        "Optional method calls need an explicit match for now.",
+                    );
+                    return Type::Invalid;
+                };
+                if !self.can_access(&owner, &self.environment.definitions[&owner], &name) {
+                    self.error(
+                        node,
+                        "E_MEMBER_PRIVATE",
+                        format!("Field `{name}` is not visible here."),
+                        "Use a public field, or package visibility within the same folder.",
+                    );
+                    return Type::Invalid;
+                }
+                if !crate::types::copies(&field) {
+                    self.error(
+                        node,
+                        "E_OPTION_OWNERSHIP",
+                        "Optional field access currently needs a copyable field.",
+                        "Use an explicit match to borrow or move an owned field.",
+                    );
+                    return Type::Invalid;
+                }
+                if is_option_type(&field) {
+                    field
+                } else {
+                    Type::applied("Option", vec![field])
+                }
+            }
+            K::Coalesce => {
+                let option = self.infer(&node.children[0], None);
+                let Type::Named(name, args) = self.inference.resolve(&option) else {
+                    self.error(
+                        node,
+                        "E_OPTION_FALLBACK",
+                        "The left operand of ?? must be an Option.",
+                        "Use Some(value) or an Option[T] value.",
+                    );
+                    return Type::Invalid;
+                };
+                if name != "Option" || args.len() != 1 {
+                    self.error(
+                        node,
+                        "E_OPTION_FALLBACK",
+                        "The left operand of ?? must be an Option.",
+                        "Use Some(value) or an Option[T] value.",
+                    );
+                    return Type::Invalid;
+                }
+                let item = &args[0];
+                let fallback = self.infer(&node.children[2], Some(item));
+                self.require(&node.children[2], item, &fallback);
+                let result = self.inference.resolve(item);
+                if !crate::types::copies(&result) {
+                    self.error(
+                        node,
+                        "E_OPTION_OWNERSHIP",
+                        "Fallback currently needs a copyable optional payload.",
+                        "Use an explicit match for owned or borrowed values.",
+                    );
+                }
+                result
+            }
             K::Unary => {
                 let operator = self.text(&node.children[0]).to_owned();
                 let direct_literal =
@@ -8694,7 +9254,7 @@ impl Checker<'_> {
                 let mut result = Type::named("void");
                 let mut returns = false;
                 for (i, child) in node.children.iter().enumerate() {
-                    let ty = self.infer(
+                    let ty = self.infer_try_step(
                         child,
                         if i + 1 == node.children.len() {
                             expected
@@ -8874,7 +9434,8 @@ impl Checker<'_> {
                 let condition = self.infer(&node.children[0], Some(&Type::named("Bool")));
                 self.require(&node.children[0], &Type::named("Bool"), &condition);
                 let before = self.initializing_fields.clone();
-                let left = self.infer(&node.children[1], expected);
+                let narrowed = self.equality_narrowing(&node.children[0], true);
+                let left = self.infer_narrowed(&node.children[1], expected, narrowed);
                 let after_left = self.initializing_fields.clone();
                 self.initializing_fields = before.clone();
                 if node.children.len() == 2 {
@@ -8883,7 +9444,8 @@ impl Checker<'_> {
                     }
                     return Type::named("void");
                 }
-                let right = self.infer(&node.children[2], expected);
+                let narrowed = self.equality_narrowing(&node.children[0], false);
+                let right = self.infer_narrowed(&node.children[2], expected, narrowed);
                 self.initializing_fields = if left == Type::Never {
                     self.initializing_fields.clone()
                 } else if right == Type::Never {
@@ -9019,17 +9581,104 @@ impl Checker<'_> {
                 }
                 Type::named("String")
             }
+            K::Try => {
+                if let Some(cleanup) = node.child(K::Finally) {
+                    fn exits(node: &Node, propagation: bool) -> bool {
+                        matches!(node.kind, K::Return | K::Break | K::Continue)
+                            || propagation && node.kind == K::Propagate
+                            || !matches!(node.kind, K::Function | K::Lambda)
+                                && node.children.iter().any(|child| exits(child, propagation))
+                    }
+                    if exits(&node.children[0], false)
+                        || node
+                            .child(K::Catch)
+                            .is_some_and(|handler| exits(handler, true))
+                        || exits(cleanup, true)
+                    {
+                        self.error(cleanup, "E_FINALLY_CONTROL", "A finally region cannot yet contain an explicit exit that bypasses cleanup.", "Handle the result first, then return or break after the try region.");
+                    }
+                }
+                let before = self.initializing_fields.clone();
+                self.try_depth += 1;
+                let success_expected = if node.child(K::Catch).is_some() {
+                    expected.cloned()
+                } else {
+                    self.value_expected(expected)
+                        .filter(|ty| !matches!(ty, Type::Variable(_)))
+                };
+                let success = self.infer(&node.children[0], success_expected.as_ref());
+                self.try_depth -= 1;
+                let mut borrowed = false;
+                self.inference.resolve(&success).map(&mut |part| {
+                    borrowed |= matches!(
+                        part,
+                        Type::Borrow(_)
+                            | Type::StoredView(_)
+                            | Type::Dynamic(_)
+                            | Type::Function(_)
+                    );
+                    None
+                });
+                if borrowed {
+                    self.error(
+                        node,
+                        "E_TRY_OWNERSHIP",
+                        "A try region cannot yet return a borrowed or callback result.",
+                        "Return an owned value or handle the error with match.",
+                    );
+                }
+                self.initializing_fields =
+                    intersect_initialization(before.clone(), self.initializing_fields.clone());
+                let result = if let Some(catch) = node.child(K::Catch) {
+                    self.scopes.push(BTreeMap::new());
+                    let name = self.text(&catch.children[0]).to_owned();
+                    self.bind(
+                        &catch.children[0],
+                        &name,
+                        Type::named("Error"),
+                        false,
+                        false,
+                    );
+                    let found = self.infer(
+                        &catch.children[1],
+                        (success != Type::Never).then_some(&success),
+                    );
+                    self.require(&catch.children[1], &success, &found);
+                    self.scopes.pop();
+                    self.initializing_fields =
+                        intersect_initialization(before, self.initializing_fields.clone());
+                    if success == Type::Never {
+                        found
+                    } else {
+                        success
+                    }
+                } else {
+                    Type::union(success, Type::named("Error"))
+                };
+                if let Some(cleanup) = node.child(K::Finally) {
+                    let depth = std::mem::take(&mut self.try_depth);
+                    let found = self.infer(&cleanup.children[0], Some(&Type::named("void")));
+                    self.require(cleanup, &Type::named("void"), &found);
+                    self.try_depth = depth;
+                }
+                result
+            }
             K::Propagate => {
                 // `?` returns Error from a function that can return it, or None from a function
                 // that returns Option (Q115).
-                let returns_option = self.return_type.as_ref().is_some_and(is_option_type);
+                let returns_option =
+                    self.try_depth == 0 && self.return_type.as_ref().is_some_and(is_option_type);
                 // A session entry stops on an Error that `?` meets at its top level, and a
                 // script reports it and exits with status 1.
                 // A named error enum such as `Int or AppError` also receives `?` (REVIEW2 1.2).
-                let returns_error = self
-                    .return_type
-                    .clone()
-                    .is_some_and(|ty| self.returns_some_error(&ty))
+                let probing =
+                    self.probing_signature.is_some() && self.probing_signature == self.return_type;
+                let returns_error = self.try_depth > 0
+                    || probing
+                    || self
+                        .return_type
+                        .clone()
+                        .is_some_and(|ty| self.returns_some_error(&ty))
                     || self.return_type.is_none()
                         && (self.script_level || self.source.name == "<session>");
                 if !returns_option && !returns_error {
@@ -9088,9 +9737,14 @@ impl Checker<'_> {
                         args[0].clone()
                     }
                     Type::Union(parts) if parts.iter().any(|ty| self.is_error_type(ty)) => {
+                        if probing && self.try_depth == 0 {
+                            self.inferred_propagation = true;
+                        }
                         if !returns_error {
                             self.error(node, "E_PROPAGATION_RETURN", "? on an Error needs an enclosing function whose return type includes Error.", "Return a value-or-Error type, or match the Error here.");
-                        } else if let Some(result) = self.return_type.clone() {
+                        } else if self.try_depth == 0
+                            && let Some(result) = self.return_type.clone()
+                        {
                             // A closed error enum receives only its own errors; the open
                             // Error root receives every one.
                             let accepted: Vec<Type> = match self.inference.resolve(&result) {
@@ -9186,11 +9840,13 @@ impl Checker<'_> {
             K::Scope => {
                 let fails = std::mem::replace(&mut self.scope_fails, false);
                 self.scope_depth += 1;
+                self.task_owners.push(node.span);
                 self.exit_barriers.push((self.loop_depth, vec![]));
                 for child in &node.children {
                     self.infer(child, None);
                 }
                 self.scope_depth -= 1;
+                self.task_owners.pop();
                 let found = std::mem::replace(&mut self.scope_fails, fails);
                 self.close_exit_barrier(found, "a scope whose tasks can fail");
                 // The scope waits for every task, then gives the first Error (confirmed 2026-11-03).
@@ -9210,6 +9866,148 @@ impl Checker<'_> {
                     Type::named("void")
                 }
             }
+            K::Async => {
+                self.require_effect(node, "Starting an asynchronous task");
+                if self.scope_depth == 0 || self.async_operand != Some(node.span) {
+                    self.error(node, "E_ASYNC_SCOPE", "An asynchronous task needs a direct immutable binding or await inside scope.", "Write scope { let task := async work(...); let value := await task }.");
+                    return Type::Invalid;
+                }
+                let call = &node.children[0];
+                if call.kind != K::Call {
+                    self.error(
+                        node,
+                        "E_ASYNC_CALL",
+                        "async starts a direct function call.",
+                        "Write async work(arguments).",
+                    );
+                    return Type::Invalid;
+                }
+                let ty = self.infer(call, None);
+                let ty = self.inference.resolve(&ty);
+                if !self.task_result_supported(&ty, false) {
+                    self.error(
+                        call,
+                        "E_ASYNC_RESULT",
+                        format!("An asynchronous task cannot yet return {ty}."),
+                        "Return a scalar, String, void, a typed Error union, or a record or tuple of scalars and Strings.",
+                    );
+                    return Type::Invalid;
+                }
+                if !self.resolved_calls.get(&call.span).is_some_and(|c| {
+                    matches!(
+                        &c.target,
+                        Callable::Declaration {
+                            kind: DeclarationKind::Function,
+                            ..
+                        }
+                    ) && !c.partial
+                        && c.signature.parameters.iter().all(|p| {
+                            p.passing != Passing::Mut
+                                && (crate::types::copies(&self.inference.resolve(&p.ty))
+                                    || p.passing == Passing::Move)
+                        })
+                }) {
+                    self.error(call, "E_ASYNC_CALL", "A task needs a direct function with copied or moved arguments.", "Pass immutable values or move owners, and avoid mutable borrows across task execution.");
+                    return Type::Invalid;
+                }
+                if self.returns_some_error(&ty) {
+                    self.scope_fails = true;
+                }
+                Type::applied(
+                    "$Task",
+                    vec![
+                        ty,
+                        Type::named(&format!("$scope{}", self.task_owners.last().unwrap().start)),
+                    ],
+                )
+            }
+            K::Cancel => {
+                self.require_effect(node, "Requesting task cancellation");
+                let operand = &node.children[0];
+                let previous = self.task_operand.replace(operand.span);
+                let ty = self.infer(operand, None);
+                self.task_operand = previous;
+                if operand.kind != K::Name
+                    || !matches!(self.inference.resolve(&ty), Type::Named(name, args)
+                    if name == "$Task" && args.len() == 2 && self.task_owners.iter().any(|scope| args[1] == Type::named(&format!("$scope{}", scope.start))))
+                {
+                    self.error(
+                        node,
+                        "E_ASYNC_SCOPE",
+                        "Cancellation needs a named task in its owning scope.",
+                        "Write cancel task before awaiting it.",
+                    );
+                }
+                Type::named("void")
+            }
+            K::Await => {
+                self.require_effect(node, "Awaiting a task");
+                let operand = &node.children[0];
+                if !matches!(operand.kind, K::Name | K::Async | K::Call) {
+                    self.error(
+                        node,
+                        "E_AWAIT_TASK",
+                        "await consumes a named task or a direct call.",
+                        "Write await task or await work(...).",
+                    );
+                    return Type::Invalid;
+                }
+                let implicit_scope = self.scope_depth == 0 && operand.kind != K::Name;
+                if self.scope_depth == 0 && !implicit_scope {
+                    self.error(
+                        node,
+                        "E_ASYNC_SCOPE",
+                        "await needs the task's owning scope.",
+                        "Await inside scope.",
+                    );
+                    return Type::Invalid;
+                }
+                let saved_fails = self.scope_fails;
+                if implicit_scope {
+                    self.scope_depth += 1;
+                    self.task_owners.push(node.span);
+                }
+                let previous = self.task_operand.replace(operand.span);
+                let previous_async = self.async_operand.replace(operand.span);
+                let ty = self.infer(operand, None);
+                self.task_operand = previous;
+                self.async_operand = previous_async;
+                let mut ty = self.inference.resolve(&ty);
+                // A direct ordinary call can also be scheduled and immediately awaited.
+                if operand.kind == K::Call
+                    && !matches!(&ty, Type::Named(name, _) if name == "$Task")
+                    && let Some(call) = self.resolved_calls.get(&operand.span).cloned()
+                    && !call.partial
+                    && !call.signature.asynchronous
+                {
+                    ty = self.async_task_type(operand, &call.signature, ty);
+                }
+                let result = if let Type::Named(name, args) = ty
+                    && name == "$Task"
+                    && args.len() == 2
+                    && self
+                        .task_owners
+                        .iter()
+                        .any(|scope| args[1] == Type::named(&format!("$scope{}", scope.start)))
+                {
+                    args[0].clone()
+                } else {
+                    self.error(
+                        node,
+                        "E_AWAIT_TASK",
+                        "await requires a task value.",
+                        "Start a task with async work(...) inside scope.",
+                    );
+                    Type::Invalid
+                };
+                if implicit_scope {
+                    self.scope_depth -= 1;
+                    self.task_owners.pop();
+                    // This task is always awaited, so any failure belongs to its typed result.
+                    self.scope_fails = saved_fails;
+                }
+                result
+            }
             K::Spawn => {
                 self.spawn(node);
                 Type::named("void")
@@ -9225,8 +10023,72 @@ impl Checker<'_> {
                 Type::Invalid
             }
             K::Function => {
-                let signature = self.signature(node);
+                if self.modifier(node, "async") {
+                    self.error(
+                        node,
+                        "E_ASYNC_CALL",
+                        "An async function must be declared at module level.",
+                        "Move the function out of the local block.",
+                    );
+                }
+                let mut signature = self.signature(node);
                 let name = self.named_child(node);
+                if node.child(K::ReturnType).is_none() || self.modifier(node, "infer") {
+                    let infer_result = node.child(K::ReturnType).is_none();
+                    let infer_effects =
+                        node.child(K::Effects).is_none() && !self.modifier(node, "pure");
+                    let mut probe =
+                        Checker::new(self.source, self.module, self.environment.clone());
+                    probe.inference = self.inference.clone();
+                    probe.scopes = self.scopes.clone();
+                    probe.self_type = self.self_type.clone();
+                    probe.owner = self.owner.clone();
+                    probe.bounds = self.bounds.clone();
+                    probe.rigid_parameters = self.rigid_parameters.clone();
+                    probe.associated_names = self.associated_names.clone();
+                    probe.inferred_signatures = self.inferred_signatures.clone();
+                    probe.resource_root = self.resource_root.clone();
+                    probe.bind(node, &name, Type::Function(signature.clone()), false, true);
+                    let mut candidate = signature.clone();
+                    if infer_result {
+                        let result = probe.inference.fresh();
+                        probe.probing_signature = Some(result.clone());
+                        *candidate.result = result;
+                    }
+                    candidate.effects |= infer_effects;
+                    probe.function_body(node, &candidate, self.owner.clone());
+                    let mut result =
+                        erase_callable_identities(&probe.inference.resolve(&candidate.result));
+                    if infer_result && probe.inferred_propagation {
+                        result = Type::union(result, Type::named("Error"));
+                    }
+                    let invalid = probe.expression_types.iter().any(|(_, ty)| {
+                        let mut invalid = false;
+                        ty.map(&mut |part| {
+                            invalid |= *part == Type::Invalid;
+                            None
+                        });
+                        invalid
+                    });
+                    if probe.diagnostics.is_empty()
+                        && !invalid
+                        && result.variables().is_empty()
+                        && !matches!(result, Type::Invalid | Type::Never)
+                    {
+                        // Rigid variables already in scope belong to the enclosing
+                        // function; the new declaration's variables become parameters.
+                        result = result.map(&mut |part| match part {
+                            Type::Rigid(name) if !self.rigid_parameters.contains(name) => {
+                                Some(Type::Parameter(name.clone()))
+                            }
+                            _ => None,
+                        });
+                        *signature.result = result.clone();
+                        signature.effects |= infer_effects && probe.last_function_effects;
+                        self.inferred_signatures
+                            .insert(node.span, (result, signature.effects));
+                    }
+                }
                 self.bind(node, &name, Type::Function(signature.clone()), false, true);
                 self.function_body(node, &signature, self.owner.clone());
                 Type::named("void")
@@ -9284,7 +10146,23 @@ impl Checker<'_> {
         }) else {
             return;
         };
-        let ty = self.infer(value, expected.as_ref());
+        let old_async = self.async_operand;
+        if matches!(value.kind, K::Async | K::Call)
+            && pattern.kind == K::PatternName
+            && expected.is_none()
+            && !self.modifier(node, "mut")
+        {
+            self.async_operand = Some(value.span);
+        }
+        let ty = if node.child(K::Otherwise).is_some()
+            || pattern.kind == K::PatternWildcard
+            || !irrefutable(pattern)
+        {
+            self.infer(value, expected.as_ref())
+        } else {
+            self.infer_try_step(value, expected.as_ref())
+        };
+        self.async_operand = old_async;
         if let Some(expected) = &expected {
             self.require(value, expected, &ty);
         }
@@ -9415,8 +10293,10 @@ impl Checker<'_> {
         self.effects_allowed = true;
         self.effects_observed = false;
         let old_initializing = self.initializing_fields.take();
+        let old_try = std::mem::take(&mut self.try_depth);
         let old_loop = std::mem::replace(&mut self.loop_depth, 0);
         let old_barriers = std::mem::take(&mut self.exit_barriers);
+        let old_task_owners = std::mem::take(&mut self.task_owners);
         let old_scope = std::mem::replace(&mut self.scope_depth, 0);
         let found = self.infer(node.children.last().unwrap(), Some(&result));
         self.require(node.children.last().unwrap(), &result, &found);
@@ -9425,9 +10305,11 @@ impl Checker<'_> {
         let effects = self.effects_observed;
         (self.effects_allowed, self.effects_observed) = old_effects;
         self.initializing_fields = old_initializing;
+        self.try_depth = old_try;
         self.loop_depth = old_loop;
         self.exit_barriers = old_barriers;
         self.scope_depth = old_scope;
+        self.task_owners = old_task_owners;
         self.scopes.pop();
         let (_, mutates) = self.lambda_mutations.pop().unwrap_or_default();
         Type::Function(FunctionType {
@@ -9436,6 +10318,7 @@ impl Checker<'_> {
             bounds: BTreeMap::new(),
             requirements: vec![],
             effects,
+            asynchronous: false,
             receiver_mutates: mutates,
             callable: Some(Callable::Closure(DeclarationId {
                 file: self.source.name.clone(),
@@ -9649,6 +10532,17 @@ impl Checker<'_> {
         // Q125: an Int operand widens beside a BigInt operand, so both operands have one type.
         let (left, right) = self.widen_operands(node, left, right);
         let equality = matches!(operator.as_str(), "==" | "!=");
+        if equality {
+            let stringlike =
+                |ty: &Type| *ty == Type::named("String") || matches!(ty, Type::LiteralStrings(_));
+            if stringlike(&self.inference.resolve(&left))
+                && stringlike(&self.inference.resolve(&right))
+                && (matches!(self.inference.resolve(&left), Type::LiteralStrings(_))
+                    || matches!(self.inference.resolve(&right), Type::LiteralStrings(_)))
+            {
+                return Type::named("Bool");
+            }
+        }
         if operator_family(&operator).is_some() {
             for child in [&node.children[0], &node.children[2]] {
                 if child.kind == K::Binary {
@@ -9952,6 +10846,19 @@ impl Checker<'_> {
             {
                 continue;
             }
+            // A tuple literal can adopt the element types of a tuple parameter.
+            // A concrete nominal overload cannot accept that tuple as-is; do
+            // not let it suppress the tuple's contextual numeric types.
+            let value = ungroup(inputs[index].children.last().unwrap());
+            if value.kind == K::Tuple
+                && match &hint {
+                    Type::Tuple(items) => items.len() != value.children.len(),
+                    Type::Named(name, _) => name != "Box",
+                    _ => false,
+                }
+            {
+                continue;
+            }
             // A hint may still hold open variables, such as a lambda's result, so the argument can be typed from
             // the parameter types it does know (Q135).
             hints.push(Some(hint));
@@ -10216,6 +11123,7 @@ impl Checker<'_> {
             bounds: BTreeMap::new(),
             requirements: vec![],
             effects: false,
+            asynchronous: false,
             receiver_mutates: false,
             callable: Some(Callable::Builtin("std.core.String.format".into())),
             receiver: Some(Box::new(Type::named("String"))),
@@ -10223,7 +11131,88 @@ impl Checker<'_> {
         Some(self.apply(node, Type::Function(function), &arguments, expected))
     }
 
+    fn optional_call(&mut self, node: &Node, expected: Option<&Type>) -> Type {
+        let receiver = &node.children[0].children[0];
+        let ty = self.infer(receiver, None);
+        let ty = self.inference.resolve(&ty);
+        if self.returns_some_error(&ty) {
+            let mut ordinary = node.clone();
+            self.propagated_members.insert(node.children[0].span);
+            ordinary.children[0] = node.children[0].propagated_member(self.source);
+            let previous = self.optional_receiver.replace((receiver.span, ty));
+            let found = self.call(&ordinary, expected);
+            self.optional_receiver = previous;
+            return found;
+        }
+        let Type::Named(option, args) = ty else {
+            self.error(
+                node,
+                "E_OPTION_MEMBER",
+                "Optional method access needs an Option receiver.",
+                "Use ordinary method access or an Option.",
+            );
+            return Type::Invalid;
+        };
+        if option != "Option" || args.len() != 1 {
+            self.error(
+                node,
+                "E_OPTION_MEMBER",
+                "Optional method access needs an Option receiver.",
+                "Use ordinary method access or an Option.",
+            );
+            return Type::Invalid;
+        }
+        let mut ordinary = node.clone();
+        ordinary.children[0].kind = K::Member;
+        let previous = self
+            .optional_receiver
+            .replace((receiver.span, args[0].clone()));
+        let found = self.call(&ordinary, None);
+        self.optional_receiver = previous;
+        let found = self.inference.resolve(&found);
+        if !self.resolved_calls.get(&node.span).is_some_and(|call| {
+            !call.partial
+                && !call.signature.receiver_mutates
+                && !call.signature.asynchronous
+                && call.receiver.is_some()
+        }) {
+            self.error(
+                node,
+                "E_OPTION_METHOD",
+                "Optional method calls need a complete read-only instance method.",
+                "Match the Option explicitly to mutate it or take ownership.",
+            );
+            return Type::Invalid;
+        }
+        if !crate::types::copies(&found)
+            || matches!(
+                found,
+                Type::Function(_) | Type::Borrow(_) | Type::StoredView(_)
+            )
+        {
+            self.error(
+                node,
+                "E_OPTION_OWNERSHIP",
+                "Optional method calls currently need a copyable result.",
+                "Use an explicit match to borrow or move an owned result.",
+            );
+            return Type::Invalid;
+        }
+        if is_option_type(&found) {
+            found
+        } else {
+            Type::applied("Option", vec![found])
+        }
+    }
+
     fn call(&mut self, node: &Node, expected: Option<&Type>) -> Type {
+        if node
+            .children
+            .first()
+            .is_some_and(|callee| callee.kind == K::OptionalMember)
+        {
+            return self.optional_call(node, expected);
+        }
         let expected = if ungroup(&node.children[0]).kind == K::Name
             && self.text(ungroup(&node.children[0])) == "super"
         {
@@ -10384,6 +11373,20 @@ impl Checker<'_> {
                 self.callback_argument(value, &callback)
             } else {
                 let mut hint = wanted.clone();
+                if hint.is_none()
+                    && value.kind == K::Literal
+                    && self.text(value).starts_with('"')
+                    && matches!(&callable, Type::Overloaded(functions) if functions.iter().any(|f| f.parameters.iter().any(|p| matches!(p.ty, Type::LiteralStrings(_)))))
+                {
+                    let text = self.text(value);
+                    if let Ok(decoded) = crate::strings::decode(
+                        &text[1..text.len() - 1],
+                        value.span.start + 1,
+                        false,
+                    ) {
+                        hint = Some(Type::LiteralStrings(BTreeSet::from([decoded])));
+                    }
+                }
                 if let Some(Type::Indexed(inner, index)) = &hint {
                     let mut open = BTreeSet::new();
                     index.map(&mut |part| {
@@ -10543,7 +11546,7 @@ impl Checker<'_> {
             .filter(|callee| callee.kind == K::Member && self.text(&callee.children[1]) == "lock")
             .map(|callee| callee.span);
         let previous = std::mem::replace(&mut self.lock_call, lock);
-        let ty = self.infer(init, None);
+        let ty = self.infer_try_step(init, None);
         self.lock_call = previous;
         let ty = self.inference.resolve(&ty);
         let resource = matches!(ty, Type::Guard(_) | Type::Invalid)
@@ -10606,6 +11609,73 @@ impl Checker<'_> {
             // The same jump also leaves the enclosing block.
             outer_exits.extend(exits);
         }
+    }
+
+    /// Whether a task can return this type. At the top, a task returns a scalar,
+    /// String, void or a typed Error union. Inside a record or tuple it may hold
+    /// only a scalar or String, or another such record. The task writes the whole
+    /// value into its box, and await takes it out, so an owned field is freed once.
+    fn task_result_supported(&self, ty: &Type, nested: bool) -> bool {
+        match ty {
+            Type::Named(name, args) if args.is_empty() => {
+                if matches!(name.as_str(), "Int" | "Nat" | "double" | "Bool" | "String") {
+                    return true;
+                }
+                if !nested && matches!(name.as_str(), "void" | "Error") {
+                    return true;
+                }
+                self.environment.definitions.get(name).is_some_and(|definition| {
+                    definition.record
+                        && definition.parameters.is_empty()
+                        && definition.parent.is_none()
+                        && definition.traits.is_empty()
+                        && definition.fields.values().all(|field| self.task_result_supported(field, true))
+                })
+            }
+            Type::Tuple(parts) => parts.iter().all(|part| self.task_result_supported(part, true)),
+            Type::Union(parts) if !nested => parts.iter().all(|part| {
+                self.is_error_type(part)
+                    || matches!(part, Type::Named(name, args) if args.is_empty() && matches!(name.as_str(), "Int" | "Nat" | "double" | "Bool" | "String" | "void" | "Error"))
+            }),
+            _ => false,
+        }
+    }
+
+    fn async_task_type(&mut self, node: &Node, function: &FunctionType, result: Type) -> Type {
+        self.require_effect(node, "Starting an asynchronous task");
+        if !self.task_result_supported(&result, false) {
+            self.error(
+                node,
+                "E_ASYNC_RESULT",
+                format!("An asynchronous task cannot yet return {result}."),
+                "Return a scalar, String, void, a typed Error union, or a record or tuple of scalars and Strings.",
+            );
+            return Type::Invalid;
+        }
+        if !matches!(
+            &function.callable,
+            Some(Callable::Declaration {
+                kind: DeclarationKind::Function,
+                ..
+            })
+        ) || function.parameters.iter().any(|p| {
+            p.passing == Passing::Mut
+                || (!crate::types::copies(&self.inference.resolve(&p.ty))
+                    && p.passing != Passing::Move)
+        }) {
+            self.error(node, "E_ASYNC_CALL", "A task needs a direct function with copied or moved arguments.", "Pass immutable values or move owners, and avoid mutable borrows across task execution.");
+            return Type::Invalid;
+        }
+        if self.returns_some_error(&result) {
+            self.scope_fails = true;
+        }
+        Type::applied(
+            "$Task",
+            vec![
+                result,
+                Type::named(&format!("$scope{}", self.task_owners.last().unwrap().start)),
+            ],
+        )
     }
 
     fn spawn(&mut self, node: &Node) {
@@ -10981,6 +12051,14 @@ impl Checker<'_> {
                         &arguments[arg].1,
                         &mut callback_obligations,
                     ) {
+                        if self.inference.resolve(&parameter.ty) == Type::named("String")
+                            && matches!(
+                                self.inference.resolve(&arguments[arg].1),
+                                Type::LiteralStrings(_)
+                            )
+                        {
+                            stand_ins += 1;
+                        }
                         return true;
                     }
                     self.inference = saved.clone();
@@ -11401,6 +12479,17 @@ impl Checker<'_> {
             },
         );
         let result = self.inference.resolve(&function.result);
+        if function.asynchronous {
+            if !holes.is_empty()
+                || node.kind != K::Call
+                || self.scope_depth == 0
+                || self.async_operand != Some(node.span)
+            {
+                self.error(node, "E_ASYNC_SCOPE", "An async function must be started in a direct immutable binding or awaited inside scope.", "Write scope { let task := work(...); let result := await task }.");
+                return Type::Invalid;
+            }
+            return self.async_task_type(node, &function, result);
+        }
         if holes.is_empty() {
             if function.effects {
                 self.require_effect(node, "Calling this function");
@@ -11427,6 +12516,7 @@ impl Checker<'_> {
                     bounds: remaining_bounds,
                     requirements: function.requirements.clone(),
                     effects: function.effects,
+                    asynchronous: function.asynchronous,
                     receiver_mutates: function.receiver_mutates,
                     callable: Some(Callable::Closure(DeclarationId {
                         file: self.source.name.clone(),
@@ -11603,6 +12693,7 @@ impl Checker<'_> {
             bounds: BTreeMap::new(),
             requirements: vec![],
             effects: false,
+            asynchronous: false,
             receiver_mutates: false,
             callable: function.callable.clone(),
             receiver: Some(Box::new(plain.clone())),
@@ -12500,6 +13591,7 @@ impl Checker<'_> {
                     bounds: BTreeMap::new(),
                     requirements: vec![],
                     effects: false,
+                    asynchronous: false,
                     receiver_mutates: false,
                     callable: Some(Callable::Builtin(format!("kestrel.record-update.{id}"))),
                     receiver: None,
@@ -13329,6 +14421,7 @@ impl Checker<'_> {
                         bounds: BTreeMap::new(),
                         requirements: vec![],
                         effects: false,
+                        asynchronous: false,
                         receiver_mutates: false,
                         callable: None,
                         receiver: None,
@@ -13867,6 +14960,11 @@ fn contains_error(ty: &Type) -> bool {
     }
 }
 
+fn local_signature(signature: &FunctionType, source: &SourceFile, node: &Node) -> bool {
+    matches!(&signature.callable, Some(Callable::Declaration { id, .. })
+        if id.file == source.name && id.span == node.span)
+}
+
 fn function_body(node: &Node) -> Option<&Node> {
     let parameter_end = node
         .child(K::ParameterList)
@@ -14130,10 +15228,31 @@ impl Checker<'_> {
             }
             K::PatternLiteral => {
                 let text = self.text(node).to_owned();
+                if text.starts_with('"')
+                    && let Type::Union(parts) = &ty
+                    && let Some((index, part)) = parts
+                        .iter()
+                        .enumerate()
+                        .find(|(_, part)| matches!(part, Type::LiteralStrings(_)))
+                {
+                    return Pattern::Case(
+                        format!("union:{index}"),
+                        vec![self.pattern(node, part, mutable, generalize)],
+                    );
+                }
                 let found = if matches!(text.as_str(), "true" | "false") {
                     Type::named("Bool")
                 } else if text.starts_with('"') {
-                    Type::named("String")
+                    if matches!(ty, Type::LiteralStrings(_)) {
+                        Type::LiteralStrings(BTreeSet::from([crate::strings::decode(
+                            &text[1..text.len() - 1],
+                            node.span.start + 1,
+                            false,
+                        )
+                        .unwrap_or_default()]))
+                    } else {
+                        Type::named("String")
+                    }
                 } else if crate::lexer::is_double_literal(&text)
                     || self.inference.resolve(&ty) == Type::named("double")
                 {
@@ -14148,7 +15267,12 @@ impl Checker<'_> {
                 };
                 self.check_integer_literal(node, &found);
                 self.require(node, &ty, &found);
-                Pattern::Case(text, vec![])
+                let label = if let Type::LiteralStrings(values) = found {
+                    format!("literal-string:{}", values.iter().next().unwrap())
+                } else {
+                    text
+                };
+                Pattern::Case(label, vec![])
             }
             K::PatternRange | K::PatternRangeInclusive => {
                 let resolved = self.inference.resolve(&ty);
@@ -14627,6 +15751,12 @@ impl Checker<'_> {
     fn constructors(&self, ty: &Type) -> Option<Vec<(String, Vec<Type>)>> {
         let ty = self.inference.resolve(ty);
         match &ty {
+            Type::LiteralStrings(values) => Some(
+                values
+                    .iter()
+                    .map(|v| (format!("literal-string:{v}"), vec![]))
+                    .collect(),
+            ),
             Type::Tuple(parts) => Some(vec![("tuple".into(), parts.clone())]),
             Type::Union(parts) => Some(
                 parts
@@ -14788,7 +15918,8 @@ impl Checker<'_> {
                 rows.extend(patterns.into_iter().map(|pattern| vec![pattern]));
             }
             let expression = arm.children.last().unwrap();
-            let found = self.infer(expression, expected);
+            let narrowed = self.narrowed_string(&node.children[0], pattern_node);
+            let found = self.infer_narrowed(expression, expected, narrowed);
             if found != Type::Never {
                 completed_initialization = match completed_initialization {
                     Some(previous) => {
@@ -14982,6 +16113,8 @@ fn is_type(kind: K) -> bool {
         kind,
         K::TypeName
             | K::TypeApplication
+            | K::OptionalType
+            | K::LiteralType
             | K::IndexedType
             | K::TupleType
                 | K::ShapeType

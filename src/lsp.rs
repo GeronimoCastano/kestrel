@@ -13,7 +13,7 @@
 //!
 //! The server answers `initialize`, `shutdown`, `textDocument/formatting`,
 //! `textDocument/documentSymbol`, `textDocument/hover` and
-//! `textDocument/completion`, publishes diagnostics when a buffer opens or
+//! `textDocument/completion` and `textDocument/signatureHelp`, publishes diagnostics when a buffer opens or
 //! changes, and ignores notifications it does not know. A message that is not
 //! valid JSON gets a `Parse error` reply and does not end the process; only
 //! `exit` or a closed standard input does.
@@ -22,11 +22,13 @@ use crate::{
     diagnostic::{Diagnostic, Severity},
     formatter::format_text,
     hover,
+    lexer::{TokenKind, lex},
     modules::{ModuleCheck, check_source, check_text},
     parse_file,
     paths::CanonicalPath,
     source::{SourceFile, Span},
     syntax::{Node, SyntaxKind as K},
+    types::{FunctionType, Type},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -324,6 +326,7 @@ impl Server {
             "textDocument/documentSymbol" => self.document_symbols(params),
             "textDocument/hover" => self.hover(params),
             "textDocument/completion" => self.completion(params),
+            "textDocument/signatureHelp" => self.signature_help(params),
             _ => {
                 return send(
                     output,
@@ -356,7 +359,8 @@ impl Server {
                 "documentFormattingProvider": true,
                 "documentSymbolProvider": true,
                 "hoverProvider": true,
-                "completionProvider": {"triggerCharacters": ["."]},
+                "completionProvider": {"triggerCharacters": [".", "(", ",", "\""]},
+                "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             },
             "serverInfo": {"name": "kestrel", "version": env!("CARGO_PKG_VERSION")},
         })
@@ -481,6 +485,35 @@ impl Server {
     /// Keywords and the names the checker knows, or the members of the class a
     /// receiver resolves to. After a dot there is no fallback: a member list is
     /// shown only when the checker named the class.
+    fn signature_help(&mut self, params: Option<&Value>) -> Value {
+        let Some(uri) = document_uri(params) else {
+            return Value::Null;
+        };
+        let Some(position) = params.and_then(|p| p.get("position")) else {
+            return Value::Null;
+        };
+        let Some(text) = self.text(uri) else {
+            return Value::Null;
+        };
+        let offset = position_to_offset(&SourceFile::new(uri, &text), position);
+        let repaired = complete_call_at_end(&text, offset);
+        let Some(module) = self.checked(uri, repaired.as_deref().unwrap_or(&text)) else {
+            return Value::Null;
+        };
+        let Some((call, signatures, active)) = call_context(module, offset) else {
+            return Value::Null;
+        };
+        let name = module.parsed.source.slice(call.children[0].span);
+        let signatures = signatures.iter().map(|signature| {
+            let parameters = signature.parameters.iter().map(|p| {
+                json!({"label": format!("{} : {}", p.name.as_deref().unwrap_or("_"), p.ty)})
+            }).collect::<Vec<_>>();
+            json!({"label": format!("{name} : {}", Type::Function(signature.clone())), "parameters": parameters,
+                "activeParameter": active.min(parameters.len().saturating_sub(1))})
+        }).collect::<Vec<_>>();
+        json!({"signatures": signatures, "activeSignature": 0, "activeParameter": active})
+    }
+
     fn completion(&mut self, params: Option<&Value>) -> Value {
         let Some(uri) = document_uri(params) else {
             return json!({"isIncomplete": false, "items": []});
@@ -497,9 +530,34 @@ impl Server {
             let items = self.members_after_dot(uri, &text, offset, receiver);
             return json!({"isIncomplete": false, "items": items});
         }
-        let Some(module) = self.checked(uri, &text) else {
+        let repaired = complete_call_at_end(&text, offset);
+        let Some(module) = self.checked(uri, repaired.as_deref().unwrap_or(&text)) else {
             return json!({"isIncomplete": false, "items": []});
         };
+        if let Some((_, signatures, active)) = call_context(module, offset) {
+            let mut values = std::collections::BTreeSet::new();
+            for signature in &signatures {
+                if let Some(parameter) = signature.parameters.get(active)
+                    && let Type::LiteralStrings(accepted) = &parameter.ty
+                {
+                    values.extend(accepted.iter().cloned());
+                }
+            }
+            if !values.is_empty() {
+                let items = values.into_iter().map(|value| {
+                    let literal = format!("{value:?}");
+                    let mut item = json!({"label": literal, "insertText": literal, "kind": 12, "detail": "literal string"});
+                    if let Some(token) = lex(&text[..offset]).tokens.into_iter().rev().find(|token| {
+                        token.span.end == offset && token.span.start < offset
+                            && text[token.span.start..].starts_with('"')
+                    }) {
+                        item["textEdit"] = json!({"range": lsp_range(&source, token.span), "newText": literal});
+                    }
+                    item
+                }).collect::<Vec<_>>();
+                return json!({"isIncomplete": false, "items": items});
+            }
+        }
         let mut items = KEYWORDS
             .iter()
             .map(|keyword| json!({"label": keyword, "kind": COMPLETION_KEYWORD}))
@@ -584,6 +642,102 @@ impl Server {
         }
         self.cache.as_ref().map(|(_, _, module)| module)
     }
+}
+
+/// Complete an unfinished call at the end of a buffer for editor queries.
+/// The prefix and its byte offsets stay unchanged. Real diagnostics still use
+/// the original buffer, and the editor never receives this synthetic text.
+fn complete_call_at_end(text: &str, offset: usize) -> Option<String> {
+    if !text.get(offset..)?.trim().is_empty() {
+        return None;
+    }
+    let prefix = text.get(..offset)?;
+    let tokens = lex(prefix);
+    let mut delimiters = Vec::new();
+    let mut last = "";
+    for token in tokens.tokens {
+        if token.is_trivia() || matches!(token.kind, TokenKind::Eof | TokenKind::Newline) {
+            continue;
+        }
+        last = &prefix[token.span.start..token.span.end];
+        if token.kind == TokenKind::Symbol {
+            match last {
+                "(" => delimiters.push(")"),
+                "[" => delimiters.push("]"),
+                "{" => delimiters.push("}"),
+                ")" | "]" | "}" if delimiters.pop() != Some(last) => return None,
+                _ => {}
+            }
+        }
+    }
+    if !delimiters.contains(&")") {
+        return None;
+    }
+    let mut patched = prefix.to_owned();
+    if matches!(last, "(" | "," | "=") {
+        patched.push_str(r#""""#);
+    } else if last.starts_with('"') && !last[1..].ends_with('"') {
+        patched.push('"');
+    }
+    for delimiter in delimiters.into_iter().rev() {
+        patched.push_str(delimiter);
+    }
+    Some(patched)
+}
+
+fn call_context(module: &ModuleCheck, offset: usize) -> Option<(&Node, Vec<FunctionType>, usize)> {
+    let call = module
+        .parsed
+        .root
+        .descendants()
+        .filter(|node| {
+            node.kind == K::Call
+                && node
+                    .children
+                    .first()
+                    .is_some_and(|callee| callee.span.end <= offset)
+                && offset <= node.span.end
+        })
+        .min_by_key(|node| node.span.end - node.span.start)?;
+    let callee = &call.children[0];
+    let signatures = if let Some(resolved) = module.checked.resolved_calls.get(&call.span) {
+        vec![resolved.signature.clone()]
+    } else {
+        let ty = module
+            .checked
+            .expression_types
+            .iter()
+            .rev()
+            .find_map(|(span, ty)| (*span == callee.span).then_some(ty))
+            .or_else(|| {
+                module
+                    .checked
+                    .environment
+                    .values
+                    .get(module.parsed.source.slice(callee.span))
+                    .map(|symbol| &symbol.ty)
+            })?;
+        match ty {
+            Type::Function(function) => vec![function.clone()],
+            Type::Overloaded(functions) => functions.clone(),
+            _ => return None,
+        }
+    };
+    let positional = call.children[1..]
+        .iter()
+        .position(|argument| offset <= argument.span.end)
+        .unwrap_or(call.children.len().saturating_sub(1));
+    let active = call
+        .children
+        .get(positional + 1)
+        .filter(|argument| argument.kind == K::NamedArgument)
+        .and_then(|argument| {
+            signatures.first()?.parameters.iter().position(|p| {
+                p.name.as_deref() == Some(module.parsed.source.slice(argument.children[0].span))
+            })
+        })
+        .unwrap_or(positional);
+    Some((call, signatures, active))
 }
 
 /// The message's document URI, when it names one.
@@ -730,6 +884,7 @@ fn position_to_offset(source: &SourceFile, position: &Value) -> usize {
 /// cursor sits right after that dot and the receiver is a plain name.
 fn member_receiver(text: &str, offset: usize) -> Option<usize> {
     let before = text.get(..offset)?.strip_suffix('.')?;
+    let before = before.strip_suffix('?').unwrap_or(before);
     let start = before
         .char_indices()
         .rev()

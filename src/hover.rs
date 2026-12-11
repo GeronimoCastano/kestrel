@@ -73,8 +73,11 @@ pub fn signature_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Option
 /// and anything else has no exact answer worth showing.
 pub fn class_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Option<String> {
     let node = name_at(&parsed.root, offset)?;
-    let ty = expression_type(checked, node.span)?;
-    named_class(ty)
+    if let Some(ty) = expression_type(checked, node.span) {
+        return named_class(ty);
+    }
+    let name = parsed.source.slice(node.span);
+    checked.environment.names.get(name).cloned()
 }
 
 /// The `///` documentation of the declaration named `name`, in this buffer.
@@ -188,6 +191,15 @@ pub fn members_of(checked: &Checked, class: &str) -> Vec<Member> {
             text: ty.to_string(),
             callable: false,
         });
+    }
+    if definition.kind == K::Enum {
+        for variant in &definition.variants {
+            members.push(Member {
+                name: variant.name.clone(),
+                text: variant_text(variant),
+                callable: !variant.fields.is_empty(),
+            });
+        }
     }
     for (name, overloads) in &definition.methods {
         let text = overloads
@@ -308,7 +320,8 @@ fn name_kind(definition: &Definition) -> NameKind {
 /// has no single class, so it gets no member list.
 fn named_class(ty: &Type) -> Option<String> {
     match ty {
-        Type::Named(name, _) => Some(name.clone()),
+        Type::Named(name, args) if name == "Option" && args.len() == 1 => named_class(&args[0]),
+        Type::Named(name, _) | Type::Constructor(name, _) => Some(name.clone()),
         Type::Borrow(inner) => named_class(inner),
         _ => None,
     }

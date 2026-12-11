@@ -890,26 +890,68 @@ static KReadResult k_file_read_line(FILE *file) {
 typedef struct KTask {
     pthread_t thread;
     struct KTask *next;
+    struct KTask *parent;
     KError (*run)(void *);
     void *environment;
     KError error;
+    void *result;
+    KError (*discard)(void *, bool);
+    bool joined, awaited;
+    atomic_bool cancelled;
 } KTask;
 typedef struct { KTask *head, *tail; } KTaskScope;
+static _Thread_local KTask *k_current_task;
+static bool k_task_cancelled(void) {
+    for (KTask *task = k_current_task; task; task = task->parent)
+        if (atomic_load_explicit(&task->cancelled,memory_order_acquire)) return true;
+    return false;
+}
+static void k_task_cancel(KTask *task) {
+    if (!task || task->awaited) k_fatal("Cannot cancel an awaited task");
+    atomic_store_explicit(&task->cancelled,true,memory_order_release);
+}
 static void *k_task_entry(void *argument) {
     KTask *task = argument;
     void *overflow_stack = k_overflow_stack_install();
+    k_current_task = task;
     task->error = task->run(task->environment);
+    k_current_task = NULL;
     k_overflow_stack_remove(overflow_stack);
     return NULL;
 }
-static void k_tasks_start(KTaskScope *scope, KError (*run)(void *), void *environment) {
+static KTask *k_tasks_start_result(KTaskScope *scope, KError (*run)(void *), void *environment,
+                                  void *result, KError (*discard)(void *, bool)) {
     KTask *task = calloc(1,sizeof *task);
     if (!task) k_fatal("Out of memory");
+    task->parent = k_current_task;
     task->run = run;
     task->environment = environment;
+    task->result = result;
+    task->discard = discard;
+    atomic_init(&task->cancelled,false);
     if (pthread_create(&task->thread,NULL,k_task_entry,task)) k_fatal("Cannot start task");
     if (scope->tail) scope->tail->next = task; else scope->head = task;
     scope->tail = task;
+    return task;
+}
+static void k_tasks_start(KTaskScope *scope, KError (*run)(void *), void *environment) {
+    (void)k_tasks_start_result(scope,run,environment,NULL,NULL);
+}
+static void k_task_join(KTask *task) {
+    if (!task->joined) {
+        k_pthread_check(pthread_join(task->thread,NULL));
+        task->joined = true;
+    }
+}
+static void *k_task_await(KTask *task) {
+    if (!task || task->awaited || !task->discard) k_fatal("A task can be awaited only once");
+    k_task_join(task);
+    task->awaited = true;
+    return task->result;
+}
+static void k_tasks_cancel_all(KTaskScope *scope) {
+    for (KTask *task = scope->head; task; task = task->next)
+        atomic_store_explicit(&task->cancelled,true,memory_order_release);
 }
 static KError k_tasks_join(KTaskScope *scope) {
     KError error = {0};
@@ -917,15 +959,21 @@ static KError k_tasks_join(KTaskScope *scope) {
     scope->head = scope->tail = NULL;
     while (task) {
         KTask *next = task->next;
-        k_pthread_check(pthread_join(task->thread,NULL));
+        k_task_join(task);
         if (!error.type) error = k_error_take(&task->error);
         k_error_drop(&task->error);
+        if (task->discard) {
+            KError discarded = task->discard(task->result,task->awaited);
+            if (!error.type) error = k_error_take(&discarded);
+            k_error_drop(&discarded);
+        }
         free(task);
         task = next;
     }
     return error;
 }
 static void k_tasks_drop(KTaskScope *scope) {
+    k_tasks_cancel_all(scope);
     KError error = k_tasks_join(scope);
     if (error.type) k_fatal("An unhandled task error reached scope cleanup");
 }

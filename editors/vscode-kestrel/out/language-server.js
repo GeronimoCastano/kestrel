@@ -291,6 +291,48 @@ function setupLanguageServer(context) {
     return '';
   }
 
+  // A parameter label is either text that appears in the signature's label or
+  // a [start, end] pair of offsets into it; VS Code takes both shapes.
+  function parameterLabel(label) {
+    if (typeof label === 'string') return label;
+    if (Array.isArray(label) && label.length === 2) return [label[0], label[1]];
+    return '';
+  }
+
+  function signatureHelpFromServer(result) {
+    if (!result || !Array.isArray(result.signatures) || !result.signatures.length) return null;
+    const help = new vscode.SignatureHelp();
+    help.signatures = result.signatures.map(signature => {
+      const information = new vscode.SignatureInformation(signature.label || '');
+      information.parameters = (signature.parameters || []).map(
+        parameter => new vscode.ParameterInformation(parameterLabel(parameter.label))
+      );
+      if (signature.documentation) {
+        information.documentation = new vscode.MarkdownString(hoverText(signature.documentation));
+      }
+      if (Number.isInteger(signature.activeParameter)) information.activeParameter = signature.activeParameter;
+      return information;
+    });
+    help.activeSignature = Number.isInteger(result.activeSignature) ? result.activeSignature : 0;
+    help.activeParameter = Number.isInteger(result.activeParameter) ? result.activeParameter : 0;
+    return help;
+  }
+
+  // Signature help from the server, or null when the server is off or has no
+  // call to describe. The caller decides what to show in that case.
+  async function signatureHelp(document, position) {
+    if (!active(document)) return null;
+    try {
+      const result = await client.request('textDocument/signatureHelp', {
+        textDocument: { uri: document.uri.toString() },
+        position: { line: position.line, character: position.character }
+      });
+      return signatureHelpFromServer(result);
+    } catch (error) {
+      return null;
+    }
+  }
+
   function completionItem(item) {
     const name = COMPLETION_KINDS[item.kind] || 'Text';
     const kind = vscode.CompletionItemKind[name] === undefined
@@ -301,8 +343,17 @@ function setupLanguageServer(context) {
     if (item.documentation) {
       found.documentation = new vscode.MarkdownString(hoverText(item.documentation));
     }
-    if (item.insertText) found.insertText = item.insertText;
+    if (item.textEdit && item.textEdit.range) {
+      // The server names the text the item replaces, such as the start of a
+      // string literal, so accepting it does not leave the typed prefix behind.
+      const range = rangeFromLsp(item.textEdit.range);
+      found.range = new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character);
+      found.insertText = item.textEdit.newText;
+    } else if (item.insertText) {
+      found.insertText = item.insertText;
+    }
     if (item.sortText) found.sortText = item.sortText;
+    if (item.filterText) found.filterText = item.filterText;
     return found;
   }
 
@@ -452,6 +503,7 @@ function setupLanguageServer(context) {
   return {
     active,
     running,
+    signatureHelp,
     onRunningChange(listener) {
       runningListeners.add(listener);
       return () => runningListeners.delete(listener);
