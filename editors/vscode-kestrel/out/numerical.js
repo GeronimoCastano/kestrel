@@ -19,18 +19,24 @@ function result(module, name, raw, h) {
   const stats = module === 'std.numeric.stats';
   if (!stats && module !== 'std.numeric.linalg') return null;
   const listStats = stats && ['quantile', 'percentile', 'median', 'mode', 'histogram'].includes(name);
-  const labels = listStats
-    ? name === 'quantile' ? ['xs', 'q'] : name === 'percentile' ? ['xs', 'p'] : name === 'histogram' ? ['xs', 'bins'] : ['xs']
-    : stats ? name === 'mean' ? ['source', 'axis'] : ['variance', 'stddev'].includes(name) ? ['source', 'axis', 'ddof'] : ['source', 'ddof']
+  const moments = stats && ['mean', 'variance', 'stddev'].includes(name);
+  const listLabels = name === 'quantile' ? ['xs', 'q'] : name === 'percentile' ? ['xs', 'p'] : name === 'histogram' ? ['xs', 'bins'] : ['xs'];
+  const tensorLabels = stats ? name === 'mean' ? ['source', 'axis'] : ['variance', 'stddev'].includes(name) ? ['source', 'axis', 'ddof'] : ['source', 'ddof']
     : ['pinv', 'rank'].includes(name) ? ['a', 'rcond'] : name === 'leastSquares' ? ['a', 'b', 'rcond']
       : ['dot', 'outer', 'solve', 'solveLower', 'solveUpper'].includes(name) ? ['a', 'b'] : ['a'];
-  const args = h.ordered(raw, labels);
+  // mean, variance and stddev answer for a List as well as for a tensor; the
+  // order statistics answer for a List only. The list form is tried first so a
+  // List argument reads as one, then the tensor form reads the same call.
+  if (listStats || moments) {
+    const listArgs = h.ordered(raw, listLabels);
+    if (listArgs && listArgs[0] !== undefined && h.infer(listArgs[0]) === 'List[double]') {
+      return name === 'histogram' ? 'List[Int] or Error' : 'double or Error';
+    }
+    if (listStats) return '';
+  }
+  const args = h.ordered(raw, tensorLabels);
   if (!args || args[0] === undefined) return '';
   const first = h.infer(args[0]);
-  if (listStats) {
-    if (first !== 'List[double]') return '';
-    return name === 'histogram' ? 'List[Int] or Error' : 'double or Error';
-  }
   if (!h.isTensor(first)) return '';
   const a = h.dimensions(first);
   const tensor = dims => dims ? h.tensor(dims) : 'DynTensor[double]';

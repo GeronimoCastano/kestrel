@@ -758,7 +758,10 @@ class KestrelSignatureProvider {
       const candidate = builtinEntries.findIndex(entry => entry.parameters.length === arity);
       if (candidate >= 0) help.activeSignature = candidate;
     }
-    if (callables.length === 0 && context.argumentsText.trim() && ['sum', 'mean', 'min', 'max'].includes(context.callee)) {
+    if (callables.length === 0 && context.argumentsText.trim() && ['sum', 'mean', 'min', 'max'].includes(context.callee)
+      && ['Tensor', 'DynTensor'].includes(baseType(type))) {
+      // The axis overload belongs to a tensor receiver; a namespace call such
+      // as stats.mean keeps the overload its arity chose.
       const axis = builtinEntries.findIndex(entry => entry.parameters.some(parameter => parameter.startsWith('axis :')));
       if (axis >= 0) help.activeSignature = axis;
     }
