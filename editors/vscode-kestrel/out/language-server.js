@@ -343,11 +343,17 @@ function setupLanguageServer(context) {
     if (item.documentation) {
       found.documentation = new vscode.MarkdownString(hoverText(item.documentation));
     }
+    // The server names the text an item replaces: the start of a string
+    // literal, an import path typed so far, or a selective-import name. The
+    // editor does not guess a word when the item says what it replaces.
     if (item.textEdit && item.textEdit.range) {
-      // The server names the text the item replaces, such as the start of a
-      // string literal, so accepting it does not leave the typed prefix behind.
-      const range = rangeFromLsp(item.textEdit.range);
-      found.range = new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character);
+      const edit = rangeFromLsp(item.textEdit.range);
+      found.range = new vscode.Range(
+        edit.start.line,
+        edit.start.character,
+        edit.end.line,
+        edit.end.character
+      );
       found.insertText = item.textEdit.newText;
     } else if (item.insertText) {
       found.insertText = item.insertText;
@@ -418,7 +424,7 @@ function setupLanguageServer(context) {
         return null;
       }
     }
-  }, '.'));
+  }, '.', '{'));
 
   register(vscode.languages.registerDocumentSymbolProvider(selector, {
     async provideDocumentSymbols(document) {

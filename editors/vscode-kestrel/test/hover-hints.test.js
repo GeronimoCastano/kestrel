@@ -242,6 +242,26 @@ assert(labelsAt(providers, 'import std.', 'import std.'.length).includes('numeri
 assert(labelsAt(providers, 'import std.numeric.linalg.{', 'import std.numeric.linalg.{'.length).includes('solve'), 'selective import completion');
 assert.deepStrictEqual(labelsAt(providers, 'import std.numeric.linalg as ', 'import std.numeric.linalg as '.length), [], 'an alias position offers no names');
 
+// The folded List forms of the statistics moments carry their own signature, so
+// a List argument reads as the one-argument overload and a tensor as the other.
+const listMoment = 'import std.numeric.stats\nlet xs : List[double] = [1.0, 2.0]\nlet m := stats.mean(xs';
+const listHelp = signatureAt(providers, listMoment, listMoment.length);
+assert(listHelp, 'a stats moment has signature help');
+assert(
+  listHelp.signatures[listHelp.activeSignature].label.includes('mean(xs : List[double]) : double or Error'),
+  `a List argument selects the List signature: ${listHelp.signatures[listHelp.activeSignature].label}`
+);
+const tensorMoment = 'import std.numeric.stats\nlet A := Tensor.ones((2, 2))\nlet m := stats.mean(A, ';
+const tensorHelp = signatureAt(providers, tensorMoment, tensorMoment.length);
+assert(
+  tensorHelp && tensorHelp.signatures[tensorHelp.activeSignature].label.includes('mean(source : Tensor[double, shape], axis : Int = all)'),
+  `a tensor argument selects the tensor signature: ${tensorHelp && tensorHelp.signatures[tensorHelp.activeSignature].label}`
+);
+const momentHover = hover('import std.numeric.stats\nlet xs : List[double] = [1.0, 2.0]\nlet m := stats.mean(xs)\n', 'stats.mean', 'stats.'.length + 1);
+assert(momentHover, 'a stats moment hovers');
+assert(momentHover.contents.value.includes('mean(xs : List[double]) : double or Error'), 'hover lists the List form');
+assert(momentHover.contents.value.includes('mean(source : Tensor[double, shape]'), 'hover keeps the tensor form');
+
 // A record constructs by name and its fields are the parameters, so hover,
 // signature help and the parameter hints name the same fields.
 const records = `public record Reading(temperature : Int, humidity : Int) {

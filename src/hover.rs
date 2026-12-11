@@ -8,6 +8,7 @@
 use crate::{
     Parsed,
     checker::{Checked, Definition},
+    resolution::{Callable, ResolvedCall},
     source::Span,
     syntax::{Node, SyntaxKind as K},
     types::Type,
@@ -50,7 +51,22 @@ pub struct KnownName {
 pub struct Member {
     pub name: String,
     pub text: String,
-    pub callable: bool,
+    pub kind: MemberKind,
+}
+
+/// What a completion list should call a member. A module alias offers the
+/// module's exports, a type name offers its statics and a value offers the
+/// fields and methods of its class, so one list cannot be all methods.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MemberKind {
+    Method,
+    Field,
+    Function,
+    Constant,
+    Class,
+    Trait,
+    Enum,
+    Module,
 }
 
 /// The name at `offset` and the type the checker gave it, or `None` when the
@@ -58,6 +74,20 @@ pub struct Member {
 pub fn signature_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Option<Signature> {
     let node = name_at(&parsed.root, offset)?;
     let name = parsed.source.slice(node.span).to_owned();
+    if let Some(call) = called_at(checked, node.span) {
+        // A library call has no declaration in the buffer to describe, and the
+        // environment may hold several overloads, so the checker's own choice
+        // is the only exact answer.
+        let target = match &call.target {
+            Callable::Builtin(qualified) => qualified.clone(),
+            _ => name.clone(),
+        };
+        return Some(Signature {
+            name: target.clone(),
+            span: node.span,
+            text: format!("{target} : {}", Type::Function(call.signature.clone())),
+        });
+    }
     let text = describe(checked, &name, node.span)?;
     Some(Signature {
         name,
@@ -124,6 +154,7 @@ pub fn known_names(checked: &Checked) -> Vec<KnownName> {
         }
         let kind = match &symbol.ty {
             Type::Function(_) | Type::Overloaded(_) => NameKind::Function,
+            Type::Namespace(_) => NameKind::Module,
             _ => NameKind::Value,
         };
         names.insert(
@@ -167,12 +198,62 @@ pub fn known_names(checked: &Checked) -> Vec<KnownName> {
     names.into_values().collect()
 }
 
+/// The members a completion list offers after the name at `offset` and a dot.
+///
+/// A value resolves to its class, an imported module alias to the module's
+/// exports, and a type name to its static members. Anything else gets no list,
+/// because a guess after a dot is worse than no answer.
+pub fn members_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Vec<Member> {
+    let Some(node) = name_at(&parsed.root, offset) else {
+        return vec![];
+    };
+    let name = parsed.source.slice(node.span);
+    // A local binding wins over an import alias of the same spelling, so the
+    // checker's record of the expression comes first. A type name reached as a
+    // constructor names statics, not a value's members.
+    let expression = expression_type(checked, node.span);
+    if let Some(Type::Constructor(class, _)) = expression
+        && let Some(definition) = checked.environment.definitions.get(class).or_else(|| {
+            checked
+                .environment
+                .names
+                .get(class)
+                .and_then(|id| checked.environment.definitions.get(id))
+        })
+    {
+        return static_members(definition);
+    }
+    if let Some(class) = expression.and_then(named_class) {
+        return instance_members(checked, &class);
+    }
+    if let Some(symbol) = checked.environment.values.get(name) {
+        if let Type::Namespace(alias) = &symbol.ty {
+            return namespace_members(checked, alias);
+        }
+        if let Some(class) = named_class(&symbol.ty) {
+            return instance_members(checked, &class);
+        }
+    }
+    if let Some(id) = checked.environment.names.get(name)
+        && let Some(definition) = checked.environment.definitions.get(id)
+    {
+        return static_members(definition);
+    }
+    vec![]
+}
+
 /// The fields and methods of `class`, or nothing when the checker recorded no
 /// such definition.
 ///
 /// A definition from another module is filed under its qualified id, so the
-/// visible-name table names the one the buffer can write.
+/// visible-name table names the one the buffer can write. Functions from an
+/// `extend Class` block are stored in the environment as `Class.name` rather
+/// than in the definition, so both sources are read.
 pub fn members_of(checked: &Checked, class: &str) -> Vec<Member> {
+    instance_members(checked, class)
+}
+
+fn instance_members(checked: &Checked, class: &str) -> Vec<Member> {
     let definitions = &checked.environment.definitions;
     let definition = definitions.get(class).or_else(|| {
         checked
@@ -181,15 +262,106 @@ pub fn members_of(checked: &Checked, class: &str) -> Vec<Member> {
             .get(class)
             .and_then(|id| definitions.get(id))
     });
-    let Some(definition) = definition else {
-        return vec![];
-    };
     let mut members = vec![];
-    for (name, ty) in &definition.fields {
+    if let Some(definition) = definition {
+        for (name, ty) in &definition.fields {
+            members.push(Member {
+                name: name.clone(),
+                text: ty.to_string(),
+                kind: MemberKind::Field,
+            });
+        }
+        for (name, overloads) in &definition.methods {
+            // A static method is reached through the type name, not a value.
+            if definition.static_methods.contains(name) {
+                continue;
+            }
+            members.push(Member {
+                name: name.clone(),
+                text: overload_text(overloads),
+                kind: MemberKind::Method,
+            });
+        }
+    }
+    let prefix = format!("{class}.");
+    for (key, symbol) in &checked.environment.values {
+        let Some(name) = key.strip_prefix(&prefix) else {
+            continue;
+        };
+        if name.contains('.') || members.iter().any(|member| member.name == name) {
+            continue;
+        }
+        members.push(Member {
+            name: name.into(),
+            text: symbol.ty.to_string(),
+            kind: match &symbol.ty {
+                Type::Function(_) | Type::Overloaded(_) => MemberKind::Method,
+                _ => MemberKind::Field,
+            },
+        });
+    }
+    sort_members(&mut members);
+    members
+}
+
+/// The names `alias` exports, from a `import std.module as alias` binding.
+fn namespace_members(checked: &Checked, alias: &str) -> Vec<Member> {
+    let prefix = format!("{alias}.");
+    let mut members = vec![];
+    for (key, symbol) in &checked.environment.values {
+        let Some(name) = key.strip_prefix(&prefix) else {
+            continue;
+        };
+        if name.contains('.') {
+            continue;
+        }
+        let kind = match &symbol.ty {
+            Type::Function(_) | Type::Overloaded(_) => MemberKind::Function,
+            Type::Namespace(_) => MemberKind::Module,
+            _ => MemberKind::Constant,
+        };
+        members.push(Member {
+            name: name.into(),
+            text: symbol.ty.to_string(),
+            kind,
+        });
+    }
+    for (key, id) in &checked.environment.names {
+        let Some(name) = key.strip_prefix(&prefix) else {
+            continue;
+        };
+        if name.contains('.') || members.iter().any(|member| member.name == name) {
+            continue;
+        }
+        let definition = checked.environment.definitions.get(id);
+        members.push(Member {
+            name: name.into(),
+            text: definition.map_or_else(|| "class".into(), |d| definition_word(d).into()),
+            kind: definition.map_or(MemberKind::Class, member_kind),
+        });
+    }
+    sort_members(&mut members);
+    members
+}
+
+/// The static methods and static fields a type name offers.
+fn static_members(definition: &Definition) -> Vec<Member> {
+    let mut members = vec![];
+    for (name, overloads) in &definition.methods {
+        if !definition.static_methods.contains(name) {
+            continue;
+        }
+        members.push(Member {
+            name: name.clone(),
+            text: overload_text(overloads),
+            kind: MemberKind::Function,
+        });
+    }
+    for (name, ty) in &definition.static_fields {
         members.push(Member {
             name: name.clone(),
             text: ty.to_string(),
-            callable: false,
+            kind: MemberKind::Field,
         });
     }
     if definition.kind == K::Enum {
@@ -197,24 +369,59 @@ pub fn members_of(checked: &Checked, class: &str) -> Vec<Member> {
             members.push(Member {
                 name: variant.name.clone(),
                 text: variant_text(variant),
-                callable: !variant.fields.is_empty(),
+                kind: if variant.fields.is_empty() {
+                    MemberKind::Field
+                } else {
+                    MemberKind::Method
+                },
             });
         }
     }
-    for (name, overloads) in &definition.methods {
-        let text = overloads
-            .iter()
-            .map(|function| Type::Function(function.clone()).to_string())
-            .collect::<Vec<_>>()
-            .join(" | ");
+    for name in &definition.static_vars {
+        if members.iter().any(|member| member.name == *name) {
+            continue;
+        }
         members.push(Member {
             name: name.clone(),
-            text,
-            callable: true,
+            text: "var".into(),
+            kind: MemberKind::Field,
         });
     }
-    members.sort_by(|left, right| left.name.cmp(&right.name));
+    sort_members(&mut members);
     members
+}
+
+fn overload_text(overloads: &[crate::types::FunctionType]) -> String {
+    overloads
+        .iter()
+        .map(|function| Type::Function(function.clone()).to_string())
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+fn sort_members(members: &mut [Member]) {
+    members.sort_by(|left, right| left.name.cmp(&right.name));
+}
+
+fn member_kind(definition: &Definition) -> MemberKind {
+    if definition.kind == K::Trait {
+        MemberKind::Trait
+    } else if definition.kind == K::Enum {
+        MemberKind::Enum
+    } else {
+        MemberKind::Class
+    }
+}
+
+/// The call the checker resolved when `span` is the callable of that call.
+///
+/// A member callee keeps its own name at the end of its span, so `linalg` in
+/// `linalg.solve(a, b)` does not borrow the signature of `solve`.
+fn called_at(checked: &Checked, span: Span) -> Option<&ResolvedCall> {
+    checked.resolved_calls.values().find(|call| {
+        call.callee
+            .is_some_and(|callee| callee.start <= span.start && span.end == callee.end)
+    })
 }
 
 /// The deepest `Name` node at `offset`. A cursor that sits just after a name
@@ -376,13 +583,13 @@ mod tests {
         assert!(
             members
                 .iter()
-                .any(|member| member.name == "x" && !member.callable),
+                .any(|member| member.name == "x" && member.kind == MemberKind::Field),
             "{members:?}"
         );
         assert!(
             members
                 .iter()
-                .any(|member| member.name == "get" && member.callable),
+                .any(|member| member.name == "get" && member.kind == MemberKind::Method),
             "{members:?}"
         );
         // A receiver that resolves to the class is what a member list needs.

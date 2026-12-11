@@ -6,8 +6,8 @@ and completion. It runs the same checker as `kestrel check`, which means the
 editor reports what the command line reports.
 
 This is a second server. `kestrel serve` keeps the one-JSON-per-line protocol
-the VS Code extension uses today, and the extension moves to `kestrel lsp` in a
-later change. Nothing on this page applies to `kestrel serve`.
+the VS Code extension used before it moved, and still answers the extension's
+fallback path. Nothing else on this page applies to `kestrel serve`.
 
 ## Start it
 
@@ -30,7 +30,7 @@ client starts the process in.
 | `textDocument/formatting` | One edit replacing the document, or `null` |
 | `textDocument/documentSymbol` | The top-level declarations |
 | `textDocument/hover` | A signature and its `///` documentation |
-| `textDocument/completion` | Keywords, known names, and members after a dot |
+| `textDocument/completion` | Keywords, known names, import paths and exports, and members after a dot |
 | `shutdown`, `exit` | Stops answering, then ends the process with status 0 |
 
 The server answers a request it does not implement with `Method not found`, and
@@ -76,17 +76,42 @@ signature the checker inferred and the `///` block above the declaration. The
 server reads the documentation from the buffer that declares the name, so a name
 imported from another file shows its signature only.
 
+A call is answered from the overload the checker selected, so a library call
+such as `linalg.solve(A, b)` shows the parameter names and the concrete shape
+types the call resolved to, and the module name keeps the spelling that says
+which `solve` it is.
+
 Completion offers the language keywords and the names the checker knows: the
 values, functions, classes, traits and theorems in scope. After a dot it offers
-the fields and methods of the class the receiver resolves to. When the receiver
-does not resolve to a class, the server offers nothing rather than a guess.
+what the receiver before the dot names:
+
+- a value, the fields and methods of its class, including the methods a standard
+  module adds with `extend`;
+- a module alias from `import std.numeric.linalg as la`, the module's exports,
+  so `la.` lists `solve`, `svd` and the rest;
+- a type name, its static members, so `Normal.` lists `create` and the
+  distribution statics.
+
+When the receiver names none of these, the server offers nothing rather than a
+guess.
+
+Inside an `import` statement the list is the standard library instead of the
+program's names. `import std.numeric.` offers `std.numeric.linalg`,
+`std.numeric.stats`, `std.numeric.prob` and `std.numeric.ode`, a bare spelling
+such as `import json` offers the bare names the import resolution also accepts,
+and `import std.numeric.linalg.{` offers that module's exports. Every item
+carries the text edit that replaces what was typed, so accepting
+`std.numeric.linalg` from `import std.numeric.` rewrites the path rather than
+appending a second copy of it. The old `std.linalg`, `std.stats` and `std.prob`
+spellings are not offered: importing one reports the name that replaced it.
 
 The server does not check a buffer with a syntax error, because the checker
-needs a complete program. Completion after a dot is the exception: the server
-checks a copy of the buffer with a placeholder name after the dot, which leaves
-the receiver where it was and gives the checker a complete program to read.
-Hover and the rest of completion wait until the syntax closes again, while
-formatting and the outline keep working.
+needs a complete program. Two exceptions keep working on a half-written buffer:
+completion inside an import statement needs only the text, and completion after
+a dot checks a copy with a placeholder name after the dot, which leaves the
+receiver where it was and gives the checker a complete program to read. Hover
+and the rest of completion wait until the syntax closes again, while formatting
+and the outline keep working.
 
 ## Neovim
 

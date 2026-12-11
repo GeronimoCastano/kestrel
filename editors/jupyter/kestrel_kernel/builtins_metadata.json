@@ -1761,6 +1761,15 @@
       "module": "std.numeric.stats"
     },
     {
+      "name": "mean",
+      "signature": "std.numeric.stats.mean(xs : List[double]) : double or Error",
+      "parameters": [
+        "xs : List[double]"
+      ],
+      "documentation": "The arithmetic mean of a list. An empty list is an error.",
+      "module": "std.numeric.stats"
+    },
+    {
       "name": "variance",
       "signature": "std.numeric.stats.variance(source : Tensor[double, shape], axis : Int = all, ddof : Int = 0) : double or Tensor[double, shape]",
       "parameters": [
@@ -1772,6 +1781,15 @@
       "module": "std.numeric.stats"
     },
     {
+      "name": "variance",
+      "signature": "std.numeric.stats.variance(xs : List[double]) : double or Error",
+      "parameters": [
+        "xs : List[double]"
+      ],
+      "documentation": "The sample variance of a list, dividing by n - 1. Two values are the minimum; one value is an error.",
+      "module": "std.numeric.stats"
+    },
+    {
       "name": "stddev",
       "signature": "std.numeric.stats.stddev(source : Tensor[double, shape], axis : Int = all, ddof : Int = 0) : double or Tensor[double, shape]",
       "parameters": [
@@ -1780,6 +1798,15 @@
         "ddof : Int = 0"
       ],
       "documentation": "Population statistics by default. Rows are observations for covariance/correlation. Invalid axes, ddof and undefined correlations stop with a message.",
+      "module": "std.numeric.stats"
+    },
+    {
+      "name": "stddev",
+      "signature": "std.numeric.stats.stddev(xs : List[double]) : double or Error",
+      "parameters": [
+        "xs : List[double]"
+      ],
+      "documentation": "The square root of the list variance, so it has the same units as the values.",
       "module": "std.numeric.stats"
     },
     {

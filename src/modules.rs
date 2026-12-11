@@ -1549,7 +1549,43 @@ fn effectful(parameters: Vec<Type>, result: Type) -> Type {
     }
 }
 
-fn standard_module(name: &str) -> Option<Environment> {
+/// The standard modules the checker builds in Rust rather than from a `.kes`
+/// file, so `standard_module`'s match arms are their only declaration. A module
+/// whose names are hidden from import completion (an implementation module such
+/// as `std.image.rt`) stays out of this list and is still importable by hand.
+const NATIVE_MODULES: &[&str] = &[
+    "std.bytes",
+    "std.c",
+    "std.collections",
+    "std.core",
+    "std.fs",
+    "std.io",
+    "std.memory",
+    "std.math",
+    "std.process",
+    "std.python",
+    "std.rx",
+    "std.str",
+    "std.test",
+    "std.time",
+];
+
+/// Every standard module a program can import, sorted, for an editor's import
+/// completion. `standard_module` stays the authority: the test below resolves
+/// every name here, so a name that stops being a module fails the suite.
+pub(crate) fn standard_module_names() -> Vec<&'static str> {
+    let mut names = VIRTUAL_MODULES
+        .iter()
+        .map(|(name, _, _)| *name)
+        .collect::<Vec<_>>();
+    names.extend(NATIVE_MODULES.iter().copied());
+    names.extend(crate::numerical::MODULES.iter().copied());
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+pub(crate) fn standard_module(name: &str) -> Option<Environment> {
     if virtual_module(name).is_some() {
         return Some(virtual_environment(name));
     }
@@ -2377,4 +2413,42 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
         }
     }
     (environment, diagnostics)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The editor completes import paths from this list, so a name that does
+    /// not resolve would be offered and then refused by the checker. The
+    /// Numerics family is the reason the list exists: `std.numeric.*` has one
+    /// member per algorithm family, and an old `std.linalg` spelling must not
+    /// come back.
+    #[test]
+    fn every_offered_standard_module_resolves() {
+        let names = standard_module_names();
+        assert!(names.windows(2).all(|pair| pair[0] < pair[1]), "{names:?}");
+        for name in [
+            "std.numeric.linalg",
+            "std.numeric.stats",
+            "std.numeric.prob",
+            "std.numeric.ode",
+        ] {
+            assert!(names.contains(&name), "`{name}` is missing");
+        }
+        assert!(!names.contains(&"std.linalg"));
+        assert!(!names.contains(&"std.stats"));
+        assert!(!names.contains(&"std.prob"));
+        // The virtual names are their own table; the Rust-built modules are the
+        // ones a typo can strand, and they resolve without checking a `.kes` file.
+        for (name, _, _) in VIRTUAL_MODULES {
+            assert!(names.contains(&name), "`{name}` is missing");
+        }
+        for name in NATIVE_MODULES.iter().chain(crate::numerical::MODULES) {
+            assert!(
+                standard_module(name).is_some(),
+                "`{name}` is offered but does not resolve"
+            );
+        }
+    }
 }

@@ -61,6 +61,7 @@ const COMPLETION_INTERFACE: u64 = 8;
 const COMPLETION_MODULE: u64 = 9;
 const COMPLETION_ENUM: u64 = 13;
 const COMPLETION_KEYWORD: u64 = 14;
+const COMPLETION_CONSTANT: u64 = 21;
 
 /// LSP `DiagnosticSeverity` values.
 const DIAGNOSTIC_ERROR: u64 = 1;
@@ -359,7 +360,11 @@ impl Server {
                 "documentFormattingProvider": true,
                 "documentSymbolProvider": true,
                 "hoverProvider": true,
-                "completionProvider": {"triggerCharacters": [".", "(", ",", "\""]},
+                // A dot opens a member list, a brace a selective import's
+                // names and a quote a string literal. Typing a name triggers
+                // the editor's own suggestions, so no other character is worth
+                // a round trip.
+                "completionProvider": {"triggerCharacters": [".", "(", ",", "\"", "{"]},
                 "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             },
             "serverInfo": {"name": "kestrel", "version": env!("CARGO_PKG_VERSION")},
@@ -482,9 +487,10 @@ impl Server {
         })
     }
 
-    /// Keywords and the names the checker knows, or the members of the class a
-    /// receiver resolves to. After a dot there is no fallback: a member list is
-    /// shown only when the checker named the class.
+    /// The signatures the call at the cursor can take, from the overloads the
+    /// checker resolved, with the parameter the cursor is inside as the active
+    /// one. A call that is still being typed is closed on a copy of the text,
+    /// so the checker has a complete program to read.
     fn signature_help(&mut self, params: Option<&Value>) -> Value {
         let Some(uri) = document_uri(params) else {
             return Value::Null;
@@ -514,6 +520,10 @@ impl Server {
         json!({"signatures": signatures, "activeSignature": 0, "activeParameter": active})
     }
 
+    /// Keywords and the names the checker knows, an import's module path or
+    /// exports, or the members of the receiver before a dot. After a dot there
+    /// is no fallback: a member list is shown only when the checker can name
+    /// what stands before the dot.
     fn completion(&mut self, params: Option<&Value>) -> Value {
         let Some(uri) = document_uri(params) else {
             return json!({"isIncomplete": false, "items": []});
@@ -526,6 +536,10 @@ impl Server {
         };
         let source = SourceFile::new(uri, &text);
         let offset = position_to_offset(&source, position);
+        if let Some(context) = import_context(&text, offset) {
+            let items = import_items(&source, &context);
+            return json!({"isIncomplete": false, "items": items});
+        }
         if let Some(receiver) = member_receiver(&text, offset) {
             let items = self.members_after_dot(uri, &text, offset, receiver);
             return json!({"isIncomplete": false, "items": items});
@@ -781,21 +795,32 @@ fn is_record(parsed: &crate::Parsed, node: &Node) -> bool {
         .any(|child| child.kind == K::Modifier && parsed.source.slice(child.span) == "record")
 }
 
-/// The completion items for the class the receiver at `offset` resolves to.
+/// The completion items for the name the receiver at `offset` resolves to:
+/// a value's fields and methods, a module alias's exports or a type's statics.
 fn members_of(module: &ModuleCheck, offset: usize) -> Vec<Value> {
-    let Some(class) = hover::class_at(&module.parsed, &module.checked, offset) else {
-        return vec![];
-    };
-    hover::members_of(&module.checked, &class)
+    hover::members_at(&module.parsed, &module.checked, offset)
         .into_iter()
         .map(|member| {
             json!({
                 "label": member.name,
-                "kind": if member.callable { COMPLETION_METHOD } else { COMPLETION_FIELD },
+                "kind": member_completion_kind(member.kind),
                 "detail": member.text,
             })
         })
         .collect()
+}
+
+fn member_completion_kind(kind: hover::MemberKind) -> u64 {
+    match kind {
+        hover::MemberKind::Method => COMPLETION_METHOD,
+        hover::MemberKind::Field => COMPLETION_FIELD,
+        hover::MemberKind::Function => COMPLETION_FUNCTION,
+        hover::MemberKind::Constant => COMPLETION_CONSTANT,
+        hover::MemberKind::Class => COMPLETION_CLASS,
+        hover::MemberKind::Trait => COMPLETION_INTERFACE,
+        hover::MemberKind::Enum => COMPLETION_ENUM,
+        hover::MemberKind::Module => COMPLETION_MODULE,
+    }
 }
 
 fn completion_kind(kind: hover::NameKind) -> u64 {
@@ -807,6 +832,293 @@ fn completion_kind(kind: hover::NameKind) -> u64 {
         hover::NameKind::Enum => COMPLETION_ENUM,
         hover::NameKind::Module => COMPLETION_MODULE,
     }
+}
+
+/// What the cursor is writing when it sits inside an `import` statement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ImportContext {
+    /// A module path: the items are standard module names.
+    Module { typed: Span },
+    /// A name after a module path, as in `import std.json.en`: the items are
+    /// exports, inserted inside `{...}`.
+    Members { module: String, typed: Span },
+    /// Inside `{...}`: the items are the module's exported names.
+    Names {
+        module: String,
+        typed: Span,
+        selected: Vec<String>,
+    },
+    /// After `as`: an alias is being written, and no list is worth showing.
+    Alias,
+}
+
+/// The import statement the cursor is inside, or `None` when it is anywhere
+/// else. `import` is a statement keyword, so the search walks back to the last
+/// one whose statement is still open: the closing brace of a selective import
+/// ends it, and so does a newline outside braces.
+fn import_context(text: &str, offset: usize) -> Option<ImportContext> {
+    let before = text.get(..offset)?;
+    let (keyword, _) = before.rmatch_indices("import").find(|&(at, _)| {
+        let opens_a_word = before[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|character| !is_name_character(character));
+        let closes_a_word = before[at + 6..]
+            .chars()
+            .next()
+            .is_none_or(|character| !is_name_character(character));
+        opens_a_word && closes_a_word
+    })?;
+    let statement = keyword + 6;
+    let segment = &before[statement..];
+    // A string import names a C header or a Python module, a comment is not
+    // code, and a closed selective import has nothing left to offer.
+    if segment.contains('"') || segment.contains("//") || segment.contains('}') {
+        return None;
+    }
+    let open = open_brace(segment)?;
+    let Some(open) = open else {
+        return path_context(segment, statement, offset);
+    };
+    let module = canonical_module(segment[..open].trim_end_matches('.').trim())?;
+    let inside = &segment[open + 1..];
+    let parts = inside.split(',').collect::<Vec<_>>();
+    let (last, selected) = parts.split_last()?;
+    let last_start = statement + open + 1 + inside.len() - last.len();
+    let name = last.trim();
+    if !name.chars().all(is_path_character) {
+        return None;
+    }
+    let name_start = last_start + last.len() - last.trim_start().len();
+    Some(ImportContext::Names {
+        module: module.into(),
+        typed: Span::new(name_start, name_start + name.len()),
+        selected: selected
+            .iter()
+            .map(|part| part.trim().to_owned())
+            .filter(|part| !part.is_empty())
+            .collect(),
+    })
+}
+
+/// The byte index of the brace that is still open, `Some(None)` when the
+/// statement has no selective import, or `None` when a newline outside braces
+/// already ended the statement.
+fn open_brace(segment: &str) -> Option<Option<usize>> {
+    let mut open = None;
+    for (index, character) in segment.char_indices() {
+        match character {
+            '{' => {
+                if open.is_some() {
+                    return None;
+                }
+                open = Some(index);
+            }
+            '\n' | ';' if open.is_none() => return None,
+            _ => {}
+        }
+    }
+    Some(open)
+}
+
+/// The module path (or the name of an export) the cursor is writing when the
+/// statement has no open brace.
+fn path_context(segment: &str, statement: usize, offset: usize) -> Option<ImportContext> {
+    let trimmed = segment.trim_end();
+    if trimmed.split_whitespace().skip(1).any(|word| word == "as") {
+        return Some(ImportContext::Alias);
+    }
+    let written = path_suffix(trimmed);
+    let written_start = statement + trimmed.len() - written.len();
+    let typed = Span::new(written_start, written_start + written.len());
+    if written.is_empty() {
+        return Some(ImportContext::Module { typed });
+    }
+    if !written.chars().next().is_some_and(is_path_character) {
+        return None;
+    }
+    // A complete module path followed by a dot names that module's exports.
+    if let Some(core) = written.strip_suffix('.')
+        && let Some(module) = canonical_module(core)
+    {
+        return Some(ImportContext::Members {
+            module: module.into(),
+            typed: Span::new(offset, offset),
+        });
+    }
+    // A written path that already names a module is complete; the module names
+    // it prefixes are still offered, and nothing else is.
+    if canonical_module(written).is_some() {
+        return Some(ImportContext::Module { typed });
+    }
+    // `std.json.en` names the export `en` of `std.json`.
+    if let Some((module, name_start)) = module_prefix(written) {
+        let start = written_start + name_start;
+        return Some(ImportContext::Members {
+            module: module.into(),
+            typed: Span::new(start, start + written.len() - name_start),
+        });
+    }
+    Some(ImportContext::Module { typed })
+}
+
+/// The run of path characters that ends `text`, such as `std.numeric.` in
+/// `import std.numeric.`.
+fn path_suffix(text: &str) -> &str {
+    let mut start = text.len();
+    for (index, character) in text.char_indices().rev() {
+        if !is_path_character(character) {
+            break;
+        }
+        start = index;
+    }
+    &text[start..]
+}
+
+/// The standard module a dotted path starts with, and the byte where the rest
+/// of the path begins.
+fn module_prefix(written: &str) -> Option<(&'static str, usize)> {
+    written.match_indices('.').rev().find_map(|(index, _)| {
+        canonical_module(&written[..index]).map(|module| (module, index + 1))
+    })
+}
+
+/// The standard module a written path names, accepting the bare spelling the
+/// import resolution also accepts (`json` for `std.json`).
+fn canonical_module(name: &str) -> Option<&'static str> {
+    let names = crate::modules::standard_module_names();
+    if let Some(found) = names.iter().copied().find(|module| *module == name) {
+        return Some(found);
+    }
+    let qualified = format!("std.{name}");
+    names.into_iter().find(|module| *module == qualified)
+}
+
+fn is_path_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '.')
+}
+
+fn is_name_character(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
+/// The completion items for one import context.
+fn import_items(source: &SourceFile, context: &ImportContext) -> Vec<Value> {
+    match context {
+        ImportContext::Alias => vec![],
+        ImportContext::Module { typed } => module_path_items(source, *typed),
+        ImportContext::Members { module, typed } => {
+            imported_name_items(source, module, *typed, &[], true)
+        }
+        ImportContext::Names {
+            module,
+            typed,
+            selected,
+        } => imported_name_items(source, module, *typed, selected, false),
+    }
+}
+
+/// The standard module paths a written prefix can become. A path that does not
+/// start with `std` completes to the bare spelling, which the import resolution
+/// also accepts.
+fn module_path_items(source: &SourceFile, typed: Span) -> Vec<Value> {
+    let written = source.slice(typed);
+    let range = lsp_range(source, typed);
+    let mut items = vec![];
+    let mut push = |label: &str, module: &str| {
+        items.push(json!({
+            "label": label,
+            "kind": COMPLETION_MODULE,
+            "detail": module,
+            "filterText": label,
+            "textEdit": {"range": range, "newText": label},
+        }));
+    };
+    for name in crate::modules::standard_module_names() {
+        if written.starts_with("std") {
+            if name.starts_with(written) {
+                push(name, name);
+            }
+        } else if let Some(bare) = name.strip_prefix("std.")
+            && bare.starts_with(written)
+        {
+            push(bare, name);
+        }
+    }
+    if "std".starts_with(written) && !written.starts_with("std") {
+        push("std", "std");
+    }
+    items
+}
+
+/// The exported names of a standard module, filtered by the prefix before the
+/// cursor. Inside a selective import the items replace the partial name; after
+/// a module path they insert themselves in braces, as `import std.json.{encode}`.
+fn imported_name_items(
+    source: &SourceFile,
+    module: &str,
+    typed: Span,
+    selected: &[String],
+    braces: bool,
+) -> Vec<Value> {
+    let Some(environment) = crate::modules::standard_module(module) else {
+        return vec![];
+    };
+    let prefix = source.slice(typed);
+    let range = lsp_range(source, typed);
+    let mut items = vec![];
+    let mut push = |name: &str, detail: String, kind: u64| {
+        if !name.starts_with(prefix) || selected.iter().any(|chosen| chosen == name) {
+            return;
+        }
+        let insert = if braces {
+            format!("{{{name}}}")
+        } else {
+            name.to_owned()
+        };
+        items.push(json!({
+            "label": name,
+            "kind": kind,
+            "detail": detail,
+            "filterText": name,
+            "textEdit": {"range": range, "newText": insert},
+        }));
+    };
+    for (name, symbol) in &environment.values {
+        if name.contains('.') {
+            continue;
+        }
+        let kind = match &symbol.ty {
+            Type::Function(_) | Type::Overloaded(_) => COMPLETION_FUNCTION,
+            _ => COMPLETION_CONSTANT,
+        };
+        push(name, symbol.ty.to_string(), kind);
+    }
+    for (name, id) in &environment.names {
+        if name.contains('.') {
+            continue;
+        }
+        let kind = environment
+            .definitions
+            .get(id)
+            .map_or(COMPLETION_CLASS, |definition| {
+                if definition.kind == K::Trait {
+                    COMPLETION_INTERFACE
+                } else if definition.kind == K::Enum {
+                    COMPLETION_ENUM
+                } else {
+                    COMPLETION_CLASS
+                }
+            });
+        push(name, "class".into(), kind);
+    }
+    items.sort_by(|left, right| {
+        left["label"]
+            .as_str()
+            .unwrap_or_default()
+            .cmp(right["label"].as_str().unwrap_or_default())
+    });
+    items
 }
 
 /// The LSP diagnostic for one checker diagnostic.
@@ -881,9 +1193,15 @@ fn position_to_offset(source: &SourceFile, position: &Value) -> usize {
 }
 
 /// The byte offset of the name a completion after a dot would extend, when the
-/// cursor sits right after that dot and the receiver is a plain name.
+/// cursor sits after a dot and the receiver is a plain name. A partial member
+/// name after the dot is not part of the receiver, so `linalg.sol` still names
+/// `linalg`.
 fn member_receiver(text: &str, offset: usize) -> Option<usize> {
-    let before = text.get(..offset)?.strip_suffix('.')?;
+    let before = text.get(..offset)?;
+    let before =
+        before.trim_end_matches(|character: char| character.is_alphanumeric() || character == '_');
+    let before = before.trim_end_matches([' ', '\t']).strip_suffix('.')?;
+    // `value?.` unwraps before the dot reaches a member.
     let before = before.strip_suffix('?').unwrap_or(before);
     let start = before
         .char_indices()
@@ -1051,5 +1369,73 @@ mod tests {
         assert_eq!(member_receiver("f().", 4), None);
         assert_eq!(member_receiver("xs[0].", 6), None);
         assert_eq!(member_receiver("1.", 2), None);
+        // A partial member name is not part of the receiver, and neither is the
+        // property of a type name.
+        assert_eq!(member_receiver("linalg.sol", 10), Some(0));
+        let text = "let A := Tensor.ones((2, 2))\nA.T";
+        assert_eq!(
+            member_receiver(text, text.len()),
+            Some(text.rfind('A').unwrap())
+        );
+        assert_eq!(member_receiver("A. ", 3), Some(0));
+    }
+
+    #[test]
+    fn an_import_statement_is_where_the_cursor_is_writing() {
+        let text = "import std.numeric.";
+        assert_eq!(
+            import_context(text, text.len()),
+            Some(ImportContext::Module {
+                typed: Span::new(7, text.len())
+            })
+        );
+        let text = "import std.json as ";
+        assert_eq!(import_context(text, text.len()), Some(ImportContext::Alias));
+        let text = "import std.json.{}";
+        assert_eq!(import_context(text, text.len()), None);
+        let text = "import std.json.{";
+        assert_eq!(
+            import_context(text, text.len()),
+            Some(ImportContext::Names {
+                module: "std.json".into(),
+                typed: Span::new(text.len(), text.len()),
+                selected: vec![],
+            })
+        );
+        let text = "import std.numeric.linalg.{solve, ";
+        assert_eq!(
+            import_context(text, text.len()),
+            Some(ImportContext::Names {
+                module: "std.numeric.linalg".into(),
+                typed: Span::new(text.len(), text.len()),
+                selected: vec!["solve".into()],
+            })
+        );
+        let text = "import std.numeric.linalg.{sol";
+        assert_eq!(
+            import_context(text, text.len()),
+            Some(ImportContext::Names {
+                module: "std.numeric.linalg".into(),
+                typed: Span::new(text.len() - 3, text.len()),
+                selected: vec![],
+            })
+        );
+        // A complete module path followed by a dot names its exports.
+        let text = "import std.json.";
+        assert_eq!(
+            import_context(text, text.len()),
+            Some(ImportContext::Members {
+                module: "std.json".into(),
+                typed: Span::new(text.len(), text.len()),
+            })
+        );
+        // Outside an import statement, and after a foreign or closed one, there
+        // is no import context.
+        let text = "let x := std.";
+        assert_eq!(import_context(text, text.len()), None);
+        let text = "import c \"stdio.h\"\n";
+        assert_eq!(import_context(text, text.len()), None);
+        let text = "import std.numeric.linalg\nlet x := 1";
+        assert_eq!(import_context(text, text.len()), None);
     }
 }
