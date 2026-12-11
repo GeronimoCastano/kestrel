@@ -1,4 +1,5 @@
 record Label(text : String, size : Int)
+
 record Shape(label : Label, pair : (Int, String))
 async function shape(n : Int) : Shape = Shape(Label("shape", n), (n, "pair"))
 async function pair(n : Int) : (Int, String) = (n * 2, "tuple")
