@@ -301,7 +301,22 @@ function setupLanguageServer(context) {
     if (item.documentation) {
       found.documentation = new vscode.MarkdownString(hoverText(item.documentation));
     }
-    if (item.insertText) found.insertText = item.insertText;
+    // An import path inserts a whole module name over the typed prefix, and a
+    // selective-import name replaces only itself, so the server names the range
+    // to replace rather than letting the editor guess a word.
+    if (item.textEdit && item.textEdit.range) {
+      const edit = rangeFromLsp(item.textEdit.range);
+      found.range = new vscode.Range(
+        edit.start.line,
+        edit.start.character,
+        edit.end.line,
+        edit.end.character
+      );
+      found.insertText = item.textEdit.newText;
+    } else if (item.insertText) {
+      found.insertText = item.insertText;
+    }
+    if (item.filterText) found.filterText = item.filterText;
     if (item.sortText) found.sortText = item.sortText;
     return found;
   }
@@ -367,7 +382,7 @@ function setupLanguageServer(context) {
         return null;
       }
     }
-  }, '.'));
+  }, '.', '{'));
 
   register(vscode.languages.registerDocumentSymbolProvider(selector, {
     async provideDocumentSymbols(document) {

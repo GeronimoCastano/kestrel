@@ -267,6 +267,17 @@ fn probability_class(env: &mut Environment, distribution: &Distribution) {
     }
 }
 
+/// The standard modules `environment` answers for, in the order an editor
+/// lists them. `std.numeric.*` is one family even though each member is a
+/// separate import.
+pub(crate) const MODULES: &[&str] = &[
+    "std.mlrt",
+    "std.numeric.linalg",
+    "std.numeric.prob",
+    "std.numeric.stats",
+    "std.random",
+];
+
 pub(crate) fn environment(module: &str) -> Option<Environment> {
     let mut env = Environment::default();
     let tensor = crate::types::tensor_type(None);

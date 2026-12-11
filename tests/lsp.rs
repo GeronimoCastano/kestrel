@@ -551,3 +551,222 @@ fn completion_after_a_dot_lists_the_class_members() {
     );
     assert_eq!(client.finish(), 0);
 }
+
+/// The labels a completion response carries, in the order the server sent them.
+fn labels(response: &Value) -> Vec<String> {
+    response["result"]["items"]
+        .as_array()
+        .expect("a completion list")
+        .iter()
+        .map(|item| item["label"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn completion_inside_an_import_lists_the_module_paths() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "imports.kes");
+    let text = "import std.numeric.";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": text.len()},
+        }),
+    );
+    assert_eq!(
+        labels(&response),
+        vec![
+            "std.numeric.linalg",
+            "std.numeric.ode",
+            "std.numeric.prob",
+            "std.numeric.stats",
+        ]
+    );
+    // The edit replaces the path that was typed, so accepting it does not
+    // append a second copy of it.
+    let item = &response["result"]["items"][0];
+    assert_eq!(item["kind"], 9);
+    assert_eq!(item["textEdit"]["newText"], "std.numeric.linalg");
+    assert_eq!(
+        item["textEdit"]["range"],
+        json!({"start": {"line": 0, "character": 7}, "end": {"line": 0, "character": 19}})
+    );
+    // An old module name is not offered: the checker answers it with the name
+    // of its replacement.
+    let text = "import std.";
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": text}],
+        }),
+    );
+    let response = client.request(
+        3,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": text.len()},
+        }),
+    );
+    let found = labels(&response);
+    assert!(
+        found.contains(&"std.numeric.linalg".to_owned()),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|label| label == "std.linalg"),
+        "{found:?}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn completion_inside_a_selective_import_lists_the_exports() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "selective.kes");
+    let text = "import std.numeric.linalg.{";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": text.len()},
+        }),
+    );
+    let found = labels(&response);
+    for name in [
+        "solve",
+        "svd",
+        "pinv",
+        "leastSquares",
+        "LU",
+        "QR",
+        "SVD",
+        "Eigh",
+    ] {
+        assert!(
+            found.iter().any(|label| label == name),
+            "`{name}`: {found:?}"
+        );
+    }
+    // A selective import names exports, not keywords or the prelude's types.
+    assert!(!found.iter().any(|label| label == "function"), "{found:?}");
+    assert!(!found.iter().any(|label| label == "List"), "{found:?}");
+    // Already selected names are not offered again.
+    let text = "import std.numeric.linalg.{solve, ";
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": text}],
+        }),
+    );
+    let response = client.request(
+        3,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": text.len()},
+        }),
+    );
+    assert!(!labels(&response).iter().any(|label| label == "solve"));
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn completion_after_a_module_alias_lists_the_exports() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "alias.kes");
+    // The buffer ends in `la.`, so it has a syntax error; the members still
+    // come from the alias the import bound.
+    let text = "import std.numeric.linalg as la\n\nla.";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 3},
+        }),
+    );
+    let found = labels(&response);
+    for name in ["solve", "svd", "inverse", "LU", "QR"] {
+        assert!(
+            found.iter().any(|label| label == name),
+            "`{name}`: {found:?}"
+        );
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn completion_after_a_type_name_lists_the_static_members() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "statics.kes");
+    let text = "import std.numeric.prob.{Normal}\n\nNormal.";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 7},
+        }),
+    );
+    let found = labels(&response);
+    for name in ["create", "pdf", "logPdf", "cdf"] {
+        assert!(
+            found.iter().any(|label| label == name),
+            "`{name}`: {found:?}"
+        );
+    }
+    // A distribution's parameters are instance fields, not statics.
+    assert!(!found.iter().any(|label| label == "sigma"), "{found:?}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn hover_on_a_library_call_shows_the_overload_the_checker_selected() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "library-hover.kes");
+    let text = concat!(
+        "import std.numeric.linalg\n",
+        "let A := Tensor.ones((2, 2))\n",
+        "let x := linalg.solve(A, A)\n",
+    );
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 17}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(
+        value.contains("std.numeric.linalg.solve : (a : Tensor[double, (2, 2)], b : Tensor[double, (2, 2)]) -> Tensor[double, (2, 2)]"),
+        "{value}"
+    );
+    // The receiver still describes itself as the module it is.
+    let response = client.request(
+        3,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 9}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("linalg : module linalg"), "{value}");
+    assert_eq!(client.finish(), 0);
+}

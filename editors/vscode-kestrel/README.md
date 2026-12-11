@@ -33,9 +33,11 @@ extension runs both `kestrel lsp` and the command-line tools from that path.
 The compiler stays the source of truth for types, effects and ownership. The
 language server (`kestrel lsp`) answers diagnostics, hover, completion,
 formatting and document symbols; the extension answers signature help, go to
-definition, inlay hints, code actions and the proof state. Both read the same
-standard-library metadata, so a name completes and hovers the same way in
-either path.
+definition, inlay hints, code actions and the proof state. The extension's own
+providers read the same standard-library table, so with the server off the
+completion, hover and signature help for a library name are the ones the table
+describes; with it on, the checker's own answer wins, including the overload a
+call selected.
 
 ### Language server
 
