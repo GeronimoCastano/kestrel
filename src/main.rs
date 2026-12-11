@@ -526,7 +526,19 @@ fn run() -> Result<bool, String> {
         if project || tree || !paths.is_empty() || output.is_some() || emit_c.is_some() {
             return Err("notebook takes optional --root and --link.".into());
         }
-        return kestrel::session::run_notebook(&root, libraries);
+        // A cell whose value is a record runs that record's `html` method, and
+        // the standard modules that write one recurse deeply through the
+        // renderer. A debug build's frames are large enough that the main
+        // thread's stack, which the process cannot raise on macOS, can end in
+        // the middle of it, so the session runs on a thread that can.
+        let worker = std::thread::Builder::new()
+            .name("kestrel notebook".into())
+            .stack_size(64 * 1024 * 1024)
+            .spawn(move || kestrel::session::run_notebook(&root, libraries))
+            .map_err(|error| format!("Cannot start the notebook: {error}"))?;
+        return worker
+            .join()
+            .map_err(|_| "The notebook stopped unexpectedly.".to_string())?;
     }
     if command == "session" {
         if project || tree || !paths.is_empty() || output.is_some() || emit_c.is_some() {
