@@ -8,7 +8,7 @@
 use crate::{
     Parsed,
     checker::{Checked, Definition},
-    resolution::{Callable, ResolvedCall},
+    resolution::ResolvedCall,
     source::Span,
     syntax::{Node, SyntaxKind as K},
     types::Type,
@@ -77,11 +77,9 @@ pub fn signature_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Option
     if let Some(call) = called_at(checked, node.span) {
         // A library call has no declaration in the buffer to describe, and the
         // environment may hold several overloads, so the checker's own choice
-        // is the only exact answer.
-        let target = match &call.target {
-            Callable::Builtin(qualified) => qualified.clone(),
-            _ => name.clone(),
-        };
+        // is the only exact answer. The label is what a buffer writes, never the
+        // builtin's internal module name.
+        let target = call_name(parsed, &name, node.span, call);
         return Some(Signature {
             name: target.clone(),
             span: node.span,
@@ -108,6 +106,35 @@ pub fn class_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Option<Str
     }
     let name = parsed.source.slice(node.span);
     checked.environment.names.get(name).cloned()
+}
+
+/// The name to show for a call: the receiver's type when the checker knew one
+/// (`Tensor[double, (3, 2)].mean`), otherwise the receiver as the buffer spells
+/// it (`linalg.solve`), otherwise the name alone (`print`).
+fn call_name(parsed: &Parsed, name: &str, span: Span, call: &ResolvedCall) -> String {
+    if let Some(receiver) = &call.signature.receiver {
+        return format!("{receiver}.{name}");
+    }
+    match receiver_start(parsed, span) {
+        Some(start) => parsed.source.slice(Span::new(start, span.end)).to_owned(),
+        None => name.to_owned(),
+    }
+}
+
+/// The start of the receiver written before the dot in front of a call name,
+/// when the buffer spells one.
+fn receiver_start(parsed: &Parsed, span: Span) -> Option<usize> {
+    let before = parsed.source.text.get(..span.start)?;
+    let open = before.trim_end_matches([' ', '\t']).strip_suffix('.')?;
+    let mut start = None;
+    for (index, character) in open.char_indices().rev() {
+        if character.is_alphanumeric() || character == '_' || character == '.' {
+            start = Some(index);
+        } else {
+            break;
+        }
+    }
+    start
 }
 
 /// The `///` documentation of the declaration named `name`, in this buffer.

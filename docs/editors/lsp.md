@@ -80,7 +80,11 @@ imported from another file shows its signature only.
 A call is answered from the overload the checker selected, so a library call
 such as `linalg.solve(A, b)` shows the parameter names and the concrete shape
 types the call resolved to, and the module name keeps the spelling that says
-which `solve` it is.
+which `solve` it is. A static call keeps its receiver name, as in
+`Tensor.zeros`, and a method shows its receiver's type, as in
+`Tensor[double, (3, 2)].mean`. The builtin modules the checker files these
+under, such as `std.tensor`, are not names a buffer can import, so no hover
+shows them.
 
 Completion offers the language keywords and the names the checker knows: the
 values, functions, classes, traits and theorems in scope. After a dot it offers

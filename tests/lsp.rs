@@ -771,6 +771,48 @@ fn completion_after_a_type_name_lists_the_static_members() {
 }
 
 #[test]
+fn a_builtin_hover_names_the_callee_as_the_buffer_writes_it() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "builtin-hover.kes");
+    let text = concat!(
+        "let t : Tensor[double, (3, 2)] := Tensor.zeros((3, 2))\n",
+        "let mean := t.mean(axis = 0)\n",
+        "print(\"done\")\n",
+    );
+    client.open(&uri, text);
+    let cases = [
+        (
+            0,
+            43,
+            "Tensor.zeros : (shape : (Int, Int)) -> Tensor[double, (3, 2)]",
+        ),
+        (
+            1,
+            16,
+            "Tensor[double, (3, 2)].mean : (axis : Int) -> Tensor[double, (2,)]",
+        ),
+        (2, 2, "print : (value : String) -> void with Effects"),
+    ];
+    for (index, (line, character, expected)) in cases.iter().enumerate() {
+        let response = client.request(
+            index as u64 + 2,
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}),
+        );
+        let value = response["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(value.contains(expected), "expected `{expected}`: {value}");
+        // The builtin's internal module is not a name a buffer can write.
+        assert!(!value.contains("std.tensor"), "{value}");
+        assert!(!value.contains("std.core"), "{value}");
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn hover_on_a_library_call_shows_the_overload_the_checker_selected() {
     let directory = root();
     let mut client = Client::start(directory.path());
@@ -789,7 +831,7 @@ fn hover_on_a_library_call_shows_the_overload_the_checker_selected() {
     );
     let value = response["result"]["contents"]["value"].as_str().unwrap();
     assert!(
-        value.contains("std.numeric.linalg.solve : (a : Tensor[double, (2, 2)], b : Tensor[double, (2, 2)]) -> Tensor[double, (2, 2)]"),
+        value.contains("linalg.solve : (a : Tensor[double, (2, 2)], b : Tensor[double, (2, 2)]) -> Tensor[double, (2, 2)]"),
         "{value}"
     );
     // The receiver still describes itself as the module it is.
