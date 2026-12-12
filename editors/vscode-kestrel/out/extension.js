@@ -475,8 +475,19 @@ class KestrelCompletionProvider {
     this.languageServer = languageServer;
   }
 
+  // While the language server runs it answers first, with the checker's own
+  // names. The compiler-based completion fills what the server has no table
+  // for, such as `Tensor.fromArray`, so a member list survives a missing server
+  // answer instead of coming out empty.
   provideCompletionItems(document, position) {
-    if (this.languageServer && this.languageServer.active(document)) return null;
+    if (this.languageServer && this.languageServer.active(document)) {
+      return this.languageServer.completion(document, position)
+        .then(items => (items && items.length ? items : this.compilerCompletion(document, position)));
+    }
+    return this.compilerCompletion(document, position);
+  }
+
+  compilerCompletion(document, position) {
     // An import is a statement of this cell and its edit lands in the cell, so the
     // context stays cell-relative even when the cell has earlier cells above it.
     const importContext = kestrel.importContext(document.getText(), document.offsetAt(position));
@@ -2081,7 +2092,7 @@ function activate(context) {
     vscode.languages.registerCompletionItemProvider(
       selector,
       new KestrelCompletionProvider(languageServer),
-      '(', ',', '=', '.'
+      '(', ',', '=', '.', '{'
     ),
     vscode.languages.registerSignatureHelpProvider(
       selector,
@@ -2146,6 +2157,7 @@ function deactivate() {
 module.exports = {
   activate,
   deactivate,
+  KestrelCompletionProvider,
   proofStateHtml,
   toggleProofStateMath,
   escapeHtml,

@@ -333,6 +333,23 @@ function setupLanguageServer(context) {
     }
   }
 
+  // The items the server offers, or null when it has none. The compiler-based
+  // provider answers the cases the server has no table for, such as the static
+  // members of `Tensor`.
+  async function completion(document, position) {
+    if (!active(document)) return null;
+    try {
+      const result = await client.request('textDocument/completion', {
+        textDocument: { uri: document.uri.toString() },
+        position: { line: position.line, character: position.character }
+      });
+      const items = Array.isArray(result) ? result : (result && result.items) || [];
+      return items.length ? items.map(completionItem) : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
   function completionItem(item) {
     const name = COMPLETION_KINDS[item.kind] || 'Text';
     const kind = vscode.CompletionItemKind[name] === undefined
@@ -408,23 +425,6 @@ function setupLanguageServer(context) {
       }
     }
   }));
-
-  register(vscode.languages.registerCompletionItemProvider(selector, {
-    async provideCompletionItems(document, position) {
-      if (!active(document)) return null;
-      try {
-        const result = await client.request('textDocument/completion', {
-          textDocument: { uri: document.uri.toString() },
-          position: { line: position.line, character: position.character }
-        });
-        const items = Array.isArray(result) ? result : (result && result.items) || [];
-        if (!items.length) return null;
-        return items.map(completionItem);
-      } catch (error) {
-        return null;
-      }
-    }
-  }, '.', '{'));
 
   register(vscode.languages.registerDocumentSymbolProvider(selector, {
     async provideDocumentSymbols(document) {
@@ -509,6 +509,7 @@ function setupLanguageServer(context) {
   return {
     active,
     running,
+    completion,
     signatureHelp,
     onRunningChange(listener) {
       runningListeners.add(listener);

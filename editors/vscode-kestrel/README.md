@@ -36,8 +36,9 @@ signature help, formatting and document symbols. The extension answers go to
 definition, inlay hints, code actions, color swatches and the proof state,
 and it takes over signature help when the server is off. Both read the same
 standard-library table, so a completion or a hover for a library name names
-the same thing in either path; with the server on, the checker's own answer
-wins, including the overload a call selected.
+the same thing in either path. With the server on, the checker's own answer
+wins, including the overload a call selected, and the table fills a member list
+the checker has no entries for, such as `Tensor.fromArray`.
 
 ### Language server
 

@@ -49,7 +49,8 @@ The capabilities it advertises:
   `hierarchicalDocumentSymbolSupport` gets a `DocumentSymbol` list with a range
   for the declaration and a selection range for its name; every other client
   gets a flat `SymbolInformation` list.
-- `hoverProvider` and `completionProvider`, with `.` as the trigger character.
+- `hoverProvider` and `completionProvider`, triggered by `.`, `(`, `,`, `"`
+  and `{`.
 
 ## Diagnostics
 
@@ -93,7 +94,9 @@ what the receiver before the dot names:
   distribution statics.
 
 When the receiver names none of these, the server offers nothing rather than a
-guess.
+guess. The VS Code extension answers that case from its own table, so `Tensor.`
+still lists `fromArray` and the other statics the checker keeps outside its
+name environment.
 
 Inside an `import` statement the list is the standard library instead of the
 program's names. `import std.numeric.` offers `std.numeric.linalg`,

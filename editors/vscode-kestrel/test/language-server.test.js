@@ -212,7 +212,7 @@ function tick() {
     // The language server answers through the normal VS Code providers.
     const hover = await providers.hover.provideHover(document, { line: 0, character: 1 });
     assert.strictEqual(hover.contents.value.includes('function f'), true);
-    const completions = await providers.completion.provideCompletionItems(document, { line: 0, character: 1 });
+    const completions = await languageServer.completion(document, { line: 0, character: 1 });
     assert.strictEqual(completions[0].label, 'f');
     const symbols = await providers.symbols.provideDocumentSymbols(document);
     assert.strictEqual(symbols[0].name, 'f');
@@ -221,6 +221,14 @@ function tick() {
     assert.strictEqual(completions[0].insertText, 'f');
     assert.deepStrictEqual(completions[0].range.start, { line: 0, character: 0 });
     assert.deepStrictEqual(completions[0].range.end, { line: 0, character: 1 });
+
+    // No server items means no answer, so the compiler-based provider fills in.
+    const answer = client.request.bind(client);
+    client.request = (method, params) => (method === 'textDocument/completion'
+      ? Promise.resolve({ isIncomplete: false, items: [] })
+      : answer(method, params));
+    assert.strictEqual(await languageServer.completion(document, { line: 0, character: 1 }), null);
+    client.request = answer;
 
     // Signature help is the server's checked signature, with its active parameter.
     const help = await languageServer.signatureHelp(document, { line: 0, character: 2 });
