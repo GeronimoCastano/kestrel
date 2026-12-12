@@ -586,6 +586,20 @@ function shapeFrom(parts) {
 }
 
 // The shape written as a tuple argument: `(5, 6)` gives `(5, 6)`, and `(3,)` gives `(3,)`.
+// The literal dimensions of a shape tuple, negatives included, or null when the
+// argument is not a tuple of integer literals.
+function signedDimensions(argument) {
+  const value = argument.trim();
+  if (!value.startsWith('(') || !value.endsWith(')') || !balanced(value.slice(1, -1))) return null;
+  const parts = splitTopLevel(value.slice(1, -1)).map(part => part.trim()).filter(Boolean);
+  const dimensions = parts.map(part => {
+    const text = part.replace(/_/g, '');
+    if (!/^-?(?:0[xX][0-9a-fA-F]+|[0-9]+)$/.test(text)) return undefined;
+    try { return BigInt(text); } catch (_) { return undefined; }
+  });
+  return dimensions.every(dimension => dimension !== undefined) ? dimensions : null;
+}
+
 function shapeText(argument) {
   const value = argument.trim();
   if (!value.startsWith('(') || !value.endsWith(')') || !balanced(value.slice(1, -1))) return '';
@@ -961,6 +975,26 @@ function tensorMethodResult(receiver, name, raw, model, scope, depth) {
   if (['broadcastTo', 'reshape'].includes(name)) {
     const args = orderedArguments(raw, ['shape']);
     if (!args || args.length !== 1) return '';
+    // `reshape` settles one -1 dimension from the element count, as the checker does.
+    const dimensions = signedDimensions(args[0]);
+    if (dimensions) {
+      const missing = dimensions.filter(dimension => dimension === -1n).length;
+      if (dimensions.some(dimension => dimension < -1n) || missing > 1) return '';
+      // Nothing fixes a broadcast target, and the compiler refuses a -1 there.
+      if (name === 'broadcastTo' && missing) return '';
+      if (name === 'reshape' && missing) {
+        const source = tensorDimensions(receiver);
+        const literals = source && source.map(literalDimension);
+        if (!literals || literals.some(dimension => dimension === null)) return 'DynTensor[double]';
+        const count = literals.reduce((total, dimension) => total * dimension, 1n);
+        const others = dimensions
+          .filter(dimension => dimension !== -1n)
+          .reduce((total, dimension) => (total === null ? null : total * dimension), 1n);
+        if (others === null || others === 0n || count % others !== 0n) return '';
+        const settled = dimensions.map(dimension => (dimension === -1n ? count / others : dimension).toString());
+        return `Tensor[double, (${settled.join(', ')})]`;
+      }
+    }
     const shape = shapeText(args[0]);
     if (!shape) return 'DynTensor[double]';
     const target = shape === '()' ? [] : shape.slice(1, -1).split(',').map(p => p.trim()).filter(Boolean);

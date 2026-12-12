@@ -392,3 +392,28 @@ assert.strictEqual(
   'Int',
   'a local body still reads'
 );
+
+// `reshape` settles one -1 dimension from the element count, as the checker does.
+assert.strictEqual(
+  bindingTypes('let t : Tensor[double, (6,)] := Tensor.ones((6,))\nlet r := t.reshape((3, -1))\n').r,
+  'Tensor[double, (3, 2)]'
+);
+assert.strictEqual(
+  bindingTypes('let t : Tensor[double, (0,)] := Tensor.zeros((0,))\nlet r := t.reshape((3, -1))\n').r,
+  'Tensor[double, (3, 0)]'
+);
+assert.strictEqual(
+  bindingTypes('let t : Tensor[double, (7,)] := Tensor.ones((7,))\nlet r := t.reshape((3, -1))\n').r,
+  '',
+  'a count that does not divide leaves the result unknown'
+);
+assert.strictEqual(
+  bindingTypes('let t : Tensor[double, (6,)] := Tensor.ones((6,))\nlet r := t.reshape((-1, -1))\n').r,
+  '',
+  'two -1 dimensions leave the result unknown'
+);
+assert.strictEqual(
+  bindingTypes('let t : Tensor[double, (6,)] := Tensor.ones((6,))\nlet missing := -1\nlet r := t.reshape((3, missing))\n').r,
+  'DynTensor[double]',
+  'a shape built at run time settles there'
+);
