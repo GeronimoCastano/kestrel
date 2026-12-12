@@ -136,7 +136,7 @@ module's names and inserts the one you pick as a selective import.
 | `kestrel.useServer` | `true` | Keep one warm `kestrel serve` per package folder. |
 | `kestrel.inlayHints.parameterNames` | `always` | `always`, `cursorLine` or `off`. |
 | `kestrel.inlayHints.parameterNameStyle` | `equals` | `value = 3` or `value: 3`. |
-| `kestrel.inlayHints.types` | `true` | Inferred types after `let` and `var`. |
+| `kestrel.inlayHints.types` | `true` | Inferred types after `let` and `var`, and the result a function body gives. |
 | `kestrel.proofState.enabled` | `true` | Follow the cursor with the proof state. |
 | `kestrel.proofState.math` | `true` | Typeset propositions with TeX. |
 | `kestrel.expandSymbols` | `true` | Turn `\in` into `∈` when you type a space. |

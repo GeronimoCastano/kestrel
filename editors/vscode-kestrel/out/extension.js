@@ -1225,6 +1225,22 @@ class KestrelInlayHintsProvider {
       hint.paddingLeft = true;
       hints.push(hint);
     }
+    // A function that writes no result type shows the one its body gives, the
+    // way the compiler reads it.
+    for (const fn of options.types ? model.functions : []) {
+      if (fn.result || !fn.hasBody || fn.paramsClose < 0) continue;
+      const position = fn.paramsClose + 1;
+      if (position < start || position > end) continue;
+      const result = infer.inferredResult(fn, model, 0);
+      if (!result) continue;
+      const hint = new vscode.InlayHint(
+        document.positionAt(position),
+        `: ${result}`,
+        vscode.InlayHintKind.Type
+      );
+      hint.paddingLeft = true;
+      hints.push(hint);
+    }
     hints.push(...parameterNameHints);
     return hints;
   }

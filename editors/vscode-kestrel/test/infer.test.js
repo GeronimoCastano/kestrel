@@ -376,3 +376,19 @@ assert.strictEqual(
   'Int',
   'the body sees the declarations around the function'
 );
+
+// A declaration from another file keeps offsets in that file, so the editor
+// cannot read its body from this document's text.
+const local = kestrel.parseDocument('function local(x : Int) = x * 2\nlet a := local(1)\n');
+const foreign = kestrel.parseDocument('function gone(x : Int) = x * 2\n');
+const augmented = kestrel.withDeclarations(local, { functions: [foreign.functions[0]] });
+assert.strictEqual(
+  infer.inferredResult(augmented.functions.find(fn => fn.name === 'gone'), augmented, 0),
+  '',
+  'an imported body is not read from the wrong text'
+);
+assert.strictEqual(
+  infer.inferredResult(local.functions[0], local, 0),
+  'Int',
+  'a local body still reads'
+);

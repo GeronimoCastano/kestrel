@@ -117,6 +117,24 @@ const hints = inlayHints(providers, call, 0, call.length, demo).map(hint => hint
 assert(hints.includes('variables =') && hints.includes('initial =') && hints.includes('goal ='), `imported field hints: ${hints}`);
 const offered = labelsAt(providers, `${text}\nPro`, `${text}\nPro`.length, demo);
 assert(offered.includes('Problem'), 'imported type completion');
+// The model behind a document with project imports still knows the document's
+// own text, so an inferred result keeps its hint.
+const inferredText = `import planning.facts.{Fact}
+
+function xd(x : Int) {
+    return x * x
+}
+
+let x := xd(2)
+`;
+const inferredPath = write('heuristics/inferred.kes', inferredText);
+const inferredHints = inlayHints(providers, inferredText, 0, inferredText.length, inferredPath)
+  .map(hint => hint.label);
+assert.strictEqual(
+  inferredHints.filter(label => label === ': Int').length,
+  2,
+  `binding and function result hints with imports: ${inferredHints}`
+);
 const offerDocument = documentFor(`${text}\nPro`, demo);
 const problemItem = providers.completion
   .provideCompletionItems(offerDocument, offerDocument.positionAt(`${text}\nPro`.length))

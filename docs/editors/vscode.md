@@ -140,7 +140,7 @@ the extension's completions also run in notebooks.
 | `kestrel.useServer` | `true` | Keep one `kestrel serve` per package |
 | `kestrel.useLanguageServer` | `true` | Use `kestrel lsp` for diagnostics, hover, completion and formatting; off falls back to the extension's own providers |
 | `kestrel.inlayHints.parameterNames` | `always` | `always`, `cursorLine` or `off` |
-| `kestrel.inlayHints.types` | `true` | Inferred types after `let` |
+| `kestrel.inlayHints.types` | `true` | Inferred types after `let`, and the result a function body gives |
 | `kestrel.proofState.enabled` | `true` | Show the proof state view |
 | `kestrel.proofState.math` | `true` | Typeset propositions with TeX |
 | `kestrel.expandSymbols` | `true` | Turn `\in` into `∈` when you type a space |

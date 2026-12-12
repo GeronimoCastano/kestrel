@@ -5,6 +5,7 @@
 
 const assert = require('assert');
 const { loadExtension, labelsAt, hoverAt, signatureAt, inlayHints } = require('../test-support/harness');
+const kestrel = require('../out/kestrel');
 
 const configuration = {};
 const { providers } = loadExtension(configuration);
@@ -377,4 +378,61 @@ const inferredHover = hover(inferredResult, 'x :=', 1);
 assert(
   inferredHover.contents.value.includes('x : Int'),
   `inferred binding hover: ${inferredHover.contents.value}`
+);
+
+// A function that writes no result type shows the one its body gives, in gray
+// after the parameter list.
+function offsetPosition(source, offset) {
+  const before = source.slice(0, offset);
+  return `${before.split('\n').length - 1}:${offset - (before.lastIndexOf('\n') + 1)}`;
+}
+function functionResultHint(source, index = 0) {
+  const fn = kestrel.parseDocument(source).functions[index];
+  const at = offsetPosition(source, fn.paramsClose + 1);
+  return inlayHints(providers, source).find(hint =>
+    hint.kind === 1 && hint.label.startsWith(': ')
+      && `${hint.position.line}:${hint.position.character}` === at
+  );
+}
+assert.strictEqual(
+  functionResultHint('function xd(x : Int) {\n    return x * x\n}\n')?.label,
+  ': Int',
+  'a block body gives its result'
+);
+assert.strictEqual(
+  functionResultHint('function twice(n : Int) = n * 2\n')?.label,
+  ': Int',
+  'an expression body gives its result'
+);
+assert.strictEqual(
+  functionResultHint('function twice(n : Int) : Int = n * 2\n'),
+  undefined,
+  'a written result gets no hint'
+);
+assert.strictEqual(
+  functionResultHint('function log() {\n    print(1)\n}\n')?.label,
+  ': void',
+  'a body with no return gives void'
+);
+assert.strictEqual(
+  functionResultHint('function loop() = loop()\n'),
+  undefined,
+  'a recursive result stays unknown'
+);
+assert.strictEqual(
+  functionResultHint('async function square(n : Int) = n * n\n'),
+  undefined,
+  'an async body has no plain result'
+);
+const method = `class Box {
+    final value : Int
+    new(value : Int) { this.value = value }
+    public function doubled() = this.value * 2
+}
+`;
+assert.strictEqual(functionResultHint(method)?.label, ': Int', 'a method body sees this');
+assert.strictEqual(
+  functionResultHint('function f() {\n    let n := 1\n    return n\n}\n')?.label,
+  ': Int',
+  'a return reads the locals before it'
 );

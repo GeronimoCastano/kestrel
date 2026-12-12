@@ -263,23 +263,25 @@ function functionResult(fn) {
 const inferredResults = new WeakMap();
 const inferringResults = new Set();
 
-// The names visible where the body starts: the function's parameters and the
-// declarations around it.
-function parameterScope(fn, model) {
+// The names visible at an offset in the body: the function's parameters, the
+// declarations around it, the locals before the offset, and `this` in a method.
+function bodyScope(fn, model, offset) {
   const scope = new Map();
   if (model.text) {
-    for (const [name, entry] of localTypes(model.text, fn.bodyStart, model)) {
+    for (const [name, entry] of localTypes(model.text, offset, model)) {
       if (entry.type) scope.set(name, entry.type);
     }
   }
   for (const parameter of fn.parameters || []) {
     if (parameter.name && parameter.type) scope.set(parameter.name, parameter.type);
   }
+  if (fn.owner) scope.set('this', fn.owner);
   return scope;
 }
 
-// The expressions a block body returns, in source order. Strings are blanked
-// before the scan so the word inside one does not count.
+// The expressions a block body returns, in source order, each with the offset
+// of its first character. Strings are blanked before the scan so the word
+// inside one does not count.
 function returnedExpressions(body) {
   const clean = kestrel.sanitize(body);
   const expressions = [];
@@ -298,8 +300,9 @@ function returnedExpressions(body) {
       } else if (depth === 0 && (current === ';' || current === '\n')) break;
       end += 1;
     }
-    const expression = body.slice(start, end).trim();
-    if (expression) expressions.push(expression);
+    const raw = body.slice(start, end);
+    const expression = raw.trim();
+    if (expression) expressions.push({ expression, offset: start + raw.indexOf(expression) });
   }
   return expressions;
 }
@@ -308,6 +311,9 @@ function inferredResult(fn, model, depth) {
   const written = functionResult(fn);
   if (written) return written;
   if (!fn.hasBody || fn.async || !fn.bodyText || !model || !model.text) return '';
+  // An imported declaration keeps offsets in its own file, so its body is not a
+  // slice of this text and there is nothing here to read.
+  if (model.text.slice(fn.bodyStart, fn.bodyStart + fn.bodyText.length) !== fn.bodyText) return '';
   if (depth > MAX_DEPTH) return '';
   const hit = inferredResults.get(fn);
   if (hit !== undefined) return hit;
@@ -315,20 +321,21 @@ function inferredResult(fn, model, depth) {
   if (inferringResults.has(fn)) return '';
   inferringResults.add(fn);
   try {
-    const scope = parameterScope(fn, model);
-    const body = fn.bodyText.trim();
+    const body = fn.bodyText;
     let result = '';
-    if (body.startsWith('{')) {
+    if (body.trimStart().startsWith('{')) {
       const returns = returnedExpressions(body);
       if (returns.length === 0) {
         result = 'void';
       } else {
-        const types = returns.map(part => infer(part, model, scope, depth + 1));
+        // Each return reads the locals declared before it.
+        const types = returns.map(part => infer(part.expression, model,
+          bodyScope(fn, model, fn.bodyStart + part.offset), depth + 1));
         const unique = [...new Set(types)];
         result = types.every(Boolean) && unique.length === 1 && !unresolved(unique[0]) ? unique[0] : '';
       }
     } else {
-      const type = infer(body, model, scope, depth + 1);
+      const type = infer(body.trim(), model, bodyScope(fn, model, fn.bodyStart), depth + 1);
       result = type && !unresolved(type) ? type : '';
     }
     if (result) inferredResults.set(fn, result);
@@ -1886,6 +1893,7 @@ module.exports = { typeChain, metadataParent,
   loopBindings,
   inferredBindings,
   infer,
+  inferredResult,
   localTypes,
   enclosingFunction,
   splitTopLevel,

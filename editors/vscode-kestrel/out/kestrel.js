@@ -1247,7 +1247,8 @@ function withDeclarations(model, additions) {
     types: [...classes, ...aliases],
     constants: [...model.constants, ...(additions.constants || [])],
     aliases,
-    theorems: [...model.theorems, ...(additions.theorems || [])]
+    theorems: [...model.theorems, ...(additions.theorems || [])],
+    text: model.text
   });
 }
 
