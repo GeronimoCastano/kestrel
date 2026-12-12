@@ -833,6 +833,186 @@
       "documentation": ""
     },
     {
+      "name": "milliseconds",
+      "signature": "Duration.milliseconds() : double",
+      "parameters": [],
+      "module": "std.units",
+      "receiver": "Duration",
+      "documentation": ""
+    },
+    {
+      "name": "add",
+      "signature": "Duration.add(other : Duration) : Duration",
+      "parameters": [
+        "other : Duration"
+      ],
+      "module": "std.units",
+      "receiver": "Duration",
+      "documentation": ""
+    },
+    {
+      "name": "subtract",
+      "signature": "Duration.subtract(other : Duration) : Duration",
+      "parameters": [
+        "other : Duration"
+      ],
+      "module": "std.units",
+      "receiver": "Duration",
+      "documentation": ""
+    },
+    {
+      "name": "multiply",
+      "signature": "Duration.multiply(scale : double) : Duration",
+      "parameters": [
+        "scale : double"
+      ],
+      "module": "std.units",
+      "receiver": "Duration",
+      "documentation": ""
+    },
+    {
+      "name": "rightMultiply",
+      "signature": "Duration.rightMultiply(scale : double) : Duration",
+      "parameters": [
+        "scale : double"
+      ],
+      "module": "std.units",
+      "receiver": "Duration",
+      "documentation": ""
+    },
+    {
+      "name": "divide",
+      "signature": "Duration.divide(scale : double) : Duration",
+      "parameters": [
+        "scale : double"
+      ],
+      "module": "std.units",
+      "receiver": "Duration",
+      "documentation": ""
+    },
+    {
+      "name": "negate",
+      "signature": "Duration.negate() : Duration",
+      "parameters": [],
+      "module": "std.units",
+      "receiver": "Duration",
+      "documentation": ""
+    },
+    {
+      "name": "duration",
+      "signature": "std.units.duration(milliseconds : double) : Duration",
+      "parameters": [
+        "milliseconds : double"
+      ],
+      "module": "std.units",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "degrees",
+      "signature": "Angle.degrees() : double",
+      "parameters": [],
+      "module": "std.units",
+      "receiver": "Angle",
+      "documentation": ""
+    },
+    {
+      "name": "add",
+      "signature": "Angle.add(other : Angle) : Angle",
+      "parameters": [
+        "other : Angle"
+      ],
+      "module": "std.units",
+      "receiver": "Angle",
+      "documentation": ""
+    },
+    {
+      "name": "subtract",
+      "signature": "Angle.subtract(other : Angle) : Angle",
+      "parameters": [
+        "other : Angle"
+      ],
+      "module": "std.units",
+      "receiver": "Angle",
+      "documentation": ""
+    },
+    {
+      "name": "multiply",
+      "signature": "Angle.multiply(scale : double) : Angle",
+      "parameters": [
+        "scale : double"
+      ],
+      "module": "std.units",
+      "receiver": "Angle",
+      "documentation": ""
+    },
+    {
+      "name": "rightMultiply",
+      "signature": "Angle.rightMultiply(scale : double) : Angle",
+      "parameters": [
+        "scale : double"
+      ],
+      "module": "std.units",
+      "receiver": "Angle",
+      "documentation": ""
+    },
+    {
+      "name": "divide",
+      "signature": "Angle.divide(scale : double) : Angle",
+      "parameters": [
+        "scale : double"
+      ],
+      "module": "std.units",
+      "receiver": "Angle",
+      "documentation": ""
+    },
+    {
+      "name": "negate",
+      "signature": "Angle.negate() : Angle",
+      "parameters": [],
+      "module": "std.units",
+      "receiver": "Angle",
+      "documentation": ""
+    },
+    {
+      "name": "degrees",
+      "signature": "std.units.degrees(value : double) : Angle",
+      "parameters": [
+        "value : double"
+      ],
+      "module": "std.units",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "radians",
+      "signature": "std.units.radians(value : double) : Angle",
+      "parameters": [
+        "value : double"
+      ],
+      "module": "std.units",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "Duration",
+      "type": true,
+      "module": "std.units",
+      "gated": true,
+      "signature": "record Duration",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Angle",
+      "type": true,
+      "module": "std.units",
+      "gated": true,
+      "signature": "record Angle",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "zero",
       "signature": "Complex.zero() : Complex",
       "parameters": [],
@@ -15976,6 +16156,16 @@
       "names": [
         "Parsed",
         "parse"
+      ]
+    },
+    {
+      "path": "std.units",
+      "names": [
+        "Angle",
+        "Duration",
+        "degrees",
+        "duration",
+        "radians"
       ]
     },
     {

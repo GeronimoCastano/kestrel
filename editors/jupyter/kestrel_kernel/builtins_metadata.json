@@ -688,6 +688,16 @@
       ]
     },
     {
+      "path": "std.units",
+      "names": [
+        "Angle",
+        "Duration",
+        "degrees",
+        "duration",
+        "radians"
+      ]
+    },
+    {
       "path": "std.math.symbolic",
       "names": [
         "Expr",
@@ -2602,6 +2612,33 @@
       ],
       "documentation": "",
       "module": "std.args"
+    },
+    {
+      "name": "duration",
+      "signature": "std.units.duration(milliseconds : double) : Duration",
+      "parameters": [
+        "milliseconds : double"
+      ],
+      "documentation": "",
+      "module": "std.units"
+    },
+    {
+      "name": "degrees",
+      "signature": "std.units.degrees(value : double) : Angle",
+      "parameters": [
+        "value : double"
+      ],
+      "documentation": "",
+      "module": "std.units"
+    },
+    {
+      "name": "radians",
+      "signature": "std.units.radians(value : double) : Angle",
+      "parameters": [
+        "value : double"
+      ],
+      "documentation": "",
+      "module": "std.units"
     },
     {
       "name": "calibrationCurve",
@@ -19680,6 +19717,142 @@
         "parameters": [],
         "documentation": "",
         "module": "std.args"
+      }
+    ],
+    "Duration": [
+      {
+        "name": "milliseconds",
+        "receiver": "Duration",
+        "signature": "Duration.milliseconds() : double",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "add",
+        "receiver": "Duration",
+        "signature": "Duration.add(other : Duration) : Duration",
+        "parameters": [
+          "other : Duration"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "subtract",
+        "receiver": "Duration",
+        "signature": "Duration.subtract(other : Duration) : Duration",
+        "parameters": [
+          "other : Duration"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "multiply",
+        "receiver": "Duration",
+        "signature": "Duration.multiply(scale : double) : Duration",
+        "parameters": [
+          "scale : double"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "rightMultiply",
+        "receiver": "Duration",
+        "signature": "Duration.rightMultiply(scale : double) : Duration",
+        "parameters": [
+          "scale : double"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "divide",
+        "receiver": "Duration",
+        "signature": "Duration.divide(scale : double) : Duration",
+        "parameters": [
+          "scale : double"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "negate",
+        "receiver": "Duration",
+        "signature": "Duration.negate() : Duration",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.units"
+      }
+    ],
+    "Angle": [
+      {
+        "name": "degrees",
+        "receiver": "Angle",
+        "signature": "Angle.degrees() : double",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "add",
+        "receiver": "Angle",
+        "signature": "Angle.add(other : Angle) : Angle",
+        "parameters": [
+          "other : Angle"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "subtract",
+        "receiver": "Angle",
+        "signature": "Angle.subtract(other : Angle) : Angle",
+        "parameters": [
+          "other : Angle"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "multiply",
+        "receiver": "Angle",
+        "signature": "Angle.multiply(scale : double) : Angle",
+        "parameters": [
+          "scale : double"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "rightMultiply",
+        "receiver": "Angle",
+        "signature": "Angle.rightMultiply(scale : double) : Angle",
+        "parameters": [
+          "scale : double"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "divide",
+        "receiver": "Angle",
+        "signature": "Angle.divide(scale : double) : Angle",
+        "parameters": [
+          "scale : double"
+        ],
+        "documentation": "",
+        "module": "std.units"
+      },
+      {
+        "name": "negate",
+        "receiver": "Angle",
+        "signature": "Angle.negate() : Angle",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.units"
       }
     ],
     "CartLayout": [
