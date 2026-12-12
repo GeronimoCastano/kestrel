@@ -7567,13 +7567,22 @@ impl Checker<'_> {
             self.bounds.extend(definition.bounds.clone());
         }
         self.validate_type(node, &Type::Function(signature.clone()));
+        // A parameter without a type already explains why the body gives no
+        // result, so that error is not repeated for the result.
         if node.kind == K::Function
             && node.child(K::ReturnType).is_none()
             && *signature.result == Type::Invalid
+            && signature
+                .parameters
+                .iter()
+                .all(|parameter| parameter.ty != Type::Invalid)
         {
-            self.error(node, "E_SIGNATURE_ANNOTATION",
-                "This function's return type could not be inferred.",
-                "Write `: Type` before the body; recursive or ambiguous results need an annotation.");
+            self.error(
+                node,
+                "E_SIGNATURE_ANNOTATION",
+                "This function needs an explicit return type. The compiler could not infer one from the body.",
+                "Write `: Type` before the body. Recursion, an empty collection, `None`, and branches with different types need one.",
+            );
         }
         let body = function_body(node);
         if self.modifier(node, "infer")

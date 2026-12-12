@@ -231,6 +231,39 @@ relay()
         "function value() = []\nlet xs : List[Int] = value()",
         "E_SIGNATURE_ANNOTATION",
     );
+    // The result error asks for the annotation and says why a body can fail to
+    // settle one.
+    let result = checked("function value() = value()");
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "E_SIGNATURE_ANNOTATION")
+        .expect("a signature diagnostic");
+    assert!(
+        diagnostic.message.contains("needs an explicit return type"),
+        "{}",
+        diagnostic.message
+    );
+    assert!(
+        diagnostic
+            .hint
+            .as_deref()
+            .is_some_and(|hint| hint.contains("Recursion")),
+        "{:?}",
+        diagnostic.hint
+    );
+    // An untyped parameter is the cause; the result error does not repeat it.
+    let result = checked("function f(x) = x");
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "E_SIGNATURE_ANNOTATION")
+            .count(),
+        1,
+        "{:#?}",
+        result.diagnostics
+    );
     refuses(
         "trait Abstract { function missing() }",
         "E_SIGNATURE_ANNOTATION",
