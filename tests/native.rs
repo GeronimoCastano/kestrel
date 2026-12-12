@@ -9284,3 +9284,22 @@ print(f"{walk(Link(5, "a"), 3)} {walk(Link(5, "a"), 9)} {last(Link(4, "a"))}")
         "true false a^^^\n"
     );
 }
+
+#[test]
+fn a_native_failure_names_the_kestrel_function() {
+    // The base case is missing, so clang's -Winfinite-recursion stops the build.
+    let program =
+        lower("function fib(n : Int) : Int {\n    return n * fib(n - 1)\n}\nprint(fib(10))\n");
+    let directory = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let error = native::build(&program, &directory.path().join("fib")).unwrap_err();
+    // An older clang may not warn at all; the rewriting has its own unit tests.
+    if !error.contains("program.c:") {
+        return;
+    }
+    assert!(error.contains("native.kes:1:1"), "{error}");
+    assert!(error.contains("(in function `fib`)"), "{error}");
+    assert!(
+        !error.contains(".kestrel-build-"),
+        "the staging folder is gone: {error}"
+    );
+}

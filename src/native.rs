@@ -2769,6 +2769,7 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
             }
             let mut function = Function {
                 name: format!("task_{id}"),
+                origin: None,
                 parameters: vec![],
                 result: *result,
                 locals: vec![],
@@ -3298,6 +3299,68 @@ fn compiler_messages(output: &std::process::Output) -> String {
     text
 }
 
+/// The line of each `k_fn_<index>` definition in the generated C, in the order
+/// the emitter writes them.
+fn function_definitions(source: &str) -> Vec<(usize, usize)> {
+    let mut found = vec![];
+    for (number, line) in source.lines().enumerate() {
+        let Some(rest) = line.strip_prefix("static ") else {
+            continue;
+        };
+        let Some(open) = rest.find(" k_fn_") else {
+            continue;
+        };
+        if !line.ends_with(" {") {
+            continue;
+        }
+        let digits = &rest[open + " k_fn_".len()..];
+        let digits = digits.split('(').next().unwrap_or("");
+        if let Ok(index) = digits.parse::<usize>() {
+            found.push((number + 1, index));
+        }
+    }
+    found
+}
+
+/// Rewrite a compiler message about the generated C as the Kestrel declaration
+/// it points into. A diagnostic in the runtime or in a synthesized function has
+/// no declaration to name, so its path loses the staging folder and keeps the
+/// C line.
+fn rewrite_compiler_output(
+    text: &str,
+    c_path: &str,
+    definitions: &[(usize, usize)],
+    origins: &[Option<(&crate::core::Location, &str)>],
+) -> String {
+    let mut result = String::with_capacity(text.len());
+    for line in text.lines() {
+        let mapped = line
+            .strip_prefix(c_path)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .and_then(|rest| {
+                let (number, rest) = rest.split_once(':')?;
+                let (column, message) = rest.split_once(':')?;
+                let number: usize = number.parse().ok()?;
+                column.parse::<usize>().ok()?;
+                let (_, index) = definitions
+                    .iter()
+                    .take_while(|(start, _)| *start <= number)
+                    .last()?;
+                let (origin, name) = origins.get(*index)?.as_ref()?;
+                Some(format!(
+                    "{}:{}:{}:{} (in function `{name}`)",
+                    origin.file, origin.line, origin.column, message
+                ))
+            });
+        match mapped {
+            Some(mapped) => result.push_str(&mapped),
+            None => result.push_str(&line.replace(c_path, "program.c")),
+        }
+        result.push('\n');
+    }
+    result
+}
+
 /// Clang flags every C compile shares. Windows Clang has no -pthread: threads come from
 /// the Win32 API there.
 pub fn thread_flags() -> &'static [&'static str] {
@@ -3330,7 +3393,7 @@ pub fn build(program: &Program, destination: &Path) -> Result<(), String> {
     let temp = TemporaryDirectory::new(parent).map_err(|e| e.to_string())?;
     let c_path = temp.path.join("program.c");
     let binary = executable_path(&temp.path.join("program"));
-    fs::write(&c_path, source).map_err(|e| e.to_string())?;
+    fs::write(&c_path, &source).map_err(|e| e.to_string())?;
     let includes = program
         .c_include_dirs
         .iter()
@@ -3392,7 +3455,21 @@ pub fn build(program: &Program, destination: &Path) -> Result<(), String> {
         .output()
         .map_err(|e| missing_clang(&e))?;
     if !output.status.success() {
-        let detail = compiler_messages(&output);
+        let detail = rewrite_compiler_output(
+            &compiler_messages(&output),
+            &c_path.display().to_string(),
+            &function_definitions(&source),
+            &program
+                .functions
+                .iter()
+                .map(|function| {
+                    function
+                        .origin
+                        .as_ref()
+                        .map(|origin| (origin, function.name.as_str()))
+                })
+                .collect::<Vec<_>>(),
+        );
         let hint = if detail.contains("Undefined symbols")
             || detail.contains("undefined reference")
             || detail.contains("unresolved external symbol")
@@ -6246,3 +6323,58 @@ include!("native_tensor.rs");
 
 include!("native_numerical.rs");
 include!("native_variable.rs");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{core::Location, source::Span};
+
+    fn origin(file: &str, line: usize, column: usize) -> Location {
+        Location {
+            span: Span::new(0, 10),
+            file: file.to_owned(),
+            line,
+            column,
+            expression: "function fib".into(),
+        }
+    }
+
+    #[test]
+    fn definitions_are_found_in_emission_order() {
+        let source = concat!(
+            "static int64_t k_fn_0(void);\n",
+            "static void k_tail_1(KTail_0 *k_state);\n",
+            "static int64_t k_fn_0(void) {\n",
+            "    return 0;\n",
+            "}\n",
+            "static int64_t k_fn_1(int64_t v0) {\n",
+        );
+        assert_eq!(function_definitions(source), vec![(3, 0), (6, 1)]);
+    }
+
+    #[test]
+    fn a_compiler_message_names_the_kestrel_declaration() {
+        let fib = origin("hello.kes", 1, 1);
+        let origins = vec![None, Some((&fib, "fib"))];
+        let c_path = "/tmp/.kestrel-build-9-0/.kestrel-build-9-1/program.c";
+        let text = format!(
+            "{c_path}:12:35: error: all paths through this function will call itself\n \
+             12 | static int64_t k_fn_1(int64_t v0) {{\n\
+             {c_path}:1:1: warning: in the runtime\n\
+             1 error generated.\n"
+        );
+        let rewritten = rewrite_compiler_output(&text, c_path, &[(12, 1)], &origins);
+        assert!(
+            rewritten.contains(
+                "hello.kes:1:1: error: all paths through this function will call itself (in function `fib`)"
+            ),
+            "{rewritten}"
+        );
+        // A diagnostic outside every function keeps its C line, without the staging folder.
+        assert!(
+            rewritten.contains("program.c:1:1: warning: in the runtime"),
+            "{rewritten}"
+        );
+        assert!(!rewritten.contains(".kestrel-build-"), "{rewritten}");
+    }
+}

@@ -390,6 +390,9 @@ pub struct Local {
 #[derive(Clone, Debug)]
 pub struct Function {
     pub name: String,
+    /// Where the declaration sits, so a compiler message about the generated C
+    /// names the Kestrel function instead of `k_fn_<index>`.
+    pub origin: Option<Location>,
     pub parameters: Vec<(Slot, Ty, Passing)>,
     pub result: Ty,
     pub locals: Vec<Local>,
@@ -2771,7 +2774,7 @@ impl<'a> Compiler<'a> {
     }
     fn build_function(&mut self, pending: &Pending) -> Result<Function> {
         let definition = &pending.definition;
-        let name = definition
+        let declared = definition
             .node
             .child(K::Name)
             .map(|node| {
@@ -2782,6 +2785,11 @@ impl<'a> Compiler<'a> {
             })
             .unwrap_or("function")
             .to_owned();
+        // A compiler message names the declaration the way a buffer writes it.
+        let name = match &pending.receiver {
+            Some((owner, _)) => format!("{owner}.{declared}"),
+            None => declared,
+        };
         let result = pending.native_result;
         let invariants = if pending.skip_invariants {
             vec![]
@@ -2796,6 +2804,8 @@ impl<'a> Compiler<'a> {
             result,
             false,
         );
+        let origin = builder.location(&definition.node);
+        builder.origin = Some(origin);
         let constructor = definition.node.kind == K::Constructor;
         builder.constructor = constructor;
         builder.invariants = invariants;
@@ -3161,6 +3171,7 @@ struct Builder<'a, 'b> {
     module: usize,
     mono: Mono,
     name: String,
+    origin: Option<Location>,
     result: Ty,
     entry: bool,
     parameters: Vec<(Slot, Ty, Passing)>,
@@ -3292,6 +3303,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             module,
             mono,
             name,
+            origin: None,
             result,
             entry,
             parameters: vec![],
@@ -3334,6 +3346,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             self.compiler,
             Function {
                 name: self.name,
+                origin: self.origin,
                 parameters: self.parameters,
                 result: self.result,
                 locals: self.locals,
@@ -3344,6 +3357,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     fn finish(self) -> Function {
         Function {
             name: self.name,
+            origin: self.origin,
             parameters: self.parameters,
             result: self.result,
             locals: self.locals,
