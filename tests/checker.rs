@@ -2867,6 +2867,34 @@ fn reshape_element_count_mismatch_is_refused() {
 }
 
 #[test]
+fn reshape_settles_one_missing_dimension() {
+    good(
+        "let a := Tensor.ones((6,))\nlet b : Tensor[double, (3, 2)] := a.reshape((3, -1))\nlet c : Tensor[double, (2, 3)] := a.reshape((-1, 3))\nlet d : Tensor[double, (3, 0)] := Tensor.ones((0,)).reshape((3, -1))",
+    );
+    // A shape built at run time settles there; the static type is then unknown.
+    good(
+        "let a := Tensor.ones((6,))\nlet missing := -1\nlet b : DynTensor[double] := a.reshape((3, missing))",
+    );
+    refuses(
+        "let a := Tensor.ones((7,))\nlet b := a.reshape((3, -1))",
+        "E_TENSOR_SHAPE",
+    );
+    refuses(
+        "let a := Tensor.ones((6,))\nlet b := a.reshape((-1, -1))",
+        "E_TENSOR_SHAPE",
+    );
+    refuses(
+        "let a := Tensor.ones((6,))\nlet b := a.reshape((-2, -1))",
+        "E_TENSOR_SHAPE",
+    );
+    refuses(
+        "let a := Tensor.ones((6,))\nlet b := a.reshape((0, -1))",
+        "E_TENSOR_SHAPE",
+    );
+    refuses("let a := Tensor.zeros((-1, 2))", "E_TENSOR_SHAPE");
+}
+
+#[test]
 fn tensor_reshape_compares_large_literal_products_exactly() {
     refuses(
         "function bad(a : Tensor[double, (9223372036854775807, 9223372036854775807, 9223372036854775807)]) : Tensor[double, (1,)] = a.reshape((1,))",

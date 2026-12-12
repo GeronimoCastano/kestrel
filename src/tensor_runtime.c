@@ -708,21 +708,49 @@ static KTensor k_tensor_right_subtract(const KTensor *a, double scalar, KLocatio
     return result;
 }
 static KTensor k_tensor_reshape(const KTensor *value, int64_t rank, const int64_t *shape, KLocation loc) {
+    // One dimension written as -1 is settled by the element count.
+    int64_t missing = -1;
+    for (int64_t d = 0; d < rank; ++d) {
+        if (shape[d] == -1) {
+            if (missing >= 0) k_trap(loc, "Tensor reshape accepts one -1 dimension");
+            missing = d;
+        } else if (shape[d] < 0) {
+            k_trap(loc, "Tensor dimensions cannot be negative");
+        }
+    }
+    const int64_t *dims = shape;
+    int64_t *settled = NULL;
+    if (missing >= 0) {
+        int64_t product = 1;
+        for (int64_t d = 0; d < rank; ++d) {
+            if (d == missing) continue;
+            if (!shape[d]) k_trap(loc, "Tensor reshape cannot settle -1 when another dimension is 0");
+            if (product > INT64_MAX / shape[d]) k_trap(loc, "Tensor reshape needs the same number of elements");
+            product *= shape[d];
+        }
+        if (value->length % product) k_trap(loc, "Tensor reshape needs the same number of elements");
+        settled = malloc((size_t)rank * sizeof *settled);
+        if (!settled) k_fatal("Out of memory");
+        for (int64_t d = 0; d < rank; ++d) settled[d] = shape[d];
+        settled[missing] = value->length / product;
+        dims = settled;
+    }
     // Validate the shape and element count before allocating its data.
     bool empty = false;
     for (int64_t d = 0; d < rank; ++d) {
-        if (shape[d] < 0) k_trap(loc, "Tensor dimensions cannot be negative");
-        if (!shape[d]) empty = true;
+        if (dims[d] < 0) k_trap(loc, "Tensor dimensions cannot be negative");
+        if (!dims[d]) empty = true;
     }
     int64_t count = empty ? 0 : 1;
     if (!empty) for (int64_t d = 0; d < rank; ++d) {
-        if (shape[d] && count > INT64_MAX / shape[d]) k_trap(loc, "Tensor reshape needs the same number of elements");
-        count *= shape[d];
+        if (dims[d] && count > INT64_MAX / dims[d]) k_trap(loc, "Tensor reshape needs the same number of elements");
+        count *= dims[d];
     }
     if (count != value->length) k_trap(loc, "Tensor reshape needs the same number of elements");
-    KTensor result = k_tensor_new_empty(rank, shape, loc);
+    KTensor result = k_tensor_new_empty(rank, dims, loc);
     if (!value->transposed) memcpy(result.items, value->items, (size_t)count * sizeof(double));
     else for (int64_t i = 0; i < count; ++i) result.items[i] = k_tensor_flat(value, i);
+    free(settled);
     return result;
 }
 

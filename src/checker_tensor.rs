@@ -702,14 +702,103 @@ impl Checker<'_> {
                     }
                 };
                 let raw = ungroup(inputs[0]);
-                let shape = (raw.kind == K::Tuple)
+                // `-1` asks a reshape to settle one dimension from the element count.
+                let dimensions = (raw.kind == K::Tuple)
                     .then(|| {
                         raw.children
                             .iter()
-                            .map(|n| tensor_literal(self.source, n).map(Index::Number))
+                            .map(|n| tensor_signed_literal(self.source, n))
                             .collect::<Option<Vec<_>>>()
                     })
                     .flatten();
+                let mut shape: Option<Vec<Index>> = None;
+                if let Some(dimensions) = dimensions {
+                    let missing = dimensions.iter().filter(|dimension| **dimension == -1).count();
+                    if dimensions.iter().any(|dimension| *dimension < -1) {
+                        self.error(
+                            raw,
+                            "E_TENSOR_SHAPE",
+                            "A shape dimension cannot be negative.",
+                            "Use a positive number; -1 settles one dimension of a reshape from the element count.",
+                        );
+                        return Some(Type::Invalid);
+                    }
+                    if missing > 1 {
+                        self.error(
+                            raw,
+                            "E_TENSOR_SHAPE",
+                            "Only one shape dimension may be -1.",
+                            "Write -1 for the one dimension the element count settles.",
+                        );
+                        return Some(Type::Invalid);
+                    }
+                    if missing == 1 && name != "reshape" {
+                        self.error(
+                            raw,
+                            "E_TENSOR_SHAPE",
+                            format!("`{name}` cannot settle a -1 dimension."),
+                            "Give every dimension a positive number; only reshape fits one dimension to the element count.",
+                        );
+                        return Some(Type::Invalid);
+                    }
+                    if missing == 0 {
+                        shape = Some(
+                            dimensions
+                                .iter()
+                                .map(|dimension| Index::Number(*dimension as u64))
+                                .collect(),
+                        );
+                    } else if let Some(source) = tensor_shape(&receiver)
+                        .as_deref()
+                        .and_then(shape_elements)
+                    {
+                        // The source element count settles the -1 at compile time.
+                        let others = dimensions
+                            .iter()
+                            .filter(|dimension| **dimension != -1)
+                            .try_fold(1u128, |product, dimension| {
+                                product.checked_mul(u128::from(*dimension as u64))
+                            });
+                        match others {
+                            Some(0) => {
+                                self.error(
+                                    raw,
+                                    "E_TENSOR_SHAPE",
+                                    "A zero dimension leaves the -1 dimension unsettled.",
+                                    "Write every dimension; a zero shape has no element count to divide.",
+                                );
+                                return Some(Type::Invalid);
+                            }
+                            Some(others) if source % others == 0 => {
+                                if let Ok(settled) = u64::try_from(source / others) {
+                                    shape = Some(
+                                        dimensions
+                                            .iter()
+                                            .map(|dimension| {
+                                                if *dimension == -1 {
+                                                    Index::Number(settled)
+                                                } else {
+                                                    Index::Number(*dimension as u64)
+                                                }
+                                            })
+                                            .collect(),
+                                    );
+                                }
+                            }
+                            Some(_) => {
+                                self.error(
+                                    raw,
+                                    "E_TENSOR_SHAPE",
+                                    "The -1 dimension does not divide the element count.",
+                                    "Choose dimensions whose product divides the source element count.",
+                                );
+                                return Some(Type::Invalid);
+                            }
+                            // Too large to settle here; the runtime still checks the product.
+                            None => {}
+                        }
+                    }
+                }
                 if name == "filled" {
                     infer_arg(self, 1, Some(Type::named("double")));
                 }
@@ -810,6 +899,14 @@ fn tensor_literal(source: &SourceFile, node: &Node) -> Option<u64> {
     } else {
         text.parse().ok()
     }
+}
+
+// The number of elements a literal tensor shape holds, when every dimension is a number.
+fn shape_elements(shape: &[Index]) -> Option<u128> {
+    shape.iter().try_fold(1u128, |product, dimension| match dimension {
+        Index::Number(number) => product.checked_mul(u128::from(*number)),
+        _ => None,
+    })
 }
 
 fn tensor_signed_literal(source: &SourceFile, node: &Node) -> Option<i64> {

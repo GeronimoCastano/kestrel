@@ -62,6 +62,26 @@ print(m.concat(m, axis = 1))
 `toArray` and `toList` copy the values out in row-major order, so a tensor can
 leave the tensor world and its storage no longer matters.
 
+## Reshaping
+
+| Method | Returns | Meaning |
+|---|---|---|
+| `reshape(shape)` | `Tensor` | The same elements in a new shape. |
+
+`reshape` accepts one dimension written as `-1` and settles it from the element
+count. With a literal source shape the compiler settles it, so the result keeps
+its `Tensor[double, shape]` type; a shape built at run time is settled before the
+elements are copied.
+
+```kestrel
+let t := Tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+print(t.reshape((3, -1)).shape())   // [3, 2]
+```
+
+The elements have to fit exactly. Two `-1`s, a dimension that does not divide
+the count, and a zero partner dimension are refused at compile time when the
+shapes are literal, and stop the program otherwise.
+
 ## Display
 
 `print(t)` bounds a tensor that is larger than 1000 elements or wider than 10 on

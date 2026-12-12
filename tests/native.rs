@@ -9303,3 +9303,46 @@ fn a_native_failure_names_the_kestrel_function() {
         "the staging folder is gone: {error}"
     );
 }
+
+#[test]
+fn reshape_settles_a_missing_dimension() {
+    prints(
+        r#"
+let a : Tensor[double, (6,)] := Tensor.ones((6,))
+let b := a.reshape((3, -1))
+print(b.rank())
+print(b.shape()[0])
+print(b.shape()[1])
+"#,
+        "2\n3\n2\n",
+    );
+    // The shape is only known at run time here, so the same rule runs there.
+    prints(
+        r#"
+let a : Tensor[double, (6,)] := Tensor.ones((6,))
+let missing := -1
+let b := a.reshape((3, missing))
+print(b.shape()[1])
+"#,
+        "2\n",
+    );
+    // The elements still have to fit, and only one dimension may be missing.
+    let output = execute(
+        "let a : Tensor[double, (7,)] := Tensor.ones((7,))\nlet missing := -1\nlet b := a.reshape((3, missing))",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("Tensor reshape needs the same number of elements"),
+        "{error}"
+    );
+    let output = execute(
+        "let a : Tensor[double, (6,)] := Tensor.ones((6,))\nlet missing := -1\nlet b := a.reshape((missing, missing))",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("Tensor reshape accepts one -1 dimension"),
+        "{error}"
+    );
+}
