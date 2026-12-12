@@ -362,3 +362,19 @@ assert.strictEqual(
 );
 
 console.log('kestrel hover, hint and signature tests pass');
+
+// A function that writes no result type still gives a call its type, the way
+// the compiler infers one from the body.
+const inferredResult = `function xd(x : Int) { return x * x }
+let x := xd(2)
+print(x)
+`;
+assert(
+  hintLabels(inferredResult).includes(': Int'),
+  `inferred result hint: ${hintLabels(inferredResult)}`
+);
+const inferredHover = hover(inferredResult, 'x :=', 1);
+assert(
+  inferredHover.contents.value.includes('x : Int'),
+  `inferred binding hover: ${inferredHover.contents.value}`
+);

@@ -1052,7 +1052,7 @@ function parseDocument(text) {
     const lineStart = clean.lastIndexOf('\n', match.index) + 1;
     // Only the modifiers directly before `function`, so an earlier declaration
     // that happens to share the line does not lend it `static`.
-    const modifiers = /(?:\b(?:public|private|package|static|override|sealed)\s+)*$/
+    const modifiers = /(?:\b(?:public|private|package|static|override|sealed|async|infer|pure)\s+)*$/
       .exec(clean.slice(lineStart, match.index))[0];
     const visibility = (modifiers.match(/\b(public|private|package)\b/g) || []).pop() || 'private';
     functions.push({
@@ -1069,6 +1069,8 @@ function parseDocument(text) {
       paramsClose: close,
       bodyStart: body.start,
       end: body.end,
+      bodyText: text.slice(body.start, body.end),
+      async: /\basync\b/.test(modifiers),
       result,
       parameters
     });
@@ -1220,7 +1222,8 @@ function parseDocument(text) {
     types,
     constants,
     aliases,
-    theorems
+    theorems,
+    text
   };
   indexModel(model);
   remember(modelCache, text, model);

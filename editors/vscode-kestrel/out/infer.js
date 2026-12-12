@@ -255,6 +255,89 @@ function functionResult(fn) {
   return fn.result.replace(/\s+with\s+Effects\b.*$/, '').trim();
 }
 
+// A function that writes no result type has one inferred from its body, the way
+// the compiler reads it: an expression body is the result, and a block body
+// answers with its `return` expressions, or void when it has none. Recursion, an
+// async body, and a body the editor cannot read leave the result unknown rather
+// than guessed, so a hint is missing instead of wrong.
+const inferredResults = new WeakMap();
+const inferringResults = new Set();
+
+// The names visible where the body starts: the function's parameters and the
+// declarations around it.
+function parameterScope(fn, model) {
+  const scope = new Map();
+  if (model.text) {
+    for (const [name, entry] of localTypes(model.text, fn.bodyStart, model)) {
+      if (entry.type) scope.set(name, entry.type);
+    }
+  }
+  for (const parameter of fn.parameters || []) {
+    if (parameter.name && parameter.type) scope.set(parameter.name, parameter.type);
+  }
+  return scope;
+}
+
+// The expressions a block body returns, in source order. Strings are blanked
+// before the scan so the word inside one does not count.
+function returnedExpressions(body) {
+  const clean = kestrel.sanitize(body);
+  const expressions = [];
+  const pattern = /\breturn\b/g;
+  let match;
+  while ((match = pattern.exec(clean)) !== null) {
+    let start = match.index + match[0].length;
+    let end = start;
+    let depth = 0;
+    while (end < clean.length) {
+      const current = clean[end];
+      if ('([{'.includes(current)) depth += 1;
+      else if (')]}'.includes(current)) {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if (depth === 0 && (current === ';' || current === '\n')) break;
+      end += 1;
+    }
+    const expression = body.slice(start, end).trim();
+    if (expression) expressions.push(expression);
+  }
+  return expressions;
+}
+
+function inferredResult(fn, model, depth) {
+  const written = functionResult(fn);
+  if (written) return written;
+  if (!fn.hasBody || fn.async || !fn.bodyText || !model || !model.text) return '';
+  if (depth > MAX_DEPTH) return '';
+  const hit = inferredResults.get(fn);
+  if (hit !== undefined) return hit;
+  // A function whose body reaches itself has no settled result to show.
+  if (inferringResults.has(fn)) return '';
+  inferringResults.add(fn);
+  try {
+    const scope = parameterScope(fn, model);
+    const body = fn.bodyText.trim();
+    let result = '';
+    if (body.startsWith('{')) {
+      const returns = returnedExpressions(body);
+      if (returns.length === 0) {
+        result = 'void';
+      } else {
+        const types = returns.map(part => infer(part, model, scope, depth + 1));
+        const unique = [...new Set(types)];
+        result = types.every(Boolean) && unique.length === 1 && !unresolved(unique[0]) ? unique[0] : '';
+      }
+    } else {
+      const type = infer(body, model, scope, depth + 1);
+      result = type && !unresolved(type) ? type : '';
+    }
+    if (result) inferredResults.set(fn, result);
+    return result;
+  } finally {
+    inferringResults.delete(fn);
+  }
+}
+
 function signatureResult(entry) {
   const colon = entry.signature.lastIndexOf(':');
   if (colon < 0) return '';
@@ -656,7 +739,7 @@ function pipeResult(left, right, model, scope, depth) {
     return conversionResult(name[1], [left], model, scope, depth) || '';
   }
   const fn = model.functions.find(item => item.name === name[1] && !item.owner);
-  if (fn) return functionResult(fn);
+  if (fn) return inferredResult(fn, model, depth);
   const entry = builtins.named(name[1]).find(item => !item.receiver && !item.static);
   return entry ? resultOf(entry) : '';
 }
@@ -959,7 +1042,7 @@ function methodResult(receiver, name, args, model, scope, depth, raw = args) {
     const fn = chooseOverload(kestrel.memberFunctions(model, receiver).filter(item => item.name === name && !item.static), args, model, scope, depth, parameter => parameter.type);
     if (fn) {
       const bindings = bindArguments({ parameters: fn.parameters.map(parameter => parameter.label) }, {}, args, model, scope, depth);
-      return substitute(functionResult(fn), bindings);
+      return substitute(inferredResult(fn, model, depth), bindings);
     }
   }
   if (isTensorType(receiver)) {
@@ -991,7 +1074,7 @@ function methodResult(receiver, name, args, model, scope, depth, raw = args) {
 function staticResult(typeName, name, args, model, scope, depth, qualified = typeName) {
   for (const owner of kestrel.classChain(model, typeName)) {
     const fn = model.functions.find(item => item.owner === owner && item.name === name && item.static);
-    if (fn) return functionResult(fn);
+    if (fn) return inferredResult(fn, model, depth);
   }
   for (const entry of builtins.entries.filter(item => item.static === typeName && item.name === name && builtins.staticAvailable(item, model, qualified))) {
     const result = finish(entry, bindArguments(entry, {}, args, model, scope, depth));
@@ -1060,7 +1143,7 @@ function callResult(name, args, model, scope, depth) {
     args, model, scope, depth,
     parameter => parameter.type
   );
-  if (fn) return functionResult(fn);
+  if (fn) return inferredResult(fn, model, depth);
   const declared = model.classes.find(type => type.name === name);
   if (declared) return constructedType(declared, model, args, scope, depth);
   const candidate = chooseOverload(
@@ -1203,7 +1286,7 @@ function callSignature(callee, raw, model, scope, depth) {
   if (dot < 0) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(callee) || (scope && scope.has(callee))) return null;
     const fn = model.functions.find(item => item.name === callee && !item.owner);
-    if (fn) return { name: callee, params: fn.parameters || [], result: functionResult(fn) };
+    if (fn) return { name: callee, params: fn.parameters || [], result: inferredResult(fn, model, depth) };
     const constructor = model.constructors.find(item => item.name === callee);
     if (constructor) return { name: callee, params: constructor.parameters || [], result: callee };
     const entry = chooseCallEntry(
@@ -1232,14 +1315,14 @@ function callSignature(callee, raw, model, scope, depth) {
     );
     if (entry) return { name, params: entryParameters(entry.parameters), result: resultOf(entry), entry };
     const fn = model.functions.find(item => item.owner === receiverText && item.name === name);
-    if (fn) return { name, params: fn.parameters || [], result: functionResult(fn) };
+    if (fn) return { name, params: fn.parameters || [], result: inferredResult(fn, model, depth) };
     return null;
   }
   const receiver = infer(receiverText, model, scope, depth + 1);
   if (!receiver || errorUnion(receiver)) return null;
   const base = baseName(receiver);
   const fn = model.functions.find(item => item.owner === base && item.name === name);
-  if (fn) return { name, params: fn.parameters || [], result: functionResult(fn) };
+  if (fn) return { name, params: fn.parameters || [], result: inferredResult(fn, model, depth) };
   const entry = chooseCallEntry(
     builtins.methods().filter(item => item.name === name && matchReceiver(receiver, item.receiver)),
     supplied

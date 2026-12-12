@@ -347,3 +347,32 @@ const gradientTypes = Object.fromEntries(
 );
 assert.strictEqual(gradientTypes.f, '(Tensor[double, (2, )]) -> double');
 assert.strictEqual(gradientTypes.fgrad, '(Tensor[double, (2, )]) -> Tensor[double, (2,)]');
+
+// A function with no written result has one inferred from its body: a block
+// body answers with its returns, an expression body is the result, and void
+// when nothing is returned. Recursion, async bodies and returns of different
+// types leave the result unknown.
+function bindingTypes(source) {
+  return Object.fromEntries(
+    infer.inferredBindings(source, kestrel.parseDocument(source)).map(binding => [binding.name, binding.type])
+  );
+}
+assert.strictEqual(bindingTypes('function xd(x : Int) { return x * x }\nlet squared := xd(2)\n').squared, 'Int');
+assert.strictEqual(bindingTypes('function twice(n : Int) = n * 2\nlet doubled := twice(3)\n').doubled, 'Int');
+assert.strictEqual(bindingTypes('function log() { print(1) }\nlet nothing := log()\n').nothing, 'void');
+assert.strictEqual(bindingTypes('function loop() = loop()\nlet gone := loop()\n').gone, '');
+assert.strictEqual(bindingTypes('async function square(n : Int) = n * n\nlet task := square(2)\n').task, '');
+assert.strictEqual(
+  bindingTypes('function mixed(b : Bool) {\n  if b { return 1 }\n  return 2.5\n}\nlet value := mixed(true)\n').value,
+  ''
+);
+assert.strictEqual(
+  bindingTypes('function pick(b : Bool) {\n  if b { return 1 }\n  return 0\n}\nlet choice := pick(true)\n').choice,
+  'Int',
+  'returns in different branches share one type'
+);
+assert.strictEqual(
+  bindingTypes('let base := 10\nfunction addOne(n : Int) = n + base\nlet sum := addOne(1)\n').sum,
+  'Int',
+  'the body sees the declarations around the function'
+);
