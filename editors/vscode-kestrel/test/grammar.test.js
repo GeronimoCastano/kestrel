@@ -42,6 +42,16 @@ const operators = new RegExp(grammar.repository.operators.patterns[0].match);
 for (const glyph of ['←', '→', '∈', '⋃', '⋂']) {
   assert(operators.test(glyph), `${glyph} is an operator`);
 }
+const operatorScopes = grammar.repository.operators.patterns.map(pattern => new RegExp(pattern.match));
+for (const operator of ['==', '!=', '&&', '||', '!']) {
+  const pattern = operatorScopes.findIndex(expression => expression.test(operator));
+  assert(pattern >= 0, `${operator} is highlighted`);
+  assert.strictEqual(
+    grammar.repository.operators.patterns[pattern].name,
+    'keyword.operator.kestrel',
+    `${operator} uses the operator scope`
+  );
+}
 
 // The attributes that change what a declaration means are their own token, and
 // the specific rule runs before the catch-all annotation rule.

@@ -12,6 +12,7 @@ const path = require('path');
 const { resolveCompiler } = require('./compiler');
 const { LanguageServerClient } = require('./lsp-client');
 const { rangeFromLsp } = require('./lsp-position');
+const docMath = require('./documentation');
 
 const selector = { language: 'kestrel' };
 
@@ -291,6 +292,20 @@ function setupLanguageServer(context) {
     return '';
   }
 
+  // Server documentation is Markdown from the compiler's `///` blocks. Render
+  // its TeX with the same offline MathJax images, theme colors and editor font
+  // size the extension's own hover, signature and completion use.
+  function markdownString(value) {
+    const kind = vscode.window.activeColorTheme?.kind;
+    const color = kind === 2 || kind === 3 ? '#e0e0e0' : '#333333';
+    const editor = vscode.workspace.getConfiguration('editor', vscode.window.activeTextEditor?.document);
+    const fontSize = editor.get('fontSize') || 14;
+    const rendered = docMath.render(value, color, fontSize);
+    const markdown = new vscode.MarkdownString(rendered);
+    markdown.supportHtml = rendered !== value && rendered.includes('<img src="file:');
+    return markdown;
+  }
+
   // A parameter label is either text that appears in the signature's label or
   // a [start, end] pair of offsets into it; VS Code takes both shapes.
   function parameterLabel(label) {
@@ -308,7 +323,7 @@ function setupLanguageServer(context) {
         parameter => new vscode.ParameterInformation(parameterLabel(parameter.label))
       );
       if (signature.documentation) {
-        information.documentation = new vscode.MarkdownString(hoverText(signature.documentation));
+        information.documentation = markdownString(hoverText(signature.documentation));
       }
       if (Number.isInteger(signature.activeParameter)) information.activeParameter = signature.activeParameter;
       return information;
@@ -358,7 +373,7 @@ function setupLanguageServer(context) {
     const found = new vscode.CompletionItem(item.label, kind);
     found.detail = item.detail;
     if (item.documentation) {
-      found.documentation = new vscode.MarkdownString(hoverText(item.documentation));
+      found.documentation = markdownString(hoverText(item.documentation));
     }
     // The server names the text an item replaces: the start of a string
     // literal, an import path typed so far, or a selective-import name. The
@@ -417,7 +432,7 @@ function setupLanguageServer(context) {
         if (!markdown) return null;
         const range = result.range ? rangeFromLsp(result.range) : null;
         return new vscode.Hover(
-          new vscode.MarkdownString(markdown),
+          markdownString(markdown),
           range ? new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character) : undefined
         );
       } catch (error) {

@@ -584,6 +584,38 @@ fn inferred_signatures_and_restricted_literal_completion_while_typing() {
     assert_eq!(client.finish(), 0);
 }
 
+#[test]
+fn signature_help_includes_the_documented_math_markdown() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "documented_signature.kes");
+    let text =
+        "/// Computes $\\frac{x^2}{2}$.\nfunction energy(x : Int) : Int = x * x\nenergy(2)\n";
+    client.open(&uri, text);
+    let end = text.lines().last().unwrap().len();
+    let response = client.request(
+        2,
+        "textDocument/signatureHelp",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": end - 1},
+        }),
+    );
+    let signature = &response["result"]["signatures"][0];
+    assert!(
+        signature["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("energy : (x : Int) -> Int")),
+        "{response}"
+    );
+    assert_eq!(
+        signature["documentation"]["value"],
+        "Computes $\\frac{x^2}{2}$."
+    );
+    assert_eq!(client.finish(), 0);
+}
+
 /// The labels a completion response carries, in the order the server sent them.
 fn labels(response: &Value) -> Vec<String> {
     response["result"]["items"]

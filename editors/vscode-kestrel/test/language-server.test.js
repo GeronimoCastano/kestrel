@@ -33,7 +33,7 @@ class FakeClient {
   request(method) {
     if (method === 'textDocument/hover') {
       return Promise.resolve({
-        contents: { kind: 'markdown', value: '```kestrel\nfunction f() : Int\n```' },
+        contents: { kind: 'markdown', value: '```kestrel\nfunction f() : Int\n```\n\nComputes $x^2$.' },
         range: { start: { line: 0, character: 0 }, end: { line: 0, character: 6 } }
       });
     }
@@ -50,7 +50,12 @@ class FakeClient {
     }
     if (method === 'textDocument/signatureHelp') {
       return Promise.resolve({
-        signatures: [{ label: 'f : (x : Int) -> Int', parameters: [{ label: 'x : Int' }], activeParameter: 0 }],
+        signatures: [{
+          label: 'f : (x : Int) -> Int',
+          parameters: [{ label: 'x : Int' }],
+          activeParameter: 0,
+          documentation: { kind: 'markdown', value: 'Computes $x^2$.' }
+        }],
         activeSignature: 0,
         activeParameter: 0
       });
@@ -212,6 +217,8 @@ function tick() {
     // The language server answers through the normal VS Code providers.
     const hover = await providers.hover.provideHover(document, { line: 0, character: 1 });
     assert.strictEqual(hover.contents.value.includes('function f'), true);
+    assert.strictEqual(hover.contents.value.includes('.svg'), true, 'server hover renders MathJax images');
+    assert.strictEqual(hover.contents.supportHtml, true, 'rendered hover enables its image markup');
     const completions = await languageServer.completion(document, { line: 0, character: 1 });
     assert.strictEqual(completions[0].label, 'f');
     const symbols = await providers.symbols.provideDocumentSymbols(document);
@@ -234,6 +241,8 @@ function tick() {
     const help = await languageServer.signatureHelp(document, { line: 0, character: 2 });
     assert.strictEqual(help.signatures[0].label, 'f : (x : Int) -> Int');
     assert.strictEqual(help.signatures[0].parameters[0].label, 'x : Int');
+    assert.strictEqual(help.signatures[0].documentation.value.includes('.svg'), true, 'server signature documentation renders MathJax images');
+    assert.strictEqual(help.signatures[0].documentation.supportHtml, true);
     assert.strictEqual(help.activeSignature, 0);
     assert.strictEqual(help.activeParameter, 0);
     const edits = await providers.formatting.provideDocumentFormattingEdits(document, { tabSize: 2, insertSpaces: true });

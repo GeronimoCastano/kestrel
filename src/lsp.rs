@@ -510,13 +510,30 @@ impl Server {
             return Value::Null;
         };
         let name = module.parsed.source.slice(call.children[0].span);
-        let signatures = signatures.iter().map(|signature| {
-            let parameters = signature.parameters.iter().map(|p| {
-                json!({"label": format!("{} : {}", p.name.as_deref().unwrap_or("_"), p.ty)})
-            }).collect::<Vec<_>>();
-            json!({"label": format!("{name} : {}", Type::Function(signature.clone())), "parameters": parameters,
-                "activeParameter": active.min(parameters.len().saturating_sub(1))})
-        }).collect::<Vec<_>>();
+        let documentation = hover::documentation(&module.parsed, name)
+            .map(|text| text.trim_end().to_owned())
+            .filter(|text| !text.is_empty());
+        let signatures = signatures
+            .iter()
+            .map(|signature| {
+                let parameters = signature
+                    .parameters
+                    .iter()
+                    .map(|p| {
+                        json!({"label": format!("{} : {}", p.name.as_deref().unwrap_or("_"), p.ty)})
+                    })
+                    .collect::<Vec<_>>();
+                let mut entry = json!({
+                    "label": format!("{name} : {}", Type::Function(signature.clone())),
+                    "parameters": parameters,
+                    "activeParameter": active.min(parameters.len().saturating_sub(1)),
+                });
+                if let Some(documentation) = &documentation {
+                    entry["documentation"] = json!({"kind": "markdown", "value": documentation});
+                }
+                entry
+            })
+            .collect::<Vec<_>>();
         json!({"signatures": signatures, "activeSignature": 0, "activeParameter": active})
     }
 

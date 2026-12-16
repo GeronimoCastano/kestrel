@@ -829,7 +829,6 @@ class KestrelHoverProvider {
   }
 
   provideHover(document, position) {
-    if (this.languageServer && this.languageServer.active(document)) return null;
     const comment = docMath.atComment(document.getText(), document.offsetAt(position));
     if (comment) return new vscode.Hover(markdownString(comment));
     const range = document.getWordRangeAtPosition(position, /[A-Za-z_][A-Za-z0-9_]*/);
@@ -844,6 +843,10 @@ class KestrelHoverProvider {
     if (tactic && kestrel.tacticPosition(text, start) && inProof) {
       return new vscode.Hover(tacticDocumentation(tactic), range);
     }
+    // The language server answers names while it is running. Comments and
+    // proof tactics are not names it resolves, so the rich documentation
+    // hovers above stay with the extension.
+    if (this.languageServer && this.languageServer.active(document)) return null;
     const model = documentModel(document, text);
     // A declaration's documentation belongs under its own signature. Keeping
     // one documentation slot for the whole hover let a documented constructor
