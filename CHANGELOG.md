@@ -4,6 +4,43 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## 0.6.0 - 2026-12-16
+
+- Classes, enums and generic bounds can spell `&&`, `||`, `!`, `==` and `!=`
+  through operator traits. `Andable` supplies `both`, `Orable` supplies
+  `either`, `Notable` supplies `invert`, and `Equatable` supplies `eq`. The
+  `eq` result need not be Bool; `!=` negates it through built-in Bool negation
+  or the result type's `Notable` instance. Bool `&&` and `||` keep their
+  short-circuit behaviour; a declared logical operator calls its method.
+- `std.kesdas.Series` implements the new traits. Comparisons and mask logic
+  compose directly, as in `frame.filter(frame["x"] == 0 && frame["y"] == 1)`.
+- `std.units` provides `Duration` in seconds and `Angle` in radians. They add,
+  subtract, negate and scale by a double, and do not mix with each other.
+- A function may omit its result annotation and have the result inferred.
+  `infer function` also infers effects; `pure function` forbids them. Inferred
+  effects propagate through calls and do not grant mutation or proof use.
+- `alias Method = "GET" or "POST"` declares a restricted string drawn from a
+  finite set of literals. Matches over one must cover every literal or have a
+  fallback; an arbitrary `String` needs a checking branch first.
+- `async function`, `await` and `scope` produce and join typed `Task[T]`
+  values. Function types track whether a call is asynchronous.
+- `Tensor.reshape((3, -1))` settles one negative dimension from the element
+  count, both at check time for a known shape and at run time for a dynamic
+  shape. The editor infers the same static result.
+- The language server completes import paths, module members and call
+  signatures, and hovers calls with the chosen overload. VS Code renders the
+  TeX in those hovers and in signature help with the bundled offline MathJax
+  images across themes and editor font sizes.
+- Extension members complete and infer types more reliably, including
+  `Tensor.` members when the server has no answer, `Option[T]` and enum-case
+  members, and results of inferred-signature functions. Restricted strings
+  highlight with color swatches.
+- Assigned borrowing locals keep their new value alive, native C build errors
+  name the Kestrel function, and the notebook session gets enough stack for
+  deeply rendered figures. `Tensor` hover names a call the way the buffer
+  spells it.
+- The VS Code extension moves to 0.8.0 and Jupyter stays at 0.1.0.
+
 ## 0.5.0 - 2026-12-04
 
 - A file that starts with `boundary` is the only file that may write C: `import c`,

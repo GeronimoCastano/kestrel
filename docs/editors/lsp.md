@@ -31,6 +31,7 @@ client starts the process in.
 | `textDocument/documentSymbol` | The top-level declarations |
 | `textDocument/hover` | A signature and its `///` documentation |
 | `textDocument/completion` | Keywords, known names, import paths and exports, and members after a dot |
+| `textDocument/signatureHelp` | Callable signatures and the callee's `///` documentation |
 | `shutdown`, `exit` | Stops answering, then ends the process with status 0 |
 
 The server answers a request it does not implement with `Method not found`, and
@@ -50,7 +51,7 @@ The capabilities it advertises:
   for the declaration and a selection range for its name; every other client
   gets a flat `SymbolInformation` list.
 - `hoverProvider` and `completionProvider`, triggered by `.`, `(`, `,`, `"`
-  and `{`.
+  and `{`, and `signatureHelpProvider`, triggered by `(` and `,`.
 
 ## Diagnostics
 
@@ -76,6 +77,8 @@ Hover answers when the cursor is on a name the checker resolved. You get the
 signature the checker inferred and the `///` block above the declaration. The
 server reads the documentation from the buffer that declares the name, so a name
 imported from another file shows its signature only.
+The VS Code extension renders TeX in this documentation with offline MathJax
+images; other clients receive the raw Markdown and may render it themselves.
 
 A call is answered from the overload the checker selected, so a library call
 such as `linalg.solve(A, b)` shows the parameter names and the concrete shape
