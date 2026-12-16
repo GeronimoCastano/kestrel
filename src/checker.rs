@@ -1271,6 +1271,10 @@ impl<'a> Checker<'a> {
             "Powerable",
             "RightPowerable",
             "Negatable",
+            "Equatable",
+            "Andable",
+            "Orable",
+            "Notable",
             "List",
             "Array",
             "Tensor",
@@ -6685,7 +6689,7 @@ impl Checker<'_> {
         {
             return Some(associated(plain, [("Output", output)]));
         }
-        if operator_trait(trait_name)
+        if arithmetic_operator_trait(trait_name)
             && wanted.len() == 1
             && numeric(&ty)
             && self.inference.clone().unify(&ty, &wanted[0])
@@ -7181,9 +7185,12 @@ impl Checker<'_> {
                     .map(|name| Type::Parameter(name.clone()))
                     .collect(),
             );
-            if matches!(name, "Iterable" | "Iterator") || operator_trait(name) {
+            if matches!(name, "Iterable" | "Iterator")
+                || operator_trait(name)
+                || unary_trait(name).is_some()
+            {
                 if !self.implements(&receiver, requirement, &mut BTreeSet::new()) {
-                    self.error(node, "E_TRAIT_METHOD", format!("`{id}` declares has {requirement}, but its protocol methods do not match."), "add, subtract, multiply and divide (and their right forms) take one borrowed operand and infer Output; items returns an Iterator; next returns Option[Item]. Methods must be pure and callable here.");
+                    self.error(node, "E_TRAIT_METHOD", format!("`{id}` declares has {requirement}, but its protocol methods do not match."), "One-operand operators take a borrowed operand and infer Output; negate and invert take none. Methods must be pure and callable here. items returns an Iterator; next returns Option[Item].");
                 }
                 continue;
             }
@@ -9036,6 +9043,38 @@ impl Checker<'_> {
                 self.allow_min_literal = previous;
                 let resolved = self.inference.resolve(&ty);
                 if operator == "!" {
+                    if resolved == Type::named("Bool") || matches!(resolved, Type::Invalid) {
+                        return ty;
+                    }
+                    if self.satisfy_trait(&resolved, &Type::named("Notable")) {
+                        let output = self
+                            .trait_output(&resolved, "Notable", &[])
+                            .unwrap_or_else(|| resolved.clone());
+                        self.record_unary_operator(
+                            node,
+                            &resolved,
+                            output.clone(),
+                            ("Notable", "invert"),
+                        );
+                        return output;
+                    }
+                    let user = matches!(&resolved, Type::Parameter(_) | Type::Rigid(_))
+                        || matches!(
+                            &resolved,
+                            Type::Named(name, _)
+                                if self.environment.definitions.get(name).is_some_and(|d| {
+                                    matches!(d.kind, K::Class | K::Enum)
+                                })
+                        );
+                    if user {
+                        self.error(
+                            node,
+                            "E_OPERATOR_TRAIT",
+                            format!("{resolved} does not provide Notable."),
+                            "Declare has Notable and write invert() with no parameters and no effects.",
+                        );
+                        return Type::Invalid;
+                    }
                     self.require(node, &Type::named("Bool"), &ty);
                     return ty;
                 }
@@ -10579,6 +10618,58 @@ impl Checker<'_> {
             }
         }
         if equality {
+            // An Equatable implementation may produce a mask instead of a Bool, and
+            // its operand need not have the receiver's type. Prefer it over Equals.
+            let left_resolved = self.inference.resolve(&left);
+            let right_resolved = self.inference.resolve(&right);
+            let output = self.inference.fresh();
+            let requirement = associated(
+                Type::applied("Equatable", vec![right_resolved.clone()]),
+                [("Output", output.clone())],
+            );
+            if self.satisfy_trait(&left_resolved, &requirement) {
+                let output = self.inference.resolve(&output);
+                let result = if operator == "==" || output == Type::named("Bool") {
+                    output.clone()
+                } else if self.satisfy_trait(&output, &Type::named("Notable")) {
+                    self.trait_output(&output, "Notable", &[])
+                        .unwrap_or_else(|| output.clone())
+                } else {
+                    self.error(
+                        node,
+                        "E_OPERATOR_TRAIT",
+                        format!(
+                            "{left_resolved} has Equatable[{right_resolved}], but its output {output} does not provide Notable for `!=`."
+                        ),
+                        "Make eq return Bool, or give its result Notable; != is the negation of ==.",
+                    );
+                    return Type::Invalid;
+                };
+                self.record_operator(
+                    node,
+                    &left_resolved,
+                    &right_resolved,
+                    output.clone(),
+                    ("Equatable", "eq"),
+                    false,
+                );
+                return result;
+            }
+            if self.implements(
+                &left_resolved,
+                &Type::named("Equatable"),
+                &mut BTreeSet::new(),
+            ) {
+                self.error(
+                    node,
+                    "E_OPERATOR_TRAIT",
+                    format!(
+                        "{left_resolved} does not provide Equatable[{right_resolved}] for `{operator}`."
+                    ),
+                    "Declare has Equatable and write an eq method with this borrowed operand type.",
+                );
+                return Type::Invalid;
+            }
             // A borrowed view compares with a value of its type: `m.get(k) == Some(v)`.
             let views = |ty: &Type| {
                 ty.map(&mut |part| match part {
@@ -10648,7 +10739,51 @@ impl Checker<'_> {
             }
             return Type::named("Bool");
         }
-        if matches!(operator.as_str(), "&&" | "||") {
+        if let Some((trait_name, method)) = logical_operator_trait(&operator) {
+            let left_resolved = self.inference.resolve(&left);
+            let right_resolved = self.inference.resolve(&right);
+            let is_bool = |ty: &Type| *ty == Type::named("Bool");
+            if is_bool(&left_resolved) && is_bool(&right_resolved) {
+                return Type::named("Bool");
+            }
+            let output = self.inference.fresh();
+            let requirement = associated(
+                Type::applied(trait_name, vec![right_resolved.clone()]),
+                [("Output", output.clone())],
+            );
+            if self.satisfy_trait(&left_resolved, &requirement) {
+                let output = self.inference.resolve(&output);
+                self.record_operator(
+                    node,
+                    &left_resolved,
+                    &right_resolved,
+                    output.clone(),
+                    (trait_name, method),
+                    false,
+                );
+                return output;
+            }
+            let user = matches!(&left_resolved, Type::Parameter(_) | Type::Rigid(_))
+                || matches!(
+                    &left_resolved,
+                    Type::Named(name, _)
+                        if self.environment.definitions.get(name).is_some_and(|d| {
+                            matches!(d.kind, K::Class | K::Enum)
+                        })
+                );
+            if user {
+                self.error(
+                    node,
+                    "E_OPERATOR_TRAIT",
+                    format!(
+                        "{left_resolved} does not provide {trait_name}[{right_resolved}] for `{operator}`."
+                    ),
+                    &format!(
+                        "Declare has {trait_name} and write {method} with one borrowed operand; its result supplies Output."
+                    ),
+                );
+                return Type::Invalid;
+            }
             self.require(node, &Type::named("Bool"), &left);
             self.require(node, &Type::named("Bool"), &right);
             return Type::named("Bool");
@@ -16187,20 +16322,54 @@ pub(crate) const OPERATOR_TRAITS: &[(&str, &str, &str, &str, &str)] = &[
     ("**", "Powerable", "power", "RightPowerable", "rightPower"),
 ];
 
+/// The logical operators on user types. They have no built-in-side form:
+/// `Bool` keeps its short-circuit operators.
+const LOGICAL_OPERATOR_TRAITS: &[(&str, &str, &str)] =
+    &[("&&", "Andable", "both"), ("||", "Orable", "either")];
+
 /// The unary operator trait and its method.
 pub(crate) fn unary_trait(name: &str) -> Option<&'static str> {
-    (name == "Negatable").then_some("negate")
+    match name {
+        "Negatable" => Some("negate"),
+        "Notable" => Some("invert"),
+        _ => None,
+    }
 }
 
-/// Whether `name` is one of the arithmetic operator traits.
+/// Whether `name` is one of the binary operator traits that produce Output.
 pub(crate) fn operator_trait(name: &str) -> bool {
+    OPERATOR_TRAITS
+        .iter()
+        .any(|(_, left, _, right, _)| name == *left || name == *right)
+        || matches!(name, "Equatable" | "Andable" | "Orable")
+}
+
+/// Whether `name` is an arithmetic operator trait with built-in numeric instances.
+fn arithmetic_operator_trait(name: &str) -> bool {
     OPERATOR_TRAITS
         .iter()
         .any(|(_, left, _, right, _)| name == *left || name == *right)
 }
 
-/// The method an arithmetic operator trait requires.
+/// The trait and method a logical operator calls on its left operand.
+fn logical_operator_trait(operator: &str) -> Option<(&'static str, &'static str)> {
+    LOGICAL_OPERATOR_TRAITS
+        .iter()
+        .find_map(|(symbol, name, method)| (*symbol == operator).then_some((*name, *method)))
+}
+
+/// The method an operator trait requires. The `!=` of an Equatable type
+/// negates the result of this `eq` method.
 pub(crate) fn operator_method(name: &str) -> Option<&'static str> {
+    if name == "Andable" {
+        return Some("both");
+    }
+    if name == "Orable" {
+        return Some("either");
+    }
+    if name == "Equatable" {
+        return Some("eq");
+    }
     OPERATOR_TRAITS
         .iter()
         .find_map(|(_, left, left_method, right, right_method)| {
@@ -16228,8 +16397,13 @@ fn builtin_power_output(base: &Type, exponent: &Type) -> Option<Type> {
 
 /// The operator trait a method name belongs to.
 fn method_operator_trait(method: &str) -> Option<&'static str> {
-    if method == "negate" {
-        return Some("Negatable");
+    match method {
+        "negate" => return Some("Negatable"),
+        "invert" => return Some("Notable"),
+        "both" => return Some("Andable"),
+        "either" => return Some("Orable"),
+        "eq" => return Some("Equatable"),
+        _ => {}
     }
     OPERATOR_TRAITS
         .iter()

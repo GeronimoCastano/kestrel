@@ -390,3 +390,31 @@ main()?
         );
     });
 }
+
+#[test]
+fn series_equality_and_logical_operators_build_masks() {
+    on_big_stack(|| {
+        let got = run_program(
+            r#"
+import std.kesdas.{DataFrame, Series}
+let frame := DataFrame([
+    Series([0, 0, 1, 1, 0, 1, 1, 0, 1, 0], name = "x2"),
+    Series([1, 0, 1, 1, 0, 0, 1, 0, 0, 1], name = "x4"),
+    Series([207, 342, 222, 300, 180, 612, 269, 406, 130, 390], name = "y_i"),
+])
+let mask := frame["x2"] == 0
+print(mask.toBools())
+print((frame["x2"] != 0).toBools())
+print(((frame["x2"] == 0) && (frame["x4"] == 1)).toBools())
+print(((frame["x2"] == 0) || (frame["x4"] == 1)).toBools())
+print((!(frame["x2"] == 0)).toBools())
+print(frame.filter(mask)["y_i"].mean())
+print(frame.filter(frame["x2"] == 0 && frame["x4"] == 1)["y_i"].mean())
+"#,
+        );
+        assert_eq!(
+            got,
+            "[true, true, false, false, true, false, false, true, false, true]\n[false, false, true, true, false, true, true, false, true, false]\n[true, false, false, false, false, false, false, false, false, true]\n[true, true, true, true, true, false, true, true, false, true]\n[false, false, true, true, false, true, true, false, true, false]\n305.0\n298.5\n"
+        );
+    });
+}

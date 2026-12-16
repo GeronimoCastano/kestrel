@@ -3367,6 +3367,18 @@ impl<'a, 'b> Builder<'a, 'b> {
     fn checked(&self) -> &Checked {
         &self.compiler.project.modules[self.module].checked
     }
+    /// Whether this `==` or `!=` was resolved through Equatable rather than
+    /// the ordinary Equals path.
+    fn is_equatable_operator(&self, node: &Node) -> bool {
+        self.checked()
+            .resolved_calls
+            .get(&node.span)
+            .is_some_and(|call| match &call.target {
+                Callable::Declaration { name, .. } => name == "eq",
+                Callable::Builtin(name) => name == "std.core.Equatable.eq",
+                _ => false,
+            })
+    }
     fn text<'n>(&self, node: &'n Node) -> &'a str {
         self.compiler.project.modules[self.module]
             .parsed
@@ -7265,7 +7277,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let operator = self.text(&node.children[1]).to_owned();
                 let left = self.expression(&node.children[0])?;
                 let left = self.freeze(left, &node.children[0])?;
-                if matches!(operator.as_str(), "&&" | "||") {
+                let overloaded_logical = matches!(operator.as_str(), "&&" | "||")
+                    && self.checked().resolved_calls.contains_key(&node.span);
+                if matches!(operator.as_str(), "&&" | "||") && !overloaded_logical {
                     let slot = self.local(Ty::Bool, false, false);
                     let (right, mut right_code) =
                         self.isolated(|builder| builder.expression(&node.children[2]))?;
@@ -7294,6 +7308,27 @@ impl<'a, 'b> Builder<'a, 'b> {
                     });
                 }
                 let right = self.expression(&node.children[2])?;
+                if matches!(operator.as_str(), "==" | "!=") && self.is_equatable_operator(node) {
+                    let call = self
+                        .checked()
+                        .resolved_calls
+                        .get(&node.span)
+                        .cloned()
+                        .expect("an Equatable operator has a resolved call");
+                    let result = self.invoke(&call, vec![right], Some(left), node, None)?;
+                    if operator == "!=" {
+                        if result.native == Ty::Bool {
+                            return Ok(self.temporary(
+                                Ty::Bool,
+                                Rhs::Unary("!".into(), result.atom),
+                                node,
+                            ));
+                        }
+                        let result_type = self.ty(node);
+                        return self.method_call(result, "invert", vec![], result_type, node);
+                    }
+                    return Ok(result);
+                }
                 if let Some(id) = self.compiler.bigint_layout(left.native) {
                     let (operation, result) = match operator.as_str() {
                         "+" => ("add", Ty::Record(id)),
@@ -13038,12 +13073,20 @@ impl<'a, 'b> Builder<'a, 'b> {
             {
                 return self.bigint_operation("neg", id, values, Ty::Record(id), node);
             }
-            if short == "negate"
+            if matches!(short, "negate" | "invert")
                 && values.len() == 1
                 && matches!(values[0].native, Ty::Record(_) | Ty::Ref(_))
             {
                 let receiver = values.pop().unwrap();
-                return self.method_call(receiver, "negate", vec![], result_type, node);
+                return self.method_call(receiver, short, vec![], result_type, node);
+            }
+            if matches!(short, "both" | "either" | "eq")
+                && values.len() == 2
+                && matches!(values[0].native, Ty::Record(_) | Ty::Ref(_))
+            {
+                let operand = values.pop().unwrap();
+                let receiver = values.pop().unwrap();
+                return self.method_call(receiver, short, vec![operand], result_type, node);
             }
             if short == "power"
                 && values.len() == 2

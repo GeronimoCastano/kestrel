@@ -9346,3 +9346,44 @@ print(b.shape()[1])
         "{error}"
     );
 }
+
+#[test]
+fn logical_and_equatable_operator_traits_execute_concretely_and_generically() {
+    prints(
+        r#"
+record Mask(flag : Bool) {
+    has Equatable, Andable, Orable, Notable
+    public function eq(other : Mask) : Mask = Mask(this.flag == other.flag)
+    public function both(other : Mask) : Mask = Mask(this.flag && other.flag)
+    public function either(other : Mask) : Mask = Mask(this.flag || other.flag)
+    public function invert() : Mask = Mask(!this.flag)
+}
+record BoolEq(flag : Bool) {
+    has Equatable
+    public function eq(other : BoolEq) : Bool = this.flag == other.flag
+}
+let a := Mask(true)
+let b := Mask(false)
+print((a == b).flag)
+print((a != b).flag)
+print((a && b).flag)
+print((a || b).flag)
+print((!b).flag)
+function same[T : Equatable[T](Output = T)](x : T, y : T) : T = x == y
+function different[T : Equatable[T](Output = T) + Notable](x : T, y : T) : T = x != y
+function together[T : Andable[T](Output = T)](x : T, y : T) : T = x && y
+function apart[T : Orable[T](Output = T)](x : T, y : T) : T = x || y
+function flipped[T : Notable](x : T) : T = !x
+print(same(a, b).flag)
+print(different(a, b).flag)
+print(together(a, b).flag)
+print(apart(a, b).flag)
+print(flipped(b).flag)
+let p := BoolEq(true)
+let q := BoolEq(false)
+print(p == q)
+print(p != q)
+"#,
+        "false\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\n",
+    );
+}

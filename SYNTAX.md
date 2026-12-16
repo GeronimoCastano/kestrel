@@ -622,8 +622,9 @@ let plain := add(n, Zero) = n      // in a theorem: a statement to prove
 ```
 
 - `==` calls the `equals` method you write for the `Equals` trait.
+- When the left operand implements `Equatable` for the right operand's type, `==` calls its `eq` method instead. That result need not be Bool. `!=` negates it: Bool uses built-in negation, and any other result must provide `Notable`.
 - In a theorem, `=` states an equality that must be proved.
-- `==` needs both sides to have the same type.
+- Without `Equatable`, `==` needs both sides to have the same type.
 
 ## Matching
 
@@ -843,10 +844,11 @@ let bits := 1 << 3                      // a shift count runs from 0 to 63
 - A compound assignment `place op= value` changes a mutable name, field or Array slot in one step. `this.balance += amount`, `counts[1] *= 2`, and `x %= 5` work for `+=`, `-=`, `*=`, `/=` and `%=`. The place is read and then written, so it may not contain a call: store the call's result in a name first.
 - `**` binds tighter than `*`. Write `-(2 ** 2)` or `(-2) ** 2`, and `2 ** (3 ** 2)` for a chain. `Int ** Int` stops the program on overflow or a negative exponent.
 - A shift count outside 0 to 63 stops the program. `<<` keeps the low 64 bits; `>>` keeps the sign.
-- `&&` and `||` skip the right side when the left side already decides the answer.
+- For Bool, `&&` and `||` skip the right side when the left side already decides the answer. A declared `Andable` or `Orable` operator is an ordinary method call and evaluates both operands.
 - The pipe `|>` binds loosest of all.
 - The left operand decides which operator form runs. A class can declare a right-side form, such as `RightMultipliable[double]`, so that `2.0 * v` works.
-- A class gets `+`, `-`, `*` and `/` by naming the trait and writing the method: `has Addable` with `add(other : Vector) : Vector`, and likewise `Subtractable`/`subtract`, `Multipliable`/`multiply`, `Divisible`/`divide`.
+- A class gets `+`, `-`, `*`, `/` and `**` by naming the trait and writing the method: `has Addable` with `add(other : Vector) : Vector`, and likewise `Subtractable`/`subtract`, `Multipliable`/`multiply`, `Divisible`/`divide`, `Powerable`/`power`. Unary `-` uses `Negatable`/`negate`; `&&` uses `Andable`/`both`; `||` uses `Orable`/`either`; `==` uses `Equatable`/`eq` and `!=` negates that result; and unary `!` uses `Notable`/`invert`. Binary operator methods take one borrowed operand; `negate` and `invert` take none. Their result supplies `Output`.
+- `Equatable` may return a mask instead of Bool and may take an operand of another type, such as a scalar. Without an `Equatable` implementation for the operands, `==` continues to call `Equals.equals`.
 - `infixl 10 "⊕" = add` maps a new binary operator to an existing function. The declaration is syntax, not a proof; a use is an ordinary call. Add `as \oplus` to give the glyph a portable backslash spelling: `infixl 10 "⊕" as \oplus = add`. `infixr` groups to the right and `infix` groups to the left. Precedence runs from 1 (loosest) to 13 (tightest). The declaration is file-local for now.
 - Proof statements accept `x \in A`, `A \subseteq B` and the Unicode `∈`/`⊆` forms. Membership and subset have no word spellings. `\forall`, `\exists`, `\to`, `\land`, `\lor`, `\not`, `\ge`, `\le` and `\ne` are aliases too. `forall` and `\forall` mean the same binder. The parser needs no editor support, and the VS Code extension can expand a backslash name on a space.
 

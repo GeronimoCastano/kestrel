@@ -3281,3 +3281,65 @@ let n : double = setFrame(Dimensions(12, 34), (8, 16))
 "#,
     );
 }
+
+#[test]
+fn logical_and_equatable_operators_dispatch_through_their_traits() {
+    let mask = "record Mask(flag : Bool) {
+    has Equatable, Andable, Orable, Notable
+    public function eq(other : Mask) : Mask = Mask(this.flag == other.flag)
+    public function both(other : Mask) : Mask = Mask(this.flag && other.flag)
+    public function either(other : Mask) : Mask = Mask(this.flag || other.flag)
+    public function invert() : Mask = Mask(!this.flag)
+}
+";
+    good(&format!(
+        "{mask}let a := Mask(true)
+let b := Mask(false)
+let equal : Mask = a == b
+let different : Mask = a != b
+let combined : Mask = (a && b) || !a
+"
+    ));
+    good(&format!(
+        "{mask}function same[T : Equatable[T](Output = T)](a : T, b : T) : T = a == b
+function different[T : Equatable[T](Output = T) + Notable](a : T, b : T) : T = a != b
+function together[T : Andable[T](Output = T)](a : T, b : T) : T = a && b
+function apart[T : Orable[T](Output = T)](a : T, b : T) : T = a || b
+function flipped[T : Notable](a : T) : T = !a
+let a := Mask(true)
+let b := Mask(false)
+let q := same(a, b) != different(together(a, b), apart(a, b)) || flipped(a)
+"
+    ));
+    refuses(
+        "record Plain(flag : Bool) {}\nlet a := Plain(true)\nlet b := a && a",
+        "E_OPERATOR_TRAIT",
+    );
+    refuses(
+        "record Plain(flag : Bool) {}\nlet a := Plain(true)\nlet b := a || a",
+        "E_OPERATOR_TRAIT",
+    );
+    refuses(
+        "record Plain(flag : Bool) {}\nlet a := Plain(true)\nlet b := !a",
+        "E_OPERATOR_TRAIT",
+    );
+    refuses(
+        "record Bad(flag : Bool) { has Andable }\nlet a := Bad(true)\nlet b := a && a",
+        "E_TRAIT_METHOD",
+    );
+    refuses(
+        "record Bad(flag : Bool) { has Orable }\nlet a := Bad(true)\nlet b := a || a",
+        "E_TRAIT_METHOD",
+    );
+    refuses(
+        "record Bad(flag : Bool) { has Notable }\nlet a := Bad(true)\nlet b := !a",
+        "E_TRAIT_METHOD",
+    );
+    good(
+        "record EqOnly(flag : Bool) {\n    has Equatable\n    public function eq(other : EqOnly) : EqOnly = other\n}\nlet a := EqOnly(true)\nlet b := a == a",
+    );
+    refuses(
+        "record EqOnly(flag : Bool) {\n    has Equatable\n    public function eq(other : EqOnly) : EqOnly = other\n}\nlet a := EqOnly(true)\nlet b := a != a",
+        "E_OPERATOR_TRAIT",
+    );
+}

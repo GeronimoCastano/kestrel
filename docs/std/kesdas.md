@@ -81,6 +81,21 @@ function revenue(frame : DataFrame) : Series or Error {
 }
 ```
 
+## Comparing and filtering
+
+`Series` supports `==`, `!=`, `&&`, `||` and `!` directly. A comparison returns
+a Bool series, and the logical operators combine those masks element by
+element:
+
+```kestrel
+let selected := sales["units"] == 0 || !(sales["region"] == "north")
+print(sales.filter(selected))
+print(sales.filter(sales["units"] == 0 && sales["region"] == "north"))
+```
+
+The methods `eq`, `ne`, `both`, `either` and `invert` remain available and mean
+the same thing.
+
 ## Changing a frame
 
 | Method | Meaning |
