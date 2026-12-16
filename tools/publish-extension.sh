@@ -240,7 +240,9 @@ if [ "$conclusion" != success ]; then
     die "the Extension workflow did not publish $target"
 fi
 
-deadline=$((SECONDS + 180))
+# The gallery's public listing is cached and can trail the publisher's
+# confirmation by several minutes; 0.8.0 took about eight.
+deadline=$((SECONDS + 900))
 while :; do
     published=$(marketplace_latest) || die "the workflow succeeded but the Marketplace query failed"
     [ "$published" = "$target" ] && break
