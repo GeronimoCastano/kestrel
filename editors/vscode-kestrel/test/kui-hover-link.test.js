@@ -35,6 +35,8 @@ test('KUI hovers embed posters for rendered controls only', () => {
   }
   assert.match(extension.kuiPoster('/work/kestrel-ui/kui/widgets.kes', 'slider'), /ui-slider-level\.png\)$/);
   assert.match(extension.kuiPoster('/work/kestrel-ui/kui/bindings.kes', 'input'), /ui-input-type\.png\)$/);
+  assert.match(extension.kuiPoster('/work/kestrel-ui/kui/bindings.kes', 'CheckboxBinding'), /ui-checkbox-check\.png\)$/);
+  assert.match(extension.kuiPoster('/work/kestrel-ui/kui/widgets.kes', 'checkbox'), /ui-checkbox-check\.png\)$/);
   assert.equal(extension.kuiPoster('/work/kestrel-ui/kui/ui.kes', 'text'), '');
   assert.equal(extension.kuiPoster('/work/app/main.kes', 'button'), '');
 });

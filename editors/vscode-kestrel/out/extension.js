@@ -42,7 +42,9 @@ const KUI_ASSETS = 'https://geronimocastano.github.io/kestrel-ui/assets/clips/';
 const KUI_POSTERS = {
   'ui/button': 'ui-button-press.png', 'ui/row': 'ui-layout-reflow.png', 'ui/column': 'ui-layout-reflow.png',
   'ui/scroll': 'ui-list-scroll.png', 'widgets/toggle': 'ui-toggle-switch.png',
-  'widgets/slider': 'ui-slider-level.png', 'bindings/input': 'ui-input-type.png'
+  'widgets/slider': 'ui-slider-level.png', 'widgets/checkbox': 'ui-checkbox-check.png',
+  'bindings/input': 'ui-input-type.png', 'bindings/textbinding': 'ui-input-type.png',
+  'bindings/sliderbinding': 'ui-slider-level.png', 'bindings/checkboxbinding': 'ui-checkbox-check.png'
 };
 
 function kuiReferenceLink(file, name) {
