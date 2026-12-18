@@ -57,16 +57,18 @@ class Kestrel < Formula
   depends_on "z3"
 
   def install
+    # The wrapper names the KUI source tree and the Homebrew library directory so
+    # import kui.app and kestrel build work without any shell configuration.
+    libexec.install "kestrel"
+    env = {
+      KESTREL_LIBRARY_PATH: Formula["kestrel-ui"].opt_prefix/"share/kestrel-ui",
+      LIBRARY_PATH: [Formula["kestrel-ui"].opt_lib, HOMEBREW_PREFIX/"lib"].join(":")
+    }
     if OS.linux?
-      # Homebrew's Clang and OpenBLAS are not on the default search paths, so the
-      # wrapper names them.
-      libexec.install "kestrel"
-      (bin/"kestrel").write_env_script libexec/"kestrel",
-        KESTREL_CC:     Formula["llvm"].opt_bin/"clang",
-        KESTREL_LAPACK: Formula["openblas"].opt_lib/shared_library("libopenblas")
-    else
-      bin.install "kestrel"
+      env[:KESTREL_CC] = Formula["llvm"].opt_bin/"clang"
+      env[:KESTREL_LAPACK] = Formula["openblas"].opt_lib/shared_library("libopenblas")
     end
+    (bin/"kestrel").write_env_script libexec/"kestrel", **env
 
     generate_completions_from_executable(bin/"kestrel", "completions", shells: [:bash, :zsh, :fish])
   end
