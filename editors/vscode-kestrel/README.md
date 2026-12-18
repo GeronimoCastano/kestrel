@@ -28,6 +28,13 @@ by `kestrel-lang`. You can also install the `.vsix` from
 If the compiler is not on `PATH`, set `kestrel.compilerPath` to the binary. The
 extension runs both `kestrel lsp` and the command-line tools from that path.
 
+A workspace outside a Kestrel UI checkout still resolves `framework.app` and
+the other framework modules. The extension finds a nearby `kestrel-ui` folder
+from the workspace or its parents, or uses `kestrel.uiPath` when set. Both the
+language server and the extension's own hover and completion model read the
+same library root. Set `KESTREL_LIBRARY_PATH` to use the root from other
+compiler commands too.
+
 ## What it does
 
 The compiler stays the source of truth for types, effects and ownership. The
@@ -49,8 +56,8 @@ are converted between the compiler's one-based character columns and the
 protocol's zero-based UTF-16 columns, so an emoji earlier on a line does not
 move the squiggle.
 
-The server is restarted when the workspace folder or `kestrel.compilerPath`
-changes. When it exits, the extension clears its diagnostics and falls back to
+The server is restarted when the workspace folder, `kestrel.compilerPath` or
+`kestrel.uiPath` changes. When it exits, the extension clears its diagnostics and falls back to
 `kestrel check` with one warm `kestrel serve` process per package; turning the
 setting off does the same immediately. The editor never runs both at once, so a
 file has one set of diagnostics.
@@ -133,6 +140,7 @@ module's names and inserts the one you pick as a selective import.
 | Setting | Default | What it does |
 |---|---|---|
 | `kestrel.compilerPath` | empty | The compiler and language server to run. Empty uses `kestrel` on `PATH`. |
+| `kestrel.uiPath` | empty | A Kestrel UI checkout that holds `framework/`. Empty searches the workspace and its parents for `kestrel-ui`. |
 | `kestrel.useLanguageServer` | `true` | Run `kestrel lsp` for diagnostics, hover, completion, formatting and document symbols. |
 | `kestrel.checkOnType.enabled` | `true` | Check as you type. When off, a file is checked on save. |
 | `kestrel.checkOnType.pauseMs` | `60` | Quiet time after the last keystroke before checking. |
