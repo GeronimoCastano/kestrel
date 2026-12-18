@@ -1216,13 +1216,28 @@ impl Loader {
 /// A library root is a folder whose top-level files and folders are importable,
 /// such as a Kestrel UI checkout that holds `framework/`.
 fn library_roots() -> Vec<PathBuf> {
-    let Some(value) = std::env::var_os("KESTREL_LIBRARY_PATH") else {
-        return Vec::new();
-    };
-    std::env::split_paths(&value)
-        .filter(|path| !path.as_os_str().is_empty())
-        .filter_map(|path| path.canonical().ok())
-        .collect()
+    let mut roots = Vec::new();
+    if let Some(value) = std::env::var_os("KESTREL_LIBRARY_PATH") {
+        roots.extend(
+            std::env::split_paths(&value)
+                .filter(|path| !path.as_os_str().is_empty())
+                .filter_map(|path| path.canonical().ok()),
+        );
+    }
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(folder) = executable.parent()
+    {
+        for relative in ["../share/kestrel-ui", "../libexec/kestrel-ui"] {
+            let candidate = folder.join(relative);
+            if let Ok(path) = candidate.canonical()
+                && path.is_dir()
+                && !roots.contains(&path)
+            {
+                roots.push(path);
+            }
+        }
+    }
+    roots
 }
 
 fn candidates(root: &Path, name: &str) -> Vec<PathBuf> {
