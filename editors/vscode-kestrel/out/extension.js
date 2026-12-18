@@ -37,6 +37,17 @@ function markdownString(value) {
   return markdown;
 }
 
+const KUI_REFERENCE = 'https://geronimocastano.github.io/kestrel-ui/reference/kui/';
+
+function kuiReferenceLink(file, name) {
+  if (!file || !name) return '';
+  const normalized = String(file).replace(/\\/g, '/');
+  const match = /\/kui\/(.+)\.kes$/.exec(normalized);
+  if (!match) return '';
+  const page = match[1].replace(/\//g, '-');
+  return `\n\n[KUI reference: ${name}](${KUI_REFERENCE}${page}/#${name.toLowerCase()})`;
+}
+
 const selector = { language: 'kestrel' };
 
 // The model for editor features that may look past the open file: its own
@@ -876,17 +887,17 @@ class KestrelHoverProvider {
     // The type keeps its place above the constructor: a class name that builds
     // a value names the type first, and the `new` signature follows it.
     for (const type of model.types.filter(type => type.name === word)) {
-      add(`${type.kind} ${type.name}`, type.documentation);
+      add(`${type.kind} ${type.name}`, type.documentation + kuiReferenceLink(type.file, type.name));
     }
     const hoveredCallables = memberType ? kestrel.memberFunctions(model, memberType).filter(fn => fn.name === word) : [...callablesNamed(model, word), ...(model.functionsByOwner.get(kestrel.enclosingClass(model, offset)?.name) || []).filter(fn => fn.name === word)];
     for (const callable of hoveredCallables) {
-      add(signatureOf(callable), callable.documentation);
+      add(signatureOf(callable), callable.documentation + kuiReferenceLink(callable.file, callable.name));
     }
     for (const theorem of model.theoremsByName.get(word) || []) {
       add(signatureOf(theorem), theorem.documentation);
     }
     for (const constant of model.constants.filter(constant => constant.name === word)) {
-      add(constant.type ? `const ${constant.name} : ${constant.type}` : `const ${constant.name}`, constant.documentation);
+      add(constant.type ? `const ${constant.name} : ${constant.type}` : `const ${constant.name}`, constant.documentation + kuiReferenceLink(constant.file, constant.name));
     }
     if (sections.length === 0) {
       const before = document.getText().slice(0, document.offsetAt(range.start));
@@ -2374,6 +2385,7 @@ module.exports = {
   proofStateHtml,
   toggleProofStateMath,
   escapeHtml,
+  kuiReferenceLink,
   ProofStateView,
   KestrelCodeActionProvider,
   KestrelFormattingProvider,
