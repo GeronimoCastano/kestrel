@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { loadExtension } = require('../test-support/harness');
 
@@ -22,8 +24,15 @@ test('KUI hovers embed posters for rendered controls only', () => {
   const { extension } = loadExtension({});
   assert.equal(extension.kuiPoster('/work/kestrel-ui/kui/ui.kes', 'Button'),
     '\n\n![Kestrel UI Button example](https://geronimocastano.github.io/kestrel-ui/assets/clips/ui-button-press.png)');
-  const checkout = path.resolve(__dirname, '../../../../kestrel-ui');
-  assert.match(extension.kuiPoster(path.join(checkout, 'kui/ui.kes'), 'button'), /^\n\n!\[Kestrel UI button example\]\(data:image\/png;base64,/);
+  const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'kui-hover-poster-'));
+  fs.mkdirSync(path.join(checkout, 'docs/site/assets/clips'), { recursive: true });
+  fs.mkdirSync(path.join(checkout, 'kui'), { recursive: true });
+  fs.writeFileSync(path.join(checkout, 'docs/site/assets/clips/ui-button-press.png'), Buffer.from('fake-png'));
+  try {
+    assert.match(extension.kuiPoster(path.join(checkout, 'kui/ui.kes'), 'button'), /^\n\n!\[Kestrel UI button example\]\(data:image\/png;base64,/);
+  } finally {
+    fs.rmSync(checkout, { recursive: true, force: true });
+  }
   assert.match(extension.kuiPoster('/work/kestrel-ui/kui/widgets.kes', 'slider'), /ui-slider-level\.png\)$/);
   assert.match(extension.kuiPoster('/work/kestrel-ui/kui/bindings.kes', 'input'), /ui-input-type\.png\)$/);
   assert.equal(extension.kuiPoster('/work/kestrel-ui/kui/ui.kes', 'text'), '');
