@@ -74,5 +74,70 @@
       "public handle ${1:Name} : double"
     ],
     "description": "An opaque double handle that a boundary file makes"
+  },
+  "KUI app": {
+    "prefix": "kui-app",
+    "body": [
+      "import kui.app.{run, Ui, ALIGN, JUSTIFY}",
+      "import kui.ui.{Node, column, button, text}",
+      "",
+      "class ${1:State} {",
+      "    public var count : Int",
+      "    new() { this.count = 0 }",
+      "}",
+      "",
+      "function view(s : ${1:State}, mut ui : Ui[${1:State}]) : Node or Error {",
+      "    let add := ui.on(t => { t.count += 1 })?",
+      "    column(width = ui.safeWidth, height = ui.safeHeight, gap = 16.0,",
+      "           fillColor = 0x0C0C11FF, align = ALIGN.center, justify = JUSTIFY.center,",
+      "           children = [",
+      "        text(f\"Count {s.count}\", size = 32.0, textColor = 0xFFFFFFFF),",
+      "        button(\"Add one\", add, key = \"${2:add}\", width = 200.0, height = 70.0,",
+      "               fontSize = 22.0, fillColor = 0xD0FF5AFF, textColor = 0x0C0C11FF, radius = 35.0),",
+      "    ])",
+      "}",
+      "",
+      "run(\"${3:My app}\", 480, 300, ${1:State}(), view, barColor = 0x0C0C11FF, textColor = 0xFFFFFFFF)?",
+      "${0}"
+    ],
+    "description": "A complete Kestrel UI app with state, a message handler and a render loop"
+  },
+  "KUI view": {
+    "prefix": "kui-view",
+    "body": [
+      "function view(s : ${1:State}, mut ui : Ui[${1:State}]) : Node or Error =",
+      "    column(width = ui.safeWidth, height = ui.safeHeight, gap = 16.0,",
+      "           fillColor = 0x0C0C11FF, align = ALIGN.center, justify = JUSTIFY.center,",
+      "           children = [",
+      "        ${0:text(\"Hello\", size = 24.0, textColor = 0xFFFFFFFF)}",
+      "    ])"
+    ],
+    "description": "A Kestrel UI view function with a centred column"
+  },
+  "KUI list": {
+    "prefix": "kui-list",
+    "body": [
+      "scroll(key = \"${1:list}\", width = 322.0, height = 188.0, padding = 11.0,",
+      "       gap = 8.0, radius = 16.0, fillColor = 0x15171DFF, children = [",
+      "    ${0:text(\"First row\", size = 15.0, textColor = 0xFFFFFFFF)}",
+      "])"
+    ],
+    "description": "A scrollable Kestrel UI list"
+  },
+  "KUI styled button": {
+    "prefix": "kui-button",
+    "body": [
+      "button(\"${1:Action}\", ${2:message}, key = \"${3:action}\", width = 200.0, height = 70.0,",
+      "       fontSize = 22.0, fillColor = 0xD0FF5AFF, textColor = 0x0C0C11FF, radius = 35.0)"
+    ],
+    "description": "A styled lime Kestrel UI button"
+  },
+  "KUI transition": {
+    "prefix": "kui-transition",
+    "body": [
+      "let ${1:progress} := ui.animate(\"${2:progress}\", if s.${3:playing} then 1.0 else 0.0, 500.0,",
+      "    cubicBezier(0.32, 0.72, 0.0, 1.0))"
+    ],
+    "description": "A Kestrel UI eased transition"
   }
 }

@@ -68,7 +68,8 @@ file has one set of diagnostics.
   types and nearby names. After a dot it filters by the receiver's inferred type,
   including chains that end in `T or Error`.
 - Snippets for `function`, `class`, `test`, `match`, `if`, `@property` and
-  `@bench`.
+  `@bench`, plus Kestrel UI snippets for a new app, a view, a scrollable list,
+  a styled button and an eased transition.
 - Inlay hints for inferred `let` and `var` types, such as `tree : Node[Int]`.
 - Color swatches for hex string literals, such as `"#6366F1"`, and Kestrel UI
   integer literals, such as `0xD0FF5AFF`. Pick a color in the swatch to rewrite
