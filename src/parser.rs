@@ -1035,7 +1035,12 @@ impl<'a> Parser<'a> {
             }
             // The class's `record` modifier marks these as header fields, so each field
             // keeps only its own children inside its span.
-            children.push(Node::new(K::Binding, param.span, param.children));
+            let mut field = Node::new(K::Binding, param.span, param.children);
+            if let Some(doc) = self.doc_block(param.span.start) {
+                field.span.start = doc.span.start;
+                field.children.insert(0, doc);
+            }
+            children.push(field);
         }
         if self.eat("{") {
             self.separators();
@@ -3674,6 +3679,7 @@ fn documented(kind: K) -> bool {
         kind,
         K::Function
             | K::Constructor
+            | K::Binding
             | K::Class
             | K::Trait
             | K::Enum

@@ -420,6 +420,11 @@ fn class_section(parsed: &Parsed, node: &Node) -> Section {
                     && !has_modifier(parsed, member, "var");
                 if !header_field && (is_public(parsed, member) || is_trait) {
                     lines.push(binding_text(parsed, member));
+                    if doc_block(parsed, member).is_some() {
+                        members.push(binding_section(parsed, member));
+                    }
+                } else if header_field && doc_block(parsed, member).is_some() {
+                    members.push(binding_section(parsed, member));
                 }
             }
             // A trait's methods are the contract it publishes, so they are
@@ -438,7 +443,9 @@ fn class_section(parsed: &Parsed, node: &Node) -> Section {
             K::Constructor => {
                 lines.push(callable(parsed, member, "new"));
                 if doc_block(parsed, member).is_some() {
-                    members.push(callable_section(parsed, member, "new"));
+                    let mut section = callable_section(parsed, member, "new");
+                    section.title = "new".to_owned();
+                    members.push(section);
                 }
             }
             K::Has => lines.push(has_text(parsed, member)),
@@ -509,6 +516,17 @@ fn body_block(header: String, lines: &[String]) -> String {
 }
 
 /// A field as written: its modifiers, name, type and one-line initializer.
+fn binding_section(parsed: &Parsed, node: &Node) -> Section {
+    let name = declaration_name(parsed, node).unwrap_or_default();
+    Section {
+        title: name,
+        block: binding_text(parsed, node),
+        prose: prose(parsed, node),
+        parameters: vec![],
+        members: vec![],
+    }
+}
+
 fn binding_text(parsed: &Parsed, node: &Node) -> String {
     let mut text = declaration_prefix(parsed, node, &[]);
     text.push_str(&declaration_name(parsed, node).unwrap_or_default());
@@ -891,6 +909,17 @@ mod tests {
             page.contains("public record Point(x : Int, y : Int)"),
             "{page}"
         );
+    }
+
+    #[test]
+    fn documented_fields_and_constructors_get_their_own_sections() {
+        let text = "public record Point(\n    /// The horizontal coordinate.\n    x : Int,\n    y : Int,\n)\n\npublic class Shelf {\n    public final name : String\n    /// Makes a shelf.\n    new(name : String) {\n        this.name = name\n    }\n}\n";
+        let page = rendered(text);
+        assert!(page.contains("### `x`"), "{page}");
+        assert!(page.contains("The horizontal coordinate."), "{page}");
+        assert!(page.contains("### `new`"), "{page}");
+        assert!(page.contains("Makes a shelf."), "{page}");
+        assert!(!page.contains("### `y`"), "{page}");
     }
 
     #[test]
