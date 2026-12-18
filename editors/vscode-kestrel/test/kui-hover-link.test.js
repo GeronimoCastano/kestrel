@@ -16,3 +16,13 @@ test('KUI hover links use the module page and lowercase symbol anchor', () => {
   );
   assert.equal(extension.kuiReferenceLink('/work/app/main.kes', 'Button'), '');
 });
+
+test('KUI hovers embed posters for rendered controls only', () => {
+  const { extension } = loadExtension({});
+  assert.equal(extension.kuiPoster('/work/kestrel-ui/kui/ui.kes', 'Button'),
+    '\n\n![Kestrel UI Button example](https://geronimocastano.github.io/kestrel-ui/assets/clips/ui-button-press.png)');
+  assert.match(extension.kuiPoster('/work/kestrel-ui/kui/widgets.kes', 'slider'), /ui-slider-level\.png\)$/);
+  assert.match(extension.kuiPoster('/work/kestrel-ui/kui/bindings.kes', 'input'), /ui-input-type\.png\)$/);
+  assert.equal(extension.kuiPoster('/work/kestrel-ui/kui/ui.kes', 'text'), '');
+  assert.equal(extension.kuiPoster('/work/app/main.kes', 'button'), '');
+});

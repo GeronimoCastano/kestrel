@@ -73,6 +73,9 @@ file has one set of diagnostics.
 - Find references and rename across the open file, project modules and imported
   KUI declarations. Rename includes the import specifier, declaration and uses.
 - Inlay hints for inferred `let` and `var` types, such as `tree : Node[Int]`.
+- Hovers for KUI declarations link to their generated reference page. For
+  rendered controls such as `button`, `scroll`, `toggle`, `slider`, the layout
+  example and `TextBinding.input`, the hover also embeds the example poster.
 - Color swatches for hex string literals, such as `"#6366F1"`, and Kestrel UI
   integer literals, such as `0xD0FF5AFF`. Pick a color in the swatch to rewrite
   it in its own form: `#RRGGBB` or `#RRGGBBAA` for strings, `0xRRGGBBAA` for

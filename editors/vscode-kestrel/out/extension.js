@@ -38,6 +38,12 @@ function markdownString(value) {
 }
 
 const KUI_REFERENCE = 'https://geronimocastano.github.io/kestrel-ui/reference/kui/';
+const KUI_ASSETS = 'https://geronimocastano.github.io/kestrel-ui/assets/clips/';
+const KUI_POSTERS = {
+  'ui/button': 'ui-button-press.png', 'ui/row': 'ui-layout-reflow.png', 'ui/column': 'ui-layout-reflow.png',
+  'ui/scroll': 'ui-list-scroll.png', 'widgets/toggle': 'ui-toggle-switch.png',
+  'widgets/slider': 'ui-slider-level.png', 'bindings/input': 'ui-input-type.png'
+};
 
 function kuiReferenceLink(file, name) {
   if (!file || !name) return '';
@@ -46,6 +52,15 @@ function kuiReferenceLink(file, name) {
   if (!match) return '';
   const page = match[1].replace(/\//g, '-');
   return `\n\n[KUI reference: ${name}](${KUI_REFERENCE}${page}/#${name.toLowerCase()})`;
+}
+
+function kuiPoster(file, name) {
+  if (!file || !name) return '';
+  const match = /\/kui\/(.+)\.kes$/.exec(String(file).replace(/\\/g, '/'));
+  if (!match) return '';
+  const page = match[1].replace(/\//g, '-').toLowerCase();
+  const poster = KUI_POSTERS[`${page}/${String(name).toLowerCase()}`];
+  return poster ? `\n\n![Kestrel UI ${name} example](${KUI_ASSETS}${poster})` : '';
 }
 
 const selector = { language: 'kestrel' };
@@ -887,17 +902,17 @@ class KestrelHoverProvider {
     // The type keeps its place above the constructor: a class name that builds
     // a value names the type first, and the `new` signature follows it.
     for (const type of model.types.filter(type => type.name === word)) {
-      add(`${type.kind} ${type.name}`, type.documentation + kuiReferenceLink(type.file, type.name));
+      add(`${type.kind} ${type.name}`, type.documentation + kuiReferenceLink(type.file, type.name) + kuiPoster(type.file, type.name));
     }
     const hoveredCallables = memberType ? kestrel.memberFunctions(model, memberType).filter(fn => fn.name === word) : [...callablesNamed(model, word), ...(model.functionsByOwner.get(kestrel.enclosingClass(model, offset)?.name) || []).filter(fn => fn.name === word)];
     for (const callable of hoveredCallables) {
-      add(signatureOf(callable), callable.documentation + kuiReferenceLink(callable.file, callable.name));
+      add(signatureOf(callable), callable.documentation + kuiReferenceLink(callable.file, callable.name) + kuiPoster(callable.file, callable.name));
     }
     for (const theorem of model.theoremsByName.get(word) || []) {
       add(signatureOf(theorem), theorem.documentation);
     }
     for (const constant of model.constants.filter(constant => constant.name === word)) {
-      add(constant.type ? `const ${constant.name} : ${constant.type}` : `const ${constant.name}`, constant.documentation + kuiReferenceLink(constant.file, constant.name));
+      add(constant.type ? `const ${constant.name} : ${constant.type}` : `const ${constant.name}`, constant.documentation + kuiReferenceLink(constant.file, constant.name) + kuiPoster(constant.file, constant.name));
     }
     if (sections.length === 0) {
       const before = document.getText().slice(0, document.offsetAt(range.start));
@@ -2386,6 +2401,7 @@ module.exports = {
   toggleProofStateMath,
   escapeHtml,
   kuiReferenceLink,
+  kuiPoster,
   ProofStateView,
   KestrelCodeActionProvider,
   KestrelFormattingProvider,
