@@ -20,6 +20,7 @@ const { setupLanguageServer } = require('./language-server');
 const { findColorLiterals, hexLiteral, intLiteral } = require('./color-literals');
 const uiLibrary = require('./ui-library');
 const { positionFromCompiler } = require('./lsp-position');
+const nativeWindow = require('./native-window');
 
 function markdownString(value) {
   const kind = vscode.window.activeColorTheme?.kind;
@@ -1072,6 +1073,43 @@ function configureUiLibrary() {
   return uiLibrary.configure(setting('uiPath', ''), workspaceFolders());
 }
 
+async function openNativeWindow(context) {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || editor.document.languageId !== 'kestrel' || !editor.document.uri.fsPath) {
+    vscode.window.showErrorMessage('Open a saved Kestrel UI file to launch a native window.');
+    return;
+  }
+  const document = editor.document;
+  if (document.isDirty && !(await document.save())) return;
+  const source = document.uri.fsPath;
+  const root = checkRoot(document);
+  const { command } = resolveCompiler(setting('compilerPath', ''));
+  configureUiLibrary();
+  const output = nativeWindow.tempBinaryPath(source, context.globalStorageUri?.fsPath);
+  const env = nativeWindow.libraryEnv(process.env, uiLibrary.envRoots(process.env));
+  let built;
+  try {
+    built = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: 'Building Kestrel UI app…' },
+      () => nativeWindow.buildNativeApp({ compiler: command, root, source, output, env })
+    );
+  } catch (error) {
+    vscode.window.showErrorMessage(`Kestrel UI could not build: ${error.message}`);
+    return;
+  }
+  if (built.code !== 0) {
+    const detail = built.output.trim();
+    vscode.window.showErrorMessage(`Kestrel UI could not build${detail ? `: ${detail}` : '.'}`);
+    return;
+  }
+  try {
+    nativeWindow.launchNativeApp(output, env).unref();
+    vscode.window.setStatusBarMessage('Kestrel UI opened in a native window', 2500);
+  } catch (error) {
+    vscode.window.showErrorMessage(`Kestrel UI could not launch: ${error.message}`);
+  }
+}
+
 // One toggle behind two title-bar entries. Each entry carries the icon for the
 // state it is in, so the button shows what the panel is doing instead of
 // looking like a blind switch.
@@ -2100,6 +2138,7 @@ function activate(context) {
         if (languageServer) languageServer.restart();
       }
     }),
+    vscode.commands.registerCommand('kestrel.ui.openNativeWindow', () => openNativeWindow(context)),
     vscode.commands.registerCommand('kestrel.proofStateMathOn', () => toggleProofStateMath()),
     vscode.commands.registerCommand('kestrel.proofStateMathOff', () => toggleProofStateMath()),
     vscode.commands.registerCommand('kestrel.cycleParameterNames', async () => {

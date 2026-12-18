@@ -81,6 +81,13 @@ file has one set of diagnostics.
 - Formatting with `kestrel fmt`, on save or with **Format Document**. The
   extension formats an unsaved buffer through `kestrel fmt --stdin`.
 
+### Running Kestrel UI apps
+
+With a `.kes` file open, **Kestrel UI: Open in Native Window** saves, builds
+and launches its native window. It uses the same compiler and KUI discovery as
+checking, including `kestrel.uiPath`, and opens the executable produced by
+`kestrel build`.
+
 ### Proving
 
 - The **Kestrel Proof State** view follows the cursor inside a `by { ... }`
