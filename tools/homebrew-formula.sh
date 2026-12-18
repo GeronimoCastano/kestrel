@@ -5,12 +5,13 @@
 #   tools/homebrew-formula.sh 0.4.1 SHA256SUMS > Formula/kestrel.rb
 #
 # A third argument replaces the download location, so CI can install a build that is
-# not released yet.
+# not released yet. A fourth argument replaces the KUI dependency for local-tap CI.
 set -euo pipefail
 
 version=${1#v}
 sums=$2
 base=${3:-https://github.com/GeronimoCastano/kestrel/releases/download/v$version}
+ui_dependency=${4:-GeronimoCastano/kestrel/kestrel-ui}
 
 sum() {
     local line
@@ -26,7 +27,7 @@ class Kestrel < Formula
   license "MIT"
 
   # KUI ships the native engine, its headers and the kui modules beside the compiler.
-  depends_on "GeronimoCastano/kestrel/kestrel-ui"
+  depends_on "$ui_dependency"
 
   livecheck do
     url :stable

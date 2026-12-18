@@ -74,8 +74,25 @@ jobs:
           shasum -a 256 kestrel-*.tar.gz > SHA256SUMS
           cd "$GITHUB_WORKSPACE"
           brew tap-new --no-git kestrel/local
+          tap="$(brew --repository)/Library/Taps/kestrel/homebrew-local"
+          stub_sha=$(shasum -a 256 "$RUNNER_TEMP/kestrel-$target.tar.gz" | awk '{print $1}')
+          cat > "$tap/Formula/kestrel-ui.rb" <<RUBY
+          class KestrelUi < Formula
+            desc "Local KUI stub for Kestrel install CI"
+            homepage "https://github.com/GeronimoCastano/kestrel-ui"
+            url "file://$RUNNER_TEMP/kestrel-$target.tar.gz"
+            sha256 "$stub_sha"
+            version "0.0.0"
+            license "MIT"
+
+            def install
+              (share/"kestrel-ui"/"kui").mkpath
+              (lib).mkpath
+            end
+          end
+          RUBY
           tools/homebrew-formula.sh "$version" "$RUNNER_TEMP/SHA256SUMS" "file://$RUNNER_TEMP" \
-            > "$(brew --repository)/Library/Taps/kestrel/homebrew-local/Formula/kestrel.rb"
+            "kestrel/local/kestrel-ui" > "$tap/Formula/kestrel.rb"
           brew install kestrel/local/kestrel
           brew test kestrel/local/kestrel
 
