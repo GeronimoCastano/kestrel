@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const vscode = require('vscode');
@@ -45,7 +46,14 @@ class KestrelPreviewPanel {
   }
 
   async rebuild() {
-    this.post({ type: 'status', text: 'Building…' });
+    if (fs.existsSync(this.runner.output)) {
+      // Keep the panel responsive while the new build compiles: replay into the
+      // last good binary first, then replace the frame when the build succeeds.
+      this.post({ type: 'status', text: 'Rebuilding…' });
+      await this.refresh();
+    } else {
+      this.post({ type: 'status', text: 'Building…' });
+    }
     const built = await this.runner.build();
     if (built.code !== 0) {
       this.post({ type: 'error', text: built.output.trim() || 'Build failed.' });
