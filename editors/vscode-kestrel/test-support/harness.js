@@ -35,6 +35,13 @@ class Hover {
   }
 }
 
+class Position {
+  constructor(line, character) {
+    this.line = line;
+    this.character = character;
+  }
+}
+
 class Location {
   constructor(uri, range) {
     this.uri = uri;
@@ -173,6 +180,7 @@ function loadExtension(configuration = {}) {
     EventEmitter,
     TextEdit: { replace: (range, newText) => ({ range, newText }) },
     Range,
+    Position,
     ConfigurationTarget: { Global: 1 },
     window: {
       createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
@@ -190,6 +198,7 @@ function loadExtension(configuration = {}) {
       onDidChangeConfiguration: stub,
       onDidSaveTextDocument: stub,
       getWorkspaceFolder: () => undefined,
+      findFiles: async () => [],
       openTextDocument: async uri => documentFor(fs.readFileSync(uri.fsPath, 'utf8'), uri.fsPath),
       textDocuments: [],
       notebookDocuments: [],
@@ -209,6 +218,14 @@ function loadExtension(configuration = {}) {
       },
       registerDefinitionProvider: (selector, provider) => {
         providers.definition = provider;
+        return disposable();
+      },
+      registerReferenceProvider: (selector, provider) => {
+        providers.references = provider;
+        return disposable();
+      },
+      registerRenameProvider: (selector, provider) => {
+        providers.rename = provider;
         return disposable();
       },
       registerSignatureHelpProvider: (selector, provider) => {

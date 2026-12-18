@@ -105,6 +105,8 @@ const vscode = {
     registerColorProvider(selector, provider) { registered.color = provider; return {}; },
     registerHoverProvider(selector, provider) { registered.hover = provider; return {}; },
     registerDefinitionProvider(selector, provider) { registered.definition = provider; return {}; },
+    registerReferenceProvider(selector, provider) { registered.references = provider; return {}; },
+    registerRenameProvider(selector, provider) { registered.rename = provider; return {}; },
     registerDocumentSymbolProvider(selector, provider) { registered.symbols = provider; return {}; },
     registerInlayHintsProvider(selector, provider) { registered.inlay = provider; return {}; },
     registerDocumentSemanticTokensProvider(selector, provider, legend) { registered.semantic = provider; registered.legend = legend; return {}; },

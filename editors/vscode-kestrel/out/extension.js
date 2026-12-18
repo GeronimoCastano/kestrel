@@ -15,12 +15,14 @@ const { CheckDaemon } = require('./daemon');
 const { resolveCompiler, compilerStamp } = require('./compiler');
 const { startFormat } = require('./format');
 const path = require('path');
+const fs = require('fs');
 const docMath = require('./documentation');
 const { setupLanguageServer } = require('./language-server');
 const { findColorLiterals, hexLiteral, intLiteral } = require('./color-literals');
 const uiLibrary = require('./ui-library');
 const { positionFromCompiler } = require('./lsp-position');
 const nativeWindow = require('./native-window');
+const references = require('./references');
 const { KestrelPreviewPanel } = require('./preview-panel');
 const previewPanels = new Map();
 
@@ -950,6 +952,120 @@ class KestrelDefinitionProvider {
       }
     }
     return locations.length ? locations : null;
+  }
+}
+
+function positionAtOffset(text, offset) {
+  const clipped = Math.max(0, Math.min(offset, text.length));
+  let line = 0;
+  let start = 0;
+  for (let i = 0; i < clipped; i += 1) {
+    if (text.charCodeAt(i) === 10) { line += 1; start = i + 1; }
+  }
+  return new vscode.Position(line, clipped - start);
+}
+
+function rangeAtOffset(text, offset, length) {
+  return new vscode.Range(positionAtOffset(text, offset), positionAtOffset(text, offset + length));
+}
+
+// Collect the open file plus the workspace's .kes files, resolving each with
+// the same package root rules as checking. The declaration's own file is added
+// separately when it lives in a dependency outside the workspace.
+async function referenceDocuments(document) {
+  const source = document.uri.fsPath;
+  const text = document.getText();
+  const root = checkRoot(document);
+  const byFile = new Map([[source, { file: source, text, model: documentModel(document, text) }]]);
+  let uris = [];
+  try {
+    uris = await vscode.workspace.findFiles('**/*.kes', '**/{node_modules,.git}/**', 1000);
+  } catch (error) {
+    uris = [];
+  }
+  for (const uri of uris || []) {
+    const file = uri.fsPath;
+    if (!file || byFile.has(file)) continue;
+    try {
+      const content = fs.readFileSync(file, 'utf8');
+      const fileRoot = project.rootFor(file, root);
+      byFile.set(file, { file, text: content, model: projectImports.modelFor(content, { path: file, root: fileRoot }) });
+    } catch (error) {
+      // A file that vanished while scanning is not an edit target.
+    }
+  }
+  return { source, text, model: byFile.get(source).model, byFile, documents: [...byFile.values()], root };
+}
+
+async function referencesAt(document, position) {
+  const offset = document.offsetAt(position);
+  const scope = await referenceDocuments(document);
+  let found = references.collectReferences({
+    file: scope.source, text: scope.text, offset, model: scope.model, documents: scope.documents
+  });
+  if (!found) return { found: null, scope };
+  if (!scope.byFile.has(found.target.file)) {
+    try {
+      const content = fs.readFileSync(found.target.file, 'utf8');
+      const targetRoot = project.findRoot(path.dirname(found.target.file)) || scope.root;
+      const target = { file: found.target.file, text: content,
+        model: projectImports.modelFor(content, { path: found.target.file, root: targetRoot }) };
+      scope.byFile.set(target.file, target);
+      scope.documents.push(target);
+      found = references.collectReferences({
+        file: scope.source, text: scope.text, offset, model: scope.model, documents: scope.documents
+      });
+    } catch (error) {
+      // Keep the references from files we could read.
+    }
+  }
+  return { found, scope };
+}
+
+class KestrelReferenceProvider {
+  async provideReferences(document, position, context) {
+    const { found, scope } = await referencesAt(document, position);
+    if (!found) return [];
+    const includeDeclaration = !context || context.includeDeclaration !== false;
+    const chosen = includeDeclaration ? found.references : found.references.filter(ref => !(
+      ref.file === found.target.file && ref.offset === found.target.offset
+    ));
+    return chosen.map(ref => {
+      const source = scope.byFile.get(ref.file);
+      const text = source ? source.text : '';
+      return new vscode.Location(vscode.Uri.file(ref.file), rangeAtOffset(text, ref.offset, ref.length));
+    });
+  }
+}
+
+class KestrelRenameProvider {
+  async prepareRename(document, position) {
+    const text = document.getText();
+    const offset = document.offsetAt(position);
+    const token = definition.wordAt(text, offset);
+    if (!token) return null;
+    const model = documentModel(document, text);
+    if (!references.collectReferences({ file: document.uri.fsPath, text, offset, model, documents: [] })) return null;
+    return {
+      range: new vscode.Range(document.positionAt(token.start), document.positionAt(token.end)),
+      placeholder: token.word
+    };
+  }
+
+  async provideRenameEdits(document, position, newName) {
+    if (!references.validRename(newName)) {
+      vscode.window.showErrorMessage('Kestrel names must start with a letter or underscore and contain letters, digits or underscores.');
+      return null;
+    }
+    const { found, scope } = await referencesAt(document, position);
+    if (!found) return null;
+    const edit = new vscode.WorkspaceEdit();
+    for (const ref of found.references) {
+      const source = scope.byFile.get(ref.file);
+      const text = source ? source.text : '';
+      edit.replace(vscode.Uri.file(ref.file), rangeAtOffset(text, ref.offset, ref.length), newName);
+    }
+    return edit;
   }
 }
 
@@ -2197,6 +2313,8 @@ function activate(context) {
     vscode.languages.registerColorProvider(selector, new KestrelColorProvider()),
     vscode.languages.registerHoverProvider(selector, new KestrelHoverProvider(languageServer)),
     vscode.languages.registerDefinitionProvider(selector, new KestrelDefinitionProvider()),
+    vscode.languages.registerReferenceProvider(selector, new KestrelReferenceProvider()),
+    vscode.languages.registerRenameProvider(selector, new KestrelRenameProvider()),
     vscode.languages.registerInlayHintsProvider(selector, inlay),
     vscode.languages.registerDocumentSymbolProvider(selector, new KestrelSymbolProvider(languageServer)),
     vscode.languages.registerDocumentFormattingEditProvider(
