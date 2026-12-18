@@ -465,10 +465,22 @@ print(marker())
                 "{target} and {marker}"
             );
         }
-        assert!(!dir.path().join("main").exists() && !dir.path().join("main.exe").exists());
+        let built = dir.path().join("main").exists() || dir.path().join("main.exe").exists();
+        assert_eq!(
+            built,
+            target.starts_with(std::env::consts::OS),
+            "{target} on this host"
+        );
+        let _ = std::fs::remove_file(dir.path().join("main"));
+        let _ = std::fs::remove_file(dir.path().join("main.exe"));
     }
+    let other = if cfg!(target_os = "windows") {
+        "ios"
+    } else {
+        "windows"
+    };
     let refused = Command::new(env!("CARGO_BIN_EXE_kestrel"))
-        .args(["build", "--target", "windows", "-o", "app"])
+        .args(["build", "--target", other, "-o", "app"])
         .arg(&file)
         .current_dir(dir.path())
         .output()
