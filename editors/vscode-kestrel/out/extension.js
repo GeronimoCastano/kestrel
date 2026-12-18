@@ -56,11 +56,19 @@ function kuiReferenceLink(file, name) {
 
 function kuiPoster(file, name) {
   if (!file || !name) return '';
-  const match = /\/kui\/(.+)\.kes$/.exec(String(file).replace(/\\/g, '/'));
+  const normalized = String(file).replace(/\\/g, '/');
+  const match = /^(.*)\/kui\/(.+)\.kes$/.exec(normalized);
   if (!match) return '';
-  const page = match[1].replace(/\//g, '-').toLowerCase();
+  const root = match[1];
+  const page = match[2].replace(/\//g, '-').toLowerCase();
   const poster = KUI_POSTERS[`${page}/${String(name).toLowerCase()}`];
-  return poster ? `\n\n![Kestrel UI ${name} example](${KUI_ASSETS}${poster})` : '';
+  if (!poster) return '';
+  try {
+    const png = fs.readFileSync(path.join(root, 'docs/site/assets/clips', poster));
+    return `\n\n![Kestrel UI ${name} example](data:image/png;base64,${png.toString('base64')})`;
+  } catch (error) {
+    return `\n\n![Kestrel UI ${name} example](${KUI_ASSETS}${poster})`;
+  }
 }
 
 const selector = { language: 'kestrel' };

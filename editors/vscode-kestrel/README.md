@@ -75,7 +75,8 @@ file has one set of diagnostics.
 - Inlay hints for inferred `let` and `var` types, such as `tree : Node[Int]`.
 - Hovers for KUI declarations link to their generated reference page. For
   rendered controls such as `button`, `scroll`, `toggle`, `slider`, the layout
-  example and `TextBinding.input`, the hover also embeds the example poster.
+  example and `TextBinding.input`, the hover also embeds the example poster
+  from a local KUI checkout, or from the docs site URL when installed.
 - Color swatches for hex string literals, such as `"#6366F1"`, and Kestrel UI
   integer literals, such as `0xD0FF5AFF`. Pick a color in the swatch to rewrite
   it in its own form: `#RRGGBB` or `#RRGGBBAA` for strings, `0xRRGGBBAA` for

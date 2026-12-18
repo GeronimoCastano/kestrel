@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { loadExtension } = require('../test-support/harness');
 
 test('KUI hover links use the module page and lowercase symbol anchor', () => {
@@ -21,6 +22,8 @@ test('KUI hovers embed posters for rendered controls only', () => {
   const { extension } = loadExtension({});
   assert.equal(extension.kuiPoster('/work/kestrel-ui/kui/ui.kes', 'Button'),
     '\n\n![Kestrel UI Button example](https://geronimocastano.github.io/kestrel-ui/assets/clips/ui-button-press.png)');
+  const checkout = path.resolve(__dirname, '../../../../kestrel-ui');
+  assert.match(extension.kuiPoster(path.join(checkout, 'kui/ui.kes'), 'button'), /^\n\n!\[Kestrel UI button example\]\(data:image\/png;base64,/);
   assert.match(extension.kuiPoster('/work/kestrel-ui/kui/widgets.kes', 'slider'), /ui-slider-level\.png\)$/);
   assert.match(extension.kuiPoster('/work/kestrel-ui/kui/bindings.kes', 'input'), /ui-input-type\.png\)$/);
   assert.equal(extension.kuiPoster('/work/kestrel-ui/kui/ui.kes', 'text'), '');
