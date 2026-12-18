@@ -146,9 +146,11 @@ function previewHtml(filename, nonce) {
     '  const rect = img.getBoundingClientRect();',
     '  vscode.postMessage({ type: "click", x: (event.clientX - rect.left) / rect.width * img.naturalWidth, y: (event.clientY - rect.top) / rect.height * img.naturalHeight });',
     '});',
+    'const KEY_CODES = { Backspace: 8, Delete: 127, ArrowLeft: 1073741904, ArrowRight: 1073741903, Home: 1073741898, End: 1073741901, Enter: 13, Escape: 27 };',
     'window.addEventListener("keydown", event => {',
     '  if (event.metaKey || event.ctrlKey || event.altKey) return;',
-    '  if (event.key.length === 1) { event.preventDefault(); vscode.postMessage({ type: "text", text: event.key }); }',
+    '  if (Object.prototype.hasOwnProperty.call(KEY_CODES, event.key)) { event.preventDefault(); vscode.postMessage({ type: "key", key: KEY_CODES[event.key] }); }',
+    '  else if (event.key.length === 1) { event.preventDefault(); vscode.postMessage({ type: "text", text: event.key }); }',
     '});',
     'document.getElementById("reset").addEventListener("click", () => vscode.postMessage({ type: "reset" }));',
     '</script></body></html>'

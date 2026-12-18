@@ -74,6 +74,9 @@ class KestrelPreviewPanel {
     } else if (message.type === 'text' && typeof message.text === 'string' && message.text.length) {
       this.events.push({ type: 'text', text: message.text });
       this.enqueue(() => this.refresh());
+    } else if (message.type === 'key' && Number.isInteger(message.key)) {
+      this.events.push({ type: 'key', key: message.key, mods: 0 });
+      this.enqueue(() => this.refresh());
     }
   }
 
