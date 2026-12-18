@@ -18,6 +18,7 @@ const path = require('path');
 const docMath = require('./documentation');
 const { setupLanguageServer } = require('./language-server');
 const { findColorLiterals, hexLiteral, intLiteral } = require('./color-literals');
+const uiLibrary = require('./ui-library');
 const { positionFromCompiler } = require('./lsp-position');
 
 function markdownString(value) {
@@ -1060,6 +1061,17 @@ function setting(key, fallback) {
   return value === undefined || value === null ? fallback : value;
 }
 
+function workspaceFolders() {
+  return (vscode.workspace.workspaceFolders || []).map(folder => folder.uri.fsPath).filter(Boolean);
+}
+
+// The compiler and the extension's own model both read KESTREL_LIBRARY_PATH.
+// A workspace outside kestrel-ui still resolves `framework.app` when a nearby
+// checkout is found, or when `kestrel.uiPath` names one.
+function configureUiLibrary() {
+  return uiLibrary.configure(setting('uiPath', ''), workspaceFolders());
+}
+
 // One toggle behind two title-bar entries. Each entry carries the icon for the
 // state it is in, so the button shows what the panel is doing instead of
 // looking like a blind switch.
@@ -2068,6 +2080,7 @@ let languageServer = null;
 
 function activate(context) {
   docMath.configure(context.globalStorageUri?.fsPath);
+  configureUiLibrary();
   syncMathButton();
   // Registration order matters only to editors that test one provider at a
   // time: the compiler-based providers come last so they stay in front when
@@ -2082,6 +2095,10 @@ function activate(context) {
     }),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (event.affectsConfiguration('kestrel')) inlay.changed.fire();
+      if (event.affectsConfiguration('kestrel.uiPath')) {
+        configureUiLibrary();
+        if (languageServer) languageServer.restart();
+      }
     }),
     vscode.commands.registerCommand('kestrel.proofStateMathOn', () => toggleProofStateMath()),
     vscode.commands.registerCommand('kestrel.proofStateMathOff', () => toggleProofStateMath()),

@@ -114,7 +114,26 @@ function resolve(root, name) {
     const folder = source ? lockedRoot(root, parts[0], source) : path.join(path.dirname(root), parts[0]);
     return folder ? candidates(folder, parts.slice(1).join('.')) : '';
   }
-  return candidates(root, name);
+  const local = candidates(root, name);
+  if (local) return local;
+  for (const library of libraryRoots()) {
+    const file = candidates(library, name);
+    if (file) return file;
+  }
+  return '';
+}
+
+function libraryRoots() {
+  return (process.env.KESTREL_LIBRARY_PATH || '').split(path.delimiter).filter(Boolean);
+}
+
+function libraryRootFor(file) {
+  const resolved = path.resolve(file);
+  for (const root of libraryRoots()) {
+    const absolute = path.resolve(root);
+    if (resolved === absolute || resolved.startsWith(absolute + path.sep)) return absolute;
+  }
+  return '';
 }
 
 function importedModel(file, visited = new Set(), memo = new Map()) {
@@ -129,7 +148,8 @@ function importedModel(file, visited = new Set(), memo = new Map()) {
     hit = { stamp: current, text };
     fileCache.set(file, hit);
   }
-  const result = modelFor(hit.text, { path: file, root: project.findRoot(path.dirname(file)) || path.dirname(file), visited, memo });
+  const root = libraryRootFor(file) || project.findRoot(path.dirname(file)) || path.dirname(file);
+  const result = modelFor(hit.text, { path: file, root, visited, memo });
   memo.set(file, result);
   return result;
 }
@@ -267,7 +287,7 @@ function modelFor(text, options = {}) {
     const file = resolve(options.root, entry.module);
     const imported = file ? importedModel(file, visited, memo) : null;
     if (!imported) continue;
-    const importedRoot = project.findRoot(path.dirname(file)) || '';
+    const importedRoot = libraryRootFor(file) || project.findRoot(path.dirname(file)) || '';
     const samePackage = importedRoot === options.root;
     const wanted = entry.names.length ? entry.names : imported.classes.filter(type => !type.imported && visible(type, samePackage)).map(type => type.name);
     const found = additionsFor(imported, new Set(wanted), samePackage, file);
@@ -306,7 +326,7 @@ function exportedNames(root, module) {
   const file = resolve(root, module);
   const model = file && importedModel(file);
   if (!model) return [];
-  const same = project.findRoot(path.dirname(file)) === root;
+  const same = (libraryRootFor(file) || project.findRoot(path.dirname(file))) === root;
   return [...model.classes, ...model.aliases, ...model.constants, ...model.theorems, ...model.functions.filter(fn => !fn.owner)]
     .filter(declaration => !declaration.imported && !declaration.internal && visible(declaration, same)).map(declaration => declaration.name).filter(Boolean);
 }

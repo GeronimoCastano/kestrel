@@ -47,3 +47,37 @@ fn a_missing_short_module_is_reported() {
         result.checked.diagnostics
     );
 }
+
+#[test]
+fn a_library_path_resolves_a_module_outside_the_project() {
+    use kestrel::native::TemporaryDirectory;
+    use std::{fs, process::Command};
+
+    let library = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    fs::create_dir_all(library.path().join("framework")).unwrap();
+    fs::write(
+        library.path().join("framework/app.kes"),
+        "public function greeting() : String = \"hello\"\n",
+    )
+    .unwrap();
+    let project = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = project.path().join("main.kes");
+    fs::write(
+        &file,
+        "import framework.app.{greeting}\nfunction main() : String = greeting()\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["check", "--root"])
+        .arg(project.path())
+        .arg(&file)
+        .env("KESTREL_LIBRARY_PATH", library.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

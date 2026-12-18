@@ -509,7 +509,7 @@ function setupLanguageServer(context) {
   }));
   listen(vscode.workspace.onDidChangeConfiguration(event => {
     if (!event || typeof event.affectsConfiguration !== 'function') return;
-    if (event.affectsConfiguration('kestrel.useLanguageServer') || event.affectsConfiguration('kestrel.compilerPath')) {
+    if (event.affectsConfiguration('kestrel.useLanguageServer') || event.affectsConfiguration('kestrel.compilerPath') || event.affectsConfiguration('kestrel.uiPath')) {
       restart();
     }
   }));

@@ -46,6 +46,12 @@
           "markdownDescription": "Path to the `kestrel` compiler that checks files. Empty runs `kestrel` from the `PATH`. A Cargo checkout's release binary is preferred over its debug binary when it is at least as new, because checks are several times faster.",
           "order": 1
         },
+        "kestrel.uiPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to a Kestrel UI checkout that holds `framework/`. Empty uses `KESTREL_LIBRARY_PATH`, then searches the workspace and its parents for a `kestrel-ui` folder. This lets imports such as `framework.app` resolve in a workspace outside the framework checkout.",
+          "order": 1.5
+        },
         "kestrel.checkOnType.enabled": {
           "type": "boolean",
           "default": true,

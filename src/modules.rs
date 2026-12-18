@@ -346,6 +346,7 @@ pub fn check_path(path: impl AsRef<Path>, root: impl AsRef<Path>) -> io::Result<
         session: None,
         sources: BTreeMap::new(),
         root,
+        library_roots: library_roots(),
         modules: vec![],
         loaded: BTreeMap::new(),
         visiting: BTreeSet::new(),
@@ -394,6 +395,7 @@ pub fn check_text(
         overlay: Some((path.clone(), "-".into())),
         session: None,
         root,
+        library_roots: library_roots(),
         modules: vec![],
         loaded: BTreeMap::new(),
         visiting: BTreeSet::new(),
@@ -430,6 +432,7 @@ pub(crate) fn check_session_cached(
         session: Some((path.clone(), text)),
         sources: sources.clone(),
         root,
+        library_roots: library_roots(),
         modules: vec![],
         loaded: BTreeMap::new(),
         visiting: BTreeSet::new(),
@@ -459,6 +462,8 @@ struct Loader {
     overlay: Option<(PathBuf, String)>,
     session: Option<(PathBuf, String)>,
     root: PathBuf,
+    /// Extra module roots from KESTREL_LIBRARY_PATH, tried after local files.
+    library_roots: Vec<PathBuf>,
     modules: Vec<ModuleCheck>,
     loaded: BTreeMap<PathBuf, usize>,
     visiting: BTreeSet<PathBuf>,
@@ -1087,6 +1092,11 @@ impl Loader {
                 return module.into();
             }
         }
+        for library in &self.library_roots {
+            if path.starts_with(library) {
+                return module_name(path, library);
+            }
+        }
         match self.package_of(path) {
             Some(package) if package.root != self.root => {
                 format!("{}.{}", package.name, module_name(path, &package.root))
@@ -1144,6 +1154,12 @@ impl Loader {
                 return Ok(Some((folder.to_owned(), local, files)));
             }
         }
+        for library in &self.library_roots {
+            let files = candidates(library, name);
+            if !files.is_empty() {
+                return Ok(Some((library.clone(), name.to_owned(), files)));
+            }
+        }
         Ok(None)
     }
 
@@ -1194,6 +1210,19 @@ impl Loader {
         }
         Ok((base, name.to_owned()))
     }
+}
+
+/// Extra module roots named by KESTREL_LIBRARY_PATH, in path-list order.
+/// A library root is a folder whose top-level files and folders are importable,
+/// such as a Kestrel UI checkout that holds `framework/`.
+fn library_roots() -> Vec<PathBuf> {
+    let Some(value) = std::env::var_os("KESTREL_LIBRARY_PATH") else {
+        return Vec::new();
+    };
+    std::env::split_paths(&value)
+        .filter(|path| !path.as_os_str().is_empty())
+        .filter_map(|path| path.canonical().ok())
+        .collect()
 }
 
 fn candidates(root: &Path, name: &str) -> Vec<PathBuf> {
