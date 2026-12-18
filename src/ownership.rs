@@ -3969,7 +3969,16 @@ impl Pass<'_> {
             }
             for (id, copy) in captured {
                 if copy {
+                    // A copy of a value that holds no borrow, such as an Int read from a
+                    // borrowed loop item, is the lambda's own and outlives the loan.
+                    let independent = id != THIS
+                        && self
+                            .checked
+                            .binding_types
+                            .get(&self.bindings[id].declared)
+                            .is_some_and(|ty| copies(ty) && !self.holds_dependencies(ty));
                     if id != THIS
+                        && !independent
                         && (self.bindings[id].dependency_copy
                             || !self.bindings[id].loans.is_empty())
                     {

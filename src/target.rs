@@ -1,7 +1,8 @@
-//! Host target facts for `when target.<fact> == value` conditions.
+//! Target facts for `when target.<fact> == value` conditions.
 //!
-//! The compiler builds for the machine it runs on, so every target fact is known
-//! before the program runs. A `when` whose condition the compiler cannot decide is
+//! The compiler builds for the machine it runs on unless `--target` names another, as a
+//! cross build that writes C for that platform's toolchain does, so every target fact is
+//! known before the program runs. A `when` whose condition the compiler cannot decide is
 //! refused: there is no silent fallback to a default branch.
 
 use crate::{
@@ -150,12 +151,12 @@ fn fact(name: &str) -> Option<Fact> {
         "os" => Fact {
             name: "os",
             kind: Kind::Text,
-            values: &["macos", "linux", "windows"],
+            values: &OSES,
         },
         "arch" => Fact {
             name: "arch",
             kind: Kind::Text,
-            values: &["aarch64", "x86_64"],
+            values: &ARCHES,
         },
         "family" => Fact {
             name: "family",
@@ -171,12 +172,54 @@ fn fact(name: &str) -> Option<Fact> {
     })
 }
 
+const OSES: [&str; 5] = ["macos", "linux", "windows", "ios", "android"];
+const ARCHES: [&str; 2] = ["aarch64", "x86_64"];
+
+/// The platform `--target` names, as its operating system and architecture.
+static TARGET: std::sync::OnceLock<(&'static str, &'static str)> = std::sync::OnceLock::new();
+
+/// Builds for `spec`, written `os` or `os-arch` (`windows-x86_64`, `ios`, `android-aarch64`),
+/// instead of the host. An architecture left out is aarch64, or x86_64 for Windows.
+pub fn set_target(spec: &str) -> Result<(), String> {
+    let (os, arch) = spec.split_once('-').unwrap_or((spec, ""));
+    let os = OSES.iter().find(|known| **known == os).ok_or_else(|| {
+        format!(
+            "`{os}` is not a target operating system; use one of {}.",
+            OSES.join(", ")
+        )
+    })?;
+    let arch = match arch {
+        "" if *os == "windows" => "x86_64",
+        "" => "aarch64",
+        arch => ARCHES.iter().find(|known| **known == arch).ok_or_else(|| {
+            format!(
+                "`{arch}` is not a target architecture; use one of {}.",
+                ARCHES.join(", ")
+            )
+        })?,
+    };
+    TARGET
+        .set((os, arch))
+        .map_err(|_| "--target can be given once.".to_string())
+}
+
+/// Whether `--target` names a platform other than the one the compiler runs on.
+pub fn cross() -> bool {
+    TARGET
+        .get()
+        .is_some_and(|(os, arch)| *os != std::env::consts::OS || *arch != std::env::consts::ARCH)
+}
+
 fn host_text(name: &str) -> &'static str {
+    let (os, arch) = TARGET
+        .get()
+        .copied()
+        .unwrap_or((std::env::consts::OS, std::env::consts::ARCH));
     match name {
-        "os" => std::env::consts::OS,
-        "arch" => std::env::consts::ARCH,
+        "os" => os,
+        "arch" => arch,
         "family" => {
-            if cfg!(windows) {
+            if os == "windows" {
                 "windows"
             } else {
                 "unix"

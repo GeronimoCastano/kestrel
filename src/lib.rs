@@ -31,6 +31,8 @@ pub mod source;
 pub mod strings;
 pub mod syntax;
 mod target;
+pub use target::cross as cross_target;
+pub use target::set_target;
 pub mod testing;
 pub mod types;
 

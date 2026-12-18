@@ -420,3 +420,58 @@ fn tokens_survive_formatting() {
     };
     assert_eq!(tokens(source), tokens(&formatted));
 }
+
+/// `kestrel build --target OS --emit-c FILE` selects that platform's branches and writes
+/// only C, so one machine can prepare every platform's build.
+#[test]
+fn a_cross_build_selects_the_named_platform() {
+    let source = r#"
+when target.os == "ios" {
+    function marker() : String = "marker-for-ios"
+} else if target.os == "windows" {
+    function marker() : String = "marker-for-windows"
+} else {
+    function marker() : String = "marker-for-another"
+}
+
+print(marker())
+"#;
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("main.kes");
+    std::fs::write(&file, source).unwrap();
+    for (target, kept) in [
+        ("ios", "ios"),
+        ("windows-x86_64", "windows"),
+        ("android", "another"),
+    ] {
+        let c = dir.path().join(format!("{target}.c"));
+        let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .args(["build", "--target", target, "--emit-c"])
+            .arg(&c)
+            .arg(&file)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = std::fs::read_to_string(&c).unwrap();
+        for marker in ["ios", "windows", "another"] {
+            assert_eq!(
+                text.contains(&format!("marker-for-{marker}")),
+                marker == kept,
+                "{target} and {marker}"
+            );
+        }
+        assert!(!dir.path().join("main").exists() && !dir.path().join("main.exe").exists());
+    }
+    let refused = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["build", "--target", "windows", "-o", "app"])
+        .arg(&file)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+}

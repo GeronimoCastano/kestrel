@@ -122,6 +122,7 @@ fn run() -> Result<bool, String> {
     let mut script_args = vec![];
     let mut output: Option<PathBuf> = None;
     let mut emit_c: Option<PathBuf> = None;
+    let mut target: Option<String> = None;
     let mut manifest: Option<PathBuf> = None;
     let mut libraries = vec![];
     let mut lib_template = false;
@@ -288,6 +289,12 @@ fn run() -> Result<bool, String> {
                 root_given = true;
             }
             "-o" => output = Some(args.next().ok_or("-o needs an output path.")?.into()),
+            "--target" if command == "build" => {
+                target = Some(
+                    args.next()
+                        .ok_or("--target needs a platform, such as windows-x86_64 or ios.")?,
+                )
+            }
             "--emit-c" => {
                 emit_c = Some(args.next().ok_or("--emit-c needs an output path.")?.into())
             }
@@ -736,6 +743,14 @@ fn run() -> Result<bool, String> {
         if command == "run" && output.is_some() {
             return Err("Use -o with build to save an executable.".into());
         }
+        if let Some(spec) = &target {
+            kestrel::set_target(spec)?;
+            if kestrel::cross_target() && (output.is_some() || emit_c.is_none()) {
+                return Err(format!(
+                    "--target {spec} builds for another platform: write its C with --emit-c and compile that with the platform's toolchain, without -o."
+                ));
+            }
+        }
         return native_command(
             &command,
             &paths[0],
@@ -1110,8 +1125,10 @@ fn native_command(
         .filter(|m| m.parsed.source.name != "-")
         .map(|m| PathBuf::from(&m.parsed.source.name))
         .collect::<Vec<_>>();
+    // A cross build writes C for another platform's toolchain and no host executable.
+    let executable = command == "build" && !kestrel::cross_target();
     let mut outputs = vec![];
-    if command == "build" {
+    if executable {
         outputs.push(resolved(&destination)?);
     }
     if let Some(path) = &artifacts.c {
@@ -1144,7 +1161,12 @@ fn native_command(
         let package = kestrel::resources::package_name(&package_file);
         kestrel::resources::write_manifest(manifest_path, package.as_deref(), &program.resources)?;
     }
-    if command == "build" {
+    if command == "build" && !executable {
+        if let Some(path) = &artifacts.c {
+            println!("Wrote {}", path.display());
+        }
+        Ok(true)
+    } else if command == "build" {
         kestrel::native::build(&program, &destination)?;
         println!(
             "Built {}",
@@ -1182,7 +1204,7 @@ fn help() {
         "Kestrel compiler (compiler and native session)\n\nUsage:\n  kestrel session [--root DIRECTORY] [--link LIBRARY] [-- ARG...]\n  kestrel notebook [--root DIRECTORY] [--link LIBRARY]\n  kestrel serve [--root DIRECTORY]
   kestrel lsp [--root DIRECTORY]
   kestrel goals [--root DIRECTORY] [--line N] [--column N] [--json] FILE
-  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [-o EXECUTABLE] [--emit-c FILE] [--manifest FILE] [--link LIBRARY] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER] [--filter TEXT] [--cases N] [--seed N] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY]\n  kestrel bench [FOLDER] [--filter TEXT] [--iterations N] [--warmup N] [--baseline FILE] [--max-regression PCT] [--json|--markdown] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel doc [FOLDER] --out DIRECTORY [--check] [--root DIRECTORY]\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
+  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [--target OS[-ARCH]] [-o EXECUTABLE] [--emit-c FILE] [--manifest FILE] [--link LIBRARY] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER] [--filter TEXT] [--cases N] [--seed N] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY]\n  kestrel bench [FOLDER] [--filter TEXT] [--iterations N] [--warmup N] [--baseline FILE] [--max-regression PCT] [--json|--markdown] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel doc [FOLDER] --out DIRECTORY [--check] [--root DIRECTORY]\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
 input as an unsaved version of FILE, so project-local imports resolve.\n\nparse checks grammar only. check resolves imports and checks supported\nnames and types, effects, mutation permissions, moves, borrows, contracts,\nfiles and tasks. build and run compile the supported native subset using\nClang. session keeps live values and runs each entry once; :quit ends it.\n:test [FILTER] runs saved package tests without clearing session values.\ntest runs the @test functions in a package's tests folder, each in its own\nprocess. @property functions there run generated cases, and bench times the\n@bench functions in the same folder after warmup. new writes a package folder with a manifest, an entry point, a module and a test. fmt rewrites files in place; --check names files that differ and\nexits 1, and --stdin reads standard input. doc writes one Markdown page per module of a package; --check names pages that differ or are missing and exits 1. completions prints a script for bash,\nzsh or fish. doctor reports the tools, install layout, PATH, cache, lock and editor extension without changing anything.\nSee README.md for current limits."
     );
 }

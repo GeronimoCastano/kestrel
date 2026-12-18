@@ -389,6 +389,24 @@ fn recursive_parameter_permutations_keep_every_possible_owner_borrowed() {
 }
 
 #[test]
+fn move_lambdas_copy_borrow_free_loop_items() {
+    // An Int read from a loop is copied into the lambda, so the loop's borrow ends with it.
+    good(
+        "function keep(move f : Int -> Int) : Int -> Int = f\nlet mut fs : Array[Int -> Int] = Array.empty()\nfor (i in range(0, 3)) { fs.append(keep(move x => x + i)) }",
+    );
+    good(
+        "function keep(move f : Int -> Int) : Int -> Int = f\nlet mut fs : Array[Int -> Int] = Array.empty()\nfor (n in [1, 2, 3]) { fs.append(keep(move x => x + n)) }",
+    );
+    // A class item is still borrowed from its list, so a move lambda cannot take it.
+    refuses(
+        &counter(
+            "function keep(move f : () -> Int) : () -> Int = f\nlet cs := [Counter()]\nlet mut fs : Array[() -> Int] = Array.empty()\nfor (c in cs) { fs.append(keep(move () => c.current())) }",
+        ),
+        "E_MOVE_BORROWED",
+    );
+}
+
+#[test]
 fn borrowing_lambdas_cannot_escape_without_move() {
     refuses(
         "function adder(n : Int) : Int -> Int = x => x + n",

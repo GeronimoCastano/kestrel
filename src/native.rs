@@ -2421,17 +2421,23 @@ fn tail_group(program: &Program, index: usize) -> Option<usize> {
         .iter()
         .position(|members| members.contains(&index))
 }
-/// Whether every argument travels in a register. A larger struct, such as a String, goes
-/// by a pointer to a copy in the caller's frame, which a `musttail` call has already
-/// released when the callee reads it (found with AddressSanitizer, REVIEW2 section 4).
+/// Whether every argument and the result travel in registers. A larger struct, such as a
+/// String, goes by a pointer to a copy in the caller's frame, which a `musttail` call has
+/// already released when the callee reads it (found with AddressSanitizer, REVIEW2 section
+/// 4). A larger result comes back through a hidden pointer, and GCC refuses `musttail` on
+/// such a call ("cannot tail-call: callee returns a structure", MinGW for Windows).
 fn register_arguments(function: &Function) -> bool {
-    function.parameters.iter().all(|(_, ty, mode)| {
-        *mode == Passing::Mut
-            || matches!(
-                ty,
-                Ty::Int | Ty::Nat | Ty::Double | Ty::Bool | Ty::Ref(_) | Ty::Pointer(_)
-            )
-    })
+    let register = |ty: &Ty| {
+        matches!(
+            ty,
+            Ty::Int | Ty::Nat | Ty::Double | Ty::Bool | Ty::Ref(_) | Ty::Pointer(_)
+        )
+    };
+    (register(&function.result) || function.result == Ty::Unit)
+        && function
+            .parameters
+            .iter()
+            .all(|(_, ty, mode)| *mode == Passing::Mut || register(ty))
 }
 fn tail_signature(function: &Function) -> (Vec<(Ty, bool)>, Ty) {
     (
