@@ -65,4 +65,33 @@ const { loadExtension, documentFor } = require('../test-support/harness');
   assert.strictEqual(presentation.label, '#6366F1');
 }
 
+// 0xRRGGBBAA is the integer form the UI builders take. It gets the same
+// swatch, and a picked color is written back in the integer form.
+{
+  const text = 'let a := 0xD0FF5AFF\nlet b := 0x11223344\nlet short := 0xD0FF5A\n'
+    + 'let inside := foo0xD0FF5AFF\nlet quoted := "0xD0FF5AFF"\n// 0x11223344\n';
+  const found = findColorLiterals(text);
+  assert.deepStrictEqual(found.map(item => text.slice(item.start, item.end)), ['0xD0FF5AFF', '0x11223344']);
+  assert.deepStrictEqual(
+    found.map(({ red, green, blue, alpha }) => [red, green, blue, alpha]),
+    [[208, 255, 90, 255], [17, 34, 51, 68]]
+  );
+
+  const { providers } = loadExtension();
+  const document = documentFor('let fill := 0xD0FF5AFF\n', 'colors.kes');
+  const colors = providers.color.provideDocumentColors(document);
+  assert.strictEqual(colors.length, 1);
+  assert.strictEqual(document.getText(colors[0].range), '0xD0FF5AFF');
+  assert.deepStrictEqual(
+    [colors[0].color.red, colors[0].color.green, colors[0].color.blue, colors[0].color.alpha]
+      .map(channel => Math.round(channel * 255)),
+    [208, 255, 90, 255]
+  );
+  const [presentation] = providers.color.provideColorPresentations(colors[0].color, {
+    document,
+    range: colors[0].range
+  });
+  assert.strictEqual(presentation.label, '0xD0FF5AFF');
+}
+
 console.log('kestrel color swatch tests pass');

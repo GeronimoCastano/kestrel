@@ -17,7 +17,7 @@ const { startFormat } = require('./format');
 const path = require('path');
 const docMath = require('./documentation');
 const { setupLanguageServer } = require('./language-server');
-const { findColorLiterals, hexLiteral } = require('./color-literals');
+const { findColorLiterals, hexLiteral, intLiteral } = require('./color-literals');
 const { positionFromCompiler } = require('./lsp-position');
 
 function markdownString(value) {
@@ -2039,8 +2039,9 @@ class KestrelFormattingProvider {
   }
 }
 
-// Swatches for #RGB, #RGBA, #RRGGBB and #RRGGBBAA literals. The scan does not
-// need the compiler, so it works with the language server off as well.
+// Swatches for #RGB, #RGBA, #RRGGBB and #RRGGBBAA strings and 0xRRGGBBAA
+// integer literals. The scan does not need the compiler, so it works with the
+// language server off as well.
 class KestrelColorProvider {
   provideDocumentColors(document) {
     return findColorLiterals(document.getText()).map(found => new vscode.ColorInformation(
@@ -2049,8 +2050,12 @@ class KestrelColorProvider {
     ));
   }
 
-  provideColorPresentations(color) {
-    return [new vscode.ColorPresentation(hexLiteral(
+  provideColorPresentations(color, context) {
+    const original = context && context.document && context.range
+      ? context.document.getText(context.range)
+      : '';
+    const literal = original.startsWith('0x') || original.startsWith('0X') ? intLiteral : hexLiteral;
+    return [new vscode.ColorPresentation(literal(
       color.red * 255,
       color.green * 255,
       color.blue * 255,

@@ -63,8 +63,10 @@ file has one set of diagnostics.
 - Snippets for `function`, `class`, `test`, `match`, `if`, `@property` and
   `@bench`.
 - Inlay hints for inferred `let` and `var` types, such as `tree : Node[Int]`.
-- Color swatches for hex string literals, such as `"#6366F1"`. Pick a color in
-  the swatch to rewrite the literal as an uppercase `#RRGGBB` or `#RRGGBBAA`.
+- Color swatches for hex string literals, such as `"#6366F1"`, and Kestrel UI
+  integer literals, such as `0xD0FF5AFF`. Pick a color in the swatch to rewrite
+  it in its own form: `#RRGGBB` or `#RRGGBBAA` for strings, `0xRRGGBBAA` for
+  integers.
 - Gray parameter names at call arguments, `value = 3`, on every call or only on
   the cursor's line.
 - Quick fixes for a class's missing trait methods, uncovered `match` arms and
