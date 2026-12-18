@@ -3,7 +3,7 @@
 const path = require('path');
 const crypto = require('crypto');
 const vscode = require('vscode');
-const { PreviewRunner, previewHtml } = require('./preview');
+const { PreviewRunner, previewHtml, findSourceAnchor } = require('./preview');
 
 class KestrelPreviewPanel {
   constructor({ context, panel, document, root, compiler, env, onDispose }) {
@@ -57,7 +57,7 @@ class KestrelPreviewPanel {
   async refresh() {
     try {
       const frame = await this.runner.render(this.events);
-      this.post({ type: 'frame', image: frame.png.toString('base64'), width: frame.width, height: frame.height });
+      this.post({ type: 'frame', image: frame.png.toString('base64'), width: frame.width, height: frame.height, nodes: frame.nodes });
     } catch (error) {
       this.post({ type: 'error', text: String(error && error.message || error) });
     }
@@ -78,6 +78,19 @@ class KestrelPreviewPanel {
       this.events.push({ type: 'key', key: message.key, mods: 0 });
       this.enqueue(() => this.refresh());
     }
+    else if (message.type === 'inspect' && message.node) this.revealSource(message.node);
+  }
+
+  async revealSource(node) {
+    const offset = findSourceAnchor(this.document.getText(), node);
+    if (offset < 0) {
+      vscode.window.showInformationMessage(`No source anchor found for ${node.role || 'element'}${node.key ? ` [${node.key}]` : ''}.`);
+      return;
+    }
+    const position = this.document.positionAt(offset);
+    const editor = await vscode.window.showTextDocument(this.document, { viewColumn: vscode.ViewColumn.One, preserveFocus: false });
+    editor.selection = new vscode.Selection(position, position);
+    editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
   }
 
   dispose() {

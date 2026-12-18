@@ -30,6 +30,46 @@ function previewDir(source, storageRoot = os.tmpdir()) {
   return path.join(storageRoot || os.tmpdir(), 'kestrel-ui-preview', `${base}-${hash}`);
 }
 
+function flattenTree(tree) {
+  const found = [];
+  const visit = node => {
+    if (!node || !Array.isArray(node.frame)) return;
+    const role = typeof node.role === 'string' ? node.role : '';
+    const frame = node.frame;
+    if (role && role !== 'group' && frame.length >= 4 && frame[2] > 0 && frame[3] > 0) {
+      found.push({
+        key: typeof node.key === 'string' ? node.key : '', role,
+        label: typeof node.label === 'string' ? node.label : '',
+        text: typeof node.text === 'string' ? node.text : '', frame: frame.slice(0, 4)
+      });
+    }
+    for (const child of node.children || []) visit(child);
+  };
+  for (const element of tree && Array.isArray(tree.elements) ? tree.elements : []) visit(element);
+  return found;
+}
+
+function findSourceAnchor(text, node) {
+  if (!text || !node) return -1;
+  const key = String(node.key || '').trim();
+  if (key) {
+    for (const quote of ['"', "'"]) {
+      for (const pattern of [`key = ${quote}${key}${quote}`, `key=${quote}${key}${quote}`]) {
+        const at = text.indexOf(pattern);
+        if (at >= 0) return at;
+      }
+    }
+  }
+  for (const value of [node.label, node.text]) {
+    if (!value) continue;
+    for (const quote of ['"', "'"]) {
+      const at = text.indexOf(quote + value + quote);
+      if (at >= 0) return at;
+    }
+  }
+  return -1;
+}
+
 function runProcess(binary, env, cwd, spawnImpl, timeoutMs) {
   return new Promise((resolve, reject) => {
     const child = spawnImpl(binary, [], { cwd, env });
@@ -65,6 +105,7 @@ class PreviewRunner {
     this.candidate = path.join(this.dir, `preview-app-building${executable}`);
     this.scriptPath = path.join(this.dir, 'events.jsonl');
     this.snapshotPath = path.join(this.dir, 'frame.png');
+    this.treePath = path.join(this.dir, 'tree.json');
   }
 
   async build() {
@@ -84,17 +125,21 @@ class PreviewRunner {
     fs.mkdirSync(this.dir, { recursive: true });
     fs.writeFileSync(this.scriptPath, scriptText(events));
     fs.rmSync(this.snapshotPath, { force: true });
+    fs.rmSync(this.treePath, { force: true });
     const env = {
       ...this.env,
       KUI_HEADLESS: '1', KUI_SCRIPT: this.scriptPath, KUI_FRAME_MS: String(this.frameMs),
-      KUI_FRAMES: String(this.frames), KUI_SCALE: String(this.scale), KUI_SNAPSHOT: this.snapshotPath
+      KUI_FRAMES: String(this.frames), KUI_SCALE: String(this.scale), KUI_SNAPSHOT: this.snapshotPath,
+      KUI_TREE: this.treePath
     };
     const run = await runProcess(this.output, env, this.root, this.spawnImpl, this.timeoutMs);
     if (run.code !== 0) throw new Error(run.output.trim() || `Preview exited with code ${run.code}.`);
     const png = fs.readFileSync(this.snapshotPath);
     const size = pngSize(png);
     if (!size) throw new Error('Preview did not write a valid PNG frame.');
-    return { png, width: size.width, height: size.height, output: run.output };
+    let nodes = [];
+    try { nodes = flattenTree(JSON.parse(fs.readFileSync(this.treePath, 'utf8'))); } catch (error) { /* no inspector data */ }
+    return { png, width: size.width, height: size.height, output: run.output, nodes };
   }
 }
 
@@ -116,14 +161,18 @@ function previewHtml(filename, nonce) {
     'button:hover { border-color:#d0ff5a; color:#d0ff5a; }',
     'main { flex:1; display:flex; align-items:center; justify-content:center; padding:22px; }',
     '.device { width:min(100%,720px); padding:10px; border:1px solid #2a2f3a; border-radius:20px; background:#171a21; box-shadow:0 28px 80px rgba(0,0,0,.6), inset 0 1px rgba(255,255,255,.08); }',
-    '.screen { border-radius:12px; overflow:hidden; background:#0d0c11; }',
+    '.screen { position:relative; border-radius:12px; overflow:hidden; background:#0d0c11; }',
+    'button[aria-pressed="true"] { border-color:#d0ff5a; color:#d0ff5a; }',
+    '.hotspot { position:absolute; margin:0; padding:0; border:2px solid transparent; border-radius:6px; background:transparent; pointer-events:none; cursor:pointer; transition:background-color 120ms ease,border-color 120ms ease; }',
+    '.screen.inspect .hotspot { pointer-events:auto; }',
+    '.screen.inspect .hotspot:hover,.screen.inspect .hotspot:focus { border-color:#d0ff5a; background:rgba(208,255,90,.14); outline:none; }',
     'img { display:block; width:100%; height:auto; cursor:crosshair; user-select:none; -webkit-user-drag:none; }',
     '#error { display:none; margin:0 16px 12px; padding:10px 12px; border:1px solid rgba(255,107,107,.45); border-radius:10px; background:rgba(255,107,107,.1); color:#ffb3b3; font:12px/1.45 var(--vscode-editor-font-family,ui-monospace,monospace); white-space:pre-wrap; max-height:30vh; overflow:auto; }',
     '#error.show { display:block; }',
     '.hint { padding:0 16px 14px; text-align:center; color:#858b98; font-size:11px; }',
     '</style></head><body>',
-    '<header><span class="dot"></span><span class="title">', escapeHtml(filename), '</span><span class="status" id="status">Starting…</span><button id="reset" type="button">Reset</button></header>',
-    '<main><div class="device"><div class="screen"><img id="frame" alt="Kestrel UI preview" draggable="false"></div></div></main>',
+    '<header><span class="dot"></span><span class="title">', escapeHtml(filename), '</span><span class="status" id="status">Starting…</span><button id="inspect" type="button" aria-pressed="false">Inspect</button><button id="reset" type="button">Reset</button></header>',
+    '<main><div class="device"><div class="screen"><img id="frame" alt="Kestrel UI preview" draggable="false"><div id="hotspots"></div></div></div></main>',
     '<pre id="error"></pre>',
     '<div class="hint">Click the app to interact · type to enter text · saves rebuild and replay the session</div>',
     '<script nonce="', escapeHtml(nonce), '">',
@@ -131,12 +180,37 @@ function previewHtml(filename, nonce) {
     'const img = document.getElementById("frame");',
     'const status = document.getElementById("status");',
     'const error = document.getElementById("error");',
-    'let hasFrame = false;',
+    'const screen = document.querySelector(".screen");',
+    'const hotspots = document.getElementById("hotspots");',
+    'const inspectButton = document.getElementById("inspect");',
+    'let hasFrame = false; let inspecting = false; let nodes = [];',
+    'function drawHotspots() {',
+    '  hotspots.replaceChildren();',
+    '  if (!hasFrame || !img.naturalWidth || !img.naturalHeight) return;',
+    '  for (const node of nodes) {',
+    '    if (!node || !Array.isArray(node.frame) || node.frame.length < 4) continue;',
+    '    const box = document.createElement("button"); box.type = "button"; box.className = "hotspot";',
+    '    box.title = (node.role || "element") + (node.label ? " · " + node.label : "") + (node.key ? " [" + node.key + "]" : "");',
+    '    box.style.left = (node.frame[0] / img.naturalWidth * 100) + "%";',
+    '    box.style.top = (node.frame[1] / img.naturalHeight * 100) + "%";',
+    '    box.style.width = (node.frame[2] / img.naturalWidth * 100) + "%";',
+    '    box.style.height = (node.frame[3] / img.naturalHeight * 100) + "%";',
+    '    box.addEventListener("click", event => { event.stopPropagation(); vscode.postMessage({ type: "inspect", node }); });',
+    '    hotspots.appendChild(box);',
+    '  }',
+    '}',
+    'img.addEventListener("load", drawHotspots);',
+    'inspectButton.addEventListener("click", () => {',
+    '  inspecting = !inspecting; screen.classList.toggle("inspect", inspecting);',
+    '  inspectButton.setAttribute("aria-pressed", String(inspecting));',
+    '  inspectButton.textContent = inspecting ? "Inspecting" : "Inspect";',
+    '});',
     'window.addEventListener("message", event => {',
     '  const message = event.data;',
     '  if (!message) return;',
     '  if (message.type === "frame") {',
-    '    img.src = "data:image/png;base64," + message.image; hasFrame = true;',
+    '    nodes = Array.isArray(message.nodes) ? message.nodes : [];',
+    '    img.src = "data:image/png;base64," + message.image; hasFrame = true; drawHotspots();',
     '    status.textContent = "Live"; error.classList.remove("show");',
     '  } else if (message.type === "status") { status.textContent = message.text; }',
     '  else if (message.type === "error") { error.textContent = message.text; error.classList.add("show"); status.textContent = "Needs attention"; }',
@@ -157,4 +231,4 @@ function previewHtml(filename, nonce) {
   ].join('\n');
 }
 
-module.exports = { PreviewRunner, scriptText, pngSize, previewDir, previewHtml };
+module.exports = { PreviewRunner, scriptText, pngSize, previewDir, previewHtml, flattenTree, findSourceAnchor };

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { scriptText, pngSize, previewDir, previewHtml } = require('../out/preview');
+const { scriptText, pngSize, previewDir, previewHtml, flattenTree, findSourceAnchor } = require('../out/preview');
 
 test('preview script serialises pointer and text events as JSON lines', () => {
   assert.equal(scriptText([]), '');
@@ -30,4 +30,22 @@ test('preview HTML carries a nonce, the file name and the replay hint', () => {
   assert.match(html, /a&lt;b\.kes/);
   assert.match(html, /nonce-123/);
   assert.match(html, /replay the session/);
+});
+
+test('tree flattening keeps semantic node frames and roles', () => {
+  const nodes = flattenTree({ elements: [{ role: 'group', frame: [0, 0, 100, 100], children: [
+    { role: 'text', label: 'Count 0', frame: [10, 10, 40, 20] },
+    { role: 'button', key: 'add', label: 'Add one', frame: [20, 40, 60, 30], children: [] }
+  ] }] });
+  assert.equal(nodes.length, 2);
+  assert.deepEqual(nodes[1].frame, [20, 40, 60, 30]);
+  assert.equal(nodes[1].key, 'add');
+  assert.equal(nodes[1].role, 'button');
+});
+
+test('source anchor prefers the node key and falls back to its label', () => {
+  const source = 'button("Add one", add, key = "add")';
+  assert.equal(findSourceAnchor(source, { key: 'add', label: 'Add one' }), source.indexOf('key = "add"'));
+  assert.equal(findSourceAnchor(source, { key: 'missing', label: 'Add one' }), source.indexOf('"Add one"'));
+  assert.equal(findSourceAnchor(source, { key: 'missing', label: 'missing' }), -1);
 });
