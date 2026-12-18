@@ -249,7 +249,7 @@ pub(crate) fn is_double_literal(text: &str) -> bool {
 }
 
 /// Resolve a dotted source name independently of trivia between its tokens.
-pub(crate) fn path_name(text: &str) -> String {
+pub fn path_name(text: &str) -> String {
     if !text.chars().any(char::is_whitespace) && !text.contains("//") {
         return text.into();
     }
