@@ -93,6 +93,7 @@ jobs:
           RUBY
           tools/homebrew-formula.sh "$version" "$RUNNER_TEMP/SHA256SUMS" "file://$RUNNER_TEMP" \
             "kestrel/local/kestrel-ui" > "$tap/Formula/kestrel.rb"
+          brew trust kestrel/local
           brew install kestrel/local/kestrel
           brew test kestrel/local/kestrel
 
