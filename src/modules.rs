@@ -1227,13 +1227,17 @@ fn library_roots() -> Vec<PathBuf> {
     if let Ok(executable) = std::env::current_exe()
         && let Some(folder) = executable.parent()
     {
-        for relative in ["../share/kestrel-ui", "../libexec/kestrel-ui"] {
-            let candidate = folder.join(relative);
-            if let Ok(path) = candidate.canonical()
-                && path.is_dir()
-                && !roots.contains(&path)
-            {
-                roots.push(path);
+        // A brew binary can be symlinked from bin into its Cellar version folder,
+        // so walk the prefixes above it looking for the sibling share tree.
+        for ancestor in folder.ancestors().take(6) {
+            for relative in ["share/kestrel-ui", "libexec/kestrel-ui"] {
+                let candidate = ancestor.join(relative);
+                if let Ok(path) = candidate.canonical()
+                    && path.is_dir()
+                    && !roots.contains(&path)
+                {
+                    roots.push(path);
+                }
             }
         }
     }

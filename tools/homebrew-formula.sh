@@ -25,6 +25,9 @@ class Kestrel < Formula
   version "$version"
   license "MIT"
 
+  # KUI ships the native engine, its headers and the kui modules beside the compiler.
+  depends_on "GeronimoCastano/kestrel/kestrel-ui"
+
   livecheck do
     url :stable
     strategy :github_latest
