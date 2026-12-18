@@ -208,6 +208,12 @@
         "title": "Kestrel: Show Proof State"
       },
       {
+        "command": "kestrel.ui.openPreview",
+        "title": "Open Preview",
+        "category": "Kestrel UI",
+        "icon": "$(open-preview)"
+      },
+      {
         "command": "kestrel.ui.openNativeWindow",
         "title": "Open in Native Window",
         "category": "Kestrel UI",
@@ -250,6 +256,11 @@
     "menus": {
       "editor/title": [
         {
+          "command": "kestrel.ui.openPreview",
+          "when": "resourceExtname == .kes",
+          "group": "navigation"
+        },
+        {
           "command": "kestrel.ui.openNativeWindow",
           "when": "resourceExtname == .kes",
           "group": "navigation"
@@ -287,6 +298,7 @@
     "onCommand:kestrel.showProofState",
     "onCommand:kestrel.proofStateMathOn",
     "onCommand:kestrel.proofStateMathOff",
+    "onCommand:kestrel.ui.openPreview",
     "onCommand:kestrel.ui.openNativeWindow"
   ],
   "keywords": [

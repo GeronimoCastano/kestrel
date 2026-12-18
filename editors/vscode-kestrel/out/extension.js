@@ -21,6 +21,8 @@ const { findColorLiterals, hexLiteral, intLiteral } = require('./color-literals'
 const uiLibrary = require('./ui-library');
 const { positionFromCompiler } = require('./lsp-position');
 const nativeWindow = require('./native-window');
+const { KestrelPreviewPanel } = require('./preview-panel');
+const previewPanels = new Map();
 
 function markdownString(value) {
   const kind = vscode.window.activeColorTheme?.kind;
@@ -1071,6 +1073,34 @@ function workspaceFolders() {
 // checkout is found, or when `kestrel.uiPath` names one.
 function configureUiLibrary() {
   return uiLibrary.configure(setting('uiPath', ''), workspaceFolders());
+}
+
+async function openPreview(context) {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || editor.document.languageId !== 'kestrel' || !editor.document.uri.fsPath) {
+    vscode.window.showErrorMessage('Open a saved Kestrel UI file to preview it.');
+    return;
+  }
+  const document = editor.document;
+  const source = document.uri.fsPath;
+  if (previewPanels.has(source)) {
+    previewPanels.get(source).reveal();
+    return;
+  }
+  if (document.isDirty && !(await document.save())) return;
+  const root = checkRoot(document);
+  const { command } = resolveCompiler(setting('compilerPath', ''));
+  configureUiLibrary();
+  const env = nativeWindow.libraryEnv(process.env, uiLibrary.envRoots(process.env));
+  const panel = vscode.window.createWebviewPanel(
+    'kestrel.ui.preview', `Kestrel UI Preview — ${path.basename(source)}`, vscode.ViewColumn.Beside,
+    { enableScripts: true, retainContextWhenHidden: true }
+  );
+  const preview = new KestrelPreviewPanel({
+    context, panel, document, root, compiler: command, env,
+    onDispose: () => previewPanels.delete(source)
+  });
+  previewPanels.set(source, preview);
 }
 
 async function openNativeWindow(context) {
@@ -2138,6 +2168,7 @@ function activate(context) {
         if (languageServer) languageServer.restart();
       }
     }),
+    vscode.commands.registerCommand('kestrel.ui.openPreview', () => openPreview(context)),
     vscode.commands.registerCommand('kestrel.ui.openNativeWindow', () => openNativeWindow(context)),
     vscode.commands.registerCommand('kestrel.proofStateMathOn', () => toggleProofStateMath()),
     vscode.commands.registerCommand('kestrel.proofStateMathOff', () => toggleProofStateMath()),

@@ -83,10 +83,12 @@ file has one set of diagnostics.
 
 ### Running Kestrel UI apps
 
-With a `.kes` file open, **Kestrel UI: Open in Native Window** saves, builds
-and launches its native window. It uses the same compiler and KUI discovery as
-checking, including `kestrel.uiPath`, and opens the executable produced by
-`kestrel build`.
+With a `.kes` file open, **Kestrel UI: Open Preview** opens a preview panel
+beside the code. Saving rebuilds the app and replays the recorded click and
+text input, so ordinary state survives the save; compile errors overlay the
+panel and keep the last good frame. **Kestrel UI: Open in Native Window** saves,
+builds and launches the native window instead. Both use the same compiler and
+KUI discovery as checking, including `kestrel.uiPath`.
 
 ### Proving
 
