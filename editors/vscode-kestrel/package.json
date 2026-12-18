@@ -49,7 +49,7 @@
         "kestrel.uiPath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Path to a Kestrel UI checkout that holds `framework/`. Empty uses `KESTREL_LIBRARY_PATH`, then searches the workspace and its parents for a `kestrel-ui` folder. This lets imports such as `framework.app` resolve in a workspace outside the framework checkout.",
+          "markdownDescription": "Path to a Kestrel UI checkout that holds `kui/`. Empty uses `KESTREL_LIBRARY_PATH`, then searches the workspace and its parents for a `kestrel-ui` folder. This lets imports such as `kui.app` resolve in a workspace outside the KUI checkout.",
           "order": 1.5
         },
         "kestrel.checkOnType.enabled": {

@@ -2,7 +2,7 @@
 
 // Where the Kestrel UI framework lives for a workspace outside kestrel-ui.
 // The compiler reads KESTREL_LIBRARY_PATH; the extension's own hover and
-// completion model reads the same list, so both agree on `framework.app`.
+// completion model reads the same list, so both agree on `kui.app`.
 
 const fs = require('fs');
 const path = require('path');
@@ -15,12 +15,20 @@ function isFile(file) {
   }
 }
 
-// A Kestrel UI checkout (holding framework/app.kes), or its framework folder.
+// A Kestrel UI checkout (holding kui/app.kes), or its kui folder. Older
+// checkouts that still call the folder framework/ are accepted too.
+function moduleFolder(folder) {
+  for (const name of ['kui', 'framework']) {
+    if (isFile(path.join(folder, name, 'app.kes'))) return name;
+  }
+  return '';
+}
+
 function frameworkRoot(folder) {
   if (!folder) return '';
   const resolved = path.resolve(folder);
-  if (isFile(path.join(resolved, 'framework', 'app.kes'))) return resolved;
-  if (path.basename(resolved) === 'framework' && isFile(path.join(resolved, 'app.kes'))) {
+  if (moduleFolder(resolved)) return resolved;
+  if (['kui', 'framework'].includes(path.basename(resolved)) && isFile(path.join(resolved, 'app.kes'))) {
     return path.dirname(resolved);
   }
   return '';
@@ -46,9 +54,9 @@ function discover(folders) {
     if (!start) continue;
     let folder = path.resolve(start);
     for (;;) {
-      if (isFile(path.join(folder, 'framework', 'app.kes'))) return folder;
+      if (moduleFolder(folder)) return folder;
       const sibling = path.join(folder, 'kestrel-ui');
-      if (isFile(path.join(sibling, 'framework', 'app.kes'))) return sibling;
+      if (moduleFolder(sibling)) return sibling;
       const parent = path.dirname(folder);
       if (parent === folder) break;
       folder = parent;

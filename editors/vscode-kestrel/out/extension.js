@@ -1066,7 +1066,7 @@ function workspaceFolders() {
 }
 
 // The compiler and the extension's own model both read KESTREL_LIBRARY_PATH.
-// A workspace outside kestrel-ui still resolves `framework.app` when a nearby
+// A workspace outside kestrel-ui still resolves `kui.app` when a nearby
 // checkout is found, or when `kestrel.uiPath` names one.
 function configureUiLibrary() {
   return uiLibrary.configure(setting('uiPath', ''), workspaceFolders());
