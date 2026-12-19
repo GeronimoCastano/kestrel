@@ -112,6 +112,18 @@ jobs:
           kestrel build -o hello hello.kes
           test "$(./hello)" = "Hello, Kestrel!"
 
+      # A branch build uses an empty kestrel-ui. Kestrel UI's own CI tests the real pair.
+      - name: Draw a Kestrel UI window
+        if: ${{ inputs.published }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
+          curl -fsSL https://raw.githubusercontent.com/GeronimoCastano/kestrel-ui/main/README.md |
+            awk '/^```kestrel/{f=1;next}/^```/{if(f)exit}f' > counter.kes
+          grep -q '^import kui.app' counter.kes
+          KUI_HEADLESS=1 KUI_HEADLESS_OFFSCREEN=1 KUI_FRAMES=2 KUI_SNAPSHOT=counter.png kestrel run counter.kes
+          test -s counter.png
+
   windows:
     name: Windows installer
     runs-on: windows-latest
