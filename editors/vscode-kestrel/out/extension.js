@@ -53,7 +53,7 @@ function kuiReferenceLink(file, name) {
   const match = /\/kui\/(.+)\.kes$/.exec(normalized);
   if (!match) return '';
   const page = match[1].replace(/\//g, '-');
-  return `\n\n[KUI reference: ${name}](${KUI_REFERENCE}${page}/#${name.toLowerCase()})`;
+  return `\n\n[${name} in the Kestrel UI reference](${KUI_REFERENCE}${page}/#${name.toLowerCase()})`;
 }
 
 function kuiPoster(file, name) {
@@ -521,12 +521,57 @@ class KestrelCompletionProvider {
   // names. The compiler-based completion fills what the server has no table
   // for, such as `Tensor.fromArray`, so a member list survives a missing server
   // answer instead of coming out empty.
-  provideCompletionItems(document, position) {
+  //
+  // An opened call shows its argument hint, so `(`, `,` and `=` open a list only
+  // when the server names the exact strings a parameter accepts, and `{` only
+  // inside an import. Typing the first letter of a name opens the list.
+  provideCompletionItems(document, position, token, context) {
+    const trigger = context && context.triggerCharacter;
+    const opened = ['(', ',', '=', '{'].includes(trigger);
     if (this.languageServer && this.languageServer.active(document)) {
-      return this.languageServer.completion(document, position)
-        .then(items => (items && items.length ? items : this.compilerCompletion(document, position)));
+      return this.languageServer.completion(document, position, context).then(items => {
+        if (items && items.length) return this.withBuiltinMembers(document, position, items);
+        if (opened && !kestrel.importContext(document.getText(), document.offsetAt(position))) return null;
+        return this.compilerCompletion(document, position);
+      });
     }
+    if (opened && !kestrel.importContext(document.getText(), document.offsetAt(position))) return null;
     return this.compilerCompletion(document, position);
+  }
+
+  resolveCompletionItem(item) {
+    return this.languageServer && this.languageServer.resolveCompletion
+      ? this.languageServer.resolveCompletion(item)
+      : item;
+  }
+
+  // The server lists the members a file declares. Those the compiler defines
+  // itself, such as `List.map`, come from the metadata beside this extension.
+  withBuiltinMembers(document, position, items) {
+    const before = document.getText().slice(0, document.offsetAt(position));
+    if (!/\.[ \t]*[A-Za-z0-9_]*$/.test(before)) return items;
+    const owner = items[0].server && items[0].server.data && items[0].server.data.class;
+    if (!owner) return items;
+    const base = String(owner).split('.').pop();
+    const known = new Map(items.map(item => [item.label, item]));
+    for (const entry of builtins.methods()) {
+      if (!receiverMatches(base, entry.receiver)) continue;
+      const documentation = entry.documentation ? markdownString(entry.documentation) : undefined;
+      const present = known.get(entry.name);
+      if (present) {
+        if (!present.documentation) present.documentation = documentation;
+        continue;
+      }
+      const item = new vscode.CompletionItem(
+        entry.name,
+        entry.field ? vscode.CompletionItemKind.Field : vscode.CompletionItemKind.Method
+      );
+      item.detail = entry.signature;
+      item.documentation = documentation;
+      known.set(entry.name, item);
+      items.push(item);
+    }
+    return items;
   }
 
   compilerCompletion(document, position) {
@@ -743,9 +788,15 @@ class KestrelSignatureProvider {
   // signature. The compiler-based help covers what the server has no answer
   // for, such as proof scripts and standard-library builtins, so it also
   // answers when the server returns nothing.
-  provideSignatureHelp(document, position) {
+  provideSignatureHelp(document, position, token, context) {
+    // While an argument is being named, the completion list is open at the same
+    // place and starts with the arguments, so the hint steps aside.
+    if (context && context.isRetrigger) {
+      const before = document.getText().slice(0, document.offsetAt(position));
+      if (/[(,]\s*[A-Za-z_][A-Za-z0-9_]*$/.test(before)) return null;
+    }
     if (this.languageServer && this.languageServer.active(document)) {
-      return this.languageServer.signatureHelp(document, position)
+      return this.languageServer.signatureHelp(document, position, context)
         .then(help => help || this.compilerHelp(document, position));
     }
     return this.compilerHelp(document, position);
@@ -1319,6 +1370,36 @@ function inlaySettings() {
   };
 }
 
+function parameterHint(position, name, options) {
+  const hint = new vscode.InlayHint(
+    position,
+    options.parameterStyle === 'colon' ? `${name}:` : `${name} =`,
+    vscode.InlayHintKind.Parameter
+  );
+  hint.paddingRight = true;
+  return hint;
+}
+
+function namedHints(document, text, names, start, end, options) {
+  if (options.parameterNames === 'off') return [];
+  const hints = [];
+  for (const { position, name, count } of names) {
+    if (count < options.minimumArguments) continue;
+    const offset = document.offsetAt(position);
+    if (offset < start || offset > end) continue;
+    if (options.parameterNames === 'cursorLine' && position.line !== options.cursorLine) continue;
+    const written = /^[A-Za-z_][A-Za-z0-9_]*/.exec(text.slice(offset, offset + 80));
+    if (written) {
+      const after = text.slice(offset + written[0].length, offset + written[0].length + 8);
+      // `name = value` already says it, and so does an argument spelled like it.
+      if (/^\s*=(?![=>])/.test(after)) continue;
+      if (options.skipMatchingNames && written[0] === name && /^\s*[,)]/.test(after)) continue;
+    }
+    hints.push(parameterHint(new vscode.Position(position.line, position.character), name, options));
+  }
+  return hints;
+}
+
 function parameterHints(document, text, model, start, end, options) {
   const clean = kestrel.sanitize(text);
   const hints = [];
@@ -1431,26 +1512,30 @@ function parameterHints(document, text, model, start, end, options) {
       if (options.skipMatchingNames && argument.trim() === parameters[index]) continue;
       const position = document.positionAt(first);
       if (options.parameterNames === 'cursorLine' && position.line !== options.cursorLine) continue;
-      const label = options.parameterStyle === 'colon' ? `${parameters[index]}:` : `${parameters[index]} =`;
-      const hint = new vscode.InlayHint(
-        position,
-        label,
-        vscode.InlayHintKind.Parameter
-      );
-      hint.paddingRight = true;
-      hints.push(hint);
+      hints.push(parameterHint(position, parameters[index], options));
     }
   }
   return hints;
 }
 
 class KestrelInlayHintsProvider {
-  constructor() {
+  constructor(languageServer) {
+    this.languageServer = languageServer;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeInlayHints = this.changed.event;
   }
 
   provideInlayHints(document, range) {
+    if (this.languageServer && this.languageServer.active(document)) {
+      return this.languageServer.argumentNames(document)
+        .then(names => this.hintsIn(document, range, names));
+    }
+    return this.hintsIn(document, range, null);
+  }
+
+  // `names` is the server's answer for every call of the file. Without it the
+  // extension matches each call to a declaration itself.
+  hintsIn(document, range, names) {
     const text = document.getText();
     const model = documentModel(document, text);
     const start = document.offsetAt(range.start);
@@ -1459,7 +1544,9 @@ class KestrelInlayHintsProvider {
     const options = inlaySettings();
     const active = vscode.window.activeTextEditor;
     options.cursorLine = active && active.document === document ? active.selection.active.line : undefined;
-    const parameterNameHints = parameterHints(document, text, model, start, end, options);
+    const parameterNameHints = names
+      ? namedHints(document, text, names, start, end, options)
+      : parameterHints(document, text, model, start, end, options);
     for (const binding of options.types ? infer.inferredBindings(text, model, end) : []) {
       if (!binding.type || binding.annotation) continue;
       if (binding.nameEnd < start || binding.nameEnd > end) continue;
@@ -2305,8 +2392,9 @@ function activate(context) {
   // Registration order matters only to editors that test one provider at a
   // time: the compiler-based providers come last so they stay in front when
   // the language server is off.
-  languageServer = setupLanguageServer(context);
-  const inlay = new KestrelInlayHintsProvider();
+  languageServer = setupLanguageServer(context, { referenceLink: kuiReferenceLink });
+  const inlay = new KestrelInlayHintsProvider(languageServer);
+  languageServer.onChecked(() => inlay.changed.fire());
   context.subscriptions.push(
     inlay.changed,
     // Hints that follow the cursor line are recomputed when the cursor moves.
@@ -2407,6 +2495,7 @@ module.exports = {
   activate,
   deactivate,
   KestrelCompletionProvider,
+  KestrelSignatureProvider,
   proofStateHtml,
   toggleProofStateMath,
   escapeHtml,

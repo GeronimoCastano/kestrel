@@ -1,93 +1,54 @@
 'use strict';
 
-const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const vscode = require('vscode');
-const { PreviewRunner, previewHtml, findSourceAnchor } = require('./preview');
+const { PreviewSession } = require('./preview-session');
+const { previewHtml, findSourceAnchor } = require('./preview');
 
+// Shows a PreviewSession in a webview beside the code.
 class KestrelPreviewPanel {
   constructor({ context, panel, document, root, compiler, env, onDispose }) {
     this.panel = panel;
     this.document = document;
-    this.source = document.uri.fsPath;
-    this.events = [];
-    this.queue = Promise.resolve();
-    this.disposed = false;
-    this.onDispose = onDispose;
-    this.runner = new PreviewRunner({
-      source: this.source, root, compiler, storageRoot: context.globalStorageUri?.fsPath, env
+    const view = vscode.Uri.joinPath(context.extensionUri, 'out', 'view');
+    const { webview } = panel;
+    webview.options = { enableScripts: true, localResourceRoots: [view] };
+    this.session = new PreviewSession({
+      source: document.uri.fsPath, root, compiler, env, storageRoot: context.globalStorageUri?.fsPath,
+      post: message => webview.postMessage(message),
+      reveal: node => this.revealSource(node),
+      log: text => this.log(text)
     });
-    const nonce = crypto.randomBytes(16).toString('base64');
-    panel.webview.options = { enableScripts: true };
-    panel.webview.html = previewHtml(path.basename(this.source), nonce);
     this.subscriptions = [
-      panel.webview.onDidReceiveMessage(message => this.receive(message)),
+      webview.onDidReceiveMessage(message => this.session.receive(message)),
+      // An app reads its modules too, so saving any Kestrel file rebuilds it.
       vscode.workspace.onDidSaveTextDocument(saved => {
-        if (saved.uri.fsPath === this.source) this.enqueue(() => this.rebuild());
+        if (saved.languageId === 'kestrel') this.session.rebuild();
       }),
-      panel.onDidDispose(() => this.dispose())
+      panel.onDidChangeViewState(() => this.session.setVisible(panel.visible)),
+      panel.onDidDispose(() => {
+        for (const subscription of this.subscriptions) subscription.dispose();
+        if (this.output) this.output.dispose();
+        this.session.dispose();
+        if (onDispose) onDispose(this);
+      })
     ];
-    this.enqueue(() => this.rebuild());
+    webview.html = previewHtml({
+      name: path.basename(document.uri.fsPath),
+      asset: file => webview.asWebviewUri(vscode.Uri.joinPath(view, file)).toString(),
+      csp: `default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource}`
+    });
+    this.session.rebuild();
   }
 
   reveal() {
     this.panel.reveal(vscode.ViewColumn.Beside, true);
   }
 
-  post(message) {
-    if (!this.disposed) this.panel.webview.postMessage(message);
-  }
-
-  enqueue(task) {
-    this.queue = this.queue.then(task).catch(error => {
-      this.post({ type: 'error', text: String(error && error.message || error) });
-    });
-    return this.queue;
-  }
-
-  async rebuild() {
-    if (fs.existsSync(this.runner.output)) {
-      // Keep the panel responsive while the new build compiles: replay into the
-      // last good binary first, then replace the frame when the build succeeds.
-      this.post({ type: 'status', text: 'Rebuilding…' });
-      await this.refresh();
-    } else {
-      this.post({ type: 'status', text: 'Building…' });
-    }
-    const built = await this.runner.build();
-    if (built.code !== 0) {
-      this.post({ type: 'error', text: built.output.trim() || 'Build failed.' });
-      return;
-    }
-    await this.refresh();
-  }
-
-  async refresh() {
-    try {
-      const frame = await this.runner.render(this.events);
-      this.post({ type: 'frame', image: frame.png.toString('base64'), width: frame.width, height: frame.height, nodes: frame.nodes });
-    } catch (error) {
-      this.post({ type: 'error', text: String(error && error.message || error) });
-    }
-  }
-
-  receive(message) {
-    if (!message || typeof message !== 'object') return;
-    if (message.type === 'reset') {
-      this.events = [];
-      this.enqueue(() => this.refresh());
-    } else if (message.type === 'click' && Number.isFinite(message.x) && Number.isFinite(message.y)) {
-      this.events.push({ type: 'click', x: message.x, y: message.y });
-      this.enqueue(() => this.refresh());
-    } else if (message.type === 'text' && typeof message.text === 'string' && message.text.length) {
-      this.events.push({ type: 'text', text: message.text });
-      this.enqueue(() => this.refresh());
-    } else if (message.type === 'key' && Number.isInteger(message.key)) {
-      this.events.push({ type: 'key', key: message.key, mods: 0 });
-      this.enqueue(() => this.refresh());
-    }
-    else if (message.type === 'inspect' && message.node) this.revealSource(message.node);
+  // What the app prints. The channel appears with its first line.
+  log(text) {
+    if (!this.output) this.output = vscode.window.createOutputChannel(`Kestrel UI: ${path.basename(this.document.uri.fsPath)}`);
+    this.output.append(text);
   }
 
   async revealSource(node) {
@@ -100,13 +61,6 @@ class KestrelPreviewPanel {
     const editor = await vscode.window.showTextDocument(this.document, { viewColumn: vscode.ViewColumn.One, preserveFocus: false });
     editor.selection = new vscode.Selection(position, position);
     editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
-  }
-
-  dispose() {
-    if (this.disposed) return;
-    this.disposed = true;
-    for (const subscription of this.subscriptions) subscription.dispose();
-    if (this.onDispose) this.onDispose(this);
   }
 }
 

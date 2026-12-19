@@ -328,6 +328,7 @@
     "build": "node build/math.js",
     "test": "node --test test/*.test.js",
     "test:vscode": "node build/test-vscode.js",
+    "test:live-preview": "node build/test-live-preview.js",
     "test:preview": "node build/test-vscode-preview.js",
     "vscode:prepublish": "npm run build"
   },

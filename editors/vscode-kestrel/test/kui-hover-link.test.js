@@ -11,7 +11,7 @@ test('KUI hover links use the module page and lowercase symbol anchor', () => {
   const { extension } = loadExtension({});
   assert.equal(
     extension.kuiReferenceLink('/work/kestrel-ui/kui/ui.kes', 'Button'),
-    '\n\n[KUI reference: Button](https://geronimocastano.github.io/kestrel-ui/reference/kui/ui/#button)'
+    '\n\n[Button in the Kestrel UI reference](https://geronimocastano.github.io/kestrel-ui/reference/kui/ui/#button)'
   );
   assert.match(
     extension.kuiReferenceLink('/work/kestrel-ui/kui/textedit/input.kes', 'editInput'),

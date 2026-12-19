@@ -13,6 +13,7 @@ const { resolveCompiler } = require('./compiler');
 const { LanguageServerClient } = require('./lsp-client');
 const { rangeFromLsp } = require('./lsp-position');
 const docMath = require('./documentation');
+const builtins = require('./builtins');
 
 const selector = { language: 'kestrel' };
 
@@ -82,7 +83,31 @@ function folderPath(folder) {
   return (folder && folder.uri && (folder.uri.fsPath || folder.uri.path)) || '';
 }
 
-function setupLanguageServer(context) {
+// A type name without its arguments and its module: `std.core.List[Int]` is `List`.
+function baseName(type) {
+  return String(type || '').replace(/\[.*$/s, '').split('.').pop();
+}
+
+const ITERABLES = new Set(['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Map', 'MutMap', 'Lazy']);
+
+// The compiler defines its own functions in Rust, so no `///` block documents
+// them and the server names them instead, such as `std.core.List.sorted`. Their
+// documentation ships with the extension.
+function builtinDocumentation(internal) {
+  if (!internal) return '';
+  const path = internal.split('.');
+  const name = path.pop();
+  const owner = path[path.length - 1] || '';
+  const found = builtins.named(name).filter(entry => entry.documentation);
+  const entry = found.find(entry => entry.receiver && baseName(entry.receiver) === owner)
+    || found.find(entry => entry.receiver && baseName(entry.receiver) === 'Iterable' && ITERABLES.has(owner))
+    || found.find(entry => entry.static && entry.static.toLowerCase() === owner.toLowerCase())
+    || found.find(entry => !entry.receiver && (entry.module || '') === path.join('.'))
+    || (owner === 'core' ? found.find(entry => !entry.receiver && !entry.static) : undefined);
+  return entry ? entry.documentation : '';
+}
+
+function setupLanguageServer(context, options = {}) {
   const diagnostics = vscode.languages.createDiagnosticCollection('kestrel-lsp');
   let log = null;
   try {
@@ -96,6 +121,7 @@ function setupLanguageServer(context) {
   let starting = null;
   let root = '';
   const runningListeners = new Set();
+  const checkedListeners = new Set();
 
   function setting(key, fallback) {
     try {
@@ -164,6 +190,8 @@ function setupLanguageServer(context) {
       return;
     }
     diagnostics.set(uri, (params.diagnostics || []).map(toDiagnostic));
+    // Published diagnostics mean a finished check, so what it inferred is new too.
+    for (const listener of [...checkedListeners]) listener();
   }
 
   function toDiagnostic(item) {
@@ -335,12 +363,17 @@ function setupLanguageServer(context) {
 
   // Signature help from the server, or null when the server is off or has no
   // call to describe. The caller decides what to show in that case.
-  async function signatureHelp(document, position) {
+  async function signatureHelp(document, position, context) {
     if (!active(document)) return null;
     try {
       const result = await client.request('textDocument/signatureHelp', {
         textDocument: { uri: document.uri.toString() },
-        position: { line: position.line, character: position.character }
+        position: { line: position.line, character: position.character },
+        context: {
+          triggerKind: (context && context.triggerKind) || 1,
+          triggerCharacter: context && context.triggerCharacter,
+          isRetrigger: Boolean(context && context.isRetrigger)
+        }
       });
       return signatureHelpFromServer(result);
     } catch (error) {
@@ -351,16 +384,50 @@ function setupLanguageServer(context) {
   // The items the server offers, or null when it has none. The compiler-based
   // provider answers the cases the server has no table for, such as the static
   // members of `Tensor`.
-  async function completion(document, position) {
+  async function completion(document, position, context) {
     if (!active(document)) return null;
     try {
       const result = await client.request('textDocument/completion', {
         textDocument: { uri: document.uri.toString() },
-        position: { line: position.line, character: position.character }
+        position: { line: position.line, character: position.character },
+        context: {
+          triggerKind: context && context.triggerCharacter ? 2 : 1,
+          triggerCharacter: context && context.triggerCharacter
+        }
       });
       const items = Array.isArray(result) ? result : (result && result.items) || [];
       return items.length ? items.map(completionItem) : null;
     } catch (error) {
+      return null;
+    }
+  }
+
+  // The documentation of the highlighted item. A list holds hundreds of names,
+  // and rendering a page for each one would cost more than the list itself.
+  async function resolveCompletion(found) {
+    const item = found.server;
+    if (!item || !item.data || found.documentation || !running()) return found;
+    try {
+      const resolved = await client.request('completionItem/resolve', item);
+      const value = hoverText(resolved && resolved.documentation);
+      if (value) found.documentation = markdownString(value);
+    } catch (error) {
+      // The item stays usable without its documentation.
+    }
+    return found;
+  }
+
+  // The parameter each positional argument fills, from the checker's own
+  // resolution of the call, or null when the server cannot say.
+  async function argumentNames(document) {
+    if (!active(document)) return null;
+    try {
+      const names = await client.request('kestrel/argumentNames', {
+        textDocument: { uri: document.uri.toString() }
+      });
+      return Array.isArray(names) ? names : null;
+    } catch (error) {
+      // An older compiler has no such request.
       return null;
     }
   }
@@ -372,6 +439,22 @@ function setupLanguageServer(context) {
       : vscode.CompletionItemKind[name];
     const found = new vscode.CompletionItem(item.label, kind);
     found.detail = item.detail;
+    found.server = item;
+    if (item.labelDetails) found.label = { label: item.label, ...item.labelDetails };
+    if (Array.isArray(item.additionalTextEdits)) {
+      found.additionalTextEdits = item.additionalTextEdits.map(edit => {
+        const range = rangeFromLsp(edit.range);
+        return new vscode.TextEdit(
+          new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character),
+          edit.newText
+        );
+      });
+    }
+    // A chosen argument ends in `name = `, where its value goes. The argument
+    // hint takes over from the list there.
+    if (item.data && item.data.callee) {
+      found.command = { command: 'editor.action.triggerParameterHints', title: 'Show the argument' };
+    }
     if (item.documentation) {
       found.documentation = markdownString(hoverText(item.documentation));
     }
@@ -428,8 +511,15 @@ function setupLanguageServer(context) {
           textDocument: { uri: document.uri.toString() },
           position: { line: position.line, character: position.character }
         });
-        const markdown = hoverText(result && result.contents);
+        let markdown = hoverText(result && result.contents);
         if (!markdown) return null;
+        const origin = result.kestrel || {};
+        // Only the signature came back, so the documentation is the extension's.
+        if (/```\s*$/.test(markdown)) {
+          const documentation = builtinDocumentation(origin.builtin);
+          if (documentation) markdown += `\n\n${documentation}`;
+        }
+        if (options.referenceLink) markdown += options.referenceLink(origin.file, origin.name);
         const range = result.range ? rangeFromLsp(result.range) : null;
         return new vscode.Hover(
           markdownString(markdown),
@@ -525,7 +615,13 @@ function setupLanguageServer(context) {
     active,
     running,
     completion,
+    resolveCompletion,
+    argumentNames,
     signatureHelp,
+    onChecked(listener) {
+      checkedListeners.add(listener);
+      return () => checkedListeners.delete(listener);
+    },
     onRunningChange(listener) {
       runningListeners.add(listener);
       return () => runningListeners.delete(listener);
@@ -547,4 +643,4 @@ function setupLanguageServer(context) {
   };
 }
 
-module.exports = { setupLanguageServer, isLspDocument };
+module.exports = { setupLanguageServer, isLspDocument, builtinDocumentation };

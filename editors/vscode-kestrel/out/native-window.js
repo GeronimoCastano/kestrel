@@ -25,13 +25,15 @@ function buildArgs(root, source, output) {
 function libraryEnv(baseEnv, roots, platform = process.platform) {
   const env = { ...baseEnv };
   const candidates = [];
-  if (platform === 'darwin') candidates.push('/opt/homebrew/lib', '/usr/local/lib');
-  else if (platform === 'linux') candidates.push('/home/linuxbrew/.linuxbrew/lib');
+  // A checkout's own engine goes before an installed one: its framework may call functions
+  // that the installed engine does not have.
   for (const root of roots || []) {
     for (const relative of ['build/engine', 'build/yoga', 'build/third_party/quickjs']) {
       candidates.push(path.join(root, relative));
     }
   }
+  if (platform === 'darwin') candidates.push('/opt/homebrew/lib', '/usr/local/lib');
+  else if (platform === 'linux') candidates.push('/home/linuxbrew/.linuxbrew/lib');
   const values = String(env.LIBRARY_PATH || '').split(path.delimiter).filter(Boolean);
   const seen = new Set(values);
   for (const candidate of candidates) {

@@ -29,6 +29,8 @@ test('library environment adds checkout build libraries after the existing path'
   assert.ok(parts.includes(path.join('/work/kestrel-ui', 'build/yoga')));
   assert.ok(parts.includes(path.join('/work/kestrel-ui', 'build/third_party/quickjs')));
   assert.ok(parts.includes('/opt/homebrew/lib'));
+  // The framework of a checkout needs the engine of that checkout, not an installed one.
+  assert.ok(parts.indexOf(path.join('/work/kestrel-ui', 'build/engine')) < parts.indexOf('/opt/homebrew/lib'));
 });
 
 test('native build reports compiler failures', async () => {

@@ -44,24 +44,30 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
           if (await candidate.locator('#inspect').count().catch(() => 0)) return candidate;
       return null;
     });
-    const state = () => frame.evaluate(() => ({ status: document.getElementById('status').textContent,
-      error: document.getElementById('error').textContent, image: document.getElementById('frame').src,
-      nodes: [...document.querySelectorAll('.hotspot')].map(node => node.title) }));
-    const live = what => until(what, async () => {
-      const now = await state(); assert(now.status !== 'Needs attention', now.error);
-      return now.status === 'Live' && now.nodes.length ? now : null;
+    const state = () => frame.evaluate(() => ({ status: document.getElementById('status').dataset.state,
+      text: document.getElementById('status').textContent, problem: document.getElementById('problem').innerText,
+      hidden: document.getElementById('problem').hidden, shown: !document.getElementById('screen').hidden }));
+    await until('the first frame', async () => {
+      const now = await state(); assert(now.hidden, now.problem);
+      return now.shown && now.text === 'Live';
     });
-    const first = await live('the first frame');
-    const button = first.nodes.findIndex(title => title.includes('[add]'));
-    assert(button >= 0, `the button is in the inspector: ${first.nodes.join(', ')}`);
-    const box = await frame.locator('.hotspot').nth(button).boundingBox();
-    const image = await frame.locator('#frame').boundingBox();
-    await frame.locator('#frame').click({ position: { x: box.x - image.x + box.width / 2, y: box.y - image.y + box.height / 2 } });
-    const second = await until('a new frame after a press', async () => { const now = await live('a frame'); return now.image !== first.image ? now : null; });
-    assert(second.nodes.length, 'the inspector still has the controls');
+    const picture = () => frame.evaluate(() => document.getElementById('app').toDataURL());
+    const button = frame.locator('#nodes button[title*="key add"]');
+    await frame.locator('#inspect').click();
+    await until('the button in the inspector', () => button.count());
+    const box = await button.boundingBox(), app = await frame.locator('#app').boundingBox();
+    const position = { x: box.x - app.x + box.width / 2, y: box.y - app.y + box.height / 2 };
+    await frame.locator('#inspect').click();
+    const first = await picture();
+    await frame.locator('#screen').hover({ position });
+    await until('the pointer cursor over the button', () => frame.evaluate(() =>
+      [...document.querySelectorAll('#screen, #app, #keys')].some(node => getComputedStyle(node).cursor === 'pointer')));
+    await frame.locator('#screen').click({ position });
+    await until('a new frame after a press', async () => await picture() !== first);
     await frame.page().screenshot({ path: path.join(root, 'preview.png') });
     await frame.locator('#inspect').click();
-    await frame.locator('.hotspot').nth(button).click();
+    await until('the button in the inspector again', () => button.count());
+    await button.click();
     fs.writeFileSync(path.join(root, 'preview.inspected'), '');
     const result = await until('the extension host result', () => fs.existsSync(path.join(root, 'api-result.json')) &&
       JSON.parse(fs.readFileSync(path.join(root, 'api-result.json'), 'utf8')));

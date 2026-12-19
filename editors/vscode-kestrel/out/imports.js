@@ -136,7 +136,23 @@ function libraryRootFor(file) {
   return '';
 }
 
+// The finished model of each module a document imports, with the stamp of every
+// file it was read from. A keystroke changes the document, not its imports, so
+// the next one costs a few `stat` calls instead of reading a framework again.
+const importCache = new Map();
+
 function importedModel(file, visited = new Set(), memo = new Map()) {
+  if (visited.size > 1) return loadedModel(file, visited, memo);
+  const key = `${process.env.KESTREL_LIBRARY_PATH || ''}\0${[...visited][0] || ''}\0${file}`;
+  const hit = importCache.get(key);
+  if (hit && hit.files.every(([name, kept]) => stamp(name) === kept)) return hit.model;
+  const model = loadedModel(file, visited, memo);
+  if (importCache.size >= 64) importCache.clear();
+  if (model) importCache.set(key, { model, files: [...memo.keys()].map(name => [name, stamp(name)]) });
+  return model;
+}
+
+function loadedModel(file, visited, memo) {
   if (visited.has(file) || visited.size >= 96) return null;
   if (memo.has(file)) return memo.get(file);
   const current = stamp(file);

@@ -1,0 +1,160 @@
+/* The app is the only thing with its own look here. Everything around it uses the editor's theme. */
+body {
+  margin: 0;
+  padding: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--vscode-foreground, #ccc);
+  background: var(--vscode-editor-background, #1e1e1e);
+  font: var(--vscode-font-size, 13px) var(--vscode-font-family, system-ui, sans-serif);
+}
+
+[hidden] { display: none !important; }
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 34px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  font-size: 12px;
+}
+
+.space { flex: 1; }
+
+#status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground, #999);
+}
+
+#status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--vscode-testing-iconPassed, #4caf50);
+}
+
+#status[data-state='busy']::before {
+  background: var(--vscode-progressBar-background, #0e70c0);
+  animation: pulse 900ms ease-in-out infinite alternate;
+}
+
+#status[data-state='problem']::before { background: var(--vscode-errorForeground, #f14c4c); }
+#status[data-state='ended']::before { background: var(--vscode-disabledForeground, #888); }
+
+@keyframes pulse { to { opacity: 0.25; } }
+
+header button,
+header select {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+header select option {
+  color: var(--vscode-dropdown-foreground, #ccc);
+  background: var(--vscode-dropdown-background, #252526);
+}
+
+header button:hover,
+header select:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2)); }
+
+header button:focus-visible,
+header select:focus-visible { outline: 1px solid var(--vscode-focusBorder, #007fd4); }
+
+header button[aria-pressed='true'] {
+  color: var(--vscode-inputOption-activeForeground, #fff);
+  background: var(--vscode-inputOption-activeBackground, rgba(0, 127, 212, 0.4));
+}
+
+#stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+}
+
+#screen {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.28), 0 14px 40px rgba(0, 0, 0, 0.28);
+  touch-action: none;
+}
+
+#screen.fill { border-radius: 0; box-shadow: none; }
+
+canvas { display: block; }
+
+/* Takes the keyboard, so an accent or an input method composes as in any text field. */
+#keys {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  opacity: 0;
+  cursor: inherit;
+}
+
+#nodes button {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+
+#nodes button:hover,
+#nodes button:focus-visible {
+  outline: 0;
+  border-color: var(--vscode-focusBorder, #007fd4);
+  background: color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 18%, transparent);
+}
+
+#problem {
+  flex: none;
+  max-height: 45vh;
+  overflow: auto;
+  padding: 12px 16px;
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  background: var(--vscode-panel-background, inherit);
+}
+
+#problem h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vscode-errorForeground, #f14c4c);
+}
+
+#problem pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--vscode-editor-font-size, 12px)/1.5 var(--vscode-editor-font-family, ui-monospace, monospace);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #status[data-state='busy']::before { animation: none; }
+}

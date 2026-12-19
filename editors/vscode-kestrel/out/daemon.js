@@ -18,6 +18,7 @@ class CheckDaemon {
     this.compiler = compiler;
     this.root = root;
     this.timeoutMs = options.timeoutMs || 30000;
+    this.env = options.env;
     this.log = options.log || (() => {});
     this.state = 'new';
     this.failure = null;
@@ -46,6 +47,7 @@ class CheckDaemon {
     try {
       this.child = spawn(this.compiler, ['serve', '--root', this.root], {
         cwd: this.root,
+        env: this.env,
         stdio: ['pipe', 'pipe', 'pipe']
       });
     } catch (error) {
@@ -107,6 +109,12 @@ class CheckDaemon {
   // guess which methods or cases are missing.
   actions(request) {
     return this.send({ op: 'actions', ...request });
+  }
+
+  // A quick build for the preview, from the saved files. Its own server runs it, so a
+  // build never holds up a check.
+  build(request) {
+    return this.send({ op: 'build', ...request });
   }
 
   send(request) {
