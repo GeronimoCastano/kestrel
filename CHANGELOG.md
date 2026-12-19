@@ -4,6 +4,27 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## 0.7.0 - 2026-12-19
+
+- `import kui.app` and the other Kestrel UI modules resolve from the Homebrew
+  install of `kestrel-ui`, which the `kestrel` formula now brings with it. A
+  program that imports `kui` links the engine and its libraries without
+  `--link` flags, so `kestrel run app.kes` opens a window.
+- `KESTREL_LIBRARY_PATH` names extra folders to search for modules, after the
+  project's own files.
+- `kestrel build --target OS[-ARCH] --emit-c FILE` selects another platform's
+  `when target.os` branches and writes C for its toolchain. The operating
+  systems are `macos`, `linux`, `windows`, `ios` and `android`.
+- A `move` lambda may capture a copied value, such as an `Int` read from a loop
+  item, after the loop's borrow ends.
+- Generated C no longer asks for a guaranteed tail call when the result is a
+  structure, which GCC and MinGW refuse.
+- `kestrel doc` writes the documentation of fields and constructors.
+- The VS Code extension moves to 0.9.0. It previews a Kestrel UI app beside the
+  code, opens it in a native window, finds references and renames across
+  modules, links Kestrel UI hovers to the reference, adds Kestrel UI snippets
+  and shows swatches for `0xRRGGBBAA` colors.
+
 ## 0.6.0 - 2026-12-16
 
 - Classes, enums and generic bounds can spell `&&`, `||`, `!`, `==` and `!=`
