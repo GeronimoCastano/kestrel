@@ -7,9 +7,9 @@ bumps the minor number.
 ## 0.7.0 - 2026-12-19
 
 - `import kui.app` and the other Kestrel UI modules resolve from the Homebrew
-  install of `kestrel-ui`, which the `kestrel` formula now brings with it. A
-  program that imports `kui` links the engine and its libraries without
-  `--link` flags, so `kestrel run app.kes` opens a window.
+  install, which now builds Kestrel UI 1.0.0 with the compiler. A program that
+  imports `kui` links the engine and its libraries without `--link` flags, so
+  `kestrel run app.kes` opens a window.
 - `KESTREL_LIBRARY_PATH` names extra folders to search for modules, after the
   project's own files.
 - `kestrel build --target OS[-ARCH] --emit-c FILE` selects another platform's

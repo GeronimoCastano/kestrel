@@ -5,13 +5,23 @@
 #   tools/homebrew-formula.sh 0.4.1 SHA256SUMS > Formula/kestrel.rb
 #
 # A third argument replaces the download location, so CI can install a build that is
-# not released yet. A fourth argument replaces the KUI dependency for local-tap CI.
+# not released yet. A fourth argument names a local Kestrel UI archive to build in place
+# of the release below.
+#
+# The formula builds Kestrel UI itself. Homebrew trusts the one formula a user names, so
+# a dependency on a second formula in this tap would refuse to load for new users.
 set -euo pipefail
 
 version=${1#v}
 sums=$2
 base=${3:-https://github.com/GeronimoCastano/kestrel/releases/download/v$version}
-ui_dependency=${4:-GeronimoCastano/kestrel/kestrel-ui}
+ui_version=1.0.0
+ui_url=https://github.com/GeronimoCastano/kestrel-ui/releases/download/v$ui_version/kestrel-ui-$ui_version.tar.gz
+ui_sha=773e62e8d14c8713e67552e8cbd6d033da9970e3a2e0a01a3b991f3076cef99c
+if [ -n "${4:-}" ]; then
+    ui_url=file://$4
+    ui_sha=$(shasum -a 256 "$4" | cut -d' ' -f1)
+fi
 
 sum() {
     local line
@@ -25,9 +35,6 @@ class Kestrel < Formula
   homepage "https://github.com/GeronimoCastano/kestrel"
   version "$version"
   license "MIT"
-
-  # KUI ships the native engine, its headers and the kui modules beside the compiler.
-  depends_on "$ui_dependency"
 
   livecheck do
     url :stable
@@ -54,16 +61,40 @@ class Kestrel < Formula
     depends_on "openblas"
   end
 
-  # Z3 decides the \`smt\` steps in proofs.
+  # Kestrel UI builds with CMake and links these libraries. Z3 decides the \`smt\` steps
+  # in proofs.
+  depends_on "cmake" => :build
+  depends_on "ninja" => :build
+  depends_on "pkgconf" => :build
+  depends_on "freetype"
+  depends_on "fribidi"
+  depends_on "harfbuzz"
+  depends_on "libunibreak"
+  depends_on "sdl3"
+  depends_on "sqlite"
   depends_on "z3"
+
+  uses_from_macos "curl"
+
+  # The native engine, its headers and the kui modules.
+  resource "kestrel-ui" do
+    url "$ui_url"
+    sha256 "$ui_sha"
+  end
 
   def install
     # The wrapper names the KUI source tree and the Homebrew library directory so
     # import kui.app and kestrel build work without any shell configuration.
     libexec.install "kestrel"
+    resource("kestrel-ui").stage do
+      system "cmake", "-S", ".", "-B", "build", "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release", *std_cmake_args(install_prefix: libexec/"ui")
+      system "cmake", "--build", "build", "--target", "kui"
+      system "cmake", "--install", "build"
+    end
     env = {
-      KESTREL_LIBRARY_PATH: Formula["kestrel-ui"].opt_prefix/"share/kestrel-ui",
-      LIBRARY_PATH: [Formula["kestrel-ui"].opt_lib, HOMEBREW_PREFIX/"lib"].join(":")
+      KESTREL_LIBRARY_PATH: opt_libexec/"ui/share/kestrel-ui",
+      LIBRARY_PATH:         [opt_libexec/"ui/lib", HOMEBREW_PREFIX/"lib"].join(":"),
     }
     if OS.linux?
       env[:KESTREL_CC] = Formula["llvm"].opt_bin/"clang"
@@ -85,6 +116,19 @@ class Kestrel < Formula
       theorem positive(n : Int) : n > 0 requires h : n >= 1 {smt}
     KES
     assert_equal "true", shell_output("#{bin}/kestrel run #{testpath}/batteries.kes").strip
+    (testpath/"window.kes").write <<~KES
+      import kui.app.{run, Ui}
+      import kui.ui.{Node, text}
+      class State { new() {} }
+      function view(s : State, mut ui : Ui[State]) : Node or Error = text("Hello")
+      run("Hello", 320, 180, State(), view)?
+    KES
+    ENV["KUI_HEADLESS"] = "1"
+    ENV["KUI_HEADLESS_OFFSCREEN"] = "1"
+    ENV["KUI_FRAMES"] = "2"
+    ENV["KUI_SNAPSHOT"] = (testpath/"window.png").to_s
+    system bin/"kestrel", "run", testpath/"window.kes"
+    assert_path_exists testpath/"window.png"
   end
 end
 EOF

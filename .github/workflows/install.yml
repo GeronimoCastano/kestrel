@@ -75,25 +75,10 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           brew tap-new --no-git kestrel/local
           tap="$(brew --repository)/Library/Taps/kestrel/homebrew-local"
-          stub_sha=$(shasum -a 256 "$RUNNER_TEMP/kestrel-$target.tar.gz" | awk '{print $1}')
-          cat > "$tap/Formula/kestrel-ui.rb" <<RUBY
-          class KestrelUi < Formula
-            desc "Local KUI stub for Kestrel install CI"
-            homepage "https://github.com/GeronimoCastano/kestrel-ui"
-            url "file://$RUNNER_TEMP/kestrel-$target.tar.gz"
-            sha256 "$stub_sha"
-            version "0.0.0"
-            license "MIT"
-
-            def install
-              (share/"kestrel-ui"/"kui").mkpath
-              (lib).mkpath
-            end
-          end
-          RUBY
           tools/homebrew-formula.sh "$version" "$RUNNER_TEMP/SHA256SUMS" "file://$RUNNER_TEMP" \
-            "kestrel/local/kestrel-ui" > "$tap/Formula/kestrel.rb"
-          brew trust kestrel/local
+            > "$tap/Formula/kestrel.rb"
+          # Trust this formula and not its tap, as naming it in brew install does.
+          brew trust --formula kestrel/local/kestrel
           brew install kestrel/local/kestrel
           brew test kestrel/local/kestrel
 
@@ -112,9 +97,7 @@ jobs:
           kestrel build -o hello hello.kes
           test "$(./hello)" = "Hello, Kestrel!"
 
-      # A branch build uses an empty kestrel-ui. Kestrel UI's own CI tests the real pair.
       - name: Draw a Kestrel UI window
-        if: ${{ inputs.published }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
