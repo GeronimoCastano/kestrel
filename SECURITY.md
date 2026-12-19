@@ -8,15 +8,14 @@ malicious dependency, or crashing in a way that can be triggered remotely.
 
 ## Supported versions
 
-The latest `0.1.x` release gets fixes. Older releases do not.
+The latest release gets fixes. Older releases do not.
 
 ## Reporting
 
-Report privately, not in a public issue:
-
-- Open a [private security advisory](https://github.com/GeronimoCastano/kestrel/security/advisories/new)
-  on GitHub, or
-- email [geronimocastanorozco@hotmail.com](mailto:geronimocastanorozco@hotmail.com).
+Report a vulnerability through a
+[private GitHub security advisory](https://github.com/GeronimoCastano/kestrel/security/advisories/new).
+For security questions, contact [geronimocastanorozco@hotmail.com](mailto:geronimocastanorozco@hotmail.com).
+Keep sensitive information out of public issues.
 
 Include what you did, what happened, and the version from `kestrel --version`.
 A minimal `.kes` program, a package lock or a compiler invocation is worth more
@@ -24,9 +23,8 @@ than a description. If the problem needs a specific platform, say which.
 
 ## What happens next
 
-I read reports as they arrive and aim to reply within a week. Fixes ship in the
-next patch release and the advisory names the version that fixes it. There is
-no bug bounty.
+The response target is one week. Fixes ship in a patch release. The
+advisory identifies the fixed version. There is no bug bounty.
 
 ## Scope
 

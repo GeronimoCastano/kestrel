@@ -234,27 +234,3 @@ npm run test:vscode    # drive a separate VS Code instance with an isolated prof
 ```
 
 `../package-vscode-extension.sh` builds the VSIX without installing it.
-
-## Publishing
-
-From the repository root, any logged-in GitHub agent can publish with:
-
-```sh
-tools/publish-extension.sh patch    # next patch version
-tools/publish-extension.sh minor    # next minor version
-tools/publish-extension.sh 0.8.1    # explicit version
-tools/publish-extension.sh          # publish the version already on main
-```
-
-With a version or bump, the command builds the release compiler, runs `npm test`,
-updates `package.json` and `package-lock.json`, commits and pushes `main`, then
-dispatches `.github/workflows/extension.yml`. It waits for the workflow and
-checks that the Marketplace lists the new version. It needs only the GitHub CLI
-login from `gh auth login`; no PAT is stored on disk.
-
-The workflow uses Marketplace trusted publishing with GitHub OIDC. The one-time
-setup is a trust policy on the `kestrel-lang` publisher for repository owner
-`GeronimoCastano`, repository `kestrel`, workflow `extension.yml`, and no
-environment. The repository stores no publishing secret. If the workflow log
-rejects the OIDC token, check that policy at
-<https://marketplace.visualstudio.com/manage/publishers/kestrel-lang>.

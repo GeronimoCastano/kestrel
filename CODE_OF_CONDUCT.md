@@ -58,9 +58,9 @@ representative at an online or offline event.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-[geronimocastanorozco@hotmail.com](mailto:geronimocastanorozco@hotmail.com).
+For questions about this code of conduct or to report harassment privately,
+contact the maintainer at [geronimocastanorozco@hotmail.com](mailto:geronimocastanorozco@hotmail.com).
+Keep sensitive details out of public issues.
 
 All complaints will be reviewed and investigated promptly and fairly.
 

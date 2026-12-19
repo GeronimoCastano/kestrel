@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Publish the Kestrel VS Code extension to the Visual Studio Marketplace.
 #
-# Publishing runs .github/workflows/extension.yml on GitHub Actions through
-# Marketplace trusted publishing (GitHub OIDC). No PAT is stored on this machine:
-# agents need only the GitHub CLI login they already use for this repository.
+# Requires GitHub CLI authentication and Marketplace trusted publishing.
+# The extension workflow uses GitHub OIDC.
 #
 #   tools/publish-extension.sh                 publish the version on main
 #   tools/publish-extension.sh patch           bump the patch version, push, publish
