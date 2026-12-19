@@ -3192,6 +3192,28 @@ fn manifest_resource(manifest: &str) -> Vec<u8> {
     out
 }
 
+/// The linker finds a named library in `LIBRARY_PATH`, but the Linux loader does not read
+/// that variable. The program records those folders, so it also starts with a library
+/// that only Homebrew installed. macOS libraries carry their own install path.
+fn library_run_paths(program: &Program) -> Vec<std::ffi::OsString> {
+    if !cfg!(target_os = "linux") || program.c_libraries.is_empty() {
+        return vec![];
+    }
+    run_paths(&std::env::var_os("LIBRARY_PATH").unwrap_or_default())
+}
+
+/// One `-rpath` flag for each absolute folder in a path list.
+fn run_paths(list: &std::ffi::OsStr) -> Vec<std::ffi::OsString> {
+    std::env::split_paths(list)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| {
+            let mut flag = std::ffi::OsString::from("-Wl,-rpath,");
+            flag.push(folder);
+            flag
+        })
+        .collect()
+}
+
 /// Flags for a program's link step on this platform. Windows gives the main thread the
 /// 8 MiB stack that Linux and macOS give it, and embeds the UTF-8 manifest.
 fn platform_link_flags(folder: &Path) -> Result<Vec<std::ffi::OsString>, String> {
@@ -3455,6 +3477,7 @@ pub fn build(program: &Program, destination: &Path) -> Result<(), String> {
                 .then_some("-DK_NO_POOL"),
         )
         .args(program.c_libraries.iter().map(|name| format!("-l{name}")))
+        .args(library_run_paths(program))
         .args(platform_link_flags(&temp.path)?)
         .arg("-o")
         .arg(&binary)
@@ -6382,5 +6405,16 @@ mod tests {
             "{rewritten}"
         );
         assert!(!rewritten.contains(".kestrel-build-"), "{rewritten}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_paths_keep_only_absolute_folders() {
+        assert_eq!(
+            run_paths(std::ffi::OsStr::new(
+                "/opt/kui/lib:relative::/usr/local/lib"
+            )),
+            ["-Wl,-rpath,/opt/kui/lib", "-Wl,-rpath,/usr/local/lib"]
+        );
     }
 }

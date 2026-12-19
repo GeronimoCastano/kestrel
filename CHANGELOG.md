@@ -19,6 +19,8 @@ bumps the minor number.
   item, after the loop's borrow ends.
 - Generated C no longer asks for a guaranteed tail call when the result is a
   structure, which GCC and MinGW refuse.
+- On Linux, a program that links named libraries records the `LIBRARY_PATH`
+  folders, so it starts when only Homebrew has the library.
 - `kestrel doc` writes the documentation of fields and constructors.
 - The VS Code extension moves to 0.9.0. It previews a Kestrel UI app beside the
   code, opens it in a native window, finds references and renames across
