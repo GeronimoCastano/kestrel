@@ -8,7 +8,10 @@ use crate::{
     syntax::{Node, SyntaxKind as K},
     types::{FunctionType, Passing, Type},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 #[path = "core_views.rs"]
 mod views;
 
@@ -583,11 +586,32 @@ impl Value {
     }
 }
 
-#[derive(Clone)]
 struct Definition {
     module: usize,
     node: Node,
     signature: FunctionType,
+    /// A parameter type has a name or variable that a call gives a meaning to.
+    open: bool,
+}
+impl Definition {
+    fn new(module: usize, node: Node, signature: FunctionType) -> Rc<Self> {
+        let mut open = false;
+        for parameter in &signature.parameters {
+            parameter.ty.map(&mut |part| {
+                open |= matches!(
+                    part,
+                    Type::Parameter(_) | Type::Rigid(_) | Type::Variable(_)
+                );
+                None
+            });
+        }
+        Rc::new(Self {
+            module,
+            node,
+            signature,
+            open,
+        })
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
@@ -609,7 +633,7 @@ struct Pending {
     native_result: Ty,
     receiver: Option<(Type, Ty)>,
     index: usize,
-    definition: Definition,
+    definition: Rc<Definition>,
     signature: FunctionType,
     mono: Mono,
 }
@@ -710,7 +734,7 @@ struct Compiler<'a> {
     project: &'a ProjectCheck,
     nodes: Vec<BTreeMap<Span, &'a Node>>,
     types: Vec<BTreeMap<Span, Type>>,
-    definitions: BTreeMap<DeclarationId, Definition>,
+    definitions: BTreeMap<DeclarationId, Rc<Definition>>,
     instances: BTreeMap<Key, usize>,
     pending: Vec<Pending>,
     functions: Vec<Option<Function>>,
@@ -2678,11 +2702,7 @@ impl<'a> Compiler<'a> {
                         {
                             definitions.insert(
                                 id.clone(),
-                                Definition {
-                                    module,
-                                    node: node.clone(),
-                                    signature,
-                                },
+                                Definition::new(module, node.clone(), signature),
                             );
                         }
                     }
@@ -2722,11 +2742,7 @@ impl<'a> Compiler<'a> {
                     {
                         definitions.insert(
                             id.clone(),
-                            Definition {
-                                module,
-                                node: node.clone(),
-                                signature: signature.clone(),
-                            },
+                            Definition::new(module, node.clone(), signature.clone()),
                         );
                     }
                 }
@@ -10632,15 +10648,18 @@ impl<'a, 'b> Builder<'a, 'b> {
             });
         let borrow_alias = selected.signature.parameters[index].passing == Passing::Borrow
             && (root.is_some() || alias_this || call_shape);
-        let names = list
-            .children
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| {
-                p.child(K::Name)
-                    .map(|n| (source.slice(n.span).to_owned(), i))
+        let position = |text: &str| {
+            list.children.iter().rposition(|parameter| {
+                parameter
+                    .child(K::Name)
+                    .is_some_and(|name| source.slice(name.span) == text)
             })
-            .collect::<BTreeMap<_, _>>();
+        };
+        // Most defaults are constants, and a declaration can have hundreds of them.
+        // They skip the work that gives a default the parameters before it.
+        let reads_parameters = value
+            .descendants()
+            .any(|part| part.kind == K::Name && position(source.slice(part.span)).is_some());
         for name in value.descendants().filter(|n| {
             n.kind == K::Name && self.compiler.types[definition.module].contains_key(&n.span)
         }) {
@@ -10661,15 +10680,15 @@ impl<'a, 'b> Builder<'a, 'b> {
             {
                 continue;
             }
-            if let Some(i) = names.get(text) {
+            if let Some(i) = position(text) {
                 let result = self.mono.apply(
                     &selected.signature.parameters[index]
                         .ty
                         .replace_parameters(&selected.type_arguments),
                 );
                 let readable = selected.signature.parameters[index].passing != Passing::Mut
-                    && *i < index
-                    && earlier.get(*i).is_some_and(|v| {
+                    && i < index
+                    && earlier.get(i).is_some_and(|v| {
                         matches!(
                             v.native,
                             Ty::Int
@@ -10685,8 +10704,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 if !readable {
                     let simple_alias = borrow_alias
                         && (root.as_deref() == Some(text) || call_shape)
-                        && *i < index
-                        && selected.signature.parameters[*i].passing != Passing::Move;
+                        && i < index
+                        && selected.signature.parameters[i].passing != Passing::Move;
                     if !simple_alias {
                         return self.error(node, "E_DEFAULT_DEPENDENCY", "Defaults can read earlier parameters when producing a plain value. Borrowed or aggregate results from these dependencies still need a native helper; pass the argument explicitly.");
                     }
@@ -10720,8 +10739,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                 .names
                 .insert(name.clone(), previous_mono.apply(ty));
         }
-        for (parameter, argument) in definition.signature.parameters.iter().zip(earlier.iter()) {
-            self.mono.bind(&parameter.ty, &argument.ty);
+        if definition.open {
+            for (parameter, argument) in definition.signature.parameters.iter().zip(earlier.iter())
+            {
+                self.mono.bind(&parameter.ty, &argument.ty);
+            }
         }
         let receiver_schema = definition.signature.receiver.as_deref().or_else(|| {
             value.descendants().find_map(|part| {
@@ -10762,7 +10784,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             .iter_mut()
             .map(|scope| std::mem::take(&mut scope.names))
             .collect::<Vec<_>>();
-        for (parameter, value) in list.children.iter().take(index).zip(earlier.iter()) {
+        let readable = if reads_parameters { index } else { 0 };
+        for (parameter, value) in list.children.iter().take(readable).zip(earlier.iter()) {
             if let Some(name) = parameter.child(K::Name) {
                 let mut value = value.clone();
                 value.temporary = false;
@@ -14909,11 +14932,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         {
             self.compiler.definitions.insert(
                 id.clone(),
-                Definition {
-                    module,
-                    node: declaration,
-                    signature: selected.signature.clone(),
-                },
+                Definition::new(module, declaration, selected.signature.clone()),
             );
         }
         let definition =

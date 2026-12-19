@@ -1646,10 +1646,16 @@ impl Pass<'_> {
                     .cloned()
                     .flatten();
                 if let Some(expression) = expression {
-                    let earlier = list.children[..index]
-                        .iter()
-                        .filter_map(|p| self.named_child(p))
-                        .collect::<Vec<_>>();
+                    let names = mentioned_names(&expression, self.source);
+                    let earlier = if names.is_empty() {
+                        vec![]
+                    } else {
+                        list.children[..index]
+                            .iter()
+                            .filter_map(|p| self.named_child(p))
+                            .filter(|name| names.contains(name.as_str()))
+                            .collect::<Vec<_>>()
+                    };
                     let mode = if self.modifier(parameter, "move") {
                         Passing::Move
                     } else if self.modifier(parameter, "mut") {
@@ -2965,11 +2971,13 @@ impl Pass<'_> {
             );
         }
         let events = self.events.len();
-        let uses = self
-            .uses
-            .iter()
-            .map(|(id, uses)| (*id, uses.len()))
-            .collect::<BTreeMap<_, _>>();
+        // An expression without names uses no binding, so there is nothing to restore.
+        let uses = (!mentioned_names(expression, self.source).is_empty()).then(|| {
+            self.uses
+                .iter()
+                .map(|(id, uses)| (*id, uses.len()))
+                .collect::<BTreeMap<_, _>>()
+        });
         let diagnostics = self.diagnostics.len();
         let mut value = self.eval(
             expression,
@@ -3000,9 +3008,11 @@ impl Pass<'_> {
         for event in &mut self.events[events..] {
             event.span = call;
         }
-        for (id, found) in &mut self.uses {
-            for span in &mut found[uses.get(id).copied().unwrap_or(0)..] {
-                *span = call;
+        if let Some(uses) = uses {
+            for (id, found) in &mut self.uses {
+                for span in &mut found[uses.get(id).copied().unwrap_or(0)..] {
+                    *span = call;
+                }
             }
         }
         for diagnostic in &mut self.diagnostics[diagnostics..] {
@@ -3575,10 +3585,16 @@ impl Pass<'_> {
                     }
                 };
                 let value = if let Some(expression) = expression {
-                    let earlier = call.signature.parameters[..index]
-                        .iter()
-                        .filter_map(|p| p.name.clone())
-                        .collect::<Vec<_>>();
+                    let names = mentioned_names(&expression, self.source);
+                    let earlier = if names.is_empty() {
+                        vec![]
+                    } else {
+                        call.signature.parameters[..index]
+                            .iter()
+                            .filter_map(|p| p.name.clone())
+                            .filter(|name| names.contains(name.as_str()))
+                            .collect::<Vec<_>>()
+                    };
                     self.default_value(&expression, parameter.passing, node.span, &earlier)
                 } else {
                     Value {
@@ -4461,6 +4477,17 @@ fn contains_borrow(ty: &Type) -> bool {
         Type::Lazy(inner, _) | Type::Cursor(inner, _) => contains_borrow(inner),
         _ => false,
     }
+}
+
+/// The names a default expression writes. A call can omit hundreds of arguments,
+/// and nearly every omitted default is a literal that names nothing.
+fn mentioned_names<'a>(expression: &Node, source: &'a SourceFile) -> BTreeSet<&'a str> {
+    expression
+        .descendants()
+        .filter(|node| node.children.is_empty() && node.kind != K::Literal)
+        .map(|node| source.slice(node.span))
+        .filter(|text| text.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+        .collect()
 }
 
 fn ungroup(mut node: &Node) -> &Node {

@@ -122,7 +122,10 @@ run("Preview", 480, 320, App(), view, onEvent = (mut s : App, app : AppRef) => s
     session.receive({ type: 'inspect', on: false });
     return list.nodes;
   };
-  const shows = async text => (await nodes()).some(node => node.label === text || node.text === text);
+  // The question goes to the app directly, so it can arrive before a click that is still on its
+  // way through the browser.
+  const shows = text => until(`the app shows ${text}`, async () =>
+    (await nodes()).some(node => node.label === text || node.text === text), 3000);
   const frames = () => posted.filter(message => message.type === 'frame');
   const status = () => page.locator('#status').textContent();
 
@@ -158,14 +161,14 @@ run("Preview", 480, 320, App(), view, onEvent = (mut s : App, app : AppRef) => s
     await page.screenshot({ path: path.join(root, '2-hover.png') });
 
     for (let i = 0; i < 3; i++) await page.mouse.click(...middle(button));
-    assert(await shows('Clicked 3'));
+    await shows('Clicked 3');
 
     const field = (await nodes()).find(node => node.key === 'note');
     await page.mouse.click(...middle(field));
     await page.keyboard.type('Hola');
     await page.keyboard.press('Backspace');
     await page.keyboard.type('ñ!');
-    assert(await shows('Typed Holñ!'), JSON.stringify(await nodes()));
+    await shows('Typed Holñ!');
     assert.equal(await page.locator('#screen').evaluate(node => node.style.cursor), 'text');
 
     // A save keeps the app's state, and the old app stays on screen during the build.
@@ -179,8 +182,8 @@ run("Preview", 480, 320, App(), view, onEvent = (mut s : App, app : AppRef) => s
     await until('the app that is being replaced still answers', () => frames().length > before, 2000);
     await until('the rebuilt app', () => session.app && !session.next && posted.filter(message => message.text === 'Live').length === 2);
     const rebuilt = Date.now() - saved;
-    assert(await shows('Pressed 3'), JSON.stringify(await nodes()));
-    assert(await shows('Typed Holñ!'));
+    await shows('Pressed 3');
+    await shows('Typed Holñ!');
     await page.screenshot({ path: path.join(root, '3-rebuilt.png') });
 
     // An error in the source keeps the running app and shows the message.
@@ -191,7 +194,7 @@ run("Preview", 480, 320, App(), view, onEvent = (mut s : App, app : AppRef) => s
     await page.screenshot({ path: path.join(root, '4-error.png') });
     const now = await page.locator('#app').boundingBox();
     await page.mouse.click(now.x + button.frame[0] + 100, now.y + button.frame[1] + 28);
-    assert(await shows('Pressed 4'));
+    await shows('Pressed 4');
     fs.writeFileSync(source, good);
     await session.rebuild();
     await until('the app without the error', () => session.app && !session.next);
@@ -209,7 +212,7 @@ run("Preview", 480, 320, App(), view, onEvent = (mut s : App, app : AppRef) => s
 
     await page.locator('#restart').click();
     await until('the app from its first state', () => session.app && !session.next);
-    assert(await shows('Pressed 0'));
+    await shows('Pressed 0');
     console.log(`Live preview passed. First build and frame ${opened} ms, save to new frame ${rebuilt} ms. Screenshots: ${root}`);
   } finally {
     session.dispose();

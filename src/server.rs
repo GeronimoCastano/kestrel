@@ -11,8 +11,9 @@
 //! {"id":1,"op":"check","path":"/work/hello.kes","text":"...","notebook":false}
 //! {"id":2,"op":"goals","path":"/work/nat.kes","text":"...","offset":123}
 //! {"id":3,"op":"actions","path":"/work/nat.kes","text":"...","start":100,"end":130}
-//! {"id":4,"op":"ping"}
-//! {"id":5,"op":"shutdown"}
+//! {"id":4,"op":"build","path":"/work/app.kes","output":"/tmp/app"}
+//! {"id":5,"op":"ping"}
+//! {"id":6,"op":"shutdown"}
 //! ```
 //!
 //! A check answers with structured diagnostics, so the extension never has to
@@ -32,10 +33,19 @@
 //!   "edits":[{"start":80,"end":80,"text":"\n    Succ(k) ihk => { },\n"}]}]}
 //! ```
 
+//!
+//! A build reads the saved files and writes a program for a preview, without C
+//! optimisation. `built` says whether it did, and `output` holds the compiler's
+//! messages as `kestrel build` prints them:
+//!
+//! ```text
+//! {"id":4,"ok":true,"built":true,"output":"","timeMs":612.0}
+//! ```
+
 use crate::paths::CanonicalPath;
 use crate::{
     diagnostic::Diagnostic,
-    modules::{ModuleCheck, check_source, check_text},
+    modules::{CheckCache, ModuleCheck, check_source},
     proof::goals_at,
     source::{SourceFile, Span},
 };
@@ -44,6 +54,7 @@ use std::{
     collections::BTreeSet,
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
     time::Instant,
 };
 
@@ -124,6 +135,14 @@ fn handle(root: &Path, request: &Value) -> Value {
             }
             Err(error) => json!({"id": id, "ok": false, "error": error}),
         },
+        "build" => match build(root, request) {
+            Ok(result) => {
+                let mut response = json!({"id": id, "ok": true});
+                merge(&mut response, result);
+                response
+            }
+            Err(error) => json!({"id": id, "ok": false, "error": error}),
+        },
         "actions" => match actions(root, request) {
             Ok(result) => {
                 let mut response = json!({"id": id, "ok": true});
@@ -148,6 +167,9 @@ fn merge(target: &mut Value, extra: Value) {
     }
 }
 
+/// The imported modules of the last check, so an edit checks only its own file.
+static CHECKS: LazyLock<Mutex<CheckCache>> = LazyLock::new(Mutex::default);
+
 /// Checks one editor buffer. `path` keeps the file's identity so imports and
 /// package rules match a check from the command line. `notebook` treats the
 /// text as a session cell, where a top-level `?` is legal.
@@ -167,14 +189,13 @@ fn checked_buffer(root: &Path, request: &Value) -> Result<ModuleCheck, String> {
         .get("path")
         .and_then(Value::as_str)
         .ok_or("A request needs `path`, or `notebook`: true.")?;
-    let project = check_text(path, root, text.to_owned()).map_err(|error| error.to_string())?;
     // The edited buffer is named `-`; imported files keep their own names.
     // Only the edited buffer's diagnostics belong to the editor's document.
-    project
-        .modules
-        .into_iter()
-        .find(|module| module.parsed.source.name == "-")
-        .ok_or("The checker did not return the edited buffer.".to_owned())
+    CHECKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .check_text(Path::new(path), root, text.to_owned())
+        .map_err(|error| error.to_string())
 }
 
 fn check(root: &Path, request: &Value) -> Result<Value, String> {
@@ -184,6 +205,42 @@ fn check(root: &Path, request: &Value) -> Result<Value, String> {
     Ok(json!({
         "timeMs": started.elapsed().as_secs_f64() * 1000.0,
         "diagnostics": diagnostics,
+    }))
+}
+
+/// Builds the program at `path` for a preview. The imported modules stay checked
+/// between builds, so after an edit only the edited file is checked again.
+fn build(root: &Path, request: &Value) -> Result<Value, String> {
+    let started = Instant::now();
+    let file = |name: &str| {
+        request
+            .get(name)
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .ok_or_else(|| format!("A build request needs `{name}`."))
+    };
+    let (path, output) = (file("path")?, file("output")?);
+    let built = CHECKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .check_path(&path, root, |project| {
+            let mut program = crate::core::lower(project).map_err(|found| {
+                found
+                    .iter()
+                    .map(|located| {
+                        let source = &project.modules[located.module].parsed.source;
+                        located.diagnostic.render(source)
+                    })
+                    .collect::<String>()
+            })?;
+            program.c_libraries = crate::native::link_libraries(project, vec![]);
+            crate::native::build_quickly(&program, &output)
+        })
+        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    Ok(json!({
+        "built": built.is_ok(),
+        "output": built.err().unwrap_or_default(),
+        "timeMs": started.elapsed().as_secs_f64() * 1000.0,
     }))
 }
 
@@ -367,6 +424,54 @@ mod tests {
             handle(&PathBuf::from("."), &json!({"id": 1, "op": "hello"}))["protocol"],
             1
         );
+    }
+
+    #[test]
+    fn a_build_request_follows_the_saved_files() {
+        let folder = crate::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+        let (app, part) = (
+            folder.path().join("app.kes"),
+            folder.path().join("part.kes"),
+        );
+        let output = folder.path().join("app");
+        let build = || {
+            handle(
+                folder.path(),
+                &json!({"id": 1, "op": "build", "path": app, "output": output}),
+            )
+        };
+        let printed = || {
+            let program = crate::native::executable_path(&output);
+            let run = std::process::Command::new(program).output().unwrap();
+            String::from_utf8(run.stdout).unwrap().trim().to_owned()
+        };
+        std::fs::write(&app, "import part.{word}\nprint(f\"{word()}!\")\n").unwrap();
+        std::fs::write(&part, "public function word() : String { \"first\" }\n").unwrap();
+        let response = build();
+        assert_eq!(response["built"], true, "{response}");
+        assert_eq!(printed(), "first!");
+
+        // An imported module that changed is checked again.
+        std::fs::write(
+            &part,
+            "public function word() : String { \"second one\" }\n",
+        )
+        .unwrap();
+        assert_eq!(build()["built"], true);
+        assert_eq!(printed(), "second one!");
+
+        // An error names the file, and the next build works again.
+        std::fs::write(&app, "import part.{word}\nprint(wrod())\n").unwrap();
+        let response = build();
+        assert_eq!(response["built"], false);
+        let text = response["output"].as_str().unwrap();
+        assert!(
+            text.contains("app.kes:2:") && text.contains("wrod"),
+            "{text}"
+        );
+        std::fs::write(&app, "import part.{word}\nprint(word())\n").unwrap();
+        assert_eq!(build()["built"], true);
+        assert_eq!(printed(), "second one");
     }
 
     #[test]

@@ -3,6 +3,7 @@ pub mod checker;
 pub mod completions;
 pub mod contracts;
 pub mod core;
+pub mod describe;
 pub mod diagnostic;
 pub mod doc;
 pub mod doctor;

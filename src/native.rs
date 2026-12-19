@@ -3411,7 +3411,99 @@ fn sanitizer_flags() -> &'static [&'static str] {
     }
 }
 
+/// Whether any checked module imports the Kestrel UI surface.
+fn uses_kui(checked: &crate::modules::ProjectCheck) -> bool {
+    checked.modules.iter().any(|module| {
+        module.parsed.root.children.iter().any(|node| {
+            if node.kind != crate::syntax::SyntaxKind::Import {
+                return false;
+            }
+            let Some(head) = node.children.first() else {
+                return false;
+            };
+            let name = crate::lexer::path_name(module.parsed.source.slice(head.span));
+            name == "kui" || name.starts_with("kui.")
+        })
+    })
+}
+
+/// The native libraries a KUI program links. A brew Kestrel install supplies
+/// these beside its compiler; an app does not pass them on the command line.
+fn kui_link_libraries() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &[
+            "kui",
+            "yogacore",
+            "kui_quickjs",
+            "c++",
+            "SDL3",
+            "freetype",
+            "harfbuzz",
+            "unibreak",
+            "fribidi",
+            "sqlite3",
+            "curl",
+        ]
+    } else if cfg!(target_os = "linux") {
+        &[
+            "kui",
+            "yogacore",
+            "kui_quickjs",
+            "stdc++",
+            "SDL3",
+            "freetype",
+            "harfbuzz",
+            "unibreak",
+            "fribidi",
+            "sqlite3",
+            "curl",
+        ]
+    } else {
+        &[]
+    }
+}
+
+/// The libraries a program links: the ones the command names, and Kestrel UI's
+/// own when the program imports it.
+pub fn link_libraries(
+    checked: &crate::modules::ProjectCheck,
+    mut libraries: Vec<String>,
+) -> Vec<String> {
+    if uses_kui(checked) {
+        for library in kui_link_libraries() {
+            if !libraries.iter().any(|name| name == library) {
+                libraries.push((*library).to_owned());
+            }
+        }
+    }
+    libraries
+}
+
 pub fn build(program: &Program, destination: &Path) -> Result<(), String> {
+    build_at(
+        program,
+        destination,
+        &[
+            "-O3",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-function",
+            "-Wno-unused-parameter",
+            "-Wno-unused-variable",
+            "-Wno-unused-but-set-variable",
+            "-Wno-unused-label",
+        ],
+    )
+}
+
+/// Builds without optimisation or warnings, for an editor preview: the C compiler
+/// takes most of the time of a build, and these take most of the C compiler's.
+pub fn build_quickly(program: &Program, destination: &Path) -> Result<(), String> {
+    build_at(program, destination, &["-O0", "-w"])
+}
+
+fn build_at(program: &Program, destination: &Path, flags: &[&str]) -> Result<(), String> {
     let destination = &executable_path(destination);
     let source = emit_c(program)?;
     let parent = destination
@@ -3432,7 +3524,7 @@ pub fn build(program: &Program, destination: &Path) -> Result<(), String> {
     for (index, source) in program.c_sources.iter().enumerate() {
         let object = temp.path.join(format!("source{index}.o"));
         let output = clang_command()
-            .args(["-std=c11", "-O3", "-c"])
+            .args(["-std=c11", flags[0], "-c"])
             .args(sanitizer_flags())
             .args(thread_flags())
             .arg(source)
@@ -3453,18 +3545,8 @@ pub fn build(program: &Program, destination: &Path) -> Result<(), String> {
     let output = clang_command()
         .args(thread_flags())
         .args(sanitizer_flags())
-        .args([
-            "-std=c11",
-            "-O3",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-Wno-unused-function",
-            "-Wno-unused-parameter",
-            "-Wno-unused-variable",
-            "-Wno-unused-but-set-variable",
-            "-Wno-unused-label",
-        ])
+        .arg("-std=c11")
+        .args(flags)
         .arg(&c_path)
         .args(&objects)
         .args(&includes)

@@ -1065,58 +1065,6 @@ struct Artifacts {
     manifest: Option<PathBuf>,
 }
 
-/// Whether any checked module imports the Kestrel UI surface.
-fn uses_kui(checked: &ProjectCheck) -> bool {
-    checked.modules.iter().any(|module| {
-        module.parsed.root.children.iter().any(|node| {
-            if node.kind != kestrel::syntax::SyntaxKind::Import {
-                return false;
-            }
-            let Some(head) = node.children.first() else {
-                return false;
-            };
-            let name = kestrel::lexer::path_name(module.parsed.source.slice(head.span));
-            name == "kui" || name.starts_with("kui.")
-        })
-    })
-}
-
-/// The native libraries a KUI program links. A brew Kestrel install supplies
-/// these beside its compiler; an app does not pass them on the command line.
-fn kui_link_libraries() -> &'static [&'static str] {
-    if cfg!(target_os = "macos") {
-        &[
-            "kui",
-            "yogacore",
-            "kui_quickjs",
-            "c++",
-            "SDL3",
-            "freetype",
-            "harfbuzz",
-            "unibreak",
-            "fribidi",
-            "sqlite3",
-            "curl",
-        ]
-    } else if cfg!(target_os = "linux") {
-        &[
-            "kui",
-            "yogacore",
-            "kui_quickjs",
-            "stdc++",
-            "SDL3",
-            "freetype",
-            "harfbuzz",
-            "unibreak",
-            "fribidi",
-            "sqlite3",
-            "curl",
-        ]
-    } else {
-        &[]
-    }
-}
-
 fn native_command(
     command: &str,
     path: &str,
@@ -1150,15 +1098,7 @@ fn native_command(
             return Ok(false);
         }
     };
-    let mut libraries = libraries;
-    if uses_kui(&checked) {
-        for library in kui_link_libraries() {
-            if !libraries.iter().any(|name| name == library) {
-                libraries.push((*library).to_owned());
-            }
-        }
-    }
-    program.c_libraries = libraries;
+    program.c_libraries = kestrel::native::link_libraries(&checked, libraries);
     let destination = artifacts.executable.unwrap_or_else(|| {
         if path == "-" {
             "a.out".into()

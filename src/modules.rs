@@ -11,14 +11,14 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 pub use crate::package_lock::{fetch_packages, update_package};
 
 #[derive(Debug)]
 pub struct ModuleCheck {
-    pub parsed: Parsed,
+    pub parsed: Arc<Parsed>,
     pub checked: Checked,
 }
 
@@ -339,24 +339,7 @@ fn virtual_module(name: &str) -> Option<(&'static str, &'static str)> {
 pub fn check_path(path: impl AsRef<Path>, root: impl AsRef<Path>) -> io::Result<ProjectCheck> {
     let root = root.as_ref().canonical()?;
     let path = path.as_ref().canonical()?;
-    let mut loader = Loader {
-        entry: None,
-        packages: load_packages(&root).map_err(invalid)?,
-        overlay: None,
-        session: None,
-        sources: BTreeMap::new(),
-        root,
-        library_roots: library_roots(),
-        modules: vec![],
-        loaded: BTreeMap::new(),
-        visiting: BTreeSet::new(),
-        pending: BTreeMap::new(),
-        interfaces: BTreeMap::new(),
-        cyclic: BTreeSet::new(),
-        components: BTreeMap::new(),
-        members: vec![],
-        cycle_errors: BTreeMap::new(),
-    };
+    let mut loader = Loader::new(root)?;
     loader.entry = Some(path.clone());
     loader.plan(&path)?;
     loader.load(&path)?;
@@ -371,8 +354,15 @@ pub fn check_text(
     root: impl AsRef<Path>,
     text: String,
 ) -> io::Result<ProjectCheck> {
-    let root = root.as_ref().canonical()?;
-    let path = path.as_ref();
+    let (mut loader, path) = buffer_loader(path.as_ref(), root.as_ref(), text)?;
+    loader.plan(&path)?;
+    loader.load(&path)?;
+    Ok(ProjectCheck::finish(loader.modules))
+}
+
+/// The loader for one editor buffer, and the path the buffer stands for.
+fn buffer_loader(path: &Path, root: &Path, text: String) -> io::Result<(Loader, PathBuf)> {
+    let root = root.canonical()?;
     let path = match path.canonical() {
         Ok(path) => path,
         Err(_) => {
@@ -386,30 +376,187 @@ pub fn check_text(
             parent.canonical()?.join(name)
         }
     };
-    let mut sources = BTreeMap::new();
-    sources.insert(path.clone(), text);
-    let mut loader = Loader {
-        entry: None,
-        packages: load_packages(&root).map_err(invalid)?,
-        sources,
-        overlay: Some((path.clone(), "-".into())),
-        session: None,
-        root,
-        library_roots: library_roots(),
-        modules: vec![],
-        loaded: BTreeMap::new(),
-        visiting: BTreeSet::new(),
-        pending: BTreeMap::new(),
-        interfaces: BTreeMap::new(),
-        cyclic: BTreeSet::new(),
-        components: BTreeMap::new(),
-        members: vec![],
-        cycle_errors: BTreeMap::new(),
-    };
+    let mut loader = Loader::new(root)?;
+    loader.sources.insert(path.clone(), text);
+    loader.overlay = Some((path.clone(), "-".into()));
     loader.entry = Some(path.clone());
-    loader.plan(&path)?;
-    loader.load(&path)?;
-    Ok(ProjectCheck::finish(loader.modules))
+    Ok((loader, path))
+}
+
+/// The modules an editor's last check loaded, so the next one checks only what
+/// changed. A module is reused when its own text, every import it resolved and
+/// the headers it read are the same as when it was checked.
+#[derive(Debug, Default)]
+pub struct CheckCache {
+    context: Option<CacheContext>,
+    modules: BTreeMap<PathBuf, Kept>,
+    revision: u64,
+}
+
+/// What a check depends on besides the files it reads.
+#[derive(Debug, PartialEq, Eq)]
+struct CacheContext {
+    root: PathBuf,
+    folder: Option<PathBuf>,
+    library_roots: Vec<PathBuf>,
+    packages: Vec<Package>,
+}
+
+#[derive(Debug)]
+struct Kept {
+    module: ModuleCheck,
+    facts: KeptFacts,
+}
+
+#[derive(Debug)]
+struct KeptFacts {
+    stamp: Stamp,
+    /// The check this result comes from.
+    revision: u64,
+    /// The modules it imports, with the revision each one had.
+    imports: BTreeMap<PathBuf, u64>,
+    headers: Vec<(PathBuf, Stamp)>,
+    /// The diagnostics of the module itself, before the project-wide checks add theirs.
+    own_diagnostics: usize,
+}
+
+/// The identity of a file's contents, without reading them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stamp {
+    /// A module that ships inside the compiler.
+    BuiltIn,
+    Disk(Option<std::time::SystemTime>, u64),
+    Missing,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Self {
+        match fs::metadata(path) {
+            Ok(found) => Self::Disk(found.modified().ok(), found.len()),
+            Err(_) => Self::Missing,
+        }
+    }
+}
+
+impl CheckCache {
+    /// Checks `text` as the file at `path`, as [`check_text`] does, and returns
+    /// that module. Its imports stay here for the next check.
+    pub fn check_text(
+        &mut self,
+        path: &Path,
+        root: &Path,
+        text: String,
+    ) -> io::Result<ModuleCheck> {
+        let (loader, path) = buffer_loader(path, root, text)?;
+        self.check(loader, &path, |_| ()).map(|(module, ())| module)
+    }
+
+    /// Checks the file at `path`, as [`check_path`] does, and gives the whole
+    /// project to `use_project`. Its imports stay here for the next check.
+    pub fn check_path<T>(
+        &mut self,
+        path: &Path,
+        root: &Path,
+        use_project: impl FnOnce(&ProjectCheck) -> T,
+    ) -> io::Result<T> {
+        let path = path.canonical()?;
+        let mut loader = Loader::new(root.canonical()?)?;
+        loader.entry = Some(path.clone());
+        self.check(loader, &path, use_project)
+            .map(|(_, result)| result)
+    }
+
+    fn check<T>(
+        &mut self,
+        mut loader: Loader,
+        path: &Path,
+        use_project: impl FnOnce(&ProjectCheck) -> T,
+    ) -> io::Result<(ModuleCheck, T)> {
+        let context = CacheContext {
+            root: loader.root.clone(),
+            folder: path.parent().map(Path::to_owned),
+            library_roots: loader.library_roots.clone(),
+            packages: loader.packages.clone(),
+        };
+        if self.context.as_ref() != Some(&context) {
+            self.modules.clear();
+            self.context = Some(context);
+        }
+        self.modules.remove(path);
+        self.revision += 1;
+        let revision = self.revision;
+        loader.kept = std::mem::take(&mut self.modules);
+        loader.plan(path)?;
+        let entry = loader.load(path)?;
+        let own = loader
+            .modules
+            .iter()
+            .map(|module| module.checked.diagnostics.len())
+            .collect::<Vec<_>>();
+        let Loader {
+            modules,
+            loaded,
+            graph,
+            mut reused,
+            mut stamps,
+            kept,
+            ..
+        } = loader;
+        self.modules = kept;
+        let project = ProjectCheck::finish(modules);
+        let result = use_project(&project);
+        let mut modules = project.modules.into_iter().map(Some).collect::<Vec<_>>();
+        let revisions = loaded
+            .keys()
+            .map(|path| {
+                let known = reused.get(path).map_or(revision, |facts| facts.revision);
+                (path.clone(), known)
+            })
+            .collect::<BTreeMap<_, _>>();
+        for (path, index) in loaded {
+            if index == entry {
+                continue;
+            }
+            let Some(module) = modules[index].take() else {
+                continue;
+            };
+            let facts = match reused.remove(&path) {
+                Some(facts) => facts,
+                None => KeptFacts {
+                    stamp: stamps.remove(&path).unwrap_or(Stamp::Missing),
+                    revision,
+                    imports: graph[&path]
+                        .iter()
+                        .map(|import| (import.clone(), revisions.get(import).copied().unwrap_or(0)))
+                        .collect(),
+                    headers: module
+                        .checked
+                        .environment
+                        .c_headers
+                        .values()
+                        .map(|header| (header.clone(), Stamp::of(header)))
+                        .collect(),
+                    own_diagnostics: own[index],
+                },
+            };
+            self.modules.insert(path, Kept { module, facts });
+        }
+        modules[entry]
+            .take()
+            .map(|module| (module, result))
+            .ok_or_else(|| io::Error::other("The checked file is missing."))
+    }
+
+    /// The syntax of every module the last check imported, by source name.
+    pub fn library(&self) -> BTreeMap<String, Arc<Parsed>> {
+        self.modules
+            .values()
+            .map(|kept| {
+                let parsed = &kept.module.parsed;
+                (parsed.source.name.clone(), Arc::clone(parsed))
+            })
+            .collect()
+    }
 }
 
 /// A session rechecks its accepted source history. Its synthetic root stays at index
@@ -425,24 +572,9 @@ pub(crate) fn check_session_cached(
 ) -> io::Result<ProjectCheck> {
     let root = root.canonical()?;
     let path = root.join("session.kes");
-    let mut loader = Loader {
-        entry: None,
-        packages: load_packages(&root).map_err(invalid)?,
-        overlay: None,
-        session: Some((path.clone(), text)),
-        sources: sources.clone(),
-        root,
-        library_roots: library_roots(),
-        modules: vec![],
-        loaded: BTreeMap::new(),
-        visiting: BTreeSet::new(),
-        pending: BTreeMap::new(),
-        interfaces: BTreeMap::new(),
-        cyclic: BTreeSet::new(),
-        components: BTreeMap::new(),
-        members: vec![],
-        cycle_errors: BTreeMap::new(),
-    };
+    let mut loader = Loader::new(root)?;
+    loader.session = Some((path.clone(), text));
+    loader.sources = sources.clone();
     loader.plan(&path)?;
     let entry = loader.load(&path)?;
     let module = loader.modules.remove(entry);
@@ -467,7 +599,7 @@ struct Loader {
     modules: Vec<ModuleCheck>,
     loaded: BTreeMap<PathBuf, usize>,
     visiting: BTreeSet<PathBuf>,
-    pending: BTreeMap<PathBuf, Parsed>,
+    pending: BTreeMap<PathBuf, Arc<Parsed>>,
     /// Header interfaces of certified cyclic modules, built when the first
     /// member of their component loads.
     interfaces: BTreeMap<PathBuf, Environment>,
@@ -478,9 +610,104 @@ struct Loader {
     /// Alias loops found while a cycle's interfaces settled, by the file that
     /// declares the alias.
     cycle_errors: BTreeMap<PathBuf, Vec<Diagnostic>>,
+    /// The results of an editor's earlier checks; empty for every other check.
+    kept: BTreeMap<PathBuf, Kept>,
+    /// Earlier results whose source is unchanged, until `plan` knows whether
+    /// their imports are unchanged too.
+    reusable: BTreeMap<PathBuf, (Checked, KeptFacts)>,
+    /// The facts of every earlier result this check used again.
+    reused: BTreeMap<PathBuf, KeptFacts>,
+    stamps: BTreeMap<PathBuf, Stamp>,
+    /// The modules each planned module imports.
+    graph: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
 }
 
 impl Loader {
+    fn new(root: PathBuf) -> io::Result<Self> {
+        Ok(Self {
+            entry: None,
+            packages: load_packages(&root).map_err(invalid)?,
+            overlay: None,
+            session: None,
+            sources: BTreeMap::new(),
+            root,
+            library_roots: library_roots(),
+            modules: vec![],
+            loaded: BTreeMap::new(),
+            visiting: BTreeSet::new(),
+            pending: BTreeMap::new(),
+            interfaces: BTreeMap::new(),
+            cyclic: BTreeSet::new(),
+            components: BTreeMap::new(),
+            members: vec![],
+            cycle_errors: BTreeMap::new(),
+            kept: BTreeMap::new(),
+            reusable: BTreeMap::new(),
+            reused: BTreeMap::new(),
+            stamps: BTreeMap::new(),
+            graph: BTreeMap::new(),
+        })
+    }
+
+    /// The syntax tree of one file, from the earlier check when the file is the same.
+    fn parse_or_reuse(&mut self, path: &Path) -> io::Result<Arc<Parsed>> {
+        if self
+            .overlay
+            .as_ref()
+            .is_none_or(|(buffer, _)| buffer == path)
+        {
+            return self.parse_source(path).map(Arc::new);
+        }
+        let built_in = path == prelude_path(&self.root)
+            || VIRTUAL_MODULES
+                .iter()
+                .any(|(_, file, _)| path == virtual_path(&self.root, file));
+        // Read the stamp first: a write that lands in between then looks new next time.
+        let stamp = if built_in {
+            Stamp::BuiltIn
+        } else {
+            Stamp::of(path)
+        };
+        self.stamps.insert(path.to_owned(), stamp);
+        if let Some(Kept { module, facts }) = self.kept.remove(path)
+            && facts.stamp == stamp
+        {
+            let ModuleCheck { parsed, checked } = module;
+            self.reusable.insert(path.to_owned(), (checked, facts));
+            return Ok(parsed);
+        }
+        self.parse_source(path).map(Arc::new)
+    }
+
+    /// Drops every earlier result that read something which has changed since.
+    fn settle_reusable(&mut self) {
+        loop {
+            let stale = self
+                .reusable
+                .iter()
+                .filter(|(path, (_, facts))| {
+                    let imports = &self.graph[*path];
+                    imports.len() != facts.imports.len()
+                        || imports.iter().any(|import| {
+                            let now = self.reusable.get(import).map(|(_, facts)| facts.revision);
+                            now.is_none() || now != facts.imports.get(import).copied()
+                        })
+                        || facts
+                            .headers
+                            .iter()
+                            .any(|(header, stamp)| Stamp::of(header) != *stamp)
+                })
+                .map(|(path, _)| path.clone())
+                .collect::<Vec<_>>();
+            if stale.is_empty() {
+                return;
+            }
+            for path in stale {
+                self.reusable.remove(&path);
+            }
+        }
+    }
+
     fn parse_source(&mut self, path: &Path) -> io::Result<Parsed> {
         if path == prelude_path(&self.root) {
             return Ok(parse_file(path.display().to_string(), PRELUDE_SOURCE));
@@ -544,7 +771,7 @@ impl Loader {
             if self.pending.contains_key(&path) {
                 continue;
             }
-            let parsed = self.parse_source(&path)?;
+            let parsed = self.parse_or_reuse(&path)?;
             let mut edges = BTreeSet::new();
             if parsed.is_ok() {
                 for import in parsed.root.children.iter().filter(|n| n.kind == K::Import) {
@@ -645,12 +872,31 @@ impl Loader {
                 self.members.push(members);
             }
         }
+        self.graph = graph;
+        self.settle_reusable();
         Ok(())
     }
 
     fn load(&mut self, path: &Path) -> io::Result<usize> {
         if let Some(index) = self.loaded.get(path) {
             return Ok(*index);
+        }
+        if let Some((mut checked, facts)) = self.reusable.remove(path)
+            && let Some(parsed) = self.pending.remove(path)
+        {
+            self.visiting.insert(path.to_owned());
+            for import in self.graph[path].clone() {
+                if !self.visiting.contains(&import) {
+                    self.load(&import)?;
+                }
+            }
+            checked.diagnostics.truncate(facts.own_diagnostics);
+            let index = self.modules.len();
+            self.modules.push(ModuleCheck { parsed, checked });
+            self.visiting.remove(path);
+            self.loaded.insert(path.to_owned(), index);
+            self.reused.insert(path.to_owned(), facts);
+            return Ok(index);
         }
         if let Some(&component) = self.components.get(path)
             && !self.interfaces.contains_key(path)
@@ -2332,7 +2578,13 @@ fn virtual_environment(name: &str) -> Environment {
     let (mut environment, _) = source_imports(&parsed);
     merge_prelude(&mut environment, &prelude_environment());
     let checked = checker::check_with_imports(&parsed, name, environment);
-    let exported = exported_environment(&ModuleCheck { parsed, checked }, true);
+    let exported = exported_environment(
+        &ModuleCheck {
+            parsed: parsed.into(),
+            checked,
+        },
+        true,
+    );
     CACHE
         .lock()
         .unwrap()
@@ -2344,7 +2596,13 @@ fn virtual_environment(name: &str) -> Environment {
 fn prelude_environment() -> Environment {
     let parsed = parse_file("kestrel_prelude.kes", PRELUDE_SOURCE);
     let checked = checker::check_with_imports(&parsed, "", Environment::default());
-    exported_environment(&ModuleCheck { parsed, checked }, true)
+    exported_environment(
+        &ModuleCheck {
+            parsed: parsed.into(),
+            checked,
+        },
+        true,
+    )
 }
 
 pub fn check_source(name: impl Into<String>, text: impl Into<String>) -> ModuleCheck {
@@ -2372,7 +2630,10 @@ fn check_source_at(
     merge_prelude(&mut environment, &prelude_environment());
     let mut checked = checker::check_in(&parsed, "", environment, root);
     checked.diagnostics.splice(0..0, diagnostics);
-    ModuleCheck { parsed, checked }
+    ModuleCheck {
+        parsed: parsed.into(),
+        checked,
+    }
 }
 
 pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) {

@@ -876,3 +876,188 @@ fn hover_on_a_library_call_shows_the_overload_the_checker_selected() {
     assert!(value.contains("linalg : module linalg"), "{value}");
     assert_eq!(client.finish(), 0);
 }
+
+const PANEL: &str = concat!(
+    "/// Draws a panel.\n",
+    "///\n",
+    "/// ## Parameters\n",
+    "/// | Name | Type | Default | Unit and edge cases |\n",
+    "/// | --- | --- | --- | --- |\n",
+    "/// | `title` | `String` | required | The caption. |\n",
+    "/// | `width` | `double` | `0.0` | The width in points. |\n",
+    "function panel(title : String, width : double = 0.0, height : double = 0.0, ",
+    "radius : double = 0.0, padding : double = 0.0, margin : double = 0.0) : Int = 1\n",
+    "class State {\n    /// How often it ran.\n    public var runs : Int\n    new() { this.runs = 0 }\n}\n",
+);
+
+/// Opens `PANEL`, replaces it with `PANEL` and `line`, and asks at the end.
+fn ask_at_end(client: &mut Client, uri: &str, line: &str, method: &str, context: Value) -> Value {
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": format!("{PANEL}{line}")}],
+        }),
+    );
+    let before = PANEL.lines().count() + line.matches('\n').count();
+    let last = line.rsplit('\n').next().unwrap();
+    client.request(
+        7,
+        method,
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": before, "character": last.len()},
+            "context": context,
+        }),
+    )
+}
+
+#[test]
+fn an_open_call_shows_one_popup_at_a_time() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "popups.kes");
+    client.open(&uri, PANEL);
+    // `(` opens the argument hint and no list.
+    let typed = json!({"triggerKind": 2, "triggerCharacter": "("});
+    let list = ask_at_end(
+        &mut client,
+        &uri,
+        "panel(",
+        "textDocument/completion",
+        typed.clone(),
+    );
+    assert_eq!(labels(&list), Vec::<String>::new());
+    let hint = ask_at_end(
+        &mut client,
+        &uri,
+        "panel(",
+        "textDocument/signatureHelp",
+        typed,
+    );
+    assert_eq!(
+        hint["result"]["signatures"][0]["label"],
+        "panel : (title : String, …) -> Int"
+    );
+    assert_eq!(
+        hint["result"]["signatures"][0]["documentation"]["value"],
+        "The caption."
+    );
+    // The first letter of a name opens the list, arguments first, and closes the hint.
+    let list = ask_at_end(
+        &mut client,
+        &uri,
+        "panel(\"a\", w",
+        "textDocument/completion",
+        json!({"triggerKind": 1}),
+    );
+    assert_eq!(labels(&list)[..2], ["width", "height"]);
+    let hint = ask_at_end(
+        &mut client,
+        &uri,
+        "panel(\"a\", w",
+        "textDocument/signatureHelp",
+        json!({"isRetrigger": true}),
+    );
+    assert_eq!(hint["result"], Value::Null);
+    // After `width = ` the hint returns, on that argument.
+    let hint = ask_at_end(
+        &mut client,
+        &uri,
+        "panel(\"a\", width = ",
+        "textDocument/signatureHelp",
+        json!({}),
+    );
+    let signature = &hint["result"]["signatures"][0];
+    assert_eq!(
+        signature["label"],
+        "panel : (title : String, width : double, …) -> Int"
+    );
+    assert_eq!(signature["activeParameter"], 1);
+    assert_eq!(signature["documentation"]["value"], "The width in points.");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_completion_item_brings_its_documentation_when_it_is_shown() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "resolve.kes");
+    client.open(&uri, PANEL);
+    let list = ask_at_end(
+        &mut client,
+        &uri,
+        "panel(\"a\", w",
+        "textDocument/completion",
+        json!({}),
+    );
+    let item = list["result"]["items"][0].clone();
+    assert!(item["documentation"].is_null());
+    let resolved = client.request(8, "completionItem/resolve", item);
+    let text = resolved["result"]["documentation"]["value"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("width : double = 0.0"), "{text}");
+    assert!(text.contains("The width in points."), "{text}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn members_complete_on_a_line_that_does_not_parse() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "members.kes");
+    let before = "function f(s : State) : Int {\n    let a := 1\n";
+    client.open(&uri, &format!("{PANEL}{before}    a\n}}\n"));
+    let list = ask_at_end(
+        &mut client,
+        &uri,
+        &format!("{before}    let b := s."),
+        "textDocument/completion",
+        json!({"triggerKind": 2, "triggerCharacter": "."}),
+    );
+    assert_eq!(labels(&list), ["runs"]);
+    let resolved = client.request(
+        8,
+        "completionItem/resolve",
+        list["result"]["items"][0].clone(),
+    );
+    let text = resolved["result"]["documentation"]["value"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("How often it ran."), "{text}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn argument_names_come_from_the_resolved_call() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "names.kes");
+    client.open(
+        &uri,
+        "function area(width : Int, height : Int) : Int = width * height\nlet a := area(2, 3)\n",
+    );
+    let response = client.request(
+        2,
+        "kestrel/argumentNames",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    let names = response["result"].as_array().unwrap();
+    let found = names
+        .iter()
+        .map(|entry| {
+            (
+                entry["position"]["character"].as_u64().unwrap(),
+                entry["name"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(found, [(14, "width"), (17, "height")]);
+    assert_eq!(names[0]["count"], 2);
+    assert_eq!(client.finish(), 0);
+}

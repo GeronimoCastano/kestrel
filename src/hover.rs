@@ -507,7 +507,7 @@ fn definition_text(name: &str, definition: &Definition) -> String {
     text
 }
 
-fn variant_text(variant: &crate::checker::Variant) -> String {
+pub(crate) fn variant_text(variant: &crate::checker::Variant) -> String {
     if variant.fields.is_empty() {
         return variant.name.clone();
     }
@@ -524,7 +524,7 @@ fn variant_text(variant: &crate::checker::Variant) -> String {
     format!("{}({fields})", variant.name)
 }
 
-fn definition_word(definition: &Definition) -> &'static str {
+pub(crate) fn definition_word(definition: &Definition) -> &'static str {
     if definition.record {
         "record"
     } else if definition.kind == K::Trait {

@@ -19,11 +19,12 @@
 //! `exit` or a closed standard input does.
 
 use crate::{
+    describe::{self, Description, Receiver, Snapshot, WrittenCall},
     diagnostic::{Diagnostic, Severity},
     formatter::format_text,
     hover,
     lexer::{TokenKind, lex},
-    modules::{ModuleCheck, check_source, check_text},
+    modules::{CheckCache, ModuleCheck, check_source},
     parse_file,
     paths::CanonicalPath,
     source::{SourceFile, Span},
@@ -32,9 +33,14 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        mpsc::{self, Sender},
+    },
+    thread,
 };
 
 /// JSON-RPC 2.0 error codes and the two LSP ones the server needs.
@@ -60,6 +66,7 @@ const COMPLETION_CLASS: u64 = 7;
 const COMPLETION_INTERFACE: u64 = 8;
 const COMPLETION_MODULE: u64 = 9;
 const COMPLETION_ENUM: u64 = 13;
+const COMPLETION_PROPERTY: u64 = 10;
 const COMPLETION_KEYWORD: u64 = 14;
 const COMPLETION_CONSTANT: u64 = 21;
 
@@ -134,24 +141,57 @@ pub fn run(root: PathBuf) -> Result<bool, String> {
     let root = root
         .canonical()
         .map_err(|error| format!("Cannot open {}: {error}", root.display()))?;
+    let (events, inbox) = mpsc::channel();
+    let jobs = start_checker(root, events.clone())?;
     let mut server = Server {
-        root,
         documents: BTreeMap::new(),
-        cache: None,
+        snapshots: BTreeMap::new(),
+        parsed: BTreeMap::new(),
+        unpublished: BTreeSet::new(),
+        jobs,
+        inbox,
+        backlog: VecDeque::new(),
         started: false,
         shutdown: false,
         hierarchical: false,
     };
-    let stdin = io::stdin();
-    let mut input = stdin.lock();
+    // A reader thread lets an edit that arrives during a check replace it.
+    thread::spawn(move || {
+        let mut input = io::stdin().lock();
+        loop {
+            let event = match read_message(&mut input) {
+                Ok(Some(message)) => Event::Client(message),
+                Ok(None) => Event::Closed(Ok(())),
+                Err(error) => Event::Closed(Err(error)),
+            };
+            let last = matches!(event, Event::Closed(_));
+            if events.send(event).is_err() || last {
+                return;
+            }
+        }
+    });
     let stdout = io::stdout();
     let mut output = stdout.lock();
-    while let Some(incoming) = read_message(&mut input)? {
-        match incoming {
-            Incoming::Malformed(reason) => {
+    loop {
+        let event = match server.backlog.pop_front() {
+            Some(event) => event,
+            None => match server.inbox.recv() {
+                Ok(event) => event,
+                Err(_) => break,
+            },
+        };
+        match event {
+            Event::Closed(result) => {
+                // The client may close the pipe right after its last edit.
+                server.settle(&mut output)?;
+                result?;
+                break;
+            }
+            Event::Checked(result) => server.receive(*result, &mut output)?,
+            Event::Client(Incoming::Malformed(reason)) => {
                 send(&mut output, &error(Value::Null, PARSE_ERROR, &reason))?
             }
-            Incoming::Message(message) => {
+            Event::Client(Incoming::Message(message)) => {
                 if server.dispatch(&message, &mut output)? {
                     break;
                 }
@@ -161,6 +201,100 @@ pub fn run(root: PathBuf) -> Result<bool, String> {
     Ok(server.shutdown)
 }
 
+/// A checked buffer with the signatures of a call in it.
+type CheckedCall = (Arc<Snapshot>, Vec<FunctionType>);
+
+/// What wakes the server: a message, a finished check or the end of the input.
+enum Event {
+    Client(Incoming),
+    Checked(Box<Finished>),
+    Closed(Result<(), String>),
+}
+
+/// A buffer to check. `probe` marks a text the client never wrote, such as one
+/// with a placeholder after a dot.
+struct Job {
+    uri: String,
+    text: String,
+    probe: bool,
+    /// The text a file opened with. It usually parses, and the first edit usually
+    /// does not, so it is checked even when an edit already replaced it.
+    opened: bool,
+}
+
+struct Finished {
+    uri: String,
+    probe: bool,
+    text: String,
+    /// `None` when the checker failed on this text.
+    snapshot: Option<Snapshot>,
+}
+
+/// The thread that checks buffers. It drops every waiting version of a buffer
+/// that a newer one replaced, so fast typing never queues up work.
+fn start_checker(root: PathBuf, events: Sender<Event>) -> Result<Sender<Job>, String> {
+    let (jobs, inbox) = mpsc::channel::<Job>();
+    thread::Builder::new()
+        .name("checker".into())
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let mut checks = CheckCache::default();
+            let mut waiting: VecDeque<Job> = VecDeque::new();
+            loop {
+                if waiting.is_empty() {
+                    match inbox.recv() {
+                        Ok(job) => waiting.push_back(job),
+                        Err(_) => return,
+                    }
+                }
+                waiting.extend(inbox.try_iter());
+                let Some(job) = waiting.pop_front() else {
+                    continue;
+                };
+                let replaced = !job.probe
+                    && !job.opened
+                    && waiting
+                        .iter()
+                        .any(|later| !later.probe && later.uri == job.uri);
+                if replaced {
+                    continue;
+                }
+                let snapshot = check(&mut checks, &root, &job);
+                let finished = Finished {
+                    uri: job.uri,
+                    probe: job.probe,
+                    text: job.text,
+                    snapshot,
+                };
+                if events.send(Event::Checked(Box::new(finished))).is_err() {
+                    return;
+                }
+            }
+        })
+        .map_err(|error| format!("Cannot start the checker: {error}"))?;
+    Ok(jobs)
+}
+
+/// Checks one buffer. The checker is a large body of code answering a new
+/// question, so a panic on one odd buffer costs that buffer its diagnostics and
+/// nothing else.
+fn check(checks: &mut CheckCache, root: &Path, job: &Job) -> Option<Snapshot> {
+    let module = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // A buffer that is not a file, such as an unsaved one the client named
+        // `untitled:`, is still worth checking: only the imports that need a
+        // folder to resolve from go missing.
+        uri_to_path(&job.uri)
+            .and_then(|path| checks.check_text(&path, root, job.text.clone()).ok())
+            .unwrap_or_else(|| check_source("-", &job.text))
+    }))
+    .ok()?;
+    Some(Snapshot {
+        text: job.text.clone(),
+        module,
+        library: checks.library(),
+    })
+}
+
 /// One framed message, or the reason it could not be read.
 enum Incoming {
     Message(Value),
@@ -168,12 +302,19 @@ enum Incoming {
 }
 
 struct Server {
-    root: PathBuf,
     /// The open buffers, keyed by the client's document URI.
     documents: BTreeMap<String, String>,
-    /// The last check and the buffer it belongs to, so a hover that follows a
-    /// change does not check the same text twice.
-    cache: Option<(String, String, ModuleCheck)>,
+    /// The last finished check of each buffer. It can be older than the buffer.
+    snapshots: BTreeMap<String, Arc<Snapshot>>,
+    /// The last check of each buffer that parsed. The checker records no types
+    /// for a text with a syntax error, and a line being typed usually has one.
+    parsed: BTreeMap<String, Arc<Snapshot>>,
+    /// The buffers whose newest text has no published diagnostics yet.
+    unpublished: BTreeSet<String>,
+    jobs: Sender<Job>,
+    inbox: mpsc::Receiver<Event>,
+    /// Messages that arrived while a request waited for a check.
+    backlog: VecDeque<Event>,
     started: bool,
     shutdown: bool,
     /// Whether the client can take a nested `DocumentSymbol` tree.
@@ -227,8 +368,7 @@ impl Server {
                 let Some((uri, text)) = document_text(document) else {
                     return Ok(());
                 };
-                self.documents.insert(uri.clone(), text.clone());
-                self.publish(&uri, &text, output)?;
+                self.edit(uri, text);
             }
             "textDocument/didChange" => {
                 let Some(params) = message.get("params") else {
@@ -256,8 +396,7 @@ impl Server {
                     return Ok(());
                 };
                 let (uri, text) = (uri.to_owned(), text.to_owned());
-                self.documents.insert(uri.clone(), text.clone());
-                self.publish(&uri, &text, output)?;
+                self.edit(uri, text);
             }
             "textDocument/didClose" => {
                 let uri = message
@@ -269,6 +408,9 @@ impl Server {
                     return Ok(());
                 };
                 self.documents.remove(uri);
+                self.snapshots.remove(uri);
+                self.parsed.remove(uri);
+                self.unpublished.remove(uri);
                 // Clearing the list is how a server says the file is closed.
                 send(
                     output,
@@ -324,10 +466,12 @@ impl Server {
                 Value::Null
             }
             "textDocument/formatting" => self.formatting(params),
+            "completionItem/resolve" => self.resolve_completion(params),
+            "kestrel/argumentNames" => self.argument_names(params, output)?,
             "textDocument/documentSymbol" => self.document_symbols(params),
-            "textDocument/hover" => self.hover(params),
-            "textDocument/completion" => self.completion(params),
-            "textDocument/signatureHelp" => self.signature_help(params),
+            "textDocument/hover" => self.hover(params, output)?,
+            "textDocument/completion" => self.completion(params, output)?,
+            "textDocument/signatureHelp" => self.signature_help(params, output)?,
             _ => {
                 return send(
                     output,
@@ -364,28 +508,63 @@ impl Server {
                 // names and a quote a string literal. Typing a name triggers
                 // the editor's own suggestions, so no other character is worth
                 // a round trip.
-                "completionProvider": {"triggerCharacters": [".", "(", ",", "\"", "{"]},
+                "completionProvider": {"triggerCharacters": [".", "(", ",", "\"", "{"], "resolveProvider": true},
                 "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             },
             "serverInfo": {"name": "kestrel", "version": env!("CARGO_PKG_VERSION")},
         })
     }
 
-    /// Checks one buffer and publishes its diagnostics.
+    /// Records a buffer's new text and asks for a check of it.
+    fn edit(&mut self, uri: String, text: String) {
+        self.unpublished.insert(uri.clone());
+        let opened = self.documents.insert(uri.clone(), text.clone()).is_none();
+        let _ = self.jobs.send(Job {
+            uri,
+            text,
+            probe: false,
+            opened,
+        });
+    }
+
+    /// Takes a finished check, and publishes its diagnostics when it belongs to
+    /// the buffer's newest text.
     ///
     /// The checker reports the edited buffer under the name `-`, and only those
     /// diagnostics belong to the client's document: an imported file's errors
     /// belong to that file, which the client did not open here.
-    fn publish(&mut self, uri: &str, text: &str, output: &mut impl Write) -> Result<(), String> {
-        let diagnostics = match self.checked(uri, text) {
-            Some(module) => module
-                .checked
-                .diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic_json(diagnostic, &module.parsed.source))
-                .collect::<Vec<_>>(),
-            None => vec![],
-        };
+    fn receive(&mut self, finished: Finished, output: &mut impl Write) -> Result<(), String> {
+        let Finished {
+            uri,
+            probe,
+            text,
+            snapshot,
+        } = finished;
+        let current = self.documents.get(&uri) == Some(&text);
+        if probe || !self.documents.contains_key(&uri) {
+            return Ok(());
+        }
+        let diagnostics = snapshot
+            .iter()
+            .flat_map(|snapshot| {
+                let module = &snapshot.module;
+                module
+                    .checked
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic_json(diagnostic, &module.parsed.source))
+            })
+            .collect::<Vec<_>>();
+        if let Some(snapshot) = snapshot {
+            let snapshot = Arc::new(snapshot);
+            if snapshot.module.parsed.is_ok() {
+                self.parsed.insert(uri.clone(), Arc::clone(&snapshot));
+            }
+            self.snapshots.insert(uri.clone(), snapshot);
+        }
+        if !current || !self.unpublished.remove(&uri) {
+            return Ok(());
+        }
         send(
             output,
             &json!({
@@ -394,6 +573,88 @@ impl Server {
                 "params": {"uri": uri, "diagnostics": diagnostics},
             }),
         )
+    }
+
+    /// Finishes the checks the client still expects diagnostics for.
+    fn settle(&mut self, output: &mut impl Write) -> Result<(), String> {
+        while !self.unpublished.is_empty() {
+            match self.inbox.recv() {
+                Ok(Event::Checked(finished)) => self.receive(*finished, output)?,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        Ok(())
+    }
+
+    /// The last check of a buffer that parsed, which can be older than its text.
+    fn recent(
+        &mut self,
+        uri: &str,
+        output: &mut impl Write,
+    ) -> Result<Option<Arc<Snapshot>>, String> {
+        if let Some(snapshot) = self.parsed.get(uri) {
+            return Ok(Some(Arc::clone(snapshot)));
+        }
+        let newest = self.current(uri, output)?;
+        Ok(self.parsed.get(uri).map(Arc::clone).or(newest))
+    }
+
+    /// The check of a buffer's newest text. Waits for it when it is still running.
+    fn current(
+        &mut self,
+        uri: &str,
+        output: &mut impl Write,
+    ) -> Result<Option<Arc<Snapshot>>, String> {
+        let Some(text) = self.text(uri) else {
+            return Ok(None);
+        };
+        if let Some(snapshot) = self.snapshots.get(uri)
+            && snapshot.text == text
+        {
+            return Ok(Some(Arc::clone(snapshot)));
+        }
+        if !self.unpublished.contains(uri) {
+            return self.probe(uri, text, output);
+        }
+        while self.unpublished.contains(uri) {
+            match self.inbox.recv() {
+                Ok(Event::Checked(finished)) => self.receive(*finished, output)?,
+                Ok(event) => self.backlog.push_back(event),
+                Err(_) => return Ok(None),
+            }
+        }
+        Ok(self.snapshots.get(uri).map(Arc::clone))
+    }
+
+    /// Checks a text the client did not write and waits for the result.
+    fn probe(
+        &mut self,
+        uri: &str,
+        text: String,
+        output: &mut impl Write,
+    ) -> Result<Option<Arc<Snapshot>>, String> {
+        let sent = self.jobs.send(Job {
+            uri: uri.to_owned(),
+            text: text.clone(),
+            probe: true,
+            opened: false,
+        });
+        if sent.is_err() {
+            return Ok(None);
+        }
+        loop {
+            match self.inbox.recv() {
+                Ok(Event::Checked(finished))
+                    if finished.probe && finished.uri == uri && finished.text == text =>
+                {
+                    return Ok(finished.snapshot.map(Arc::new));
+                }
+                Ok(Event::Checked(finished)) => self.receive(*finished, output)?,
+                Ok(event) => self.backlog.push_back(event),
+                Err(_) => return Ok(None),
+            }
+        }
     }
 
     /// One `TextEdit` that replaces the document, or `null` when the formatter
@@ -454,182 +715,353 @@ impl Server {
         json!(symbols)
     }
 
-    /// The signature and `///` documentation of the name under the cursor.
-    fn hover(&mut self, params: Option<&Value>) -> Value {
-        let Some(uri) = document_uri(params) else {
-            return Value::Null;
-        };
-        let Some(position) = params.and_then(|params| params.get("position")) else {
-            return Value::Null;
-        };
-        let Some(text) = self.text(uri) else {
-            return Value::Null;
-        };
-        let source = SourceFile::new(uri, &text);
-        let offset = position_to_offset(&source, position);
-        let Some(module) = self.checked(uri, &text) else {
-            return Value::Null;
-        };
-        let Some(signature) = hover::signature_at(&module.parsed, &module.checked, offset) else {
-            return Value::Null;
-        };
-        let mut markdown = format!("```kestrel\n{}\n```", signature.text);
-        if let Some(documentation) = hover::documentation(&module.parsed, &signature.name) {
-            let documentation = documentation.trim_end();
-            if !documentation.is_empty() {
-                markdown.push_str("\n\n");
-                markdown.push_str(documentation);
-            }
-        }
-        json!({
-            "contents": {"kind": "markdown", "value": markdown},
-            "range": lsp_range(&source, signature.span),
-        })
-    }
-
-    /// The signatures the call at the cursor can take, from the overloads the
-    /// checker resolved, with the parameter the cursor is inside as the active
-    /// one. A call that is still being typed is closed on a copy of the text,
-    /// so the checker has a complete program to read.
-    fn signature_help(&mut self, params: Option<&Value>) -> Value {
-        let Some(uri) = document_uri(params) else {
-            return Value::Null;
-        };
-        let Some(position) = params.and_then(|p| p.get("position")) else {
-            return Value::Null;
-        };
-        let Some(text) = self.text(uri) else {
-            return Value::Null;
-        };
+    /// The buffer, offset and URI a position request is about.
+    fn position(&self, params: Option<&Value>) -> Option<(String, String, usize)> {
+        let uri = document_uri(params)?;
+        let position = params?.get("position")?;
+        let text = self.text(uri)?;
         let offset = position_to_offset(&SourceFile::new(uri, &text), position);
-        let repaired = complete_call_at_end(&text, offset);
-        let Some(module) = self.checked(uri, repaired.as_deref().unwrap_or(&text)) else {
-            return Value::Null;
-        };
-        let Some((call, signatures, active)) = call_context(module, offset) else {
-            return Value::Null;
-        };
-        let name = module.parsed.source.slice(call.children[0].span);
-        let documentation = hover::documentation(&module.parsed, name)
-            .map(|text| text.trim_end().to_owned())
-            .filter(|text| !text.is_empty());
-        let signatures = signatures
-            .iter()
-            .map(|signature| {
-                let parameters = signature
-                    .parameters
-                    .iter()
-                    .map(|p| {
-                        json!({"label": format!("{} : {}", p.name.as_deref().unwrap_or("_"), p.ty)})
-                    })
-                    .collect::<Vec<_>>();
-                let mut entry = json!({
-                    "label": format!("{name} : {}", Type::Function(signature.clone())),
-                    "parameters": parameters,
-                    "activeParameter": active.min(parameters.len().saturating_sub(1)),
-                });
-                if let Some(documentation) = &documentation {
-                    entry["documentation"] = json!({"kind": "markdown", "value": documentation});
-                }
-                entry
-            })
-            .collect::<Vec<_>>();
-        json!({"signatures": signatures, "activeSignature": 0, "activeParameter": active})
+        Some((uri.to_owned(), text, offset))
     }
 
-    /// Keywords and the names the checker knows, an import's module path or
-    /// exports, or the members of the receiver before a dot. After a dot there
-    /// is no fallback: a member list is shown only when the checker can name
-    /// what stands before the dot.
-    fn completion(&mut self, params: Option<&Value>) -> Value {
-        let Some(uri) = document_uri(params) else {
-            return json!({"isIncomplete": false, "items": []});
+    /// The signature and documentation of the name under the cursor. The last
+    /// finished check answers when the edit since then is somewhere else, so a
+    /// hover does not wait for the checker.
+    fn hover(&mut self, params: Option<&Value>, output: &mut impl Write) -> Result<Value, String> {
+        let Some((uri, text, offset)) = self.position(params) else {
+            return Ok(Value::Null);
         };
-        let Some(position) = params.and_then(|params| params.get("position")) else {
-            return json!({"isIncomplete": false, "items": []});
+        let described = |snapshot: &Snapshot| {
+            let at = describe::mapped_offset(&snapshot.text, &text, offset)?;
+            let found = snapshot.describe(at)?;
+            let start = offset.checked_sub(at.checked_sub(found.span.start)?)?;
+            let end = start + (found.span.end - found.span.start);
+            (text.get(start..end) == snapshot.text.get(found.span.range()))
+                .then(|| (found, Span::new(start, end)))
         };
-        let Some(text) = self.text(uri) else {
-            return json!({"isIncomplete": false, "items": []});
+        // Only a name inside the last edit has to wait for the check of that edit.
+        let recent = self
+            .recent(&uri, output)?
+            .filter(|snapshot| describe::mapped_offset(&snapshot.text, &text, offset).is_some());
+        let found = match recent {
+            Some(snapshot) => described(&snapshot),
+            None => self
+                .current(&uri, output)?
+                .and_then(|snapshot| described(&snapshot)),
         };
-        let source = SourceFile::new(uri, &text);
-        let offset = position_to_offset(&source, position);
+        Ok(found.map_or(Value::Null, |(found, span)| {
+            let source = SourceFile::new(&uri, &text);
+            json!({
+                "contents": {"kind": "markdown", "value": hover_markdown(&found)},
+                "range": lsp_range(&source, span),
+                // Where the documentation comes from, for an editor that links to it.
+                "kestrel": {"name": found.name, "file": found.file, "builtin": found.builtin},
+            })
+        }))
+    }
+
+    /// The signatures the call at the cursor can take, with the parameter the
+    /// cursor is inside as the active one. The call is read from the text and its
+    /// name from the last check; only a callee that check does not know is
+    /// checked again, on a copy with the call closed.
+    fn signature_help(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some((uri, text, offset)) = self.position(params) else {
+            return Ok(Value::Null);
+        };
+        let Some(call) = describe::written_call(&text, offset) else {
+            return Ok(Value::Null);
+        };
+        // While an argument is being named the completion list is open in the same
+        // place, and it starts with the arguments this hint would show.
+        let retrigger = params
+            .and_then(|params| params.get("context")?.get("isRetrigger")?.as_bool())
+            .unwrap_or_default();
+        let naming = text[..offset]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        if retrigger && call.at_start && naming {
+            return Ok(Value::Null);
+        }
+        let Some(snapshot) = self.recent(&uri, output)? else {
+            return Ok(Value::Null);
+        };
+        let (snapshot, signatures) = match written_signatures(&snapshot, &text, &call) {
+            found if !found.is_empty() => (snapshot, found),
+            _ => match self.probed_signatures(&uri, &text, offset, output)? {
+                Some(found) => found,
+                None => return Ok(Value::Null),
+            },
+        };
+        let name = text.get(call.name.range()).unwrap_or_default();
+        let active = |signature: &FunctionType| active_parameter(signature, &call);
+        let chosen = signatures
+            .iter()
+            .position(|signature| {
+                active(signature).is_some()
+                    && call
+                        .named
+                        .iter()
+                        .all(|name| parameter_index(signature, name).is_some())
+            })
+            .unwrap_or(0);
+        let listed = signatures
+            .iter()
+            .map(|signature| signature_json(&snapshot, name, signature, active(signature), &call))
+            .collect::<Vec<_>>();
+        let active = listed[chosen]["activeParameter"].clone();
+        Ok(json!({"signatures": listed, "activeSignature": chosen, "activeParameter": active}))
+    }
+
+    /// The signatures the checker resolves for the call at `offset`.
+    fn probed_signatures(
+        &mut self,
+        uri: &str,
+        text: &str,
+        offset: usize,
+        output: &mut impl Write,
+    ) -> Result<Option<CheckedCall>, String> {
+        let snapshot = match complete_call_at_end(text, offset) {
+            Some(repaired) => self.probe(uri, repaired, output)?,
+            None => self.current(uri, output)?,
+        };
+        Ok(snapshot.and_then(|snapshot| {
+            let (_, signatures, _) = call_context(&snapshot.module, offset)?;
+            (!signatures.is_empty()).then_some((snapshot, signatures))
+        }))
+    }
+
+    /// The names that fit the cursor: an import's modules or exports, the members
+    /// of the receiver before a dot, or the call's arguments, the local bindings,
+    /// the names the checker knows and the keywords. After a dot there is no
+    /// fallback: a member list is shown only when the checker can name what
+    /// stands before the dot.
+    fn completion(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let list = |items: Vec<Value>| Ok(json!({"isIncomplete": false, "items": items}));
+        let Some((uri, text, offset)) = self.position(params) else {
+            return list(vec![]);
+        };
+        let source = SourceFile::new(&uri, &text);
         if let Some(context) = import_context(&text, offset) {
-            let items = import_items(&source, &context);
-            return json!({"isIncomplete": false, "items": items});
+            let mut items = import_items(&source, &context);
+            if items.is_empty()
+                && let Some(snapshot) = self.recent(&uri, output)?
+            {
+                items = local_import_items(&snapshot, &text, offset);
+            }
+            return list(items);
         }
         if let Some(receiver) = member_receiver(&text, offset) {
-            let items = self.members_after_dot(uri, &text, offset, receiver);
-            return json!({"isIncomplete": false, "items": items});
+            return list(self.members_after_dot(&uri, &text, offset, receiver, output)?);
         }
-        let repaired = complete_call_at_end(&text, offset);
-        let Some(module) = self.checked(uri, repaired.as_deref().unwrap_or(&text)) else {
-            return json!({"isIncomplete": false, "items": []});
+        // An opened call shows its argument hint, and a list would cover it. The
+        // list opens when the first letter of a name is typed. A parameter that
+        // accepts only certain strings is the exception, handled below.
+        let trigger = params
+            .and_then(|params| params.get("context")?.get("triggerCharacter")?.as_str())
+            .unwrap_or_default();
+        let opened = matches!(trigger, "(" | "," | "=" | "{");
+        let Some(snapshot) = self.recent(&uri, output)? else {
+            return list(vec![]);
         };
-        if let Some((_, signatures, active)) = call_context(module, offset) {
-            let mut values = std::collections::BTreeSet::new();
-            for signature in &signatures {
-                if let Some(parameter) = signature.parameters.get(active)
-                    && let Type::LiteralStrings(accepted) = &parameter.ty
-                {
-                    values.extend(accepted.iter().cloned());
-                }
-            }
-            if !values.is_empty() {
-                let items = values.into_iter().map(|value| {
-                    let literal = format!("{value:?}");
-                    let mut item = json!({"label": literal, "insertText": literal, "kind": 12, "detail": "literal string"});
-                    if let Some(token) = lex(&text[..offset]).tokens.into_iter().rev().find(|token| {
-                        token.span.end == offset && token.span.start < offset
-                            && text[token.span.start..].starts_with('"')
-                    }) {
-                        item["textEdit"] = json!({"range": lsp_range(&source, token.span), "newText": literal});
+        let call = describe::written_call(&text, offset);
+        let mut signatures = call
+            .as_ref()
+            .map(|call| written_signatures(&snapshot, &text, call))
+            .unwrap_or_default();
+        let mut snapshot = snapshot;
+        if call.is_some()
+            && signatures.is_empty()
+            && let Some((probed, found)) = self.probed_signatures(&uri, &text, offset, output)?
+        {
+            snapshot = probed;
+            signatures = found;
+        }
+        let mut items = vec![];
+        if let Some(call) = &call {
+            let values = signatures
+                .iter()
+                .filter_map(|signature| {
+                    let parameter = &signature
+                        .parameters
+                        .get(active_parameter(signature, call)?)?;
+                    match &parameter.ty {
+                        Type::LiteralStrings(accepted) => Some(accepted),
+                        _ => None,
                     }
-                    item
-                }).collect::<Vec<_>>();
-                return json!({"isIncomplete": false, "items": items});
+                })
+                .flatten()
+                .collect::<BTreeSet<_>>();
+            if !values.is_empty() {
+                return list(literal_items(&source, offset, &values));
+            }
+            if call.at_start && !opened {
+                items.extend(argument_items(&snapshot, &uri, &text, call, &signatures));
             }
         }
-        let mut items = KEYWORDS
-            .iter()
-            .map(|keyword| json!({"label": keyword, "kind": COMPLETION_KEYWORD}))
-            .collect::<Vec<_>>();
-        items.extend(hover::known_names(&module.checked).into_iter().map(|name| {
-            json!({
+        // A string or a comment holds no names.
+        if opened || inside_text(&text, offset) {
+            return list(vec![]);
+        }
+        let locals = describe::locals(&text, offset);
+        for (name, span) in &locals {
+            let detail = describe::mapped_offset(&snapshot.text, &text, span.start)
+                .and_then(|at| snapshot.describe(at))
+                .and_then(|found| found.code.split_once(" : ").map(|(_, ty)| ty.to_owned()));
+            let mut item = json!({"label": name, "kind": COMPLETION_VARIABLE, "sortText": format!("1_{name}")});
+            if let Some(detail) = detail {
+                item["detail"] = json!(detail);
+            }
+            items.push(item);
+        }
+        let known = hover::known_names(&snapshot.module.checked);
+        let mut seen = locals
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<BTreeSet<_>>();
+        for name in known {
+            if !seen.insert(name.name.clone()) {
+                continue;
+            }
+            items.push(json!({
                 "label": name.name,
                 "kind": completion_kind(name.kind),
-                "detail": name.text,
-            })
+                "detail": short_detail(&name.text),
+                "sortText": format!("2_{}", name.name),
+                "data": {"uri": uri, "name": name.name},
+            }));
+        }
+        items.extend(unimported_items(&snapshot, &source, &uri, &mut seen));
+        items.extend(KEYWORDS.iter().map(|keyword| {
+            json!({"label": keyword, "kind": COMPLETION_KEYWORD, "sortText": format!("3_{keyword}")})
         }));
-        json!({"isIncomplete": false, "items": items})
+        list(items)
+    }
+
+    /// The documentation of one completion item, when the client shows it. A list
+    /// holds hundreds of names, and only the highlighted one needs its page.
+    fn resolve_completion(&mut self, params: Option<&Value>) -> Value {
+        let Some(item) = params else {
+            return Value::Null;
+        };
+        let mut item = item.clone();
+        let data = item["data"].clone();
+        let found = data["uri"]
+            .as_str()
+            .and_then(|uri| self.parsed.get(uri))
+            .and_then(|snapshot| {
+                let name = data["name"].as_str()?;
+                let receiver = data["receiver"].as_str().map(|written| Receiver {
+                    written: written.to_owned(),
+                    class: data["class"].as_str().map(str::to_owned),
+                });
+                if let Some(callee) = data["callee"].as_str() {
+                    let signatures = snapshot.callables(callee, receiver.as_ref());
+                    return signatures.iter().find_map(|signature| {
+                        let index = parameter_index(signature, name)?;
+                        Some(snapshot.parameter(signature, index))
+                    });
+                }
+                let described = match &receiver {
+                    Some(receiver) => snapshot.member_named(receiver, name)?,
+                    None => snapshot.named(name)?,
+                };
+                Some((described.code, described.documentation))
+            });
+        if let Some((code, documentation)) = found {
+            let mut markdown = format!("```kestrel\n{code}\n```");
+            if !documentation.is_empty() {
+                markdown.push_str("\n\n");
+                markdown.push_str(&documentation);
+            }
+            item["documentation"] = json!({"kind": "markdown", "value": markdown});
+        }
+        item
+    }
+
+    /// The parameter each positional argument of the buffer fills, at the
+    /// argument's position, for an editor's inline hints.
+    fn argument_names(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some(uri) = document_uri(params).map(str::to_owned) else {
+            return Ok(json!([]));
+        };
+        let Some(text) = self.text(&uri) else {
+            return Ok(json!([]));
+        };
+        let Some(snapshot) = self.recent(&uri, output)? else {
+            return Ok(json!([]));
+        };
+        let source = SourceFile::new(&uri, &text);
+        let names = snapshot
+            .argument_names()
+            .into_iter()
+            .filter_map(|(offset, name, count)| {
+                let at = describe::mapped_offset(&text, &snapshot.text, offset)?;
+                Some(json!({"position": lsp_position(&source, at), "name": name, "count": count}))
+            })
+            .collect::<Vec<_>>();
+        Ok(json!(names))
     }
 
     /// The fields and methods of the receiver that ends at the cursor's dot.
     ///
-    /// A buffer that ends in `p.` has a syntax error, so the checker has no
-    /// types for it. Checking a copy with a placeholder name after the dot
-    /// leaves everything up to the dot where it was, and the type the checker
-    /// gives the receiver there is its own answer for the real buffer.
+    /// The last check usually knows the receiver already. Otherwise a copy with a
+    /// placeholder name after the dot is checked: it leaves everything up to the
+    /// dot where it was, and the type the checker gives the receiver there is its
+    /// own answer for the real buffer.
     fn members_after_dot(
         &mut self,
         uri: &str,
         text: &str,
         offset: usize,
         receiver: usize,
-    ) -> Vec<Value> {
-        if let Some(module) = self.checked(uri, text) {
-            let members = members_of(module, receiver);
+        output: &mut impl Write,
+    ) -> Result<Vec<Value>, String> {
+        if let Some(snapshot) = self.recent(uri, output)? {
+            let found = snapshot.receiver(text, receiver);
+            let checked = &snapshot.module.checked;
+            let mut members = describe::mapped_offset(&snapshot.text, text, receiver)
+                .filter(|at| {
+                    snapshot
+                        .text
+                        .get(*at..)
+                        .is_some_and(|rest| rest.starts_with(&found.written))
+                })
+                .map(|at| hover::members_at(&snapshot.module.parsed, checked, at))
+                .unwrap_or_default();
+            if members.is_empty()
+                && let Some(class) = &found.class
+            {
+                members = hover::members_of(checked, class);
+            }
             if !members.is_empty() {
-                return members;
+                return Ok(member_items(members, uri, &found));
             }
         }
         let Some(rest) = text.get(offset..) else {
-            return vec![];
+            return Ok(vec![]);
         };
         let patched = format!("{}placeholder{rest}", &text[..offset]);
-        match self.checked(uri, &patched) {
-            Some(module) => members_of(module, receiver),
+        Ok(match self.probe(uri, patched, output)? {
+            Some(snapshot) => member_items(
+                hover::members_at(&snapshot.module.parsed, &snapshot.module.checked, receiver),
+                uri,
+                &snapshot.receiver(text, receiver),
+            ),
             None => vec![],
-        }
+        })
     }
 
     /// The buffer as the client sees it, or the file on disk when it has not
@@ -640,38 +1072,240 @@ impl Server {
         }
         std::fs::read_to_string(uri_to_path(uri)?).ok()
     }
+}
 
-    /// The checked module for one buffer, reusing the last check while the text
-    /// is unchanged.
-    ///
-    /// The checker is a large body of code answering a new question, so it runs
-    /// behind `catch_unwind`: a panic on one odd buffer costs that buffer its
-    /// diagnostics and nothing else.
-    fn checked(&mut self, uri: &str, text: &str) -> Option<&ModuleCheck> {
-        let stale = match &self.cache {
-            Some((cached_uri, cached_text, _)) => cached_uri != uri || cached_text != text,
-            None => true,
-        };
-        if stale {
-            let root = self.root.clone();
-            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                // A buffer that is not a file, such as an unsaved one the client
-                // named `untitled:`, is still worth checking: only the imports
-                // that need a folder to resolve from go missing.
-                let project = uri_to_path(uri)
-                    .and_then(|path| check_text(&path, &root, text.to_owned()).ok());
-                match project {
-                    Some(project) => project
-                        .modules
-                        .into_iter()
-                        .find(|module| module.parsed.source.name == "-"),
-                    None => Some(check_source("-", text)),
-                }
+fn hover_markdown(found: &Description) -> String {
+    let mut markdown = format!("```kestrel\n{}\n```", found.code);
+    if !found.documentation.is_empty() {
+        markdown.push_str("\n\n");
+        markdown.push_str(&found.documentation);
+    }
+    markdown
+}
+
+/// The signatures of the call the text writes, from the names a check recorded.
+fn written_signatures(snapshot: &Snapshot, text: &str, call: &WrittenCall) -> Vec<FunctionType> {
+    let Some(name) = text.get(call.name.range()) else {
+        return vec![];
+    };
+    let receiver = call
+        .receiver
+        .map(|span| snapshot.receiver(text, span.start));
+    snapshot.callables(name, receiver.as_ref())
+}
+
+fn parameter_index(signature: &FunctionType, name: &str) -> Option<usize> {
+    signature
+        .parameters
+        .iter()
+        .position(|parameter| parameter.name.as_deref() == Some(name))
+}
+
+/// The parameter the cursor's argument fills.
+fn active_parameter(signature: &FunctionType, call: &WrittenCall) -> Option<usize> {
+    match &call.current {
+        Some(name) => parameter_index(signature, name),
+        None => (call.argument < signature.parameters.len()).then_some(call.argument),
+    }
+}
+
+fn signature_json(
+    snapshot: &Snapshot,
+    name: &str,
+    signature: &FunctionType,
+    active: Option<usize>,
+    call: &WrittenCall,
+) -> Value {
+    let mut keep = call
+        .named
+        .iter()
+        .filter_map(|name| parameter_index(signature, name))
+        .collect::<Vec<_>>();
+    keep.extend(active);
+    let short = describe::short_signature(name, signature, &keep);
+    let utf16 = |offset: usize| short.label[..offset].encode_utf16().count();
+    let parameters = short
+        .shown
+        .iter()
+        .map(|(_, range)| json!({"label": [utf16(range.start), utf16(range.end)]}))
+        .collect::<Vec<_>>();
+    let shown =
+        active.and_then(|active| short.shown.iter().position(|(index, _)| *index == active));
+    let mut entry = json!({
+        "label": short.label,
+        "parameters": parameters,
+        // Past the last parameter nothing is active.
+        "activeParameter": shown.unwrap_or(parameters.len()),
+    });
+    // The hint explains the argument being written. A function without a
+    // parameter table explains itself in one sentence instead.
+    let documentation = active
+        .map(|active| snapshot.parameter(signature, active).1)
+        .filter(|text| !text.is_empty())
+        .or_else(|| snapshot.summary(signature));
+    if let Some(documentation) = documentation {
+        entry["documentation"] = json!({"kind": "markdown", "value": documentation});
+    }
+    entry
+}
+
+/// The arguments the call does not give yet, in the order the function declares them.
+fn argument_items(
+    snapshot: &Snapshot,
+    uri: &str,
+    text: &str,
+    call: &WrittenCall,
+    signatures: &[FunctionType],
+) -> Vec<Value> {
+    let mut seen = call.named.iter().cloned().collect::<BTreeSet<_>>();
+    let mut items = vec![];
+    let receiver = call
+        .receiver
+        .map(|span| snapshot.receiver(text, span.start));
+    for signature in signatures {
+        for (index, parameter) in signature.parameters.iter().enumerate() {
+            let Some(name) = &parameter.name else {
+                continue;
+            };
+            // A positional argument before the cursor already fills this one.
+            if index < call.argument.saturating_sub(call.named.len()) || !seen.insert(name.clone())
+            {
+                continue;
+            }
+            items.push(json!({
+                "label": name,
+                "kind": COMPLETION_PROPERTY,
+                "detail": short_detail(&parameter.ty.to_string()),
+                "insertText": format!("{name} = "),
+                "sortText": format!("0_{index:04}"),
+                "data": {
+                    "uri": uri,
+                    "name": name,
+                    "callee": text.get(call.name.range()),
+                    "receiver": receiver.as_ref().map(|receiver| &receiver.written),
+                    "class": receiver.as_ref().and_then(|receiver| receiver.class.as_ref()),
+                },
             }));
-            let module = caught.ok().flatten()?;
-            self.cache = Some((uri.to_owned(), text.to_owned(), module));
         }
-        self.cache.as_ref().map(|(_, _, module)| module)
+    }
+    items
+}
+
+fn literal_items(source: &SourceFile, offset: usize, values: &BTreeSet<&String>) -> Vec<Value> {
+    let text = &source.text;
+    let typed = lex(&text[..offset]).tokens.into_iter().rev().find(|token| {
+        token.span.end == offset
+            && token.span.start < offset
+            && text[token.span.start..].starts_with('"')
+    });
+    values
+        .iter()
+        .map(|value| {
+            let literal = format!("{value:?}");
+            let mut item = json!({"label": literal, "insertText": literal, "kind": 12, "detail": "literal string"});
+            if let Some(token) = typed {
+                item["textEdit"] = json!({"range": lsp_range(source, token.span), "newText": literal});
+            }
+            item
+        })
+        .collect()
+}
+
+/// Whether the cursor is inside a string or a comment.
+fn inside_text(text: &str, offset: usize) -> bool {
+    lex(text).tokens.into_iter().any(|token| {
+        matches!(token.kind, TokenKind::String | TokenKind::Comment)
+            && token.span.start < offset
+            && (offset < token.span.end
+                || token.kind == TokenKind::Comment && offset == token.span.end)
+    })
+}
+
+/// The public names of the files a selective import already reads, which the
+/// buffer does not import yet. Choosing one adds it to that import.
+fn unimported_items(
+    snapshot: &Snapshot,
+    source: &SourceFile,
+    uri: &str,
+    seen: &mut BTreeSet<String>,
+) -> Vec<Value> {
+    let parsed = parse_file(uri, &source.text);
+    let mut items = vec![];
+    for import in parsed
+        .root
+        .children
+        .iter()
+        .filter(|node| node.kind == K::Import)
+    {
+        let (Some(head), Some(names)) = (import.children.first(), import.child(K::ImportNames))
+        else {
+            continue;
+        };
+        let Some(last) = names.children.last() else {
+            continue;
+        };
+        let module = crate::lexer::path_name(parsed.source.slice(head.span));
+        let at = lsp_position(source, last.span.end);
+        for name in snapshot.exports(&module) {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            items.push(json!({
+                "label": name,
+                "labelDetails": {"description": module},
+                "kind": if name.starts_with(|c: char| c.is_lowercase()) { COMPLETION_FUNCTION } else { COMPLETION_CLASS },
+                "detail": format!("Add to import {module}"),
+                "sortText": format!("4_{name}"),
+                "additionalTextEdits": [{"range": {"start": at, "end": at}, "newText": format!(", {name}")}],
+            }));
+        }
+    }
+    items
+}
+
+/// The exports of a project file inside its import braces.
+fn local_import_items(snapshot: &Snapshot, text: &str, offset: usize) -> Vec<Value> {
+    let before = &text[..offset];
+    let Some((head, inside)) = before.rsplit_once('{') else {
+        return vec![];
+    };
+    if inside.contains('}') {
+        return vec![];
+    }
+    let Some(module) = head
+        .rsplit_once("import")
+        .map(|(_, path)| path.trim().trim_end_matches('.').trim())
+    else {
+        return vec![];
+    };
+    let chosen = inside.split(',').map(str::trim).collect::<BTreeSet<_>>();
+    snapshot
+        .exports(module)
+        .into_iter()
+        .filter(|name| !chosen.contains(name.as_str()))
+        .map(|name| {
+            let kind = if name.starts_with(|c: char| c.is_lowercase()) {
+                COMPLETION_FUNCTION
+            } else {
+                COMPLETION_CLASS
+            };
+            json!({"label": name, "kind": kind, "detail": module})
+        })
+        .collect()
+}
+
+/// A type short enough for the one line a completion list gives it.
+fn short_detail(text: &str) -> String {
+    const LONGEST: usize = 80;
+    if text.chars().count() <= LONGEST {
+        return text.to_owned();
+    }
+    // A function keeps its result, which says more than its first arguments.
+    match text.rsplit_once(" -> ") {
+        Some((_, result)) if text.starts_with('(') && result.chars().count() < LONGEST - 8 => {
+            format!("(…) -> {result}")
+        }
+        _ => text.chars().take(LONGEST - 1).chain(['…']).collect(),
     }
 }
 
@@ -814,14 +1448,20 @@ fn is_record(parsed: &crate::Parsed, node: &Node) -> bool {
 
 /// The completion items for the name the receiver at `offset` resolves to:
 /// a value's fields and methods, a module alias's exports or a type's statics.
-fn members_of(module: &ModuleCheck, offset: usize) -> Vec<Value> {
-    hover::members_at(&module.parsed, &module.checked, offset)
+fn member_items(members: Vec<hover::Member>, uri: &str, receiver: &Receiver) -> Vec<Value> {
+    members
         .into_iter()
         .map(|member| {
             json!({
                 "label": member.name,
                 "kind": member_completion_kind(member.kind),
-                "detail": member.text,
+                "detail": short_detail(&member.text),
+                "data": {
+                    "uri": uri,
+                    "name": member.name,
+                    "receiver": receiver.written,
+                    "class": receiver.class,
+                },
             })
         })
         .collect()

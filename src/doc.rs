@@ -16,6 +16,7 @@ use crate::{
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// One generated Markdown page.
@@ -807,7 +808,7 @@ fn page_file(module: &str) -> String {
 }
 
 /// Loads one module the way `kestrel check` does, and returns its syntax tree.
-fn load(file: &Path, root: &Path) -> Result<Parsed, String> {
+fn load(file: &Path, root: &Path) -> Result<Arc<Parsed>, String> {
     let canonical = file
         .canonical()
         .map_err(|error| format!("Cannot read {}: {error}", file.display()))?;

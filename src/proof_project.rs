@@ -3,6 +3,23 @@
 use super::*;
 
 pub(crate) fn check_project_dispatches(modules: &mut [crate::modules::ModuleCheck]) {
+    // Collecting every module's definitions is expensive, and most programs state
+    // no theorem about a class method.
+    let needed = modules.iter().any(|module| {
+        !module.checked.state_proof_dispatches.is_empty()
+            || module
+                .checked
+                .environment
+                .proofs
+                .theorems
+                .iter()
+                .any(|(id, exported)| {
+                    id.file == module.parsed.source.name && !exported.theorem.dispatches.is_empty()
+                })
+    });
+    if !needed {
+        return;
+    }
     let mut definitions = BTreeMap::new();
     for module in modules.iter() {
         for (name, definition) in &module.checked.environment.definitions {
