@@ -330,6 +330,7 @@
     "test:vscode": "node build/test-vscode.js",
     "test:live-preview": "node build/test-live-preview.js",
     "test:preview": "node build/test-vscode-preview.js",
+    "test:editing": "node build/test-vscode-editing.js",
     "vscode:prepublish": "npm run build"
   },
   "repository": {

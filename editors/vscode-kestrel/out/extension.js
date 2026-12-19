@@ -779,6 +779,11 @@ class KestrelCompletionProvider {
   }
 }
 
+// Whether the text ends in a word where an argument starts, such as `button("Save", wi`.
+function namesArgument(before) {
+  return /[(,]\s*[A-Za-z_][A-Za-z0-9_]*$/.test(before);
+}
+
 class KestrelSignatureProvider {
   constructor(languageServer) {
     this.languageServer = languageServer;
@@ -792,8 +797,7 @@ class KestrelSignatureProvider {
     // While an argument is being named, the completion list is open at the same
     // place and starts with the arguments, so the hint steps aside.
     if (context && context.isRetrigger) {
-      const before = document.getText().slice(0, document.offsetAt(position));
-      if (/[(,]\s*[A-Za-z_][A-Za-z0-9_]*$/.test(before)) return null;
+      if (namesArgument(document.getText().slice(0, document.offsetAt(position)))) return null;
     }
     if (this.languageServer && this.languageServer.active(document)) {
       return this.languageServer.signatureHelp(document, position, context)
@@ -2464,6 +2468,19 @@ function activate(context) {
       await vscode.workspace.applyEdit(edit);
     });
     context.subscriptions.push(symbols);
+  }
+  if (vscode.workspace.onDidChangeTextDocument) {
+    // VS Code asks for the argument hint again a moment after an edit, so without this the old
+    // hint stays beside the completion list until then.
+    context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(event => {
+      const editor = vscode.window.activeTextEditor;
+      if (event.document.languageId !== 'kestrel' || !editor || editor.document !== event.document) return;
+      const change = event.contentChanges[0];
+      if (event.contentChanges.length !== 1 || !/^[A-Za-z_]$/.test(change.text)) return;
+      if (namesArgument(event.document.getText().slice(0, change.rangeOffset) + change.text)) {
+        vscode.commands.executeCommand('closeParameterHints');
+      }
+    }));
   }
   const diagnostics = setupDiagnostics(context, languageServer);
   context.subscriptions.push(
