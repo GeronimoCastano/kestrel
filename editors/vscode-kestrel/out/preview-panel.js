@@ -9,6 +9,7 @@ const { PreviewRunner, previewHtml, findSourceAnchor } = require('./preview');
 class KestrelPreviewPanel {
   constructor({ context, panel, document, root, compiler, env, onDispose }) {
     this.panel = panel;
+    this.document = document;
     this.source = document.uri.fsPath;
     this.events = [];
     this.queue = Promise.resolve();
