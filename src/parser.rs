@@ -958,6 +958,37 @@ impl<'a> Parser<'a> {
             self.finish_item();
         }
         self.expect("}")?;
+        // Defaulted instance fields use the same initialization path as an explicit new() {}.
+        if kind == K::Class
+            && !children
+                .iter()
+                .any(|n| n.kind == K::Constructor || crate::checker::is_type(n.kind))
+        {
+            let mut fields = children
+                .iter()
+                .filter(|n| {
+                    n.kind == K::Binding
+                        && !n.children.iter().any(|c| self.modifier_is(c, "static"))
+                })
+                .peekable();
+            if fields.peek().is_some()
+                && fields.all(|n| {
+                    n.children
+                        .last()
+                        .is_some_and(|v| !crate::checker::is_type(v.kind))
+                })
+            {
+                let span = Span::new(self.end() - 1, self.end());
+                children.push(Node::new(
+                    K::Constructor,
+                    span,
+                    vec![
+                        Node::new(K::ParameterList, Span::new(span.start, span.start), vec![]),
+                        Node::new(K::Block, span, vec![]),
+                    ],
+                ));
+            }
+        }
         Ok(self.node(kind, start, children))
     }
 
@@ -1872,7 +1903,7 @@ impl<'a> Parser<'a> {
             return lambda;
         }
         match self.word() {
-            "async" | "await" | "cancel"
+            "async" | "await" | "cancel" | "taskReady"
                 if !self.proving
                     && self
                         .tokens
@@ -1882,11 +1913,18 @@ impl<'a> Parser<'a> {
                 let kind = match self.word() {
                     "async" => K::Async,
                     "cancel" => K::Cancel,
+                    "taskReady" => K::TaskReady,
                     _ => K::Await,
                 };
                 self.bump();
                 let expression = self.expr(12, records)?;
                 Ok(self.node(kind, start, vec![expression]))
+            }
+            "propagate" if records && !self.proving && self.peek_word(1) == "{" => {
+                let token = self.bump().span;
+                let body = self.block()?;
+                let region = Node::new(K::Try, Span::new(token.end, body.span.end), vec![body]);
+                Ok(self.node(K::Propagate, start, vec![region]))
             }
             "try" if !self.proving && self.peek_word(1) == "{" => {
                 self.bump();

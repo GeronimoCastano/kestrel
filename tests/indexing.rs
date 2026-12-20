@@ -175,7 +175,7 @@ fn built_in_array_brackets_are_unchanged() {
         "function f(xs : Array[Int]) : void { xs[0] = 1 }",
         "E_MUT_PARAMETER",
     );
-    refuses("let xs := [1, 2]\nlet v := xs[0]", "E_INDEX_TYPE");
+    refuses("let mut xs := [1, 2]\nxs[0] = 3", "E_LIST_WRITE");
 }
 
 #[test]

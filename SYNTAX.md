@@ -416,9 +416,10 @@ let doubled := [x * 2.0 for x in sides if x > 1.0]
 
 - A list is persistent. Its contents cannot change in place.
 - The square brackets around `x * 2.0` build a new list from an existing one. This is a comprehension.
-- `xs.at(i)` reads one item from a List of Int, Nat, double, Bool or String. It runs in constant time,
-  copies that one item and stops the program when `i` is outside the list. Use it for hot loops that
-  would otherwise call `toArray()` and copy the whole list; `get(i)` would return an Option and needs a match.
+- For a copyable item type, `xs[i]` and `xs.at(i)` copy one item and stop on an invalid index.
+  `xs.get(i)` returns `Some(item)` or `None` for a negative or too-large index. This includes nested
+  lists, tuples, records and options whose values copy. For example, `[[1,2],[3,4]][1][0]` is 3.
+  Iterate to borrow move-only elements. Use an Array for indexed writes.
 
 ## Maps
 
@@ -505,6 +506,8 @@ scope {
 }
 ```
 
+`taskReady work` tests whether a named task has finished without consuming the handle. Use it in an effectful scope before `await work`. A ready result may still be an error. Process other work or wait on events between checks.
+
 Calling an async function into a binding, or prefixing a direct function call with `async`, starts a worker in the enclosing scope. `await` waits and consumes its handle, returning the function's typed result. A direct `await calculate(9)` can also run without an explicit scope. Handles cannot escape their scope, be copied, or be awaited twice. An unawaited Error is reported by the scope.
 
 `cancel work` requests cooperative cancellation; a worker can check `isCancelled()`. Cancellation does not forcibly interrupt native calls. Abrupt scope exits cancel pending children and join them before releasing resources. The native implementation runs direct named functions, generic ones included, when every argument copies or moves into the task. A task returns a scalar, String, void, a typed Error union, or a record or tuple whose parts are scalars, String, or further records and tuples. A record must not inherit or use traits. It rejects other results and borrowed mutable inputs.
@@ -527,6 +530,7 @@ public class Account {
 }
 ```
 
+- A class with at least one instance field, initializers for every instance field and no declared constructor or base type gets an implicit `new() {}`. Each construction evaluates the initializers afresh. Explicit constructors keep their behavior.
 - `new(...)` builds the object. `this` means the current object.
 - `final` fields are set once. `var` fields can change.
 - A private field may be declared inside the constructor with `final this.name : Type := value` or `var this.name : Type := value`, as in `new(start : Int) { final this.start : Int := start }`. The declaration is a direct statement of `new`, needs a written type, and is private. Public and package fields stay in the class body. A class with constructor-declared fields cannot be extended, because constructors do not chain and a subclass could not initialize those private fields.
@@ -608,6 +612,8 @@ function readNumber(input : String) {
     }
 }
 ```
+
+A `propagate { ... }` expression is shorthand for `try { ... }?`. It passes the first unhandled error to the enclosing error context. For example, `function plusOne(s : String) : Int or Error { propagate { let n := parseInt(s); n + 1 } }`.
 
 A `try` block propagates errors from direct calls, awaits, bindings, and resource blocks to its own handler rather than returning from the function. A `try` without a catch returns its value or Error. An explicitly typed Error union, match scrutinee, or deliberate discard remains a value, not an automatic exit. More deeply nested calls can use explicit postfix `?`.
 
@@ -843,6 +849,7 @@ let bits := 1 << 3                      // a shift count runs from 0 to 63
 - Arithmetic, comparison, and logic operators follow the Java and C order, applied strictly. Mixing them without parentheses is a compile error, except that a comparison may sit directly inside `&&` and `||`.
 - A compound assignment `place op= value` changes a mutable name, field or Array slot in one step. `this.balance += amount`, `counts[1] *= 2`, and `x %= 5` work for `+=`, `-=`, `*=`, `/=` and `%=`. The place is read and then written, so it may not contain a call: store the call's result in a name first.
 - `**` binds tighter than `*`. Write `-(2 ** 2)` or `(-2) ** 2`, and `2 ** (3 ** 2)` for a chain. `Int ** Int` stops the program on overflow or a negative exponent.
+- On Int, `leadingZeros()` and `trailingZeros()` count zeros in the 64-bit representation. Both return 64 for zero. `hasBit(i)` tests a bit. `settingBit(i)` and `clearingBit(i)` return updated values. Index 0 is the least significant bit and 63 is the sign bit. The same bounds apply as for shifts.
 - A shift count outside 0 to 63 stops the program. `<<` keeps the low 64 bits; `>>` keeps the sign.
 - For Bool, `&&` and `||` skip the right side when the left side already decides the answer. A declared `Andable` or `Orable` operator is an ordinary method call and evaluates both operands.
 - The pipe `|>` binds loosest of all.

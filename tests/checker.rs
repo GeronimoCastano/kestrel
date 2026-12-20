@@ -754,7 +754,7 @@ fn arrays_index_with_brackets_and_need_mut_to_change() {
         "class Item {\n    public final key : Int\n    new(k : Int) { this.key = k }\n}\nlet xs := [Item(1)]\nlet ys := xs.sorted()",
         "E_TRAIT_BOUND",
     );
-    refuses("let xs := [1, 2]\nlet v := xs[0]", "E_INDEX_TYPE");
+    refuses("let mut xs := [1, 2]\nxs[0] = 3", "E_LIST_WRITE");
     // A return in a match arm still has the function's return type (Q122).
     refuses(
         "function f(n : Int) : Bool {\nmatch n {\n0 => return 5,\n_ => true,\n}\n}",

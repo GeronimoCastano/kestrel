@@ -2047,6 +2047,15 @@ impl<'a> Checker<'a> {
         let Type::Named(name, _) = &receiver else {
             return;
         };
+        if name == "List" {
+            self.error(
+                place,
+                "E_LIST_WRITE",
+                "List entries are immutable.",
+                "Use an Array for indexed writes.",
+            );
+            return;
+        }
         if !self
             .environment
             .definitions
@@ -9204,6 +9213,11 @@ impl Checker<'_> {
                     Type::Named(name, args) if name == "Array" && args.len() == 1 => {
                         args[0].clone()
                     }
+                    Type::Named(name, args)
+                        if name == "List" && args.len() == 1 && crate::types::copies(&args[0]) =>
+                    {
+                        args[0].clone()
+                    }
                     // A tuple's items have different types, so its index must be a literal that names one of them (Q128).
                     Type::Tuple(parts) => {
                         let position = (node.children[1].kind == K::Literal)
@@ -9232,7 +9246,7 @@ impl Checker<'_> {
                             node,
                             "E_INDEX_TYPE",
                             format!("{other} cannot be indexed with brackets."),
-                            "Brackets index an Array or a String. Use get for a Map, and a pattern or a for loop for a List.",
+                            "Brackets read arrays, strings and lists of copyable items. Use get for a Map or iterate over move-only elements.",
                         );
                         Type::Invalid
                     }
@@ -9969,8 +9983,8 @@ impl Checker<'_> {
                     ],
                 )
             }
-            K::Cancel => {
-                self.require_effect(node, "Requesting task cancellation");
+            K::Cancel | K::TaskReady => {
+                self.require_effect(node, "Accessing a background task");
                 let operand = &node.children[0];
                 let previous = self.task_operand.replace(operand.span);
                 let ty = self.infer(operand, None);
@@ -9982,11 +9996,15 @@ impl Checker<'_> {
                     self.error(
                         node,
                         "E_ASYNC_SCOPE",
-                        "Cancellation needs a named task in its owning scope.",
-                        "Write cancel task before awaiting it.",
+                        "A task operation needs a named task in its owning scope.",
+                        "Use a task handle before awaiting it.",
                     );
                 }
-                Type::named("void")
+                Type::named(if node.kind == K::TaskReady {
+                    "Bool"
+                } else {
+                    "void"
+                })
             }
             K::Await => {
                 self.require_effect(node, "Awaiting a task");
@@ -11930,7 +11948,7 @@ impl Checker<'_> {
                     node,
                     "E_CONSTRUCTOR_REQUIRED",
                     format!("`{name}` has no explicit new constructor."),
-                    "Write new(...); field constructors are not generated.",
+                    "Write new(...), or give every instance field a default value.",
                 );
                 return Type::Invalid;
             }
@@ -13768,18 +13786,19 @@ impl Checker<'_> {
             return self.tensor_member(receiver, name);
         }
         let function = |params, result| Some(Type::function(params, result));
-        // at(i) reads one List item without materializing the whole List as an Array.
-        // It copies the item, so restrict it to the value types whose copies are independent.
-        if name == "at"
+        // A list retains its elements even when a read returns an owned value.
+        if matches!(name, "at" | "get")
             && let Type::Named(base, arguments) = receiver
             && base == "List"
             && let [element] = arguments.as_slice()
-            && matches!(element,
-                Type::Named(name, args)
-                    if args.is_empty()
-                        && matches!(name.as_str(), "Int" | "Nat" | "double" | "Bool" | "String"))
+            && crate::types::copies(element)
         {
-            return function(vec![Type::named("Int")], element.clone());
+            let item = if name == "get" {
+                Type::applied("Option", vec![element.clone()])
+            } else {
+                element.clone()
+            };
+            return function(vec![Type::named("Int")], item);
         }
         if name == "compare"
             && self.implements(receiver, &Type::named("Comparable"), &mut BTreeSet::new())
@@ -14208,7 +14227,13 @@ impl Checker<'_> {
             match name {
                 "abs" => return function(vec![], Type::named("Int")),
                 "chr" => return function(vec![], Type::named("String")),
-                "sign" | "isqrt" | "popCount" => return function(vec![], Type::named("Int")),
+                "hasBit" => return function(vec![Type::named("Int")], Type::named("Bool")),
+                "settingBit" | "clearingBit" => {
+                    return function(vec![Type::named("Int")], Type::named("Int"));
+                }
+                "sign" | "isqrt" | "popCount" | "leadingZeros" | "trailingZeros" => {
+                    return function(vec![], Type::named("Int"));
+                }
                 "isPrime" => return function(vec![], Type::named("Bool")),
                 "gcd" | "lcm" | "mod" => {
                     return function(vec![Type::named("Int")], Type::named("Int"));
@@ -16252,7 +16277,7 @@ fn impossible_indices(left: &Type, right: &Type) -> bool {
     }
 }
 
-fn is_type(kind: K) -> bool {
+pub(crate) fn is_type(kind: K) -> bool {
     matches!(
         kind,
         K::TypeName

@@ -2463,7 +2463,7 @@ impl Pass<'_> {
                 self.check_scope_escape(node.span, &value);
                 self.apply(node.span, value, ctx)
             }
-            K::Cancel => {
+            K::Cancel | K::TaskReady => {
                 self.eval(&node.children[0], Ctx::Borrow);
                 Value::owned(true)
             }

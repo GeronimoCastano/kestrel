@@ -121,6 +121,7 @@ pub enum SyntaxKind {
     Async,
     Await,
     Cancel,
+    TaskReady,
     Otherwise,
     PatternName,
     PatternWildcard,

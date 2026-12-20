@@ -9387,3 +9387,61 @@ print(p != q)
         "false\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\n",
     );
 }
+
+#[test]
+fn application_values_and_nested_indexing() {
+    prints(
+        r#"
+class Model {
+    public var n : Int = 1
+    public var slots := Array(2,0)
+}
+record Item(text : String)
+function pick[T : Copy](xs : List[T], i : Int) : T = xs[i]
+let a := Model()
+let b := Model()
+a.slots[0] = 9
+print(b.slots[0])
+let rows := [[1,2],[3,4]]
+print(rows[1][0])
+print(rows.at(0))
+print(rows.get(-1))
+print(rows.get(2))
+print(pick([Item("v")],0).text)
+print([(1,"z")].get(0))
+let options : List[Option[Int]] = [Option.Some(8)]
+print(options.get(0))
+print(rows[1:])
+"#,
+        "0\n3\n[1, 2]\nNone\nNone\nv\nSome((1, z))\nSome(Some(8))\n[[3, 4]]\n",
+    );
+}
+
+#[test]
+fn bit_helpers_scoped_errors_and_readiness() {
+    prints(
+        r#"
+function parsed(s : String) : Int or Error {
+    propagate { let value := parseInt(s); value+1 }
+}
+function square(i : Int) : Int = i*i
+let propagate := true
+if propagate { print("compatible") }
+let zero := 0
+print(zero.leadingZeros())
+print(zero.trailingZeros())
+let bits := zero.settingBit(63).settingBit(1)
+print(bits.hasBit(63))
+print(bits.clearingBit(63).trailingZeros())
+print(bits.leadingZeros())
+print(parsed("9")?)
+print(match parsed("invalid") { Error(_) => true, _ => false })
+scope {
+    let task := async square(6)
+    while !taskReady task {}
+    print(await task)
+}
+"#,
+        "compatible\n64\n64\ntrue\n1\n0\n10\ntrue\n36\n",
+    );
+}

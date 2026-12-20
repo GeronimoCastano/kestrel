@@ -6652,6 +6652,21 @@ impl<'a, 'b> Builder<'a, 'b> {
                         node,
                     ));
                 }
+                if matches!(&base,Type::Named(name,_) if name=="List") {
+                    let owner = self.expression(&node.children[0])?;
+                    let owner = self.freeze(owner, &node.children[0])?;
+                    let index = self.expression(&node.children[1])?;
+                    let Ty::Record(id) = owner.native else {
+                        return self.unsupported(node, "this List receiver");
+                    };
+                    let result = self.native_type(&self.ty(node), node)?;
+                    return Ok(self.temporary(
+                        result,
+                        Rhs::Builtin(format!("listAt.{id}"), result, vec![owner.atom, index.atom]),
+                        node,
+                    ));
+                }
+
                 if base == Type::named("String") {
                     let text = self.expression(&node.children[0])?;
                     let index = self.expression(&node.children[1])?;
@@ -6811,6 +6826,14 @@ impl<'a, 'b> Builder<'a, 'b> {
             K::Spawn => self.spawn(node),
             K::Async => self.spawn(node),
             K::Await => self.await_task(node),
+            K::TaskReady => {
+                let task = self.expression(&node.children[0])?;
+                Ok(self.temporary(
+                    Ty::Bool,
+                    Rhs::Builtin("task.ready".into(), Ty::Bool, vec![task.atom]),
+                    node,
+                ))
+            }
             K::Cancel => {
                 let task = self.expression(&node.children[0])?;
                 Ok(self.temporary(
@@ -14121,20 +14144,19 @@ impl<'a, 'b> Builder<'a, 'b> {
                 ));
             }
             // at(i) reads one item from a List without copying the whole List to an Array.
-            if short == "at"
+            if matches!(short, "at" | "get")
                 && values.len() == 2
                 && let Ty::Record(id) = values[0].native
                 && let LayoutKind::List(element) = self.compiler.layouts[id].kind
-                && matches!(
-                    element,
-                    Ty::Int | Ty::Nat | Ty::Double | Ty::Bool | Ty::String
-                )
             {
-                let owner = values[0].atom.clone();
-                let index = values[1].atom.clone();
+                let op = if short == "at" { "listAt" } else { "listGet" };
                 return Ok(self.temporary(
                     result,
-                    Rhs::Builtin(format!("listAt.{id}"), element, vec![owner, index]),
+                    Rhs::Builtin(
+                        format!("{op}.{id}"),
+                        element,
+                        vec![values[0].atom.clone(), values[1].atom.clone()],
+                    ),
                     node,
                 ));
             }
@@ -14833,6 +14855,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                     | "sign"
                     | "isqrt"
                     | "popCount"
+                    | "leadingZeros"
+                    | "trailingZeros"
+                    | "settingBit"
+                    | "clearingBit"
+                    | "hasBit"
                     | "isPrime"
                     | "gcd"
                     | "lcm"

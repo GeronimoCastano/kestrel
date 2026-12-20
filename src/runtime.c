@@ -897,7 +897,7 @@ typedef struct KTask {
     void *result;
     KError (*discard)(void *, bool);
     bool joined, awaited;
-    atomic_bool cancelled;
+    atomic_bool cancelled, finished;
 } KTask;
 typedef struct { KTask *head, *tail; } KTaskScope;
 static _Thread_local KTask *k_current_task;
@@ -915,6 +915,7 @@ static void *k_task_entry(void *argument) {
     void *overflow_stack = k_overflow_stack_install();
     k_current_task = task;
     task->error = task->run(task->environment);
+    atomic_store_explicit(&task->finished,true,memory_order_release);
     k_current_task = NULL;
     k_overflow_stack_remove(overflow_stack);
     return NULL;
@@ -929,6 +930,7 @@ static KTask *k_tasks_start_result(KTaskScope *scope, KError (*run)(void *), voi
     task->result = result;
     task->discard = discard;
     atomic_init(&task->cancelled,false);
+    atomic_init(&task->finished,false);
     if (pthread_create(&task->thread,NULL,k_task_entry,task)) k_fatal("Cannot start task");
     if (scope->tail) scope->tail->next = task; else scope->head = task;
     scope->tail = task;

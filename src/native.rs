@@ -1463,6 +1463,12 @@ impl Emitter<'_> {
                         args[0], args[1]
                     ));
                 }
+                if name == "task.ready" {
+                    return Ok(format!(
+                        "atomic_load_explicit(&((KTask *){})->finished,memory_order_acquire)",
+                        args[0]
+                    ));
+                }
                 if name == "task.cancel" {
                     return Ok(format!("k_task_cancel((KTask *){})", args[0]));
                 }
@@ -1672,6 +1678,16 @@ impl Emitter<'_> {
                         args[0], args[1], args[2], args[3], args[4]
                     ));
                 }
+                if let Some(id) = name.strip_prefix("listGet.") {
+                    let Ty::Record(option) = ty else {
+                        unreachable!()
+                    };
+                    let owner = self.atom(&atoms[0]);
+                    let i = &args[1];
+                    return Ok(format!(
+                        "(({i})>=0 && ({owner}).handle && (size_t)({i})<({owner}).handle->length ? k_aggregate_{option}_0(k_list_{id}_at({owner},{i},{at})) : k_aggregate_{option}_1())"
+                    ));
+                }
                 if let Some(id) = name.strip_prefix("listAt.") {
                     let id: usize = id.parse().map_err(|_| "Malformed List operation")?;
                     let owner = self.atom(&atoms[0]);
@@ -1794,6 +1810,20 @@ impl Emitter<'_> {
                         args[0]
                     ),
                     "isqrt" => format!("k_int_isqrt({}, {at})", args[0]),
+                    "leadingZeros" | "trailingZeros" => {
+                        let op = if name == "leadingZeros" {
+                            "clzll"
+                        } else {
+                            "ctzll"
+                        };
+                        format!(
+                            "((int64_t)(({0}) ? __builtin_{op}((uint64_t)({0})) : 64))",
+                            args[0]
+                        )
+                    }
+                    "hasBit" => format!("(({} & k_shl(1,{}, {at})) != 0)", args[0], args[1]),
+                    "settingBit" => format!("({} | k_shl(1,{}, {at}))", args[0], args[1]),
+                    "clearingBit" => format!("({} & ~k_shl(1,{}, {at}))", args[0], args[1]),
                     "popCount" => {
                         format!("((int64_t)__builtin_popcountll((uint64_t)({})))", args[0])
                     }
