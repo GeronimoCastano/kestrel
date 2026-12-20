@@ -13,7 +13,8 @@ const KEYWORDS = [
   'sealed', 'abstract', 'with', 'Effects', 'requires', 'ensures', 'has',
   'extends', 'import', 'as', 'depends', 'if', 'then', 'else', 'match', 'for',
   'in', 'while', 'break', 'continue', 'return', 'scope', 'spawn', 'using',
-  'unsafe', 'theorem', 'proof', 'by', 'forall', 'exists', 'true', 'false',
+  'unsafe', 'async', 'await', 'cancel', 'taskReady', 'try', 'propagate',
+  'finally', 'theorem', 'proof', 'by', 'forall', 'exists', 'true', 'false',
   'this', 'super', 'extend'
 ];
 

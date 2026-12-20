@@ -27,6 +27,15 @@ for (const word of ['otherwise', 'or', 'and', 'not', 'while']) {
   assert(control.test(word), `${word} is a control keyword`);
 }
 
+// Task and error words are keywords only where they start an expression, so `taskReady` stays a valid name.
+const contextual = new RegExp(grammar.repository.keywords.patterns[1].match);
+for (const text of ['await work', 'async compute(1)', 'cancel task', 'taskReady task', 'propagate {', 'try {', 'finally {']) {
+  assert(contextual.test(text), `${text} starts with a keyword`);
+}
+for (const text of ['let taskReady := 1', 'taskReady)', 'propagate(x)', 'awaited']) {
+  assert(!contextual.test(text), `${text} has no contextual keyword`);
+}
+
 // A borrowed trait object is one type token, `&dyn Area`, wherever it appears in a type.
 const types = grammar.repository.types.patterns;
 const borrowedDyn = new RegExp(types[0].match);

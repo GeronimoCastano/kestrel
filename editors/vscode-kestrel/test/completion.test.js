@@ -506,3 +506,15 @@ const constructorArgs = `theorem t[U](x : U, A B : Set[U], h1 : x ∈ A, h2 : x 
 const argumentLabels = labelsAfter(constructorArgs);
 assert(argumentLabels.includes('h1') && argumentLabels.includes('h2'), `locals complete inside And(: ${argumentLabels.slice(0, 8)}`);
 assert(!argumentLabels.includes('intro'), `tactics stay out of And(: ${argumentLabels.slice(0, 8)}`);
+
+// An Int offers the bit helpers, and a List offers the copying read with an Option.
+const bits = labelsAfter('let n := 12\nn.');
+for (const name of ['popCount', 'leadingZeros', 'trailingZeros', 'hasBit', 'settingBit', 'clearingBit']) {
+  assert(bits.includes(name), `an Int offers ${name}: ${bits.slice(0, 8)}`);
+}
+assert(labelsAfter('let xs := [[1, 2], [3]]\nxs.').includes('get'), 'a List offers get');
+// The task and error words complete as keywords at the start of a statement.
+const statement = labelsAfter('function f() : Int or Error {\n    ');
+for (const word of ['propagate', 'await', 'taskReady']) {
+  assert(statement.includes(word), `a statement offers ${word}`);
+}

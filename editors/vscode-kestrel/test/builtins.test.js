@@ -109,3 +109,9 @@ assert(builtins.methods().some(entry => entry.receiver === 'DataFrame' && entry.
 assert(builtins.methods().some(entry => entry.receiver === 'Series' && entry.name === 'data' && entry.field));
 assert(builtins.statics('DataFrame').some(entry => entry.name === 'parseCsv'));
 assert(builtins.named('readCsv').some(entry => !entry.receiver && !entry.static));
+
+// Bit helpers and copying list reads complete on their receivers.
+for (const name of ['popCount', 'leadingZeros', 'trailingZeros', 'hasBit', 'settingBit', 'clearingBit']) {
+  assert(builtins.methods().some(entry => entry.name === name && entry.receiver === 'Int'), `missing Int.${name}`);
+}
+assert(builtins.methods().some(entry => entry.name === 'get' && entry.receiver === 'List[T]'));

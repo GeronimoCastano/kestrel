@@ -1162,7 +1162,7 @@ class KestrelRenameProvider {
 
 const CONTROL_WORDS = new Set([
   'if', 'for', 'while', 'match', 'switch', 'scope', 'using', 'unsafe',
-  'spawn', 'function', 'new', 'return', 'class', 'trait', 'enum', 'alias',
+  'spawn', 'propagate', 'try', 'function', 'new', 'return', 'class', 'trait', 'enum', 'alias',
   'const', 'theorem', 'proof'
 ]);
 
