@@ -4,6 +4,30 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## 0.8.0 - 2026-12-20
+
+- `xs[i]`, `xs.at(i)` and `xs.get(i)` read a List whose items copy, including
+  nested lists, tuples, records and options. `get` returns an Option. Writing
+  through a nested index is refused with `E_LIST_WRITE`; use an Array.
+- A class with at least one instance field, an initializer on every instance
+  field and no declared constructor or base type gets an implicit `new() {}`.
+- `propagate { ... }` passes the first unhandled error to the enclosing error
+  context. It is shorthand for `try { ... }?`.
+- `taskReady work` tests whether a task has finished without consuming its
+  handle.
+- Int has `leadingZeros`, `trailingZeros`, `hasBit`, `settingBit` and
+  `clearingBit`.
+- The language server answers hovers and completions from the last checked
+  version while a new check runs, so an answer after an edit in a Kestrel UI
+  file takes a few milliseconds instead of about a second. A hover shows the
+  short signature, the description and an example.
+- `kestrel serve` has a `build` request that keeps checked modules between
+  builds.
+- The VS Code extension moves to 0.10.0. Live Preview keeps the app running in
+  the panel, with animation, scrolling, mouse and keyboard input. The editor
+  shows either the completion list or the argument help. The grammar, the
+  completions and the language server know the new task, error and bit forms.
+
 ## 0.7.0 - 2026-12-19
 
 - `import kui.app` and the other Kestrel UI modules resolve from the Homebrew
