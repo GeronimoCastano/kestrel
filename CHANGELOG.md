@@ -27,6 +27,7 @@ bumps the minor number.
   the panel, with animation, scrolling, mouse and keyboard input. The editor
   shows either the completion list or the argument help. The grammar, the
   completions and the language server know the new task, error and bit forms.
+- The Homebrew formula builds Kestrel UI 1.1.0 with the compiler.
 
 ## 0.7.0 - 2026-12-19
 

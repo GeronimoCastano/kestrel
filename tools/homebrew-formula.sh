@@ -15,9 +15,9 @@ set -euo pipefail
 version=${1#v}
 sums=$2
 base=${3:-https://github.com/GeronimoCastano/kestrel/releases/download/v$version}
-ui_version=1.0.0
+ui_version=1.1.0
 ui_url=https://github.com/GeronimoCastano/kestrel-ui/releases/download/v$ui_version/kestrel-ui-$ui_version.tar.gz
-ui_sha=773e62e8d14c8713e67552e8cbd6d033da9970e3a2e0a01a3b991f3076cef99c
+ui_sha=dd692a06eb73dfe726e734e46505d6a5b0fc50be64ee256f155f7a3f0728a0d9
 if [ -n "${4:-}" ]; then
     ui_url=file://$4
     ui_sha=$(shasum -a 256 "$4" | cut -d' ' -f1)
