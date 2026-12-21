@@ -9,6 +9,9 @@ bumps the minor number.
 - Moving or dropping a class with 16 fields or more clears only the fields that
   own memory. A Kestrel UI screen of 300 cards builds and draws with 10% fewer
   instructions a frame.
+- A call with a parameter name that does not exist suggests the closest one:
+  `borderRadius` gives "Did you mean `radius`?". The error lists 16 parameters
+  at most, and a call without a required argument says which one it needs.
 
 ## 0.9.0 - 2026-12-21
 
