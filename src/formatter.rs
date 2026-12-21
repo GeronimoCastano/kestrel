@@ -405,7 +405,7 @@ fn continues(current: &[Element], next: Option<&Element>) -> bool {
         },
         Some(Element::Newline) | None => "",
     };
-    if matches!(next, "else" | "otherwise") {
+    if matches!(next, "then" | "else" | "otherwise") {
         return true;
     }
     matches!(

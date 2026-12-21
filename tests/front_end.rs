@@ -778,10 +778,20 @@ fn newlines_continue_only_at_grammar_positions_that_need_more_input() {
         "[\n1\n,\n2\n]",
         "if true\n{1}\nelse\n{2}",
         "if true then\n1\nelse\n2",
+        "if true\nthen 1\nelse 2",
+        "if a && b\n    then 1 else 2",
         "function value() : Int =\n  3",
     ] {
         assert_eq!(good(text).reconstructed_source(), text);
     }
+    // A line that starts with `then` continues the condition's `if`, and only that.
+    assert_eq!(
+        has(&good("let x := if a\n  then 1 else 2"), K::If)
+            .children
+            .len(),
+        3
+    );
+    assert!(!parse_file("test", "let x := a\nthen 1").is_ok());
     let parsed = good("first\n+second");
     assert_eq!(parsed.root.children.len(), 2);
     assert_eq!(parsed.root.children[1].kind, K::Unary);
