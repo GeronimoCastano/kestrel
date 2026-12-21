@@ -6348,8 +6348,8 @@ impl<'a, 'b> Builder<'a, 'b> {
         } else if self.native_type(&ty, node)? == Ty::Double {
             let text = text.replace('_', "");
             let parsed: std::result::Result<f64, ()> =
-                if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-                    u128::from_str_radix(hex, 16)
+                if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                    u128::from_str_radix(digits, radix)
                         .map(|value| value as f64)
                         .map_err(|_| ())
                 } else {
@@ -6365,12 +6365,11 @@ impl<'a, 'b> Builder<'a, 'b> {
             })?)
         } else {
             let text = text.replace('_', "");
-            let parsed =
-                if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-                    i64::from_str_radix(hex, 16)
-                } else {
-                    text.parse()
-                };
+            let parsed = if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                i64::from_str_radix(digits, radix)
+            } else {
+                text.parse()
+            };
             Atom::Int(parsed.map_err(|_| {
                 LocatedDiagnostic {
                     module: self.module,
@@ -7281,10 +7280,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let result = self.native_type(&self.ty(node), node)?;
                 if operator == "-" && result == Ty::Int && node.children[1].kind == K::Literal {
                     let text = self.text(&node.children[1]).replace('_', "");
-                    let magnitude = if let Some(hex) =
-                        text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))
+                    let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(&text)
                     {
-                        u64::from_str_radix(hex, 16)
+                        u64::from_str_radix(digits, radix)
                     } else {
                         text.parse::<u64>()
                     };
@@ -8690,11 +8688,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             Some(b'-') => (true, &text[1..]),
             _ => (false, text.as_str()),
         };
-        let magnitude = if let Some(hex) = unsigned
-            .strip_prefix("0x")
-            .or_else(|| unsigned.strip_prefix("0X"))
-        {
-            u64::from_str_radix(hex, 16)
+        let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(unsigned) {
+            u64::from_str_radix(digits, radix)
         } else {
             unsigned.parse::<u64>()
         };
@@ -8875,15 +8870,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                     ),
                     Ty::Double => {
                         let text = text.replace('_', "");
-                        let parsed: std::result::Result<f64, ()> = if let Some(hex) =
-                            text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))
-                        {
-                            u128::from_str_radix(hex, 16)
-                                .map(|value| value as f64)
-                                .map_err(|_| ())
-                        } else {
-                            text.parse::<f64>().map_err(|_| ())
-                        };
+                        let parsed: std::result::Result<f64, ()> =
+                            if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                                u128::from_str_radix(digits, radix)
+                                    .map(|value| value as f64)
+                                    .map_err(|_| ())
+                            } else {
+                                text.parse::<f64>().map_err(|_| ())
+                            };
                         Atom::Double(parsed.map_err(|_| LocatedDiagnostic {
                             module: self.module,
                             diagnostic: Diagnostic::new(
@@ -8897,14 +8891,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                         let text = text.replace('_', "");
                         let negative = text.starts_with('-');
                         let magnitude = text.trim_start_matches('-');
-                        let magnitude = if let Some(hex) = magnitude
-                            .strip_prefix("0x")
-                            .or_else(|| magnitude.strip_prefix("0X"))
-                        {
-                            u64::from_str_radix(hex, 16)
-                        } else {
-                            magnitude.parse::<u64>()
-                        };
+                        let magnitude =
+                            if let Some((radix, digits)) = crate::lexer::based_digits(magnitude) {
+                                u64::from_str_radix(digits, radix)
+                            } else {
+                                magnitude.parse::<u64>()
+                            };
                         let number = magnitude.ok().and_then(|n| {
                             if negative && n == 1u64 << 63 {
                                 Some(i64::MIN)

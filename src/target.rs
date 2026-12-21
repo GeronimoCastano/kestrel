@@ -439,14 +439,11 @@ fn target_member<'n>(node: &'n Node, source: &'n SourceFile) -> Option<(&'n str,
     Some((source.slice(field.span), field.span))
 }
 
-/// A decimal or hexadecimal integer literal, ignoring digit separators.
+/// A decimal, hexadecimal or binary integer literal, ignoring digit separators.
 fn integer_literal(text: &str) -> Option<i64> {
     let digits = text.replace('_', "");
-    if let Some(hex) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
-    {
-        i64::from_str_radix(hex, 16).ok()
+    if let Some((radix, based)) = crate::lexer::based_digits(&digits) {
+        i64::from_str_radix(based, radix).ok()
     } else if digits.chars().all(|c| c.is_ascii_digit()) && !digits.is_empty() {
         digits.parse().ok()
     } else {

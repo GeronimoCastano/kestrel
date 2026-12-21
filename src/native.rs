@@ -72,10 +72,7 @@ fn bigint_constant(text: &str) -> String {
         .strip_prefix('-')
         .or_else(|| spelling.strip_prefix('+'))
         .unwrap_or(&spelling);
-    let (base, digits) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
-        .map_or((10, digits), |digits| (16, digits));
+    let (base, digits) = crate::lexer::based_digits(digits).unwrap_or((10, digits));
     let mut words = vec![];
     for digit in digits.chars() {
         let mut carry = u64::from(digit.to_digit(base).expect("checked integer literal"));

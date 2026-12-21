@@ -231,6 +231,10 @@
           "match": "\\b0[xX][0-9a-fA-F_]+\\b"
         },
         {
+          "name": "constant.numeric.binary.kestrel",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
           "name": "constant.numeric.kestrel",
           "match": "\\b\\d[\\d_]*(\\.[0-9][\\d_]*)?([eE][+-]?[0-9][\\d_]*)?\\b"
         }

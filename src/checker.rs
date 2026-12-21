@@ -1549,14 +1549,9 @@ impl<'a> Checker<'a> {
             _ => (false, text.as_str()),
         };
         let mut value: u64 = 0;
-        let digits = unsigned
-            .strip_prefix("0x")
-            .or_else(|| unsigned.strip_prefix("0X"))
-            .unwrap_or(unsigned);
-        let radix: u64 = if digits.len() == unsigned.len() {
-            10
-        } else {
-            16
+        let (radix, digits): (u64, &str) = match crate::lexer::based_digits(unsigned) {
+            Some((radix, digits)) => (u64::from(radix), digits),
+            None => (10, unsigned),
         };
         let mut too_large = false;
         for character in digits.chars() {
@@ -1604,14 +1599,9 @@ impl<'a> Checker<'a> {
 
     fn check_exact_double_literal(&mut self, node: &Node, text: &str) {
         let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-        let digits = unsigned
-            .strip_prefix("0x")
-            .or_else(|| unsigned.strip_prefix("0X"))
-            .unwrap_or(unsigned);
-        let radix = if digits.len() == unsigned.len() {
-            10
-        } else {
-            16
+        let (radix, digits): (u32, &str) = match crate::lexer::based_digits(unsigned) {
+            Some(based) => based,
+            None => (10, unsigned),
         };
         let mut value: u128 = 0;
         for character in digits.chars() {
@@ -5262,8 +5252,8 @@ impl<'a> Checker<'a> {
             }),
             K::Literal => {
                 let text = self.text(node).replace('_', "");
-                let parsed = if let Some(hex) = text.strip_prefix("0x") {
-                    u64::from_str_radix(hex, 16)
+                let parsed = if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                    u64::from_str_radix(digits, radix)
                 } else {
                     text.parse()
                 };
@@ -15340,11 +15330,8 @@ fn integer_literal(text: &str) -> Option<i64> {
         Some(b'-') => (true, &text[1..]),
         _ => (false, text.as_str()),
     };
-    let magnitude = if let Some(hex) = unsigned
-        .strip_prefix("0x")
-        .or_else(|| unsigned.strip_prefix("0X"))
-    {
-        u64::from_str_radix(hex, 16)
+    let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(unsigned) {
+        u64::from_str_radix(digits, radix)
     } else {
         unsigned.parse::<u64>()
     }
@@ -16474,11 +16461,8 @@ include!("checker_numerical.rs");
 /// Whether an integer literal fits a C boundary integer type.
 fn c_literal_fits(name: &str, text: &str) -> bool {
     let digits: String = text.chars().filter(|c| *c != '_').collect();
-    let value = if let Some(hex) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
-    {
-        i128::from_str_radix(hex, 16).ok()
+    let value = if let Some((radix, based)) = crate::lexer::based_digits(&digits) {
+        i128::from_str_radix(based, radix).ok()
     } else {
         digits.parse::<i128>().ok()
     };

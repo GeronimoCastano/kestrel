@@ -126,6 +126,43 @@ pub(crate) fn lex_range(text: &str, start: usize, end: usize) -> Lexed {
                         ));
                     }
                     TokenKind::Integer
+                } else if ch == '0' && i < end && matches!(bytes[i], b'b' | b'B') {
+                    i += 1;
+                    let digits = i;
+                    // Every decimal digit is taken, so `0b2` is one literal with a clear error.
+                    while i < end && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    let spelled = &text[digits..i];
+                    if let Some(digit) = spelled.chars().find(|c| !matches!(c, '0' | '1' | '_')) {
+                        diagnostics.push(
+                            Diagnostic::new(
+                                "E_NUMBER",
+                                format!("`{digit}` is not a binary digit."),
+                                Span::new(start, i),
+                            )
+                            .with_hint("Binary literals use only 0 and 1, such as 0b1010. Write 0x for hexadecimal."),
+                        );
+                    } else if spelled.chars().all(|c| c == '_') {
+                        diagnostics.push(
+                            Diagnostic::new(
+                                "E_NUMBER",
+                                "Expected binary digits after 0b.",
+                                Span::new(start, i),
+                            )
+                            .with_hint("Write 0b followed by 0s and 1s, such as 0b1111_0000."),
+                        );
+                    } else if !valid_digits(spelled, 2) {
+                        diagnostics.push(
+                            Diagnostic::new(
+                                "E_NUMBER",
+                                "Put a single underscore between binary digits.",
+                                Span::new(start, i),
+                            )
+                            .with_hint("Write 0b1111_0000. Underscores separate digits and never start or end the literal."),
+                        );
+                    }
+                    TokenKind::Integer
                 } else {
                     while i < end && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
                         i += 1;
@@ -235,6 +272,19 @@ pub(crate) fn lex_range(text: &str, start: usize, end: usize) -> Lexed {
     Lexed {
         tokens,
         diagnostics,
+    }
+}
+
+/// The radix and digits of an integer literal with a base prefix: `0x` or `0X`
+/// for hexadecimal, `0b` or `0B` for binary. Decimal text has no prefix, and a
+/// sign must already be removed. Underscores stay in the digits.
+pub(crate) fn based_digits(text: &str) -> Option<(u32, &str)> {
+    if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some((16, digits))
+    } else {
+        text.strip_prefix("0b")
+            .or_else(|| text.strip_prefix("0B"))
+            .map(|digits| (2, digits))
     }
 }
 

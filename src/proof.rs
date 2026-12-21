@@ -183,11 +183,8 @@ fn integer_literal(text: &str) -> Option<i64> {
         Some(b'-') => (true, &text[1..]),
         _ => (false, text.as_str()),
     };
-    let magnitude = if let Some(hex) = unsigned
-        .strip_prefix("0x")
-        .or_else(|| unsigned.strip_prefix("0X"))
-    {
-        u64::from_str_radix(hex, 16)
+    let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(unsigned) {
+        u64::from_str_radix(digits, radix)
     } else {
         unsigned.parse::<u64>()
     }
