@@ -1430,6 +1430,10 @@ impl<'a> Checker<'a> {
             return Type::named("void");
         }
         for (target, part) in targets.iter().zip(parts) {
+            if is_range_slice(target) {
+                self.refuse_range_slice_assignment(target);
+                continue;
+            }
             match target.kind {
                 K::Name => {
                     let name = self.text(target).to_owned();
@@ -6884,6 +6888,115 @@ impl Checker<'_> {
         })
     }
 
+    /// `a..b` and `a..=b` have the type `range(a, b)` gives: a lazy Int sequence. An open end
+    /// is valid only inside an index bracket, which `range_slice` reads.
+    fn range_expression(&mut self, node: &Node) -> Type {
+        // The range keeps its type after an error, so the code around it is still checked.
+        let lazy = Type::Lazy(Box::new(Type::named("Int")), Default::default());
+        if node.children.iter().any(|bound| bound.kind == K::Hole) {
+            self.error(
+                node,
+                "E_RANGE_OPEN",
+                "An open range such as `2..` works only inside an index bracket.",
+                "Give both bounds, as in `0..n`, or write `xs[2..]` to take the rest of a List or String.",
+            );
+            return lazy;
+        }
+        for bound in &node.children {
+            if !self.int_range_bound(bound) {
+                break;
+            }
+        }
+        lazy
+    }
+
+    /// One bound of a range is an Int. A double bound gets its own message, not a type mismatch.
+    /// Returns false for a double, so the caller reports only the first bad bound.
+    fn int_range_bound(&mut self, bound: &Node) -> bool {
+        let ty = self.infer(bound, Some(&Type::named("Int")));
+        if self.inference.resolve(&ty) == Type::named("double") {
+            self.error(
+                bound,
+                "E_RANGE_DOUBLE",
+                "A range counts whole numbers, so its bounds must be Int, not double.",
+                "Write whole-number bounds, such as 0..10.",
+            );
+            return false;
+        }
+        self.require(bound, &Type::named("Int"), &ty);
+        true
+    }
+
+    /// `xs[a..b]` takes the same part as `xs.slice(a, b)`, and `xs[2..]` runs to the end.
+    /// A List, a String, Bytes and a class with `slice(start, end)` can be sliced.
+    fn range_slice(&mut self, node: &Node, head: &Type) -> Type {
+        let range = &node.children[1];
+        let base = match self.inference.resolve(head) {
+            Type::Borrow(inner) | Type::StoredView(inner) => *inner,
+            other => other,
+        };
+        if base == Type::Invalid {
+            return Type::Invalid;
+        }
+        // A string literal slices as the String it is.
+        let base = if matches!(base, Type::LiteralStrings(_)) {
+            Type::named("String")
+        } else {
+            base
+        };
+        let builtin = match &base {
+            Type::Named(name, args) if name == "List" => args.len() == 1,
+            Type::Named(name, args) => {
+                matches!(name.as_str(), "String" | "Bytes") && args.is_empty()
+            }
+            _ => false,
+        };
+        let result = if builtin {
+            Some(base.clone())
+        } else {
+            self.slice_result(&base)
+        };
+        let Some(result) = result else {
+            self.error(
+                range,
+                "E_RANGE_SLICE",
+                format!("{base} has no slice(start, end), so a range cannot slice it."),
+                "Slice a List, a String, Bytes or a class with slice(start, end).",
+            );
+            return Type::Invalid;
+        };
+        for bound in &range.children {
+            if bound.kind != K::Hole {
+                self.int_range_bound(bound);
+            }
+        }
+        result
+    }
+
+    /// The result of a class's `slice(start, end)` method, when it takes two Int bounds.
+    fn slice_result(&self, base: &Type) -> Option<Type> {
+        self.methods(base, "slice", &mut BTreeSet::new())
+            .into_iter()
+            .find(|method| {
+                method.parameters.len() == 2
+                    && method
+                        .parameters
+                        .iter()
+                        .all(|parameter| parameter.ty == Type::named("Int"))
+            })
+            .map(|method| *method.result)
+    }
+
+    /// A slice is a new value, so no place can be assigned through a range.
+    fn refuse_range_slice_assignment(&mut self, place: &Node) {
+        self.error(
+            place,
+            "E_SLICE_ASSIGN",
+            "A range slice is a new value, so it cannot be assigned to.",
+            "Assign to the whole List or String, or store the slice in its own name first.",
+        );
+    }
+
     /// `a[k]` on a class that has `Indexable[Key, Item]` reads through at(k). The key
     /// argument resolves Key, and Item is the result. Returns None for the built-in
     /// bracket forms and for the types that keep their old bracket errors.
@@ -9150,6 +9263,7 @@ impl Checker<'_> {
                 }
                 ty
             }
+            K::Range | K::RangeInclusive => self.range_expression(node),
             K::Call => self.call(node, expected),
             K::Member => {
                 let previous = std::mem::replace(&mut self.member_expected, expected.cloned());
@@ -9170,6 +9284,9 @@ impl Checker<'_> {
                         "Let arguments or an annotation on the binding determine the types.",
                     );
                     return Type::Invalid;
+                }
+                if is_range_slice(node) {
+                    return self.range_slice(node, &head);
                 }
                 if crate::types::is_variable(&self.inference.resolve(&head)) {
                     return self.variable_index(node, &self.inference.resolve(&head));
@@ -9339,6 +9456,11 @@ impl Checker<'_> {
             K::FieldDeclaration => self.constructor_field_declaration(node),
             K::Assignment if node.children[0].kind == K::Tuple => {
                 self.destructuring_assignment(node)
+            }
+            K::Assignment if is_range_slice(&node.children[0]) => {
+                self.refuse_range_slice_assignment(&node.children[0]);
+                self.infer(&node.children[1], None);
+                Type::named("void")
             }
             K::Assignment => {
                 let place = &node.children[0];
@@ -15073,6 +15195,15 @@ fn abstract_protocol(ty: &Type) -> bool {
         _ => false,
     }
 }
+/// `xs[a..b]`, an index whose bracket holds a range: a slice, never a single item.
+fn is_range_slice(node: &Node) -> bool {
+    node.kind == K::Index
+        && node
+            .children
+            .get(1)
+            .is_some_and(|index| matches!(index.kind, K::Range | K::RangeInclusive))
+}
+
 fn ungroup(mut node: &Node) -> &Node {
     while node.kind == K::Group {
         node = &node.children[0];

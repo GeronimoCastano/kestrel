@@ -1858,6 +1858,13 @@ impl<'a> Parser<'a> {
                 );
                 return Err(());
             }
+            if self.at_range_operator() {
+                if RANGE_BINDING < min_bp {
+                    break;
+                }
+                lhs = self.range_rest(start, Some(lhs), records)?;
+                continue;
+            }
             let custom = self.custom_operators.get(self.word()).copied();
             if let Some(custom) = custom {
                 if custom.left_bp < min_bp {
@@ -1901,6 +1908,9 @@ impl<'a> Parser<'a> {
         let start = self.start();
         if let Some(lambda) = self.try_lambda() {
             return lambda;
+        }
+        if self.at_range_operator() {
+            return self.range_rest(start, None, records);
         }
         match self.word() {
             "async" | "await" | "cancel" | "taskReady"
@@ -3080,7 +3090,7 @@ impl<'a> Parser<'a> {
         {
             let integer = self.token().kind == TokenKind::Integer;
             let literal = Node::leaf(K::PatternLiteral, self.bump().span);
-            if integer && !self.binding_pattern && self.at("..") {
+            if integer && !self.binding_pattern && self.at_range_operator() {
                 return self.range_pattern(start, literal);
             }
             return Ok(literal);
@@ -3097,7 +3107,7 @@ impl<'a> Parser<'a> {
             let integer = self.token().kind == TokenKind::Integer;
             self.bump();
             let literal = self.node(K::PatternLiteral, start, vec![]);
-            if integer && !self.binding_pattern && self.at("..") {
+            if integer && !self.binding_pattern && self.at_range_operator() {
                 return self.range_pattern(start, literal);
             }
             return Ok(literal);
@@ -3158,14 +3168,65 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn at_range_operator(&self) -> bool {
+        self.at("..") || self.at("..=")
+    }
+
+    /// `a..b`, `a..=b`, `a..` and `..b`. A range binds looser than arithmetic and tighter than
+    /// comparison, so `0..n - 1` is `0..(n - 1)`. It shares a level with shifts. A missing bound
+    /// is a Hole. The checker accepts one only inside index brackets, as in `xs[2..]`.
+    fn range_rest(&mut self, start: usize, lower: Option<Node>, records: bool) -> PResult {
+        let inclusive = self.at("..=");
+        let operator = self.bump().span;
+        let lower = lower.unwrap_or_else(|| Node::leaf(K::Hole, Span::new(start, start)));
+        let upper = if self.range_end_missing() {
+            if inclusive {
+                self.err(
+                    "E_RANGE_END",
+                    "An inclusive range needs an end, as in `xs[1..=3]`.",
+                    "Write the last value after `..=`, or write `..` for an open end.",
+                );
+                return Err(());
+            }
+            Node::leaf(K::Hole, Span::new(operator.end, operator.end))
+        } else {
+            self.expr(RANGE_BINDING, records)?
+        };
+        if matches!(upper.kind, K::Range | K::RangeInclusive) {
+            self.err(
+                "E_RANGE_CHAIN",
+                "A range takes two bounds, so `a..b..c` has no meaning.",
+                "Write two ranges, such as `a..b` and `b..c`, or group one with parentheses.",
+            );
+            return Err(());
+        }
+        let kind = if inclusive {
+            K::RangeInclusive
+        } else {
+            K::Range
+        };
+        Ok(self.node(kind, start, vec![lower, upper]))
+    }
+
+    /// Whether a range stops right after its `..`: a closing bracket, a comma, a brace or a line end.
+    fn range_end_missing(&self) -> bool {
+        self.eof()
+            || self.newline()
+            || self.at("]")
+            || self.at(")")
+            || self.at(",")
+            || self.at("}")
+            || self.at("{")
+    }
+
     /// `0..10` and `0..=9` after a scalar integer pattern.
     fn range_pattern(&mut self, start: usize, lower: Node) -> PResult {
-        self.bump();
-        let kind = if self.eat("=") {
+        let kind = if self.at("..=") {
             K::PatternRangeInclusive
         } else {
             K::PatternRange
         };
+        self.bump();
         let bound = self.start();
         if self.eat("-") {
             if self.token().kind != TokenKind::Integer {
@@ -3651,6 +3712,10 @@ fn proof_binding(name: Span, condition: &Node, mut block: Node) -> Node {
     block.children.insert(0, binding);
     block
 }
+
+/// Binding power of `..` and `..=`: looser than arithmetic (10), level with shifts (9), and tighter
+/// than comparison (8).
+const RANGE_BINDING: u8 = 9;
 
 fn infix(op: &str, proposition: bool) -> Option<(u8, u8)> {
     if matches!(op, "->" | "→" | "\\to") && proposition {

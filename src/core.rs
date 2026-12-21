@@ -547,6 +547,8 @@ enum FunctionValue {
         start: Atom,
         stop: Atom,
         step: Atom,
+        /// `a..=b` counts b too. It stops without stepping past b, so b may be the largest Int.
+        inclusive: bool,
     },
     Named,
     /// A call with some arguments left open. A bound method value such as `c.increment`
@@ -1186,6 +1188,7 @@ impl<'a> Compiler<'a> {
             K::Index => {
                 let base = self.types[module].get(&node.children[0].span);
                 let sliced = node.children[1].kind == K::Slice
+                    || matches!(node.children[1].kind, K::Range | K::RangeInclusive)
                     || node.children[1]
                         .descendants()
                         .any(|part| part.kind == K::Slice);
@@ -6610,7 +6613,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.function_value(node)
             }
             K::Group | K::Argument => self.expression(&node.children[0]),
+            K::Range | K::RangeInclusive => self.range_value(node),
             K::Index => {
+                if matches!(node.children[1].kind, K::Range | K::RangeInclusive) {
+                    return self.range_slice_value(node);
+                }
                 if crate::types::is_variable(&self.ty(&node.children[0])) {
                     return self.variable_index_value(node);
                 }
@@ -9753,11 +9760,18 @@ impl<'a, 'b> Builder<'a, 'b> {
             } else {
                 (sequence, vec![])
             };
-        if let Some(FunctionValue::Range { start, stop, step }) = collection.callable.as_deref() {
+        if let Some(FunctionValue::Range {
+            start,
+            stop,
+            step,
+            inclusive,
+        }) = collection.callable.as_deref()
+        {
             let start = start.clone();
             let stop = stop.clone();
             let step = step.clone();
-            return self.range_loop(start, stop, step, steps, node, &mut body);
+            let inclusive = *inclusive;
+            return self.range_loop(start, stop, step, inclusive, steps, node, &mut body);
         }
         let collection = self.freeze(collection, node)?;
         // A String loops over its characters, as the List that split("") makes (chosen 2026-11-08).
@@ -9917,6 +9931,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         start: Atom,
         stop: Atom,
         step: Atom,
+        inclusive: bool,
         steps: Vec<SequenceStep>,
         node: &Node,
         body: &mut F,
@@ -9935,7 +9950,52 @@ impl<'a, 'b> Builder<'a, 'b> {
             Rhs::Copy(start),
             self.location(node),
         ));
+        // An inclusive range ends with a flag, not by stepping past its last value, so a stop of
+        // the largest Int cannot overflow.
+        let more = inclusive.then(|| {
+            let more = self.local(Ty::Bool, false, false);
+            self.code.push(Statement::Set(
+                more,
+                Rhs::Copy(Atom::Bool(true)),
+                self.location(node),
+            ));
+            more
+        });
         let (condition, condition_code) = self.isolated(|builder| {
+            if let Some(more) = more {
+                let ascending = builder.temporary(
+                    Ty::Bool,
+                    Rhs::Binary("<=".into(), Ty::Int, Atom::Slot(current), stop.clone()),
+                    node,
+                );
+                let condition = builder.local(Ty::Bool, false, false);
+                builder.code.push(Statement::Set(
+                    condition,
+                    Rhs::Copy(Atom::Bool(false)),
+                    builder.location(node),
+                ));
+                builder.code.push(Statement::If(
+                    Atom::Slot(more),
+                    vec![Statement::If(
+                        ascending.atom,
+                        vec![Statement::Set(
+                            condition,
+                            Rhs::Copy(Atom::Bool(true)),
+                            builder.location(node),
+                        )],
+                        vec![],
+                    )],
+                    vec![],
+                ));
+                return Ok(Value {
+                    keepalive: BTreeSet::new(),
+                    native: Ty::Bool,
+                    atom: Atom::Slot(condition),
+                    ty: Type::named("Bool"),
+                    temporary: true,
+                    callable: None,
+                });
+            }
             let positive = builder.temporary(
                 Ty::Bool,
                 Rhs::Binary(">".into(), Ty::Int, step.clone(), Atom::Int(0)),
@@ -10021,11 +10081,37 @@ impl<'a, 'b> Builder<'a, 'b> {
             Ok(Value::unit())
         })?;
         self.loops.pop();
-        let step_code = vec![Statement::Set(
-            current,
-            Rhs::Binary("+".into(), Ty::Int, Atom::Slot(current), step),
-            self.location(node),
-        )];
+        let step_code = match more {
+            Some(more) => {
+                let (_, code) = self.isolated(|builder| {
+                    let last = builder.temporary(
+                        Ty::Bool,
+                        Rhs::Binary("==".into(), Ty::Int, Atom::Slot(current), stop.clone()),
+                        node,
+                    );
+                    builder.code.push(Statement::If(
+                        last.atom,
+                        vec![Statement::Set(
+                            more,
+                            Rhs::Copy(Atom::Bool(false)),
+                            builder.location(node),
+                        )],
+                        vec![Statement::Set(
+                            current,
+                            Rhs::Binary("+".into(), Ty::Int, Atom::Slot(current), step.clone()),
+                            builder.location(node),
+                        )],
+                    ));
+                    Ok(Value::unit())
+                })?;
+                code
+            }
+            None => vec![Statement::Set(
+                current,
+                Rhs::Binary("+".into(), Ty::Int, Atom::Slot(current), step),
+                self.location(node),
+            )],
+        };
         self.code.push(Statement::Loop {
             id: loop_id,
             condition: condition_code,
@@ -11523,6 +11609,130 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.compiler
             .trait_instance_for(&self.ty(node), &id)
             .is_some()
+    }
+    /// `a..b` and `a..=b` build the lazy sequence that `range(a, b)` builds, with no allocation.
+    fn range_value(&mut self, node: &Node) -> Result<Value> {
+        let start = self.expression(&node.children[0])?;
+        let stop = self.expression(&node.children[1])?;
+        let start = self.temporary(Ty::Int, Rhs::Copy(start.atom), node);
+        let stop = self.temporary(Ty::Int, Rhs::Copy(stop.atom), node);
+        let step = self.temporary(Ty::Int, Rhs::Copy(Atom::Int(1)), node);
+        Ok(Value {
+            keepalive: BTreeSet::new(),
+            native: Ty::Unit,
+            atom: Atom::Unit,
+            ty: self.ty(node),
+            temporary: true,
+            callable: Some(Box::new(FunctionValue::Range {
+                start: start.atom,
+                stop: stop.atom,
+                step: step.atom,
+                inclusive: node.kind == K::RangeInclusive,
+            })),
+        })
+    }
+    /// `xs[a..b]` runs the same code as `xs.slice(a, b)`. A missing start is 0, and a missing end
+    /// is the largest Int, which clamps to the end of the value.
+    fn range_slice_value(&mut self, node: &Node) -> Result<Value> {
+        let owner_node = &node.children[0];
+        let range = &node.children[1];
+        let base = match self.ty(owner_node) {
+            Type::Borrow(inner) | Type::StoredView(inner) => *inner,
+            other => other,
+        };
+        let owner = self.expression(owner_node)?;
+        let start = match range.children[0].kind {
+            K::Hole => Atom::Int(0),
+            _ => self.expression(&range.children[0])?.atom,
+        };
+        let stop = match range.children[1].kind {
+            K::Hole => Atom::Int(i64::MAX),
+            _ if range.kind == K::RangeInclusive => {
+                let end = self.expression(&range.children[1])?.atom;
+                self.inclusive_stop(end, node)
+            }
+            _ => self.expression(&range.children[1])?.atom,
+        };
+        if base == Type::named("Bytes") {
+            let owner = self.borrow_value(owner);
+            return Ok(self.temporary(
+                Ty::String,
+                Rhs::Builtin(
+                    "system.bytes.slice".into(),
+                    Ty::String,
+                    vec![owner.atom, start, stop],
+                ),
+                node,
+            ));
+        }
+        if base == Type::named("String") {
+            let owner = self.borrow_value(owner);
+            return Ok(self.temporary(
+                Ty::String,
+                Rhs::Builtin(
+                    "substring".into(),
+                    Ty::String,
+                    vec![owner.atom, start, stop],
+                ),
+                node,
+            ));
+        }
+        if matches!(&base, Type::Named(name, args) if name == "List" && args.len() == 1) {
+            let owner = self.borrow_value(owner);
+            let (Ty::Record(list) | Ty::Ref(list)) = owner.native else {
+                return self.unsupported(node, "this slice");
+            };
+            return Ok(self.temporary(
+                Ty::Record(list),
+                Rhs::Builtin(
+                    format!("listShape.slice.{list}"),
+                    Ty::Unit,
+                    vec![owner.atom, start, stop],
+                ),
+                node,
+            ));
+        }
+        // A class with slice(start, end) takes the two bounds as an ordinary method call.
+        let receiver = self.freeze(owner, owner_node)?;
+        let bound = |atom: Atom| Value {
+            keepalive: BTreeSet::new(),
+            native: Ty::Int,
+            atom,
+            ty: Type::named("Int"),
+            temporary: false,
+            callable: None,
+        };
+        let result = self.ty(node);
+        self.method_call(
+            receiver,
+            "slice",
+            vec![bound(start), bound(stop)],
+            result,
+            node,
+        )
+    }
+    /// The exclusive stop for `..=end`: end + 1, except that the largest Int stays itself.
+    fn inclusive_stop(&mut self, end: Atom, node: &Node) -> Atom {
+        let stop = self.local(Ty::Int, false, false);
+        let largest = self.temporary(
+            Ty::Bool,
+            Rhs::Binary("==".into(), Ty::Int, end.clone(), Atom::Int(i64::MAX)),
+            node,
+        );
+        self.code.push(Statement::If(
+            largest.atom,
+            vec![Statement::Set(
+                stop,
+                Rhs::Copy(Atom::Int(i64::MAX)),
+                self.location(node),
+            )],
+            vec![Statement::Set(
+                stop,
+                Rhs::Binary("+".into(), Ty::Int, end, Atom::Int(1)),
+                self.location(node),
+            )],
+        ));
+        Atom::Slot(stop)
     }
     /// `a[k]` on a class that has Indexable[Key, Item] reads through at(k).
     fn indexable_read(&mut self, node: &Node) -> Result<Value> {
@@ -14628,6 +14838,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                         start: start.atom,
                         stop: stop.atom,
                         step: step.atom,
+                        inclusive: false,
                     })),
                 });
             }

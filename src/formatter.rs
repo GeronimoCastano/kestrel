@@ -449,6 +449,7 @@ fn continues(current: &[Element], next: Option<&Element>) -> bool {
             | "≤"
             | "≥"
             | ".."
+            | "..="
     )
 }
 
@@ -954,8 +955,6 @@ fn elements_doc_inner(elements: &[Element], allow_force: bool) -> Doc {
                 let prefix = is_prefix(&atom.text, previous.as_ref(), at_start);
                 let postfix = matches!(atom.text.as_str(), "?" | "++" | "--");
                 let colon_after_parameters = atom.text == ":" && after_parameter_group;
-                let range_equal =
-                    atom.text == "=" && previous.as_ref().is_some_and(|prev| prev.text == "..");
                 after_parameter_group = false;
                 if atom.text == "else"
                     && previous
@@ -980,14 +979,11 @@ fn elements_doc_inner(elements: &[Element], allow_force: bool) -> Doc {
                 }
                 value.push_str(&atom.text);
                 current.push(text(value));
-                let tight_after = atom.text == ".."
-                    || (atom.text == "="
-                        && previous.as_ref().is_some_and(|prev| prev.text == ".."));
+                let tight_after = matches!(atom.text.as_str(), ".." | "..=");
                 if let Some(precedence) = break_precedence(&atom.text)
                     && !prefix
                     && !postfix
                     && !colon_after_parameters
-                    && !range_equal
                 {
                     current.push(Doc::Break(precedence));
                     after_break = true;
@@ -1258,11 +1254,14 @@ fn needs_space(
     }
     if matches!(
         value,
-        ")" | "]" | "," | ";" | "." | "?." | ".." | "?" | "ᶜ" | "++" | "--"
+        ")" | "]" | "," | ";" | "." | "?." | ".." | "..=" | "?" | "ᶜ" | "++" | "--"
     ) {
         return false;
     }
-    if matches!(previous.text.as_str(), "(" | "[" | "." | "?." | "..") {
+    if matches!(
+        previous.text.as_str(),
+        "(" | "[" | "." | "?." | ".." | "..="
+    ) {
         return false;
     }
     if previous.postfix {
@@ -2016,6 +2015,14 @@ mod construct_tests {
         same(
             "let r := 1..9\nlet p := 0..=9\n",
             "let r := 1..9\nlet p := 0..=9\n",
+        );
+    }
+
+    #[test]
+    fn range_slices_and_open_ends_stay_tight() {
+        same(
+            "let a := xs[1 ..= 3]\nlet b := xs[..=n - 1]\nlet c := xs[2..]\nlet d := xs[..]\nlet e := 0 .. n\n",
+            "let a := xs[1..=3]\nlet b := xs[..=n - 1]\nlet c := xs[2..]\nlet d := xs[..]\nlet e := 0..n\n",
         );
     }
 

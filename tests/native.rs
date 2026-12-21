@@ -6661,6 +6661,96 @@ print(seen)
 }
 
 #[test]
+fn range_operators_run_like_the_range_builtin() {
+    prints(
+        r#"
+function main() {
+    for (i in 0..3) { print(i) }
+    for (i in 0..=3) { print(i) }
+    for (i in 5..3) { print("never") }
+    for (i in 5..=4) { print("never") }
+    for (i in 9223372036854775806..=9223372036854775807) { print(i) }
+    let n := 4
+    for (i in 0..n - 1) { print(i) }
+    print((0..5).map(x => x * 2).toList())
+    print((0..=4).filter(x => x % 2 == 0).toList())
+    print([x * x for x in 1..=3])
+    let r := 2..5
+    print(r.map(x => x + 100).toList())
+}
+main()
+"#,
+        "0\n1\n2\n0\n1\n2\n3\n9223372036854775806\n9223372036854775807\n0\n1\n2\n[0, 2, 4, 6, 8]\n[0, 2, 4]\n[1, 4, 9]\n[102, 103, 104]\n",
+    );
+}
+
+#[test]
+fn range_slices_match_the_slice_method() {
+    prints(
+        r#"
+function main() {
+    let xs := [10, 20, 30, 40, 50]
+    print(xs[1..3])
+    print(xs[1..=3])
+    print(xs[..3])
+    print(xs[2..])
+    print(xs[..])
+    print(xs[-2..])
+    print(xs[3..99])
+    print(xs[..=9223372036854775807])
+    print(xs[4..=2])
+    print(xs[0..=0])
+    print("h\u00e9llo"[1..3])
+    print("h\u00e9llo"[..=1])
+    print("hello"[-3..])
+    print(xs[1..3] == xs.slice(1, 3))
+}
+main()
+"#,
+        "[20, 30]\n[20, 30, 40]\n[10, 20, 30]\n[30, 40, 50]\n[10, 20, 30, 40, 50]\n[40, 50]\n[40, 50]\n[10, 20, 30, 40, 50]\n[]\n[10]\nél\nhé\nllo\ntrue\n",
+    );
+}
+
+#[test]
+fn range_slices_take_bytes_and_classes_with_a_slice_method() {
+    prints(
+        r#"
+class Window(public final items : List[Int]) {
+    public function slice(start : Int, stop : Int) : Window = Window(this.items.slice(start, stop))
+}
+function main() : Int or Error with Effects {
+    let data := Bytes([0, 255, 195, 169])?
+    print(data[1..3].toHex())
+    print(data[..=1].toHex())
+    print(data[2..].toHex())
+    let w := Window([1, 2, 3, 4, 5])
+    print(w[1..3].items)
+    print(w[..=1].items)
+    print(w[3..].items)
+    0
+}
+let _ := main()
+"#,
+        "ffc3\n00ff\nc3a9\n[2, 3]\n[1, 2]\n[4, 5]\n",
+    );
+}
+
+#[test]
+fn range_precedence_groups_arithmetic_inside_the_bounds() {
+    prints(
+        r#"
+function main() {
+    let n := 3
+    for (i in 1..1 + 2) { print(i) }
+    for (i in 0..n * 2) { print(i) }
+}
+main()
+"#,
+        "1\n2\n0\n1\n2\n3\n4\n5\n",
+    );
+}
+
+#[test]
 fn to_array_copies_a_list_or_lazy_traversal_once_into_an_array() {
     prints(
         r#"
