@@ -832,6 +832,21 @@ fn constructor_fields_declare_private_class_state() {
 }
 
 #[test]
+fn list_errors_say_what_to_use() {
+    let hint = |source: &str| {
+        let shown = checked(source).diagnostics;
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].code, "E_UNKNOWN_MEMBER");
+        shown[0].hint.clone().unwrap_or_default()
+    };
+    for name in ["append", "push", "add"] {
+        assert!(hint(&format!("let xs := [1, 2]\nxs.{name}(3)")).contains("xs + [value]"));
+    }
+    let job = "class Job { new() { } }\nlet jobs := [Job()]\n";
+    assert!(hint(&format!("{job}jobs.at(0)")).contains("for loop"));
+}
+
+#[test]
 fn argument_errors_name_the_mistake() {
     let explain = |source: &str| {
         let shown = checked(source)

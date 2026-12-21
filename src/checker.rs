@@ -13682,11 +13682,20 @@ impl Checker<'_> {
             return self.extension_member(node, &receiver, symbol.ty);
         }
         if receiver != Type::Invalid {
+            let hint = match name.as_str() {
+                "append" | "push" | "add" if base_name(&receiver) == Some("List") => {
+                    "A List never changes. Make a longer one with `xs = xs + [value]`, or grow an Array with append."
+                }
+                "at" | "get" if base_name(&receiver) == Some("List") => {
+                    "at and get read a List whose items copy. Visit items that move with a for loop."
+                }
+                _ => "Check the member name and the receiver's declared traits.",
+            };
             self.error(
                 node,
                 "E_UNKNOWN_MEMBER",
                 format!("{receiver} has no accessible member `{name}`."),
-                "Check the member name and the receiver's declared traits.",
+                hint,
             );
         }
         Type::Invalid
