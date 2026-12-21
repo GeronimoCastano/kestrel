@@ -813,8 +813,34 @@ let p := Panel(sq)      // fine: sq lives longer than p
 - Parameters borrow by default, so reading needs no `&`. `move` takes ownership.
 - A field that stores a borrow says so in its type, as in `&Square`. A borrow cannot outlive its owner.
 - Many parts can read a value at once. Only one part can change it at a time.
+- A call can read a copyable value from a place that the same call borrows with `mut`. The call takes its own copy when it reads the argument, so the callee gets the value from before the call. Copyable values are String, Bytes, List, Map, Set, SortedSet, numbers, Bool, and records, tuples, enums and Options made only of these.
+- A call still refuses two arguments that name the same place when one of them is `mut`, as in `bump(s.id, s.id)`. It also refuses a class instance, Array or MutMap read beside a `mut` borrow of its owner, with `E_BORROW_CONFLICT`. Pass distinct objects in those cases.
 - No lifetime names are written. The compiler works them out.
 - Two values that point at each other (a cycle) are refused.
+
+```kestrel
+class Page {
+    public var id : String
+    new(id : String) {
+        this.id = id
+    }
+}
+
+class Site {
+    public var page : Page
+    new() {
+        this.page = Page("home")
+    }
+}
+
+function reopen(mut page : Page, id : String) : void {
+    page.id = id + "!"
+}
+
+let site := Site()
+reopen(site.page, site.page.id)    // id is read as "home" before reopen runs
+print(site.page.id)                // home!
+```
 
 ## Tests
 
