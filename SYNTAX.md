@@ -138,6 +138,21 @@ let quotient := 7.checkedDivide(0)     // Int or Error
 - `Int` is 64-bit and fast. `BigInt` holds numbers of any size.
 - Overflow and division by zero stop the program. The `checked` versions return `Int or Error`.
 
+### Bases
+
+```kestrel
+print(0b1010)                          // 10
+print(0b1111_0000)                     // 240
+print((255).toHex())                   // ff
+print((-5).toBin())                    // -101
+print(parseInt("ff", 16)?)             // 255
+print(parseInt("zz", 36)?)             // 1295
+```
+
+- `0b` starts a binary literal, which uses the digits 0 and 1. `0x` starts a hexadecimal literal. Both allow single underscores between digits. A value too wide for its type gets the same range error as a decimal literal. `0b` with no digits, or with any digit other than 0 or 1, is an error.
+- `toBin()` and `toHex()` return lowercase digits with no prefix and no padding. They match `f"{n:b}"` and `f"{n:x}"`. A negative number keeps its minus sign, so `(-255).toHex()` is `-ff`, and the smallest Int gives `-8000000000000000`.
+- `parseInt(text, radix)` reads any radix from 2 to 36, in either letter case, after an optional `+` or `-`. `parseInt(text)` reads decimal. Bad digits, empty text, overflow and a radix outside 2 to 36 each return an Error.
+
 ### Units
 
 ```kestrel
