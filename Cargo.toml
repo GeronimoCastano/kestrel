@@ -1,6 +1,6 @@
 [package]
 name = "kestrel"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 description = "Kestrel compiler and native session"
 publish = false

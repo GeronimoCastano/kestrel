@@ -4,7 +4,7 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
-## Unreleased
+## 0.9.0 - 2026-12-21
 
 - An `if` expression may break the line before `then`, as it already could
   before `else`: `if a && b` on one line and `then 1 else 2` on the next.
