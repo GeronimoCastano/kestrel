@@ -2504,6 +2504,8 @@ impl<'a> Parser<'a> {
         let proof = self.proof_name();
         let cond = self.expr(0, false)?;
         let mut children = vec![cond.clone()];
+        // Like `else`, `then` may start a line: no statement begins with it.
+        self.soft();
         if self.eat("then") {
             if let Some(name) = proof {
                 self.diagnostics.push(
@@ -2520,7 +2522,6 @@ impl<'a> Parser<'a> {
             self.expect("else")?;
             children.push(self.expr(0, true)?);
         } else {
-            self.soft();
             let mut body = self.block()?;
             if let Some(name) = proof {
                 body = proof_binding(name, &cond, body);

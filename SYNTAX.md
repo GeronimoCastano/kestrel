@@ -338,6 +338,7 @@ function firstNegative(xs : List[double]) : double {
 ```
 
 - `if` has two forms: `if c then a else b` for one line, and `if c { ... } else { ... }` for blocks.
+- A long `if` expression may break before `then` or `else`, or after `then`, `else` or an operator. Any other line break ends the expression.
 - `for`, `while`, `break`, `continue`, and `return` are statements.
 
 ## Platform variants
