@@ -3219,6 +3219,27 @@ impl<'a> Checker<'a> {
             function.parameters = parameters;
             Type::Function(function)
         };
+        // parseInt(text) reads decimal; parseInt(text, radix) reads radix 2 to 36. Two
+        // forms, not a default, so `parseInt` as a function value keeps its one-argument type.
+        let parse_int_function = |parameters: Vec<Parameter>| {
+            let Type::Function(mut function) = Type::function(
+                parameters
+                    .iter()
+                    .map(|parameter| parameter.ty.clone())
+                    .collect(),
+                Type::union(Type::named("Int"), Type::named("Error")),
+            ) else {
+                unreachable!()
+            };
+            function.parameters = parameters;
+            Type::Function(function)
+        };
+        let text_parameter = Parameter {
+            name: Some("text".into()),
+            ty: Type::named("String"),
+            default: false,
+            passing: Passing::Borrow,
+        };
         let items = [
             ("isCancelled", Type::function(vec![], Type::named("Bool"))),
             (
@@ -3227,10 +3248,16 @@ impl<'a> Checker<'a> {
             ),
             (
                 "parseInt",
-                Type::function(
-                    vec![Type::named("String")],
-                    Type::union(Type::named("Int"), Type::named("Error")),
-                ),
+                Type::Overloaded(vec![
+                    match parse_int_function(vec![text_parameter.clone()]) {
+                        Type::Function(function) => function,
+                        _ => unreachable!(),
+                    },
+                    match parse_int_function(vec![text_parameter, int_parameter("radix")]) {
+                        Type::Function(function) => function,
+                        _ => unreachable!(),
+                    },
+                ]),
             ),
             (
                 "parseDouble",

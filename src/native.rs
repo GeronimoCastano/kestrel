@@ -1746,6 +1746,10 @@ impl Emitter<'_> {
                         let Ty::Record(id) = ty else { unreachable!() };
                         format!("k_checked_{name}_{id}({}, {})", args[0], args[1])
                     }
+                    "parseInt" if args.len() == 2 => {
+                        let Ty::Record(id) = ty else { unreachable!() };
+                        format!("k_checked_parseIntRadix_{id}({}, {})", args[0], args[1])
+                    }
                     "parseInt" | "parseNat" | "parseDouble" | "parseBigInt" | "checkedToInt" => {
                         let Ty::Record(id) = ty else { unreachable!() };
                         format!("k_checked_{name}_{id}({})", args[0])
@@ -4439,6 +4443,7 @@ fn emit_checked_operations(program: &Program, output: &mut String) {
             continue;
         }
         writeln!(output, "static KRecord_{id} k_checked_parseInt_{id}(KString text) {{ int64_t result; if (!k_parse_int_value(text,&result)) return k_aggregate_{id}_{error}(k_runtime_error(2,k_string_concat((KString) {{ \"Cannot parse Int: \", 18, NULL }},text))); return k_aggregate_{id}_{success}(result); }}").unwrap();
+        writeln!(output, "static KRecord_{id} k_checked_parseIntRadix_{id}(KString text, int64_t radix) {{ int64_t result; if (radix < 2 || radix > 36) {{ char message[80]; int length = snprintf(message, sizeof message, \"Cannot parse Int: radix %lld is outside 2 to 36.\", (long long)radix); return k_aggregate_{id}_{error}(k_runtime_error(2,k_string_bytes(message, (size_t)length))); }} if (!k_parse_int_radix_value(text,radix,&result)) return k_aggregate_{id}_{error}(k_runtime_error(2,k_string_concat((KString) {{ \"Cannot parse Int: \", 18, NULL }},text))); return k_aggregate_{id}_{success}(result); }}").unwrap();
         writeln!(output, "static KRecord_{id} k_checked_checkedToInt_{id}(double value) {{ if (!isfinite(value) || value < -9223372036854775808.0 || value >= 9223372036854775808.0 || trunc(value) != value) return k_aggregate_{id}_{error}(k_runtime_error(0,(KString) {{ \"Expected an in-range whole Int\", 30, NULL }})); return k_aggregate_{id}_{success}((int64_t)value); }}").unwrap();
         for (name, expression, message) in [
             (
