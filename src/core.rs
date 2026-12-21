@@ -575,6 +575,15 @@ enum IterationOwner {
     Collection(usize, Atom, Atom),
     Step(Atom),
 }
+/// The bounds of a range loop: the first value, the stop, the step, and whether the stop
+/// is included.
+struct RangeBounds {
+    start: Atom,
+    stop: Atom,
+    step: Atom,
+    inclusive: bool,
+}
+
 impl Value {
     fn unit() -> Self {
         Self {
@@ -9767,11 +9776,13 @@ impl<'a, 'b> Builder<'a, 'b> {
             inclusive,
         }) = collection.callable.as_deref()
         {
-            let start = start.clone();
-            let stop = stop.clone();
-            let step = step.clone();
-            let inclusive = *inclusive;
-            return self.range_loop(start, stop, step, inclusive, steps, node, &mut body);
+            let bounds = RangeBounds {
+                start: start.clone(),
+                stop: stop.clone(),
+                step: step.clone(),
+                inclusive: *inclusive,
+            };
+            return self.range_loop(bounds, steps, node, &mut body);
         }
         let collection = self.freeze(collection, node)?;
         // A String loops over its characters, as the List that split("") makes (chosen 2026-11-08).
@@ -9928,10 +9939,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
     fn range_loop<F>(
         &mut self,
-        start: Atom,
-        stop: Atom,
-        step: Atom,
-        inclusive: bool,
+        bounds: RangeBounds,
         steps: Vec<SequenceStep>,
         node: &Node,
         body: &mut F,
@@ -9939,6 +9947,12 @@ impl<'a, 'b> Builder<'a, 'b> {
     where
         F: FnMut(&mut Self, Value, Option<IterationOwner>) -> Result<()>,
     {
+        let RangeBounds {
+            start,
+            stop,
+            step,
+            inclusive,
+        } = bounds;
         self.scopes.push(Scope {
             finalizers: vec![],
             names: BTreeMap::new(),
