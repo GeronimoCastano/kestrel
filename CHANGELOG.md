@@ -4,6 +4,12 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## Unreleased
+
+- Moving or dropping a class with 16 fields or more clears only the fields that
+  own memory. A Kestrel UI screen of 300 cards builds and draws with 10% fewer
+  instructions a frame.
+
 ## 0.9.0 - 2026-12-21
 
 - An `if` expression may break the line before `then`, as it already could
