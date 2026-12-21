@@ -14225,6 +14225,7 @@ impl Checker<'_> {
                     return function(vec![], Type::named("Int"));
                 }
                 "isPrime" => return function(vec![], Type::named("Bool")),
+                "toBin" | "toHex" => return function(vec![], Type::named("String")),
                 "gcd" | "lcm" | "mod" => {
                     return function(vec![Type::named("Int")], Type::named("Int"));
                 }

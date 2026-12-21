@@ -14853,6 +14853,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     | "clearingBit"
                     | "hasBit"
                     | "isPrime"
+                    | "toBin"
+                    | "toHex"
                     | "gcd"
                     | "lcm"
                     | "mod"

@@ -1796,6 +1796,13 @@ impl Emitter<'_> {
                     "formatInt" => {
                         format!("k_format_int((int64_t)({}), {}, {at})", args[0], args[1])
                     }
+                    // The same spelling as f"{n:x}" and f"{n:b}": lowercase, no prefix or padding.
+                    "toHex" if *input == Ty::Int => {
+                        format!("k_format_int((int64_t)({}), K_TEXT(\"x\"), {at})", args[0])
+                    }
+                    "toBin" if *input == Ty::Int => {
+                        format!("k_format_int((int64_t)({}), K_TEXT(\"b\"), {at})", args[0])
+                    }
                     "formatDouble" => format!("k_format_double({}, {})", args[0], args[1]),
                     "formatText" => format!("k_format_text({}, {})", args[0], args[1]),
                     "chr" => format!("k_string_chr({}, {at})", args[0]),
