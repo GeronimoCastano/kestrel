@@ -15,9 +15,9 @@ set -euo pipefail
 version=${1#v}
 sums=$2
 base=${3:-https://github.com/GeronimoCastano/kestrel/releases/download/v$version}
-ui_version=1.2.0
+ui_version=1.3.0
 ui_url=https://github.com/GeronimoCastano/kestrel-ui/releases/download/v$ui_version/kestrel-ui-$ui_version.tar.gz
-ui_sha=11a866f310ab1ceb84f1504a9784b971ec1d7922db290c44f05e857551df8578
+ui_sha=dcc214edb851e4f1ecac4fa7b02893e7764a53215530f0622350ca26e04ba658
 if [ -n "${4:-}" ]; then
     ui_url=file://$4
     ui_sha=$(shasum -a 256 "$4" | cut -d' ' -f1)
@@ -35,6 +35,7 @@ class Kestrel < Formula
   homepage "https://github.com/GeronimoCastano/kestrel"
   version "$version"
   license "MIT"
+$(if [ "$version" = 0.9.0 ]; then echo '  revision 1'; fi)
 
   livecheck do
     url :stable
