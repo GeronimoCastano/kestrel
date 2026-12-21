@@ -23,6 +23,9 @@ pub struct Checked {
     pub(crate) propagated_members: BTreeSet<Span>,
     /// Passing mode of each argument expression, from the selected overload.
     pub argument_modes: BTreeMap<Span, Passing>,
+    /// Reads of copyable values that a mut borrow of their owner in the same call may
+    /// change. Each takes its own reference for the call instead of being refused.
+    pub(crate) retained_reads: BTreeSet<Span>,
     /// Receiver expressions of calls to mut methods.
     pub mutated_receivers: BTreeSet<Span>,
     pub(crate) mutation_roots: BTreeMap<Span, BTreeSet<String>>,
@@ -538,6 +541,7 @@ pub(crate) fn check_in(
             static_references: BTreeMap::new(),
             static_fields: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
+            retained_reads: BTreeSet::new(),
             mutated_receivers: BTreeSet::new(),
             mutation_roots: BTreeMap::new(),
             owned_returns: BTreeSet::new(),
@@ -776,6 +780,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
             .collect(),
         propagated_members: checker.propagated_members,
         argument_modes: checker.argument_modes,
+        retained_reads: checker.retained_reads,
         mutated_receivers: checker.mutated_receivers,
         mutation_roots: checker.mutation_roots,
         owned_returns: BTreeSet::new(),
@@ -1154,6 +1159,7 @@ struct Checker<'a> {
     resolved_calls: BTreeMap<Span, ResolvedCall>,
     references: BTreeMap<Span, Reference>,
     argument_modes: BTreeMap<Span, Passing>,
+    retained_reads: BTreeSet<Span>,
     mutated_receivers: BTreeSet<Span>,
     mutation_roots: BTreeMap<Span, BTreeSet<String>>,
     place_aliases: BTreeMap<(usize, String), BTreeSet<String>>,
@@ -1317,6 +1323,7 @@ impl<'a> Checker<'a> {
             resolved_calls: BTreeMap::new(),
             references: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
+            retained_reads: BTreeSet::new(),
             mutated_receivers: BTreeSet::new(),
             mutation_roots: BTreeMap::new(),
             place_aliases: BTreeMap::new(),
@@ -2151,7 +2158,7 @@ impl<'a> Checker<'a> {
                 self.error(expression, "E_CAPTURE_TYPE", "This parameter type would erase a function's permission to change captured state.", "Use mut (...) for a mutable callback type, and mut or move before its parameter name.");
             }
         }
-        let mut accesses = vec![];
+        let mut accesses: Vec<CallAccess> = vec![];
         let callable = match node.kind {
             K::Call => node.children.first(),
             K::Pipe => node.children.get(2),
@@ -2165,7 +2172,18 @@ impl<'a> Checker<'a> {
                 self.mutated_receivers.insert(callable.children[0].span);
             }
             if let Some(place) = self.resolved_place(&callable.children[0]) {
-                accesses.push((place, function.receiver_mutates));
+                let copies = !function.receiver_mutates
+                    && function
+                        .receiver
+                        .as_deref()
+                        .is_some_and(|ty| crate::types::plain_copy(&self.inference.resolve(ty)));
+                accesses.push(CallAccess {
+                    place,
+                    exclusive: function.receiver_mutates,
+                    mutable: function.receiver_mutates,
+                    copies,
+                    span: callable.children[0].span,
+                });
             }
         } else if function.receiver_mutates
             && let Some(callable) = callable
@@ -2176,7 +2194,13 @@ impl<'a> Checker<'a> {
                 && place.len() > 1
             {
                 place.pop();
-                accesses.push((place, true));
+                accesses.push(CallAccess {
+                    place,
+                    exclusive: true,
+                    mutable: true,
+                    copies: false,
+                    span: callable.span,
+                });
             }
         }
         for (parameter, argument) in function.parameters.iter().zip(order) {
@@ -2200,17 +2224,38 @@ impl<'a> Checker<'a> {
                 let exclusive = parameter.passing == Passing::Mut
                     || parameter.passing == Passing::Move
                         && !crate::types::copies(&self.inference.resolve(ty));
-                accesses.push((place, exclusive));
+                accesses.push(CallAccess {
+                    place,
+                    exclusive,
+                    mutable: parameter.passing == Passing::Mut,
+                    copies: !exclusive && crate::types::plain_copy(&self.inference.resolve(ty)),
+                    span: expression.span,
+                });
             }
         }
-        for (index, (place, exclusive)) in accesses.iter().enumerate() {
-            if let Some((other, _)) = accesses[..index].iter().find(|(other, other_exclusive)| {
-                (*exclusive || *other_exclusive)
-                    && (place.starts_with(other) || other.starts_with(place))
-            }) {
-                self.error(node, "E_BORROW_CONFLICT", format!("This call overlaps access to `{}` and `{}`; one requires exclusive access.", render_place(other), render_place(place)), "Pass distinct objects or disjoint fields when a receiver or argument is mut or move.");
+        let mut retained = vec![];
+        for (index, access) in accesses.iter().enumerate() {
+            let mut refused = None;
+            for other in &accesses[..index] {
+                let overlap = (access.exclusive || other.exclusive)
+                    && (access.place.starts_with(&other.place)
+                        || other.place.starts_with(&access.place));
+                if !overlap {
+                    continue;
+                }
+                if let Some(read) = owned_read(other, access).or_else(|| owned_read(access, other))
+                {
+                    retained.push(read);
+                } else {
+                    refused = Some(other);
+                    break;
+                }
+            }
+            if let Some(other) = refused {
+                self.error(node, "E_BORROW_CONFLICT", format!("This call overlaps access to `{}` and `{}`; one requires exclusive access.", render_place(&other.place), render_place(&access.place)), "Pass distinct objects or disjoint fields when a receiver or argument is mut or move.");
             }
         }
+        self.retained_reads.extend(retained);
     }
 
     /// The handle and header when an Int and an opaque handle are confused, in
@@ -15102,6 +15147,29 @@ fn place_path(node: &Node, source: &SourceFile) -> Option<Vec<String>> {
         _ => None,
     }
 }
+/// One place a call touches. `exclusive` marks an access the call holds while it runs, and
+/// `mutable` marks a `mut` borrow. `copies` marks a shared read of a value that copies by
+/// sharing storage; `span` is the expression that makes the access.
+struct CallAccess {
+    place: Vec<String>,
+    exclusive: bool,
+    mutable: bool,
+    copies: bool,
+    span: Span,
+}
+
+/// A shared read of a copyable value inside a place that the same call borrows `mut`.
+/// The read takes its own reference for the call, so the callee may change the owner
+/// and still have the value it was given. Returns the span of the read.
+fn owned_read(owner: &CallAccess, read: &CallAccess) -> Option<Span> {
+    (owner.mutable
+        && !read.exclusive
+        && read.copies
+        && read.place.len() > owner.place.len()
+        && read.place.starts_with(&owner.place))
+    .then_some(read.span)
+}
+
 /// A place path as written: `xs[0].n`, not `xs.[0].n`.
 fn render_place(path: &[String]) -> String {
     let mut text = String::new();

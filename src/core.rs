@@ -3815,6 +3815,19 @@ impl<'a, 'b> Builder<'a, 'b> {
         moved.ty = source;
         moved
     }
+    /// A copyable read that the checker allowed beside a mut borrow of its owner. The call
+    /// takes its own reference when the argument is evaluated, so the owner may be
+    /// overwritten, moved or dropped while the callee still holds the value. Temporaries
+    /// and values without storage of their own need no reference.
+    fn retain_read(&mut self, value: Value, node: &Node) -> Result<Value> {
+        if value.temporary || value.callable.is_some() || !value.native.owns() {
+            return self.freeze(value, node);
+        }
+        let mut retained = self.temporary(value.native, Rhs::Copy(value.atom), node);
+        retained.ty = value.ty;
+        retained.keepalive = value.keepalive;
+        Ok(retained)
+    }
     fn freeze(&mut self, value: Value, node: &Node) -> Result<Value> {
         if matches!(value.native, Ty::Record(_) | Ty::Boxed(_) | Ty::DynBox(_))
             && !crate::types::copies(&value.ty)
@@ -10376,6 +10389,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     && (value.temporary || self.consume_receiver == Some(receiver.span))
                 {
                     value
+                } else if self.checked().retained_reads.contains(&receiver.span) {
+                    self.retain_read(value, receiver)?
                 } else {
                     self.freeze(value, receiver)?
                 },
@@ -10430,6 +10445,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.temporary(native, Rhs::Take(value.atom), expression)
             } else if mutable.contains(span) {
                 self.borrow_value(value)
+            } else if self.checked().retained_reads.contains(&expression.span) {
+                self.retain_read(value, expression)?
             } else {
                 self.freeze(value, expression)?
             };

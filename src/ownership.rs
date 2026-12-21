@@ -2916,7 +2916,11 @@ impl Pass<'_> {
             Ctx::Borrow
         };
         let mut value = self.eval(node, ctx);
-        if (matches!(self.type_of(node.span), Some(Type::Named(name, _)) if matches!(name.as_str(),"List"|"Map"|"Set"|"SortedSet"))
+        // The checker let this copyable read stand beside a mut borrow of its owner. The
+        // call takes its own reference, so the read holds no loan on the owner.
+        if self.checked.retained_reads.contains(&node.span) {
+            value = Value::owned(true);
+        } else if (matches!(self.type_of(node.span), Some(Type::Named(name, _)) if matches!(name.as_str(),"List"|"Map"|"Set"|"SortedSet"))
             || self.type_of(node.span).is_some_and(callable_type) && value.loans.is_empty())
             && value.place.is_none()
         {
@@ -3159,6 +3163,13 @@ impl Pass<'_> {
                 } else {
                     receiver_place = self.place_of(base);
                     let value = self.eval(base, Ctx::Borrow);
+                    // A copyable receiver that the checker let stand beside a mut borrow
+                    // of its owner is an owned copy for the call (see `argument`).
+                    let value = if self.checked.retained_reads.contains(&base.span) {
+                        Value::owned(true)
+                    } else {
+                        value
+                    };
                     // A record update with a field that cannot copy hands the receiver over.
                     if self.record_update_moves(node.span) {
                         self.take(base.span, &value);
