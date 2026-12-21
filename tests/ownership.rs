@@ -1500,3 +1500,65 @@ fn question_mark_on_a_borrowed_option_field_refuses_moving_the_child_out() {
         "E_MOVE_BORROWED",
     );
 }
+
+const SITE: &str = "class Page {\npublic var id : String\npublic var tags : List[String]\nnew(id : String) {this.id = id\nthis.tags = [\"news\"]}\npublic mut function rename(label : String) : void {this.id = label}\n}\nclass Site {\npublic var page : Page\nnew() {this.page = Page(\"home\")}\n}\nfunction reopen(mut page : Page, id : String, tags : List[String]) : void {page.id = id\npage.tags = tags}\nfunction retitle(mut page : Page, move id : String) : void {page.id = id}\nlet site := Site()\n";
+fn with_site(code: &str) -> String {
+    format!("{SITE}{code}")
+}
+
+#[test]
+fn copyable_reads_beside_a_mut_owner_are_allowed() {
+    good(&with_site(
+        "reopen(site.page, site.page.id, site.page.tags)",
+    ));
+    good(&with_site("site.page.rename(site.page.id)"));
+    good(&with_site(
+        "let id := site.page.id\nreopen(site.page, id, site.page.tags)",
+    ));
+    good(&with_site(
+        "reopen(tags = site.page.tags, id = site.page.id, page = site.page)",
+    ));
+    good(&with_site("retitle(site.page, site.page.id)"));
+}
+
+#[test]
+fn copyable_reads_that_name_the_mut_place_itself_stay_refused() {
+    refuses(
+        &with_site(
+            "function both(mut id : String, other : String) : void {}\nboth(site.page.id, site.page.id)",
+        ),
+        "E_BORROW_CONFLICT",
+    );
+    refuses(
+        &with_site(
+            "function two(mut page : Page, mut id : String) : void {}\ntwo(site.page, site.page.id)",
+        ),
+        "E_BORROW_CONFLICT",
+    );
+}
+
+#[test]
+fn moving_an_owner_keeps_refusing_reads_of_its_fields() {
+    refuses(
+        &with_site(
+            "function own(move page : Page, id : String) : void {}\nown(site.page, site.page.id)",
+        ),
+        "E_BORROW_CONFLICT",
+    );
+}
+
+#[test]
+fn class_array_and_mutmap_reads_beside_a_mut_owner_stay_refused() {
+    refuses(
+        "class Node {\npublic var n : Int\nnew() {this.n = 0}\n}\nclass Tree {\npublic var child : Node\nnew() {this.child = Node()}\n}\nfunction swap(mut t : Tree, node : Node) : void {}\nlet t := Tree()\nswap(t, t.child)",
+        "E_BORROW_CONFLICT",
+    );
+    refuses(
+        "class Bag {\npublic var items : Array[String]\nnew() {this.items = Array.generate(1, i => \"x\")}\n}\nfunction fill(mut b : Bag, items : Array[String]) : void {}\nlet b := Bag()\nfill(b, b.items)",
+        "E_BORROW_CONFLICT",
+    );
+    refuses(
+        "class Holder {\npublic var m : MutMap[String, Int]\nnew() {this.m = MutMap()}\n}\nfunction fill(mut h : Holder, m : MutMap[String, Int]) : void {}\nlet h := Holder()\nfill(h, h.m)",
+        "E_BORROW_CONFLICT",
+    );
+}

@@ -9445,3 +9445,337 @@ scope {
         "compatible\n64\n64\ntrue\n1\n0\n10\ntrue\n36\n",
     );
 }
+
+#[test]
+fn copyable_reads_beside_mut_arguments_keep_the_value_at_evaluation() {
+    prints(
+        include_str!("../testdata/language/59-copyable-reads-beside-mut.kes"),
+        "home!\n1\nhome!?\n",
+    );
+    prints(
+        r#"
+class S {public var id : String
+new() {this.id = "a"}}
+function open(mut s : S, id : String) : void {s.id = id + "!"}
+let s := S()
+open(s, s.id)
+print(s.id)
+let id := s.id
+open(s, id)
+print(s.id)
+s.id |> open(s, _)
+print(s.id)
+"#,
+        "a!\na!!\na!!!\n",
+    );
+    prints(
+        r#"
+class S {public var id : String
+new() {this.id = "a"}}
+function take(mut s : S, move id : String) : void {s.id = id + "!"}
+let s := S()
+take(s, s.id)
+print(s.id)
+"#,
+        "a!\n",
+    );
+}
+
+#[test]
+fn copyable_reads_keep_their_values_across_several_names_and_defaults() {
+    prints(
+        r#"
+class S {public var id : String
+public var name : String
+new() {this.id = "a"
+this.name = "n"}}
+function mix(mut s : S, a : String, b : String) : void {s.id = a + b
+s.name = b + a}
+let s := S()
+mix(s, s.id, s.name)
+print(s.id)
+print(s.name)
+mix(s, s.name, s.id)
+print(s.id)
+print(s.name)
+mix(b = s.id, a = s.id, s = s)
+print(s.id)
+"#,
+        "an\nna\nnaan\nanna\nnaannaan\n",
+    );
+    prints(
+        r#"
+class S {public var id : String
+new() {this.id = "a"}}
+function open(mut s : S, id : String = "dflt") : void {s.id = id + "!"}
+let s := S()
+open(s)
+print(s.id)
+open(s, s.id)
+print(s.id)
+"#,
+        "dflt!\ndflt!!\n",
+    );
+}
+
+#[test]
+fn copyable_reads_keep_their_values_through_callees_loops_and_early_exits() {
+    prints(
+        r#"
+class Holder {public var last : String
+new() {this.last = ""}}
+function keep(mut h : Holder, id : String) : void {h.last = id}
+function pick(mut h : Holder, id : String) : String {
+h.last = "z"
+id
+}
+let h := Holder()
+h.last = "k"
+keep(h, h.last)
+print(h.last)
+h.last = "k2"
+print(pick(h, h.last))
+print(h.last)
+"#,
+        "k\nk2\nz\n",
+    );
+    prints(
+        r#"
+class S {public var id : String
+new() {this.id = "a"}}
+function open(mut s : S, id : String) : void {s.id = id + "!"}
+let s := S()
+for (i in range(3)) {
+open(s, s.id)
+}
+print(s.id)
+let mut n := 0
+while n < 10 {
+n = n + 1
+if n == 2 {open(s, s.id)}
+if n == 4 {break}
+}
+print(s.id)
+"#,
+        "a!!!\na!!!!\n",
+    );
+    prints(
+        r#"
+class S {public var id : String
+new() {this.id = "a"}}
+function pick(mut s : S, id : String) : String {
+s.id = "z"
+id
+}
+function three(mut s : S, a : String, n : Int) : void {s.id = a + "!"}
+function go(mut s : S) : Int or Error {
+three(s, s.id, parseInt("x")?)
+0
+}
+function fine(mut s : S) : Int or Error {
+three(s, s.id, parseInt("7")?)
+1
+}
+let s := S()
+let got := pick(s, s.id)
+print(got)
+print(s.id)
+let r := go(s)
+print(s.id)
+let ok := fine(s)
+print(s.id)
+"#,
+        "a\nz\nz\nz!\n",
+    );
+}
+
+#[test]
+fn copyable_reads_keep_their_values_through_nested_fields_methods_and_items() {
+    prints(
+        r#"
+record Page(id : String)
+class State {public var page : Page
+new() {this.page = Page("p")}}
+function open(mut s : State, id : String) : void {s.page = Page(id + "!")}
+let st := State()
+open(st, st.page.id)
+print(st.page.id)
+"#,
+        "p!\n",
+    );
+    prints(
+        r#"
+class S {public var id : String
+new() {this.id = "a"}
+public mut function open(id : String) : void {this.id = id + "!"}}
+class Outer {public var s : S
+new() {this.s = S()}}
+let s := S()
+s.open(s.id)
+print(s.id)
+let o := Outer()
+o.s.open(o.s.id)
+print(o.s.id)
+"#,
+        "a!\na!\n",
+    );
+    prints(
+        r#"
+class Chat {public var id : String
+new() {this.id = "c1"}}
+class Store {public var chats : Array[Chat]
+new() {this.chats = Array.generate(1, i => Chat())}}
+function setId(mut st : Store, id : String) : void {st.chats[0].id = id + "!"}
+function setIdAt(mut st : Store, i : Int, id : String) : void {st.chats[i].id = id + "?"}
+let store := Store()
+setId(store, store.chats[0].id)
+print(store.chats[0].id)
+let i := 0
+setIdAt(store, i, store.chats[i].id)
+print(store.chats[0].id)
+"#,
+        "c1!\nc1!?\n",
+    );
+}
+
+#[test]
+fn copyable_reads_keep_their_values_through_function_values_trait_objects_and_tasks() {
+    prints(
+        r#"
+class S {public var id : String
+new() {this.id = "a"}}
+function open(mut s : S, id : String) : void {s.id = id + "!"}
+alias Opener = (mut s : S, id : String) -> void
+let f : Opener = open
+let s := S()
+f(s, s.id)
+print(s.id)
+"#,
+        "a!\n",
+    );
+    prints(
+        r#"
+class S {public var id : String
+new() {this.id = "a"}}
+trait Opener {
+function open(mut s : S, id : String) : void
+}
+class Plain {
+has Opener
+new() {}
+public function open(mut s : S, id : String) : void {s.id = id + "?"}
+}
+function run(o : &dyn Opener, mut s : S) : void {
+o.open(s, s.id)
+}
+let s := S()
+run(Plain(), s)
+print(s.id)
+"#,
+        "a?\n",
+    );
+    prints(
+        r#"
+class S {public var id : String
+new() {this.id = "a"}}
+function open(mut s : S, id : String) : void {s.id = id + "!"}
+function size(id : String) : Int {id.length()}
+let s := S()
+scope {
+spawn open(s, s.id)
+}
+print(s.id)
+scope {
+let work := async size(s.id)
+print(await work)
+}
+print(s.id)
+"#,
+        "a!\n2\na!\n",
+    );
+}
+
+#[test]
+fn copyable_collections_tuples_and_records_keep_the_value_read() {
+    prints(
+        r#"
+record Pair(a : String, b : Int)
+class State {public var items : List[String]
+public var tags : Set[String]
+public var table : Map[String, Int]
+public var pair : (String, Int)
+public var rec : Pair
+new() {this.items = ["x", "y"]
+this.tags = Set("t", "u")
+this.table = Map("k" => 3, "j" => 7)
+this.pair = ("p", 1)
+this.rec = Pair("r", 2)}}
+function swap(mut st : State, items : List[String], tags : Set[String], table : Map[String, Int], pair : (String, Int), rec : Pair) : void with Effects {
+st.items = ["z"]
+st.tags = Set("u")
+st.table = Map("j" => 7)
+st.pair = ("q", 9)
+st.rec = Pair("s", 8)
+print(items.length())
+print(tags.length())
+print(table.length())
+print(pair)
+print(rec.a)
+}
+let st := State()
+swap(st, st.items, st.tags, st.table, st.pair, st.rec)
+print(st.items.length())
+print(st.tags.length())
+print(st.table.length())
+print(st.pair)
+print(st.rec.a)
+"#,
+        "2\n2\n2\n(p, 1)\nr\n1\n1\n1\n(q, 9)\ns\n",
+    );
+}
+
+#[test]
+fn copyable_enums_and_options_with_text_payloads_keep_the_value_read() {
+    prints(
+        r#"
+enum Shape {
+    Named(String)
+    Dot
+}
+class S {
+    public var shape : Shape
+    new() { this.shape = Named("first") }
+}
+function swap(mut s : S, shape : Shape) : void with Effects {
+    s.shape = Dot
+    match shape {
+        Named(name) => print(name),
+        Dot => print("dot"),
+    }
+}
+let s := S()
+swap(s, s.shape)
+print("ok")
+"#,
+        "first\nok\n",
+    );
+    prints(
+        r#"
+class S {
+    public var n : Option[String]
+    new() { this.n = Some("kept") }
+}
+function swap(mut s : S, n : Option[String]) : void with Effects {
+    s.n = None
+    match n {
+        Some(text) => print(text),
+        None => print("none"),
+    }
+}
+let s := S()
+swap(s, s.n)
+print("ok")
+"#,
+        "kept\nok\n",
+    );
+}

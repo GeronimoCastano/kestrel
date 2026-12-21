@@ -1,0 +1,30 @@
+class Page {
+    public var id : String
+    public var tags : List[String]
+    new(id : String) {
+        this.id = id
+        this.tags = ["news"]
+    }
+    public mut function rename(label : String) : void {
+        this.id = label + "?"
+    }
+}
+
+class Site {
+    public var page : Page
+    new() {
+        this.page = Page("home")
+    }
+}
+
+function reopen(mut page : Page, id : String, tags : List[String]) : void {
+    page.id = id + "!"
+    page.tags = tags
+}
+
+let site := Site()
+reopen(site.page, site.page.id, site.page.tags)
+print(site.page.id)
+print(site.page.tags.length())
+site.page.rename(site.page.id)
+print(site.page.id)
