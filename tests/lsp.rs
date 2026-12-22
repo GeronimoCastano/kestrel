@@ -1061,3 +1061,44 @@ fn argument_names_come_from_the_resolved_call() {
     assert_eq!(names[0]["count"], 2);
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn list_items_publish_their_errors_and_keep_the_server_answering() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "items.kes");
+    client.open(
+        &uri,
+        "function join(xs : List[Int], n : Int) : List[Int] = [..xs, if n > 0 { n }]\n",
+    );
+    assert!(client.diagnostics(&uri).is_empty());
+    // A conditional item that is still being typed is published as an error, and the
+    // server keeps answering requests afterwards.
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "function join(xs : List[Int], n : Int) : List[Int] = [..xs, if n > 0 {\n"}],
+        }),
+    );
+    assert!(!client.diagnostics(&uri).is_empty());
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 3},
+            "contentChanges": [{"text": "function join(xs : List[Int], n : Int) : List[Int] = [..xs,if n>0{n}]\n"}],
+        }),
+    );
+    let response = client.request(
+        4,
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+    );
+    // A literal with a conditional item is laid out one item to a line, as the formatter does.
+    assert_eq!(
+        response["result"][0]["newText"],
+        "function join(xs : List[Int], n : Int) : List[Int] = [\n    ..xs,\n    if n > 0 { n },\n]\n"
+    );
+    assert_eq!(client.finish(), 0);
+}

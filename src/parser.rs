@@ -2348,7 +2348,16 @@ impl<'a> Parser<'a> {
                 _ => {}
             }
         }
-        children.push(self.expr(0, true)?);
+        let element = self.list_item()?;
+        if self.at("for") && matches!(element.kind, K::Spread | K::ListIf | K::ListIfLet) {
+            self.err(
+                "E_COMPREHENSION_ELEMENT",
+                "A comprehension's element is one value, not a spread or a conditional item.",
+                "Write the element alone, and move any condition into `if` after `for`.",
+            );
+            return Err(());
+        }
+        children.push(element);
         if self.eat("for") {
             let pattern = self.value_pattern()?;
             self.expect("in")?;
@@ -2388,11 +2397,152 @@ impl<'a> Parser<'a> {
             if self.at("]") {
                 break;
             }
-            children.push(self.expr(0, true)?);
+            children.push(self.list_item()?);
             self.soft();
         }
         self.expect("]")?;
         Ok(self.node(K::List, start, children))
+    }
+
+    /// One item of a list literal. `..xs` splices an Iterable, and an `if` whose chain ends
+    /// without an else is one conditional item. Any other expression is one item.
+    fn list_item(&mut self) -> PResult {
+        let start = self.start();
+        if self.at("..") {
+            self.bump();
+            let source = self.expr(0, true)?;
+            return Ok(self.node(K::Spread, start, vec![source]));
+        }
+        if self.at("if") && self.list_chain_is_conditional() {
+            return self.list_conditional();
+        }
+        self.expr(0, true)
+    }
+
+    /// Whether the `if` at the cursor starts a conditional list item: its chain of `if` and
+    /// `if let` links ends without an else. A chain with a final else is an ordinary
+    /// expression. The scan reads brackets only and builds no nodes.
+    fn list_chain_is_conditional(&self) -> bool {
+        let mut at = self.pos;
+        loop {
+            let mut cursor = self.skip_newlines(at + 1);
+            if self.text_of(cursor) == "let" {
+                let Some(assign) = self.scan_head(self.skip_newlines(cursor + 1), ":=") else {
+                    return false;
+                };
+                cursor = assign + 1;
+            }
+            let Some(open) = self.scan_head(cursor, "{") else {
+                return false;
+            };
+            let Some(close) = self.matching_brace(open) else {
+                return false;
+            };
+            let next = self.skip_newlines(close + 1);
+            if self.text_of(next) != "else" {
+                return true;
+            }
+            let after = self.skip_newlines(next + 1);
+            if self.text_of(after) != "if" {
+                return false;
+            }
+            at = after;
+        }
+    }
+
+    /// The first `stop` token from `from` outside any brackets. The head ends early at a
+    /// separator, `then`, a closing bracket or the end of the input, and then there is none.
+    fn scan_head(&self, from: usize, stop: &str) -> Option<usize> {
+        let mut depth = 0_usize;
+        let mut index = from;
+        while index < self.tokens.len() {
+            let text = self.text_of(index);
+            if depth == 0 && text == stop {
+                return Some(index);
+            }
+            match text {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" if depth == 0 => return None,
+                ")" | "]" | "}" => depth -= 1,
+                "," | ";" | "then" if depth == 0 => return None,
+                _ => {}
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// The `}` that closes the `{` at `open`.
+    fn matching_brace(&self, open: usize) -> Option<usize> {
+        let mut depth = 0_usize;
+        for index in open..self.tokens.len() {
+            match self.text_of(index) {
+                "{" => depth += 1,
+                "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The conditional list item at the cursor and its `else if` links. The caller checked with
+    /// `list_chain_is_conditional` that the chain ends without an else.
+    fn list_conditional(&mut self) -> PResult {
+        let start = self.start();
+        self.bump();
+        let mut children = vec![];
+        let kind = if self.eat("let") {
+            children.push(self.pattern()?);
+            self.expect(":=")?;
+            children.push(self.expr(0, false)?);
+            K::ListIfLet
+        } else {
+            children.push(self.expr(0, false)?);
+            K::ListIf
+        };
+        children.push(self.list_branch()?);
+        let checkpoint = self.pos;
+        self.soft();
+        if self.eat("else") {
+            self.soft();
+            children.push(self.list_conditional()?);
+        } else {
+            self.pos = checkpoint;
+        }
+        Ok(self.node(kind, start, children))
+    }
+
+    /// The braces around the one item that a conditional list item adds.
+    fn list_branch(&mut self) -> PResult {
+        self.soft();
+        self.expect("{")?;
+        self.soft();
+        let item = self.list_item()?;
+        self.soft();
+        self.expect("}")?;
+        Ok(item)
+    }
+
+    fn text_of(&self, index: usize) -> &'a str {
+        self.tokens
+            .get(index)
+            .map_or("", |token| &self.text[token.span.range()])
+    }
+
+    fn skip_newlines(&self, mut index: usize) -> usize {
+        while self
+            .tokens
+            .get(index)
+            .is_some_and(|token| token.kind == TokenKind::Newline)
+        {
+            index += 1;
+        }
+        index
     }
 
     /// `when` also names values: the standard ODE solver passes its middle time

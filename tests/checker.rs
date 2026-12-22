@@ -3365,3 +3365,40 @@ fn ranges_take_whole_number_bounds_and_refuse_the_rest() {
         "E_SLICE_ASSIGN",
     );
 }
+
+#[test]
+fn list_items_check_conditions_splices_and_element_types() {
+    good(
+        "function join(xs : List[Int], n : Int) : List[Int] = [..xs, if n > 0 { n }, if n > 1 { 2 } else if n > 0 { 1 } else { 0 }]",
+    );
+    good("function first(maybe : Option[Int]) : List[Int] = [if let Some(v) := maybe { v }, 3]");
+    good("function widen(xs : List[double]) : List[double] = [..xs, if true { 2.5 }, 3.5]");
+    refuses("function bad(n : Int) : List[Int] = [if n { 2 }]", "E_TYPE");
+    refuses("function bad(n : Int) : List[Int] = [..n]", "E_ITERABLE");
+    refuses(
+        "function bad(maybe : Option[Int]) : List[Int] = [..maybe]",
+        "E_ITERABLE",
+    );
+    refuses("function bad() : List[Int] = [..[\"a\", \"b\"]]", "E_TYPE");
+    refuses(
+        "function bad(n : Int) : List[Int] = [if n > 0 { \"a\" }]",
+        "E_TYPE",
+    );
+    refuses(
+        "function bad(n : Int) : List[Int] = [if n > 0 { 1 } else { \"a\" }]",
+        "E_TYPE",
+    );
+    refuses(
+        "function bad(xs : List[Int]) : List[Int] = [..xs for x in xs]",
+        "E_COMPREHENSION_ELEMENT",
+    );
+    refuses("let r := ..[1, 2]", "E_RANGE_OPEN");
+    refuses(
+        "function bad(c : Bool) : List[Int] = [if c { }]",
+        "E_EXPRESSION",
+    );
+    refuses(
+        "function bad(c : Bool) : List[Int] = [if c { let x := 1\n x }]",
+        "E_EXPRESSION",
+    );
+}

@@ -271,3 +271,16 @@ fn list_proofs_are_erased_without_changing_generated_code() {
     };
     assert_eq!(emit(source.into()), emit(format!("{source}{proof}")));
 }
+
+#[test]
+fn list_items_with_spreads_or_conditions_are_outside_the_kernel() {
+    refuses(
+        "theorem bad(xs : List[Int]) : [..xs] = xs { rfl }",
+        "E_PROOF_UNSUPPORTED",
+    );
+    refuses(
+        "theorem bad(c : Bool) : [if c { 1 }] = [1] { rfl }",
+        "E_PROOF_UNSUPPORTED",
+    );
+    good("theorem ok(xs : List[Int]) : [1] + xs = [1] + xs { rfl }");
+}

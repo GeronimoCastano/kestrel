@@ -2027,6 +2027,14 @@ mod construct_tests {
     }
 
     #[test]
+    fn list_items_keep_splices_and_conditions_tight() {
+        same(
+            "let a := [..xs,if c{1}else if d {2}]\nlet b := [if let Some(v) := o{v},..ys.map(y=>y*2)]\n",
+            "let a := [\n    ..xs,\n    if c { 1 } else if d { 2 },\n]\nlet b := [\n    if let Some(v) := o { v },\n    ..ys.map(y => y * 2),\n]\n",
+        );
+    }
+
+    #[test]
     fn compound_assignments_are_not_expanded() {
         same("x += 1\nx -= 2\ny++\nz--\n", "x += 1\nx -= 2\ny++\nz--\n");
     }

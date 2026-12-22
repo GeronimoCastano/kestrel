@@ -6779,6 +6779,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let LayoutKind::List(element) = self.compiler.layouts[id].kind else {
                     unreachable!()
                 };
+                if node.list_has_forms() {
+                    return self.list_with_items(node, id, element);
+                }
                 let mut values = vec![];
                 let mut owners = BTreeSet::new();
                 for child in &node.children {
@@ -9252,19 +9255,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         Ok(Some(value))
     }
     fn match_expression(&mut self, node: &Node) -> Result<Value> {
-        let scrutinee = ungroup_node(&node.children[0]);
-        let value = match scrutinee.kind {
-            K::Tuple => match self.view_tuple(scrutinee)? {
-                Some(value) => value,
-                None => return self.unsupported(scrutinee, "this tuple in a match"),
-            },
-            _ => self.expression(&node.children[0])?,
-        };
-        let value = if matches!(value.native, Ty::Record(_)) {
-            value
-        } else {
-            self.freeze(value, &node.children[0])?
-        };
+        let value = self.scrutinee(&node.children[0], "a match")?;
         let (native, mixed) = self.match_native(node, &value)?;
         let slot = (native != Ty::Unit).then(|| self.local(native, false, native.owns()));
         let mixed = match native {
@@ -10305,6 +10296,157 @@ impl<'a, 'b> Builder<'a, 'b> {
         })?;
         Ok(Value::unit())
     }
+    /// The value that a `match` or an `if let` item reads its pattern from. A tuple scrutinee is
+    /// read part by part. Any other value is frozen, so that its patterns can read it.
+    fn scrutinee(&mut self, node: &Node, context: &str) -> Result<Value> {
+        let scrutinee = ungroup_node(node);
+        let value = match scrutinee.kind {
+            K::Tuple => match self.view_tuple(scrutinee)? {
+                Some(value) => value,
+                None => return self.unsupported(scrutinee, &format!("this tuple in {context}")),
+            },
+            _ => self.expression(node)?,
+        };
+        if matches!(value.native, Ty::Record(_)) {
+            Ok(value)
+        } else {
+            self.freeze(value, node)
+        }
+    }
+
+    /// A list literal with spreads or conditional items. It starts empty and appends each item in
+    /// the order the literal writes them, so each item is evaluated once, from left to right.
+    fn list_with_items(&mut self, node: &Node, id: usize, element: Ty) -> Result<Value> {
+        if matches!(element, Ty::Dyn(_) | Ty::Ref(_))
+            || self.compiler.holds_borrow(element, &mut BTreeSet::new())
+        {
+            return self.unsupported(node, "a spread or a conditional item in a List of views");
+        }
+        let mut output = self.temporary(Ty::Record(id), Rhs::ListNew(id, vec![]), node);
+        for child in &node.children {
+            self.list_item_into(id, element, &mut output, child)?;
+        }
+        Ok(output)
+    }
+
+    /// Appends one item of a list literal. A spread appends every item of its Iterable, and a
+    /// conditional item appends its item only when its condition holds.
+    fn list_item_into(
+        &mut self,
+        id: usize,
+        element: Ty,
+        output: &mut Value,
+        item: &Node,
+    ) -> Result<()> {
+        match item.kind {
+            K::Spread => {
+                let source = self.expression(&item.children[0])?;
+                self.for_each(source, item, |builder, value, cell| {
+                    builder.append_item(id, element, output, value, cell, item)
+                })
+            }
+            K::ListIf => {
+                let condition = self.expression(&item.children[0])?;
+                let (_, then_code) = self.isolated(|builder| {
+                    builder.list_item_into(id, element, output, &item.children[1])?;
+                    Ok(Value::unit())
+                })?;
+                let (_, else_code) = self.isolated(|builder| {
+                    if let Some(tail) = item.children.get(2) {
+                        builder.list_item_into(id, element, output, tail)?;
+                    }
+                    Ok(Value::unit())
+                })?;
+                self.code
+                    .push(Statement::If(condition.atom, then_code, else_code));
+                Ok(())
+            }
+            K::ListIfLet => self.list_if_let(id, element, output, item),
+            _ => {
+                let value = self.expression(item)?;
+                self.append_item(id, element, output, value, None, item)
+            }
+        }
+    }
+
+    /// `if let p := e { item }` in a list literal. It lowers like a match: the item runs in the
+    /// pattern's arm, and the `else if` after it runs in a wildcard arm.
+    fn list_if_let(
+        &mut self,
+        id: usize,
+        element: Ty,
+        output: &mut Value,
+        item: &Node,
+    ) -> Result<()> {
+        let value = self.scrutinee(&item.children[1], "an if let")?;
+        let pattern = &item.children[0];
+        let wildcard = Node::leaf(K::PatternWildcard, item.span);
+        let arms_of = [
+            (pattern, Some(&item.children[2])),
+            (&wildcard, item.children.get(3)),
+        ];
+        let match_id = self.next_loop;
+        self.next_loop += 1;
+        let mut arms = vec![];
+        for (arm_pattern, body) in arms_of {
+            let mut lowered = None;
+            let (_, cleanup) = self.isolated(|builder| {
+                let (test, bindings) = builder.pattern_bind(arm_pattern, value.clone())?;
+                let condition = builder.temporary(Ty::Bool, Rhs::Test(test), arm_pattern);
+                let test = std::mem::take(&mut builder.code);
+                let (_, body_code) = builder.isolated(|inner| {
+                    if let Some(body) = body {
+                        inner.list_item_into(id, element, output, body)?;
+                    }
+                    Ok(Value::unit())
+                })?;
+                lowered = Some(MatchArm {
+                    test,
+                    condition: condition.atom,
+                    bindings,
+                    guard: None,
+                    body: body_code,
+                    cleanup: vec![],
+                });
+                Ok(Value::unit())
+            })?;
+            let mut arm = lowered.unwrap();
+            arm.cleanup = cleanup;
+            arms.push(arm);
+        }
+        self.code.push(Statement::Match(match_id, arms));
+        Ok(())
+    }
+
+    /// Appends one value to a list literal's output. A value of another type converts to the
+    /// element type, as a plain item does. A value read from a borrowed Iterable keeps its
+    /// `cell`, so the list shares it instead of taking it.
+    fn append_item(
+        &mut self,
+        id: usize,
+        element: Ty,
+        output: &mut Value,
+        value: Value,
+        cell: Option<IterationOwner>,
+        node: &Node,
+    ) -> Result<()> {
+        // An item read from a borrowed Iterable is a view of its element, and the list shares
+        // its owner's cell, as `append_list` does for a comprehension.
+        let viewed = cell.is_some()
+            && matches!(
+                (element, value.native),
+                (Ty::Record(a) | Ty::Boxed(a), Ty::Ref(b)) if a == b
+            );
+        let (value, cell) = if value.native == element || viewed {
+            (value, cell)
+        } else {
+            let value = self.freeze_owned(value, node)?;
+            let rhs = self.transfer(value, element, node)?;
+            (self.temporary(element, rhs, node), None)
+        };
+        self.append_list(id, output, value, cell, node)
+    }
+
     fn comprehension(&mut self, node: &Node) -> Result<Value> {
         let native = self.native_type(&self.ty(node), node)?;
         let Ty::Record(id) = native else {

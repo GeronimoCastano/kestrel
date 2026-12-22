@@ -6898,7 +6898,7 @@ impl Checker<'_> {
                 node,
                 "E_RANGE_OPEN",
                 "An open range such as `2..` works only inside an index bracket.",
-                "Give both bounds, as in `0..n`, or write `xs[2..]` to take the rest of a List or String.",
+                "Give both bounds, as in `0..n`, or write `xs[2..]` to take the rest of a List or String. To splice items into a list, write `[..xs]`.",
             );
             return lazy;
         }
@@ -6925,6 +6925,47 @@ impl Checker<'_> {
         }
         self.require(bound, &Type::named("Int"), &ty);
         true
+    }
+
+    /// One item of a list literal has the list's element type. A spread `..xs` adds every item of
+    /// the Iterable `xs`. A conditional item adds its item only when its condition holds, so
+    /// every form is checked against the element type.
+    fn list_literal_item(&mut self, item: &Node, element: &Type) {
+        match item.kind {
+            K::Spread => {
+                let source = &item.children[0];
+                let collection = self.infer(source, None);
+                let found = self.iteration_item(item, &collection, source);
+                self.require(item, element, &found);
+            }
+            K::ListIf => {
+                let condition = &item.children[0];
+                let ty = self.infer(condition, Some(&Type::named("Bool")));
+                self.require(condition, &Type::named("Bool"), &ty);
+                self.list_literal_item(&item.children[1], element);
+                if let Some(tail) = item.children.get(2) {
+                    self.list_literal_item(tail, element);
+                }
+            }
+            K::ListIfLet => {
+                let scrutinee = &item.children[1];
+                let value = self.infer(scrutinee, None);
+                let equations = self.inference.equations();
+                self.scopes.push(BTreeMap::new());
+                let _ = self.pattern(&item.children[0], &value, false, false);
+                self.list_literal_item(&item.children[2], element);
+                self.scopes.pop();
+                self.inference.restore_equations(equations);
+                // The pattern's names are not in scope in the `else if` after it.
+                if let Some(tail) = item.children.get(3) {
+                    self.list_literal_item(tail, element);
+                }
+            }
+            _ => {
+                let ty = self.infer(item, Some(element));
+                self.require(item, element, &ty);
+            }
+        }
     }
 
     /// `xs[a..b]` takes the same part as `xs.slice(a, b)`, and `xs[2..]` runs to the end.
@@ -9051,8 +9092,7 @@ impl Checker<'_> {
                     _ => self.inference.fresh(),
                 };
                 for item in &node.children {
-                    let ty = self.infer(item, Some(&element));
-                    self.require(item, &element, &ty);
+                    self.list_literal_item(item, &element);
                 }
                 Type::applied("List", vec![self.inference.resolve(&element)])
             }

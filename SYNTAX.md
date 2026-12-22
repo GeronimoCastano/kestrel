@@ -422,6 +422,24 @@ let doubled := [x * 2.0 for x in sides if x > 1.0]
   lists, tuples, records and options whose values copy. For example, `[[1,2],[3,4]][1][0]` is 3.
   Iterate to borrow move-only elements. Use an Array for indexed writes.
 
+### Items inside list literals
+
+A list literal can also hold conditional items and spliced lists:
+
+```kestrel
+let base := [1, 2]
+let items := [0, if base.length() > 1 { 10 }, ..base, ..[3, 4].filter(x => x > 3)]
+```
+
+- `if c { item }` adds the item when `c` is true. Without an `else`, a false condition adds nothing. A chain such as `if a { x } else if b { y }` adds at most one item, and adds nothing when no branch is true.
+- `if let Pattern := value { item }` works the same way. The names in the pattern exist only inside the braces.
+- `if c { a } else { b }` and `if c then a else b` each give one item, as in any other expression.
+- `..xs` adds every item of an Iterable: a List, Array, Set, lazy sequence or range. An Option is not iterable, so `..maybe` is refused with E_ITERABLE.
+- Items run once, from left to right. A branch that is not taken runs nothing.
+- Splicing a named list of move-only values borrows the list, as `+` does, so the list stays usable.
+- `[..xs for x in xs]` is refused with E_COMPREHENSION_ELEMENT, because a comprehension's element is one value.
+- Native code cannot yet splice into, or conditionally add to, a list of trait objects such as `List[Box[dyn Shape]]`. It refuses those with E_NATIVE_UNSUPPORTED. The proof kernel reads only plain items and refuses the others with E_PROOF_UNSUPPORTED.
+
 ## Maps
 
 Map and Set iteration order is unspecified. SortedSet follows Comparable order.
