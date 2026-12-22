@@ -108,10 +108,14 @@ impl Builder<'_, '_> {
             ),
             node,
         );
-        let (_, saved) = self.isolated(|builder| {
+        // A nested class or record that lost a field still fits: its other fields are read.
+        let previous = self.json_ignore.replace(Atom::Bool(true));
+        let saved = self.isolated(|builder| {
             builder.restore_text(output, &text, &layout, &fields, node)?;
             Ok(Value::unit())
-        })?;
+        });
+        self.json_ignore = previous;
+        let (_, saved) = saved?;
         self.code.push(Statement::If(empty.atom, vec![], saved));
         Ok(Value {
             keepalive: BTreeSet::new(),
