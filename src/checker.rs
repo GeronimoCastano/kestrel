@@ -6178,8 +6178,8 @@ impl Checker<'_> {
             || match definition.member_visibility.get(name) {
                 Some(Visibility::Public) => true,
                 Some(Visibility::Package) => {
-                    std::path::Path::new(&definition.file).parent()
-                        == std::path::Path::new(&self.source.name).parent()
+                    definition.file == self.source.name
+                        || std::path::Path::new(&definition.file).parent() == self.source.folder()
                 }
                 _ => false,
             }
@@ -12708,15 +12708,22 @@ impl Checker<'_> {
                 if let Some(order) = argument_order(function, arguments) {
                     let saved_inference = self.inference.clone();
                     let mut mismatch = None;
+                    // An argument of a generic function settles type parameters that later
+                    // arguments use, so the first one that does not fit is the mistake.
+                    let (opened, variables) = self
+                        .inference
+                        .instantiate_with_parameters(&Type::Function(function.clone()));
+                    let Type::Function(opened) = opened else {
+                        unreachable!()
+                    };
                     for (slot, argument) in order.iter().enumerate() {
                         let Some(argument) = *argument else {
                             continue;
                         };
-                        let parameter = &function.parameters[slot];
                         let (_, found, argument_node, _) = &arguments[argument];
-                        let expected = self.inference.resolve(&parameter.ty);
+                        let expected = self.inference.resolve(&opened.parameters[slot].ty);
                         let found = self.inference.resolve(found);
-                        if matches!(expected, Type::Variable(_) | Type::Parameter(_))
+                        if matches!(expected, Type::Parameter(_))
                             || matches!(expected, Type::Indexed(..))
                             || matches!(found, Type::Indexed(..))
                             || expected == Type::Invalid
@@ -12730,8 +12737,23 @@ impl Checker<'_> {
                             self.constrain_argument(&expected, &found, &mut obligations)
                                 || self.box_content(&expected, &found, &mut obligations)
                                 || self.superclass_steps(&found, &expected).is_some();
-                        self.inference = before;
+                        if !compatible || variables.is_empty() {
+                            self.inference = before;
+                        }
                         if !compatible {
+                            // Shown with what the earlier arguments settled, and with the
+                            // names the function declares for the rest.
+                            let settled = variables
+                                .iter()
+                                .map(|(name, variable)| {
+                                    (name.clone(), self.inference.resolve(variable))
+                                })
+                                .filter(|(_, ty)| !matches!(ty, Type::Variable(_)))
+                                .collect();
+                            let expected = self
+                                .inference
+                                .resolve(&function.parameters[slot].ty)
+                                .replace_parameters(&settled);
                             if let Some((header, handle)) = self.handle_confusion(&expected, &found)
                             {
                                 self.handle_error(node, &header, &handle, &found);

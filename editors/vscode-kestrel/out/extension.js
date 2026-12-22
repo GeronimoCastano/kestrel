@@ -1214,18 +1214,7 @@ function argumentRanges(text, open, close) {
   while (i < close) {
     const current = text[i];
     if (current === '"') {
-      i += 1;
-      while (i < close) {
-        if (text[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (text[i] === '"') {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
+      i = Math.min(kestrel.stringEnd(text, i), close);
       continue;
     }
     if (current === '(') round += 1;

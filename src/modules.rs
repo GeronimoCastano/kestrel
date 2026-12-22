@@ -736,6 +736,7 @@ impl Loader {
             .as_ref()
             .filter(|(overlay, _)| overlay == path)
             .map(|(_, name)| name.clone());
+        let buffer = overlay.is_some();
         let name = if let Some(name) = overlay {
             name
         } else if session.is_some() {
@@ -760,7 +761,11 @@ impl Loader {
                 }
             });
         }
-        Ok(parse_file(name, source))
+        let mut parsed = parse_file(name, source);
+        if buffer {
+            parsed.source.buffer_folder = path.parent().map(Path::to_owned);
+        }
+        Ok(parsed)
     }
 
     /// The folder one module's `fs.resource` paths are relative to: its package's

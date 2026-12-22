@@ -37,7 +37,7 @@ function remember(cache, key, value) {
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
 }
 
-const NUMBER = /^[+-]?(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)$/;
+const NUMBER = /^[+-]?(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)$/;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function splitTopLevel(text) {
@@ -50,18 +50,7 @@ function splitTopLevel(text) {
   while (i < text.length) {
     const current = text[i];
     if (current === '"') {
-      i += 1;
-      while (i < text.length) {
-        if (text[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (text[i] === '"') {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
+      i = skipString(text, i);
       continue;
     }
     if (current === '(') round += 1;
@@ -88,18 +77,7 @@ function topLevel(text, wanted) {
   while (i < text.length) {
     const current = text[i];
     if (current === '"') {
-      i += 1;
-      while (i < text.length) {
-        if (text[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (text[i] === '"') {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
+      i = skipString(text, i);
       continue;
     }
     if (current === '(') round += 1;
@@ -134,16 +112,7 @@ function balanced(text) {
 }
 
 function skipString(text, start) {
-  let i = start + 1;
-  while (i < text.length) {
-    if (text[i] === '\\') {
-      i += 2;
-      continue;
-    }
-    if (text[i] === '"') return i + 1;
-    i += 1;
-  }
-  return text.length;
+  return kestrel.stringEnd(text, start);
 }
 
 // The index of the bracket that opens the one closing at `closeIndex`, or -1.
@@ -363,13 +332,14 @@ const MAX_DEPTH = 24;
 const NUMERIC = ['Int', 'double', 'BigInt'];
 const ITERABLE_TYPES = ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Lazy'];
 const NAMED_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*\s*=(?![=>])\s*/;
-const OPERATOR_TOKENS = ['|>', '||', '&&', '==', '!=', '<=', '>=', '**', '=>', '->', '<', '>', '+', '-', '*', '/', '%', '@'];
+const OPERATOR_TOKENS = ['..=', '..', '??', '|>', '||', '&&', '==', '!=', '<=', '>=', '**', '=>', '->', '<', '>', '+', '-', '*', '/', '%', '@'];
 // Lowest precedence first. `pick` chooses the split point: left-associative operators split at the last one.
 const BINARY_LEVELS = [
   { ops: ['|>'], pick: 'last' },
-  { ops: ['||'], pick: 'last' },
+  { ops: ['||', '??'], pick: 'last' },
   { ops: ['&&'], pick: 'last' },
   { ops: ['==', '!=', '<=', '>=', '<', '>'], pick: 'first' },
+  { ops: ['..', '..='], pick: 'first' },
   { ops: ['+', '-'], pick: 'last' },
   { ops: ['*', '/', '%', '@'], pick: 'last' },
   { ops: ['**'], pick: 'first' }
@@ -443,10 +413,74 @@ function matchReceiver(actual, formal) {
   return receiverBindings(actual, formal);
 }
 
+// The types one written list item can add: `x` its own, `..xs` the element type of xs, and
+// `if c { a } else { b }` those of its branches. An unknown type is ''.
+function itemTypes(item, model, scope, depth) {
+  if (item.startsWith('..')) return [elementType(infer(item.slice(2), model, scope, depth))];
+  const branches = conditionalBranches(item, model, scope, depth);
+  return branches ? branches.map(branch => infer(branch.text, model, branch.scope, depth)) : [infer(item, model, scope, depth)];
+}
+
+// The branches of `if c { a } else if d { b } else { e }`, each with the names it can see, or null.
+function conditionalBranches(value, model, scope, depth) {
+  const branches = [];
+  let rest = value;
+  for (;;) {
+    if (!/^if\b/.test(rest)) return null;
+    const open = topLevelBrace(rest);
+    const close = open < 0 ? -1 : closerOf(rest, open);
+    if (close < 0) return null;
+    const names = new Map(scope || []);
+    const bound = /^if\s+let\s+Some\(\s*([A-Za-z_]\w*)\s*\)\s*:?=\s*([\s\S]+)$/.exec(rest.slice(0, open));
+    if (bound) {
+      const option = infer(bound[2], model, scope, depth);
+      names.set(bound[1], baseName(option) === 'Option' ? typeArguments(option)[0] || '' : '');
+    }
+    branches.push({ text: rest.slice(open + 1, close), scope: names });
+    rest = rest.slice(close + 1).trim();
+    if (rest === '') return branches;
+    if (!/^else\b/.test(rest)) return null;
+    rest = rest.slice(4).trim();
+    if (rest.startsWith('{') && closerOf(rest, 0) === rest.length - 1) {
+      branches.push({ text: rest.slice(1, -1), scope });
+      branches.complete = true;
+      return branches;
+    }
+  }
+}
+
+// The first `{` outside round and square brackets and strings, or -1.
+function topLevelBrace(text) {
+  let depth = 0;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '"') {
+      i = skipString(text, i);
+      continue;
+    }
+    if (text[i] === '{' && depth === 0) return i;
+    if ('(['.includes(text[i])) depth += 1;
+    else if (')]'.includes(text[i])) depth -= 1;
+    i += 1;
+  }
+  return -1;
+}
+
+// `[x * 2 for x in xs]`: the element type of its value, with the loop's name in scope, or null.
+function comprehensionType(item, model, scope, depth) {
+  const loop = /^([\s\S]+?)\s+for\s+([A-Za-z_]\w*)\s+in\s+([\s\S]+?)(?:\s+if\s+[\s\S]+)?$/.exec(item);
+  if (!loop || !balanced(loop[1]) || !balanced(loop[3])) return null;
+  const element = elementType(infer(loop[3], model, scope, depth));
+  if (!element) return '';
+  return infer(loop[1], model, new Map(scope || []).set(loop[2], element), depth);
+}
+
 function listType(items, model, scope, depth) {
   if (items.length === 0) return '';
-  const types = items.map(item => infer(item, model, scope, depth + 1)).filter(Boolean);
-  if (types.length !== items.length) return '';
+  const built = items.length === 1 ? comprehensionType(items[0].trim(), model, scope, depth + 1) : null;
+  if (built !== null) return built && `List[${built}]`;
+  const types = items.flatMap(item => itemTypes(item.trim(), model, scope, depth + 1));
+  if (!types.every(Boolean)) return '';
   const unique = [...new Set(types)];
   if (unique.length === 1) return `List[${unique[0]}]`;
   if (unique.every(type => type === 'Int' || type === 'double')) return 'List[double]';
@@ -725,7 +759,12 @@ function combineBinary(split, model, scope, depth) {
   }
   const leftType = infer(left, model, scope, depth + 1);
   const rightType = infer(right, model, scope, depth + 1);
+  if (op === '??') {
+    const inner = baseName(leftType) === 'Option' ? typeArguments(leftType)[0] || '' : errorUnion(leftType) ? leftType.replace(/\s+or\s+Error$/, '') : '';
+    return inner && !unresolved(inner) ? inner : rightType;
+  }
   if (!leftType || !rightType) return '';
+  if (op === '..' || op === '..=') return leftType === 'Int' && rightType === 'Int' ? 'Lazy[Int]' : '';
   if (leftType === 'Variable' || rightType === 'Variable') {
     if (op === '@' || op === '**' || ['+', '-', '*', '/'].includes(op)) return 'Variable';
     return '';
@@ -1235,6 +1274,15 @@ function fieldResult(receiver, name, model) {
   }
   const numericalField = numerical.fieldResult(receiver, name, splitTopLevel);
   if (numericalField !== null) return numericalField;
+  if (!model.classes.some(item => item.name === baseName(receiver))) {
+    const record = builtins.named(baseName(receiver)).find(entry => entry.type && entry.fields);
+    const field = record && record.fields.find(item => item.name === name);
+    if (field) {
+      const names = typeArguments(record.signature.replace(/^record\s+/, ''));
+      const values = typeArguments(receiver);
+      return field.type.replace(/\b[A-Z]\w*\b/g, word => (names.includes(word) ? values[names.indexOf(word)] || word : word));
+    }
+  }
   for (const view of kestrel.typeViews(model, receiver)) {
     const field = view.declaration.fields.find(item => item.name === name);
     if (field) return field.type.replace(/\b[A-Za-z_]\w*\b/g, word => view.bindings[word] || word);
@@ -1426,12 +1474,14 @@ function postfixResult(value, model, scope, depth) {
     if (receiver === 'Variable') return 'Variable';
     if (isTensorType(receiver)) return tensorIndexResult(receiver, value.slice(open + 1, -1));
     if (baseName(receiver) === 'String') return 'String';
+    // `xs[a:b]` is a part of the same kind; a slice of an Array is refused.
+    if (topLevel(value.slice(open + 1, -1), ':') >= 0) return ['List', 'Bytes'].includes(baseName(receiver)) ? receiver : '';
     if (receiver.startsWith('(') && receiver.endsWith(')') && balanced(receiver.slice(1, -1))) {
       const index = literalDimension(value.slice(open + 1, -1));
       const parts = splitTopLevel(receiver.slice(1, -1)).map(part => part.trim());
       return index === null ? '' : parts[Number(index)] || '';
     }
-    return baseName(receiver) === 'Array' ? typeArguments(receiver)[0] || '' : '';
+    return ['Array', 'List'].includes(baseName(receiver)) ? typeArguments(receiver)[0] || '' : '';
   }
   if (value.endsWith(')')) {
     const open = openerOf(value, value.length - 1);
@@ -1546,7 +1596,8 @@ function infer(expression, model, scope, depth = 0) {
     value = value.slice(1, -1).trim();
   }
   if (!value) return '';
-  if (/^f?"(?:[^"\\]|\\.)*"$/.test(value)) return 'String';
+  const quote = /^[fr]?"/.exec(value);
+  if (quote && skipString(value, quote[0].length - 1) === value.length && value.endsWith('"')) return 'String';
   if (NUMBER.test(value)) return /[.eE]/.test(value) && !/^0[xX]/.test(value) ? 'double' : 'Int';
   if (value === 'true' || value === 'false') return 'Bool';
   if (value === 'None') return 'Option[T]';
@@ -1557,6 +1608,11 @@ function infer(expression, model, scope, depth = 0) {
     const left = infer(conditional[2], model, scope, depth + 1);
     const right = infer(conditional[3], model, scope, depth + 1);
     return left && left === right ? left : '';
+  }
+  const branches = conditionalBranches(value, model, scope, depth + 1);
+  if (branches) {
+    const types = branches.map(branch => infer(branch.text, model, branch.scope, depth + 1));
+    return branches.complete && types.every(type => type === types[0]) ? types[0] : '';
   }
   if (value.startsWith('[') && value.endsWith(']') && balanced(value.slice(1, -1))) {
     return listType(splitTopLevel(value.slice(1, -1)), model, scope, depth);

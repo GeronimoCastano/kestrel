@@ -59,7 +59,7 @@ for (const [label, text, expected] of cases) {
   }
 }
 
-// Kestrel has no indexing on List, so the editor stays silent rather than guess.
-assert.strictEqual(typesOf('let l := [1, 2]\nlet q := l[0]\n').q, '');
+// Reading an item of a List gives its element type, as it does for an Array.
+assert.strictEqual(typesOf('let l := [1, 2]\nlet q := l[0]\n').q, 'Int');
 
 console.log('kestrel inference chain tests pass');

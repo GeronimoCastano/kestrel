@@ -108,6 +108,36 @@
       "module": "std.regex",
       "gated": true,
       "signature": "record Match",
+      "fields": [
+        {
+          "name": "text",
+          "type": "String"
+        },
+        {
+          "name": "start",
+          "type": "Int"
+        },
+        {
+          "name": "end",
+          "type": "Int"
+        },
+        {
+          "name": "startByte",
+          "type": "Int"
+        },
+        {
+          "name": "endByte",
+          "type": "Int"
+        },
+        {
+          "name": "groups",
+          "type": "List[String]"
+        },
+        {
+          "name": "present",
+          "type": "List[Bool]"
+        }
+      ],
       "parameters": [],
       "documentation": ""
     },
@@ -760,6 +790,32 @@
       "module": "std.datetime",
       "gated": true,
       "signature": "record DateTime",
+      "fields": [
+        {
+          "name": "year",
+          "type": "Int"
+        },
+        {
+          "name": "month",
+          "type": "Int"
+        },
+        {
+          "name": "day",
+          "type": "Int"
+        },
+        {
+          "name": "hour",
+          "type": "Int"
+        },
+        {
+          "name": "minute",
+          "type": "Int"
+        },
+        {
+          "name": "second",
+          "type": "Int"
+        }
+      ],
       "parameters": [],
       "documentation": ""
     },
@@ -1000,6 +1056,12 @@
       "module": "std.units",
       "gated": true,
       "signature": "record Duration",
+      "fields": [
+        {
+          "name": "seconds",
+          "type": "double"
+        }
+      ],
       "parameters": [],
       "documentation": ""
     },
@@ -1009,6 +1071,12 @@
       "module": "std.units",
       "gated": true,
       "signature": "record Angle",
+      "fields": [
+        {
+          "name": "radians",
+          "type": "double"
+        }
+      ],
       "parameters": [],
       "documentation": ""
     },
@@ -12557,6 +12625,12 @@
       "module": "std.math.symbolic",
       "gated": true,
       "signature": "record Expr",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "ExprKind"
+        }
+      ],
       "parameters": [],
       "documentation": ""
     },
@@ -12821,6 +12895,16 @@
       "module": "std.math.dual",
       "gated": true,
       "signature": "record Dual",
+      "fields": [
+        {
+          "name": "value",
+          "type": "double"
+        },
+        {
+          "name": "derivative",
+          "type": "double"
+        }
+      ],
       "parameters": [],
       "documentation": ""
     },
@@ -13779,6 +13863,24 @@
       "module": "std.graph",
       "gated": true,
       "signature": "record SearchResult[T]",
+      "fields": [
+        {
+          "name": "path",
+          "type": "List[T]"
+        },
+        {
+          "name": "cost",
+          "type": "double"
+        },
+        {
+          "name": "expanded",
+          "type": "Int"
+        },
+        {
+          "name": "frontierPeak",
+          "type": "Int"
+        }
+      ],
       "parameters": [],
       "documentation": ""
     },
@@ -14755,6 +14857,20 @@
       "module": "std.http",
       "gated": true,
       "signature": "record Response",
+      "fields": [
+        {
+          "name": "status",
+          "type": "Int"
+        },
+        {
+          "name": "body",
+          "type": "String"
+        },
+        {
+          "name": "headers",
+          "type": "String"
+        }
+      ],
       "parameters": [],
       "documentation": ""
     },

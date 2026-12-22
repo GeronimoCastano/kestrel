@@ -21,6 +21,11 @@ function scopeEnd(text, start) {
   for (; at < text.length && depth; at++) { if (text[at] === '{') depth++; if (text[at] === '}') depth--; }
   return at;
 }
+function closing(text, open) {
+  let depth = 0;
+  for (let at = open; at < text.length; at++) { if (text[at] === '(') depth++; if (text[at] === ')' && --depth === 0) return at; }
+  return text.length;
+}
 for (const [module, file] of sources) {
   const text = fs.readFileSync(path.join(root, 'src', file), 'utf8');
   const clean = reader.sanitize(text);
@@ -46,7 +51,13 @@ for (const [module, file] of sources) {
     add(entry);
   }
   for (const m of clean.matchAll(/\bpublic\s+(class|enum|record|trait)\s+([A-Z]\w*)(\[[^\n{]*?\])?/g)) {
-    add({ name: m[2], type: true, module, gated: module !== 'std.core', signature: `${m[1]} ${m[2]}${m[3] || ''}` });
+    const entry = { name: m[2], type: true, module, gated: module !== 'std.core', signature: `${m[1]} ${m[2]}${m[3] || ''}` };
+    const open = m.index + m[0].length;
+    if (m[1] === 'record' && clean[open] === '(') {
+      const declared = reader.parseParameters(text.slice(open + 1, closing(clean, open)).replace(/^\s*\/\/.*$/gm, ''));
+      entry.fields = declared.map(field => ({ name: field.name, type: field.type }));
+    }
+    add(entry);
   }
 }
 function native(module, name, parameters, result, effects = false) {

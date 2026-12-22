@@ -382,6 +382,53 @@ function remember(cache, key, value) {
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
 }
 
+// The end of the string whose opening quote is at `quote`: the index after its closing
+// quote, or the line break or end of the text that cuts it off. A `"""` opens a block
+// that runs over lines, an `r` before the quote makes backslashes plain text, and an `f`
+// lets `{...}` hold an expression with strings of its own.
+function stringEnd(text, quote, depth = 0) {
+  const prefix = /[A-Za-z0-9_]/.test(text[quote - 2] || '') ? '' : text[quote - 1];
+  const block = text.startsWith('"""', quote);
+  let i = quote + (block ? 3 : 1);
+  while (i < text.length) {
+    if (text[i] === '\\' && prefix !== 'r') {
+      i += 2;
+      continue;
+    }
+    if (block ? text.startsWith('"""', i) : text[i] === '"') return i + (block ? 3 : 1);
+    if (!block && (text[i] === '\n' || text[i] === '\r')) return i;
+    if (text[i] === '{' && prefix === 'f' && depth < 16) {
+      if (text[i + 1] === '{') {
+        i += 2;
+        continue;
+      }
+      const close = interpolationEnd(text, i, block, depth);
+      if (close > 0) {
+        i = close;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return text.length;
+}
+
+// The index after the `}` that closes the interpolation opening at `open`, or -1.
+function interpolationEnd(text, open, block, depth) {
+  let nested = 0;
+  let i = open;
+  while (i < text.length && (block || (text[i] !== '\n' && text[i] !== '\r'))) {
+    if (text[i] === '"') {
+      i = stringEnd(text, i, depth + 1);
+      continue;
+    }
+    if (text[i] === '{') nested += 1;
+    else if (text[i] === '}' && --nested === 0) return i + 1;
+    i += 1;
+  }
+  return -1;
+}
+
 function sanitize(text) {
   const hit = cached(cleanCache, text);
   if (hit !== undefined) return hit;
@@ -396,21 +443,10 @@ function sanitize(text) {
       continue;
     }
     if (text[i] === '"') {
-      characters[i] = ' ';
-      i += 1;
-      while (i < text.length) {
-        const current = text[i];
+      const end = stringEnd(text, i);
+      while (i < end) {
         characters[i] = ' ';
-        if (current === '\\') {
-          i += 1;
-          if (i < text.length) {
-            characters[i] = ' ';
-            i += 1;
-          }
-          continue;
-        }
         i += 1;
-        if (current === '"') break;
       }
       continue;
     }
@@ -501,18 +537,7 @@ function findTopLevel(text, wanted) {
   while (i < text.length) {
     const current = text[i];
     if (current === '"') {
-      i += 1;
-      while (i < text.length) {
-        if (text[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (text[i] === '"') {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
+      i = stringEnd(text, i);
       continue;
     }
     if (current === '(') round += 1;
@@ -540,18 +565,7 @@ function splitTopLevelRanges(text) {
   while (i < text.length) {
     const current = text[i];
     if (current === '"') {
-      i += 1;
-      while (i < text.length) {
-        if (text[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (text[i] === '"') {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
+      i = stringEnd(text, i);
       continue;
     }
     if (current === '(') round += 1;
@@ -1268,18 +1282,7 @@ function topLevelCommas(text) {
   while (i < text.length) {
     const current = text[i];
     if (current === '"') {
-      i += 1;
-      while (i < text.length) {
-        if (text[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (text[i] === '"') {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
+      i = stringEnd(text, i);
       continue;
     }
     if (current === '(') round += 1;
@@ -1455,18 +1458,7 @@ function parametersInUse(argumentsText) {
   while (i < argumentsText.length) {
     const current = argumentsText[i];
     if (current === '"') {
-      i += 1;
-      while (i < argumentsText.length) {
-        if (argumentsText[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (argumentsText[i] === '"') {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
+      i = stringEnd(argumentsText, i);
       continue;
     }
     if (/[A-Za-z_]/.test(current)) {
@@ -1646,6 +1638,7 @@ module.exports = {
   proofScriptAt,
   tacticPosition,
   sanitize,
+  stringEnd,
   importContext,
   parseDocument,
   withDeclarations,

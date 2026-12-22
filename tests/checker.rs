@@ -3459,3 +3459,30 @@ fn list_items_check_conditions_splices_and_element_types() {
         "E_EXPRESSION",
     );
 }
+
+#[test]
+fn a_generic_call_names_the_argument_that_does_not_fit() {
+    let source = r#"
+class Shop { public var n : Int = 0
+new() {} }
+enum Msg { Add(Int), Clear }
+function go[S, M](mut state : S, view : (state : S, mut send : (M) -> Int) -> Int,
+    update : (mut state : S, message : M) -> void or Error with Effects) : void {}
+function view(s : Shop, mut send : (Msg) -> Int) : Int = 1
+function update(mut s : Shop, m : Msg) : void {}
+let mut shop := Shop()
+go(shop, view, update)
+"#;
+    let checked = checked(source);
+    let messages = checked
+        .diagnostics
+        .iter()
+        .map(|error| error.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        messages,
+        [
+            "Argument 3 of `go` (`update`) expects type `(mut state : Shop, message : Msg) -> void or Error with Effects`, but `update` has type `(mut s : Shop, m : Msg) -> void`."
+        ]
+    );
+}

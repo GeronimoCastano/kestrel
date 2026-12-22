@@ -1327,3 +1327,32 @@ fn a_half_typed_block_string_publishes_an_unclosed_diagnostic() {
     assert_eq!(codes, ["E_UNCLOSED_STRING"]);
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn an_open_file_uses_the_package_members_of_its_own_folder() {
+    let directory = root();
+    for folder in ["shop", "other"] {
+        std::fs::create_dir(directory.path().join(folder)).unwrap();
+    }
+    std::fs::write(
+        directory.path().join("shop/stock.kes"),
+        "public class Stock {\n    package var count : Int = 2\n    new() {}\n    package function next() : Int = this.count + 1\n}\n",
+    )
+    .unwrap();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let text = "import shop.stock.{Stock}\n\nfunction total(stock : Stock) : Int = stock.count + stock.next()\n";
+    let near = file_uri(&directory, "shop/till.kes");
+    client.open(&near, text);
+    assert_eq!(client.diagnostics(&near), Vec::<Value>::new());
+    // Another folder still sees neither member.
+    let far = file_uri(&directory, "other/till.kes");
+    client.open(&far, text);
+    let codes = client
+        .diagnostics(&far)
+        .iter()
+        .map(|found| found["code"].as_str().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, ["E_MEMBER_PRIVATE", "E_MEMBER_PRIVATE"]);
+    assert_eq!(client.finish(), 0);
+}

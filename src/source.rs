@@ -81,6 +81,8 @@ impl AsRef<std::path::Path> for FileName {
 #[derive(Clone, Debug)]
 pub struct SourceFile {
     pub name: FileName,
+    /// The folder of the file an editor buffer stands for; the buffer itself is named `-`.
+    pub(crate) buffer_folder: Option<std::path::PathBuf>,
     pub text: String,
     line_starts: Vec<usize>,
 }
@@ -107,8 +109,17 @@ impl SourceFile {
         }
         Self {
             name: name.into().into(),
+            buffer_folder: None,
             text,
             line_starts,
+        }
+    }
+
+    /// The folder this file sits in, which `package` visibility compares.
+    pub(crate) fn folder(&self) -> Option<&std::path::Path> {
+        match &self.buffer_folder {
+            Some(folder) => Some(folder),
+            None => std::path::Path::new(&self.name).parent(),
         }
     }
 

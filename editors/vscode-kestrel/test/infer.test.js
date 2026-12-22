@@ -81,6 +81,55 @@ for (const [source, expected] of transposed) {
   assert.strictEqual(last.type, expected, `${JSON.stringify(source)} should infer ${expected}`);
 }
 
+// The forms of 0.10: ranges, slices, list items, strings, number bases and library records.
+const forms = `import std.http
+class Card {
+    public var height : double
+    new() { this.height = 2.0 }
+    public function area() : double = this.height * 2.0
+}
+let shown := true
+let rows := [1, 2]
+let open := 0..5
+let closed := 1..=rows.length()
+let doubled := (0..5).map(x => x * 2).toList()
+let tail := rows[1:]
+let word := "hello"[1:3]
+let data := "hello".bytes()[1:3]
+let items := [0, if shown { 10 }, ..rows]
+let chain := [if shown { "a" } else if shown { "b" } else { "c" }, ..["d"]]
+let maybe : Option[Int] := Some(3)
+let bound := [if let Some(v) := maybe { v }, 4]
+let mixed := [if shown { "a" }, 4]
+let note := """
+    Dear "reader",
+      { [ (
+    """
+let path := r"C:\\temp\\"
+let nested := f"{rows.map(x => "}").length()=}"
+let bits := 0b1010_0001
+let cards : List[Card] := [Card()]
+let height := cards[0].height
+let area := cards[0].area()
+let status := http.get("https://example.org")?.status
+let kind := http.header(http.get("https://example.org")?, "content-type") ?? "none"
+let squares := [x * x for x in rows if x > 1]
+let branch := if shown { 1 } else { 2 }
+let half := if shown { 1 }
+let last := rows[0] + 1
+`;
+const formTypes = Object.fromEntries(infer.inferredBindings(forms, kestrel.parseDocument(forms)).map(b => [b.name, b.type]));
+assert.deepStrictEqual(formTypes, {
+  shown: 'Bool', rows: 'List[Int]', open: 'Lazy[Int]', closed: 'Lazy[Int]', doubled: 'List[Int]', tail: 'List[Int]',
+  word: 'String', data: 'Bytes', items: 'List[Int]', chain: 'List[String]', maybe: 'Option[Int]', bound: 'List[Int]',
+  mixed: '', note: 'String', path: 'String', nested: 'String', bits: 'Int', cards: 'List[Card]', height: 'double',
+  area: 'double', status: 'Int', kind: 'String', squares: 'List[Int]', branch: 'Int', half: '', last: 'Int'
+});
+// Text inside a block or raw string never reads as code, and an unclosed quote ends with its line.
+assert.strictEqual(kestrel.sanitize('a """x "y" {\n z""" b').trim().replace(/ +/g, ' '), 'a b');
+assert.strictEqual(kestrel.sanitize('r"\\" + b').trim().replace(/ +/g, ' '), 'r + b');
+assert.strictEqual(kestrel.sanitize('let a := "x\nlet b := 1').split('\n')[1], 'let b := 1');
+
 console.log('kestrel inference tests pass');
 
 const phaseTwoTensors = [
