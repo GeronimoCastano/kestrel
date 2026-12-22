@@ -180,6 +180,11 @@ fn respond(request: &Seen, stream: &mut TcpStream, port: u16) {
             "Location: ftp://example.org/file\r\n",
             b"",
         ),
+        "/latin-header" => {
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nX-Name: caf\xe9 \xff\xfe\r\nX-Good: \xc3\xa9\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            );
+        }
         "/slow" => {
             thread::sleep(Duration::from_millis(1000));
             reply(stream, "200 OK", "", b"late");
@@ -382,6 +387,60 @@ print(dropped.body)
 "#,
     ));
     assert_eq!(out, "GET||-|Bearer secret|-\nGET||-|-|-\n");
+}
+
+#[test]
+fn cookies_are_dropped_when_a_redirect_changes_host() {
+    let site = site();
+    stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let secrets := Map("Cookie" => "sid=secret", "Proxy-Authorization" => "Basic x", "X-Token" => "t")
+print(http.get("ORIGIN/see-other", headers = secrets)?.status)
+print(http.get("ORIGIN/cross-host", headers = secrets)?.status)
+"#,
+    ));
+    let echoed: Vec<_> = site
+        .requests()
+        .into_iter()
+        .filter(|request| request.path == "/echo")
+        .collect();
+    assert_eq!(echoed.len(), 2);
+    assert_eq!(echoed[0].header("cookie"), Some("sid=secret"));
+    assert_eq!(echoed[1].header("cookie"), None);
+    assert_eq!(echoed[1].header("proxy-authorization"), None);
+    assert_eq!(echoed[1].header("x-token"), Some("t"));
+}
+
+/// A String must hold valid UTF-8, or reading it can run past its end.
+#[test]
+fn a_response_header_that_is_not_utf8_is_read_as_latin1() {
+    let site = site();
+    let (output, _) = run_with(
+        &[
+            ("KESTREL_SANITIZE", "1"),
+            ("ASAN_OPTIONS", "detect_leaks=0"),
+        ],
+        &program(
+            &site,
+            r#"
+import std.http
+
+let reply := http.get("ORIGIN/latin-header")?
+print(http.header(reply, "x-name") ?? "none")
+print((http.header(reply, "x-name") ?? "").length())
+print(http.header(reply, "x-good") ?? "none")
+"#,
+        ),
+    );
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{err}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "caf\u{e9} \u{ff}\u{fe}\n7\n\u{e9}\n"
+    );
 }
 
 #[test]

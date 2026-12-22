@@ -101,13 +101,14 @@ user name and password in a URL.
 ## Redirects
 
 The transfer follows at most 10 redirects. Every hop uses the same headers, except
-for Authorization, which is handled as described below.
+for those that carry credentials, described below.
 
 - 301 and 302 turn a POST into a GET and drop its body.
 - 303 turns any request into a GET and drops its body.
 - 307 and 308 keep the method and the body.
-- Authorization stops at the first redirect that changes the host or port, and
-  it stays withheld for the rest of the redirects.
+- Authorization, Proxy-Authorization and Cookie stop at the first redirect that
+  changes the host or port, and they stay withheld for the rest of the redirects.
+  Any other header, such as an API key in a header of its own, goes to every hop.
 - A redirect from `https://` to `http://` is refused.
 
 ## Limits and security
@@ -119,7 +120,9 @@ for Authorization, which is handled as described below.
 - `timeoutMs` covers the whole request, including every redirect.
 - The client sends no `Accept-Encoding` header and does not decode compressed
   replies. A compressed body fails the UTF-8 check and returns an Error.
-- Cookies, client certificates and streamed bodies are not supported.
+- There is no cookie jar. Client certificates and streamed bodies are not
+  supported.
+- A response header value that is not UTF-8 is read as Latin-1.
 
 ## Concurrency
 
@@ -136,9 +139,8 @@ scope {
 
 `cancel` stops a request, and the awaited result is an Error. On macOS and Linux,
 a cancel stops a transfer that is still receiving data soon after the cancel. On
-Windows, the transfer checks for a cancel between waits of at most half a second,
-and a cancel during a name lookup or a connection attempt waits until that step
-ends.
+Windows, a cancel takes effect between chunks of the body, so a request that is
+still waiting for its reply ends when the reply starts or the time runs out.
 
 ## Platform notes
 

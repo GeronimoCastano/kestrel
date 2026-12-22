@@ -5,9 +5,9 @@
    reply; this part performs the transfer.
 
    Redirects are followed here, one hop at a time, so the scheme and Authorization
-   rules apply to every hop. A hop is never sent from https to http, and an
-   Authorization header is dropped once a redirect changes the authority (host and
-   port). Messages name the host and never print a header value or the credentials
+   rules apply to every hop. A hop is never sent from https to http, and headers
+   that carry credentials (Authorization, Proxy-Authorization and Cookie) are dropped
+   once a redirect changes the authority (host and port). Messages name the host and never print a header value or the credentials
    in a URL. */
 
 #include <stdarg.h>
@@ -16,6 +16,7 @@
 #define K_HTTP_OPEN_FLAGS 0
 #else
 #include <dlfcn.h>
+#include <signal.h>
 #define K_HTTP_OPEN_FLAGS (RTLD_NOW | RTLD_LOCAL)
 #endif
 
@@ -33,7 +34,7 @@ typedef struct {
     const char *method, *url, *host, *headers;
     const char *body;
     size_t body_length;
-    bool send_body, drop_authorization;
+    bool send_body, drop_credentials;
     int64_t timeout_ms, timeout_total, deadline, max_bytes;
     /* Set while the transfer runs. */
     bool cancelled, too_large;
@@ -202,6 +203,19 @@ static bool k_http_split_line(const char *line, size_t length, const char **name
     return true;
 }
 
+/* Adds part of a reply header as valid UTF-8. A String must hold valid UTF-8, and a
+   server may send any byte, so other text is read as Latin-1, the older header
+   encoding, which maps each byte to one character. */
+static bool k_http_add_field(KHttpText *out, const char *data, size_t length) {
+    if (k_valid_utf8((KString){(char *)data, length, NULL})) return k_http_text_add(out, data, length);
+    for (size_t i = 0; i < length; i++) {
+        unsigned char byte = (unsigned char)data[i];
+        char pair[2] = {(char)(0xC0 | (byte >> 6)), (char)(0x80 | (byte & 0x3F))};
+        if (!(byte < 0x80 ? k_http_text_add(out, data + i, 1) : k_http_text_add(out, pair, 2))) return false;
+    }
+    return true;
+}
+
 /* Adds one line of the reply's headers as `Name: value`, LF terminated. A status
    line starts a new block, so only the final response's headers remain. A
    Content-Length above the limit stops the transfer before the body is read. */
@@ -229,18 +243,20 @@ static bool k_http_header_line(KHttpHop *hop, const char *line, size_t length) {
             return false;
         }
     }
-    bool added = k_http_text_add(&hop->headers_out, name, name_length) &&
+    bool added = k_http_add_field(&hop->headers_out, name, name_length) &&
                  k_http_text_add(&hop->headers_out, ": ", 2) &&
-                 k_http_text_add(&hop->headers_out, value, value_length) &&
+                 k_http_add_field(&hop->headers_out, value, value_length) &&
                  k_http_text_add(&hop->headers_out, "\n", 1);
     if (!added) k_fatal("Out of memory");
     return true;
 }
 
-/* Whether a request header may be sent on this hop. An Authorization header is
-   withheld once a redirect has moved the request to another authority. */
+/* Whether a request header may be sent on this hop. A header that carries credentials
+   is withheld once a redirect has moved the request to another authority. */
 static bool k_http_sendable(const KHttpHop *hop, const char *name, size_t name_length) {
-    return !(hop->drop_authorization && k_http_name_is(name, name_length, "authorization"));
+    return !(hop->drop_credentials && (k_http_name_is(name, name_length, "authorization") ||
+                                       k_http_name_is(name, name_length, "proxy-authorization") ||
+                                       k_http_name_is(name, name_length, "cookie")));
 }
 
 /* The absolute URL a Location header names, relative to `base`. Used by WinHTTP,
@@ -507,6 +523,26 @@ static bool k_http_curl_headers(KHttpCurl *curl, KHttpHop *hop, void **list, KEr
     return true;
 }
 
+/* Runs the transfer with SIGPIPE held back. K_CURLOPT_NOSIGNAL keeps libcurl from
+   touching signals in a threaded program, so a TLS write to a connection the server
+   has closed would otherwise end the process instead of returning an error. */
+static int k_http_curl_run(KHttpCurl *curl, void *easy) {
+    sigset_t pipe_set, previous, pending;
+    sigemptyset(&pipe_set);
+    sigaddset(&pipe_set, SIGPIPE);
+    sigpending(&pending);
+    bool was_pending = sigismember(&pending, SIGPIPE) == 1;
+    pthread_sigmask(SIG_BLOCK, &pipe_set, &previous);
+    int code = curl->perform(easy);
+    sigpending(&pending);
+    if (!was_pending && sigismember(&pending, SIGPIPE) == 1) {
+        int taken;
+        sigwait(&pipe_set, &taken);
+    }
+    pthread_sigmask(SIG_SETMASK, &previous, NULL);
+    return code;
+}
+
 /* One hop: a fresh libcurl handle, the request, and the reply in `hop`. */
 static bool k_http_perform(KHttpHop *hop, KError *error) {
     KHttpCurl *curl = &k_http_curl;
@@ -550,7 +586,7 @@ static bool k_http_perform(KHttpHop *hop, KError *error) {
     K_HTTP_OPT(K_CURLOPT_XFERINFOFUNCTION, k_http_curl_progress);
     K_HTTP_OPT(K_CURLOPT_XFERINFODATA, hop);
 #undef K_HTTP_OPT
-    int code = curl->perform(easy);
+    int code = k_http_curl_run(curl, easy);
     if (code != 0) {
         k_http_curl_failed(hop, code, error);
         goto done;
@@ -779,9 +815,9 @@ static bool k_http_perform(KHttpHop *hop, KError *error) {
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     api->set_option(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof policy);
     int milliseconds = hop->timeout_ms > INT_MAX ? INT_MAX : (int)hop->timeout_ms;
-    /* A receive timeout of at most 500 ms turns each wait into a check of the cancel flag. */
-    int slice = milliseconds > 500 ? 500 : milliseconds;
-    api->set_timeouts(request, milliseconds, milliseconds, milliseconds, slice);
+    /* WinHTTP does not document waiting again after a receive timeout, so each wait gets
+       the time that is left. Cancellation takes effect between chunks of the body. */
+    api->set_timeouts(request, milliseconds, milliseconds, milliseconds, milliseconds);
     if (headers[0] && !api->add_headers(request, headers, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
         k_http_winhttp_failed(hop, GetLastError(), error);
         goto done;
@@ -792,14 +828,11 @@ static bool k_http_perform(KHttpHop *hop, KError *error) {
         k_http_winhttp_failed(hop, GetLastError(), error);
         goto done;
     }
-    for (;;) {
-        if (api->receive_response(request, NULL)) break;
+    if (!api->receive_response(request, NULL)) {
         DWORD code = GetLastError();
-        if (code != ERROR_WINHTTP_TIMEOUT || k_task_cancelled() || k_http_now_ms() >= hop->deadline) {
-            if (k_task_cancelled()) hop->cancelled = true;
-            k_http_winhttp_failed(hop, code, error);
-            goto done;
-        }
+        if (k_task_cancelled()) hop->cancelled = true;
+        k_http_winhttp_failed(hop, code, error);
+        goto done;
     }
     DWORD status = 0, status_size = sizeof status;
     api->query_headers(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX);
@@ -820,10 +853,16 @@ static bool k_http_perform(KHttpHop *hop, KError *error) {
         free(text);
     }
     for (;;) {
+        int64_t remaining = hop->deadline - k_http_now_ms();
+        if (remaining <= 0) {
+            k_http_winhttp_failed(hop, ERROR_WINHTTP_TIMEOUT, error);
+            goto done;
+        }
+        DWORD wait = remaining > INT_MAX ? INT_MAX : (DWORD)remaining;
+        api->set_option(request, WINHTTP_OPTION_RECEIVE_TIMEOUT, &wait, sizeof wait);
         DWORD available = 0;
         if (!api->query_data(request, &available)) {
             DWORD code = GetLastError();
-            if (code == ERROR_WINHTTP_TIMEOUT && !k_task_cancelled() && k_http_now_ms() < hop->deadline) continue;
             if (k_task_cancelled()) hop->cancelled = true;
             k_http_winhttp_failed(hop, code, error);
             goto done;
@@ -844,7 +883,6 @@ static bool k_http_perform(KHttpHop *hop, KError *error) {
         DWORD read = 0;
         if (!api->read_data(request, chunk, chunk_size, &read)) {
             DWORD code = GetLastError();
-            if (code == ERROR_WINHTTP_TIMEOUT && !k_task_cancelled() && k_http_now_ms() < hop->deadline) continue;
             if (k_task_cancelled()) hop->cancelled = true;
             k_http_winhttp_failed(hop, code, error);
             goto done;
@@ -895,7 +933,7 @@ static bool k_http_request(KString method_text, KString url_text, KString body_t
     }
     KHttpHop hop;
     memset(&hop, 0, sizeof hop);
-    char host[256], authority[256];
+    char host[256], authority[512];
     k_http_host(url, host, sizeof host);
     k_http_authority(url, authority, sizeof authority);
     hop.host = host;
@@ -952,10 +990,10 @@ static bool k_http_request(KString method_text, KString url_text, KString body_t
             k_http_failf(error, "std.http: refused a redirect from https to http on %s", host);
             break;
         }
-        char next_host[256], next_authority[256];
+        char next_host[256], next_authority[512];
         k_http_host(hop.location, next_host, sizeof next_host);
         k_http_authority(hop.location, next_authority, sizeof next_authority);
-        if (!k_http_same_authority(authority, next_authority)) hop.drop_authorization = true;
+        if (!k_http_same_authority(authority, next_authority)) hop.drop_credentials = true;
         if (hop.status == 303 || ((hop.status == 301 || hop.status == 302) && strcmp(hop.method, "POST") == 0)) {
             char *get = k_http_copy_text("GET", 3);
             free(method);
