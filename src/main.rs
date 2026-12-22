@@ -795,7 +795,8 @@ fn run() -> Result<bool, String> {
         }
     }
     let mut success = true;
-    for path in paths {
+    let count = paths.len();
+    for (index, path) in paths.into_iter().enumerate() {
         if command == "check" && path != "-" {
             let result =
                 check_path(&path, &root).map_err(|e| format!("Cannot check {path}: {e}"))?;
@@ -807,6 +808,10 @@ fn run() -> Result<bool, String> {
                 println!("{path}: checked names and supported types");
             }
             success &= result.is_ok();
+            if index + 1 == count {
+                // The process ends here, and freeing a large project one node at a time is slow.
+                std::mem::forget(result);
+            }
             continue;
         }
         let text = if path == "-" {
@@ -1130,6 +1135,8 @@ fn native_command(
         .filter(|m| m.parsed.source.name != "-")
         .map(|m| PathBuf::from(&m.parsed.source.name))
         .collect::<Vec<_>>();
+    // The C compiler and the running program need the memory more than this command does.
+    drop(checked);
     // A cross build writes C for another platform's toolchain and no host executable.
     let executable = command == "build" && !kestrel::cross_target();
     let mut outputs = vec![];

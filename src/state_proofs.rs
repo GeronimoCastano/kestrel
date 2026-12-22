@@ -889,7 +889,12 @@ impl Pass<'_> {
         if !self.state_enabled {
             return;
         }
-        let value = if self.types.get(&node.span).is_some_and(crate::types::copies) {
+        let value = if self
+            .types
+            .get(&node.span)
+            .copied()
+            .is_some_and(crate::types::copies)
+        {
             let value = self.state_value(node);
             self.snapshot(value)
         } else {

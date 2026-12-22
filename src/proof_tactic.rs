@@ -554,7 +554,7 @@ impl Kernel<'_> {
                     let mut fresh = self.fresh;
                     let target = body.subst_prop(&map, &mut fresh);
                     self.fresh = fresh;
-                    goal.ctx.scope = goal.ctx.scope.with(&name, Term::Var(variable), ty);
+                    goal.ctx.scope.bind(&name, Term::Var(variable), ty);
                     goal.target = target;
                 }
                 Prop::Implies(premise, conclusion) => {
@@ -1614,7 +1614,7 @@ impl Kernel<'_> {
                 let body = body.subst_prop(&map, &mut fresh);
                 self.fresh = fresh;
                 let mut ctx = goal.ctx.clone();
-                ctx.scope = ctx.scope.with(&alias, Term::Var(witness.clone()), ty);
+                ctx.scope.bind(&alias, Term::Var(witness.clone()), ty);
                 ctx.hyps.push((format!("{name}w"), body));
                 Ok(vec![self.tactic_subgoal(
                     &ctx,

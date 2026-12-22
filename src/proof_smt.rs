@@ -64,8 +64,8 @@ struct Encoder<'a> {
     vars: BTreeMap<String, (String, Sort)>,
     fuel: usize,
     span: Span,
-    functions: &'a BTreeMap<DeclarationId, Definition>,
-    classes: &'a BTreeMap<String, crate::checker::Definition>,
+    functions: &'a Table<Definition>,
+    classes: &'a BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
     methods: &'a BTreeMap<DeclarationId, MethodInfo>,
 }
 impl Encoder<'_> {

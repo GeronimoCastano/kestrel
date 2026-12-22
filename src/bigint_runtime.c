@@ -37,13 +37,19 @@ static KBigInt k_bigint_literal(KString text) {
     /* Eight decimal digits fit a limb too; this bound also covers hexadecimal. */
     KBigInt result = k_bigint_allocate((text.length - start) / 8 + 1);
     size_t used = 0;
-    for (size_t i = start; i < text.length; ++i) {
-        unsigned char c = (unsigned char)text.data[i];
-        unsigned digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 255;
-        if (digit >= base) k_fatal("Invalid BigInt literal");
-        uint64_t carry = digit;
+    /* Reading several digits before each pass over the limbs saves most of the passes. */
+    for (size_t i = start; i < text.length;) {
+        uint32_t scale = 1, group = 0;
+        for (unsigned count = base == 10 ? 9 : 7; count && i < text.length; --count, ++i) {
+            unsigned char c = (unsigned char)text.data[i];
+            unsigned digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 255;
+            if (digit >= base) k_fatal("Invalid BigInt literal");
+            group = group * base + digit;
+            scale *= base;
+        }
+        uint64_t carry = group;
         for (size_t j = 0; j < used; ++j) {
-            uint64_t product = (uint64_t)result.limbs[j] * base + carry;
+            uint64_t product = (uint64_t)result.limbs[j] * scale + carry;
             result.limbs[j] = (uint32_t)product;
             carry = product >> 32;
         }
@@ -65,16 +71,22 @@ static int64_t k_bigint_compare(const KBigInt *a, const KBigInt *b) {
     return (int64_t)a->sign * k_bigint_magnitude_compare(a, b);
 }
 static KBigInt k_bigint_add_magnitude(const KBigInt *a, const KBigInt *b) {
-    size_t length = a->length > b->length ? a->length : b->length;
-    if (length == SIZE_MAX) k_fatal("BigInt is too large");
-    KBigInt result = k_bigint_allocate(length + 1);
+    if (a->length < b->length) { const KBigInt *shorter = a; a = b; b = shorter; }
+    if (a->length == SIZE_MAX) k_fatal("BigInt is too large");
+    KBigInt result = k_bigint_allocate(a->length + 1);
     uint64_t carry = 0;
-    for (size_t i = 0; i < length; ++i) {
-        uint64_t sum = carry + (i < a->length ? a->limbs[i] : 0) + (uint64_t)(i < b->length ? b->limbs[i] : 0);
+    size_t i = 0;
+    for (; i < b->length; ++i) {
+        uint64_t sum = carry + a->limbs[i] + b->limbs[i];
         result.limbs[i] = (uint32_t)sum;
         carry = sum >> 32;
     }
-    result.limbs[length] = (uint32_t)carry;
+    for (; i < a->length; ++i) {
+        uint64_t sum = carry + a->limbs[i];
+        result.limbs[i] = (uint32_t)sum;
+        carry = sum >> 32;
+    }
+    result.limbs[i] = (uint32_t)carry;
     k_bigint_normalize(&result);
     return result;
 }
@@ -82,8 +94,14 @@ static KBigInt k_bigint_add_magnitude(const KBigInt *a, const KBigInt *b) {
 static KBigInt k_bigint_sub_magnitude(const KBigInt *a, const KBigInt *b) {
     KBigInt result = k_bigint_allocate(a->length);
     uint64_t borrow = 0;
-    for (size_t i = 0; i < a->length; ++i) {
-        uint64_t difference = (uint64_t)a->limbs[i] - (i < b->length ? b->limbs[i] : 0) - borrow;
+    size_t i = 0;
+    for (; i < b->length; ++i) {
+        uint64_t difference = (uint64_t)a->limbs[i] - b->limbs[i] - borrow;
+        result.limbs[i] = (uint32_t)difference;
+        borrow = difference >> 63;
+    }
+    for (; i < a->length; ++i) {
+        uint64_t difference = (uint64_t)a->limbs[i] - borrow;
         result.limbs[i] = (uint32_t)difference;
         borrow = difference >> 63;
     }
@@ -114,9 +132,140 @@ static KBigInt k_bigint_neg(const KBigInt *value) {
     result.sign = -result.sign;
     return result;
 }
+#if defined __SIZEOF_INT128__ && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define K_BIGINT_WIDE 1
+/* Two limbs make one 64-bit digit, which takes a quarter of the multiplications. */
+static uint64_t k_bigint_digit(const uint32_t *limbs, size_t length, size_t i) {
+    return limbs[i] | (i + 1 < length ? (uint64_t)limbs[i + 1] << 32 : 0);
+}
+static void k_bigint_mul_rows(uint64_t *out, const uint64_t *a, const uint64_t *b, size_t n) {
+    memset(out, 0, 2 * n * sizeof *out);
+    for (size_t i = 0; i < n; ++i) {
+        uint64_t carry = 0;
+        for (size_t j = 0; j < n; ++j) {
+            unsigned __int128 product = (unsigned __int128)a[i] * b[j] + out[i + j] + carry;
+            out[i + j] = (uint64_t)product;
+            carry = (uint64_t)(product >> 64);
+        }
+        out[i + n] = carry;
+    }
+}
+/* Adds `n` digits into `out` and carries as far as needed; the sum always fits. */
+static void k_bigint_add_digits(uint64_t *out, const uint64_t *value, size_t n) {
+    uint64_t carry = 0;
+    for (size_t i = 0; i < n; ++i) {
+        unsigned __int128 sum = (unsigned __int128)out[i] + value[i] + carry;
+        out[i] = (uint64_t)sum;
+        carry = (uint64_t)(sum >> 64);
+    }
+    for (size_t i = n; carry; ++i) carry = !++out[i];
+}
+/* Stores the size of a - b, where b is padded to `n` digits, and says whether it was negative. */
+static bool k_bigint_distance(uint64_t *out, const uint64_t *a, const uint64_t *b, size_t n, size_t b_length) {
+    bool negative = false;
+    for (size_t i = n; i-- > 0;) {
+        uint64_t other = i < b_length ? b[i] : 0;
+        if (a[i] != other) { negative = a[i] < other; break; }
+    }
+    uint64_t borrow = 0;
+    for (size_t i = 0; i < n; ++i) {
+        uint64_t x = a[i], y = i < b_length ? b[i] : 0;
+        if (negative) { uint64_t swap = x; x = y; y = swap; }
+        unsigned __int128 difference = (unsigned __int128)x - y - borrow;
+        out[i] = (uint64_t)difference;
+        borrow = (uint64_t)(difference >> 64) & 1;
+    }
+    return negative;
+}
+enum { K_BIGINT_KARATSUBA = 32 };
+/* Karatsuba: three half-size products in place of four. `scratch` holds 4n + 264 digits. */
+static void k_bigint_mul_digits(uint64_t *out, const uint64_t *a, const uint64_t *b, size_t n, uint64_t *scratch) {
+    if (n < K_BIGINT_KARATSUBA) { k_bigint_mul_rows(out, a, b, n); return; }
+    size_t low = (n + 1) / 2, high = n - low;
+    k_bigint_mul_digits(out, a, b, low, scratch);
+    k_bigint_mul_digits(out + 2 * low, a + low, b + low, high, scratch);
+    uint64_t *cross = scratch, *middle = scratch + 2 * low;
+    bool negative = k_bigint_distance(middle, a, a + low, low, high);
+    negative ^= k_bigint_distance(middle + low, b, b + low, low, high);
+    k_bigint_mul_digits(cross, middle, middle + low, low, scratch + 4 * low);
+    /* middle = low product + high product - (a0 - a1)(b0 - b1) */
+    uint64_t carry = 0, borrow = 0;
+    for (size_t i = 0; i < 2 * low; ++i) {
+        unsigned __int128 sum = (unsigned __int128)out[i] + (i < 2 * high ? out[2 * low + i] : 0) + carry;
+        if (negative) sum += cross[i];
+        carry = (uint64_t)(sum >> 64);
+        uint64_t digit = (uint64_t)sum;
+        if (!negative) {
+            unsigned __int128 difference = (unsigned __int128)digit - cross[i] - borrow;
+            digit = (uint64_t)difference;
+            borrow = (uint64_t)(difference >> 64) & 1;
+        }
+        middle[i] = digit;
+    }
+    carry -= borrow;
+    k_bigint_add_digits(out + low, middle, 2 * low);
+    for (size_t i = 3 * low; carry; ++i) {
+        out[i] += carry;
+        carry = out[i] < carry;
+    }
+}
+/* Multiplies by blocks as long as the shorter operand, which has `n` limbs. */
+static KBigInt k_bigint_mul_large(const KBigInt *a, const KBigInt *b) {
+    size_t n = (a->length + 1) / 2, m = (b->length + 1) / 2, blocks = (m + n - 1) / n;
+    uint64_t *space = malloc((n + blocks * n + (blocks + 1) * n + 2 * n + 4 * n + 264) * sizeof *space);
+    if (!space) k_fatal("Out of memory");
+    uint64_t *x = space, *y = x + n, *total = y + blocks * n, *block = total + (blocks + 1) * n, *scratch = block + 2 * n;
+    for (size_t i = 0; i < n; ++i) x[i] = k_bigint_digit(a->limbs, a->length, 2 * i);
+    for (size_t i = 0; i < blocks * n; ++i) y[i] = i < m ? k_bigint_digit(b->limbs, b->length, 2 * i) : 0;
+    memset(total, 0, (blocks + 1) * n * sizeof *total);
+    for (size_t i = 0; i < blocks; ++i) {
+        k_bigint_mul_digits(block, x, y + i * n, n, scratch);
+        k_bigint_add_digits(total + i * n, block, 2 * n);
+    }
+    KBigInt result = k_bigint_allocate(a->length + b->length);
+    for (size_t i = 0; i < result.length; ++i) result.limbs[i] = (uint32_t)(total[i / 2] >> (i % 2 * 32));
+    free(space);
+    return result;
+}
+#endif
 static KBigInt k_bigint_mul(const KBigInt *a, const KBigInt *b) {
     if (!a->sign || !b->sign) return (KBigInt){0};
-    if (a->length > SIZE_MAX - b->length) k_fatal("BigInt is too large");
+    /* Few long rows beat many short ones. */
+    if (a->length > b->length) { const KBigInt *longer = a; a = b; b = longer; }
+    if (b->length > SIZE_MAX / 128) k_fatal("BigInt is too large");
+#ifdef K_BIGINT_WIDE
+    KBigInt result;
+    if (a->length >= 2 * K_BIGINT_KARATSUBA) {
+        result = k_bigint_mul_large(a, b);
+    } else {
+        /* An odd length rounds up to a whole digit, and normalizing drops the spare limb. */
+        size_t rows = a->length + (a->length & 1), columns = b->length + (b->length & 1);
+        result = k_bigint_allocate(rows + columns);
+        for (size_t i = 0; i < rows; i += 2) {
+            uint64_t digit = k_bigint_digit(a->limbs, a->length, i), carry = 0;
+            uint32_t *row = result.limbs + i;
+            size_t j = 0;
+            for (; j + 1 < b->length; j += 2) {
+                uint64_t other, sum;
+                memcpy(&other, b->limbs + j, sizeof other);
+                memcpy(&sum, row + j, sizeof sum);
+                unsigned __int128 product = (unsigned __int128)digit * other + sum + carry;
+                sum = (uint64_t)product;
+                memcpy(row + j, &sum, sizeof sum);
+                carry = (uint64_t)(product >> 64);
+            }
+            if (j < b->length) {
+                uint64_t sum;
+                memcpy(&sum, row + j, sizeof sum);
+                unsigned __int128 product = (unsigned __int128)digit * b->limbs[j] + sum + carry;
+                sum = (uint64_t)product;
+                memcpy(row + j, &sum, sizeof sum);
+                carry = (uint64_t)(product >> 64);
+            }
+            memcpy(row + columns, &carry, sizeof carry);
+        }
+    }
+#else
     KBigInt result = k_bigint_allocate(a->length + b->length);
     for (size_t i = 0; i < a->length; ++i) {
         uint64_t carry = 0;
@@ -127,6 +276,7 @@ static KBigInt k_bigint_mul(const KBigInt *a, const KBigInt *b) {
         }
         result.limbs[i + b->length] = (uint32_t)carry;
     }
+#endif
     k_bigint_normalize(&result);
     result.sign = a->sign * b->sign;
     return result;

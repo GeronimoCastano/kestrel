@@ -8,7 +8,7 @@ impl Kernel<'_> {
             .then(|| self.symbolic_value(name, ty))
             .flatten()
             .unwrap_or_else(|| Term::Var(name.to_owned()));
-        *scope = scope.with(name, value, ty.clone());
+        scope.bind(name, value, ty.clone());
         if readable {
             for (projected, field_type, _) in self.projection_specs(ty, name) {
                 let value = self
@@ -17,7 +17,7 @@ impl Kernel<'_> {
                     .then(|| self.symbolic_value(&projected, &field_type))
                     .flatten()
                     .unwrap_or_else(|| Term::Var(projected.clone()));
-                *scope = scope.with(&projected, value, field_type);
+                scope.bind(&projected, value, field_type);
             }
         }
     }

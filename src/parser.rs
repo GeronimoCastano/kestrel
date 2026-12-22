@@ -16,7 +16,8 @@ pub(crate) fn parse_tokens_with_values(
     boundary: bool,
 ) -> (Node, Vec<Diagnostic>) {
     let mut parser = Parser::new(text, tokens, 0);
-    parser.value_names = values.clone();
+    parser.case_names = case_names(text, tokens).into();
+    parser.value_names.set = values.clone();
     parser.boundary = boundary;
     let root = if project {
         parser.project()
@@ -46,8 +47,8 @@ struct Parser<'a> {
     proving: bool,
     /// In a declaration's return type, a trailing `with Effects` marks the declaration.
     declaration_return: bool,
-    value_names: std::collections::BTreeSet<String>,
-    case_names: std::collections::BTreeSet<String>,
+    value_names: ValueNames,
+    case_names: std::rc::Rc<std::collections::BTreeSet<String>>,
     binding_pattern: bool,
     /// The `=>` that ends the guard being parsed, so a bare name there is not
     /// read as a lambda parameter.
@@ -55,6 +56,31 @@ struct Parser<'a> {
     custom_operators: std::collections::BTreeMap<String, CustomOperator>,
     /// Set by a leading `boundary` line: this file may write C.
     boundary: bool,
+}
+
+/// The names bound around the parser. A function, loop or block drops the names it added when it
+/// ends, so the parser keeps a list of them rather than a copy of the whole set.
+#[derive(Default)]
+struct ValueNames {
+    set: std::collections::BTreeSet<String>,
+    added: Vec<String>,
+}
+
+impl ValueNames {
+    fn insert(&mut self, name: String) {
+        if !self.set.contains(&name) {
+            self.added.push(name.clone());
+            self.set.insert(name);
+        }
+    }
+    fn mark(&self) -> usize {
+        self.added.len()
+    }
+    fn restore(&mut self, mark: usize) {
+        for name in self.added.drain(mark..) {
+            self.set.remove(&name);
+        }
+    }
 }
 
 impl<'a> Parser<'a> {
@@ -70,7 +96,7 @@ impl<'a> Parser<'a> {
             proving: false,
             declaration_return: false,
             value_names: Default::default(),
-            case_names: case_names(text, tokens),
+            case_names: Default::default(),
             binding_pattern: false,
             guard_arrow: None,
             custom_operators: Default::default(),
@@ -651,7 +677,8 @@ impl<'a> Parser<'a> {
                         .next()
                         .is_some_and(crate::identifiers::type_start)
                     {
-                        self.case_names.insert(self.text[name.span.range()].into());
+                        std::rc::Rc::make_mut(&mut self.case_names)
+                            .insert(self.text[name.span.range()].into());
                     }
                     names.push(name);
                     self.soft();
@@ -824,9 +851,9 @@ impl<'a> Parser<'a> {
     }
 
     fn function(&mut self, constructor: bool) -> PResult {
-        let saved_values = self.value_names.clone();
+        let saved_values = self.value_names.mark();
         let result = self.function_inner(constructor);
-        self.value_names = saved_values;
+        self.value_names.restore(saved_values);
         result
     }
 
@@ -911,9 +938,9 @@ impl<'a> Parser<'a> {
     }
 
     fn class(&mut self) -> PResult {
-        let saved_values = self.value_names.clone();
+        let saved_values = self.value_names.mark();
         let result = self.class_inner();
-        self.value_names = saved_values;
+        self.value_names.restore(saved_values);
         result
     }
 
@@ -1602,9 +1629,9 @@ impl<'a> Parser<'a> {
     }
 
     fn for_loop(&mut self) -> PResult {
-        let saved_values = self.value_names.clone();
+        let saved_values = self.value_names.mark();
         let result = self.for_loop_inner();
-        self.value_names = saved_values;
+        self.value_names.restore(saved_values);
         result
     }
 
@@ -1645,9 +1672,9 @@ impl<'a> Parser<'a> {
     }
 
     fn block(&mut self) -> PResult {
-        let saved_values = self.value_names.clone();
+        let saved_values = self.value_names.mark();
         let result = self.block_inner();
-        self.value_names = saved_values;
+        self.value_names.restore(saved_values);
         result
     }
 
@@ -1773,7 +1800,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             // Only type names take bracket arguments, so `a[i]` on anything else indexes (Q53).
-            if self.at("[") && !type_head(&lhs, self.text, &self.value_names) {
+            if self.at("[") && !type_head(&lhs, self.text, &self.value_names.set) {
                 self.bump();
                 self.soft();
                 let index_start = self.start();
@@ -2090,9 +2117,9 @@ impl<'a> Parser<'a> {
     }
 
     fn try_lambda(&mut self) -> Option<PResult> {
-        let saved_values = self.value_names.clone();
+        let saved_values = self.value_names.mark();
         let result = self.try_lambda_inner();
-        self.value_names = saved_values;
+        self.value_names.restore(saved_values);
         result
     }
 
@@ -2314,9 +2341,9 @@ impl<'a> Parser<'a> {
     }
 
     fn list(&mut self) -> PResult {
-        let saved_values = self.value_names.clone();
+        let saved_values = self.value_names.mark();
         let result = self.list_inner();
-        self.value_names = saved_values;
+        self.value_names.restore(saved_values);
         result
     }
 
@@ -2741,7 +2768,7 @@ impl<'a> Parser<'a> {
             return Err(());
         }
         self.expect(",")?;
-        let saved_values = self.value_names.clone();
+        let saved_values = self.value_names.mark();
         for binder in &binders {
             if let Some(name) = binder.child(K::Name) {
                 self.value_names.insert(self.text[name.span.range()].into());
@@ -2752,7 +2779,7 @@ impl<'a> Parser<'a> {
         self.proposition = true;
         let body = self.expr(0, false);
         self.proposition = previous;
-        self.value_names = saved_values;
+        self.value_names.restore(saved_values);
         let body = body?;
         let mut children = binders;
         children.push(body);
@@ -3404,9 +3431,9 @@ impl<'a> Parser<'a> {
     }
 
     fn theorem(&mut self) -> PResult {
-        let saved_values = self.value_names.clone();
+        let saved_values = self.value_names.mark();
         let result = self.theorem_inner();
-        self.value_names = saved_values;
+        self.value_names.restore(saved_values);
         result
     }
 
@@ -3775,7 +3802,9 @@ impl<'a> Parser<'a> {
             };
             let lexed = lexer::lex_range(self.text, i + 1, close);
             let mut inner = Parser::new(self.text, &lexed.tokens, self.depth + 1);
-            inner.value_names = self.value_names.clone();
+            // The names go to the inner parser and come back without what it adds.
+            let outer_values = self.value_names.mark();
+            inner.value_names = std::mem::take(&mut self.value_names);
             inner.case_names = self.case_names.clone();
             let expression = inner.expr(0, true);
             let mut interpolation = vec![];
@@ -3838,6 +3867,8 @@ impl<'a> Parser<'a> {
                         .any(|n| n.kind == K::FormatSpec && d.span.start >= n.span.start)
                 }));
             self.diagnostics.extend(inner.diagnostics);
+            self.value_names = inner.value_names;
+            self.value_names.restore(outer_values);
             children.push(Node::new(
                 K::Interpolation,
                 Span::new(i, close + 1),

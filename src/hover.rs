@@ -205,7 +205,7 @@ pub fn known_names(checked: &Checked) -> Vec<KnownName> {
                 text: definition.map_or("class".to_owned(), |definition| {
                     definition_word(definition).to_owned()
                 }),
-                kind: definition.map_or(NameKind::Class, name_kind),
+                kind: definition.map_or(NameKind::Class, |d| name_kind(d)),
             },
         );
     }
@@ -364,7 +364,7 @@ fn namespace_members(checked: &Checked, alias: &str) -> Vec<Member> {
         members.push(Member {
             name: name.into(),
             text: definition.map_or_else(|| "class".into(), |d| definition_word(d).into()),
-            kind: definition.map_or(MemberKind::Class, member_kind),
+            kind: definition.map_or(MemberKind::Class, |d| member_kind(d)),
         });
     }
     sort_members(&mut members);

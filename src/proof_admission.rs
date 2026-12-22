@@ -8,7 +8,7 @@ use super::*;
 /// the mention sits inside a `Set` or a function's parameters.
 type Mentions = BTreeSet<(String, bool)>;
 
-type Declarations = BTreeMap<String, crate::checker::Definition>;
+type Declarations = BTreeMap<String, std::sync::Arc<crate::checker::Definition>>;
 
 struct Shapes<'a> {
     definitions: &'a Declarations,

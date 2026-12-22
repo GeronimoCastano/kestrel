@@ -697,7 +697,7 @@ mod tests {
         for assumption in -3..=3 {
             for conclusion in -3..=3 {
                 let mut ctx = context("x", "Int");
-                ctx.scope = ctx.scope.with("y", y.clone(), Type::named("Int"));
+                ctx.scope.bind("y", y.clone(), Type::named("Int"));
                 ctx.hyps.push((
                     "bound".into(),
                     Prop::Holds(op(

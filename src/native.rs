@@ -1906,14 +1906,21 @@ impl Emitter<'_> {
                 };
                 format!("(KRecord_{layout}) {{ {env}, k_closure_code_{code} }}")
             }
-            Rhs::StringAppend(slot, piece) => {
+            Rhs::ListExtend(id, place, items) => {
+                format!(
+                    "k_list_{id}_extend(&{}, {})",
+                    self.atom(place),
+                    self.atom(items)
+                )
+            }
+            Rhs::StringAppend(place, piece) => {
                 format!(
                     "k_string_append(&{}, {})",
-                    self.slot(*slot),
+                    self.atom(place),
                     self.atom(piece)
                 )
             }
-            Rhs::StringAppendText(slot, native, atom) => {
+            Rhs::StringAppendText(place, native, atom) => {
                 let suffix = match native {
                     Ty::Int => "int",
                     Ty::Nat => "nat",
@@ -1922,7 +1929,7 @@ impl Emitter<'_> {
                 };
                 format!(
                     "k_string_append_{suffix}(&{}, {})",
-                    self.slot(*slot),
+                    self.atom(place),
                     self.atom(atom)
                 )
             }
@@ -3926,7 +3933,7 @@ fn emit_layouts(program: &Program, output: &mut String) {
     for id in &program.copyable_layouts {
         writeln!(output, "typedef struct {{ atomic_size_t references; KRecord_{id} value; }} KSharedBox_{id};\nstatic KSharedBox_{id} *k_box_{id}_header(KRecord_{id} *value) {{ return (KSharedBox_{id} *)((char *)value - offsetof(KSharedBox_{id}, value)); }}\nstatic KRecord_{id} *k_box_{id}_copy(KRecord_{id} *value) {{ if (value && atomic_fetch_add_explicit(&k_box_{id}_header(value)->references, 1, memory_order_relaxed) == SIZE_MAX) k_fatal(\"Enum reference count overflow\"); return value; }}").unwrap();
         // A sole owner skips the atomic write: no other thread holds a reference to add one from.
-        writeln!(output, "static bool k_box_{id}_release_reference(KRecord_{id} *value) {{ KSharedBox_{id} *box = k_box_{id}_header(value); return atomic_load_explicit(&box->references, memory_order_acquire) == 1 || atomic_fetch_sub_explicit(&box->references, 1, memory_order_acq_rel) == 1; }}").unwrap();
+        writeln!(output, "static bool k_box_{id}_release_reference(KRecord_{id} *value) {{ KSharedBox_{id} *box = k_box_{id}_header(value); return k_release(&box->references); }}").unwrap();
     }
     resources::declare_data(program, output);
     collections::declare_data(program, output);
@@ -4078,7 +4085,7 @@ fn emit_layouts(program: &Program, output: &mut String) {
         } else if matches!(layout.kind, LayoutKind::Tensor) {
             writeln!(output, "    (void)stack; k_tensor_drop(&value->value);").unwrap();
         } else if matches!(layout.kind, LayoutKind::Closure { .. }) {
-            writeln!(output, "    KClosure *env = value->env;\n    *value = (KRecord_{id}) {{0}};\n    if (env && atomic_fetch_sub_explicit(&env->references, 1, memory_order_acq_rel) == 1) env->release(env, stack);").unwrap();
+            writeln!(output, "    KClosure *env = value->env;\n    *value = (KRecord_{id}) {{0}};\n    if (env && k_release(&env->references)) env->release(env, stack);").unwrap();
         } else if let LayoutKind::Env(by_ref) = &layout.kind {
             for (i, field) in layout.fields.iter().enumerate() {
                 if field.ty.owns() && !by_ref[i] {

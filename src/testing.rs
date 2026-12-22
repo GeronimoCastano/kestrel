@@ -697,7 +697,7 @@ pub fn run_with(
         let Some(generated_project) = generated_project else {
             continue;
         };
-        let original_source = SourceFile::new(module.parsed.source.name.clone(), text);
+        let original_source = SourceFile::new(module.parsed.source.name.to_string(), text);
         let generated_path = generated_display(&path);
         if !generated_project.is_ok() {
             let failure = rendered_errors(&generated_project, &generated_path, &original_source, 0);
@@ -769,7 +769,10 @@ pub fn run_with(
                 failure: None,
                 skipped: false,
                 doctest: None,
-                replace: vec![(generated_path.clone(), module.parsed.source.name.clone())],
+                replace: vec![(
+                    generated_path.clone(),
+                    module.parsed.source.name.to_string(),
+                )],
             });
         }
         match core::lower_tests(&generated_project, &spans) {
@@ -1884,7 +1887,7 @@ pub mod bench {
                     failure = Some(format!("Cannot write the benchmark harness: {error}\n"));
                 }
                 if failure.is_none() {
-                    let original = SourceFile::new(module.parsed.source.name.clone(), text);
+                    let original = SourceFile::new(module.parsed.source.name.to_string(), text);
                     match bench_project(path.as_ref().unwrap(), &package) {
                         Ok(generated_project) => {
                             if !generated_project.is_ok() {
@@ -1941,7 +1944,7 @@ pub mod bench {
                                                 doctest: None,
                                                 replace: vec![(
                                                     generated_path.clone(),
-                                                    module.parsed.source.name.clone(),
+                                                    module.parsed.source.name.to_string(),
                                                 )],
                                             });
                                             specs.push(Some(Run {

@@ -9,7 +9,10 @@ use crate::{
     syntax::{Node, SyntaxKind as K},
     types::{FunctionType, Index, Inference, Parameter, Passing, Type},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 #[path = "associated.rs"]
 mod associated_types;
 
@@ -132,9 +135,9 @@ pub(crate) struct Environment {
     /// the file's own values, so a declaration with the same name shadows them freely.
     pub implicit: BTreeMap<String, Symbol>,
     pub names: BTreeMap<String, String>,
-    pub definitions: BTreeMap<String, Definition>,
+    pub definitions: BTreeMap<String, Arc<Definition>>,
     /// Facts the ownership and contract passes found, keyed by (class id or "", name).
-    pub calls: BTreeMap<(String, String), CallFacts>,
+    pub calls: BTreeMap<(String, String), Arc<CallFacts>>,
     /// Imported C names the boundary cannot carry, with the reason.
     pub foreign: BTreeMap<String, String>,
     /// Project headers resolved while checking each import, before native lowering.
@@ -210,7 +213,7 @@ pub(crate) struct Definition {
     pub opaque: bool,
     pub visibility: Visibility,
     pub member_visibility: BTreeMap<String, Visibility>,
-    pub file: String,
+    pub file: crate::source::FileName,
 }
 
 #[derive(Clone, Debug)]
@@ -509,7 +512,10 @@ pub(crate) fn cycle_interface(
         c_handles: checker.environment.c_handles.clone(),
         c_callbacks: checker.environment.c_callbacks.clone(),
         definitions: std::mem::take(&mut checker.environment.definitions),
-        calls,
+        calls: calls
+            .into_iter()
+            .map(|(key, facts)| (key, Arc::new(facts)))
+            .collect(),
         ..Environment::default()
     };
     (interface, loops)
@@ -750,12 +756,14 @@ pub(crate) fn check_in(
         checked.contract_checks = statuses;
         checked.state_proof_dispatches = dispatches;
         for (key, parameters) in exports.parameters {
-            let facts = checked.environment.calls.entry(key.clone()).or_default();
-            facts.parameters = parameters;
-            facts.borrows = exports.borrows.get(&key).cloned().unwrap_or_default();
-            facts.requires = requires.get(&key).cloned().unwrap_or_default();
-            facts.state = state.get(&key).cloned().unwrap_or_default();
-            facts.header = false;
+            let facts = Arc::new(CallFacts {
+                parameters,
+                borrows: exports.borrows.get(&key).cloned().unwrap_or_default(),
+                requires: requires.get(&key).cloned().unwrap_or_default(),
+                state: state.get(&key).cloned().unwrap_or_default(),
+                header: false,
+            });
+            checked.environment.calls.insert(key.clone(), facts.clone());
             if key.0.is_empty() && !module.is_empty() {
                 let facts = facts.clone();
                 checked
@@ -3164,47 +3172,49 @@ impl<'a> Checker<'a> {
         self.environment
             .definitions
             .entry("Nat".into())
-            .or_insert_with(|| Definition {
-                kind: K::Enum,
-                sealed: false,
-                record: false,
-                parameters: vec![],
-                associated_types: BTreeSet::new(),
-                bounds: BTreeMap::new(),
-                fields: BTreeMap::new(),
-                constructor_fields: BTreeSet::new(),
-                static_fields: BTreeMap::new(),
-                static_vars: BTreeSet::new(),
-                mutable_fields: BTreeSet::new(),
-                initialized_fields: BTreeSet::new(),
-                invariants: vec![],
-                field_defaults: BTreeMap::new(),
-                methods: BTreeMap::new(),
-                default_methods: BTreeSet::new(),
-                self_results: BTreeSet::new(),
-                static_methods: BTreeSet::new(),
-                parent: None,
-                traits: vec![],
-                constructors: vec![],
-                variants: [("Zero", vec![]), ("Succ", vec![Type::named("Nat")])]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (name, fields))| Variant {
-                        name: name.into(),
-                        declaration: DeclarationId {
-                            file: "<std.core>".into(),
-                            span: Span::new(100 + index, 101 + index),
-                        },
-                        field_names: vec![None; fields.len()],
-                        fields,
-                        result: Type::named("Nat"),
-                    })
-                    .collect(),
-                alias: None,
-                opaque: false,
-                visibility: Visibility::Public,
-                member_visibility: BTreeMap::new(),
-                file: "<std.core>".into(),
+            .or_insert_with(|| {
+                Arc::new(Definition {
+                    kind: K::Enum,
+                    sealed: false,
+                    record: false,
+                    parameters: vec![],
+                    associated_types: BTreeSet::new(),
+                    bounds: BTreeMap::new(),
+                    fields: BTreeMap::new(),
+                    constructor_fields: BTreeSet::new(),
+                    static_fields: BTreeMap::new(),
+                    static_vars: BTreeSet::new(),
+                    mutable_fields: BTreeSet::new(),
+                    initialized_fields: BTreeSet::new(),
+                    invariants: vec![],
+                    field_defaults: BTreeMap::new(),
+                    methods: BTreeMap::new(),
+                    default_methods: BTreeSet::new(),
+                    self_results: BTreeSet::new(),
+                    static_methods: BTreeSet::new(),
+                    parent: None,
+                    traits: vec![],
+                    constructors: vec![],
+                    variants: [("Zero", vec![]), ("Succ", vec![Type::named("Nat")])]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (name, fields))| Variant {
+                            name: name.into(),
+                            declaration: DeclarationId {
+                                file: "<std.core>".into(),
+                                span: Span::new(100 + index, 101 + index),
+                            },
+                            field_names: vec![None; fields.len()],
+                            fields,
+                            result: Type::named("Nat"),
+                        })
+                        .collect(),
+                    alias: None,
+                    opaque: false,
+                    visibility: Visibility::Public,
+                    member_visibility: BTreeMap::new(),
+                    file: "<std.core>".into(),
+                })
             });
         let runtime_id = "std.core.RuntimeError";
         self.environment
@@ -3214,55 +3224,57 @@ impl<'a> Checker<'a> {
         self.environment
             .definitions
             .entry(runtime_id.into())
-            .or_insert_with(|| Definition {
-                kind: K::Enum,
-                sealed: false,
-                record: false,
-                parameters: vec![],
-                associated_types: BTreeSet::new(),
-                bounds: BTreeMap::new(),
-                fields: BTreeMap::new(),
-                constructor_fields: BTreeSet::new(),
-                static_fields: BTreeMap::new(),
-                static_vars: BTreeSet::new(),
-                mutable_fields: BTreeSet::new(),
-                initialized_fields: BTreeSet::new(),
-                invariants: vec![],
-                field_defaults: BTreeMap::new(),
-                methods: BTreeMap::new(),
-                default_methods: BTreeSet::new(),
-                self_results: BTreeSet::new(),
-                static_methods: BTreeSet::new(),
-                parent: Some(Type::named("Error")),
-                traits: vec![],
-                constructors: vec![],
-                variants: [
-                    "Arithmetic",
-                    "Contract",
-                    "Parse",
-                    "Io",
-                    "Python",
-                    "EndOfFile",
-                    "Message",
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, name)| Variant {
-                    name: name.into(),
-                    declaration: DeclarationId {
-                        file: "<std.core>".into(),
-                        span: Span::new(index, index + 1),
-                    },
-                    field_names: vec![None],
-                    fields: vec![Type::named("String")],
-                    result: Type::named(runtime_id),
+            .or_insert_with(|| {
+                Arc::new(Definition {
+                    kind: K::Enum,
+                    sealed: false,
+                    record: false,
+                    parameters: vec![],
+                    associated_types: BTreeSet::new(),
+                    bounds: BTreeMap::new(),
+                    fields: BTreeMap::new(),
+                    constructor_fields: BTreeSet::new(),
+                    static_fields: BTreeMap::new(),
+                    static_vars: BTreeSet::new(),
+                    mutable_fields: BTreeSet::new(),
+                    initialized_fields: BTreeSet::new(),
+                    invariants: vec![],
+                    field_defaults: BTreeMap::new(),
+                    methods: BTreeMap::new(),
+                    default_methods: BTreeSet::new(),
+                    self_results: BTreeSet::new(),
+                    static_methods: BTreeSet::new(),
+                    parent: Some(Type::named("Error")),
+                    traits: vec![],
+                    constructors: vec![],
+                    variants: [
+                        "Arithmetic",
+                        "Contract",
+                        "Parse",
+                        "Io",
+                        "Python",
+                        "EndOfFile",
+                        "Message",
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, name)| Variant {
+                        name: name.into(),
+                        declaration: DeclarationId {
+                            file: "<std.core>".into(),
+                            span: Span::new(index, index + 1),
+                        },
+                        field_names: vec![None],
+                        fields: vec![Type::named("String")],
+                        result: Type::named(runtime_id),
+                    })
+                    .collect(),
+                    alias: None,
+                    opaque: false,
+                    visibility: Visibility::Public,
+                    member_visibility: BTreeMap::new(),
+                    file: "<std.core>".into(),
                 })
-                .collect(),
-                alias: None,
-                opaque: false,
-                visibility: Visibility::Public,
-                member_visibility: BTreeMap::new(),
-                file: "<std.core>".into(),
             });
 
         let t = Type::Parameter("T".into());
@@ -3494,7 +3506,7 @@ impl<'a> Checker<'a> {
                 self.environment.names.insert(name, id.clone());
                 self.environment.definitions.insert(
                     id,
-                    Definition {
+                    Arc::new(Definition {
                         kind: node.kind,
                         sealed: self.modifier(node, "sealed"),
                         record: node.kind == K::Class && self.modifier(node, "record"),
@@ -3527,7 +3539,7 @@ impl<'a> Checker<'a> {
                         visibility: self.visibility(node),
                         member_visibility: BTreeMap::new(),
                         file: self.source.name.clone(),
-                    },
+                    }),
                 );
             }
         }
@@ -3736,7 +3748,7 @@ impl<'a> Checker<'a> {
                         .environment
                         .definitions
                         .get_mut(owner)
-                        .and_then(|d| d.methods.get_mut(&name))
+                        .and_then(|d| Arc::make_mut(d).methods.get_mut(&name))
                     {
                         fs.iter_mut().for_each(update);
                     }
@@ -3901,6 +3913,7 @@ impl<'a> Checker<'a> {
             let Some(target) = self.environment.definitions.get_mut(id) else {
                 continue;
             };
+            let target = Arc::make_mut(target);
             target
                 .methods
                 .entry(name.clone())
@@ -4338,7 +4351,7 @@ impl<'a> Checker<'a> {
             StaticFieldInfo {
                 ty,
                 mutable: is_var,
-                file: self.source.name.clone(),
+                file: self.source.name.to_string(),
                 initializer: initializer.span,
             },
         );
@@ -4523,9 +4536,10 @@ impl<'a> Checker<'a> {
         let Some(id) = self.environment.names.get(&name).cloned() else {
             return;
         };
-        let Some(mut definition) = self.environment.definitions.get(&id).cloned() else {
+        let Some(definition) = self.environment.definitions.get(&id) else {
             return;
         };
+        let mut definition = Definition::clone(definition);
         definition.bounds = self.parameter_bounds(node);
         if node.kind == K::Alias {
             definition.alias = node
@@ -5018,7 +5032,9 @@ impl<'a> Checker<'a> {
             definition.constructors.push(constructor);
         }
         self.self_type = previous_self;
-        self.environment.definitions.insert(id, definition);
+        self.environment
+            .definitions
+            .insert(id, Arc::new(definition));
     }
     fn annotation(&mut self, node: &Node, implicit: bool) -> Type {
         match node.kind {
@@ -5921,7 +5937,7 @@ impl Checker<'_> {
             .expand(ty, &mut BTreeSet::new())
             .unwrap_or(Type::Invalid);
         let mut obligations = vec![];
-        expanded.map(&mut |part| {
+        expanded.visit(&mut |part| {
             if let Type::Named(name, args) = part {
                 let definition = self.environment.definitions.get(name).cloned();
                 let arity = definition
@@ -5948,8 +5964,15 @@ impl Checker<'_> {
                         .zip(args.iter().cloned())
                         .collect();
                     for (name, ty) in &definition.fields {
-                        let ty = ty.replace_parameters(&substitutions);
-                        if !definition.mutable_fields.contains(name) && !self.immutable_type(&ty, &mut BTreeSet::new()) {
+                        if definition.mutable_fields.contains(name) {
+                            continue;
+                        }
+                        let ty = if args.is_empty() {
+                            std::borrow::Cow::Borrowed(ty)
+                        } else {
+                            std::borrow::Cow::Owned(ty.replace_parameters(&substitutions))
+                        };
+                        if !self.immutable_type(&ty, &mut BTreeSet::new()) {
                             self.error(node, "E_FINAL_TYPE", format!("Final field `{name}` has mutable type {ty}."), "Use var for a mutable field; Array and mutable collections cannot be final.");
                         }
                     }
@@ -5963,7 +5986,6 @@ impl Checker<'_> {
                     }
                 }
             }
-            None
         });
         self.check_obligations(node, &obligations);
     }
@@ -7955,6 +7977,15 @@ impl Checker<'_> {
             self.bind(node, "this", this_type, false, false);
         }
         if let Some(parameters) = node.child(K::ParameterList) {
+            // Every parameter, read-only: what a default may do with the ones before it.
+            let read_only = |signature: &FunctionType| {
+                signature
+                    .parameters
+                    .iter()
+                    .filter_map(|p| Some((p.name.clone()?, false)))
+                    .collect::<BTreeMap<_, _>>()
+            };
+            let mut default_permissions = None;
             for (parameter, ty) in parameters.children.iter().zip(&signature.parameters) {
                 if let Some(claim) = parameter.children.iter().find(|n| n.kind == K::Proposition) {
                     let found = self.infer(&claim.children[0], Some(&Type::named("Bool")));
@@ -7975,15 +8006,21 @@ impl Checker<'_> {
                     if default_exits(default) {
                         self.error(default,"E_DEFAULT_CONTROL","A default argument must produce a value without returning or propagating Error from its caller.","Put return or ? in the function body; a fallible default can declare an Error union parameter.");
                     }
-                    let permissions = self.borrowed_parameters.clone();
-                    for name in signature.parameters.iter().filter_map(|p| p.name.as_ref()) {
-                        self.borrowed_parameters.insert(name.clone(), false);
-                    }
+                    // The names bound so far are parameters too, so this map covers them.
+                    let defaults = default_permissions
+                        .take()
+                        .unwrap_or_else(|| read_only(&signature));
+                    let count = defaults.len();
+                    let permissions = std::mem::replace(&mut self.borrowed_parameters, defaults);
                     let receiver = std::mem::replace(&mut self.receiver_mutable, false);
                     let found = self.infer(default, Some(&ty.ty));
                     self.require(default, &ty.ty, &found);
                     self.receiver_mutable = receiver;
-                    self.borrowed_parameters = permissions;
+                    let defaults = std::mem::replace(&mut self.borrowed_parameters, permissions);
+                    // A function with hundreds of defaults reuses the map unless one changed it.
+                    if defaults.len() == count && !defaults.values().any(|mutable| *mutable) {
+                        default_permissions = Some(defaults);
+                    }
                 }
             }
         }
