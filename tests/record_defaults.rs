@@ -124,3 +124,11 @@ fn a_record_still_needs_its_fields_without_defaults() {
         "E_CALL_ARGUMENTS",
     );
 }
+
+#[test]
+fn the_record_defaults_example_runs_verbatim() {
+    assert_eq!(
+        stdout(include_str!("../testdata/language/10-record-defaults.kes")),
+        "false\nHello\n"
+    );
+}
