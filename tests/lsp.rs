@@ -1540,3 +1540,211 @@ fn a_half_typed_file_answers_from_its_last_good_check() {
     );
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn hover_in_a_proof_shows_the_goal_state_after_any_name_hover() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "goal.kes");
+    let text = "theorem same(n : Int) : n = n by {\n    rfl\n}\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": position(text, "rfl", 0)}),
+    );
+    let value = response["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{response}"));
+    assert!(
+        value.contains("```kestrel\nn : Int\n⊢ n = n\n```"),
+        "{value}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_finished_proof_says_so_and_a_proof_with_sorry_says_it_is_admitted() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "done.kes");
+    let text = "theorem same(n : Int) : n = n by {\n    rfl\n}\n\ntheorem admitted(n : Int) : n = n + 1 by {\n    sorry\n}\n";
+    client.open(&uri, text);
+    let hover = |client: &mut Client, id: u64, at: Value| {
+        let response = client.request(
+            id,
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": at}),
+        );
+        response["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{response}"))
+            .to_owned()
+    };
+    let finished = hover(&mut client, 2, position(text, "}\n\ntheorem", 0));
+    assert!(
+        finished.contains("No goals. The proof is complete."),
+        "{finished}"
+    );
+    let admitted = hover(&mut client, 3, position(text, "sorry\n}", 6));
+    assert!(admitted.contains("uses `sorry`"), "{admitted}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn kestrel_goals_answers_with_the_fields_of_the_goals_op() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "goals.kes");
+    let text = "theorem same(n : Int) : n = n by {\n    rfl\n}\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "kestrel/goals",
+        json!({"textDocument": {"uri": uri}, "position": position(text, "rfl", 0)}),
+    );
+    let state = &response["result"];
+    assert_eq!(state["theorem"], "same", "{response}");
+    assert_eq!(state["goals"][0]["target"], "n = n", "{response}");
+    assert_eq!(
+        state["goals"][0]["variables"],
+        json!([["n", "Int"]]),
+        "{response}"
+    );
+    // `complete` is about the whole proof: this `rfl` is its last step.
+    assert_eq!(state["complete"], true, "{response}");
+    assert_eq!(state["inTheorem"], true, "{response}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_missing_case_offers_the_fix_its_diagnostic_names() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "shapes.kes");
+    let text = "enum Shape {\n    Circle(radius : double),\n    Square(side : double),\n}\n\nfunction area(s : Shape) : double {\n    match s {\n        Circle(r) => 3.0 * r * r,\n    }\n}\n";
+    client.open(&uri, text);
+    let diagnostics = client.diagnostics(&uri);
+    let diagnostic = diagnostics
+        .first()
+        .unwrap_or_else(|| panic!("a diagnostic: {diagnostics:?}"));
+    let response = client.request(
+        2,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": diagnostics},
+        }),
+    );
+    let actions = response["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{response}"));
+    let action = actions
+        .iter()
+        .find(|action| {
+            action["title"]
+                .as_str()
+                .is_some_and(|title| title.starts_with("Add the `Square("))
+        })
+        .unwrap_or_else(|| panic!("a fix for Square: {response}"));
+    assert_eq!(action["kind"], "quickfix", "{response}");
+    assert_eq!(
+        action["diagnostics"].as_array().map(Vec::len),
+        Some(1),
+        "{response}"
+    );
+    let edits = action["edit"]["changes"][&uri].as_array().unwrap();
+    assert!(
+        edits[0]["newText"].as_str().unwrap().contains("Square("),
+        "{response}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn inlay_hints_name_the_type_of_a_let_but_not_a_literal_or_a_constructor() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "lets.kes");
+    let text = "public record Point(x : Int, y : Int)\n\nfunction label(x : Int) : Int {\n    let doubled := x * 2\n    let name := \"a\"\n    let made := Point(x = 1, y = 2)\n    doubled\n}\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/inlayHint",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}},
+        }),
+    );
+    let hints = response["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{response}"));
+    assert_eq!(hints.len(), 1, "{response}");
+    assert_eq!(hints[0]["label"], ": Int", "{response}");
+    assert_eq!(
+        hints[0]["position"],
+        json!({"line": 3, "character": 15}),
+        "{response}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn definition_and_references_follow_theorems_and_hypotheses_into_proofs() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "proofs.kes");
+    let text = "theorem plusSame(a : Int) : a = a by {\n    rfl\n}\n\ntheorem useIt(n : Int, h : n = n) : n = n by {\n    have k : n = n by {\n        rfl\n    }\n    rw [plusSame]\n    exact h\n    exact k\n}\n";
+    client.open(&uri, text);
+    let document = json!({"uri": uri});
+    let definition = |client: &mut Client, id: u64, at: Value| {
+        let response = client.request(
+            id,
+            "textDocument/definition",
+            json!({"textDocument": document, "position": at}),
+        );
+        response["result"][0].clone()
+    };
+    // A theorem a tactic names goes to its declaration, a parameter used in the
+    // header or a tactic goes to the parameter, and a `have` goes to its binder.
+    assert_eq!(
+        start(&definition(&mut client, 2, position(text, "plusSame]", 2))),
+        (0, 8)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 3, position(text, "exact h", 6))),
+        (4, 23)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 4, position(text, "n = n by", 0))),
+        (4, 14)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 5, position(text, "exact k", 6))),
+        (5, 9)
+    );
+    let references = client.request(
+        6,
+        "textDocument/references",
+        json!({
+            "textDocument": document,
+            "position": position(text, "plusSame]", 2),
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    let lines: Vec<u64> = references["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{references}"))
+        .iter()
+        .map(|found| found["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, vec![0, 8], "{references}");
+    assert_eq!(client.finish(), 0);
+}
