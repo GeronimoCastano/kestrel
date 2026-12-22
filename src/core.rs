@@ -476,6 +476,8 @@ pub struct Program {
     /// C files beside project headers, and system libraries named by `--link` (Q51).
     pub c_sources: Vec<std::path::PathBuf>,
     pub c_libraries: Vec<String>,
+    /// Whether the program calls C. Importing a header alone needs no library.
+    pub calls_c: bool,
     /// C functions that take text; each gets a wrapper copying its Strings with a final NUL.
     pub c_text_calls: BTreeMap<String, TextCall>,
     /// Top-level functions passed to a C callback parameter, one entry per
@@ -720,6 +722,8 @@ struct Compiler<'a> {
     display_from: usize,
     process_args: Option<Slot>,
     c_text_calls: BTreeMap<String, TextCall>,
+    /// Whether a lowered function calls C, so the program needs the C library.
+    calls_c: bool,
     /// The callback bindings the program passes to C, and their identity.
     callbacks: Vec<CallbackBinding>,
     callback_ids: BTreeMap<(DeclarationId, String), usize>,
@@ -1077,6 +1081,7 @@ fn lower_inner(
             vec![]
         },
         c_text_calls: compiler.c_text_calls,
+        calls_c: compiler.calls_c,
         callbacks: compiler.callbacks,
         sort_comparators: compiler.sort_comparators,
         resources: project
@@ -1209,6 +1214,12 @@ impl<'a> Compiler<'a> {
                         .any(|part| part.kind == K::Slice);
                 if sliced || base.is_some_and(crate::types::is_tensor) {
                     return false;
+                }
+                // A List is a copy wherever it is read, but the item is still a view of it.
+                if let Some(Type::Named(name, _)) = base.map(lent_type)
+                    && name == "List"
+                {
+                    return true;
                 }
                 self.borrow_expression(module, &node.children[0], names, returned, seen)
             }
@@ -2776,6 +2787,7 @@ impl<'a> Compiler<'a> {
             display_from: 0,
             process_args: None,
             c_text_calls: BTreeMap::new(),
+            calls_c: false,
             callbacks: Vec::new(),
             callback_ids: BTreeMap::new(),
             handles,
@@ -3262,6 +3274,13 @@ struct InvariantCheck {
     condition: Node,
 }
 
+/// The type behind a borrow or a stored view.
+fn lent_type(mut ty: &Type) -> &Type {
+    while let Type::Borrow(inner) | Type::StoredView(inner) = ty {
+        ty = inner;
+    }
+    ty
+}
 fn primitive(ty: &Type) -> Option<Ty> {
     match ty {
         Type::LiteralStrings(_) => Some(Ty::String),
@@ -3518,8 +3537,18 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.code.push(Statement::If(chosen.atom, body, vec![]));
         Ok(())
     }
+    /// The slots that must outlive a view of `owner`: its own when this expression made it.
+    fn owners_of(owner: &Value) -> BTreeSet<Slot> {
+        let mut owners = owner.keepalive.clone();
+        if owner.temporary
+            && let Atom::Slot(slot) = owner.atom
+        {
+            owners.insert(slot);
+        }
+        owners
+    }
     /// The slot `a[i]` names, after a check that stops the program on a bad index (Q53).
-    fn array_item(&mut self, node: &Node) -> Result<(Atom, Ty)> {
+    fn array_item(&mut self, node: &Node) -> Result<Value> {
         let owner = self.expression(&node.children[0])?;
         let (Ty::Record(id) | Ty::Ref(id)) = owner.native else {
             return self.unsupported(node, "brackets on this value");
@@ -3534,10 +3563,69 @@ impl<'a, 'b> Builder<'a, 'b> {
             Rhs::Builtin("arrayIndex".into(), Ty::Unit, vec![index.atom, length]),
             node,
         );
-        Ok((
-            Atom::ArrayItem(Box::new(owner.atom), Box::new(checked.atom), element),
-            element,
-        ))
+        let keepalive = Self::owners_of(&owner);
+        Ok(Value {
+            atom: Atom::ArrayItem(Box::new(owner.atom), Box::new(checked.atom), element),
+            native: element,
+            ty: self.ty(node),
+            keepalive,
+            ..Value::unit()
+        })
+    }
+    /// `xs.get(i)` on items that move: an Option that holds a view of the item in the List.
+    fn list_item_view(
+        &mut self,
+        mut values: Vec<Value>,
+        list: usize,
+        element: Ty,
+        result: Ty,
+        node: &Node,
+    ) -> Result<Value> {
+        let index = values.pop().unwrap().atom;
+        let owner = values.pop().unwrap();
+        let Ty::Record(option) = result else {
+            return self.unsupported(node, "this Option result");
+        };
+        let case = |name: &str| {
+            let cases = self.compiler.layouts[option].kind.cases()?;
+            cases.iter().position(|case| case.name == name)
+        };
+        let (Some(some), Some(none)) = (case("Some"), case("None")) else {
+            return self.unsupported(node, "this Option result");
+        };
+        let owners = Self::owners_of(&owner);
+        debug_assert!(matches!(
+            self.compiler.layouts[list].kind,
+            LayoutKind::List(_)
+        ));
+        let mut output = self.temporary(result, Rhs::Aggregate(option, Some(none), vec![]), node);
+        let Atom::Slot(slot) = output.atom else {
+            unreachable!()
+        };
+        let length = Atom::CollectionLength(Box::new(owner.atom.clone()));
+        let inside = self.temporary(
+            Ty::Bool,
+            Rhs::Builtin("inRange".into(), Ty::Bool, vec![index.clone(), length]),
+            node,
+        );
+        let (_, take) = self.isolated(|inner| {
+            let item = inner.borrow_value(Value {
+                atom: Atom::ListItem(Box::new(owner.atom), Box::new(index), element),
+                native: element,
+                ty: inner.compiler.source_type(element),
+                ..Value::unit()
+            });
+            let location = inner.location(node);
+            inner.code.push(Statement::Set(
+                slot,
+                Rhs::Aggregate(option, Some(some), vec![(item.atom, item.native)]),
+                location,
+            ));
+            Ok(Value::unit())
+        })?;
+        self.code.push(Statement::If(inside.atom, take, vec![]));
+        output.keepalive = owners;
+        Ok(output)
     }
     fn unsupported<T>(&self, node: &Node, what: &str) -> Result<T> {
         self.error(
@@ -5828,10 +5916,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.indexable_store(node, target, value)
             }
             K::Index => {
-                let (item, element) = self.array_item(target)?;
-                let rhs = self.transfer(value, element, node)?;
-                self.code
-                    .push(Statement::Store(item, element, rhs, self.location(node)));
+                let item = self.array_item(target)?;
+                let rhs = self.transfer(value, item.native, node)?;
+                self.code.push(Statement::Store(
+                    item.atom,
+                    item.native,
+                    rhs,
+                    self.location(node),
+                ));
                 Ok(())
             }
             _ => self.unsupported(node, "this tuple target"),
@@ -6851,10 +6943,35 @@ impl<'a, 'b> Builder<'a, 'b> {
                     let owner = self.expression(&node.children[0])?;
                     let owner = self.freeze(owner, &node.children[0])?;
                     let index = self.expression(&node.children[1])?;
-                    let Ty::Record(id) = owner.native else {
+                    let (Ty::Record(id) | Ty::Ref(id)) = owner.native else {
                         return self.unsupported(node, "this List receiver");
                     };
-                    let result = self.native_type(&self.ty(node), node)?;
+                    let ty = self.ty(node);
+                    if !crate::types::copies(&ty) {
+                        let LayoutKind::List(element) = self.compiler.layouts[id].kind else {
+                            return self.unsupported(node, "this List receiver");
+                        };
+                        // An item of a List made in this expression keeps that List alive.
+                        let keepalive = Self::owners_of(&owner);
+                        let length = Atom::CollectionLength(Box::new(owner.atom.clone()));
+                        let checked = self.temporary(
+                            Ty::Int,
+                            Rhs::Builtin("listIndex".into(), Ty::Unit, vec![index.atom, length]),
+                            node,
+                        );
+                        return Ok(self.borrow_value(Value {
+                            atom: Atom::ListItem(
+                                Box::new(owner.atom),
+                                Box::new(checked.atom),
+                                element,
+                            ),
+                            native: element,
+                            ty,
+                            keepalive,
+                            ..Value::unit()
+                        }));
+                    }
+                    let result = self.native_type(&ty, node)?;
                     return Ok(self.temporary(
                         result,
                         Rhs::Builtin(format!("listAt.{id}"), result, vec![owner.atom, index.atom]),
@@ -6899,15 +7016,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 if self.has_trait(&node.children[0], "Indexable") {
                     return self.indexable_read(node);
                 }
-                let (item, element) = self.array_item(node)?;
-                let value = Value {
-                    atom: item,
-                    native: element,
-                    ty: self.ty(node),
-                    ..Value::unit()
-                };
+                let value = self.array_item(node)?;
                 if crate::types::copies(&value.ty) {
-                    Ok(self.temporary(element, Rhs::Copy(value.atom), node))
+                    Ok(self.temporary(value.native, Rhs::Copy(value.atom), node))
                 } else {
                     Ok(self.borrow_value(value))
                 }
@@ -7230,11 +7341,15 @@ impl<'a, 'b> Builder<'a, 'b> {
                     if self.has_trait(&node.children[0].children[0], "MutableIndexable") {
                         return self.indexable_assign(node);
                     }
-                    let (item, element) = self.array_item(&node.children[0])?;
+                    let item = self.array_item(&node.children[0])?;
                     let value = self.expression(&node.children[1])?;
-                    let rhs = self.transfer(value, element, node)?;
-                    self.code
-                        .push(Statement::Store(item, element, rhs, self.location(node)));
+                    let rhs = self.transfer(value, item.native, node)?;
+                    self.code.push(Statement::Store(
+                        item.atom,
+                        item.native,
+                        rhs,
+                        self.location(node),
+                    ));
                     return Ok(Value::unit());
                 }
                 if node.children[0].kind == K::Member
@@ -13881,6 +13996,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 ));
             }
             if let Some(function) = name.strip_prefix("c:") {
+                self.compiler.calls_c = true;
                 // A callback parameter takes a top-level function through an adapter,
                 // and any other callback value through a cast to the header's type.
                 let callbacks = selected
@@ -14660,6 +14776,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 && let Ty::Record(id) = values[0].native
                 && let LayoutKind::List(element) = self.compiler.layouts[id].kind
             {
+                if short == "get" && !crate::types::copies(&self.compiler.source_type(element)) {
+                    return self.list_item_view(values, id, element, result, node);
+                }
                 let op = if short == "at" { "listAt" } else { "listGet" };
                 return Ok(self.temporary(
                     result,

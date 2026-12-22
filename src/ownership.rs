@@ -801,6 +801,13 @@ impl Pass<'_> {
         self.types.get(&span).copied()
     }
 
+    fn is_list(&self, span: Span) -> bool {
+        let mut ty = self.type_of(span);
+        while let Some(Type::Borrow(inner) | Type::StoredView(inner)) = ty {
+            ty = Some(inner);
+        }
+        matches!(ty, Some(Type::Named(name, _)) if name == "List")
+    }
     fn is_copy(&self, span: Span) -> bool {
         match self.type_of(span) {
             None => true,
@@ -927,6 +934,46 @@ impl Pass<'_> {
                 Some(place)
             }
             _ => None,
+        }
+    }
+
+    /// The owners an item read from a List borrows. A List is a copy wherever it is read,
+    /// so its value names no owner and the expression has to.
+    fn lender_loans(&mut self, list: &Node, value: &Value) -> BTreeSet<Loan> {
+        let list = ungroup(list);
+        if let Some(place) = self.place_of(list) {
+            return self.place_loans(&place);
+        }
+        if matches!(list.kind, K::Index | K::Member)
+            && let Some(outer) = list.children.first()
+        {
+            return self.lender_loans(outer, &Value::default());
+        }
+        if value.loans.is_empty() {
+            [Loan::Temporary].into()
+        } else {
+            value.loans.clone()
+        }
+    }
+
+    /// `xs[0].name = value` on a List: a List shares its items, so none of them changes.
+    /// An item that copies is the reader's own, or a pointer it may write through.
+    fn refuse_list_write(&mut self, target: &Node) {
+        let mut place = target;
+        while matches!(place.kind, K::Member | K::Index | K::Group) {
+            let Some(base) = place.children.first() else {
+                return;
+            };
+            if place.kind == K::Index && self.is_list(base.span) && !self.is_copy(place.span) {
+                self.error(
+                    target.span,
+                    "E_LIST_WRITE",
+                    "Items of a List cannot change.".to_owned(),
+                    "Keep the items in an Array to change them in place.",
+                );
+                return;
+            }
+            place = base;
         }
     }
 
@@ -1893,6 +1940,7 @@ impl Pass<'_> {
             }
             return;
         }
+        self.refuse_list_write(target);
         if target.kind == K::Index {
             self.eval(value_node, Ctx::Strict);
             for child in &target.children {
@@ -2328,9 +2376,15 @@ impl Pass<'_> {
                     // parameter may change an element, and that change marks the Array.
                     Value {
                         // A stored callback is still called only through its own binding.
+                        // A List never changes, so neither does an item it lends.
                         readonly: owner.readonly
+                            || self.is_list(node.children[0].span)
                             || self.type_of(node.span).is_some_and(callable_type),
-                        loans: self.value_loans(&owner),
+                        loans: if self.is_list(node.children[0].span) {
+                            self.lender_loans(&node.children[0], &owner)
+                        } else {
+                            self.value_loans(&owner)
+                        },
                         ..Value::default()
                     }
                 };
@@ -2968,6 +3022,9 @@ impl Pass<'_> {
                 "Pass the owner to a mut parameter instead.",
             );
         }
+        if mode == Some(Passing::Mut) && !value.readonly {
+            self.refuse_list_write(node);
+        }
         if mode == Some(Passing::Mut)
             && let Some(place) = &value.place
         {
@@ -3224,6 +3281,9 @@ impl Pass<'_> {
                             "This receiver is a read-only returned borrow.".to_owned(),
                             "Change the owner through an explicit mut parameter instead.",
                         );
+                    }
+                    if self.checked.mutated_receivers.contains(&base.span) && !value.readonly {
+                        self.refuse_list_write(base);
                     }
                     if self.checked.mutated_receivers.contains(&base.span)
                         && let Some(place) = &value.place

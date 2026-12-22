@@ -269,6 +269,30 @@ pub fn members_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Vec<Memb
     vec![]
 }
 
+/// The members of the call or index that ends at `end`, with the class of its
+/// value, such as `Node` for `nodes[0]`.
+pub fn members_ending_at(
+    parsed: &Parsed,
+    checked: &Checked,
+    end: usize,
+) -> Option<(String, Vec<Member>)> {
+    // `1 + nodes[0]` ends there too, and a dot after it still belongs to `nodes[0]`.
+    let value = parsed
+        .root
+        .descendants()
+        .filter(|node| {
+            node.span.end == end
+                && matches!(
+                    node.kind,
+                    K::Call | K::BracketApplication | K::Index | K::Slice | K::Group | K::List
+                )
+        })
+        .min_by_key(|node| node.span.start)?;
+    let class = named_class(expression_type(checked, value.span)?)?;
+    let members = instance_members(checked, &class);
+    (!members.is_empty()).then_some((class, members))
+}
+
 /// The fields and methods of `class`, or nothing when the checker recorded no
 /// such definition.
 ///

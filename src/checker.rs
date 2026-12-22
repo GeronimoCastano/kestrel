@@ -9452,11 +9452,9 @@ impl Checker<'_> {
                 let index = self.infer(&node.children[1], Some(&Type::named("Int")));
                 self.require(&node.children[1], &Type::named("Int"), &index);
                 match self.inference.resolve(&head) {
-                    Type::Named(name, args) if name == "Array" && args.len() == 1 => {
-                        args[0].clone()
-                    }
+                    // A List lends an item that moves, as an Array does.
                     Type::Named(name, args)
-                        if name == "List" && args.len() == 1 && crate::types::copies(&args[0]) =>
+                        if matches!(name.as_str(), "Array" | "List") && args.len() == 1 =>
                     {
                         args[0].clone()
                     }
@@ -9488,7 +9486,7 @@ impl Checker<'_> {
                             node,
                             "E_INDEX_TYPE",
                             format!("{other} cannot be indexed with brackets."),
-                            "Brackets read arrays, strings and lists of copyable items. Use get for a Map or iterate over move-only elements.",
+                            "Brackets read arrays, lists and strings. Use get for a Map.",
                         );
                         Type::Invalid
                     }
@@ -12579,6 +12577,26 @@ impl Checker<'_> {
             return Type::Invalid;
         }
         if matches.len() != 1 {
+            // A name that no candidate takes is the mistake, however many there are.
+            if functions.len() > 1
+                && let Some(name) = arguments
+                    .iter()
+                    .filter_map(|argument| argument.0.as_deref())
+                    .find(|name| {
+                        !functions
+                            .iter()
+                            .any(|function| parameter_names(function).any(|known| known == *name))
+                    })
+            {
+                let known = functions.iter().flat_map(parameter_names);
+                self.error(
+                    node,
+                    "E_CALL_ARGUMENTS",
+                    format!("No version of this function has a parameter named `{name}`."),
+                    &parameter_hint(name, known),
+                );
+                return Type::Invalid;
+            }
             // With one candidate, name the first argument that fails to fit so
             // the caller sees the expected and actual types instead of only the
             // full signature list.
@@ -12596,12 +12614,7 @@ impl Checker<'_> {
                 if let Some(name) = arguments
                     .iter()
                     .filter_map(|argument| argument.0.as_deref())
-                    .find(|name| {
-                        !function
-                            .parameters
-                            .iter()
-                            .any(|parameter| parameter.name.as_deref() == Some(*name))
-                    })
+                    .find(|name| !parameter_names(function).any(|known| known == *name))
                 {
                     self.error(
                         node,
@@ -12609,7 +12622,7 @@ impl Checker<'_> {
                         format!(
                             "Function `{callable}` has no parameter named `{name}`. Available parameters: ({parameters})."
                         ),
-                        "Check the parameter name or remove the argument name.",
+                        &parameter_hint(name, parameter_names(function)),
                     );
                     return Type::Invalid;
                 }
@@ -12665,6 +12678,30 @@ impl Checker<'_> {
                             if arguments.len() == 1 { "was" } else { "were" }
                         ),
                         "Add or remove arguments to match the declared parameters.",
+                    );
+                    return Type::Invalid;
+                }
+                let positional = arguments
+                    .iter()
+                    .filter(|argument| argument.0.is_none())
+                    .count();
+                let missing = function
+                    .parameters
+                    .iter()
+                    .skip(positional)
+                    .filter(|parameter| !parameter.default)
+                    .filter_map(|parameter| parameter.name.as_deref())
+                    .find(|name| {
+                        !arguments
+                            .iter()
+                            .any(|argument| argument.0.as_deref() == Some(*name))
+                    });
+                if let Some(name) = missing {
+                    self.error(
+                        node,
+                        "E_CALL_ARGUMENTS",
+                        format!("Function `{callable}` needs a value for `{name}`."),
+                        "This parameter has no default. Pass it by position or by name.",
                     );
                     return Type::Invalid;
                 }
@@ -12789,7 +12826,7 @@ impl Checker<'_> {
                 .map(|a| self.inference.resolve(&a.1).to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            self.error(node, code, format!("Expected one matching call signature, found {} for arguments ({found}). Available: {}.", matches.len(), functions.iter().map(|f| Type::Function(f.clone()).to_string()).collect::<Vec<_>>().join("; ")), "Check argument names, counts and types. Positional arguments come first.");
+            self.error(node, code, format!("Expected one matching call signature, found {} for arguments ({found}). Available: {}.", matches.len(), functions.iter().map(signature).collect::<Vec<_>>().join("; ")), "Check argument names, counts and types. Positional arguments come first.");
             return Type::Invalid;
         }
         let (overload, function, order, inference, substitutions, callback_obligations, boxed, _) =
@@ -13997,11 +14034,20 @@ impl Checker<'_> {
             return self.extension_member(node, &receiver, symbol.ty);
         }
         if receiver != Type::Invalid {
+            let hint = match name.as_str() {
+                "append" | "push" | "add" if base_name(&receiver) == Some("List") => {
+                    "A List never changes. Make a longer one with `xs = xs + [value]`, or grow an Array with append."
+                }
+                "at" if base_name(&receiver) == Some("List") => {
+                    "at copies an item out of a List. Read an item that moves in place with `xs[i]`, or with get for an Option."
+                }
+                _ => "Check the member name and the receiver's declared traits.",
+            };
             self.error(
                 node,
                 "E_UNKNOWN_MEMBER",
                 format!("{receiver} has no accessible member `{name}`."),
-                "Check the member name and the receiver's declared traits.",
+                hint,
             );
         }
         Type::Invalid
@@ -14140,17 +14186,23 @@ impl Checker<'_> {
             return self.tensor_member(receiver, name);
         }
         let function = |params, result| Some(Type::function(params, result));
-        // A list retains its elements even when a read returns an owned value.
+        // A list retains its elements even when a read returns an owned value. get lends an
+        // item that moves, as first and last do; at only copies.
         if matches!(name, "at" | "get")
             && let Type::Named(base, arguments) = receiver
             && base == "List"
             && let [element] = arguments.as_slice()
-            && crate::types::copies(element)
+            && (name == "get" || crate::types::copies(element))
         {
-            let item = if name == "get" {
-                Type::applied("Option", vec![element.clone()])
-            } else {
+            let item = if crate::types::copies(element) {
                 element.clone()
+            } else {
+                Type::StoredView(Box::new(element.clone()))
+            };
+            let item = if name == "get" {
+                Type::applied("Option", vec![item])
+            } else {
+                item
             };
             return function(vec![Type::named("Int")], item);
         }
@@ -15360,10 +15412,21 @@ impl Checker<'_> {
     }
 }
 
-fn parameter_list(function: &FunctionType) -> String {
+fn parameter_names(function: &FunctionType) -> impl Iterator<Item = &str> {
     function
         .parameters
         .iter()
+        .filter_map(|parameter| parameter.name.as_deref())
+}
+
+/// A function with a few hundred parameters, such as a user interface element, lists the first ones.
+const LISTED_PARAMETERS: usize = 16;
+
+fn parameter_list(function: &FunctionType) -> String {
+    let mut listed = function
+        .parameters
+        .iter()
+        .take(LISTED_PARAMETERS)
         .map(|parameter| {
             format!(
                 "{} : {}",
@@ -15371,8 +15434,70 @@ fn parameter_list(function: &FunctionType) -> String {
                 parameter.ty
             )
         })
-        .collect::<Vec<_>>()
-        .join(", ")
+        .collect::<Vec<_>>();
+    let more = function.parameters.len() - listed.len();
+    if more > 0 {
+        listed.push(format!("and {more} more"));
+    }
+    listed.join(", ")
+}
+
+fn signature(function: &FunctionType) -> String {
+    if function.parameters.len() <= LISTED_PARAMETERS {
+        return Type::Function(function.clone()).to_string();
+    }
+    format!("({}) -> {}", parameter_list(function), function.result)
+}
+
+fn parameter_hint<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> String {
+    match closest_name(name, known) {
+        Some(near) => format!("Did you mean `{near}`?"),
+        None => "Check the parameter name or remove the argument name.".into(),
+    }
+}
+
+/// The known name a misspelled one most likely stands for: one typing mistake away, then one it
+/// extends (`borderRadius` for `radius`), then a few mistakes away.
+fn closest_name<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let wanted = name.to_lowercase();
+    known
+        .filter_map(|candidate| {
+            let other = candidate.to_lowercase();
+            let mistakes = edit_distance(&wanted, &other);
+            let extends = other.len() >= 4
+                && (wanted.starts_with(other.as_str()) || wanted.ends_with(other.as_str()));
+            if mistakes <= 1 {
+                Some((0, mistakes, candidate))
+            } else if extends {
+                Some((1, wanted.len() - other.len(), candidate))
+            } else {
+                (mistakes <= wanted.chars().count() / 4).then_some((2, mistakes, candidate))
+            }
+        })
+        .min()
+        .map(|(_, _, candidate)| candidate)
+}
+
+/// The fewest inserted, removed, changed or swapped neighboring letters between two names.
+fn edit_distance(left: &str, right: &str) -> usize {
+    let left = left.chars().collect::<Vec<_>>();
+    let right = right.chars().collect::<Vec<_>>();
+    let mut rows = vec![vec![0; right.len() + 1]; left.len() + 1];
+    for i in 0..=left.len() {
+        for j in 0..=right.len() {
+            if i == 0 || j == 0 {
+                rows[i][j] = i + j;
+                continue;
+            }
+            let changed = rows[i - 1][j - 1] + usize::from(left[i - 1] != right[j - 1]);
+            let mut best = changed.min(rows[i - 1][j] + 1).min(rows[i][j - 1] + 1);
+            if i > 1 && j > 1 && left[i - 1] == right[j - 2] && left[i - 2] == right[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = best;
+        }
+    }
+    rows[left.len()][right.len()]
 }
 
 fn argument_order(

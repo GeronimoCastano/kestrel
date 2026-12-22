@@ -37,6 +37,26 @@ bumps the minor number.
 - `kestrel build --hot` makes a development build that saves the state of its
   top-level `run(...)` or `runMessages(...)` call when it exits and restores it on
   the next start. Kestrel UI's `make dev` uses it. Other builds do not change.
+- Moving or dropping a class with 16 fields or more clears only the fields that
+  own memory. A Kestrel UI screen of 300 cards builds and draws with 10% fewer
+  instructions a frame.
+- A call with a parameter name that does not exist suggests the closest one:
+  `borderRadius` gives "Did you mean `radius`?". The error lists 16 parameters
+  at most, and a call without a required argument says which one it needs.
+- `append`, `push` or `add` on a List now say what to use instead.
+- `xs[i]` and `xs.get(i)` read a List whose items move, such as
+  `nodes[0].height`. They lend the item, as an Array does, and changing it is
+  refused with `E_LIST_WRITE`.
+- An item taken from an Array that nothing else holds, as in
+  `Array.generate(4, i => Job(i))[3]`, keeps that Array until the item is gone.
+  It could read freed memory.
+- `kestrel test` links the Kestrel UI engine when a test calls it, as
+  `kestrel run` does. A program that imports a Kestrel UI module without calling
+  the engine no longer needs the engine to build.
+- The language server lists the members of a value taken by index or returned by
+  a call, as in `nodes[0].` and `all().`. It listed every known name there.
+- `kestrel build --emit-c FILE` writes the C and stops. Add `-o` to link the
+  program too, as a build script that used both now has to.
 
 ### Fixed
 

@@ -113,6 +113,26 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
       open: { list: open.list.slice(0, 160), help: open.help.slice(0, 160) }, argument: { list: argument.list.slice(0, 160), help: argument.help.slice(0, 160) } }, null, 1));
     assert(!(open.list && open.help) && !(argument.list && argument.help), 'one popup at a time');
     assert(span < 50, `both popups showed together for ${span} ms`);
+
+    // An item taken by index offers its own members, and the built-in ones of its type.
+    const members = async (line, expected) => {
+      await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+      await page.keyboard.press('End'); await page.keyboard.press('Shift+Home'); await page.keyboard.press('Shift+Home');
+      const start = performance.now();
+      await type(line);
+      const list = await until(`the members after ${line}`, async () => {
+        const now = (await widgets()).list.split('\n'); return now.includes(expected) && now;
+      }, 8000).catch(async error => {
+        await page.screenshot({ path: path.join(root, 'failure.png') });
+        throw new Error(`${error.message}: ${JSON.stringify(await widgets()).slice(0, 600)}`);
+      });
+      assert(!list.includes('Addable'), `general names after ${line}: ${list.slice(0, 8)}`);
+      return Math.round(performance.now() - start - line.length * 70);
+    };
+    const index = await members('let tall := [text("a")][0].hei', 'height');
+    const text = await members('let long := "a b".split(" ")[0].len', 'length');
+    await page.screenshot({ path: path.join(root, '4-index.png') });
+    console.log(`Members after an index: ${index} ms and ${text} ms after typing`);
     console.log(`Real VS Code editing: hovers and popups passed. Artifacts: ${root}`);
   } finally { if (browser) await browser.close().catch(() => {}); if (!exited) child.kill(); }
 })().catch(error => { console.error(String(error.message || error)); process.exitCode = 1; });

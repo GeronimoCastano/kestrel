@@ -1108,7 +1108,8 @@ fn native_command(
             return Ok(false);
         }
     };
-    program.c_libraries = kestrel::native::link_libraries(&checked, libraries);
+    program.c_libraries = kestrel::native::link_libraries(&checked, &program, libraries);
+    let only_c = artifacts.c.is_some() && artifacts.executable.is_none();
     let destination = artifacts.executable.unwrap_or_else(|| {
         if path == "-" {
             "a.out".into()
@@ -1137,8 +1138,9 @@ fn native_command(
         .collect::<Vec<_>>();
     // The C compiler and the running program need the memory more than this command does.
     drop(checked);
-    // A cross build writes C for another platform's toolchain and no host executable.
-    let executable = command == "build" && !kestrel::cross_target();
+    // A cross build writes C for another platform's toolchain and no host executable, and
+    // --emit-c without -o asks for the C alone.
+    let executable = command == "build" && !kestrel::cross_target() && !only_c;
     let mut outputs = vec![];
     if executable {
         outputs.push(resolved(&destination)?);

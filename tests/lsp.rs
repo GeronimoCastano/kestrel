@@ -846,6 +846,88 @@ fn hover_on_an_http_call_shows_its_signature() {
 }
 
 #[test]
+fn completion_after_an_index_or_a_call_lists_the_members_of_its_value() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "indexed.kes");
+    let before = concat!(
+        "class Point {\n",
+        "    public final x : Int\n",
+        "    new(x : Int) { this.x = x }\n",
+        "    public function moved() : Point = Point(this.x + 1)\n",
+        "}\n",
+        "function all() : List[Point] = [Point(1)]\n",
+        "let points : List[Point] := all()\n",
+        "let grid : Array[Array[Point]] := Array.empty()\n",
+    );
+    client.open(&uri, before);
+    // The members the value has, wherever the cursor is in their name.
+    let cases = [
+        ("print(points[0].", vec!["moved", "x"]),
+        ("print(points[0].mo", vec!["moved", "x"]),
+        ("print(points[0].moved().", vec!["moved", "x"]),
+        ("print(all()[0].", vec!["moved", "x"]),
+        ("print(grid[0][1].", vec!["moved", "x"]),
+        ("print(points.get(0)?.", vec!["moved", "x"]),
+        ("print(1 + points[0].", vec!["moved", "x"]),
+        // Nothing has these members, and prose is no value.
+        ("print(missing[0].", vec![]),
+        ("// See all().", vec![]),
+        ("print(\"all().", vec![]),
+    ];
+    for (index, (line, expected)) in cases.into_iter().enumerate() {
+        let text = format!("{before}{line}");
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": uri, "version": index + 2},
+                "contentChanges": [{"text": text}],
+            }),
+        );
+        let response = client.request(
+            index as u64 + 10,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 8, "character": line.len()},
+            }),
+        );
+        let labels = response["result"]["items"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|item| item["label"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(labels, expected, "after `{line}`");
+    }
+    // The value was checked before its dot was typed, at the end of a longer expression.
+    for (version, line) in [
+        (30, "let n := 1 + points[0]"),
+        (31, "let n := 1 + points[0]."),
+    ] {
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": uri, "version": version},
+                "contentChanges": [{"text": format!("{before}{line}")}],
+            }),
+        );
+        let response = client.request(
+            version,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 8, "character": line.len()},
+            }),
+        );
+        if line.ends_with('.') {
+            assert_eq!(labels(&response), ["moved", "x"]);
+        }
+    }
+}
+
+#[test]
 fn completion_after_a_type_name_lists_the_static_members() {
     let directory = root();
     let mut client = Client::start(directory.path());

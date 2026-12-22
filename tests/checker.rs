@@ -832,6 +832,57 @@ fn constructor_fields_declare_private_class_state() {
 }
 
 #[test]
+fn list_errors_say_what_to_use() {
+    let hint = |source: &str| {
+        let shown = checked(source).diagnostics;
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].code, "E_UNKNOWN_MEMBER");
+        shown[0].hint.clone().unwrap_or_default()
+    };
+    for name in ["append", "push", "add"] {
+        assert!(hint(&format!("let xs := [1, 2]\nxs.{name}(3)")).contains("xs + [value]"));
+    }
+    let job = "class Job { new() { } }\nlet jobs := [Job()]\n";
+    assert!(hint(&format!("{job}jobs.at(0)")).contains("xs[i]"));
+}
+
+#[test]
+fn argument_errors_name_the_mistake() {
+    let explain = |source: &str| {
+        let shown = checked(source)
+            .diagnostics
+            .iter()
+            .map(|d| format!("{} | {}", d.message, d.hint.as_deref().unwrap_or("")))
+            .collect::<Vec<_>>();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        shown[0].clone()
+    };
+    let card = "function card(title : String, width : double = 1.0, radius : double = 0.0, textColor : Int = 0) : Int = 1\n";
+    for (call, near) in [
+        ("card(\"a\", witdh = 2.0)", "`width`"),
+        ("card(\"a\", borderRadius = 2.0)", "`radius`"),
+        ("card(\"a\", textColour = 2)", "`textColor`"),
+        ("card(\"a\", textcolor = 2)", "`textColor`"),
+    ] {
+        let shown = explain(&format!("{card}{call}"));
+        assert!(shown.ends_with(&format!("Did you mean {near}?")), "{shown}");
+    }
+    assert!(!explain(&format!("{card}card(\"a\", zebra = 2)")).contains("Did you mean"));
+    assert!(explain(&format!("{card}card(width = 2.0)")).contains("needs a value for `title`"));
+    let overloaded = "function put(x : Int, key : String = \"\") : Int = x\nfunction put(x : String, key : String = \"\") : Int = 1\n";
+    assert!(explain(&format!("{overloaded}put(1, kye = \"a\")")).ends_with("Did you mean `key`?"));
+    let wide = (0..60)
+        .map(|i| format!("p{i} : Int = {i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let shown = explain(&format!("function wide({wide}) : Int = 1\nwide(zebra = 1)"));
+    assert!(
+        shown.contains("and 44 more") && !shown.contains("p40"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn named_and_default_arguments_are_checked() {
     good(
         "function scaled(x : double, scale : double = 1.0) : double = x * scale\nscaled(2.0)\nscaled(2.0, scale = 3.0)",

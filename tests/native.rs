@@ -10393,3 +10393,65 @@ qt="q"\n{t}q
 "##,
     );
 }
+
+/// A class this wide is moved field by field where its owned fields are concerned, so every way to
+/// move, replace and drop one has to leave exactly one owner of each string and list.
+#[test]
+fn wide_classes_move_replace_and_drop() {
+    let numbers: Vec<String> = (0..40)
+        .map(|i| format!("public final n{i} : double = 0.5"))
+        .collect();
+    let source = format!(
+        r#"
+class Wide(public final name : String, public final tags : List[String],
+           public final next : List[Wide] = [], {}, public final last : Int = 7)
+function named(i : Int) : Wide = Wide(f"w{{i}}", [f"tag{{i}}", "x" + "y"], last = i)
+function show(w : Wide) : String = f"{{w.name}} {{w.tags.length()}} {{w.next.length()}} {{w.n39}} {{w.last}}"
+function pick(first : Bool) : Wide {{
+    let mut chosen := named(1)
+    let other := named(2)
+    if !first {{ chosen = other }}
+    chosen
+}}
+function nest(depth : Int) : Wide {{
+    let mut result := named(0)
+    for (i in range(1, depth)) {{ result = Wide(f"level{{i}}", ["a" + "b"], [result, named(i)], last = i) }}
+    result
+}}
+function early(stop : Bool) : String {{
+    let one := named(3)
+    if stop {{ return one.name }}
+    let two := one
+    show(two)
+}}
+print(show(pick(true)))
+print(show(pick(false)))
+let deep := nest(5)
+print(show(deep) + " " + deep.next.map(w => show(w)).toList().join(" & "))
+print(early(true) + " " + early(false))
+let mut all : List[Wide] = []
+for (i in range(0, 4)) {{ all = all + [named(i)] }}
+print(all.map(w => show(w)).toList())
+let mut keep := named(5)
+for (i in range(0, 3)) {{ keep = if i == 1 then named(6) else pick(i == 0) }}
+all = [named(9)]
+print(all.map(w => show(w)).toList())
+print(show(keep))
+let maybe : Option[Wide] = Some(keep)
+print(match maybe {{ Some(w) => show(w), None => "none" }})
+print([named(8), named(9)].map(w => w.name + w.tags.at(0)).toList())
+"#,
+        numbers.join(", ")
+    );
+    let expected = "w1 2 0 0.5 1\nw2 2 0 0.5 2\nlevel4 1 2 0.5 4 level3 1 2 0.5 3 & w4 2 0 0.5 4\n\
+                    w3 w3 2 0 0.5 3\n[w0 2 0 0.5 0, w1 2 0 0.5 1, w2 2 0 0.5 2, w3 2 0 0.5 3]\n\
+                    [w9 2 0 0.5 9]\nw2 2 0 0.5 2\nw2 2 0 0.5 2\n[w8tag8, w9tag9]\n";
+    prints(&source, expected);
+}
+
+#[test]
+fn a_program_needs_a_c_library_only_when_it_calls_c() {
+    let header = "boundary\nimport c \"stdlib.h\"\n";
+    assert!(!lower(&format!("{header}print(1)")).calls_c);
+    assert!(lower(&format!("{header}print(unsafe {{ abs(1) }})")).calls_c);
+}

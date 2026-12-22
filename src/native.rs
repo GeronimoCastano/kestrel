@@ -108,6 +108,59 @@ fn bigint_constant(text: &str) -> String {
 // A two-case enum whose first case is empty and whose second starts with a
 // Box can store its tag in that pointer: an empty case is a null pointer and
 // a payload case is non-null. This is the Rust niche layout for `Leaf | Node`.
+fn payloads(layout: &crate::core::Layout) -> Vec<Vec<Ty>> {
+    match &layout.kind {
+        LayoutKind::Enum(cases)
+        | LayoutKind::Step(cases)
+        | LayoutKind::Union(_, cases)
+        | LayoutKind::ClassView(cases) => cases.iter().map(|c| c.fields.clone()).collect(),
+        _ => vec![layout.fields.iter().map(|f| f.ty).collect()],
+    }
+}
+/// Whether dropping the value can recurse through boxes, so it goes through the work stack.
+fn needs_work(program: &Program, id: usize, seen: &mut std::collections::BTreeSet<usize>) -> bool {
+    if !seen.insert(id) {
+        return false;
+    }
+    payloads(&program.layouts[id])
+        .into_iter()
+        .flatten()
+        .any(|ty| match ty {
+            Ty::Boxed(_) | Ty::Error | Ty::DynBox(_) | Ty::Owner => true,
+            Ty::Record(id) => needs_work(program, id, seen),
+            _ => false,
+        })
+}
+/// The owned fields of a wide class whose other fields are plain data. A moved-out or dropped value
+/// needs only these cleared, which keeps a class of a few hundred numbers from being zeroed on every
+/// move. `None` for a small one, where clearing the whole value is as cheap.
+fn wide_owned_fields(program: &Program, id: usize) -> Option<Vec<usize>> {
+    const WIDE: usize = 16;
+    let layout = &program.layouts[id];
+    if !matches!(layout.kind, LayoutKind::Class)
+        || layout.fields.len() < WIDE
+        || needs_work(program, id, &mut std::collections::BTreeSet::new())
+    {
+        return None;
+    }
+    let owned = |&i: &usize| layout.fields[i].ty.owns();
+    Some((0..layout.fields.len()).filter(owned).collect())
+}
+/// A move from one local slot to another copies a wide class once, without a value in between.
+fn assignment(program: &Program, ty: Ty, target: &str, value: &str) -> String {
+    let is_slot = |text: &str| text.chars().all(|c| c.is_ascii_alphanumeric());
+    if let Ty::Record(id) = ty {
+        let source = value
+            .strip_prefix(&format!("k_record_{id}_take(&"))
+            .and_then(|rest| rest.strip_suffix(')'));
+        if let Some(source) = source.filter(|source| is_slot(source) && is_slot(target))
+            && wide_owned_fields(program, id).is_some()
+        {
+            return format!("k_record_{id}_move(&{target}, &{source});");
+        }
+    }
+    format!("k_{}_set(&{target}, {value});", suffix(ty))
+}
 fn enum_niche(layout: &crate::core::Layout) -> Option<usize> {
     let LayoutKind::Enum(cases) = &layout.kind else {
         return None;
@@ -1503,6 +1556,12 @@ impl Emitter<'_> {
                 if name == "arrayIndex" {
                     return Ok(format!("k_array_index({}, {}, {at})", args[0], args[1]));
                 }
+                if name == "listIndex" {
+                    return Ok(format!("k_list_index({}, {}, {at})", args[0], args[1]));
+                }
+                if name == "inRange" {
+                    return Ok(format!("(({0}) >= 0 && ({0}) < ({1}))", args[0], args[1]));
+                }
                 if name == "stringAt" {
                     return Ok(format!("k_string_at({}, {}, {at})", args[0], args[1]));
                 }
@@ -2212,7 +2271,7 @@ impl Emitter<'_> {
                     if ty.owns() {
                         self.line(
                             depth,
-                            &format!("k_{}_set(&{}, {value});", suffix(ty), self.slot(*slot)),
+                            &assignment(self.program, ty, &self.slot(*slot), &value),
                         );
                     } else if ty == Ty::Unit {
                         self.line(depth, &format!("{value};"));
@@ -2225,7 +2284,7 @@ impl Emitter<'_> {
                     if ty.owns() {
                         self.line(
                             depth,
-                            &format!("k_{}_set(&{}, {value});", suffix(*ty), self.atom(atom)),
+                            &assignment(self.program, *ty, &self.atom(atom), &value),
                         );
                     } else {
                         self.line(depth, &format!("{} = {value};", self.atom(atom)));
@@ -2683,7 +2742,16 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
             }
         }
         for (id, local) in function.locals.iter().enumerate() {
-            if !local.parameter && local.ty != Ty::Unit {
+            if let Ty::Record(record) = local.ty
+                && !local.parameter
+                && wide_owned_fields(program, record).is_some()
+            {
+                writeln!(
+                    output,
+                    "    KRecord_{record} v{id}; k_record_{record}_blank(&v{id});"
+                )
+                .unwrap();
+            } else if !local.parameter && local.ty != Ty::Unit {
                 writeln!(
                     output,
                     "    {} v{id} = {};",
@@ -3514,12 +3582,13 @@ fn kui_link_libraries() -> &'static [&'static str] {
 }
 
 /// The libraries a program links: the ones the command names, and Kestrel UI's
-/// own when the program imports it.
+/// own when the program imports it and calls the engine.
 pub fn link_libraries(
     checked: &crate::modules::ProjectCheck,
+    program: &Program,
     mut libraries: Vec<String>,
 ) -> Vec<String> {
-    if uses_kui(checked) {
+    if program.calls_c && uses_kui(checked) {
         for library in kui_link_libraries() {
             if !libraries.iter().any(|name| name == library) {
                 libraries.push((*library).to_owned());
@@ -3814,15 +3883,6 @@ fn emit_static_fields(program: &Program, output: &mut String, session: bool) {
 }
 
 fn emit_layouts(program: &Program, output: &mut String) {
-    fn payloads(layout: &crate::core::Layout) -> Vec<Vec<Ty>> {
-        match &layout.kind {
-            LayoutKind::Enum(cases)
-            | LayoutKind::Step(cases)
-            | LayoutKind::Union(_, cases)
-            | LayoutKind::ClassView(cases) => cases.iter().map(|c| c.fields.clone()).collect(),
-            _ => vec![layout.fields.iter().map(|f| f.ty).collect()],
-        }
-    }
     for id in 0..program.layouts.len() {
         writeln!(output, "typedef struct KRecord_{id} KRecord_{id};").unwrap();
     }
@@ -3965,23 +4025,6 @@ fn emit_layouts(program: &Program, output: &mut String) {
             "static void k_record_{id}_drop_deep(KRecord_{id} *value, unsigned depth, KDropStack *stack);"
         )
         .unwrap();
-    }
-    fn needs_work(
-        program: &Program,
-        id: usize,
-        seen: &mut std::collections::BTreeSet<usize>,
-    ) -> bool {
-        if !seen.insert(id) {
-            return false;
-        }
-        payloads(&program.layouts[id])
-            .into_iter()
-            .flatten()
-            .any(|ty| match ty {
-                Ty::Boxed(_) | Ty::Error | Ty::DynBox(_) | Ty::Owner => true,
-                Ty::Record(id) => needs_work(program, id, seen),
-                _ => false,
-            })
     }
     /// Boxed children drop by direct recursion up to depth 48, then through the work stack,
     /// so deep chains never grow the C stack without bound.
@@ -4160,8 +4203,23 @@ fn emit_layouts(program: &Program, output: &mut String) {
         } else {
             fields_body(layout, output, false);
         }
-        writeln!(output, "    *value = (KRecord_{id}) {{0}};\n}}").unwrap();
-        writeln!(output, "static KRecord_{id} k_record_{id}_take(KRecord_{id} *value) {{ KRecord_{id} result = *value; *value = (KRecord_{id}) {{0}}; return result; }}").unwrap();
+        if let Some(owned) = wide_owned_fields(program, id) {
+            // Each field's own drop already left it empty.
+            writeln!(
+                output,
+                "}}\nstatic void k_record_{id}_blank(KRecord_{id} *value) {{"
+            )
+            .unwrap();
+            for i in owned {
+                writeln!(output, "    memset(&value->f{i}, 0, sizeof value->f{i});").unwrap();
+            }
+            writeln!(output, "    (void)value;\n}}").unwrap();
+            writeln!(output, "static KRecord_{id} k_record_{id}_take(KRecord_{id} *value) {{ KRecord_{id} result = *value; k_record_{id}_blank(value); return result; }}").unwrap();
+            writeln!(output, "static void k_record_{id}_move(KRecord_{id} *into, KRecord_{id} *from) {{ if (into == from) return; k_record_{id}_drop(into); *into = *from; k_record_{id}_blank(from); }}").unwrap();
+        } else {
+            writeln!(output, "    *value = (KRecord_{id}) {{0}};\n}}").unwrap();
+            writeln!(output, "static KRecord_{id} k_record_{id}_take(KRecord_{id} *value) {{ KRecord_{id} result = *value; *value = (KRecord_{id}) {{0}}; return result; }}").unwrap();
+        }
         writeln!(output, "static void k_record_{id}_set(KRecord_{id} *value, KRecord_{id} owned) {{ k_record_{id}_drop(value); *value = owned; }}").unwrap();
         if program.copyable_layouts.contains(&id) {
             writeln!(output, "static KRecord_{id} *k_box_{id}_new(KRecord_{id} owned) {{ KSharedBox_{id} *box = k_small_alloc(sizeof *box); if (!box) k_fatal(\"Out of memory\"); atomic_init(&box->references, 1); box->value = owned; return &box->value; }}").unwrap();

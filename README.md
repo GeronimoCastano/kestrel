@@ -432,8 +432,9 @@ and the Visual Studio Build Tools are on `PATH`.
 
 Any file argument accepts `-` for standard input. `check --stdin-path FILE -`
 treats that input as an unsaved version of `FILE`, which is how the editor checks
-a buffer you have not saved. `--emit-c PATH` keeps the generated C for
-inspection. `--manifest FILE` writes the JSON list of files declared with
+a buffer you have not saved. `build --emit-c PATH` writes
+the generated C and stops; add `-o` to link the program too. `run --emit-c PATH`
+keeps the C of the program it runs. `--manifest FILE` writes the JSON list of files declared with
 [`fs.resource`](docs/std/fs.md), which a packager copies beside the executable.
 `kestrel fmt --check FILE...` reports files that need formatting and
 exits 1; see [the formatter page](docs/formatter.md).

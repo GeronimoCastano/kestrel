@@ -869,6 +869,11 @@ impl Server {
         if let Some(receiver) = member_receiver(&text, offset) {
             return list(self.members_after_dot(&uri, &text, offset, receiver, output)?);
         }
+        if let Some(end) = value_receiver(&text, offset)
+            && !inside_text(&text, offset)
+        {
+            return list(self.members_after_value(&uri, &text, offset, end, output)?);
+        }
         // An opened call shows its argument hint, and a list would cover it. The
         // list opens when the first letter of a name is typed. A parameter that
         // accepts only certain strings is the exception, handled below.
@@ -1069,6 +1074,49 @@ impl Server {
             ),
             None => vec![],
         })
+    }
+
+    /// The members after a call or an index that ends at `end`, such as
+    /// `nodes[0].`. The value has no name to look up, so its type comes from the
+    /// last check that read the same text up to `end`, or from a new check with a
+    /// member in place.
+    fn members_after_value(
+        &mut self,
+        uri: &str,
+        text: &str,
+        offset: usize,
+        end: usize,
+        output: &mut impl Write,
+    ) -> Result<Vec<Value>, String> {
+        let items = |(class, members): (String, Vec<hover::Member>)| {
+            let receiver = Receiver {
+                written: class.clone(),
+                class: Some(class),
+            };
+            member_items(members, uri, &receiver)
+        };
+        if let Some(snapshot) = self.recent(uri, output)?
+            && snapshot.text.get(..end) == text.get(..end)
+            && let Some(found) =
+                hover::members_ending_at(&snapshot.module.parsed, &snapshot.module.checked, end)
+        {
+            return Ok(items(found));
+        }
+        let Some(rest) = text.get(offset..) else {
+            return Ok(vec![]);
+        };
+        let prefix = format!("{}placeholder", &text[..offset]);
+        let patched = format!("{prefix}{rest}");
+        // At the end of the buffer the brackets of a call may still be open.
+        let patched = if rest.trim().is_empty() {
+            complete_call_at_end(&prefix, prefix.len()).unwrap_or(patched)
+        } else {
+            patched
+        };
+        let found = self.probe(uri, patched, output)?.and_then(|snapshot| {
+            hover::members_ending_at(&snapshot.module.parsed, &snapshot.module.checked, end)
+        });
+        Ok(found.map_or_else(Vec::new, items))
     }
 
     /// The buffer as the client sees it, or the file on disk when it has not
@@ -1876,6 +1924,17 @@ fn member_receiver(text: &str, offset: usize) -> Option<usize> {
     // A receiver is a name, not a literal or the tail of a call.
     let first = before[start..].chars().next()?;
     (first.is_alphabetic() || first == '_').then_some(start)
+}
+
+/// The byte offset where the call, index or bracketed value before a dot ends,
+/// when the cursor sits after that dot: the end of `nodes[0]` in `nodes[0].wi`.
+fn value_receiver(text: &str, offset: usize) -> Option<usize> {
+    let before = text.get(..offset)?;
+    let before =
+        before.trim_end_matches(|character: char| character.is_alphanumeric() || character == '_');
+    let before = before.trim_end_matches([' ', '\t']).strip_suffix('.')?;
+    let before = before.strip_suffix('?').unwrap_or(before);
+    before.ends_with([')', ']']).then_some(before.len())
 }
 
 /// Reads one framed message.
