@@ -18,6 +18,17 @@ pub(crate) fn check_runtime_evidence(
     expected: Option<&Contract>,
     facts: &[Contract],
 ) -> Found<()> {
+    on_proof_stack(|| check_evidence(parsed, checked, call, argument, expected, facts))
+}
+
+fn check_evidence(
+    parsed: &Parsed,
+    checked: &Checked,
+    call: &Node,
+    argument: &Node,
+    expected: Option<&Contract>,
+    facts: &[Contract],
+) -> Found<()> {
     let mut kernel = Kernel::new(parsed, checked);
     // Only previously checked exports may serve as executable evidence. Local
     // declarations are not ordinary values and must not shadow imported names.

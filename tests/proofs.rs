@@ -1022,13 +1022,17 @@ fn induction_hypotheses_need_their_assumptions_at_the_smaller_value() {
     good(&with_add(
         "theorem viaSimp(n : Nat) : add(n, Zero) = n requires h : n < 1000 { induction n { Zero => rfl, Succ(k) ih => simp [ih], } }",
     ));
-    // Succ(k) > 5 gives only k > 4, so ih cannot be used.
+    // The proof uses h, and Succ(k) > 5 gives only k > 4, so ih cannot be used.
     refuses(
         &with_add(
-            "theorem notEnough(n : Nat) : add(n, Zero) = n requires h : n > 5 { induction n { Zero => rfl, Succ(k) ih => congrArg(Succ, ih), } }",
+            "theorem notEnough(n : Nat) : add(n, Zero) = n requires h : n > 5 { induction n { Zero => absurd(h), Succ(k) ih => congrArg(Succ, ih), } }",
         ),
         "E_PROOF_ASSUMPTION",
     );
+    // A proof that never uses h owes nothing about it.
+    good(&with_add(
+        "theorem unused(n : Nat) : add(n, Zero) = n requires h : n > 5 { induction n { Zero => rfl, Succ(k) ih => congrArg(Succ, ih), } }",
+    ));
     // An assumption that does not mention n still holds for ih unchanged.
     good(&with_add(
         "theorem other(n : Nat, m : Nat) : add(n, Zero) = n requires h : m < 5 { induction n { Zero => rfl, Succ(k) ih => congrArg(Succ, ih), } }",

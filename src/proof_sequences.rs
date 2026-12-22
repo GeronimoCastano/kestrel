@@ -142,6 +142,9 @@ impl Kernel<'_> {
             _ => {}
         }
         let definition = self.checked.environment.definitions.get(id)?;
+        if self.self_containing.contains(id) {
+            return None;
+        }
         if definition.kind != K::Enum || definition.parameters.len() != arguments.len() {
             return None;
         }

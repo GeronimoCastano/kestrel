@@ -4,6 +4,27 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## Unreleased
+
+### Fixed
+
+- The proof checker accepted proofs of false statements. These routes are closed,
+  and a test suite of such arguments must now fail to check:
+  - A type that holds a set of itself, or a function that takes itself, no longer
+    enters a proof (`E_PROOF_SELF_CONTAINING`). Programs may still use it.
+  - An induction hypothesis now needs every fact about the variable at the smaller
+    value, including facts from `intro` and `have`. Proofs that used `ih` without
+    them report `E_PROOF_ASSUMPTION`. When no branch uses those facts, `ih` holds
+    without them.
+  - `intro` with a name already in use introduces a new variable.
+  - `rw` and `simp` leave a variable bound by `forall`, `exists`, a lambda or a set
+    alone when a fact outside has the same name.
+  - `apply`, `rw` and `simp` check the types of the values they infer.
+  - `decide` settles equality only between plain data.
+  - Recursion inside a lambda or a proposition, or through a trait, is checked.
+- `simp [h]` also uses what the equation `h` says after the other rules simplify it.
+- A long computation in a proof is refused instead of overflowing the stack.
+
 ## 0.9.0 - 2026-12-21
 
 - An `if` expression may break the line before `then`, as it already could

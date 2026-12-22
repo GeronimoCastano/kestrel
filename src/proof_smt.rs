@@ -216,6 +216,7 @@ impl Encoder<'_> {
             definitions: self.classes,
             fuel: 4096,
             fresh: 0,
+            nesting: 0,
         };
         let reduced = reducer.whnf(original);
         if &reduced != original {

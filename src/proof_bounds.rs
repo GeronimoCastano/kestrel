@@ -50,13 +50,54 @@ impl Kernel<'_> {
             .collect()
     }
 
+    /// Whether each value has the type its hole asks for. All holes are matched
+    /// together, so one type variable stands for one type. `general` marks a
+    /// theorem, which holds for every type; a hypothesis speaks only about the
+    /// type variables its own theorem fixed.
+    pub(super) fn holes_fit(
+        &self,
+        holes: &BTreeMap<String, Type>,
+        general: bool,
+        values: &BTreeMap<String, Term>,
+        ctx: &Context,
+    ) -> bool {
+        let mut names = vec![];
+        if general {
+            holes
+                .values()
+                .for_each(|ty| generic::variables(ty, &mut names));
+        }
+        let variables = names
+            .into_iter()
+            .map(|name| {
+                let hole = Type::Parameter(format!("?hole:{name}"));
+                (name, hole)
+            })
+            .collect();
+        let mut found = Holes::new();
+        holes.iter().all(|(name, ty)| {
+            values.get(name).is_some_and(|value| {
+                unify(
+                    &instantiate(ty, &variables),
+                    &self.term_type(value, ctx),
+                    &mut found,
+                )
+            })
+        })
+    }
+
     /// A rewrite's value substitution must also satisfy its type requirements.
     pub(super) fn rewrite_bounds(
         &self,
         theorem: &Theorem,
         map: &BTreeMap<String, Term>,
         ctx: &Context,
+        general: bool,
     ) -> bool {
+        let params = theorem.params.iter().cloned().collect();
+        if !self.holes_fit(&params, general, map, ctx) {
+            return false;
+        }
         if theorem.bounds.is_empty() {
             return true;
         }

@@ -194,14 +194,12 @@ impl Kernel<'_> {
         self.add_class_projection_substitutions(&theorem.params, &arguments, &mut supplied);
         let mut assumptions = Contract::Bool(true);
         for (_, prop) in &theorem.requires {
-            let prop = prop.map(&mut |t| t.subst(&supplied, &mut self.fresh));
+            let prop = prop.subst_prop(&supplied, &mut self.fresh);
             let prop = self.normal(&prop);
             let term = self.contract_prop(&prop, &ctx, requirement.span)?;
             assumptions = Contract::Binary("&&".into(), Box::new(assumptions), Box::new(term));
         }
-        let statement = theorem
-            .statement
-            .map(&mut |t| t.subst(&supplied, &mut self.fresh));
+        let statement = theorem.statement.subst_prop(&supplied, &mut self.fresh);
         let statement = self.normal(&statement);
         let mut defaults = BTreeMap::new();
         if let Some(nodes) = function.child(K::ParameterList) {

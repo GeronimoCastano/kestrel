@@ -721,7 +721,9 @@ theorem addZeroR(n : Nat) : add(n, Zero) = n {
 - Every proof must establish that its checked arithmetic can succeed. Bounds come before assumptions that evaluate arithmetic; unfolding preserves the work of unused let bindings. The checker reports E_PROOF_UNDEFINED when it cannot establish safety.
 - Proofs may use visible imported pure functions through selective or namespace imports. Private helpers can unfold through those functions. Effects, `mut` parameters, trait-bounded generic functions and unsupported bodies remain opaque. A call to a function with a run-time `requires` needs the condition established, and stands for its success value. A function whose only preconditions are theorem requirements unfolds where the theorems' assumptions hold. Calls in proofs supply every argument positionally.
 - A `public` theorem can be imported and cited: `import facts.{addZeroR}`, or `import facts as f` and `f.addZeroR(n)`. `simp [f.addZeroR]` names an imported rule.
-- `induction n` works while an assumption mentions `n`; each use of `ih` must establish the assumptions at the smaller value from known facts. An assumption also says its own arithmetic succeeds, and each citation must establish that.
+- `induction n` works while other facts mention `n`, whether they came from a parameter, `intro` or `have`; each use of `ih` must establish those facts at the smaller value. If no branch uses the facts, `ih` holds without them. An assumption also says its own arithmetic succeeds, and each citation must establish that.
+- A proof cannot use a type that holds a set of itself or a function that takes itself, such as `enum P { Mk(Set[P]) }`, because such a type would prove `false`. The checker reports `E_PROOF_SELF_CONTAINING`. Programs may still use the type.
+- `decide` settles equality only between plain data: numbers, truth values and enum cases built from them. It gives no verdict on two functions, propositions or sets.
 - Theorems use implicit type variables like functions: `theorem appendEnd(xs : Chain[T]) : append(xs, End) = xs { ... }` holds for every `T`, and `appendEnd(nats)` cites it at `Chain[Nat]`.
 
 ## Tactics

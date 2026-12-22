@@ -11,11 +11,14 @@ struct Rule {
     right: Term,
     /// An `↔` rule rewrites propositions instead of terms.
     iff: Option<(Prop, Prop)>,
+    /// A theorem holds at every type; a hypothesis only at the types its own
+    /// theorem fixed.
+    general: bool,
 }
 
 /// Peels the `forall` binders of a hypothesis into theorem parameters, so a
 /// law such as `hIdL : forall a, op(e, a) = a` becomes a rewrite rule.
-fn quantified_rule(prop: &Prop) -> Option<Theorem> {
+fn quantified_rule(prop: &Prop, fresh: &mut usize) -> Option<Theorem> {
     let mut params = vec![];
     let mut body = prop.clone();
     while let Prop::Forall {
@@ -24,8 +27,13 @@ fn quantified_rule(prop: &Prop) -> Option<Theorem> {
         body: inner,
     } = body
     {
-        params.push((name, ty));
-        body = *inner;
+        // The rule's variable must not meet a fixed name in its premises.
+        let mut avoid = BTreeSet::new();
+        prop.free(&mut avoid);
+        let hole = fresh_binder(&name, fresh, &avoid);
+        let map = BTreeMap::from([(name, Term::Var(hole.clone()))]);
+        params.push((hole, ty));
+        body = inner.subst_prop(&map, fresh);
     }
     // A quantified law may carry premises: `forall a, P a -> op(e,a) = a`.
     // They become the rule's assumptions and are checked at every match.
@@ -57,6 +65,7 @@ impl Kernel<'_> {
         ctx: &Context,
         current: &mut Current,
     ) -> Found<()> {
+        let ctx = &self.simplified_facts(node, ctx, current)?;
         if !matches!(goal, Prop::Eq(..)) {
             let rules = self.collect_rules(node, ctx, current)?;
             let mut budget = REWRITE_LIMIT;
@@ -122,6 +131,54 @@ impl Kernel<'_> {
                 "Add a checked equality with simp [rule], or use match or induction.",
             )
         }
+    }
+
+    /// Adds the simplified form of each equation the proof hands to `simp`, so
+    /// `simp [ih]` can use what `ih` says after the other rules have run. From
+    /// `Succ(a) = Succ(b)` that includes `a = b`.
+    fn simplified_facts(
+        &mut self,
+        node: &Node,
+        ctx: &Context,
+        current: &mut Current,
+    ) -> Found<Context> {
+        let mut local = vec![];
+        let mut general = node.clone();
+        general.children.retain(|rule| {
+            if rule.kind != super::K::Name {
+                return true;
+            }
+            let name = crate::lexer::path_name(self.text(rule));
+            if self.theorems.contains_key(&name) {
+                return true;
+            }
+            if let Some((_, Prop::Eq(a, b))) = ctx.hyps.iter().rev().find(|(n, _)| *n == name) {
+                local.push((a.clone(), b.clone()));
+            }
+            false
+        });
+        let mut ctx = ctx.clone();
+        if local.is_empty() {
+            return Ok(ctx);
+        }
+        let rules = self.collect_rules(&general, &ctx, current)?;
+        for (a, b) in local {
+            let mut budget = REWRITE_LIMIT;
+            let mut scratch = ctx.clone();
+            // A fact the rules cannot finish is used as it was written.
+            let (Ok(a), Ok(b)) = (
+                self.simp_term(&a, &mut scratch, &rules, &mut budget, 0, node.span),
+                self.simp_term(&b, &mut scratch, &rules, &mut budget, 0, node.span),
+            ) else {
+                continue;
+            };
+            let mut parts = vec![];
+            peel_equality(&a, &b, &mut parts, &mut false);
+            for (a, b) in parts {
+                ctx.hyps.push((String::new(), Prop::Eq(a, b)));
+            }
+        }
+        Ok(ctx)
     }
 
     /// The structural closures that `simp` may use after unfolding a set
@@ -190,7 +247,7 @@ impl Kernel<'_> {
             let shown = if name.is_empty() { "this rule" } else { &name };
             let mut local_rule = true;
             let theorem = if let Some(proposition) = inline {
-                quantified_rule(&proposition).ok_or_else(|| {
+                quantified_rule(&proposition, &mut self.fresh).ok_or_else(|| {
                     Diagnostic::new(
                         "E_PROOF_SIMP_RULE",
                         format!("{shown} is not an equality or an iff."),
@@ -212,7 +269,7 @@ impl Kernel<'_> {
             } else if let Some((_, prop)) = ctx.hyps.iter().rev().find(|(n, _)| n == &name) {
                 // A local hypothesis may be quantified: `hIdL : forall a, op(e,a)=a`
                 // turns into one rule per instantiation.
-                quantified_rule(prop).ok_or_else(|| {
+                quantified_rule(prop, &mut self.fresh).ok_or_else(|| {
                     Diagnostic::new(
                         "E_PROOF_SIMP_RULE",
                         format!(
@@ -223,7 +280,7 @@ impl Kernel<'_> {
                     .with_hint("Choose a theorem written with `=` or `↔`.")
                 })?
             } else if let Some(statement) = self.conditional(&name, ctx, node.span)? {
-                quantified_rule(&statement).ok_or_else(|| {
+                quantified_rule(&statement, &mut self.fresh).ok_or_else(|| {
                     Diagnostic::new(
                         "E_PROOF_SIMP_RULE",
                         format!(
@@ -318,6 +375,7 @@ impl Kernel<'_> {
                     left,
                     right,
                     iff: None,
+                    general: !local_rule,
                 })
             }
             Prop::Iff(left, right) => {
@@ -344,6 +402,7 @@ impl Kernel<'_> {
                     left: Term::Bool(true),
                     right: Term::Bool(true),
                     iff: Some((pattern, replacement)),
+                    general: !local_rule,
                 })
             }
             _ => fail(
@@ -422,6 +481,61 @@ impl Kernel<'_> {
         }
     }
 
+    /// The names a rewrite may not confuse with a bound variable: those of the
+    /// facts in reach and of the rules themselves.
+    fn outer_names(ctx: &Context, rules: &[Rule]) -> BTreeSet<String> {
+        let mut names = tactics::used_names(ctx, &Prop::True);
+        for rule in rules {
+            rule.left.free(&mut names);
+            rule.right.free(&mut names);
+            if let Some((left, right)) = &rule.iff {
+                left.free(&mut names);
+                right.free(&mut names);
+            }
+        }
+        names
+    }
+
+    /// Enters a binder. A rule about an outer `n` must not touch a bound `n`,
+    /// so a bound variable that shares an outer name is renamed first.
+    fn open_binder(
+        &mut self,
+        name: &str,
+        body: &Prop,
+        ctx: &Context,
+        rules: &[Rule],
+    ) -> (String, Prop) {
+        if !Self::outer_names(ctx, rules).contains(name) {
+            return (name.to_owned(), body.clone());
+        }
+        let renamed = self.fresh(name);
+        let body = body.rename_free(name, &renamed, &mut self.fresh);
+        (renamed, body)
+    }
+
+    fn open_lambda(
+        &mut self,
+        params: Vec<(String, Type)>,
+        body: &Term,
+        ctx: &Context,
+        rules: &[Rule],
+    ) -> (Vec<(String, Type)>, Term) {
+        let outer = Self::outer_names(ctx, rules);
+        let mut renames = BTreeMap::new();
+        let params = params
+            .into_iter()
+            .map(|(name, ty)| {
+                if !outer.contains(&name) {
+                    return (name, ty);
+                }
+                let renamed = self.fresh(&name);
+                renames.insert(name, Term::Var(renamed.clone()));
+                (renamed, ty)
+            })
+            .collect();
+        (params, body.subst(&renames, &mut self.fresh))
+    }
+
     /// `rw` rewrites the first matching occurrence, left to right, and stops.
     /// Unlike `simp` it is not a fixed point: `rw [unionComm]` swaps one union
     /// instead of swapping forever.
@@ -445,8 +559,12 @@ impl Kernel<'_> {
             if !unify_prop(left, prop, &holes, &mut map) {
                 continue;
             }
+            let instance = left.subst_prop(&map, &mut self.fresh);
+            if !self.same(&instance, prop) {
+                continue;
+            }
             if !self.complete_class_arguments(&rule.theorem, &mut map)
-                || !self.rewrite_bounds(&rule.theorem, &map, ctx)
+                || !self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general)
             {
                 continue;
             }
@@ -454,7 +572,7 @@ impl Kernel<'_> {
                 .theorem
                 .requires
                 .iter()
-                .map(|(_, p)| p.map(&mut |t| t.subst(&map, &mut self.fresh)))
+                .map(|(_, p)| p.subst_prop(&map, &mut self.fresh))
                 .collect::<Vec<_>>();
             if requires.iter().any(|p| {
                 !ctx.hyps.iter().any(|(_, h)| self.same(h, p))
@@ -534,20 +652,24 @@ impl Kernel<'_> {
                     .rewrite_first_prop(b, ctx, rules, span)?
                     .map(|b| Prop::Iff(a.clone(), Box::new(b))),
             },
-            Prop::Forall { name, ty, body } => self
-                .rewrite_first_prop(body, ctx, rules, span)?
-                .map(|body| Prop::Forall {
-                    name: name.clone(),
-                    ty: ty.clone(),
-                    body: Box::new(body),
-                }),
-            Prop::Exists { name, ty, body } => self
-                .rewrite_first_prop(body, ctx, rules, span)?
-                .map(|body| Prop::Exists {
-                    name: name.clone(),
-                    ty: ty.clone(),
-                    body: Box::new(body),
-                }),
+            Prop::Forall { name, ty, body } => {
+                let (name, body) = self.open_binder(name, body, ctx, rules);
+                self.rewrite_first_prop(&body, ctx, rules, span)?
+                    .map(|body| Prop::Forall {
+                        name,
+                        ty: ty.clone(),
+                        body: Box::new(body),
+                    })
+            }
+            Prop::Exists { name, ty, body } => {
+                let (name, body) = self.open_binder(name, body, ctx, rules);
+                self.rewrite_first_prop(&body, ctx, rules, span)?
+                    .map(|body| Prop::Exists {
+                        name,
+                        ty: ty.clone(),
+                        body: Box::new(body),
+                    })
+            }
             Prop::Atom(term) => self
                 .rewrite_first_term(term, ctx, rules, span)?
                 .map(Prop::Atom),
@@ -570,11 +692,18 @@ impl Kernel<'_> {
                 continue;
             }
             let mut map = BTreeMap::new();
-            if !self.simp_match(&rule.left, &normal, &rule.matching_params, ctx, &mut map) {
+            if !self.simp_match(
+                &rule.left,
+                &normal,
+                &rule.matching_params,
+                rule.general,
+                ctx,
+                &mut map,
+            ) {
                 continue;
             }
             if !self.complete_class_arguments(&rule.theorem, &mut map)
-                || !self.rewrite_bounds(&rule.theorem, &map, ctx)
+                || !self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general)
             {
                 continue;
             }
@@ -582,7 +711,7 @@ impl Kernel<'_> {
                 .theorem
                 .requires
                 .iter()
-                .map(|(_, p)| p.map(&mut |t| t.subst(&map, &mut self.fresh)))
+                .map(|(_, p)| p.subst_prop(&map, &mut self.fresh))
                 .collect::<Vec<_>>();
             if requires.iter().any(|p| {
                 !ctx.hyps.iter().any(|(_, h)| self.same(h, p))
@@ -634,9 +763,12 @@ impl Kernel<'_> {
                 }
                 Ok(descend(self, &args)?.map(|args| Term::App(function, args)))
             }
-            Term::Lam(params, body) => Ok(self
-                .rewrite_first_term(&body, ctx, rules, span)?
-                .map(|body| Term::Lam(params, Box::new(body)))),
+            Term::Lam(params, body) => {
+                let (params, body) = self.open_lambda(params, &body, ctx, rules);
+                Ok(self
+                    .rewrite_first_term(&body, ctx, rules, span)?
+                    .map(|body| Term::Lam(params, Box::new(body))))
+            }
             Term::If(c, a, b) => {
                 if let Some(c) = self.rewrite_first_term(&c, ctx, rules, span)? {
                     return Ok(Some(Term::If(Box::new(c), a, b)));
@@ -668,13 +800,16 @@ impl Kernel<'_> {
                 name,
                 element,
                 body,
-            } => Ok(self
-                .rewrite_first_prop(&body, ctx, rules, span)?
-                .map(|body| Term::Builder {
-                    name,
-                    element,
-                    body: Box::new(body),
-                })),
+            } => {
+                let (name, body) = self.open_binder(&name, &body, ctx, rules);
+                Ok(self
+                    .rewrite_first_prop(&body, ctx, rules, span)?
+                    .map(|body| Term::Builder {
+                        name,
+                        element,
+                        body: Box::new(body),
+                    }))
+            }
             Term::Prop(inner) => Ok(self
                 .rewrite_first_prop(&inner, ctx, rules, span)?
                 .map(|inner| Term::Prop(Box::new(inner)))),
@@ -714,17 +849,21 @@ impl Kernel<'_> {
                 if !unify_prop(left, &prop, &holes, &mut map) {
                     continue;
                 }
+                let instance = left.subst_prop(&map, &mut self.fresh);
+                if !self.same(&instance, &prop) {
+                    continue;
+                }
                 if !self.complete_class_arguments(&rule.theorem, &mut map) {
                     continue;
                 }
-                if !self.rewrite_bounds(&rule.theorem, &map, ctx) {
+                if !self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general) {
                     continue;
                 }
                 let requires = rule
                     .theorem
                     .requires
                     .iter()
-                    .map(|(_, p)| p.map(&mut |t| t.subst(&map, &mut self.fresh)))
+                    .map(|(_, p)| p.subst_prop(&map, &mut self.fresh))
                     .collect::<Vec<_>>();
                 if requires.iter().any(|p| {
                     !ctx.hyps.iter().any(|(_, h)| self.same(h, p))
@@ -794,16 +933,19 @@ impl Kernel<'_> {
                 Box::new(self.rewrite_prop(a, ctx, rules, budget, depth + 1, span)?),
                 Box::new(self.rewrite_prop(b, ctx, rules, budget, depth + 1, span)?),
             ),
-            Prop::Forall { name, ty, body } => Prop::Forall {
-                name: name.clone(),
-                ty: ty.clone(),
-                body: Box::new(self.rewrite_prop(body, ctx, rules, budget, depth + 1, span)?),
-            },
-            Prop::Exists { name, ty, body } => Prop::Exists {
-                name: name.clone(),
-                ty: ty.clone(),
-                body: Box::new(self.rewrite_prop(body, ctx, rules, budget, depth + 1, span)?),
-            },
+            Prop::Forall { name, ty, body } | Prop::Exists { name, ty, body } => {
+                let (name, body) = self.open_binder(name, body, ctx, rules);
+                // Facts found inside speak about the bound variable.
+                let facts = ctx.hyps.len();
+                let body = self.rewrite_prop(&body, ctx, rules, budget, depth + 1, span)?;
+                ctx.hyps.truncate(facts);
+                let (ty, body) = (ty.clone(), Box::new(body));
+                if matches!(prop, Prop::Forall { .. }) {
+                    Prop::Forall { name, ty, body }
+                } else {
+                    Prop::Exists { name, ty, body }
+                }
+            }
             Prop::True => Prop::True,
             Prop::False => Prop::False,
             // An opaque predicate is a term, so equations about it can rewrite
@@ -866,10 +1008,17 @@ impl Kernel<'_> {
                     Box::new(self.simp_term(&function, ctx, rules, budget, depth + 1, span)?),
                     self.simp_args(&args, ctx, rules, budget, depth, span)?,
                 ),
-                Term::Lam(params, body) => Term::Lam(
-                    params,
-                    Box::new(self.simp_term(&body, ctx, rules, budget, depth + 1, span)?),
-                ),
+                Term::Lam(params, body) => {
+                    let (opened, inner) = self.open_lambda(params.clone(), &body, ctx, rules);
+                    let facts = ctx.hyps.len();
+                    let next = self.simp_term(&inner, ctx, rules, budget, depth + 1, span)?;
+                    ctx.hyps.truncate(facts);
+                    if next == inner {
+                        Term::Lam(params, body)
+                    } else {
+                        Term::Lam(opened, Box::new(next))
+                    }
+                }
                 Term::Op(op, args) => {
                     Term::Op(op, self.simp_args(&args, ctx, rules, budget, depth, span)?)
                 }
@@ -917,20 +1066,27 @@ impl Kernel<'_> {
             let mut rewritten = None;
             for rule in rules {
                 let mut map = BTreeMap::new();
-                if !self.simp_match(&rule.left, &term, &rule.matching_params, ctx, &mut map) {
+                if !self.simp_match(
+                    &rule.left,
+                    &term,
+                    &rule.matching_params,
+                    rule.general,
+                    ctx,
+                    &mut map,
+                ) {
                     continue;
                 }
                 if !self.complete_class_arguments(&rule.theorem, &mut map) {
                     continue;
                 }
-                if !self.rewrite_bounds(&rule.theorem, &map, ctx) {
+                if !self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general) {
                     continue;
                 }
                 let requires = rule
                     .theorem
                     .requires
                     .iter()
-                    .map(|(_, p)| p.map(&mut |t| t.subst(&map, &mut self.fresh)))
+                    .map(|(_, p)| p.subst_prop(&map, &mut self.fresh))
                     .collect::<Vec<_>>();
                 if requires.iter().any(|p| {
                     !ctx.hyps.iter().any(|(_, h)| self.same(h, p))
@@ -942,10 +1098,7 @@ impl Kernel<'_> {
                 for (name, _) in &rule.theorem.params {
                     self.defined_term(&map[name], ctx, span)?;
                 }
-                let fact = rule
-                    .theorem
-                    .statement
-                    .map(&mut |t| t.subst(&map, &mut self.fresh));
+                let fact = rule.theorem.statement.subst_prop(&map, &mut self.fresh);
                 if !ctx.hyps.iter().any(|(_, p)| p == &fact) {
                     if rule.theorem.trusted_smt {
                         self.smt_trusted.set(true);
@@ -990,13 +1143,15 @@ impl Kernel<'_> {
         pattern: &Term,
         term: &Term,
         params: &[(String, Type)],
+        general: bool,
         ctx: &Context,
         map: &mut BTreeMap<String, Term>,
     ) -> bool {
         if let Term::Var(name) = pattern
             && let Some((_, ty)) = params.iter().find(|(n, _)| n == name)
         {
-            if !self.fits(ty, &self.term_type(term, ctx)) {
+            let found = self.term_type(term, ctx);
+            if general && !self.fits(ty, &found) || !general && !compatible(ty, &found) {
                 return false;
             }
             return match map.get(name) {
@@ -1011,7 +1166,7 @@ impl Kernel<'_> {
             a.len() == b.len()
                 && a.iter()
                     .zip(b)
-                    .all(|(a, b)| self.simp_match(a, b, params, ctx, map))
+                    .all(|(a, b)| self.simp_match(a, b, params, general, ctx, map))
         };
         match (pattern, term) {
             (
@@ -1045,16 +1200,16 @@ impl Kernel<'_> {
                 match (case.as_str(), args.as_slice(), n) {
                     ("Zero", [], 0) => true,
                     ("Succ", [p], n) if *n > 0 => {
-                        self.simp_match(p, &Term::Nat(n - 1), params, ctx, map)
+                        self.simp_match(p, &Term::Nat(n - 1), params, general, ctx, map)
                     }
                     _ => false,
                 }
             }
             (Term::Op(a, xs), Term::Op(b, ys)) if a == b => matches(xs, ys, map),
             (Term::App(a, xs), Term::App(b, ys)) => {
-                self.simp_match(a, b, params, ctx, map) && matches(xs, ys, map)
+                self.simp_match(a, b, params, general, ctx, map) && matches(xs, ys, map)
             }
-            _ => pattern == term,
+            _ => pattern == term || alpha_term_at(pattern, 0) == alpha_term_at(term, 0),
         }
     }
 }

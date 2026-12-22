@@ -134,7 +134,8 @@ fn structural_citations_remain_valid_in_tactic_case_splits() {
 
 #[test]
 fn each_hypothesis_checks_its_own_smaller_assumptions() {
-    let source = "enum Branch { Tip(Int), Fork(Branch,Branch) }\nfunction first(t : Branch) : Int = match t { Tip(n) => n, Fork(a,b) => first(a), }\nfunction rebuild(move t : Branch) : Branch = match t { Tip(n) => Tip(n), Fork(a,b) => Fork(rebuild(a),rebuild(b)), }\ntheorem same(t : Branch) : rebuild(t) = t requires h : first(t) = 0 { induction t { Tip(n) => rfl, Fork(a,b) iha ihb => simp [iha,ihb], } }";
+    let source = "enum Branch { Tip(Int), Fork(Branch,Branch) }\nfunction first(t : Branch) : Int = match t { Tip(n) => n, Fork(a,b) => first(a), }\nfunction rebuild(move t : Branch) : Branch = match t { Tip(n) => Tip(n), Fork(a,b) => Fork(rebuild(a),rebuild(b)), }\ntheorem same(t : Branch) : first(rebuild(t)) = 0 requires h : first(t) = 0 { induction t { Tip(n) => simp [h], Fork(a,b) iha ihb => simp [iha,ihb], } }";
+    // `first(a) = 0` follows from `h`, but nothing says `first(b) = 0`.
     let result = checked(source);
     assert!(
         result
@@ -144,6 +145,14 @@ fn each_hypothesis_checks_its_own_smaller_assumptions() {
         "{:?}",
         result.diagnostics
     );
+}
+
+/// The statement holds for every tree, so the unused assumption asks nothing.
+#[test]
+fn an_unused_assumption_does_not_limit_the_hypotheses() {
+    let source = "enum Branch { Tip(Int), Fork(Branch,Branch) }\nfunction first(t : Branch) : Int = match t { Tip(n) => n, Fork(a,b) => first(a), }\nfunction rebuild(move t : Branch) : Branch = match t { Tip(n) => Tip(n), Fork(a,b) => Fork(rebuild(a),rebuild(b)), }\ntheorem same(t : Branch) : rebuild(t) = t requires h : first(t) = 0 { induction t { Tip(n) => rfl, Fork(a,b) iha ihb => simp [iha,ihb], } }";
+    let result = checked(source);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
 
 #[test]

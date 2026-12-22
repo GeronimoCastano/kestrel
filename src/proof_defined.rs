@@ -394,17 +394,21 @@ impl<'a, 'p> Verifier<'a, 'p> {
                     continue;
                 }
                 let mut map = BTreeMap::new();
-                if !self
-                    .kernel
-                    .simp_match(pattern, term, &theorem.params, &self.ctx, &mut map)
-                    || theorem
-                        .params
-                        .iter()
-                        .any(|(name, _)| !map.contains_key(name))
+                if !self.kernel.simp_match(
+                    pattern,
+                    term,
+                    &theorem.params,
+                    true,
+                    &self.ctx,
+                    &mut map,
+                ) || theorem
+                    .params
+                    .iter()
+                    .any(|(name, _)| !map.contains_key(name))
                 {
                     continue;
                 }
-                if !self.kernel.rewrite_bounds(theorem, &map, &self.ctx) {
+                if !self.kernel.rewrite_bounds(theorem, &map, &self.ctx, true) {
                     continue;
                 }
                 if theorem
@@ -417,7 +421,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 let requires = theorem
                     .requires
                     .iter()
-                    .map(|(_, p)| p.map(&mut |t| t.subst(&map, &mut 0)))
+                    .map(|(_, p)| p.subst_prop(&map, &mut 0))
                     .collect::<Vec<_>>();
                 self.active.insert(name.clone());
                 let requires_ok = requires
@@ -427,7 +431,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 if !requires_ok {
                     continue;
                 }
-                let fact = theorem.statement.map(&mut |t| t.subst(&map, &mut 0));
+                let fact = theorem.statement.subst_prop(&map, &mut 0);
                 self.remember_prop(&fact);
                 self.facts.push(fact);
                 self.refine();
@@ -614,7 +618,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
         map: &BTreeMap<String, Term>,
     ) -> Found<()> {
         for condition in preconditions {
-            let needed = condition.map(&mut |t| t.subst(map, &mut 0));
+            let needed = condition.subst_prop(map, &mut 0);
             if self.prop(&needed).is_err() || !self.established(&needed) {
                 return fail(
                     self.span,
@@ -660,7 +664,10 @@ impl<'a, 'p> Verifier<'a, 'p> {
             for argument in instance.values() {
                 self.term(argument, depth + 1)?;
             }
-            if !self.kernel.rewrite_bounds(&theorem, &instance, &self.ctx) {
+            if !self
+                .kernel
+                .rewrite_bounds(&theorem, &instance, &self.ctx, true)
+            {
                 return fail(
                     self.span,
                     "E_PROOF_BOUND",
@@ -671,7 +678,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 );
             }
             for (name, needed) in &theorem.requires {
-                let needed = needed.map(&mut |t| t.subst(&instance, &mut 0));
+                let needed = needed.subst_prop(&instance, &mut 0);
                 if self.prop(&needed).is_err() || !self.established(&needed) {
                     return fail(
                         self.span,
@@ -683,7 +690,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                     );
                 }
             }
-            let fact = theorem.statement.map(&mut |t| t.subst(&instance, &mut 0));
+            let fact = theorem.statement.subst_prop(&instance, &mut 0);
             self.remember_prop(&fact);
             self.facts.push(fact);
         }

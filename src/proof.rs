@@ -19,6 +19,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
+#[path = "proof_admission.rs"]
+mod admission;
 #[path = "proof_bounds.rs"]
 mod bounds;
 #[path = "proof_class_bindings.rs"]
@@ -51,6 +53,27 @@ use tactics::{pretty_prop, unify_prop};
 
 /// Reduction steps allowed for one comparison, so a huge numeral cannot hang the compiler.
 const FUEL: usize = 200_000;
+
+/// How deeply reductions may nest inside one another. Past this a term stays as
+/// it is, so a long computation is refused instead of overflowing the stack.
+const NESTING_LIMIT: usize = 4096;
+
+/// Stack for one module's proofs, enough for `NESTING_LIMIT` in any build.
+const PROOF_STACK: usize = 256 << 20;
+
+/// Runs proof work on its own stack, so what checks does not depend on the
+/// platform's default.
+fn on_proof_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("kestrel-proofs".into())
+            .stack_size(PROOF_STACK)
+            .spawn_scoped(scope, work)
+            .expect("cannot start the proof checker thread")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
 
 /// A numeral on the left of `+` or `*` unfolds to its `Succ` chain. Above this
 /// many steps the operation stays stuck rather than expanding without bound.
@@ -199,6 +222,26 @@ fn integer_literal(text: &str) -> Option<i64> {
             .ok()
             .map(|value| if negative { -value } else { value })
     }
+}
+
+/// A binder name that no term in `avoid` uses, shown like the original.
+fn fresh_binder(name: &str, fresh: &mut usize, avoid: &BTreeSet<String>) -> String {
+    loop {
+        *fresh += 1;
+        let renamed = format!("{}#{}", shown(name), *fresh);
+        if !avoid.contains(&renamed) {
+            return renamed;
+        }
+    }
+}
+
+/// The free variables of every value a substitution puts in.
+fn incoming(map: &BTreeMap<String, Term>) -> BTreeSet<String> {
+    let mut free = BTreeSet::new();
+    for term in map.values() {
+        term.free(&mut free);
+    }
+    free
 }
 
 fn list(items: &[Term]) -> String {
@@ -556,12 +599,6 @@ impl Term {
         }
     }
 
-    pub(crate) fn is_closed(&self) -> bool {
-        let mut free = BTreeSet::new();
-        self.free(&mut free);
-        free.is_empty()
-    }
-
     /// Capture-avoiding substitution of variables by terms.
     pub(crate) fn subst(&self, map: &BTreeMap<String, Term>, fresh: &mut usize) -> Term {
         match self {
@@ -603,16 +640,12 @@ impl Term {
                     inner.remove(name);
                     local.insert(name.clone());
                 }
-                let captured = inner.values().any(|term| {
-                    let mut free = BTreeSet::new();
-                    term.free(&mut free);
-                    free.iter().any(|name| local.contains(name))
-                });
-                if captured {
+                let mut avoid = incoming(&inner);
+                if avoid.iter().any(|name| local.contains(name)) {
+                    body.free(&mut avoid);
                     let mut renamed_body = body.as_ref().clone();
                     for (name, _) in renamed.iter_mut() {
-                        *fresh += 1;
-                        let replacement = format!("{name}#{}", *fresh);
+                        let replacement = fresh_binder(name, fresh, &avoid);
                         let swap = BTreeMap::from([(name.clone(), Term::Var(replacement.clone()))]);
                         renamed_body = renamed_body.subst(&swap, fresh);
                         *name = replacement;
@@ -628,10 +661,7 @@ impl Term {
                 Box::new(b.subst(map, fresh)),
             ),
             Term::Match(s, arms) => {
-                let mut incoming = BTreeSet::new();
-                for term in map.values() {
-                    term.free(&mut incoming);
-                }
+                let incoming = incoming(map);
                 let arms = arms
                     .iter()
                     .map(|(pat, body)| {
@@ -642,8 +672,9 @@ impl Term {
                         for name in &bound {
                             inner.remove(name);
                             if incoming.contains(name) {
-                                *fresh += 1;
-                                let new = format!("{}#{}", shown(name), fresh);
+                                let mut avoid = incoming.clone();
+                                body.free(&mut avoid);
+                                let new = fresh_binder(name, fresh, &avoid);
                                 renames.insert(name.clone(), new.clone());
                                 inner.insert(name.clone(), Term::Var(new));
                             }
@@ -668,14 +699,10 @@ impl Term {
             } => {
                 let mut inner = map.clone();
                 inner.remove(name);
-                let captured = inner.values().any(|term| {
-                    let mut free = BTreeSet::new();
-                    term.free(&mut free);
-                    free.contains(name)
-                });
-                let (bound, body) = if captured {
-                    *fresh += 1;
-                    let renamed = format!("{name}#{}", *fresh);
+                let mut avoid = incoming(&inner);
+                let (bound, body) = if avoid.contains(name) {
+                    body.free(&mut avoid);
+                    let renamed = fresh_binder(name, fresh, &avoid);
                     (renamed.clone(), body.rename_free(name, &renamed, fresh))
                 } else {
                     (name.clone(), body.as_ref().clone())
@@ -724,6 +751,16 @@ impl Pat {
             Pat::Ctor(_, pats) => pats.iter().for_each(|p| p.binders(out)),
             Pat::Alt(pats) => pats.iter().for_each(|p| p.binders(out)),
             Pat::Any | Pat::Lit(_) | Pat::Range { .. } => {}
+        }
+    }
+    /// Binders from left to right, each once.
+    fn binders_in_order(&self, out: &mut Vec<String>) {
+        match self {
+            Pat::Bind(name) if !out.contains(name) => out.push(name.clone()),
+            Pat::Ctor(_, pats) | Pat::Alt(pats) => {
+                pats.iter().for_each(|p| p.binders_in_order(out));
+            }
+            _ => {}
         }
     }
     fn rename(&self, renames: &BTreeMap<String, String>) -> Pat {
@@ -808,54 +845,10 @@ impl Prop {
         }
     }
     /// Renames the free occurrences of a quantifier binder, stopping at a
-    /// nested binder of the same name.
+    /// nested binder of the same name and avoiding capture by one named `new`.
     fn rename_free(&self, old: &str, new: &str, fresh: &mut usize) -> Prop {
         let swap = BTreeMap::from([(old.to_owned(), Term::Var(new.to_owned()))]);
-        match self {
-            Prop::Eq(a, b) => Prop::Eq(a.subst(&swap, fresh), b.subst(&swap, fresh)),
-            Prop::Holds(t) => Prop::Holds(t.subst(&swap, fresh)),
-            Prop::Mem(a, b) => Prop::Mem(a.subst(&swap, fresh), b.subst(&swap, fresh)),
-            Prop::Subset {
-                left,
-                right,
-                element,
-            } => Prop::Subset {
-                left: left.subst(&swap, fresh),
-                right: right.subst(&swap, fresh),
-                element: element.clone(),
-            },
-            Prop::And(a, b) => Prop::And(
-                Box::new(a.rename_free(old, new, fresh)),
-                Box::new(b.rename_free(old, new, fresh)),
-            ),
-            Prop::Or(a, b) => Prop::Or(
-                Box::new(a.rename_free(old, new, fresh)),
-                Box::new(b.rename_free(old, new, fresh)),
-            ),
-            Prop::Not(p) => Prop::Not(Box::new(p.rename_free(old, new, fresh))),
-            Prop::Implies(a, b) => Prop::Implies(
-                Box::new(a.rename_free(old, new, fresh)),
-                Box::new(b.rename_free(old, new, fresh)),
-            ),
-            Prop::Iff(a, b) => Prop::Iff(
-                Box::new(a.rename_free(old, new, fresh)),
-                Box::new(b.rename_free(old, new, fresh)),
-            ),
-            Prop::Forall { name, ty, body } if name != old => Prop::Forall {
-                name: name.clone(),
-                ty: ty.clone(),
-                body: Box::new(body.rename_free(old, new, fresh)),
-            },
-            Prop::Exists { name, ty, body } if name != old => Prop::Exists {
-                name: name.clone(),
-                ty: ty.clone(),
-                body: Box::new(body.rename_free(old, new, fresh)),
-            },
-            Prop::Forall { .. } | Prop::Exists { .. } => self.clone(),
-            Prop::True => Prop::True,
-            Prop::False => Prop::False,
-            Prop::Atom(term) => Prop::Atom(term.subst(&swap, fresh)),
-        }
+        self.subst_prop(&swap, fresh)
     }
 
     /// A canonical copy where each quantifier binder is named by its depth.
@@ -1075,14 +1068,10 @@ impl Prop {
                 inner.remove(name);
                 // A substitution term that mentions the binder would be
                 // captured under it. Rename the binder first.
-                let captured = inner.values().any(|term| {
-                    let mut free = BTreeSet::new();
-                    term.free(&mut free);
-                    free.contains(name)
-                });
-                let (bound, body) = if captured {
-                    *fresh += 1;
-                    let renamed = format!("{name}#{}", *fresh);
+                let mut avoid = incoming(&inner);
+                let (bound, body) = if avoid.contains(name) {
+                    body.free(&mut avoid);
+                    let renamed = fresh_binder(name, fresh, &avoid);
                     (renamed.clone(), body.rename_free(name, &renamed, fresh))
                 } else {
                     (name.clone(), body.as_ref().clone())
@@ -1156,7 +1145,24 @@ fn alpha_term_at(term: &Term, depth: usize) -> Term {
         Term::Match(value, arms) => Term::Match(
             Box::new(alpha_term_at(value, depth)),
             arms.iter()
-                .map(|(pat, body)| (pat.clone(), alpha_term_at(body, depth)))
+                .map(|(pat, body)| {
+                    let mut names = vec![];
+                    pat.binders_in_order(&mut names);
+                    let renames = names
+                        .iter()
+                        .enumerate()
+                        .map(|(index, name)| (name.clone(), format!("@{}", depth + index)))
+                        .collect::<BTreeMap<_, _>>();
+                    let swap = renames
+                        .iter()
+                        .map(|(old, new)| (old.clone(), Term::Var(new.clone())))
+                        .collect();
+                    let body = body.subst(&swap, &mut 0);
+                    (
+                        pat.rename(&renames),
+                        alpha_term_at(&body, depth + names.len()),
+                    )
+                })
                 .collect(),
         ),
         Term::App(function, args) => Term::App(
@@ -1164,7 +1170,18 @@ fn alpha_term_at(term: &Term, depth: usize) -> Term {
             args.iter().map(|a| alpha_term_at(a, depth)).collect(),
         ),
         Term::Lam(params, body) => {
-            Term::Lam(params.clone(), Box::new(alpha_term_at(body, depth + 1)))
+            let mut swap = BTreeMap::new();
+            let mut renamed = vec![];
+            for (index, (name, ty)) in params.iter().enumerate() {
+                let new = format!("@{}", depth + index);
+                swap.insert(name.clone(), Term::Var(new.clone()));
+                renamed.push((new, ty.clone()));
+            }
+            let body = body.subst(&swap, &mut 0);
+            Term::Lam(
+                renamed,
+                Box::new(alpha_term_at(&body, depth + params.len())),
+            )
         }
         Term::Prop(prop) => Term::Prop(Box::new(prop.alpha_at(depth))),
         Term::FamilyUnion { set, element } => Term::FamilyUnion {
@@ -1287,6 +1304,14 @@ pub(crate) struct Reducer<'a> {
     definitions: &'a BTreeMap<String, crate::checker::Definition>,
     pub fuel: usize,
     pub fresh: usize,
+    nesting: usize,
+}
+
+/// One reduction step: a finished term, or the next one to reduce. `unfolded`
+/// says the step replaced a call by its body.
+enum Step {
+    Done(Term),
+    Next { term: Term, unfolded: bool },
 }
 
 /// A value at the head of a term, which a pattern can test.
@@ -1315,9 +1340,19 @@ impl Reducer<'_> {
     /// reveal the receiver's constructor. `seq` is kept around the projected
     /// value so constructor and method locals remain part of the checked work.
     fn project(&mut self, value: &Term, path: &[usize]) -> Term {
-        if path.is_empty() || !self.spend() {
+        if path.is_empty() {
             return value.clone();
         }
+        if self.nesting >= NESTING_LIMIT || !self.spend() {
+            return Term::Op(field_marker("?", path), vec![value.clone()]);
+        }
+        self.nesting += 1;
+        let result = self.project_step(value, path);
+        self.nesting -= 1;
+        result
+    }
+
+    fn project_step(&mut self, value: &Term, path: &[usize]) -> Term {
         match value {
             Term::Ctor { args, .. } => {
                 let Some(next) = args.get(path[0]) else {
@@ -1366,10 +1401,45 @@ impl Reducer<'_> {
 
     /// Weak head normal form: reduce until the head is a value or stuck.
     pub(crate) fn whnf(&mut self, t: &Term) -> Term {
-        if !self.spend() {
+        if self.nesting >= NESTING_LIMIT {
             return t.clone();
         }
-        match t {
+        self.nesting += 1;
+        let mut current: Option<Term> = None;
+        let mut folded = None;
+        let result = loop {
+            let here = current.as_ref().unwrap_or(t);
+            if !self.spend() {
+                break here.clone();
+            }
+            match self.step(here) {
+                Step::Done(term) => break term,
+                Step::Next { term, unfolded } => {
+                    if unfolded {
+                        folded = Some(here.clone());
+                    }
+                    current = Some(term);
+                }
+            }
+        };
+        self.nesting -= 1;
+        // Keep calls stuck on variables folded. A match on a known constructor
+        // can make progress to a conditional result; list operations must be
+        // able to inspect that result. A stuck match stays folded. A conditional
+        // that the match reached is a real step: the branches are known, and a
+        // tactic such as byCases can reduce the condition.
+        match folded {
+            Some(call) if matches!(result, Term::Match(..)) => call,
+            _ => result,
+        }
+    }
+
+    fn step(&mut self, t: &Term) -> Step {
+        let next = |term: Term| Step::Next {
+            term,
+            unfolded: false,
+        };
+        Step::Done(match t {
             Term::Ctor { ty, case, args } if ty == "Nat" => {
                 match (case.as_str(), args.as_slice()) {
                     ("Zero", []) => Term::Nat(0),
@@ -1386,7 +1456,7 @@ impl Reducer<'_> {
             }
             Term::Call { function, args, .. } => {
                 let Some(definition) = self.functions.get(function) else {
-                    return t.clone();
+                    return Step::Done(t.clone());
                 };
                 let map = definition
                     .params
@@ -1409,58 +1479,52 @@ impl Reducer<'_> {
                         self.definitions,
                     );
                 }
-                let reduced = self.whnf(&body);
-                // Keep calls stuck on variables folded. A match on a known
-                // constructor can make progress to a conditional result; list
-                // operations must be able to inspect that result.
-                // A stuck match stays folded. A conditional that the match
-                // reached is a real step: the branches are known, and a tactic
-                // such as byCases can reduce the condition.
-                if matches!(reduced, Term::Match(..)) {
-                    t.clone()
-                } else {
-                    reduced
-                }
+                return Step::Next {
+                    term: body,
+                    unfolded: true,
+                };
             }
             Term::Match(scrutinee, arms) => {
                 let value = self.whnf(scrutinee);
                 if !is_value(&value) {
-                    return Term::Match(Box::new(value), arms.clone());
+                    return Step::Done(Term::Match(Box::new(value), arms.clone()));
                 }
                 for (pat, body) in arms {
                     match self.bind(pat, &value) {
                         Some(Some(map)) => {
                             let body = body.subst(&map, &mut self.fresh);
-                            return self.whnf(&body);
+                            return next(body);
                         }
                         Some(None) => continue,
-                        None => return Term::Match(Box::new(value), arms.clone()),
+                        None => {
+                            return Step::Done(Term::Match(Box::new(value), arms.clone()));
+                        }
                     }
                 }
                 Term::Match(Box::new(value), arms.clone())
             }
             Term::If(c, a, b) => match self.whnf(c) {
-                Term::Bool(true) => self.whnf(a),
-                Term::Bool(false) => self.whnf(b),
+                Term::Bool(true) => return next(a.as_ref().clone()),
+                Term::Bool(false) => return next(b.as_ref().clone()),
                 c => Term::If(Box::new(c), a.clone(), b.clone()),
             },
-            Term::Op(op, args) if op == "seq" => self.whnf(&args[1]),
+            Term::Op(op, args) if op == "seq" => return next(args[1].clone()),
             Term::Op(op, args) if op.starts_with("$field:") && args.len() == 1 => {
                 let Some((path, _)) = field_marker_parts(op) else {
-                    return t.clone();
+                    return Step::Done(t.clone());
                 };
                 self.project(&args[0], &path)
             }
             Term::Op(op, args) => {
                 let args = args.iter().map(|a| self.whnf(a)).collect::<Vec<_>>();
-                if let Some(next) = sequences::step(op, &args) {
-                    self.whnf(&next)
+                if let Some(term) = sequences::step(op, &args) {
+                    return next(term);
                 } else if let Some(value) = compute(op, &args) {
                     value
-                } else if let Some(next) = nat_step(op, &args) {
+                } else if let Some(term) = nat_step(op, &args) {
                     // The order rules produce a smaller comparison, so drive the
                     // step to a value instead of leaving one reduction per call.
-                    self.whnf(&next)
+                    return next(term);
                 } else {
                     Term::Op(op.clone(), args)
                 }
@@ -1477,14 +1541,14 @@ impl Reducer<'_> {
                         let reduced = body.subst(&map, &mut self.fresh);
                         let rest = args[params.len()..].to_vec();
                         if rest.is_empty() {
-                            return self.whnf(&reduced);
+                            return next(reduced);
                         }
-                        return self.whnf(&Term::App(Box::new(reduced), rest));
+                        return next(Term::App(Box::new(reduced), rest));
                     }
-                    return Term::App(
+                    return Step::Done(Term::App(
                         Box::new(Term::Lam(params, body)),
                         args.iter().map(|a| self.whnf(a)).collect(),
-                    );
+                    ));
                 }
                 Term::App(
                     Box::new(function),
@@ -1526,7 +1590,7 @@ impl Reducer<'_> {
                 }
             }
             _ => t.clone(),
-        }
+        })
     }
 
     /// Matches a pattern against a value. `None` means the value is not known
@@ -1595,6 +1659,16 @@ impl Reducer<'_> {
 
     /// Full normal form: the head and every argument reduced.
     pub(crate) fn nf(&mut self, t: &Term) -> Term {
+        if self.nesting >= NESTING_LIMIT || self.fuel == 0 {
+            return t.clone();
+        }
+        self.nesting += 1;
+        let result = self.nf_parts(t);
+        self.nesting -= 1;
+        result
+    }
+
+    fn nf_parts(&mut self, t: &Term) -> Term {
         match self.whnf(t) {
             Term::Ctor { ty, case, args } => {
                 let args = args.iter().map(|a| self.nf(a)).collect();
@@ -1667,7 +1741,9 @@ impl Reducer<'_> {
     pub(crate) fn decide(&mut self, p: &Prop) -> Option<bool> {
         match self.nf_prop(p) {
             Prop::Eq(a, b) => {
-                (a.is_closed() && b.is_closed() && is_value(&a) && is_value(&b)).then_some(a == b)
+                // Only plain data has one written form per value. Two functions
+                // can agree everywhere and still be written differently.
+                (a.is_data() && b.is_data()).then_some(a == b)
             }
             Prop::Holds(Term::Bool(b)) => Some(b),
             Prop::Holds(_) | Prop::Mem(..) | Prop::Subset { .. } => None,
@@ -2485,6 +2561,9 @@ pub(crate) struct Kernel<'a> {
     /// carries no overflow conditions (REVIEW 2.8). Facts that reach run-time
     /// code, such as a function's theorem requirement, keep the 64-bit bounds.
     pub(crate) runtime_bounds: std::cell::Cell<bool>,
+    /// Declared types that hold a set of themselves, or a function that takes
+    /// them. Programs may use these; proofs refuse them.
+    self_containing: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -2534,6 +2613,7 @@ impl<'a> Kernel<'a> {
             smt_trusted: std::cell::Cell::new(false),
             access_owner: None,
             runtime_bounds: std::cell::Cell::new(false),
+            self_containing: admission::self_containing(&checked.environment.definitions),
         };
         for (owner, class) in &checked.environment.definitions {
             for (name, methods) in &class.methods {
@@ -3715,7 +3795,8 @@ impl<'a> Kernel<'a> {
 
     /// Functions that call each other in a cycle cannot be unfolded (first version).
     fn reject_mutual_recursion(&mut self) {
-        let calls = self
+        let implementations = self.trait_implementations();
+        let mut calls = self
             .functions
             .iter()
             .map(|(span, d)| {
@@ -3725,6 +3806,10 @@ impl<'a> Kernel<'a> {
                 (span.clone(), out)
             })
             .collect::<BTreeMap<_, _>>();
+        // A trait call runs whichever body the receiver's class supplies.
+        for (method, bodies) in implementations {
+            calls.entry(method).or_default().extend(bodies);
+        }
         let mut cyclic = vec![];
         for start in calls.keys() {
             let mut stack = calls[start].iter().cloned().collect::<Vec<_>>();
@@ -3742,7 +3827,9 @@ impl<'a> Kernel<'a> {
             }
         }
         for span in cyclic {
-            self.functions.remove(&span);
+            if self.functions.remove(&span).is_none() {
+                continue;
+            }
             self.opaque
                 .insert(span, "it calls itself through another function".into());
         }
@@ -3751,19 +3838,16 @@ impl<'a> Kernel<'a> {
     /// A transparent wrapper cannot hide a nonterminating or unreadable callee.
     fn reject_opaque_dependencies(&mut self) {
         fn opaque(term: &Term) -> Option<String> {
-            match term {
-                Term::Opaque { name, .. } => Some(name.clone()),
-                Term::Call { args, .. } | Term::Ctor { args, .. } | Term::Op(_, args) => {
-                    args.iter().find_map(opaque)
-                }
-                Term::If(a, b, c) => [a.as_ref(), b.as_ref(), c.as_ref()]
-                    .into_iter()
-                    .find_map(opaque),
-                Term::Match(value, arms) => {
-                    opaque(value).or_else(|| arms.iter().find_map(|(_, body)| opaque(body)))
-                }
-                _ => None,
+            if let Term::Opaque { name, .. } = term {
+                return Some(name.clone());
             }
+            let mut found = None;
+            term.each_child(&mut |child| {
+                if found.is_none() {
+                    found = opaque(child);
+                }
+            });
+            found
         }
         loop {
             let broken = self
@@ -3982,6 +4066,7 @@ impl<'a> Kernel<'a> {
             });
         }
         let (term, ty) = self.elaborate_term(node, expected, scope)?;
+        self.admissible(&ty, node.span)?;
         if let Some(expected) = expected
             && *expected != Type::Invalid
             && !compatible(expected, &ty)
@@ -5731,21 +5816,10 @@ fn total_functions(
 }
 
 fn callees(t: &Term, out: &mut BTreeSet<DeclarationId>) {
-    match t {
-        Term::Call { function, args, .. } => {
-            out.insert(function.clone());
-            args.iter().for_each(|a| callees(a, out));
-        }
-        Term::Ctor { args, .. } | Term::Opaque { args, .. } | Term::Op(_, args) => {
-            args.iter().for_each(|a| callees(a, out))
-        }
-        Term::If(c, a, b) => [c, a, b].iter().for_each(|x| callees(x, out)),
-        Term::Match(s, arms) => {
-            callees(s, out);
-            arms.iter().for_each(|(_, b)| callees(b, out));
-        }
-        _ => {}
+    if let Term::Call { function, .. } = t {
+        out.insert(function.clone());
     }
+    t.each_child(&mut |child| callees(child, out));
 }
 
 /// Every call a function makes to itself must pass, at one fixed position, a
@@ -5775,12 +5849,6 @@ fn structural(span: &DeclarationId, params: &[String], body: &Term) -> Result<()
                 args.iter()
                     .for_each(|a| walk(a, span, params, smaller, candidates));
             }
-            Term::Ctor { args, .. } | Term::Opaque { args, .. } | Term::Op(_, args) => args
-                .iter()
-                .for_each(|a| walk(a, span, params, smaller, candidates)),
-            Term::If(c, a, b) => [c, a, b]
-                .iter()
-                .for_each(|x| walk(x, span, params, smaller, candidates)),
             Term::Match(s, arms) => {
                 walk(s, span, params, smaller, candidates);
                 let origin = match s.as_ref() {
@@ -5802,7 +5870,8 @@ fn structural(span: &DeclarationId, params: &[String], body: &Term) -> Result<()
                     walk(body, span, params, &inner, candidates);
                 }
             }
-            _ => {}
+            // A call inside a lambda, a proposition or a set is still a call.
+            _ => t.each_child(&mut |child| walk(child, span, params, smaller, candidates)),
         }
     }
     let mut candidates = None;
@@ -5831,6 +5900,47 @@ struct Context {
     /// them mentions would invalidate the hypothesis; a plain `cases` binder
     /// has none and may be rewritten.
     induction_hyps: Vec<String>,
+}
+
+impl Context {
+    /// Everything known about one variable. An induction on it proves the goal
+    /// under these facts, so its hypothesis at a smaller value needs each of
+    /// them there, whether a parameter, `intro` or `have` brought it in.
+    fn facts_about(&self, var: &str) -> Vec<Prop> {
+        let mut facts: Vec<Prop> = vec![];
+        let conditional = self.conditional.iter().map(|(_, needs, statement)| {
+            needs
+                .iter()
+                .rev()
+                .fold(statement.clone(), |conclusion, need| {
+                    Prop::Implies(Box::new(need.clone()), Box::new(conclusion))
+                })
+        });
+        for fact in self.hyps.iter().map(|(_, p)| p.clone()).chain(conditional) {
+            if fact.mentions(var) && !facts.contains(&fact) {
+                facts.push(fact);
+            }
+        }
+        facts
+    }
+
+    /// Drops every fact about one variable.
+    fn set_aside(&mut self, var: &str) {
+        self.hyps.retain(|(_, fact)| !fact.mentions(var));
+        self.assumptions.retain(|(_, fact)| !fact.mentions(var));
+        self.conditional.retain(|(_, needs, statement)| {
+            !statement.mentions(var) && !needs.iter().any(|need| need.mentions(var))
+        });
+    }
+}
+
+/// What a proof attempt changes outside its goals, so a failed one can be undone.
+struct Attempt {
+    warnings: usize,
+    states: usize,
+    trusted: bool,
+    admitted: bool,
+    candidates: Option<BTreeSet<usize>>,
 }
 
 /// The theorem being proved, so its proof can cite itself on smaller values.
@@ -5874,6 +5984,7 @@ impl Kernel<'_> {
             definitions: &self.checked.environment.definitions,
             fuel: FUEL,
             fresh: self.fresh,
+            nesting: 0,
         }
     }
 
@@ -6171,6 +6282,12 @@ impl Kernel<'_> {
     /// Reads the one type a quantifier binds. The kernel reasons about the
     /// types it can decide and about the theorem's own type variables.
     fn quantified_type(&self, node: &Node, scope: &Scope) -> Found<Type> {
+        let ty = self.read_quantified_type(node, scope)?;
+        self.admissible(&ty, node.span)?;
+        Ok(ty)
+    }
+
+    fn read_quantified_type(&self, node: &Node, scope: &Scope) -> Found<Type> {
         match node.kind {
             K::Group => self.quantified_type(&node.children[0], scope),
             K::TypeName => {
@@ -6674,6 +6791,7 @@ impl Kernel<'_> {
                 .get(&parameter.span)
                 .cloned()
                 .unwrap_or(Type::Invalid);
+            self.admissible(&ty, parameter.span)?;
             if !self.readable(&ty) {
                 return fail(
                     parameter.span,
@@ -7664,13 +7782,14 @@ impl Kernel<'_> {
                         ty,
                         body: inner,
                     } => {
+                        let variable = self.new_variable(&name, ctx, goal, current);
                         let mut inner_ctx = ctx.clone();
                         inner_ctx.scope =
                             inner_ctx
                                 .scope
-                                .with(&name, Term::Var(name.clone()), ty.clone());
+                                .with(&name, Term::Var(variable.clone()), ty.clone());
                         let mut map = BTreeMap::new();
-                        map.insert(bound.clone(), Term::Var(name.clone()));
+                        map.insert(bound.clone(), Term::Var(variable));
                         let mut fresh = self.fresh;
                         let goal = inner.subst_prop(&map, &mut fresh);
                         self.fresh = fresh;
@@ -7966,6 +8085,7 @@ impl Kernel<'_> {
                                     let actual_key = expand_prop(&actual);
                                     if unify_prop(&premise_key, &actual_key, &holes, &mut binding)
                                         && let Some(witness) = binding.get(&name).cloned()
+                                        && compatible(&ty, &self.term_type(&witness, ctx))
                                     {
                                         let map = BTreeMap::from([(name, witness)]);
                                         let mut fresh = self.fresh;
@@ -8397,6 +8517,27 @@ impl Kernel<'_> {
         }
     }
 
+    /// The result type of a call at these arguments, or `None` when they do not
+    /// have the signature's types.
+    fn call_type(&self, signature: &Signature, args: &[Term], ctx: &Context) -> Option<Type> {
+        let (_, params, result) = signature;
+        let mut names = vec![];
+        for (_, ty) in params {
+            generic::variables(ty, &mut names);
+        }
+        generic::variables(result, &mut names);
+        let variables: Holes = names
+            .iter()
+            .map(|p| (p.clone(), Type::Parameter(format!("?{p}"))))
+            .collect();
+        let mut holes = Holes::new();
+        let fits = params.iter().zip(args).all(|((_, param), arg)| {
+            let found = self.term_type(arg, ctx);
+            found == Type::Invalid || unify(&instantiate(param, &variables), &found, &mut holes)
+        });
+        fits.then(|| settle(&instantiate(result, &variables), &holes))
+    }
+
     fn term_type(&self, t: &Term, ctx: &Context) -> Type {
         match t {
             Term::Nat(_) => nat(),
@@ -8433,50 +8574,79 @@ impl Kernel<'_> {
                 );
                 settle(&result, &holes)
             }
-            Term::Call { function, args, .. } => {
-                let Some((_, params, result)) = self.signatures.get(function) else {
-                    return Type::Invalid;
-                };
-                let mut names = vec![];
-                for (_, t) in params {
-                    generic::variables(t, &mut names);
-                }
-                generic::variables(result, &mut names);
-                if names.is_empty() {
-                    return result.clone();
-                }
-                let variables: Holes = names
-                    .iter()
-                    .map(|p| (p.clone(), Type::Parameter(format!("?{p}"))))
-                    .collect();
-                let mut holes = Holes::new();
-                for ((_, param), arg) in params.iter().zip(args) {
-                    unify(
-                        &instantiate(param, &variables),
-                        &self.term_type(arg, ctx),
-                        &mut holes,
-                    );
-                }
-                settle(&instantiate(result, &variables), &holes)
-            }
+            Term::Call { function, args, .. } => self
+                .signatures
+                .get(function)
+                .and_then(|signature| self.call_type(signature, args, ctx))
+                .unwrap_or(Type::Invalid),
+            // An opaque call keeps only its name, so its arguments pick the
+            // declaration it means.
+            Term::Opaque { name, args } => self
+                .declared_opaque
+                .iter()
+                .filter_map(|id| self.signatures.get(id))
+                .filter(|(declared, _, _)| declared == name)
+                .find_map(|signature| self.call_type(signature, args, ctx))
+                .unwrap_or(Type::Invalid),
             // Applying a function parameter: its result type is the function
             // type bound in scope. `congrArg` over such a call needs this to
             // type the lambda's binder.
-            Term::App(function, _) => match function.as_ref() {
-                Term::Var(name) => ctx
-                    .scope
-                    .get(name)
-                    .and_then(|(_, _, ty)| match ty {
-                        Type::Function(signature) => Some((*signature.result).clone()),
-                        _ => None,
-                    })
-                    .unwrap_or(Type::Invalid),
-                Term::Lam(params, body) => params
-                    .last()
-                    .map(|_| self.term_type(body, ctx))
-                    .unwrap_or(Type::Invalid),
+            Term::App(function, _) => match self.term_type(function, ctx) {
+                Type::Function(signature) => (*signature.result).clone(),
                 _ => Type::Invalid,
             },
+            Term::Lam(params, body) => {
+                let mut inner = ctx.clone();
+                for (name, ty) in params {
+                    // `find` below reads the first match, so the lambda's own
+                    // parameter goes in front of an outer variable.
+                    inner
+                        .scope
+                        .terms
+                        .insert(0, (name.clone(), Term::Var(name.clone()), ty.clone()));
+                }
+                Type::Function(crate::types::FunctionType {
+                    parameters: params
+                        .iter()
+                        .map(|(name, ty)| crate::types::Parameter {
+                            name: Some(name.clone()),
+                            ty: ty.clone(),
+                            default: false,
+                            passing: crate::types::Passing::Borrow,
+                        })
+                        .collect(),
+                    result: Box::new(self.term_type(body, &inner)),
+                    bounds: BTreeMap::new(),
+                    requirements: vec![],
+                    effects: false,
+                    asynchronous: false,
+                    receiver_mutates: false,
+                    callable: None,
+                    receiver: None,
+                })
+            }
+            Term::Prop(_) => Type::named("Prop"),
+            Term::Match(_, arms) => arms
+                .iter()
+                .map(|(_, body)| self.term_type(body, ctx))
+                .find(|ty| *ty != Type::Invalid)
+                .unwrap_or(Type::Invalid),
+            Term::Op(op, args) if op.starts_with("$field:") => {
+                let mut ty = args
+                    .first()
+                    .map(|receiver| self.term_type(receiver, ctx))
+                    .unwrap_or(Type::Invalid);
+                let Some((_, path)) = field_marker_parts(op) else {
+                    return Type::Invalid;
+                };
+                for field in path.split('.').filter(|field| *field != "$super") {
+                    match self.class_field_path(&ty, field) {
+                        Ok((_, found)) => ty = found,
+                        Err(_) => return Type::Invalid,
+                    }
+                }
+                ty
+            }
             Term::Var(v) => ctx
                 .scope
                 .terms
@@ -8531,7 +8701,6 @@ impl Kernel<'_> {
                 .first()
                 .map(|element| Type::applied("Set", vec![self.term_type(element, ctx)]))
                 .unwrap_or(Type::Invalid),
-            _ => Type::Invalid,
         }
     }
 
@@ -8672,6 +8841,49 @@ impl Kernel<'_> {
         current: &mut Current,
         induction: bool,
     ) -> Found<()> {
+        // The same two readings as the `induction` tactic.
+        if induction
+            && let Some((_, Term::Var(var), _)) =
+                ctx.scope.get(self.text(&node.children[0])).cloned()
+            && !ctx.facts_about(&var).is_empty()
+        {
+            let mut plain = ctx.clone();
+            plain.set_aside(&var);
+            let saved = self.attempt(current);
+            if self.split_value(node, goal, &plain, current, true).is_ok() {
+                return Ok(());
+            }
+            self.undo(saved, current);
+        }
+        self.split_value(node, goal, ctx, current, induction)
+    }
+
+    fn attempt(&self, current: &Current) -> Attempt {
+        Attempt {
+            warnings: self.warnings.len(),
+            states: self.tactic_states.len(),
+            trusted: self.smt_trusted.get(),
+            admitted: current.admitted,
+            candidates: current.candidates.clone(),
+        }
+    }
+
+    fn undo(&mut self, saved: Attempt, current: &mut Current) {
+        self.warnings.truncate(saved.warnings);
+        self.tactic_states.truncate(saved.states);
+        self.smt_trusted.set(saved.trusted);
+        current.admitted = saved.admitted;
+        current.candidates = saved.candidates;
+    }
+
+    fn split_value(
+        &mut self,
+        node: &Node,
+        goal: &Prop,
+        ctx: &Context,
+        current: &mut Current,
+        induction: bool,
+    ) -> Found<()> {
         let scrutinee = &node.children[0];
         let name = self.text(scrutinee).to_owned();
         if !induction
@@ -8706,14 +8918,10 @@ impl Kernel<'_> {
                 "Split a Nat, Bool, Option, List or enum.",
             );
         };
-        // Assumptions about the induction variable hold for ih only at the smaller
+        // Facts about the induction variable hold for ih only at the smaller
         // value, so each use of ih must establish them there (Q81).
         let mentioning = if induction {
-            ctx.assumptions
-                .iter()
-                .filter(|(_, h)| h.mentions(&var))
-                .map(|(_, h)| h.clone())
-                .collect::<Vec<_>>()
+            ctx.facts_about(&var)
         } else {
             vec![]
         };
@@ -8774,7 +8982,7 @@ impl Kernel<'_> {
                 hyps: ctx
                     .hyps
                     .iter()
-                    .map(|(n, h)| (n.clone(), h.map(&mut |t| t.subst(&map, &mut fresh))))
+                    .map(|(n, h)| (n.clone(), h.subst_prop(&map, &mut fresh)))
                     .collect(),
                 assumptions: ctx.assumptions.clone(),
                 smaller: ctx.smaller.clone(),
@@ -8786,15 +8994,15 @@ impl Kernel<'_> {
                             n.clone(),
                             needs
                                 .iter()
-                                .map(|p| p.map(&mut |t| t.subst(&map, &mut fresh)))
+                                .map(|p| p.subst_prop(&map, &mut fresh))
                                 .collect(),
-                            statement.map(&mut |t| t.subst(&map, &mut fresh)),
+                            statement.subst_prop(&map, &mut fresh),
                         )
                     })
                     .collect(),
                 induction_hyps: ctx.induction_hyps.clone(),
             };
-            let arm_goal = goal.map(&mut |t| t.subst(&map, &mut fresh));
+            let arm_goal = goal.subst_prop(&map, &mut fresh);
             self.fresh = fresh;
             let mut bound = BTreeSet::new();
             pat.binders(&mut bound);
@@ -8812,10 +9020,10 @@ impl Kernel<'_> {
                     let ih_name = self.text(name).to_owned();
                     let mut fresh = self.fresh;
                     let smaller = BTreeMap::from([(var.clone(), Term::Var(small))]);
-                    let ih = goal.map(&mut |t| t.subst(&smaller, &mut fresh));
+                    let ih = goal.subst_prop(&smaller, &mut fresh);
                     let needs = mentioning
                         .iter()
-                        .map(|p| p.map(&mut |t| t.subst(&smaller, &mut fresh)))
+                        .map(|p| p.subst_prop(&smaller, &mut fresh))
                         .collect::<Vec<_>>();
                     self.fresh = fresh;
                     if needs.is_empty() {
@@ -9030,14 +9238,17 @@ fn head(t: &Term) -> (String, Option<String>) {
 
 /// Checks every theorem in a well-typed file, in source order, so a theorem can
 /// cite only those before it, and itself on smaller values.
-pub(crate) fn check(
-    parsed: &Parsed,
-    checked: &Checked,
-) -> (
+pub(crate) fn check(parsed: &Parsed, checked: &Checked) -> Outcome {
+    on_proof_stack(|| check_module(parsed, checked))
+}
+
+type Outcome = (
     Vec<Diagnostic>,
     BTreeMap<Span, crate::contracts::Requirement>,
     Definitions,
-) {
+);
+
+fn check_module(parsed: &Parsed, checked: &Checked) -> Outcome {
     let theorems = parsed
         .root
         .children
