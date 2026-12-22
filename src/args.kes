@@ -6,6 +6,31 @@
 //
 // `--name value`, `--name=value` and `-n value` are options; `--name` alone, or before
 // another `--option`, is a flag. `--` ends the options, and every other word is positional.
+//
+// A record is read from the command line the same way json.decode reads it from JSON:
+//
+//     enum Format { Text, Json }
+//
+//     record Options(
+//         /// The file to read.
+//         input : String,
+//         /// Port to listen on.
+//         port : Int = 8080,
+//         verbose : Bool = false,
+//         format : Format = Format.Text,
+//         tag : List[String] = [],
+//         outDir : String?,
+//     )
+//
+//     let options : Options or Error := args.read()
+//
+// `args.read`, `args.decode` and `args.help` are compiler builtins. The compiler writes the
+// record's shape as a schema, and the functions below scan the words against it. The record
+// itself is built by json.decode's traversal, so defaults and Option fields behave as they do
+// for JSON. See docs/std/args.md for the rules.
+
+import std.json
+import std.process
 
 public class Parsed {
     private final flags : Set[String]
@@ -102,4 +127,488 @@ public function parse(words : List[String], valued : List[String] = []) : Parsed
         None => {},
     }
     return Parsed(flags, options, positional)
+}
+
+// ----- records: the schema the compiler writes, and the scan over it -----
+
+// One field of the record. `kind` is positional (a required word), rest (a List that takes
+// the remaining words), option (`--flag value`), flag (a Bool) or repeat (a List option).
+// `absent` says what a missing field becomes: missing (an error), empty, false, or omit, which
+// lets json.decode apply the field's default or None.
+record ArgSpec(
+    name : String,
+    flag : String,
+    kind : String,
+    scalar : String,
+    cases : List[(String, String)],
+    wrapper : String,
+    absent : String,
+    typeText : String,
+    defaultText : String,
+    description : String,
+)
+
+record ArgSchema(fields : List[ArgSpec], implicitHelp : Bool)
+
+// The words read so far: the values of single fields, the items of list fields, and how many
+// positional fields are filled.
+record ArgState(values : Map[String, Json], lists : Map[String, List[Json]], next : Int)
+
+function schemaValue(items : List[(String, Json)], key : String) : Json {
+    for ((name, value) in items) {
+        if name == key {
+            return value
+        }
+    }
+    return JNull
+}
+
+function schemaText(items : List[(String, Json)], key : String) : String =
+    match schemaValue(items, key) { JString(text) => text, _ => "" }
+
+function schemaFlag(items : List[(String, Json)], key : String) : Bool =
+    match schemaValue(items, key) { JBool(flag) => flag, _ => false }
+
+function schemaList(items : List[(String, Json)], key : String) : List[Json] =
+    match schemaValue(items, key) { JArray(values) => values, _ => [] }
+
+function schemaObject(value : Json) : List[(String, Json)] or Error =
+    match value {
+        JObject(items) => items,
+        _ => Error("std.args: a schema entry is not an object."),
+    }
+
+// Reads the schema text. The compiler writes it, so a failure here is a compiler bug.
+function parseSchema(text : String) : ArgSchema or Error {
+    let root := schemaObject(json.parse(text)?)?
+    let mut fields : List[ArgSpec] = []
+    for (entry in schemaList(root, "fields")) {
+        let items := schemaObject(entry)?
+        let mut cases : List[(String, String)] = []
+        for (choice in schemaList(items, "cases")) {
+            let pair := schemaObject(choice)?
+            cases = cases + [(schemaText(pair, "name"), schemaText(pair, "flag"))]
+        }
+        fields =
+            fields +
+                [
+                    ArgSpec(
+                        schemaText(items, "name"),
+                        schemaText(items, "flag"),
+                        schemaText(items, "kind"),
+                        schemaText(items, "scalar"),
+                        cases,
+                        schemaText(items, "wrapper"),
+                        schemaText(items, "absent"),
+                        schemaText(items, "type"),
+                        schemaText(items, "default"),
+                        schemaText(items, "description"),
+                    ),
+                ]
+    }
+    return ArgSchema(fields, schemaFlag(root, "implicitHelp"))
+}
+
+// Whether `text` is an integer or a decimal, with an optional leading minus sign.
+function isNumberText(text : String) : Bool {
+    let mut index := if text.startsWith("-") then 1 else 0
+    let mut digits := 0
+    let mut dots := 0
+    while index < text.byteLength() {
+        let b := text.byteAt(index)
+        if b == 46 {
+            dots += 1
+        } else if b >= 48 && b <= 57 {
+            digits += 1
+        } else {
+            return false
+        }
+        index += 1
+    }
+    return digits > 0 && dots <= 1
+}
+
+// A word is an option unless it is `-` alone, or a negative number where the position takes
+// a number. Every word that starts with `-` and is not one of those is an option.
+function isOptionWord(word : String, numberWanted : Bool) : Bool {
+    if word == "-" || !word.startsWith("-") {
+        return false
+    }
+    return !(numberWanted && isNumberText(word))
+}
+
+function takesNumber(spec : ArgSpec) : Bool = spec.scalar == "Int" || spec.scalar == "double"
+
+function optionLabel(spec : ArgSpec) : String = "--" + spec.flag
+
+// The JSON value of one word for a scalar field. `label` names the field in the message.
+function wordValue(spec : ArgSpec, label : String, word : String) : Json or Error {
+    if spec.scalar == "Int" {
+        let parsed := parseInt(word)
+        let failed := match parsed { value => false, _ => true }
+        if failed {
+            return Error(f"{label} needs a whole number, not `{word}`")
+        }
+        let number := parsed?
+        return JString(f"{number}")
+    }
+    if spec.scalar == "double" {
+        let parsed := parseDouble(word)
+        let failed := match parsed { value => false, _ => true }
+        if failed {
+            return Error(f"{label} needs a number, not `{word}`")
+        }
+        let number := parsed?
+        return JNumber(number)
+    }
+    if spec.scalar == "Bool" {
+        if word == "true" {
+            return JBool(true)
+        }
+        if word == "false" {
+            return JBool(false)
+        }
+        return Error(f"{label} needs true or false, not `{word}`")
+    }
+    if spec.scalar == "enum" {
+        let mut names : List[String] = []
+        for ((caseName, flag) in spec.cases) {
+            if flag == word {
+                return JString(caseName)
+            }
+            names = names + [flag]
+        }
+        let choices := names.join(", ")
+        return Error(f"{label} needs one of {choices}, not `{word}`")
+    }
+    return JString(word)
+}
+
+// Stores the value of an option that takes one (`--port 9000`, `--port=9000`, `--tag a`).
+function storeValue(
+    spec : ArgSpec,
+    label : String,
+    word : String,
+    state : ArgState,
+) : ArgState or Error {
+    if spec.kind == "repeat" {
+        let item := wordValue(spec, label, word)?
+        let items := state.lists.get(spec.name).unwrapOr([])
+        return ArgState(state.values, state.lists.put(spec.name, items + [item]), state.next)
+    }
+    if state.values.get(spec.name).isSome() {
+        return Error(f"{label} can be given only once")
+    }
+    let value := wordValue(spec, label, word)?
+    return ArgState(state.values.put(spec.name, value), state.lists, state.next)
+}
+
+// Stores a Bool flag: `--verbose` or `--no-verbose` (value false), or `--verbose=false`.
+function storeFlag(
+    spec : ArgSpec,
+    label : String,
+    value : Bool,
+    state : ArgState,
+) : ArgState or Error {
+    if state.values.get(spec.name).isSome() {
+        return Error(f"{label} can be given only once")
+    }
+    return ArgState(state.values.put(spec.name, JBool(value)), state.lists, state.next)
+}
+
+// Stores the next positional word. A rest field keeps taking words; a required one moves on.
+function storePositional(
+    positional : Array[ArgSpec],
+    word : String,
+    state : ArgState,
+) : ArgState or Error {
+    if state.next >= positional.length() {
+        return Error(f"Unexpected argument `{word}`")
+    }
+    let spec := positional[state.next]
+    let label := f"<{spec.flag}>"
+    if spec.kind == "rest" {
+        let item := wordValue(spec, label, word)?
+        let items := state.lists.get(spec.name).unwrapOr([])
+        return ArgState(state.values, state.lists.put(spec.name, items + [item]), state.next)
+    }
+    let value := wordValue(spec, label, word)?
+    return ArgState(state.values.put(spec.name, value), state.lists, state.next + 1)
+}
+
+// The number of edits that turn `a` into `b`.
+function editDistance(a : String, b : String) : Int {
+    let mut previous : List[Int] = []
+    for (j in range(b.length() + 1)) {
+        previous = previous + [j]
+    }
+    for (i in range(a.length())) {
+        let mut current : List[Int] = [i + 1]
+        for (j in range(b.length())) {
+            let cost := if a.substring(i, i + 1) == b.substring(j, j + 1) then 0 else 1
+            let deletion := previous[j + 1] + 1
+            let insertion := current[j] + 1
+            let substitution := previous[j] + cost
+            let best := if deletion < insertion then deletion else insertion
+            current = current + [if substitution < best then substitution else best]
+        }
+        previous = current
+    }
+    return previous[b.length()]
+}
+
+// The option closest to a misspelled one, within two edits, for the error message.
+function suggestion(fields : List[ArgSpec], implicitHelp : Bool, name : String) : String {
+    let mut best := ""
+    let mut distance := 3
+    for (spec in fields) {
+        if spec.kind != "positional" && spec.kind != "rest" {
+            let found := editDistance(name, spec.flag)
+            if found < distance {
+                best = spec.flag
+                distance = found
+            }
+        }
+    }
+    if implicitHelp && editDistance(name, "help") < distance {
+        best = "help"
+    }
+    return best
+}
+
+// The option a word names, without its dashes and value: `port` for `--port=9000`.
+function findOption(fields : List[ArgSpec], name : String) : Option[ArgSpec] {
+    for (spec in fields) {
+        if spec.kind != "positional" && spec.kind != "rest" && spec.flag == name {
+            return Some(spec)
+        }
+    }
+    return None
+}
+
+// Scans the words against the schema. The first problem in word order is the error; a
+// missing required word is reported after the rest.
+function scanWords(schema : ArgSchema, words : List[String]) : Json or Error {
+    let positional : Array[ArgSpec] = Array.empty()
+    for (spec in schema.fields) {
+        if spec.kind == "positional" || spec.kind == "rest" {
+            positional.append(spec)
+        }
+    }
+    let mut state := ArgState(Map(), Map(), 0)
+    let mut pending : Option[ArgSpec] = None
+    let mut afterEnd := false
+    for (word in words) {
+        let waiting := pending
+        pending = None
+        match waiting {
+            Some(spec) => {
+                if word == "--" || isOptionWord(word, takesNumber(spec)) {
+                    return Error(f"{optionLabel(spec)} needs a value")
+                }
+                state = storeValue(spec, optionLabel(spec), word, state)?
+            },
+            None => {
+                let numberWanted :=
+                    state.next < positional.length() && takesNumber(positional[state.next])
+                if afterEnd {
+                    state = storePositional(positional, word, state)?
+                } else if word == "--" {
+                    afterEnd = true
+                } else if isOptionWord(word, numberWanted) {
+                    let dashes := if word.startsWith("--") then "--" else "-"
+                    let body := word.substring(dashes.length(), word.length())
+                    let equals := body.find("=")
+                    let name := if equals >= 0 then body.substring(0, equals) else body
+                    let display := dashes + name
+                    let inlineValue :=
+                        if equals >= 0 then body.substring(equals + 1, body.length()) else ""
+                    match findOption(schema.fields, name) {
+                        Some(spec) => {
+                            if spec.kind == "flag" {
+                                if equals < 0 {
+                                    state = storeFlag(spec, display, true, state)?
+                                } else if inlineValue == "true" || inlineValue == "false" {
+                                    state = storeFlag(spec, display, inlineValue == "true", state)?
+                                } else {
+                                    return Error(
+                                        f"{display} needs true or false, not `{inlineValue}`",
+                                    )
+                                }
+                            } else if equals >= 0 {
+                                state = storeValue(spec, display, inlineValue, state)?
+                            } else {
+                                pending = Some(spec)
+                            }
+                        },
+                        None => {
+                            let negated := name.startsWith("no-") && equals < 0
+                            let base := if negated then name.substring(3, name.length()) else ""
+                            match findOption(schema.fields, base) {
+                                Some(spec) => {
+                                    if spec.kind != "flag" {
+                                        return Error(f"Unknown option {display}")
+                                    }
+                                    state = storeFlag(spec, "--" + base, false, state)?
+                                },
+                                None => {
+                                    let near := suggestion(schema.fields, schema.implicitHelp, name)
+                                    if near == "" {
+                                        return Error(f"Unknown option {display}")
+                                    }
+                                    return Error(
+                                        f"Unknown option {display}. Did you mean --{near}?",
+                                    )
+                                },
+                            }
+                        },
+                    }
+                } else {
+                    state = storePositional(positional, word, state)?
+                }
+            },
+        }
+    }
+    match pending {
+        Some(spec) => return Error(f"{optionLabel(spec)} needs a value"),
+        None => {},
+    }
+    let mut index := state.next
+    while index < positional.length() {
+        let spec := positional[index]
+        if spec.absent == "missing" {
+            return Error(f"Missing <{spec.flag}>")
+        }
+        index += 1
+    }
+    let mut fields : List[(String, Json)] = []
+    for (spec in schema.fields) {
+        match state.values.get(spec.name) {
+            Some(value) => {
+                fields = fields + [(spec.name, value)]
+            },
+            None => {
+                match state.lists.get(spec.name) {
+                    Some(items) => {
+                        fields = fields + [(spec.name, JArray(items))]
+                    },
+                    None => {
+                        if spec.absent == "empty" {
+                            fields = fields + [(spec.name, JArray([]))]
+                        } else if spec.absent == "false" {
+                            fields = fields + [(spec.name, JBool(false))]
+                        }
+                    },
+                }
+            },
+        }
+    }
+    return JObject(fields)
+}
+
+// `args.decode`: the record's fields as JSON, from the words given.
+function decodeWords(schema : String, words : List[String]) : Json or Error {
+    let parsed := parseSchema(schema)?
+    // Only args.read handles --help, so here it is an unknown option unless a field has that name.
+    return scanWords(ArgSchema(parsed.fields, false), words)
+}
+
+// Whether `--help` or `-h` comes before the `--` that ends the options.
+function wantsHelp(words : List[String]) : Bool {
+    for (word in words) {
+        if word == "--" {
+            return false
+        }
+        if word == "--help" || word == "-h" {
+            return true
+        }
+    }
+    return false
+}
+
+// `args.read`: the record's fields from process.args. `--help` or `-h` prints the help text and
+// exits with status 0 before anything else is read.
+function readWords(schema : String, program : String) : Json or Error with Effects {
+    let parsed := parseSchema(schema)?
+    if wantsHelp(process.args) {
+        print(renderHelp(parsed, program))
+        process.exit(0)
+    }
+    return scanWords(parsed, process.args)
+}
+
+// One line of a table: the flag or word, its type or choices, its default, and its description.
+function tableLines(rows : List[(String, String, String, String)]) : List[String] {
+    let mut first := 0
+    let mut second := 0
+    let mut third := 0
+    for ((a, b, c, d) in rows) {
+        first = max2(first, a.length())
+        second = max2(second, b.length())
+        third = max2(third, c.length())
+    }
+    let mut lines : List[String] = []
+    for ((a, b, c, d) in rows) {
+        let line := "  " + a.padEnd(first + 2) + b.padEnd(second + 2) + c.padEnd(third + 2) + d
+        lines = lines + [trimEnd(line)]
+    }
+    return lines
+}
+
+function max2(a : Int, b : Int) : Int = if a > b then a else b
+
+function trimEnd(text : String) : String {
+    let mut stop := text.byteLength()
+    while stop > 0 && text.byteAt(stop - 1) == 32 {
+        stop -= 1
+    }
+    return text.byteSlice(0, stop)
+}
+
+// The usage line, then the arguments and the options, each as aligned columns.
+function renderHelp(schema : ArgSchema, program : String) : String {
+    let mut usage : List[String] = []
+    if program != "" {
+        usage = usage + [program]
+    }
+    let mut arguments : List[(String, String, String, String)] = []
+    let mut options : List[(String, String, String, String)] = []
+    for (spec in schema.fields) {
+        let defaultText := if spec.defaultText == "" then "" else f"default {spec.defaultText}"
+        if spec.kind == "positional" {
+            usage = usage + [f"<{spec.flag}>"]
+            arguments =
+                arguments + [(f"<{spec.flag}>", spec.typeText, defaultText, spec.description)]
+        } else if spec.kind == "rest" {
+            usage = usage + [f"<{spec.flag}>..."]
+            arguments =
+                arguments + [(f"<{spec.flag}>", spec.typeText, defaultText, spec.description)]
+        } else {
+            options = options + [("--" + spec.flag, spec.typeText, defaultText, spec.description)]
+        }
+    }
+    if schema.implicitHelp {
+        options = options + [("-h, --help", "", "", "Show this help and exit.")]
+    }
+    if options.length() > 0 {
+        usage = usage + ["[options]"]
+    }
+    let mut lines : List[String] = ["Usage: " + usage.join(" ")]
+    if arguments.length() > 0 {
+        lines = lines + ["", "Arguments:"] + tableLines(arguments)
+    }
+    if options.length() > 0 {
+        lines = lines + ["", "Options:"] + tableLines(options)
+    }
+    return lines.join("\n")
+}
+
+// `args.help`: the help text for the schema. An empty program name means `fallback`, the
+// running program's file name.
+function helpText(schema : String, program : String, fallback : String) : String {
+    let name := if program == "" then fallback else program
+    return match parseSchema(schema) {
+        value => renderHelp(value, name),
+        _ => "std.args: the schema is not valid.",
+    }
 }

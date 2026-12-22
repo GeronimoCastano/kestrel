@@ -439,6 +439,18 @@ static K_UNUSED KString k_os_cwd(void) {
     if (!getcwd(buffer, sizeof buffer)) return k_empty;
     return k_string_bytes(buffer, strlen(buffer));
 }
+/* The file name of the running program: argv[0] without its folders and without `.exe`. Empty
+   until main sets it. */
+static const char *k_program_path = "";
+static K_UNUSED KString k_os_program(void) {
+    const char *name = k_program_path;
+    for (const char *at = k_program_path; *at; at++) {
+        if (*at == '/' || *at == '\\') name = at + 1;
+    }
+    size_t length = strlen(name);
+    if (length > 4 && memcmp(name + length - 4, ".exe", 4) == 0) length -= 4;
+    return k_string_bytes(name, length);
+}
 _Noreturn static K_UNUSED void k_os_exit(int64_t code) {
     fflush(stdout);
     fflush(stderr);
