@@ -79,12 +79,32 @@ pub(crate) fn lex_range(text: &str, start: usize, end: usize) -> Lexed {
                 }
                 TokenKind::Comment
             }
-            '"' | 'f' if ch == '"' || text[i..end].starts_with("f\"") => {
-                let formatted = ch == 'f';
-                let quote = i + usize::from(formatted);
-                let (next, closed) = string_end(text, quote, end, formatted, 0);
+            '"' | 'f' | 'r' if opening(&text[i..end]).is_some() => {
+                let (formatted, raw, block, open) =
+                    opening(&text[i..end]).unwrap_or((false, false, false, 1));
+                let content = i + open;
+                let (next, closed) = if block && raw {
+                    raw_block_end(text, content, end)
+                } else if block {
+                    block_end(text, content, end, formatted, 0)
+                } else if raw {
+                    raw_end(text, content, end)
+                } else {
+                    string_end(text, i + usize::from(formatted), end, formatted, 0)
+                };
                 i = next;
-                if !closed {
+                if !closed && block {
+                    diagnostics.push(
+                        Diagnostic::new(
+                            "E_UNCLOSED_STRING",
+                            "This block string is missing its closing \"\"\".",
+                            Span::new(start, content),
+                        )
+                        .with_hint(
+                            "Close the block string with three double quotes on their own line.",
+                        ),
+                    );
+                } else if !closed {
                     diagnostics.push(
                         Diagnostic::new(
                             "E_UNCLOSED_STRING",
@@ -93,12 +113,15 @@ pub(crate) fn lex_range(text: &str, start: usize, end: usize) -> Lexed {
                         )
                         .with_hint("Close the string with a double quote."),
                     );
-                }
-                if closed {
-                    let result = if formatted {
-                        crate::strings::validate_formatted(text, quote + 1, i - 1)
+                } else {
+                    let result = if block {
+                        crate::strings::validate_block(text, content, i - 3, formatted, raw)
+                    } else if raw {
+                        Ok(())
+                    } else if formatted {
+                        crate::strings::validate_formatted(text, content, i - 1)
                     } else {
-                        crate::strings::validate(&text[quote + 1..i - 1], quote + 1, false)
+                        crate::strings::validate(&text[content..i - 1], content, false)
                     };
                     if let Err(error) = result {
                         diagnostics.push(error);
@@ -124,6 +147,43 @@ pub(crate) fn lex_range(text: &str, start: usize, end: usize) -> Lexed {
                             "Expected hexadecimal digits after 0x.",
                             Span::new(start, i),
                         ));
+                    }
+                    TokenKind::Integer
+                } else if ch == '0' && i < end && matches!(bytes[i], b'b' | b'B') {
+                    i += 1;
+                    let digits = i;
+                    // Every decimal digit is taken, so `0b2` is one literal with a clear error.
+                    while i < end && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    let spelled = &text[digits..i];
+                    if let Some(digit) = spelled.chars().find(|c| !matches!(c, '0' | '1' | '_')) {
+                        diagnostics.push(
+                            Diagnostic::new(
+                                "E_NUMBER",
+                                format!("`{digit}` is not a binary digit."),
+                                Span::new(start, i),
+                            )
+                            .with_hint("Binary literals use only 0 and 1, such as 0b1010. Write 0x for hexadecimal."),
+                        );
+                    } else if spelled.chars().all(|c| c == '_') {
+                        diagnostics.push(
+                            Diagnostic::new(
+                                "E_NUMBER",
+                                "Expected binary digits after 0b.",
+                                Span::new(start, i),
+                            )
+                            .with_hint("Write 0b followed by 0s and 1s, such as 0b1111_0000."),
+                        );
+                    } else if !valid_digits(spelled, 2) {
+                        diagnostics.push(
+                            Diagnostic::new(
+                                "E_NUMBER",
+                                "Put a single underscore between binary digits.",
+                                Span::new(start, i),
+                            )
+                            .with_hint("Write 0b1111_0000. Underscores separate digits and never start or end the literal."),
+                        );
                     }
                     TokenKind::Integer
                 } else {
@@ -238,6 +298,19 @@ pub(crate) fn lex_range(text: &str, start: usize, end: usize) -> Lexed {
     }
 }
 
+/// The radix and digits of an integer literal with a base prefix: `0x` or `0X`
+/// for hexadecimal, `0b` or `0B` for binary. Decimal text has no prefix, and a
+/// sign must already be removed. Underscores stay in the digits.
+pub(crate) fn based_digits(text: &str) -> Option<(u32, &str)> {
+    if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some((16, digits))
+    } else {
+        text.strip_prefix("0b")
+            .or_else(|| text.strip_prefix("0B"))
+            .map(|digits| (2, digits))
+    }
+}
+
 /// Numeric classification shared by expression and pattern checking. A hex
 /// digit e/E is part of an integer, including in a negative pattern.
 pub(crate) fn is_double_literal(text: &str) -> bool {
@@ -329,6 +402,100 @@ pub(crate) fn string_end(
     (i, false)
 }
 
+/// Reads the start of a string token. A leading `f` makes a format string and a leading `r`
+/// makes a raw string; `"""` opens a block. Returns (formatted, raw, block, opening length).
+fn opening(text: &str) -> Option<(bool, bool, bool, usize)> {
+    let (prefix, formatted, raw) = if text.starts_with('f') {
+        (1, true, false)
+    } else if text.starts_with('r') {
+        (1, false, true)
+    } else {
+        (0, false, false)
+    };
+    let rest = &text[prefix..];
+    if rest.starts_with("\"\"\"") {
+        Some((formatted, raw, true, prefix + 3))
+    } else if rest.starts_with('"') {
+        Some((formatted, raw, false, prefix + 1))
+    } else {
+        None
+    }
+}
+
+/// The end of a block string whose content starts at `content`: the index after its closing
+/// `"""`, and whether it closed. A backslash escapes the next character, as in `"…"`.
+pub(crate) fn block_end(
+    text: &str,
+    content: usize,
+    end: usize,
+    formatted: bool,
+    depth: usize,
+) -> (usize, bool) {
+    if depth > 64 {
+        return (end, false);
+    }
+    let bytes = text.as_bytes();
+    let mut i = content;
+    while i < end {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < end {
+                    i += text[i..end].chars().next().unwrap().len_utf8();
+                }
+            }
+            b'"' if text[i..end].starts_with("\"\"\"") => return (i + 3, true),
+            b'{' if formatted => {
+                if i + 1 < end && bytes[i + 1] == b'{' {
+                    i += 2;
+                    continue;
+                }
+                let Some(close) = interpolation_end(text, i + 1, end, depth + 1) else {
+                    return (end, false);
+                };
+                i = close + 1;
+            }
+            b'}' if formatted && i + 1 < end && bytes[i + 1] == b'}' => i += 2,
+            _ => i += text[i..end].chars().next().unwrap().len_utf8(),
+        }
+    }
+    (end, false)
+}
+
+/// The end of a one-line raw string: after its closing quote, or at the line break that
+/// leaves it unclosed. Nothing inside is an escape.
+pub(crate) fn raw_end(text: &str, content: usize, end: usize) -> (usize, bool) {
+    match text[content..end].find(['"', '\n', '\r']) {
+        Some(offset) if text.as_bytes()[content + offset] == b'"' => (content + offset + 1, true),
+        Some(offset) => (content + offset, false),
+        None => (end, false),
+    }
+}
+
+/// The end of a raw block: after its first closing `"""`. Nothing inside is an escape.
+pub(crate) fn raw_block_end(text: &str, content: usize, end: usize) -> (usize, bool) {
+    match text[content..end].find("\"\"\"") {
+        Some(offset) => (content + offset + 3, true),
+        None => (end, false),
+    }
+}
+
+/// The end of any string token that starts at `i`, for an interpolation that holds one.
+fn literal_end(text: &str, i: usize, end: usize, depth: usize) -> Option<usize> {
+    let (formatted, raw, block, open) = opening(&text[i..end])?;
+    let content = i + open;
+    let (next, closed) = if block && raw {
+        raw_block_end(text, content, end)
+    } else if block {
+        block_end(text, content, end, formatted, depth)
+    } else if raw {
+        raw_end(text, content, end)
+    } else {
+        string_end(text, i + usize::from(formatted), end, formatted, depth)
+    };
+    closed.then_some(next)
+}
+
 pub(crate) fn interpolation_end(
     text: &str,
     start: usize,
@@ -341,18 +508,15 @@ pub(crate) fn interpolation_end(
     while i < end {
         match bytes[i] {
             b'"' => {
-                let (next, closed) = string_end(text, i, end, false, depth);
-                if !closed {
-                    return None;
-                }
-                i = next;
+                i = literal_end(text, i, end, depth)?;
             }
-            b'f' if i + 1 < end && bytes[i + 1] == b'"' => {
-                let (next, closed) = string_end(text, i + 1, end, true, depth);
-                if !closed {
-                    return None;
-                }
-                i = next;
+            b'f' | b'r'
+                if i + 1 < end
+                    && bytes[i + 1] == b'"'
+                    && (i == 0
+                        || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_') =>
+            {
+                i = literal_end(text, i, end, depth)?;
             }
             b'/' if i + 1 < end && bytes[i + 1] == b'/' => {
                 while i < end && bytes[i] != b'\n' {

@@ -120,6 +120,16 @@ scaled(scale = 3.0, 2.0)     // error: positional arguments come first
 ```
 
 - A call names an argument with `=`. A default value sits in the parameter list.
+- A record field can have a default too. A constructor call leaves out a field
+  that has one, and the field takes its default:
+
+```kestrel
+record Post(id : String, liked : Bool = false, title : String = "untitled")
+
+let post := Post("a", title = "Hello")
+print(post.liked)                    // false
+print(post.title)                    // Hello
+```
 
 ## Numbers
 
@@ -137,6 +147,21 @@ let quotient := 7.checkedDivide(0)     // Int or Error
 
 - `Int` is 64-bit and fast. `BigInt` holds numbers of any size.
 - Overflow and division by zero stop the program. The `checked` versions return `Int or Error`.
+
+### Bases
+
+```kestrel
+print(0b1010)                          // 10
+print(0b1111_0000)                     // 240
+print((255).toHex())                   // ff
+print((-5).toBin())                    // -101
+print(parseInt("ff", 16)?)             // 255
+print(parseInt("zz", 36)?)             // 1295
+```
+
+- `0b` starts a binary literal, which uses the digits 0 and 1. `0x` starts a hexadecimal literal. Both allow single underscores between digits. A value too wide for its type gets the same range error as a decimal literal. `0b` with no digits, or with any digit other than 0 or 1, is an error.
+- `toBin()` and `toHex()` return lowercase digits with no prefix and no padding. They match `f"{n:b}"` and `f"{n:x}"`. A negative number keeps its minus sign, so `(-255).toHex()` is `-ff`, and the smallest Int gives `-8000000000000000`.
+- `parseInt(text, radix)` reads any radix from 2 to 36, in either letter case, after an optional `+` or `-`. `parseInt(text)` reads decimal. Bad digits, empty text, overflow and a radix outside 2 to 36 each return an Error.
 
 ### Units
 
@@ -713,7 +738,19 @@ let total := 3.5
 let message := f"total is {total}"
 let price := f"price is {total:.2f}"   // a colon sets the format
 let plain := "braces stay {plain}"    // no f, so nothing is filled in
+print(f"{total=}")                     // total=3.5
+let note := """
+    Dear reader,
+      the indent comes from the closing quotes.
+    """
+print(note)                            // two lines
+let path := r"C:\temp\new"             // raw: backslashes stay
+print(path)                            // C:\temp\new
 ```
+
+- `"""` opens a block string that runs over several lines. Its escapes work as they do in `"…"`. The line break after the opening quotes goes, and so does the line break before closing quotes that stand on their own line. The closing quotes' indentation comes off every later line. A line indented less than the closing quotes is an error.
+- `r"…"` is a raw string: backslashes are plain text, and the string ends at the next quote. `r"""…"""` is a raw block string.
+- `f"{x=}"` prints the source text, `=`, and the value in debug form: `x=3`, or `s="hi"` for a string. A format spec replaces the debug form, so `f"{x=:.2f}"` prints `x=3.00`.
 
 ## Theorems
 

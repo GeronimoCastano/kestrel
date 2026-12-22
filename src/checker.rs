@@ -186,6 +186,9 @@ pub(crate) struct Definition {
     /// `invariant` clauses of a class body. A subclass inherits every ancestor's
     /// clauses; each check runs at method and constructor exits.
     pub invariants: Vec<Node>,
+    /// The default expression of each record field that has one, by field name. An
+    /// omitted field takes it in the constructor, and json.decode takes it for an absent key.
+    pub field_defaults: BTreeMap<String, Node>,
     pub methods: BTreeMap<String, Vec<FunctionType>>,
     /// Methods whose written result is `Self`. An override may narrow one to a
     /// subclass, which no other result allows.
@@ -1544,7 +1547,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let text = self.text(node).to_owned();
-        if text.starts_with('"')
+        if crate::strings::is_literal(&text)
             || matches!(text.as_str(), "true" | "false")
             || crate::lexer::is_double_literal(&text)
         {
@@ -1560,14 +1563,9 @@ impl<'a> Checker<'a> {
             _ => (false, text.as_str()),
         };
         let mut value: u64 = 0;
-        let digits = unsigned
-            .strip_prefix("0x")
-            .or_else(|| unsigned.strip_prefix("0X"))
-            .unwrap_or(unsigned);
-        let radix: u64 = if digits.len() == unsigned.len() {
-            10
-        } else {
-            16
+        let (radix, digits): (u64, &str) = match crate::lexer::based_digits(unsigned) {
+            Some((radix, digits)) => (u64::from(radix), digits),
+            None => (10, unsigned),
         };
         let mut too_large = false;
         for character in digits.chars() {
@@ -1615,14 +1613,9 @@ impl<'a> Checker<'a> {
 
     fn check_exact_double_literal(&mut self, node: &Node, text: &str) {
         let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-        let digits = unsigned
-            .strip_prefix("0x")
-            .or_else(|| unsigned.strip_prefix("0X"))
-            .unwrap_or(unsigned);
-        let radix = if digits.len() == unsigned.len() {
-            10
-        } else {
-            16
+        let (radix, digits): (u32, &str) = match crate::lexer::based_digits(unsigned) {
+            Some(based) => based,
+            None => (10, unsigned),
         };
         let mut value: u128 = 0;
         for character in digits.chars() {
@@ -3175,6 +3168,7 @@ impl<'a> Checker<'a> {
                 mutable_fields: BTreeSet::new(),
                 initialized_fields: BTreeSet::new(),
                 invariants: vec![],
+                field_defaults: BTreeMap::new(),
                 methods: BTreeMap::new(),
                 default_methods: BTreeSet::new(),
                 self_results: BTreeSet::new(),
@@ -3223,6 +3217,7 @@ impl<'a> Checker<'a> {
                 mutable_fields: BTreeSet::new(),
                 initialized_fields: BTreeSet::new(),
                 invariants: vec![],
+                field_defaults: BTreeMap::new(),
                 methods: BTreeMap::new(),
                 default_methods: BTreeSet::new(),
                 self_results: BTreeSet::new(),
@@ -3278,6 +3273,27 @@ impl<'a> Checker<'a> {
             function.parameters = parameters;
             Type::Function(function)
         };
+        // parseInt(text) reads decimal; parseInt(text, radix) reads radix 2 to 36. Two
+        // forms, not a default, so `parseInt` as a function value keeps its one-argument type.
+        let parse_int_function = |parameters: Vec<Parameter>| {
+            let Type::Function(mut function) = Type::function(
+                parameters
+                    .iter()
+                    .map(|parameter| parameter.ty.clone())
+                    .collect(),
+                Type::union(Type::named("Int"), Type::named("Error")),
+            ) else {
+                unreachable!()
+            };
+            function.parameters = parameters;
+            Type::Function(function)
+        };
+        let text_parameter = Parameter {
+            name: Some("text".into()),
+            ty: Type::named("String"),
+            default: false,
+            passing: Passing::Borrow,
+        };
         let items = [
             ("isCancelled", Type::function(vec![], Type::named("Bool"))),
             (
@@ -3286,10 +3302,16 @@ impl<'a> Checker<'a> {
             ),
             (
                 "parseInt",
-                Type::function(
-                    vec![Type::named("String")],
-                    Type::union(Type::named("Int"), Type::named("Error")),
-                ),
+                Type::Overloaded(vec![
+                    match parse_int_function(vec![text_parameter.clone()]) {
+                        Type::Function(function) => function,
+                        _ => unreachable!(),
+                    },
+                    match parse_int_function(vec![text_parameter, int_parameter("radix")]) {
+                        Type::Function(function) => function,
+                        _ => unreachable!(),
+                    },
+                ]),
             ),
             (
                 "parseDouble",
@@ -3470,6 +3492,7 @@ impl<'a> Checker<'a> {
                         mutable_fields: BTreeSet::new(),
                         initialized_fields: BTreeSet::new(),
                         invariants: vec![],
+                        field_defaults: BTreeMap::new(),
                         methods: BTreeMap::new(),
                         default_methods: BTreeSet::new(),
                         self_results: BTreeSet::new(),
@@ -4928,6 +4951,7 @@ impl<'a> Checker<'a> {
                 .collect();
             let mut parameters = vec![];
             let mut names = vec![];
+            let mut defaults = BTreeMap::new();
             for field in fields {
                 let name = self.named_child(field);
                 // A generic record's fields name its type parameters; the field check above
@@ -4938,14 +4962,23 @@ impl<'a> Checker<'a> {
                     .find(|n| is_type(n.kind))
                     .map(|n| self.annotation(n, true))
                     .unwrap_or(Type::Invalid);
+                // A field's default is the expression after its type, as for a parameter.
+                let default = field
+                    .children
+                    .last()
+                    .filter(|n| !is_type(n.kind) && n.kind != K::Modifier);
+                if let Some(default) = default {
+                    defaults.insert(name.clone(), default.clone());
+                }
                 parameters.push(Parameter {
                     name: Some(name.clone()),
                     ty,
-                    default: false,
+                    default: default.is_some(),
                     passing: Passing::Move,
                 });
                 names.push(name);
             }
+            definition.field_defaults = defaults;
             let constructor = FunctionType {
                 parameters,
                 result: Box::new(instance.clone()),
@@ -5036,7 +5069,7 @@ impl<'a> Checker<'a> {
             }
             K::LiteralType => {
                 let text = self.text(node);
-                match crate::strings::decode(&text[1..text.len() - 1], node.span.start + 1, false) {
+                match crate::strings::literal_value(text, node.span.start) {
                     Ok(value) => Type::LiteralStrings(BTreeSet::from([value])),
                     Err(error) => {
                         self.diagnostics.push(error);
@@ -5311,8 +5344,8 @@ impl<'a> Checker<'a> {
             }),
             K::Literal => {
                 let text = self.text(node).replace('_', "");
-                let parsed = if let Some(hex) = text.strip_prefix("0x") {
-                    u64::from_str_radix(hex, 16)
+                let parsed = if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                    u64::from_str_radix(digits, radix)
                 } else {
                     text.parse()
                 };
@@ -8891,7 +8924,7 @@ impl Checker<'_> {
             return None;
         }
         let text = self.text(literal);
-        if !text.starts_with('"') {
+        if !crate::strings::is_literal(text) {
             return None;
         }
         let name = self.text(value).to_owned();
@@ -8904,8 +8937,7 @@ impl Checker<'_> {
         if symbol.mutable || self.borrowed_parameters.get(&name) == Some(&true) {
             return None;
         }
-        let literal =
-            crate::strings::decode(&text[1..text.len() - 1], literal.span.start + 1, false).ok()?;
+        let literal = crate::strings::literal_value(text, literal.span.start).ok()?;
         let ty = self.inference.resolve(&symbol.ty);
         if ty != Type::named("String")
             && !matches!(&ty, Type::LiteralStrings(values) if values.contains(&literal))
@@ -9064,14 +9096,10 @@ impl Checker<'_> {
             K::Literal => {
                 let text = self.text(node);
                 let resolved = self.value_expected(expected);
-                let ty = if text.starts_with('"') {
+                let ty = if crate::strings::is_literal(text) {
                     if let Some(Type::LiteralStrings(wanted)) = resolved.as_ref() {
-                        let value = crate::strings::decode(
-                            &text[1..text.len() - 1],
-                            node.span.start + 1,
-                            false,
-                        )
-                        .unwrap_or_default();
+                        let value = crate::strings::literal_value(text, node.span.start)
+                            .unwrap_or_default();
                         if wanted.contains(&value) {
                             Type::LiteralStrings(wanted.clone())
                         } else {
@@ -11360,7 +11388,7 @@ impl Checker<'_> {
         }
         let receiver = ungroup(&callee.children[0]);
         let literal = self.text(receiver).to_owned();
-        if receiver.kind != K::Literal || !literal.starts_with('"') {
+        if receiver.kind != K::Literal || !crate::strings::is_literal(&literal) {
             // A template held in a variable could only fail at run time. Only a plain name
             // is looked at here, so no expression is checked twice.
             let name = self.text(receiver).to_owned();
@@ -11386,11 +11414,7 @@ impl Checker<'_> {
             return None;
         }
         self.infer(receiver, None);
-        let template = match crate::strings::decode(
-            &literal[1..literal.len() - 1],
-            receiver.span.start + 1,
-            false,
-        ) {
+        let template = match crate::strings::literal_value(&literal, receiver.span.start) {
             Ok(text) => text,
             Err(_) => return Some(Type::Invalid),
         };
@@ -11744,15 +11768,11 @@ impl Checker<'_> {
                 let mut hint = wanted.clone();
                 if hint.is_none()
                     && value.kind == K::Literal
-                    && self.text(value).starts_with('"')
+                    && crate::strings::is_literal(self.text(value))
                     && matches!(&callable, Type::Overloaded(functions) if functions.iter().any(|f| f.parameters.iter().any(|p| matches!(p.ty, Type::LiteralStrings(_)))))
                 {
                     let text = self.text(value);
-                    if let Ok(decoded) = crate::strings::decode(
-                        &text[1..text.len() - 1],
-                        value.span.start + 1,
-                        false,
-                    ) {
+                    if let Ok(decoded) = crate::strings::literal_value(text, value.span.start) {
                         hint = Some(Type::LiteralStrings(BTreeSet::from([decoded])));
                     }
                 }
@@ -13133,8 +13153,15 @@ impl Checker<'_> {
                 Type::named("String"),
             )
         } else {
+            // `ignoreUnknown` is optional: false refuses a key that no field has.
+            let ignore_unknown = Parameter {
+                name: Some("ignoreUnknown".into()),
+                ty: Type::named("Bool"),
+                default: true,
+                passing: Passing::Borrow,
+            };
             (
-                vec![parameter("text", Type::named("String"))],
+                vec![parameter("text", Type::named("String")), ignore_unknown],
                 Type::union(Type::Parameter("T".into()), Type::named("Error")),
             )
         };
@@ -13183,10 +13210,7 @@ impl Checker<'_> {
         };
         let value = ungroup(argument.children.last().unwrap_or(argument));
         let raw = self.text(value);
-        let Some(inner) = raw
-            .strip_prefix('"')
-            .and_then(|text| text.strip_suffix('"'))
-        else {
+        let Some(()) = crate::strings::is_literal(raw).then_some(()) else {
             self.diagnostics.push(
                 Diagnostic::new(
                     "E_RESOURCE_PATH",
@@ -13197,13 +13221,14 @@ impl Checker<'_> {
             );
             return;
         };
-        let path = match crate::strings::decode(inner, value.span.start + 1, false) {
+        let path = match crate::strings::literal_value(raw, value.span.start) {
             Ok(path) => path,
             Err(diagnostic) => {
                 self.diagnostics.push(diagnostic);
                 return;
             }
         };
+        let inner = crate::strings::content(raw);
         if let Err(invalid) = crate::resources::validate(&path) {
             // The literal's escapes would move the offsets, so a decorated path
             // falls back to highlighting the whole literal.
@@ -14444,6 +14469,7 @@ impl Checker<'_> {
                     return function(vec![], Type::named("Int"));
                 }
                 "isPrime" => return function(vec![], Type::named("Bool")),
+                "toBin" | "toHex" => return function(vec![], Type::named("String")),
                 "gcd" | "lcm" | "mod" => {
                     return function(vec![Type::named("Int")], Type::named("Int"));
                 }
@@ -15581,11 +15607,8 @@ fn integer_literal(text: &str) -> Option<i64> {
         Some(b'-') => (true, &text[1..]),
         _ => (false, text.as_str()),
     };
-    let magnitude = if let Some(hex) = unsigned
-        .strip_prefix("0x")
-        .or_else(|| unsigned.strip_prefix("0X"))
-    {
-        u64::from_str_radix(hex, 16)
+    let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(unsigned) {
+        u64::from_str_radix(digits, radix)
     } else {
         unsigned.parse::<u64>()
     }
@@ -15638,7 +15661,7 @@ impl Checker<'_> {
             }
             K::PatternLiteral => {
                 let text = self.text(node).to_owned();
-                if text.starts_with('"')
+                if crate::strings::is_literal(&text)
                     && let Type::Union(parts) = &ty
                     && let Some((index, part)) = parts
                         .iter()
@@ -15652,12 +15675,11 @@ impl Checker<'_> {
                 }
                 let found = if matches!(text.as_str(), "true" | "false") {
                     Type::named("Bool")
-                } else if text.starts_with('"') {
+                } else if crate::strings::is_literal(&text) {
                     if matches!(ty, Type::LiteralStrings(_)) {
-                        Type::LiteralStrings(BTreeSet::from([crate::strings::decode(
-                            &text[1..text.len() - 1],
-                            node.span.start + 1,
-                            false,
+                        Type::LiteralStrings(BTreeSet::from([crate::strings::literal_value(
+                            &text,
+                            node.span.start,
                         )
                         .unwrap_or_default()]))
                     } else {
@@ -16715,11 +16737,8 @@ include!("checker_numerical.rs");
 /// Whether an integer literal fits a C boundary integer type.
 fn c_literal_fits(name: &str, text: &str) -> bool {
     let digits: String = text.chars().filter(|c| *c != '_').collect();
-    let value = if let Some(hex) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
-    {
-        i128::from_str_radix(hex, 16).ok()
+    let value = if let Some((radix, based)) = crate::lexer::based_digits(&digits) {
+        i128::from_str_radix(based, radix).ok()
     } else {
         digits.parse::<i128>().ok()
     };

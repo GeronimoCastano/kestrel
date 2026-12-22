@@ -710,6 +710,24 @@ static bool k_parse_int_value(KString text, int64_t *result) {
     *result = negative ? (magnitude == UINT64_C(9223372036854775808) ? INT64_MIN : -(int64_t)magnitude) : (int64_t)magnitude;
     return true;
 }
+/* parseInt(text, radix): digits 0-9, then letters a-z or A-Z for 10 to 35. The caller checks 2 <= radix <= 36. */
+static bool k_parse_int_radix_value(KString text, int64_t radix, int64_t *result) {
+    size_t i = 0;
+    bool negative = false;
+    if (i < text.length && (text.data[i] == '-' || text.data[i] == '+'))
+        negative = text.data[i++] == '-';
+    if (i == text.length) return false;
+    uint64_t magnitude = 0, limit = negative ? UINT64_C(9223372036854775808) : INT64_MAX;
+    for (; i < text.length; ++i) {
+        unsigned char ch = (unsigned char)text.data[i];
+        unsigned digit = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'z' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'Z' ? ch - 'A' + 10 : 99;
+        if (digit >= radix) return false;
+        if (magnitude > (limit - digit) / (uint64_t)radix) return false;
+        magnitude = magnitude * (uint64_t)radix + digit;
+    }
+    *result = negative ? (magnitude == UINT64_C(9223372036854775808) ? INT64_MIN : -(int64_t)magnitude) : (int64_t)magnitude;
+    return true;
+}
 static bool k_parse_nat_value(KString text, uint64_t *result) {
     if (text.length == 0) return false;
     uint64_t value = 0;

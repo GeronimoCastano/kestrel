@@ -265,6 +265,8 @@ impl Builder<'_, '_> {
             let json = self.json_encode(value, node)?;
             return self.json_static_call("stringify", json, node);
         }
+        // json.decode(text, ignoreUnknown): the flag is the last argument.
+        let ignore = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
         let text = values.pop().unwrap_or_else(Value::unit);
         let parsed = self.json_static_call("parse", text, node)?;
         let json_ty = Type::named("std.json.Json");
@@ -279,7 +281,8 @@ impl Builder<'_, '_> {
                 .push(Statement::Set(output, rhs, builder.location(node)));
             Ok(Value::unit())
         })?;
-        let (_, success_code) = self.isolated(|builder| {
+        let previous = self.json_ignore.replace(ignore);
+        let success = self.isolated(|builder| {
             let decoded = builder.json_decode(&target, json, node)?;
             builder.code.push(Statement::Set(
                 output,
@@ -287,7 +290,9 @@ impl Builder<'_, '_> {
                 builder.location(node),
             ));
             Ok(Value::unit())
-        })?;
+        });
+        self.json_ignore = previous;
+        let (_, success_code) = success?;
         self.code
             .push(Statement::If(failed.atom, error_code, success_code));
         Ok(Value {
@@ -884,9 +889,13 @@ impl Builder<'_, '_> {
         };
         let index = self.json_decoder(id, node)?;
         let view = self.json_view(json.clone());
+        let ignore = self.json_ignore.clone().unwrap_or(Atom::Bool(false));
         Ok(self.temporary(
             union.native,
-            Rhs::Call(index, vec![(view.atom, Passing::Borrow)]),
+            Rhs::Call(
+                index,
+                vec![(view.atom, Passing::Borrow), (ignore, Passing::Borrow)],
+            ),
             node,
         ))
     }
@@ -918,6 +927,11 @@ impl Builder<'_, '_> {
         builder
             .parameters
             .push((slot, Ty::Ref(json_id), Passing::Borrow));
+        let ignore = builder.local(Ty::Bool, true, false);
+        builder
+            .parameters
+            .push((ignore, Ty::Bool, Passing::Borrow));
+        builder.json_ignore = Some(Atom::Slot(ignore));
         let json = Value {
             keepalive: BTreeSet::new(),
             native: Ty::Ref(json_id),
@@ -1106,7 +1120,7 @@ impl Builder<'_, '_> {
                     })?;
                     blocks.push(block);
                 }
-                let (_, unknown) = builder.isolated(|builder| {
+                let (_, refused) = builder.isolated(|builder| {
                     let failed = builder.json_fail(
                         union,
                         vec![
@@ -1119,7 +1133,9 @@ impl Builder<'_, '_> {
                     builder.return_value(failed, node)?;
                     Ok(Value::unit())
                 })?;
-                let mut otherwise = unknown;
+                // With ignoreUnknown, an entry that no field has is skipped, whole.
+                let ignore = builder.json_ignore.clone().unwrap_or(Atom::Bool(false));
+                let mut otherwise = vec![Statement::If(ignore, vec![], refused)];
                 while let Some(block) = blocks.pop() {
                     let test = tests.pop().unwrap();
                     otherwise = vec![Statement::If(test.atom, block, otherwise)];
@@ -1138,6 +1154,43 @@ impl Builder<'_, '_> {
                     node,
                 );
                 let (_, code) = builder.isolated(|builder| {
+                    // An omitted field takes the default its declaration gives.
+                    if let Some(default) =
+                        builder.record_field_default(target, &field.name, node)?
+                    {
+                        let rhs = builder.transfer(default, field.ty, node)?;
+                        builder.code.push(Statement::Store(
+                            Atom::Field(Box::new(Atom::Slot(out)), index, field.ty),
+                            field.ty,
+                            rhs,
+                            builder.location(node),
+                        ));
+                        return Ok(Value::unit());
+                    }
+                    // An absent Option field is None, the same as a JSON null.
+                    let source = builder.compiler.source_type(field.ty);
+                    if is_option(&source) {
+                        let null = builder.json_null_node(node)?;
+                        let child = builder.json_decode(&source, null, node)?;
+                        let field_union = builder.json_union(&source, node)?;
+                        let (error, success, failed) =
+                            builder.json_split(&child, &field_union, node)?;
+                        let (_, failed_code) = builder.isolated(|builder| {
+                            builder.return_value(error, node)?;
+                            Ok(Value::unit())
+                        })?;
+                        builder
+                            .code
+                            .push(Statement::If(failed.atom, failed_code, vec![]));
+                        let fitted = builder.json_fit(success, field.ty, node)?;
+                        builder.code.push(Statement::Store(
+                            Atom::Field(Box::new(Atom::Slot(out)), index, field.ty),
+                            field.ty,
+                            Rhs::Take(fitted.atom),
+                            builder.location(node),
+                        ));
+                        return Ok(Value::unit());
+                    }
                     let failed = builder.json_fail(
                         union,
                         vec![Atom::Text(format!(

@@ -894,8 +894,8 @@ fn tensor_literal(source: &SourceFile, node: &Node) -> Option<u64> {
         return None;
     }
     let text = source.slice(node.span).replace('_', "");
-    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-        u64::from_str_radix(hex, 16).ok()
+    if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+        u64::from_str_radix(digits, radix).ok()
     } else {
         text.parse().ok()
     }

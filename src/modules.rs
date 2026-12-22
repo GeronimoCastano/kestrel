@@ -105,14 +105,13 @@ pub fn read_package(folder: &Path) -> Result<Option<Package>, String> {
                 let git = if node.children.len() == 3 {
                     let decode = |literal: &Node| -> Result<String, String> {
                         let raw = parsed.source.slice(literal.span);
-                        let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
-                        else {
+                        if !crate::strings::is_literal(raw) {
                             return Err(format!(
                                 "{}: dependency source values must use double-quoted strings.",
                                 file.display()
                             ));
-                        };
-                        crate::strings::decode(inner, literal.span.start + 1, false)
+                        }
+                        crate::strings::literal_value(raw, literal.span.start)
                             .map_err(|error| error.message)
                     };
                     let url = decode(&node.children[1])?;
@@ -2279,7 +2278,7 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
 pub fn foreign_name(node: &Node, parsed: &Parsed) -> Option<String> {
     let literal = node.children.get(1)?;
     let text = parsed.source.slice(literal.span);
-    crate::strings::decode(&text[1..text.len() - 1], literal.span.start + 1, false).ok()
+    crate::strings::literal_value(text, literal.span.start).ok()
 }
 
 /// `import c "header.h"` adds the header's functions; each call must sit in `unsafe`.

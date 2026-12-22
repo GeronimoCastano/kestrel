@@ -3234,6 +3234,9 @@ struct Builder<'a, 'b> {
     result_boxes: BTreeSet<Slot>,
     result_box_calls: BTreeMap<Slot, usize>,
     active_defaults: BTreeSet<(DeclarationId, usize)>,
+    /// The `ignoreUnknown` flag of the json.decode call being lowered, or of the JSON
+    /// decoder this function builds. Nested decoders receive it from here.
+    json_ignore: Option<Atom>,
     ensures: Vec<Node>,
     ensures_names: BTreeMap<String, Value>,
     checking_ensures: bool,
@@ -3368,6 +3371,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             display_render: false,
             plain_strings: false,
             active_defaults: BTreeSet::new(),
+            json_ignore: None,
             ensures: vec![],
             ensures_names: BTreeMap::new(),
             checking_ensures: false,
@@ -6354,13 +6358,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                 node,
             ));
         }
-        let atom = if text.starts_with('"') {
+        let atom = if crate::strings::is_literal(text) {
             Atom::Text(
-                crate::strings::decode(&text[1..text.len() - 1], node.span.start + 1, false)
-                    .map_err(|diagnostic| LocatedDiagnostic {
+                crate::strings::literal_value(text, node.span.start).map_err(|diagnostic| {
+                    LocatedDiagnostic {
                         module: self.module,
                         diagnostic,
-                    })?,
+                    }
+                })?,
             )
         } else if matches!(text, "true" | "false") {
             Atom::Bool(text == "true")
@@ -6380,8 +6385,8 @@ impl<'a, 'b> Builder<'a, 'b> {
         } else if self.native_type(&ty, node)? == Ty::Double {
             let text = text.replace('_', "");
             let parsed: std::result::Result<f64, ()> =
-                if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-                    u128::from_str_radix(hex, 16)
+                if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                    u128::from_str_radix(digits, radix)
                         .map(|value| value as f64)
                         .map_err(|_| ())
                 } else {
@@ -6397,12 +6402,11 @@ impl<'a, 'b> Builder<'a, 'b> {
             })?)
         } else {
             let text = text.replace('_', "");
-            let parsed =
-                if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-                    i64::from_str_radix(hex, 16)
-                } else {
-                    text.parse()
-                };
+            let parsed = if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                i64::from_str_radix(digits, radix)
+            } else {
+                text.parse()
+            };
             Atom::Int(parsed.map_err(|_| {
                 LocatedDiagnostic {
                     module: self.module,
@@ -7320,10 +7324,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let result = self.native_type(&self.ty(node), node)?;
                 if operator == "-" && result == Ty::Int && node.children[1].kind == K::Literal {
                     let text = self.text(&node.children[1]).replace('_', "");
-                    let magnitude = if let Some(hex) =
-                        text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))
+                    let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(&text)
                     {
-                        u64::from_str_radix(hex, 16)
+                        u64::from_str_radix(digits, radix)
                     } else {
                         text.parse::<u64>()
                     };
@@ -7696,20 +7699,27 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             K::FormatString => {
                 let mut parts = vec![];
+                let block = self.text(node).starts_with("f\"\"\"");
                 for child in &node.children {
                     if child.kind == K::FormatText {
-                        parts.push(Atom::Text(
-                            crate::strings::decode(self.text(child), child.span.start, true)
-                                .map_err(|diagnostic| LocatedDiagnostic {
-                                    module: self.module,
-                                    diagnostic,
-                                })?,
-                        ));
+                        let text = self.text(child);
+                        let decoded = if block {
+                            crate::strings::decode_block(text, child.span.start)
+                        } else {
+                            crate::strings::decode(text, child.span.start, true)
+                        };
+                        parts.push(Atom::Text(decoded.map_err(|diagnostic| {
+                            LocatedDiagnostic {
+                                module: self.module,
+                                diagnostic,
+                            }
+                        })?));
                     } else if child.kind == K::Interpolation {
                         let value = self.expression(&child.children[0])?;
                         let spec = child
                             .child(K::FormatSpec)
-                            .map(|spec| self.text(spec).to_owned());
+                            .map(|spec| self.text(spec).to_owned())
+                            .or_else(|| child.child(K::FormatDebug).map(|_| "?".to_owned()));
                         let piece = self.format_piece(value, spec.as_deref(), child)?;
                         parts.push(piece);
                     }
@@ -8729,11 +8739,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             Some(b'-') => (true, &text[1..]),
             _ => (false, text.as_str()),
         };
-        let magnitude = if let Some(hex) = unsigned
-            .strip_prefix("0x")
-            .or_else(|| unsigned.strip_prefix("0X"))
-        {
-            u64::from_str_radix(hex, 16)
+        let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(unsigned) {
+            u64::from_str_radix(digits, radix)
         } else {
             unsigned.parse::<u64>()
         };
@@ -8816,7 +8823,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     }
                     K::PatternLiteral => {
                         let text = self.text(pattern);
-                        let wanted = if text.starts_with('"') {
+                        let wanted = if crate::strings::is_literal(text) {
                             "String"
                         } else if matches!(text, "true" | "false") {
                             "Bool"
@@ -8902,27 +8909,23 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let atom = match value.native {
                     Ty::Bool => Atom::Bool(text == "true"),
                     Ty::String => Atom::Text(
-                        crate::strings::decode(
-                            &text[1..text.len() - 1],
-                            pattern.span.start + 1,
-                            false,
-                        )
-                        .map_err(|diagnostic| LocatedDiagnostic {
-                            module: self.module,
-                            diagnostic,
-                        })?,
+                        crate::strings::literal_value(text, pattern.span.start).map_err(
+                            |diagnostic| LocatedDiagnostic {
+                                module: self.module,
+                                diagnostic,
+                            },
+                        )?,
                     ),
                     Ty::Double => {
                         let text = text.replace('_', "");
-                        let parsed: std::result::Result<f64, ()> = if let Some(hex) =
-                            text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))
-                        {
-                            u128::from_str_radix(hex, 16)
-                                .map(|value| value as f64)
-                                .map_err(|_| ())
-                        } else {
-                            text.parse::<f64>().map_err(|_| ())
-                        };
+                        let parsed: std::result::Result<f64, ()> =
+                            if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                                u128::from_str_radix(digits, radix)
+                                    .map(|value| value as f64)
+                                    .map_err(|_| ())
+                            } else {
+                                text.parse::<f64>().map_err(|_| ())
+                            };
                         Atom::Double(parsed.map_err(|_| LocatedDiagnostic {
                             module: self.module,
                             diagnostic: Diagnostic::new(
@@ -8936,14 +8939,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                         let text = text.replace('_', "");
                         let negative = text.starts_with('-');
                         let magnitude = text.trim_start_matches('-');
-                        let magnitude = if let Some(hex) = magnitude
-                            .strip_prefix("0x")
-                            .or_else(|| magnitude.strip_prefix("0X"))
-                        {
-                            u64::from_str_radix(hex, 16)
-                        } else {
-                            magnitude.parse::<u64>()
-                        };
+                        let magnitude =
+                            if let Some((radix, digits)) = crate::lexer::based_digits(magnitude) {
+                                u64::from_str_radix(digits, radix)
+                            } else {
+                                magnitude.parse::<u64>()
+                            };
                         let number = magnitude.ok().and_then(|n| {
                             if negative && n == 1u64 << 63 {
                                 Some(i64::MIN)
@@ -10879,6 +10880,79 @@ impl<'a, 'b> Builder<'a, 'b> {
         Ok(())
     }
 
+    /// The default of one record field, lowered in the module that declares the record, as a
+    /// function's default is. None when the field has no default. `target` is the record with
+    /// its type arguments, which stand for the type parameters that the default names.
+    fn record_field_default(
+        &mut self,
+        target: &Type,
+        field: &str,
+        node: &Node,
+    ) -> Result<Option<Value>> {
+        let Type::Named(record, arguments) = target else {
+            return Ok(None);
+        };
+        let found = self.compiler.project.modules.iter().find_map(|checked| {
+            let definition = checked.checked.environment.definitions.get(record)?;
+            let expression = definition.field_defaults.get(field)?.clone();
+            Some((
+                definition.file.clone(),
+                definition.parameters.clone(),
+                expression,
+            ))
+        });
+        let Some((file, parameters, expression)) = found else {
+            return Ok(None);
+        };
+        let Some(module) = self
+            .compiler
+            .project
+            .modules
+            .iter()
+            .position(|checked| checked.parsed.source.name == file)
+        else {
+            return self.unsupported(node, "this record default");
+        };
+        let key = (
+            DeclarationId {
+                file,
+                span: expression.span,
+            },
+            0,
+        );
+        if !self.active_defaults.insert(key.clone()) {
+            return self.error(node, "E_DEFAULT_RECURSION", "Evaluating these omitted defaults recursively needs the same default again. Pass an argument that breaks this cycle.");
+        }
+        // The default sees the declaring module's names, never the caller's locals.
+        let names = self
+            .scopes
+            .iter_mut()
+            .map(|scope| std::mem::take(&mut scope.names))
+            .collect::<Vec<_>>();
+        let previous = self.module;
+        let previous_mono = self.mono.clone();
+        for (name, ty) in parameters.iter().zip(arguments) {
+            self.mono
+                .names
+                .insert(name.clone(), previous_mono.apply(ty));
+        }
+        self.module = module;
+        let result = self.expression(&expression).and_then(|result| {
+            if result.native == Ty::String || crate::types::copies(&result.ty) {
+                self.freeze(result, &expression)
+            } else {
+                Ok(result)
+            }
+        });
+        self.module = previous;
+        self.mono = previous_mono;
+        for (scope, names) in self.scopes.iter_mut().zip(names) {
+            scope.names = names;
+        }
+        self.active_defaults.remove(&key);
+        result.map(Some)
+    }
+
     fn default_argument(
         &mut self,
         selected: &ResolvedCall,
@@ -10887,6 +10961,34 @@ impl<'a, 'b> Builder<'a, 'b> {
         earlier: &mut [Value],
         receiver: Option<&Value>,
     ) -> Result<Value> {
+        // A record's constructor takes its omitted fields from their declared defaults.
+        if let Callable::Builtin(name) = &selected.target
+            && let Some(rest) = name.strip_prefix("record.")
+        {
+            let (_, names) = rest.split_once('|').unwrap_or((rest, ""));
+            let field = names.split(',').nth(index).unwrap_or_default();
+            let target = selected
+                .signature
+                .result
+                .replace_parameters(&selected.type_arguments);
+            return match self.record_field_default(&target, field, node)? {
+                Some(value) => Ok(value),
+                None => self.unsupported(node, "this default argument"),
+            };
+        }
+        // An omitted `ignoreUnknown` in json.decode is false.
+        if let Callable::Builtin(name) = &selected.target
+            && name == "std.json.decode"
+        {
+            return Ok(Value {
+                keepalive: BTreeSet::new(),
+                native: Ty::Bool,
+                atom: Atom::Bool(false),
+                ty: Type::named("Bool"),
+                temporary: false,
+                callable: None,
+            });
+        }
         let Callable::Declaration { id, .. } = &selected.target else {
             return self.unsupported(node, "this default argument");
         };
@@ -15119,12 +15221,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     .first()
                     .map(|receiver| self.text(ungroup_node(receiver)).to_owned())
                     .unwrap_or_default();
-                let template =
-                    crate::strings::decode(&literal[1..literal.len() - 1], node.span.start, false)
-                        .map_err(|diagnostic| LocatedDiagnostic {
-                            module: self.module,
-                            diagnostic,
-                        })?;
+                let template = crate::strings::literal_value(&literal, node.span.start).map_err(
+                    |diagnostic| LocatedDiagnostic {
+                        module: self.module,
+                        diagnostic,
+                    },
+                )?;
                 let pieces = crate::strings::template_pieces(&template).map_err(|message| {
                     LocatedDiagnostic {
                         module: self.module,
@@ -15258,6 +15360,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     | "clearingBit"
                     | "hasBit"
                     | "isPrime"
+                    | "toBin"
+                    | "toHex"
                     | "gcd"
                     | "lcm"
                     | "mod"

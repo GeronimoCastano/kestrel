@@ -4660,6 +4660,7 @@ fn is_expression(kind: K) -> bool {
                 | K::ForBinding
                 | K::FormatText
                 | K::FormatSpec
+                | K::FormatDebug
                 | K::Has
                 | K::Variant
                 | K::Proof

@@ -33,10 +33,21 @@ pub fn format_text(text: &str) -> Result<String, Vec<Diagnostic>> {
     if !lexed.diagnostics.is_empty() {
         return Err(lexed.diagnostics);
     }
+    if let Some(at) = text.find(LINE_BREAK_MARK) {
+        return Err(vec![Diagnostic::new(
+            "E_FORMAT_SYNTAX",
+            "The formatter reserves U+E000 for line breaks inside strings, so it cannot format this character.",
+            Span::new(at, at + LINE_BREAK_MARK.len_utf8()),
+        )]);
+    }
     let mut at = 0;
     let elements = parse_elements(text, &lexed.tokens, &mut at, None, 0)?;
     Ok(format_elements(&elements))
 }
+
+/// Stands in for each line break inside a multi-line string while a line is rendered, so
+/// the trailing-space trim does not touch the text of the string. Restored after rendering.
+const LINE_BREAK_MARK: char = '\u{e000}';
 
 #[derive(Clone, Debug)]
 enum Element {
@@ -159,7 +170,11 @@ fn parse_elements(
                     TokenKind::Newline => elements.push(Element::Newline),
                     kind => elements.push(Element::Atom(Atom {
                         kind,
-                        text: word.to_owned(),
+                        text: if matches!(kind, TokenKind::String | TokenKind::FormatString) {
+                            word.replace('\n', &LINE_BREAK_MARK.to_string())
+                        } else {
+                            word.to_owned()
+                        },
                         space_before,
                     })),
                 }
@@ -837,7 +852,9 @@ fn render_doc(doc: &Doc, indent: usize) -> String {
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n");
-    rendered.trim_end_matches('\n').to_owned()
+    rendered
+        .trim_end_matches('\n')
+        .replace(LINE_BREAK_MARK, "\n")
 }
 
 fn item_doc(elements: &[Element]) -> Doc {
