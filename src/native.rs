@@ -2540,6 +2540,11 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         output.push_str(include_str!("system_runtime.c"));
         output.push_str(include_str!("regex_runtime.c"));
         output.push_str(include_str!("image_runtime.c"));
+        // Only a program that imports std.http carries the transfer, so the others have
+        // no reference to libcurl or WinHTTP.
+        if program.http_runtime {
+            output.push_str(include_str!("http_runtime.c"));
+        }
     }
     for header in &program.c_headers {
         writeln!(output, "#include \"{header}\"").unwrap();

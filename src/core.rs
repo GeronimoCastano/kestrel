@@ -497,6 +497,9 @@ pub struct Program {
     pub resources: Vec<String>,
     /// A test program runs the test whose index is its first argument (Stage 6).
     pub tests: bool,
+    /// The program imports std.http, so its C includes the HTTP transfer. A program
+    /// without the import carries no HTTP code and no reference to libcurl or WinHTTP.
+    pub http_runtime: bool,
 }
 
 /// A C function that takes text: its wrapper copies each String with a final NUL.
@@ -1081,6 +1084,10 @@ fn lower_inner(
         globals: compiler.globals,
         tail_groups: vec![],
         tests: false,
+        http_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.http"),
     };
     prepare_tail_calls(&mut program, project)?;
     Ok(program)
@@ -13060,6 +13067,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     result,
                     node,
                 );
+            }
+            // The HTTP transfer sits behind std.http.rt, whose signature the module
+            // table declares, and runs in http_runtime.c.
+            if name.starts_with("std.http.rt.") {
+                self.native_type(&Type::named("std.core.RuntimeError"), node)?;
+                return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
             // The PNG codec sits behind std.image.rt, whose fixed signatures the
             // module table declares, and runs in image_runtime.c.

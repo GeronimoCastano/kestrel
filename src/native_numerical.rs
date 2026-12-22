@@ -9,6 +9,9 @@ impl Emitter<'_> {
         if let Some(operation) = operation.strip_prefix("image.rt.") {
             return self.image_rhs(operation, atoms, result, at);
         }
+        if let Some(operation) = operation.strip_prefix("http.rt.") {
+            return self.http_rhs(operation, atoms, result);
+        }
         let args = atoms.iter().map(|a| self.atom(a)).collect::<Vec<_>>();
         let tensor = |i: usize| format!("&({}value)", self.through(&atoms[i]));
         let field = |i: usize, name: &str| -> Result<String, String> {
@@ -407,6 +410,7 @@ impl Emitter<'_> {
 // The PNG codec calls go through the numerical dispatch, so native.rs only gains
 // the runtime itself.
 include!("native_image.rs");
+include!("native_http.rs");
 impl Emitter<'_> {
     /// The layout of a `List[double]` atom, when the atom is one.
     fn list_layout(&self, atom: &Atom) -> Option<usize> {

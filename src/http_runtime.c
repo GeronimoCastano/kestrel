@@ -1,0 +1,981 @@
+/* std.http: one request for each call, with redirects, limits and cancellation.
+   libcurl serves macOS and Linux and WinHTTP serves Windows. Both are loaded with
+   dlopen on first use, so a program that does not import std.http depends on
+   neither. The Kestrel side in src/http.kes checks the arguments and builds the
+   reply; this part performs the transfer.
+
+   Redirects are followed here, one hop at a time, so the scheme and Authorization
+   rules apply to every hop. A hop is never sent from https to http, and an
+   Authorization header is dropped once a redirect changes the authority (host and
+   port). Messages name the host and never print a header value or the credentials
+   in a URL. */
+
+#include <stdarg.h>
+#ifdef _WIN32
+#include <winhttp.h>
+#define K_HTTP_OPEN_FLAGS 0
+#else
+#include <dlfcn.h>
+#define K_HTTP_OPEN_FLAGS (RTLD_NOW | RTLD_LOCAL)
+#endif
+
+#define K_HTTP_REDIRECT_LIMIT 10
+#define K_HTTP_MAX_TIMEOUT_MS INT64_C(86400000)
+
+/* Growable NUL-terminated text, used for bodies, header lines and copies. */
+typedef struct {
+    char *data;
+    size_t length, capacity;
+} KHttpText;
+
+typedef struct {
+    /* The request for one hop. The strings are NUL-terminated and owned by the caller. */
+    const char *method, *url, *host, *headers;
+    const char *body;
+    size_t body_length;
+    bool send_body, drop_authorization;
+    int64_t timeout_ms, timeout_total, deadline, max_bytes;
+    /* Set while the transfer runs. */
+    bool cancelled, too_large;
+    /* The reply to the hop. */
+    long status;
+    KHttpText body_out, headers_out;
+    char *location;
+} KHttpHop;
+
+static void k_http_text_free(KHttpText *text) {
+    free(text->data);
+    text->data = NULL;
+    text->length = text->capacity = 0;
+}
+
+static void k_http_text_reset(KHttpText *text) {
+    text->length = 0;
+    if (text->data) text->data[0] = '\0';
+}
+
+static bool k_http_text_add(KHttpText *text, const char *data, size_t length) {
+    if (length > SIZE_MAX - text->length - 1) return false;
+    size_t needed = text->length + length + 1;
+    if (needed > text->capacity) {
+        size_t capacity = text->capacity ? text->capacity : 256;
+        while (capacity < needed) {
+            if (capacity > SIZE_MAX / 2) return false;
+            capacity *= 2;
+        }
+        char *grown = realloc(text->data, capacity);
+        if (!grown) return false;
+        text->data = grown;
+        text->capacity = capacity;
+    }
+    if (length) memcpy(text->data + text->length, data, length);
+    text->length += length;
+    text->data[text->length] = '\0';
+    return true;
+}
+
+static char *k_http_copy_text(const char *data, size_t length) {
+    char *copy = malloc(length + 1);
+    if (!copy) k_fatal("Out of memory");
+    if (length) memcpy(copy, data, length);
+    copy[length] = '\0';
+    return copy;
+}
+
+static bool k_http_has_byte(KString text, char byte) {
+    for (size_t i = 0; i < text.length; i++)
+        if (text.data[i] == byte) return true;
+    return false;
+}
+
+static bool k_http_fail(KError *error, const char *message) {
+    *error = k_runtime_error(3, k_string_bytes(message, strlen(message)));
+    return false;
+}
+
+static bool k_http_failf(KError *error, const char *format, ...) {
+    char buffer[1024];
+    va_list args;
+    va_start(args, format);
+    int length = vsnprintf(buffer, sizeof buffer, format, args);
+    va_end(args);
+    if (length < 0) length = 0;
+    if ((size_t)length >= sizeof buffer) length = (int)sizeof buffer - 1;
+    *error = k_runtime_error(3, k_string_bytes(buffer, (size_t)length));
+    return false;
+}
+
+static int64_t k_http_now_ms(void) {
+#ifdef _WIN32
+    return (int64_t)GetTickCount64();
+#else
+    return k_time_monotonic() / 1000000;
+#endif
+}
+
+static int k_http_lower(int c) { return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c; }
+
+/* Whether `text` starts with `prefix`, ignoring ASCII case. */
+static bool k_http_starts(const char *text, const char *prefix) {
+    for (; *prefix; prefix++, text++) {
+        if (!*text || k_http_lower((unsigned char)*text) != k_http_lower((unsigned char)*prefix)) return false;
+    }
+    return true;
+}
+
+/* Whether a counted name equals a NUL-terminated name, ignoring ASCII case. */
+static bool k_http_name_is(const char *name, size_t length, const char *expected) {
+    if (length != strlen(expected)) return false;
+    for (size_t i = 0; i < length; i++)
+        if (k_http_lower((unsigned char)name[i]) != k_http_lower((unsigned char)expected[i])) return false;
+    return true;
+}
+
+static bool k_http_is_https(const char *url) { return k_http_starts(url, "https://"); }
+
+static bool k_http_is_web(const char *url) { return k_http_starts(url, "http://") || k_http_is_https(url); }
+
+/* The host of an absolute URL, without credentials, port or path. An IPv6 literal
+   keeps its brackets. The result is cut to fit `capacity`. */
+static void k_http_host(const char *url, char *host, size_t capacity) {
+    const char *start = strstr(url, "://");
+    start = start ? start + 3 : url;
+    const char *authority_end = start + strcspn(start, "/?#");
+    for (const char *at = authority_end; at > start; at--) {
+        if (at[-1] == '@') {
+            start = at;
+            break;
+        }
+    }
+    const char *stop = start;
+    if (*stop == '[') {
+        while (stop < authority_end && *stop != ']') stop++;
+        if (stop < authority_end) stop++;
+    } else {
+        while (stop < authority_end && *stop != ':') stop++;
+    }
+    size_t length = (size_t)(stop - start);
+    if (length >= capacity) length = capacity - 1;
+    memcpy(host, start, length);
+    host[length] = '\0';
+}
+
+/* The authority of an absolute URL: host and port, without credentials. */
+static void k_http_authority(const char *url, char *out, size_t capacity) {
+    const char *start = strstr(url, "://");
+    start = start ? start + 3 : url;
+    const char *end = start + strcspn(start, "/?#");
+    const char *at = end;
+    while (at > start && at[-1] != '@') at--;
+    size_t length = (size_t)(end - at);
+    if (length >= capacity) length = capacity - 1;
+    memcpy(out, at, length);
+    out[length] = '\0';
+}
+
+static bool k_http_same_authority(const char *a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        if (k_http_lower((unsigned char)*a) != k_http_lower((unsigned char)*b)) return false;
+    }
+    return *a == *b;
+}
+
+/* Splits one header line into its name and value. The value loses the blanks
+   around it. Returns false for a line without a name or a colon. */
+static bool k_http_split_line(const char *line, size_t length, const char **name, size_t *name_length,
+                              const char **value, size_t *value_length) {
+    const char *colon = memchr(line, ':', length);
+    if (!colon) return false;
+    const char *end = colon;
+    const char *begin = line;
+    while (begin < colon && (*begin == ' ' || *begin == '\t')) begin++;
+    while (end > begin && (end[-1] == ' ' || end[-1] == '\t')) end--;
+    if (end == begin) return false;
+    *name = begin;
+    *name_length = (size_t)(end - begin);
+    const char *text = colon + 1;
+    const char *line_end = line + length;
+    while (text < line_end && (*text == ' ' || *text == '\t')) text++;
+    while (line_end > text && (line_end[-1] == ' ' || line_end[-1] == '\t')) line_end--;
+    *value = text;
+    *value_length = (size_t)(line_end - text);
+    return true;
+}
+
+/* Adds one line of the reply's headers as `Name: value`, LF terminated. A status
+   line starts a new block, so only the final response's headers remain. A
+   Content-Length above the limit stops the transfer before the body is read. */
+static bool k_http_header_line(KHttpHop *hop, const char *line, size_t length) {
+    while (length && (line[length - 1] == '\r' || line[length - 1] == '\n')) length--;
+    if (length >= 5 && memcmp(line, "HTTP/", 5) == 0) {
+        k_http_text_reset(&hop->headers_out);
+        return true;
+    }
+    const char *name, *value;
+    size_t name_length, value_length;
+    if (!k_http_split_line(line, length, &name, &name_length, &value, &value_length)) return true;
+    if (k_http_name_is(name, name_length, "content-length") && strcmp(hop->method, "HEAD") != 0) {
+        int64_t declared = 0;
+        for (size_t i = 0; i < value_length; i++) {
+            if (value[i] < '0' || value[i] > '9') break;
+            if (declared > (INT64_MAX - 9) / 10) {
+                declared = INT64_MAX;
+                break;
+            }
+            declared = declared * 10 + (value[i] - '0');
+        }
+        if (declared > hop->max_bytes) {
+            hop->too_large = true;
+            return false;
+        }
+    }
+    bool added = k_http_text_add(&hop->headers_out, name, name_length) &&
+                 k_http_text_add(&hop->headers_out, ": ", 2) &&
+                 k_http_text_add(&hop->headers_out, value, value_length) &&
+                 k_http_text_add(&hop->headers_out, "\n", 1);
+    if (!added) k_fatal("Out of memory");
+    return true;
+}
+
+/* Whether a request header may be sent on this hop. An Authorization header is
+   withheld once a redirect has moved the request to another authority. */
+static bool k_http_sendable(const KHttpHop *hop, const char *name, size_t name_length) {
+    return !(hop->drop_authorization && k_http_name_is(name, name_length, "authorization"));
+}
+
+/* The absolute URL a Location header names, relative to `base`. Used by WinHTTP,
+   which does not resolve the target itself: an absolute URL, a network-path
+   reference, an absolute path, or a path relative to the base's directory. */
+static char *k_http_resolve(const char *base, const char *location) {
+    if (k_http_is_web(location)) return k_http_copy_text(location, strlen(location));
+    const char *scheme_end = strstr(base, "://");
+    const char *authority = scheme_end ? scheme_end + 3 : base;
+    const char *path = authority + strcspn(authority, "/?#");
+    const char *query = path + strcspn(path, "?#");
+    KHttpText out = {0};
+    if (location[0] == '/' && location[1] == '/') {
+        k_http_text_add(&out, base, scheme_end ? (size_t)(scheme_end - base) + 1 : 0);
+    } else if (location[0] == '/') {
+        k_http_text_add(&out, base, (size_t)(path - base));
+    } else {
+        const char *slash = NULL;
+        for (const char *p = path; p < query; p++)
+            if (*p == '/') slash = p;
+        if (slash) {
+            k_http_text_add(&out, base, (size_t)(slash - base) + 1);
+        } else {
+            k_http_text_add(&out, base, (size_t)(path - base));
+            k_http_text_add(&out, "/", 1);
+        }
+    }
+    k_http_text_add(&out, location, strlen(location));
+    if (!out.data) k_fatal("Out of memory");
+    return out.data;
+}
+
+static pthread_mutex_t k_http_lock = PTHREAD_MUTEX_INITIALIZER;
+static char k_http_load_error[512];
+
+/* ---- libcurl: macOS and Linux ---- */
+
+#ifndef _WIN32
+
+typedef struct {
+    void *library;
+    int (*global_init)(long flags);
+    void *(*easy_init)(void);
+    int (*setopt)(void *easy, int option, ...);
+    int (*perform)(void *easy);
+    int (*getinfo)(void *easy, int info, ...);
+    void (*easy_cleanup)(void *easy);
+    const char *(*strerror)(int code);
+    void *(*slist_append)(void *list, const char *text);
+    void (*slist_free)(void *list);
+} KHttpCurl;
+
+/* Option, information and error numbers from the libcurl headers of the macOS SDK. */
+#define K_CURLOPT_WRITEDATA 10001
+#define K_CURLOPT_URL 10002
+#define K_CURLOPT_POSTFIELDS 10015
+#define K_CURLOPT_USERAGENT 10018
+#define K_CURLOPT_HTTPHEADER 10023
+#define K_CURLOPT_HEADERDATA 10029
+#define K_CURLOPT_CUSTOMREQUEST 10036
+#define K_CURLOPT_PROTOCOLS_STR 10318
+#define K_CURLOPT_XFERINFODATA 10057
+#define K_CURLOPT_WRITEFUNCTION 20011
+#define K_CURLOPT_HEADERFUNCTION 20079
+#define K_CURLOPT_XFERINFOFUNCTION 20219
+#define K_CURLOPT_POSTFIELDSIZE_LARGE 30120
+#define K_CURLOPT_NOBODY 44
+#define K_CURLOPT_NOPROGRESS 43
+#define K_CURLOPT_FOLLOWLOCATION 52
+#define K_CURLOPT_SSL_VERIFYPEER 64
+#define K_CURLOPT_SSL_VERIFYHOST 81
+#define K_CURLOPT_NOSIGNAL 99
+#define K_CURLOPT_TIMEOUT_MS 155
+#define K_CURLOPT_CONNECTTIMEOUT_MS 156
+#define K_CURLINFO_RESPONSE_CODE 0x200002
+#define K_CURLINFO_REDIRECT_URL 0x10001F
+#define K_CURLE_UNSUPPORTED_PROTOCOL 1
+#define K_CURLE_URL_MALFORMAT 3
+#define K_CURLE_COULDNT_RESOLVE_HOST 6
+#define K_CURLE_COULDNT_CONNECT 7
+#define K_CURLE_OPERATION_TIMEDOUT 28
+#define K_CURLE_SSL_CONNECT_ERROR 35
+#define K_CURLE_SSL_CERTPROBLEM 58
+#define K_CURLE_PEER_FAILED_VERIFICATION 60
+#define K_CURLE_SSL_CACERT_BADFILE 77
+#define K_CURLE_SSL_ISSUER_ERROR 83
+#define K_CURLE_SSL_PINNEDPUBKEYNOTMATCH 90
+#define K_CURLE_SSL_INVALIDCERTSTATUS 91
+
+static KHttpCurl k_http_curl;
+static bool k_http_curl_ready;
+
+#define K_HTTP_SYMBOL(field, name)                                                                        \
+    do {                                                                                                  \
+        void *symbol_ = dlsym(library, name);                                                             \
+        if (!symbol_) {                                                                                   \
+            snprintf(k_http_load_error, sizeof k_http_load_error, "std.http: libcurl has no %s", name);   \
+            dlclose(library);                                                                             \
+            return false;                                                                                 \
+        }                                                                                                 \
+        memcpy(&curl->field, &symbol_, sizeof symbol_);                                                   \
+    } while (0)
+
+/* Loads libcurl and its functions into `curl`. Called with the lock held. */
+static bool k_http_curl_open(KHttpCurl *curl) {
+    static const char *const names[] = {
+#ifdef __APPLE__
+        "/usr/lib/libcurl.4.dylib", "libcurl.4.dylib", "/opt/homebrew/opt/curl/lib/libcurl.4.dylib",
+        "/usr/local/opt/curl/lib/libcurl.4.dylib", "libcurl.dylib",
+#else
+        "libcurl.so.4", "libcurl.so",
+#endif
+    };
+    void *library = NULL;
+    for (size_t i = 0; i < sizeof names / sizeof names[0] && !library; i++) library = dlopen(names[i], K_HTTP_OPEN_FLAGS);
+    if (!library) {
+        const char *reason = dlerror();
+        snprintf(k_http_load_error, sizeof k_http_load_error, "std.http: cannot load libcurl (%s)", reason ? reason : "not found");
+        return false;
+    }
+    curl->library = library;
+    K_HTTP_SYMBOL(global_init, "curl_global_init");
+    K_HTTP_SYMBOL(easy_init, "curl_easy_init");
+    K_HTTP_SYMBOL(setopt, "curl_easy_setopt");
+    K_HTTP_SYMBOL(perform, "curl_easy_perform");
+    K_HTTP_SYMBOL(getinfo, "curl_easy_getinfo");
+    K_HTTP_SYMBOL(easy_cleanup, "curl_easy_cleanup");
+    K_HTTP_SYMBOL(strerror, "curl_easy_strerror");
+    K_HTTP_SYMBOL(slist_append, "curl_slist_append");
+    K_HTTP_SYMBOL(slist_free, "curl_slist_free_all");
+    /* CURL_GLOBAL_DEFAULT: SSL and, on Windows, Winsock. Called once, under the lock. */
+    if (curl->global_init(3) != 0) {
+        snprintf(k_http_load_error, sizeof k_http_load_error, "std.http: libcurl did not start");
+        dlclose(library);
+        return false;
+    }
+    return true;
+}
+
+static bool k_http_load(KError *error) {
+    char reason[512] = "";
+    pthread_mutex_lock(&k_http_lock);
+    if (!k_http_curl_ready) k_http_curl_ready = k_http_curl_open(&k_http_curl);
+    bool ready = k_http_curl_ready;
+    if (!ready) snprintf(reason, sizeof reason, "%s", k_http_load_error);
+    pthread_mutex_unlock(&k_http_lock);
+    return ready || k_http_fail(error, reason);
+}
+
+static size_t k_http_curl_write(char *data, size_t size, size_t count, void *user) {
+    KHttpHop *hop = user;
+    size_t length = size * count;
+    if (length > (size_t)hop->max_bytes - hop->body_out.length) {
+        hop->too_large = true;
+        return 0;
+    }
+    if (!k_http_text_add(&hop->body_out, data, length)) k_fatal("Out of memory");
+    return length;
+}
+
+static size_t k_http_curl_header(char *data, size_t size, size_t count, void *user) {
+    KHttpHop *hop = user;
+    return k_http_header_line(hop, data, size * count) ? size * count : 0;
+}
+
+static int k_http_curl_progress(void *user, int64_t total_down, int64_t now_down, int64_t total_up, int64_t now_up) {
+    KHttpHop *hop = user;
+    (void)total_down;
+    (void)now_down;
+    (void)total_up;
+    (void)now_up;
+    if (k_task_cancelled()) {
+        hop->cancelled = true;
+        return 1;
+    }
+    return 0;
+}
+
+/* The message for a transfer that libcurl stopped, naming what stopped it. */
+static bool k_http_curl_failed(KHttpHop *hop, int code, KError *error) {
+    const char *detail = k_http_curl.strerror(code);
+    if (hop->too_large) return k_http_failf(error, "std.http: the response from %s is larger than %lld bytes", hop->host, (long long)hop->max_bytes);
+    if (hop->cancelled) return k_http_failf(error, "std.http: the request to %s was cancelled", hop->host);
+    switch (code) {
+    case K_CURLE_UNSUPPORTED_PROTOCOL:
+    case K_CURLE_URL_MALFORMAT:
+        return k_http_failf(error, "std.http: the URL is not valid (%s)", detail);
+    case K_CURLE_COULDNT_RESOLVE_HOST:
+        return k_http_failf(error, "std.http: cannot find the host %s (%s)", hop->host, detail);
+    case K_CURLE_COULDNT_CONNECT:
+        return k_http_failf(error, "std.http: cannot connect to %s (%s)", hop->host, detail);
+    case K_CURLE_OPERATION_TIMEDOUT:
+        return k_http_failf(error, "std.http: the request to %s timed out after %lld ms", hop->host, (long long)hop->timeout_total);
+    case K_CURLE_SSL_CONNECT_ERROR:
+    case K_CURLE_SSL_CERTPROBLEM:
+    case K_CURLE_PEER_FAILED_VERIFICATION:
+    case K_CURLE_SSL_CACERT_BADFILE:
+    case K_CURLE_SSL_ISSUER_ERROR:
+    case K_CURLE_SSL_PINNEDPUBKEYNOTMATCH:
+    case K_CURLE_SSL_INVALIDCERTSTATUS:
+        return k_http_failf(error, "std.http: the TLS connection to %s failed (%s)", hop->host, detail);
+    default:
+        return k_http_failf(error, "std.http: the request to %s failed (%s)", hop->host, detail);
+    }
+}
+
+/* Whether the request header block has a header with this name. */
+static bool k_http_has_header(const KHttpHop *hop, const char *name) {
+    const char *cursor = hop->headers;
+    const char *end = cursor + strlen(cursor);
+    while (cursor < end) {
+        const char *stop = memchr(cursor, '\n', (size_t)(end - cursor));
+        if (!stop) stop = end;
+        const char *found, *value;
+        size_t found_length, value_length;
+        if (k_http_split_line(cursor, (size_t)(stop - cursor), &found, &found_length, &value, &value_length) &&
+            k_http_name_is(found, found_length, name))
+            return true;
+        cursor = stop + 1;
+    }
+    return false;
+}
+
+/* Appends one header line to the curl list. Returns false when the list cannot grow. */
+static bool k_http_add_line(KHttpCurl *curl, void **list, const char *text) {
+    void *next = curl->slist_append(*list, text);
+    if (!next) return false;
+    *list = next;
+    return true;
+}
+
+/* Builds the request header list for one hop, from the block of `Name: value` lines. */
+static bool k_http_curl_headers(KHttpCurl *curl, KHttpHop *hop, void **list, KError *error) {
+    KHttpText line = {0};
+    const char *cursor = hop->headers;
+    const char *end = cursor + strlen(cursor);
+    bool ok = true;
+    while (ok && cursor < end) {
+        const char *stop = memchr(cursor, '\n', (size_t)(end - cursor));
+        if (!stop) stop = end;
+        const char *name, *value;
+        size_t name_length, value_length;
+        if (k_http_split_line(cursor, (size_t)(stop - cursor), &name, &name_length, &value, &value_length) &&
+            k_http_sendable(hop, name, name_length)) {
+            k_http_text_reset(&line);
+            ok = k_http_text_add(&line, name, name_length);
+            /* An empty value is sent as `Name;`, because `Name:` would remove the header. */
+            ok = ok && (value_length ? k_http_text_add(&line, ": ", 2) && k_http_text_add(&line, value, value_length)
+                                     : k_http_text_add(&line, ";", 1));
+            void *next = ok ? curl->slist_append(*list, line.data) : NULL;
+            if (ok && !next) ok = false;
+            if (ok) *list = next;
+        }
+        cursor = stop + 1;
+    }
+    /* curl adds its own Content-Type and Expect headers to a body. An empty `Name:`
+       removes such a header, unless the caller gave it. */
+    if (ok && hop->send_body) {
+        if (!k_http_has_header(hop, "content-type")) ok = k_http_add_line(curl, list, "Content-Type:");
+        if (ok && !k_http_has_header(hop, "expect")) ok = k_http_add_line(curl, list, "Expect:");
+    }
+    k_http_text_free(&line);
+    if (!ok) return k_http_fail(error, "std.http: the request headers could not be built");
+    return true;
+}
+
+/* One hop: a fresh libcurl handle, the request, and the reply in `hop`. */
+static bool k_http_perform(KHttpHop *hop, KError *error) {
+    KHttpCurl *curl = &k_http_curl;
+    void *easy = curl->easy_init();
+    if (!easy) return k_http_failf(error, "std.http: cannot start a transfer to %s", hop->host);
+    void *list = NULL;
+    const char *failure = NULL;
+    long status = 0;
+    char *location = NULL;
+    bool ok = false;
+    if (!k_http_curl_headers(curl, hop, &list, error)) goto done;
+#define K_HTTP_OPT(option, value)                                                                        \
+    do {                                                                                                 \
+        if (curl->setopt(easy, (option), (value)) != 0) {                                                \
+            failure = "libcurl rejected an option";                                                      \
+            goto done;                                                                                   \
+        }                                                                                                \
+    } while (0)
+    K_HTTP_OPT(K_CURLOPT_URL, hop->url);
+    K_HTTP_OPT(K_CURLOPT_USERAGENT, "Kestrel");
+    K_HTTP_OPT(K_CURLOPT_NOSIGNAL, 1L);
+    /* Older libcurl builds lack this option. The scheme is checked before the request, too. */
+    curl->setopt(easy, K_CURLOPT_PROTOCOLS_STR, "http,https");
+    K_HTTP_OPT(K_CURLOPT_FOLLOWLOCATION, 0L);
+    K_HTTP_OPT(K_CURLOPT_SSL_VERIFYPEER, 1L);
+    K_HTTP_OPT(K_CURLOPT_SSL_VERIFYHOST, 2L);
+    K_HTTP_OPT(K_CURLOPT_TIMEOUT_MS, (long)hop->timeout_ms);
+    K_HTTP_OPT(K_CURLOPT_CONNECTTIMEOUT_MS, (long)hop->timeout_ms);
+    K_HTTP_OPT(K_CURLOPT_HTTPHEADER, list);
+    K_HTTP_OPT(K_CURLOPT_CUSTOMREQUEST, hop->method);
+    if (strcmp(hop->method, "HEAD") == 0) K_HTTP_OPT(K_CURLOPT_NOBODY, 1L);
+    if (hop->send_body) {
+        K_HTTP_OPT(K_CURLOPT_POSTFIELDS, hop->body);
+        K_HTTP_OPT(K_CURLOPT_POSTFIELDSIZE_LARGE, (int64_t)hop->body_length);
+    }
+    K_HTTP_OPT(K_CURLOPT_WRITEFUNCTION, k_http_curl_write);
+    K_HTTP_OPT(K_CURLOPT_WRITEDATA, hop);
+    K_HTTP_OPT(K_CURLOPT_HEADERFUNCTION, k_http_curl_header);
+    K_HTTP_OPT(K_CURLOPT_HEADERDATA, hop);
+    K_HTTP_OPT(K_CURLOPT_NOPROGRESS, 0L);
+    K_HTTP_OPT(K_CURLOPT_XFERINFOFUNCTION, k_http_curl_progress);
+    K_HTTP_OPT(K_CURLOPT_XFERINFODATA, hop);
+#undef K_HTTP_OPT
+    int code = curl->perform(easy);
+    if (code != 0) {
+        k_http_curl_failed(hop, code, error);
+        goto done;
+    }
+    curl->getinfo(easy, K_CURLINFO_RESPONSE_CODE, &status);
+    curl->getinfo(easy, K_CURLINFO_REDIRECT_URL, &location);
+    hop->status = status;
+    if (location && *location) hop->location = k_http_copy_text(location, strlen(location));
+    ok = true;
+done:
+    if (list) curl->slist_free(list);
+    curl->easy_cleanup(easy);
+    if (failure) return k_http_fail(error, failure);
+    return ok;
+}
+
+#else /* _WIN32 */
+
+/* ---- WinHTTP: Windows ---- */
+
+typedef HINTERNET(WINAPI *KWinHttpOpen)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
+typedef HINTERNET(WINAPI *KWinHttpConnect)(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD);
+typedef HINTERNET(WINAPI *KWinHttpOpenRequest)(HINTERNET, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR *, DWORD);
+typedef BOOL(WINAPI *KWinHttpSendRequest)(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD, DWORD, DWORD_PTR);
+typedef BOOL(WINAPI *KWinHttpReceiveResponse)(HINTERNET, LPVOID);
+typedef BOOL(WINAPI *KWinHttpQueryHeaders)(HINTERNET, DWORD, LPCWSTR, LPVOID, LPDWORD, LPDWORD);
+typedef BOOL(WINAPI *KWinHttpQueryDataAvailable)(HINTERNET, LPDWORD);
+typedef BOOL(WINAPI *KWinHttpReadData)(HINTERNET, LPVOID, DWORD, LPDWORD);
+typedef BOOL(WINAPI *KWinHttpCloseHandle)(HINTERNET);
+typedef BOOL(WINAPI *KWinHttpSetTimeouts)(HINTERNET, int, int, int, int);
+typedef BOOL(WINAPI *KWinHttpSetOption)(HINTERNET, DWORD, LPVOID, DWORD);
+typedef BOOL(WINAPI *KWinHttpCrackUrl)(LPCWSTR, DWORD, DWORD, LPURL_COMPONENTS);
+typedef BOOL(WINAPI *KWinHttpAddRequestHeaders)(HINTERNET, LPCWSTR, DWORD, DWORD);
+
+typedef struct {
+    KWinHttpOpen open;
+    KWinHttpConnect connect;
+    KWinHttpOpenRequest open_request;
+    KWinHttpSendRequest send_request;
+    KWinHttpReceiveResponse receive_response;
+    KWinHttpQueryHeaders query_headers;
+    KWinHttpQueryDataAvailable query_data;
+    KWinHttpReadData read_data;
+    KWinHttpCloseHandle close_handle;
+    KWinHttpSetTimeouts set_timeouts;
+    KWinHttpSetOption set_option;
+    KWinHttpCrackUrl crack_url;
+    KWinHttpAddRequestHeaders add_headers;
+} KHttpWinHttp;
+
+static KHttpWinHttp k_http_winhttp;
+static bool k_http_winhttp_ready;
+
+#define K_HTTP_SYMBOL(field, name)                                                                        \
+    do {                                                                                                  \
+        void *symbol_ = dlsym(library, name);                                                             \
+        if (!symbol_) {                                                                                   \
+            snprintf(k_http_load_error, sizeof k_http_load_error, "std.http: winhttp.dll has no %s", name); \
+            dlclose(library);                                                                             \
+            return false;                                                                                 \
+        }                                                                                                 \
+        memcpy(&api->field, &symbol_, sizeof symbol_);                                                    \
+    } while (0)
+
+/* Loads winhttp.dll and its functions into `api`. Called with the lock held. */
+static bool k_http_winhttp_open(KHttpWinHttp *api) {
+    void *library = dlopen("winhttp.dll", K_HTTP_OPEN_FLAGS);
+    if (!library) {
+        snprintf(k_http_load_error, sizeof k_http_load_error, "std.http: cannot load winhttp.dll");
+        return false;
+    }
+    K_HTTP_SYMBOL(open, "WinHttpOpen");
+    K_HTTP_SYMBOL(connect, "WinHttpConnect");
+    K_HTTP_SYMBOL(open_request, "WinHttpOpenRequest");
+    K_HTTP_SYMBOL(send_request, "WinHttpSendRequest");
+    K_HTTP_SYMBOL(receive_response, "WinHttpReceiveResponse");
+    K_HTTP_SYMBOL(query_headers, "WinHttpQueryHeaders");
+    K_HTTP_SYMBOL(query_data, "WinHttpQueryDataAvailable");
+    K_HTTP_SYMBOL(read_data, "WinHttpReadData");
+    K_HTTP_SYMBOL(close_handle, "WinHttpCloseHandle");
+    K_HTTP_SYMBOL(set_timeouts, "WinHttpSetTimeouts");
+    K_HTTP_SYMBOL(set_option, "WinHttpSetOption");
+    K_HTTP_SYMBOL(crack_url, "WinHttpCrackUrl");
+    K_HTTP_SYMBOL(add_headers, "WinHttpAddRequestHeaders");
+    return true;
+}
+
+static bool k_http_load(KError *error) {
+    char reason[512] = "";
+    pthread_mutex_lock(&k_http_lock);
+    if (!k_http_winhttp_ready) k_http_winhttp_ready = k_http_winhttp_open(&k_http_winhttp);
+    bool ready = k_http_winhttp_ready;
+    if (!ready) snprintf(reason, sizeof reason, "%s", k_http_load_error);
+    pthread_mutex_unlock(&k_http_lock);
+    return ready || k_http_fail(error, reason);
+}
+
+/* UTF-8 text as a wide string, which the caller frees. */
+static wchar_t *k_http_wide(const char *text, size_t length) {
+    int needed = MultiByteToWideChar(CP_UTF8, 0, text, (int)length, NULL, 0);
+    wchar_t *wide = malloc(((size_t)needed + 1) * sizeof *wide);
+    if (!wide) k_fatal("Out of memory");
+    MultiByteToWideChar(CP_UTF8, 0, text, (int)length, wide, needed);
+    wide[needed] = L'\0';
+    return wide;
+}
+
+/* Reads the response header block, one CRLF line at a time. */
+static void k_http_winhttp_block(KHttpWinHttp *api, void *request, KHttpHop *hop) {
+    DWORD size = 0;
+    api->query_headers(request, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, NULL, &size, WINHTTP_NO_HEADER_INDEX);
+    if (size == 0) return;
+    wchar_t *raw = malloc(size + sizeof(wchar_t));
+    if (!raw) k_fatal("Out of memory");
+    if (!api->query_headers(request, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, raw, &size, WINHTTP_NO_HEADER_INDEX)) {
+        free(raw);
+        return;
+    }
+    int units = (int)(size / sizeof(wchar_t));
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, raw, units, NULL, 0, NULL, NULL);
+    char *text = malloc((size_t)bytes + 1);
+    if (!text) k_fatal("Out of memory");
+    WideCharToMultiByte(CP_UTF8, 0, raw, units, text, bytes, NULL, NULL);
+    text[bytes] = '\0';
+    free(raw);
+    const char *cursor = text;
+    while (*cursor) {
+        const char *stop = strstr(cursor, "\r\n");
+        size_t length = stop ? (size_t)(stop - cursor) : strlen(cursor);
+        if (!k_http_header_line(hop, cursor, length) && hop->too_large) break;
+        cursor = stop ? stop + 2 : cursor + length;
+    }
+    free(text);
+}
+
+/* The message for a failed WinHTTP call, naming what failed. */
+static bool k_http_winhttp_failed(KHttpHop *hop, DWORD code, KError *error) {
+    if (hop->too_large) return k_http_failf(error, "std.http: the response from %s is larger than %lld bytes", hop->host, (long long)hop->max_bytes);
+    if (hop->cancelled) return k_http_failf(error, "std.http: the request to %s was cancelled", hop->host);
+    if (code == ERROR_WINHTTP_TIMEOUT) return k_http_failf(error, "std.http: the request to %s timed out after %lld ms", hop->host, (long long)hop->timeout_total);
+    if (code == ERROR_WINHTTP_NAME_NOT_RESOLVED) return k_http_failf(error, "std.http: cannot find the host %s (Windows error %lu)", hop->host, (unsigned long)code);
+    if (code == ERROR_WINHTTP_CANNOT_CONNECT) return k_http_failf(error, "std.http: cannot connect to %s (Windows error %lu)", hop->host, (unsigned long)code);
+    switch (code) {
+    case ERROR_WINHTTP_SECURE_FAILURE:
+    case ERROR_WINHTTP_SECURE_FAILURE_PROXY:
+    case ERROR_WINHTTP_SECURE_CERT_DATE_INVALID:
+    case ERROR_WINHTTP_SECURE_CERT_CN_INVALID:
+    case ERROR_WINHTTP_SECURE_INVALID_CA:
+    case ERROR_WINHTTP_SECURE_CERT_REV_FAILED:
+    case ERROR_WINHTTP_SECURE_CERT_REVOKED:
+    case ERROR_WINHTTP_SECURE_CERT_WRONG_USAGE:
+    case ERROR_WINHTTP_SECURE_INVALID_CERT:
+    case ERROR_WINHTTP_SECURE_CHANNEL_ERROR:
+        return k_http_failf(error, "std.http: the TLS connection to %s failed (Windows error %lu)", hop->host, (unsigned long)code);
+    default:
+        return k_http_failf(error, "std.http: the request to %s failed (Windows error %lu)", hop->host, (unsigned long)code);
+    }
+}
+
+/* The request header block as wide text: one CRLF line per header that may be sent. */
+static wchar_t *k_http_winhttp_headers(KHttpHop *hop) {
+    KHttpText block = {0};
+    const char *cursor = hop->headers;
+    const char *end = cursor + strlen(cursor);
+    while (cursor < end) {
+        const char *stop = memchr(cursor, '\n', (size_t)(end - cursor));
+        if (!stop) stop = end;
+        const char *name, *value;
+        size_t name_length, value_length;
+        if (k_http_split_line(cursor, (size_t)(stop - cursor), &name, &name_length, &value, &value_length) &&
+            k_http_sendable(hop, name, name_length)) {
+            k_http_text_add(&block, name, name_length);
+            k_http_text_add(&block, ": ", 2);
+            k_http_text_add(&block, value, value_length);
+            k_http_text_add(&block, "\r\n", 2);
+        }
+        cursor = stop + 1;
+    }
+    wchar_t *wide = k_http_wide(block.data ? block.data : "", block.length);
+    k_http_text_free(&block);
+    return wide;
+}
+
+/* One hop: a session and connection for it, the request, and the reply in `hop`. */
+static bool k_http_perform(KHttpHop *hop, KError *error) {
+    KHttpWinHttp *api = &k_http_winhttp;
+    bool ok = false;
+    void *session = NULL, *connection = NULL, *request = NULL;
+    wchar_t *url = k_http_wide(hop->url, strlen(hop->url));
+    wchar_t *verb = k_http_wide(hop->method, strlen(hop->method));
+    wchar_t *headers = k_http_winhttp_headers(hop);
+    wchar_t *host = NULL, *object = NULL;
+    URL_COMPONENTS parts;
+    memset(&parts, 0, sizeof parts);
+    parts.dwStructSize = sizeof parts;
+    parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength = (DWORD)-1;
+    if (!api->crack_url(url, 0, 0, &parts)) {
+        k_http_failf(error, "std.http: the URL is not valid");
+        goto done;
+    }
+    host = malloc((parts.dwHostNameLength + 1) * sizeof *host);
+    object = malloc((parts.dwUrlPathLength + parts.dwExtraInfoLength + 1) * sizeof *object);
+    if (!host || !object) k_fatal("Out of memory");
+    memcpy(host, parts.lpszHostName, parts.dwHostNameLength * sizeof *host);
+    host[parts.dwHostNameLength] = L'\0';
+    memcpy(object, parts.lpszUrlPath, (parts.dwUrlPathLength + parts.dwExtraInfoLength) * sizeof *object);
+    object[parts.dwUrlPathLength + parts.dwExtraInfoLength] = L'\0';
+    bool secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
+    session = api->open(L"Kestrel", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) {
+        k_http_winhttp_failed(hop, GetLastError(), error);
+        goto done;
+    }
+    connection = api->connect(session, host, parts.nPort, 0);
+    if (!connection) {
+        k_http_winhttp_failed(hop, GetLastError(), error);
+        goto done;
+    }
+    request = api->open_request(connection, verb, object, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                secure ? WINHTTP_FLAG_SECURE : 0);
+    if (!request) {
+        k_http_winhttp_failed(hop, GetLastError(), error);
+        goto done;
+    }
+    /* Redirects are followed by this file, so WinHTTP must not follow them itself. */
+    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    api->set_option(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof policy);
+    int milliseconds = hop->timeout_ms > INT_MAX ? INT_MAX : (int)hop->timeout_ms;
+    /* A receive timeout of at most 500 ms turns each wait into a check of the cancel flag. */
+    int slice = milliseconds > 500 ? 500 : milliseconds;
+    api->set_timeouts(request, milliseconds, milliseconds, milliseconds, slice);
+    if (headers[0] && !api->add_headers(request, headers, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
+        k_http_winhttp_failed(hop, GetLastError(), error);
+        goto done;
+    }
+    LPVOID body = hop->send_body ? (LPVOID)hop->body : WINHTTP_NO_REQUEST_DATA;
+    DWORD body_length = hop->send_body ? (DWORD)hop->body_length : 0;
+    if (!api->send_request(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, body, body_length, body_length, 0)) {
+        k_http_winhttp_failed(hop, GetLastError(), error);
+        goto done;
+    }
+    for (;;) {
+        if (api->receive_response(request, NULL)) break;
+        DWORD code = GetLastError();
+        if (code != ERROR_WINHTTP_TIMEOUT || k_task_cancelled() || k_http_now_ms() >= hop->deadline) {
+            if (k_task_cancelled()) hop->cancelled = true;
+            k_http_winhttp_failed(hop, code, error);
+            goto done;
+        }
+    }
+    DWORD status = 0, status_size = sizeof status;
+    api->query_headers(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX);
+    hop->status = (long)status;
+    k_http_winhttp_block(api, request, hop);
+    if (hop->too_large) {
+        k_http_failf(error, "std.http: the response from %s is larger than %lld bytes", hop->host, (long long)hop->max_bytes);
+        goto done;
+    }
+    wchar_t location[4096];
+    DWORD location_size = sizeof location;
+    if (api->query_headers(request, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, location, &location_size, WINHTTP_NO_HEADER_INDEX)) {
+        int bytes = WideCharToMultiByte(CP_UTF8, 0, location, -1, NULL, 0, NULL, NULL);
+        char *text = malloc((size_t)bytes + 1);
+        if (!text) k_fatal("Out of memory");
+        WideCharToMultiByte(CP_UTF8, 0, location, -1, text, bytes, NULL, NULL);
+        hop->location = k_http_resolve(hop->url, text);
+        free(text);
+    }
+    for (;;) {
+        DWORD available = 0;
+        if (!api->query_data(request, &available)) {
+            DWORD code = GetLastError();
+            if (code == ERROR_WINHTTP_TIMEOUT && !k_task_cancelled() && k_http_now_ms() < hop->deadline) continue;
+            if (k_task_cancelled()) hop->cancelled = true;
+            k_http_winhttp_failed(hop, code, error);
+            goto done;
+        }
+        if (available == 0) break;
+        if (k_task_cancelled()) {
+            hop->cancelled = true;
+            k_http_winhttp_failed(hop, 0, error);
+            goto done;
+        }
+        if ((size_t)available > (size_t)hop->max_bytes - hop->body_out.length) {
+            hop->too_large = true;
+            k_http_winhttp_failed(hop, 0, error);
+            goto done;
+        }
+        char chunk[16384];
+        DWORD chunk_size = available < sizeof chunk ? available : (DWORD)sizeof chunk;
+        DWORD read = 0;
+        if (!api->read_data(request, chunk, chunk_size, &read)) {
+            DWORD code = GetLastError();
+            if (code == ERROR_WINHTTP_TIMEOUT && !k_task_cancelled() && k_http_now_ms() < hop->deadline) continue;
+            if (k_task_cancelled()) hop->cancelled = true;
+            k_http_winhttp_failed(hop, code, error);
+            goto done;
+        }
+        if (read == 0) break;
+        if (!k_http_text_add(&hop->body_out, chunk, read)) k_fatal("Out of memory");
+    }
+    ok = true;
+done:
+    if (request) api->close_handle(request);
+    if (connection) api->close_handle(connection);
+    if (session) api->close_handle(session);
+    free(url);
+    free(verb);
+    free(headers);
+    free(host);
+    free(object);
+    return ok;
+}
+
+#endif /* _WIN32 */
+
+/* Runs a request, following redirects, and returns its status, body and headers.
+   The body must be UTF-8 text. Every failure leaves an Error that names the host. */
+static bool k_http_request(KString method_text, KString url_text, KString body_text, KString headers_text,
+                           int64_t timeout_ms, int64_t max_bytes, int64_t *status_value, KString *text_value,
+                           KString *headers_value, KError *error) {
+    if (timeout_ms <= 0) return k_http_fail(error, "std.http: timeoutMs must be greater than 0");
+    if (timeout_ms > K_HTTP_MAX_TIMEOUT_MS) return k_http_fail(error, "std.http: timeoutMs must be at most one day");
+    if (max_bytes <= 0) return k_http_fail(error, "std.http: maxBytes must be greater than 0");
+    if (k_http_has_byte(method_text, '\0') || k_http_has_byte(url_text, '\0') || k_http_has_byte(headers_text, '\0'))
+        return k_http_fail(error, "std.http: a request part contains a NUL character");
+    if (k_http_has_byte(headers_text, '\r')) return k_http_fail(error, "std.http: a header contains a line break");
+    char *method = k_http_copy_text(method_text.data, method_text.length);
+    char *url = k_http_copy_text(url_text.data, url_text.length);
+    char *headers = k_http_copy_text(headers_text.data, headers_text.length);
+    if (!k_http_is_web(url)) {
+        free(method);
+        free(url);
+        free(headers);
+        return k_http_fail(error, "std.http: the URL must start with http:// or https://");
+    }
+    if (!k_http_load(error)) {
+        free(method);
+        free(url);
+        free(headers);
+        return false;
+    }
+    KHttpHop hop;
+    memset(&hop, 0, sizeof hop);
+    char host[256], authority[256];
+    k_http_host(url, host, sizeof host);
+    k_http_authority(url, authority, sizeof authority);
+    hop.host = host;
+    hop.method = method;
+    hop.headers = headers;
+    hop.body = body_text.data ? body_text.data : "";
+    hop.body_length = body_text.length;
+    hop.timeout_total = timeout_ms;
+    hop.max_bytes = max_bytes;
+    hop.send_body = body_text.length > 0 || strcmp(method, "POST") == 0 || strcmp(method, "PUT") == 0 || strcmp(method, "PATCH") == 0;
+    hop.deadline = k_http_now_ms() + timeout_ms;
+    bool ok = false;
+    int redirects = 0;
+    for (;;) {
+        int64_t left = hop.deadline - k_http_now_ms();
+        hop.url = url;
+        hop.timeout_ms = left;
+        hop.cancelled = hop.too_large = false;
+        k_http_text_reset(&hop.body_out);
+        k_http_text_reset(&hop.headers_out);
+        free(hop.location);
+        hop.location = NULL;
+        hop.status = 0;
+        if (k_task_cancelled()) {
+            k_http_failf(error, "std.http: the request to %s was cancelled", host);
+            break;
+        }
+        if (left <= 0) {
+            k_http_failf(error, "std.http: the request to %s timed out after %lld ms", host, (long long)timeout_ms);
+            break;
+        }
+        if (!k_http_perform(&hop, error)) break;
+        bool redirect = (hop.status == 301 || hop.status == 302 || hop.status == 303 || hop.status == 307 || hop.status == 308) && hop.location;
+        if (!redirect) {
+            if (!k_valid_utf8((KString){hop.body_out.data ? hop.body_out.data : "", hop.body_out.length, NULL})) {
+                k_http_failf(error, "std.http: the body from %s is not valid UTF-8 text", host);
+                break;
+            }
+            *status_value = hop.status;
+            *text_value = k_string_bytes(hop.body_out.data ? hop.body_out.data : "", hop.body_out.length);
+            *headers_value = k_string_bytes(hop.headers_out.data ? hop.headers_out.data : "", hop.headers_out.length);
+            ok = true;
+            break;
+        }
+        if (redirects == K_HTTP_REDIRECT_LIMIT) {
+            k_http_failf(error, "std.http: more than %d redirects from %s", K_HTTP_REDIRECT_LIMIT, host);
+            break;
+        }
+        if (!k_http_is_web(hop.location)) {
+            k_http_failf(error, "std.http: refused a redirect from %s to a URL that is not http or https", host);
+            break;
+        }
+        if (k_http_is_https(url) && !k_http_is_https(hop.location)) {
+            k_http_failf(error, "std.http: refused a redirect from https to http on %s", host);
+            break;
+        }
+        char next_host[256], next_authority[256];
+        k_http_host(hop.location, next_host, sizeof next_host);
+        k_http_authority(hop.location, next_authority, sizeof next_authority);
+        if (!k_http_same_authority(authority, next_authority)) hop.drop_authorization = true;
+        if (hop.status == 303 || ((hop.status == 301 || hop.status == 302) && strcmp(hop.method, "POST") == 0)) {
+            char *get = k_http_copy_text("GET", 3);
+            free(method);
+            method = get;
+            hop.method = method;
+            hop.send_body = false;
+        }
+        redirects++;
+        free(url);
+        url = hop.location;
+        hop.location = NULL;
+        memcpy(host, next_host, sizeof host);
+        memcpy(authority, next_authority, sizeof authority);
+        hop.host = host;
+    }
+    free(hop.location);
+    k_http_text_free(&hop.body_out);
+    k_http_text_free(&hop.headers_out);
+    free(method);
+    free(url);
+    free(headers);
+    return ok;
+}
