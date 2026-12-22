@@ -1,0 +1,491 @@
+//! Where a name is declared and where it is used.
+//!
+//! The checker writes down how each name resolved: a use of a local binding
+//! points at its declaration ([`Checked::local_references`]), a call names the
+//! overload it selected ([`Checked::resolved_calls`]), and a name an import
+//! brings in carries its declaration ([`Checked::references`]). This module
+//! reads those records over the syntax tree and produces one list of name
+//! occurrences for a checked file. Definition, references, highlights, rename
+//! and symbol search all read that list, so they agree with each other and
+//! with the checker.
+//!
+//! Names that the checker does not record, such as a field or a case of an
+//! enum, are resolved from the type of the value they are read from, which the
+//! checker also records. Nothing here scans the text for a spelling.
+
+use crate::{
+    describe::{Declared, Snapshot, class_name, type_at},
+    resolution::{Callable, DeclarationId, Reference},
+    source::Span,
+    syntax::{Node, SyntaxKind as K},
+    types::FunctionType,
+};
+use std::collections::{BTreeMap, HashMap};
+
+/// A declared name: the file that declares it and the span of the name there.
+/// A file is named by its path, or by its module name for a standard module
+/// that has no file on disk.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Target {
+    pub file: String,
+    pub span: Span,
+}
+
+/// A name written in a file, and the declaration it refers to. A declaration
+/// refers to itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Occurrence {
+    pub span: Span,
+    pub target: Target,
+}
+
+/// The name a declaration introduces: the name child of a declaration node, or
+/// the name a binding pattern holds.
+pub(crate) fn declared_name_node(node: &Node) -> Option<&Node> {
+    match node.kind {
+        K::Name => Some(node),
+        K::Const => node
+            .descendants()
+            .find(|found| found.kind == K::Name && found.children.is_empty()),
+        K::Binding => node.children.iter().find_map(|child| match child.kind {
+            K::Name => Some(child),
+            K::PatternName => child
+                .descendants()
+                .find(|found| found.kind == K::Name && found.children.is_empty()),
+            _ => None,
+        }),
+        K::PatternName => node
+            .descendants()
+            .find(|found| found.kind == K::Name && found.children.is_empty()),
+        _ => node.child(K::Name),
+    }
+}
+
+/// The span of the last name in a written path, such as `Point` in
+/// `geometry.Point`. A name found through a module keeps only its own part.
+fn last_segment(text: &str, span: Span) -> Span {
+    match text.rfind('.') {
+        Some(dot) => Span::new(span.start + dot + 1, span.end),
+        None => span,
+    }
+}
+
+impl Snapshot {
+    /// The file a declaration in `file` belongs to, by the name the editor knows
+    /// it by. The checked buffer is `-` inside the checker.
+    fn file_key(&self, file: &str) -> String {
+        if file == self.module.parsed.source.name {
+            self.path.clone()
+        } else {
+            file.to_owned()
+        }
+    }
+
+    /// The name a declaration introduces, when the checker has one for it.
+    pub(crate) fn target_of(&self, id: &DeclarationId) -> Option<Target> {
+        let declared = self.declaration(id)?;
+        let name = declared_name_node(declared.node)?;
+        Some(Target {
+            file: self.file_key(&declared.parsed.source.name),
+            span: name.span,
+        })
+    }
+
+    /// The declaration of a field, method or case that `class` holds, looking
+    /// through its parents.
+    fn member_target(&self, class: &str, name: &str) -> Option<Target> {
+        let found = self.inherited_member(class, name)?;
+        self.target_in(found)
+    }
+
+    fn target_in(&self, declared: Declared<'_>) -> Option<Target> {
+        let name = declared_name_node(declared.node)?;
+        Some(Target {
+            file: self.file_key(&declared.parsed.source.name),
+            span: name.span,
+        })
+    }
+
+    /// The parameter a function declares under `name`.
+    fn parameter_target(&self, function: &FunctionType, name: &str) -> Option<Target> {
+        let declared = self.function(function)?;
+        // A function lists its parameters in a list; an enum case holds them directly.
+        let parameters = match declared.node.child(K::ParameterList) {
+            Some(list) => &list.children,
+            None => &declared.node.children,
+        };
+        let parameter = parameters.iter().find(|node| {
+            node.kind == K::Parameter
+                && node
+                    .child(K::Name)
+                    .is_some_and(|found| declared.parsed.source.slice(found.span) == name)
+        })?;
+        Some(Target {
+            file: self.file_key(&declared.parsed.source.name),
+            span: parameter.child(K::Name)?.span,
+        })
+    }
+
+    /// The class a value written at `span` has, when the checker recorded it.
+    fn class_at(&self, span: Span) -> Option<String> {
+        type_at(&self.module.checked, span).and_then(class_name)
+    }
+
+    /// The field, method or case a member access names. A receiver that is a
+    /// type name reaches the type's own members.
+    fn member_name_target(&self, member: &Node) -> Option<Target> {
+        let receiver = member.children.first()?;
+        let name = self
+            .module
+            .parsed
+            .source
+            .slice(member.children.get(1)?.span);
+        let class = self.class_at(receiver.span).or_else(|| {
+            let written = self.module.parsed.source.slice(receiver.span);
+            self.module.checked.environment.names.get(written).cloned()
+        })?;
+        self.member_target(&class, name)
+    }
+
+    /// The parsed file a path names: the checked buffer, or a file it imports.
+    fn parsed_of(&self, file: &str) -> Option<&crate::Parsed> {
+        if file == self.path {
+            Some(&self.module.parsed)
+        } else {
+            self.library.get(file).map(|parsed| &**parsed)
+        }
+    }
+
+    /// The declarations a rename or a references search treats as one with
+    /// `target`: every top-level function of its name in its file, since they
+    /// are the overloads of one function. Any other name is its own group.
+    pub fn overload_group(&self, target: &Target) -> Vec<Target> {
+        let alone = || vec![target.clone()];
+        let Some(parsed) = self.parsed_of(&target.file) else {
+            return alone();
+        };
+        let Some(written) = parsed.source.text.get(target.span.range()) else {
+            return alone();
+        };
+        let is_function = parsed.root.children.iter().any(|node| {
+            node.kind == K::Function
+                && declared_name_node(node).is_some_and(|name| name.span == target.span)
+        });
+        if !is_function {
+            return alone();
+        }
+        let functions = parsed
+            .root
+            .children
+            .iter()
+            .filter(|node| node.kind == K::Function);
+        functions
+            .filter_map(|node| declared_name_node(node))
+            .filter(|name| parsed.source.slice(name.span) == written)
+            .map(|name| Target {
+                file: target.file.clone(),
+                span: name.span,
+            })
+            .collect()
+    }
+
+    /// The class a call's callee belongs to: the receiver's class for a member,
+    /// or the type a bare name constructs.
+    fn callee_class(&self, callee: &Node) -> Option<String> {
+        match callee.kind {
+            K::Member | K::OptionalMember => {
+                let receiver = callee.children.first()?;
+                self.class_at(receiver.span)
+            }
+            K::Name => {
+                let written = self.module.parsed.source.slice(callee.span);
+                self.class_at(callee.span)
+                    .or_else(|| self.module.checked.environment.names.get(written).cloned())
+            }
+            _ => None,
+        }
+    }
+
+    /// The name of a type as a declaration: a class, trait, enum or alias.
+    fn type_target(&self, written: &str) -> Option<Target> {
+        let environment = &self.module.checked.environment;
+        let id = environment
+            .names
+            .get(written)
+            .cloned()
+            .unwrap_or_else(|| written.to_owned());
+        let (declared, _) = self.definition(&id)?;
+        self.target_in(declared)
+    }
+
+    /// Every name in the checked file with the declaration it refers to,
+    /// sorted by position. Declarations are included, each as its own target.
+    pub fn occurrences(&self) -> Vec<Occurrence> {
+        let checked = &self.module.checked;
+        let parsed = &self.module.parsed;
+        let here = |span: Span| Target {
+            file: self.path.clone(),
+            span,
+        };
+        let mut found: BTreeMap<Span, Target> = BTreeMap::new();
+        // Locals, parameters and script bindings. Each declaration maps to
+        // itself, so an unused one is still a declaration.
+        for (&span, &declared) in &checked.local_references {
+            found.insert(span, here(declared));
+        }
+        // Names an import brings in, and top-level constants.
+        for (&span, reference) in &checked.references {
+            if let Reference::Constant(id) | Reference::ScriptBinding(id) = reference
+                && let Some(target) = self.target_of(id)
+            {
+                found.entry(span).or_insert(target);
+            }
+        }
+        // The callee of each call that names a declaration. The callee is the
+        // name itself, or the last name of a member access.
+        let mut callees: HashMap<Span, &DeclarationId> = HashMap::new();
+        for call in checked.resolved_calls.values() {
+            if let (Some(callee), Callable::Declaration { id, .. }) = (call.callee, &call.target) {
+                callees.insert(callee, id);
+            }
+        }
+        let mut pending: Vec<(&Node, Option<&Node>)> = vec![(&parsed.root, None)];
+        while let Some((node, parent)) = pending.pop() {
+            pending.extend(node.children.iter().map(|child| (child, Some(node))));
+            self.resolve(node, parent, &callees, &mut found);
+        }
+        found
+            .into_iter()
+            .map(|(span, target)| Occurrence { span, target })
+            .collect()
+    }
+
+    /// Adds the names a node resolves to. Only a name the node owns is added:
+    /// a declaration's own name, a member's name, a named argument, a written
+    /// type or an imported name.
+    fn resolve(
+        &self,
+        node: &Node,
+        parent: Option<&Node>,
+        callees: &HashMap<Span, &DeclarationId>,
+        found: &mut BTreeMap<Span, Target>,
+    ) {
+        let checked = &self.module.checked;
+        let source = &self.module.parsed.source;
+        let mut add = |span: Span, target: Option<Target>| {
+            if let Some(target) = target {
+                found.entry(span).or_insert(target);
+            }
+        };
+        match node.kind {
+            K::Name => {
+                // A plain callee, such as `area` in `area(shape)`.
+                if let Some(id) = callees.get(&node.span) {
+                    add(node.span, self.target_of(id));
+                }
+            }
+            K::Member | K::OptionalMember => {
+                if let Some(id) = callees.get(&node.span) {
+                    let name = node.children.get(1).map(|child| child.span);
+                    if let Some(name) = name {
+                        add(name, self.target_of(id));
+                    }
+                } else if let Some(name) = node.children.get(1) {
+                    add(name.span, self.member_name_target(node));
+                }
+                // A type name as the receiver, such as `Shape` in `Shape.Circle`.
+                if let Some(receiver) = node.children.first()
+                    && receiver.kind == K::Name
+                {
+                    let written = source.slice(receiver.span);
+                    add(receiver.span, self.type_target(written));
+                }
+            }
+            K::Import => {
+                // The module's file, then each imported name's declaration in it.
+                let Some(head) = node.children.first() else {
+                    return;
+                };
+                let module = crate::lexer::path_name(source.slice(head.span));
+                let Some(imported) = self.imported_file(&module) else {
+                    return;
+                };
+                let file = self.file_key(&imported.source.name);
+                add(
+                    head.span,
+                    Some(Target {
+                        file: file.clone(),
+                        span: crate::source::Span::new(0, 0),
+                    }),
+                );
+                let Some(names) = node.child(K::ImportNames) else {
+                    return;
+                };
+                for name in names.children.iter().filter(|c| c.kind == K::Name) {
+                    let written = source.slice(name.span);
+                    let span = top_level_spans(imported, written).first().copied();
+                    add(
+                        name.span,
+                        span.map(|span| Target {
+                            file: file.clone(),
+                            span,
+                        }),
+                    );
+                }
+            }
+            K::Call => {
+                // Named arguments fill the parameters of the chosen overload. A
+                // record update names its fields, which the callee's receiver holds.
+                let Some(resolved) = checked.resolved_calls.get(&node.span) else {
+                    return;
+                };
+                for argument in node.children.iter().filter(|c| c.kind == K::NamedArgument) {
+                    let Some(name) = argument.children.first() else {
+                        continue;
+                    };
+                    let written = source.slice(name.span);
+                    let mut target = self.parameter_target(&resolved.signature, written);
+                    // A record's constructor and its update name the record's fields.
+                    if target.is_none()
+                        && let Some(class) = node
+                            .children
+                            .first()
+                            .and_then(|callee| self.callee_class(callee))
+                    {
+                        target = self.member_target(&class, written);
+                    }
+                    add(name.span, target);
+                }
+            }
+            K::RecordField => {
+                let Some(name) = node.children.first() else {
+                    return;
+                };
+                let record = parent.map(|parent| parent.span);
+                let class = record.and_then(|span| self.class_at(span));
+                let written = source.slice(name.span);
+                add(
+                    name.span,
+                    class.and_then(|class| self.member_target(&class, written)),
+                );
+            }
+            K::TypeName => {
+                let written = source.slice(node.span);
+                let span = last_segment(written, node.span);
+                add(span, self.type_target(written));
+            }
+            K::Function
+            | K::Constructor
+            | K::Class
+            | K::Trait
+            | K::Enum
+            | K::Alias
+            | K::Theorem
+            | K::Axiom
+            | K::Const
+            | K::Variant
+            | K::Parameter
+            | K::Binding => {
+                if let Some(name) = declared_name_node(node) {
+                    add(
+                        name.span,
+                        Some(Target {
+                            file: self.path.clone(),
+                            span: name.span,
+                        }),
+                    );
+                }
+            }
+            K::Match => {
+                // A case pattern names a case of the matched enum.
+                let Some(scrutinee) = node.children.first() else {
+                    return;
+                };
+                let Some(class) = self.class_at(scrutinee.span) else {
+                    return;
+                };
+                for arm in node.children.iter().filter(|c| c.kind == K::MatchArm) {
+                    let Some(pattern) = arm.children.first() else {
+                        continue;
+                    };
+                    if pattern.kind != K::PatternConstructor {
+                        continue;
+                    }
+                    let Some(case) = pattern.children.first() else {
+                        continue;
+                    };
+                    let written = source.slice(case.span);
+                    add(case.span, self.member_target(&class, written));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The names of the top-level declarations of `parsed` that are written `written`.
+pub(crate) fn top_level_spans(parsed: &crate::Parsed, written: &str) -> Vec<Span> {
+    parsed
+        .root
+        .children
+        .iter()
+        .filter(|node| {
+            matches!(
+                node.kind,
+                K::Function
+                    | K::Class
+                    | K::Trait
+                    | K::Enum
+                    | K::Alias
+                    | K::Const
+                    | K::Theorem
+                    | K::Axiom
+                    | K::Binding
+            )
+        })
+        .filter_map(|node| {
+            let name = declared_name_node(node)?;
+            (parsed.source.slice(name.span) == written).then_some(name.span)
+        })
+        .collect()
+}
+
+/// The occurrences whose span contains `offset`, the innermost first.
+pub fn occurrences_at(occurrences: &[Occurrence], offset: usize) -> Vec<&Occurrence> {
+    let mut found: Vec<&Occurrence> = occurrences
+        .iter()
+        .filter(|occurrence| occurrence.span.start <= offset && offset <= occurrence.span.end)
+        .collect();
+    found.sort_by_key(|occurrence| occurrence.span.end - occurrence.span.start);
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::check_source;
+
+    fn snapshot(text: &str) -> Snapshot {
+        let module = check_source("-", text);
+        Snapshot {
+            text: text.to_owned(),
+            module,
+            library: BTreeMap::new(),
+            path: "/work/app.kes".into(),
+        }
+    }
+
+    #[test]
+    fn a_local_use_names_its_declaration() {
+        let text = "function f(n : Int) : Int {\n    let k := n + 1\n    k + k\n}\n";
+        let snapshot = snapshot(text);
+        let occurrences = snapshot.occurrences();
+        let k_decl = text.find("let k").unwrap() + 4;
+        let uses = occurrences
+            .iter()
+            .filter(|o| o.target.span.start == k_decl)
+            .count();
+        // The declaration, and the two uses on the last line.
+        assert_eq!(uses, 3, "{occurrences:?}");
+    }
+}
