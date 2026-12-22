@@ -32,9 +32,11 @@ bumps the minor number.
   that it also changes, as in `open(s, s.id)`. The call gets the value from
   before the change, so `copyOf` is no longer needed there.
 - An async task can return a record in an `Error` union.
+- Calling a generic function that has an overload with another number of parameters
+  no longer crashes the checker.
 - `kestrel build --hot` makes a development build that saves the state of its
-  top-level `run(...)` call when it exits and restores it on the next start.
-  Kestrel UI's `make dev` uses it. Other builds do not change.
+  top-level `run(...)` or `runMessages(...)` call when it exits and restores it on
+  the next start. Kestrel UI's `make dev` uses it. Other builds do not change.
 
 ## 0.9.0 - 2026-12-21
 

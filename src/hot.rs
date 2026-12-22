@@ -134,7 +134,7 @@ pub fn rewrite(text: &str) -> Result<String, String> {
     Ok(output)
 }
 
-/// The `run(...)` call a top-level item is, whether or not its result is propagated with `?`.
+/// The `run(...)` or `runMessages(...)` call a top-level item is, whether or not its result is propagated with `?`.
 fn run_call<'a>(item: &'a Node, text: &str) -> Option<&'a Node> {
     let call = match item.kind {
         K::Call => item,
@@ -145,8 +145,11 @@ fn run_call<'a>(item: &'a Node, text: &str) -> Option<&'a Node> {
         _ => return None,
     };
     let callee = call.children.first()?;
-    let named_run =
-        callee.kind == K::Name && text.get(callee.span.start..callee.span.end) == Some("run");
+    let named_run = callee.kind == K::Name
+        && matches!(
+            text.get(callee.span.start..callee.span.end),
+            Some("run" | "runMessages")
+        );
     named_run.then_some(call)
 }
 
@@ -260,6 +263,15 @@ mod tests {
             output.contains("function kestrelHotWrite(text : String) : void or Error with Effects")
         );
         assert!(lines[0].starts_with("import std.fs as kestrelHotFs;"));
+    }
+
+    #[test]
+    fn a_run_with_typed_messages_keeps_its_state_too() {
+        let output = rewrite("runMessages(\"x\", 1, 1, S(), view, update)?\n").unwrap();
+        assert!(
+            output.contains("runMessages(\"x\", 1, 1, kestrelHotState1, view, update)?"),
+            "{output}"
+        );
     }
 
     #[test]
