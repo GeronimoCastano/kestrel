@@ -65,7 +65,17 @@ pub struct Checked {
     pub resources: BTreeSet<String>,
     /// The declared path of each accepted `fs.resource` call, by call span.
     pub(crate) resource_calls: BTreeMap<Span, String>,
+    /// Each record pattern, by the span of its `P(...)` node.
+    pub(crate) record_patterns: BTreeMap<Span, RecordPattern>,
     pub(crate) environment: Environment,
+}
+
+/// The record a `P(...)` pattern matches, with its header fields in declaration order.
+/// Native lowering reads each payload by its field name.
+#[derive(Clone, Debug)]
+pub(crate) struct RecordPattern {
+    pub record: String,
+    pub fields: Vec<String>,
 }
 
 /// A top-level function that a C callback parameter accepts.
@@ -192,6 +202,9 @@ pub(crate) struct Definition {
     /// The default expression of each record field that has one, by field name. An
     /// omitted field takes it in the constructor, and json.decode takes it for an absent key.
     pub field_defaults: BTreeMap<String, Node>,
+    /// The header fields of a record, in declaration order. A record pattern matches them
+    /// positionally or by name.
+    pub record_fields: Vec<(String, Type)>,
     pub methods: BTreeMap<String, Vec<FunctionType>>,
     /// Methods whose written result is `Self`. An override may narrow one to a
     /// subclass, which no other result allows.
@@ -565,6 +578,7 @@ pub(crate) fn check_in(
             hot_fields: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_calls: BTreeMap::new(),
+            record_patterns: BTreeMap::new(),
             environment: imports,
         };
     }
@@ -845,6 +859,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
         hot_fields: checker.hot_fields,
         resources: checker.resources,
         resource_calls: checker.resource_calls,
+        record_patterns: checker.record_patterns,
         environment: checker.environment,
     }
 }
@@ -1258,6 +1273,8 @@ struct Checker<'a> {
     resource_calls: BTreeMap<Span, String>,
     /// Top-level functions that stand in for a C callback, by the name expression.
     c_callback_values: BTreeMap<Span, CallbackValue>,
+    /// Each record pattern, by the span of its `P(...)` node.
+    record_patterns: BTreeMap<Span, RecordPattern>,
 }
 
 impl<'a> Checker<'a> {
@@ -1396,6 +1413,7 @@ impl<'a> Checker<'a> {
             resources: BTreeSet::new(),
             resource_calls: BTreeMap::new(),
             c_callback_values: BTreeMap::new(),
+            record_patterns: BTreeMap::new(),
         };
         checker.builtins();
         checker
@@ -3177,6 +3195,7 @@ impl<'a> Checker<'a> {
                 initialized_fields: BTreeSet::new(),
                 invariants: vec![],
                 field_defaults: BTreeMap::new(),
+                record_fields: vec![],
                 methods: BTreeMap::new(),
                 default_methods: BTreeSet::new(),
                 self_results: BTreeSet::new(),
@@ -3226,6 +3245,7 @@ impl<'a> Checker<'a> {
                 initialized_fields: BTreeSet::new(),
                 invariants: vec![],
                 field_defaults: BTreeMap::new(),
+                record_fields: vec![],
                 methods: BTreeMap::new(),
                 default_methods: BTreeSet::new(),
                 self_results: BTreeSet::new(),
@@ -3510,6 +3530,7 @@ impl<'a> Checker<'a> {
                         initialized_fields: BTreeSet::new(),
                         invariants: vec![],
                         field_defaults: BTreeMap::new(),
+                        record_fields: vec![],
                         methods: BTreeMap::new(),
                         default_methods: BTreeSet::new(),
                         self_results: BTreeSet::new(),
@@ -4969,6 +4990,7 @@ impl<'a> Checker<'a> {
             let mut parameters = vec![];
             let mut names = vec![];
             let mut defaults = BTreeMap::new();
+            let mut record_fields = vec![];
             for field in fields {
                 let name = self.named_child(field);
                 // A generic record's fields name its type parameters; the field check above
@@ -4979,6 +5001,7 @@ impl<'a> Checker<'a> {
                     .find(|n| is_type(n.kind))
                     .map(|n| self.annotation(n, true))
                     .unwrap_or(Type::Invalid);
+                record_fields.push((name.clone(), ty.clone()));
                 // A field's default is the expression after its type, as for a parameter.
                 let default = field
                     .children
@@ -4996,6 +5019,7 @@ impl<'a> Checker<'a> {
                 names.push(name);
             }
             definition.field_defaults = defaults;
+            definition.record_fields = record_fields;
             let constructor = FunctionType {
                 parameters,
                 result: Box::new(instance.clone()),
@@ -9784,6 +9808,7 @@ impl Checker<'_> {
                 let element = self.iteration_item(node, &collection, &node.children[2]);
                 self.scopes.push(BTreeMap::new());
                 self.pattern(&node.children[1], &element, false, true);
+                self.refutable_loop_pattern(&node.children[1]);
                 if let Some(guard) = node.child(K::Guard) {
                     let ty = self.infer(&guard.children[0], Some(&Type::named("Bool")));
                     self.require(guard, &Type::named("Bool"), &ty);
@@ -9796,6 +9821,7 @@ impl Checker<'_> {
                     let collection = self.infer(&clause.children[1], None);
                     let element = self.iteration_item(clause, &collection, &clause.children[1]);
                     self.pattern(&clause.children[0], &element, false, true);
+                    self.refutable_loop_pattern(&clause.children[0]);
                     if let Some(guard) = clause.child(K::Guard) {
                         let ty = self.infer(&guard.children[0], Some(&Type::named("Bool")));
                         self.require(guard, &Type::named("Bool"), &ty);
@@ -10391,6 +10417,9 @@ impl Checker<'_> {
                     | K::PatternList
                     | K::PatternConstructor
                     | K::PatternWildcard
+                    | K::PatternLiteral
+                    | K::PatternRange
+                    | K::PatternRangeInclusive
             )
         }) else {
             return;
@@ -10420,9 +10449,11 @@ impl Checker<'_> {
         {
             self.async_operand = Some(value.span);
         }
+        // A record pattern may be irrefutable, so it takes the path a name takes.
+        let may_be_irrefutable = self.irrefutable(pattern) || self.record_named(pattern);
         let ty = if node.child(K::Otherwise).is_some()
             || pattern.kind == K::PatternWildcard
-            || !irrefutable(pattern)
+            || !may_be_irrefutable
         {
             self.infer(value, expected.as_ref())
         } else {
@@ -10433,15 +10464,9 @@ impl Checker<'_> {
             self.require(value, expected, &ty);
         }
         let ty = expected.unwrap_or(ty);
-        if let Some(otherwise) = node.child(K::Otherwise) {
-            if irrefutable(pattern) {
-                self.error(
-                    otherwise,
-                    "E_OTHERWISE_IRREFUTABLE",
-                    "Every value matches this pattern, so the otherwise block never runs.",
-                    "Remove otherwise, or use a pattern that can fail.",
-                );
-            }
+        let otherwise = node.child(K::Otherwise);
+        // The otherwise block runs before the pattern's names exist, so it cannot read them.
+        if let Some(otherwise) = otherwise {
             let branch = self.infer(&otherwise.children[0], None);
             if branch != Type::Never {
                 self.error(
@@ -10451,13 +10476,6 @@ impl Checker<'_> {
                     "Return, break or continue from the failing branch.",
                 );
             }
-        } else if !irrefutable(pattern) {
-            self.error(
-                pattern,
-                "E_REFUTABLE_BINDING",
-                "This pattern can fail, but the binding has no otherwise block.",
-                "Add `otherwise { ... }` that leaves this path.",
-            );
         }
         let previous = std::mem::replace(&mut self.narrow_unions, false);
         self.pattern(
@@ -10467,6 +10485,25 @@ impl Checker<'_> {
             self.non_expansive(value),
         );
         self.narrow_unions = previous;
+        // Record patterns are known only once `pattern` has checked them.
+        let irrefutable = self.irrefutable(pattern);
+        if let Some(otherwise) = otherwise {
+            if irrefutable {
+                self.error(
+                    otherwise,
+                    "E_OTHERWISE_IRREFUTABLE",
+                    "Every value matches this pattern, so the otherwise block never runs.",
+                    "Remove otherwise, or use a pattern that can fail.",
+                );
+            }
+        } else if !irrefutable {
+            self.error(
+                pattern,
+                "E_REFUTABLE_BINDING",
+                "This pattern can fail, but the binding has no otherwise block.",
+                "Add `otherwise { ... }` that leaves this path.",
+            );
+        }
         self.record_binding_access(pattern, value);
     }
 
@@ -15081,10 +15118,15 @@ impl Checker<'_> {
             if let Some(pattern) = header.children.iter().find(|n| {
                 matches!(
                     n.kind,
-                    K::PatternName | K::PatternTuple | K::PatternWildcard
+                    K::PatternName
+                        | K::PatternTuple
+                        | K::PatternList
+                        | K::PatternConstructor
+                        | K::PatternWildcard
                 )
             }) {
                 self.pattern(pattern, &item, false, false);
+                self.refutable_loop_pattern(pattern);
             }
         } else {
             // The C-style loop variable is assigned by its step, as in the syntax examples.
@@ -15646,13 +15688,6 @@ fn operator_family(op: &str) -> Option<u8> {
         _ => None,
     }
 }
-fn irrefutable(node: &Node) -> bool {
-    matches!(node.kind, K::Name | K::PatternName | K::PatternWildcard)
-        || node.kind == K::PatternTuple && node.children.iter().all(irrefutable)
-        || node.kind == K::PatternList
-            && node.children.len() == 1
-            && node.children[0].kind == K::PatternRest
-}
 /// The value of an integer pattern literal, as a range bound needs it.
 fn integer_literal(text: &str) -> Option<i64> {
     let text = text.replace('_', "");
@@ -15886,7 +15921,7 @@ impl Checker<'_> {
                         if rest_at.is_some_and(|at| i > at) {
                             // A part after the rest is matched from the end. For coverage it
                             // counts only as a length when it accepts every item.
-                            suffix_refutable |= !irrefutable(child);
+                            suffix_refutable |= !self.irrefutable(child);
                             patterns.push(Pattern::Any);
                         } else {
                             patterns.push(pattern);
@@ -15975,11 +16010,43 @@ impl Checker<'_> {
                         .into_iter()
                         .find(|(key, _)| self.pattern_case_matches(&name, key))
                 {
+                    if self
+                        .environment
+                        .definitions
+                        .get(&key)
+                        .is_some_and(|d| d.record)
+                    {
+                        let patterns =
+                            self.record_pattern(node, &name, &key, &fields, mutable, generalize);
+                        return Pattern::Case(key, patterns);
+                    }
                     // A length-indexed case refines the matched length in this arm.
                     let fields = self.indexed_case(&ty, &key).unwrap_or(fields);
                     let patterns =
                         self.case_patterns(node, &name, &key, &fields, mutable, generalize);
                     return Pattern::Case(key, patterns);
+                }
+                // An invalid scrutinee already has its error, so the arm reports nothing more.
+                if matches!(ty, Type::Invalid) {
+                    self.bind_invalid(node);
+                    return Pattern::Any;
+                }
+                if let Type::Named(id, _) = &ty
+                    && self
+                        .environment
+                        .definitions
+                        .get(id)
+                        .is_some_and(|d| d.kind == K::Class && !d.record)
+                    && self.names_type(&name, id)
+                {
+                    self.error(
+                        node,
+                        "E_PATTERN_CASE",
+                        format!("`{name}` is a class, not a record, so this pattern cannot match it."),
+                        "Only a record matches by its fields. Test the class with a guard or a method.",
+                    );
+                    self.bind_invalid(node);
+                    return Pattern::Any;
                 }
                 self.error(
                     node,
@@ -15987,6 +16054,7 @@ impl Checker<'_> {
                     format!("Case `{name}` does not belong to {ty}, or its index is impossible."),
                     "Use a case of the matched type; an open Error root also needs a fallback.",
                 );
+                self.bind_invalid(node);
                 Pattern::Any
             }
             _ => {
@@ -16018,6 +16086,242 @@ impl Checker<'_> {
             .then(|| variant.field_names.clone())
     }
 
+    /// Checks a record pattern's payloads against the record's header fields. A
+    /// positional pattern fills the fields in order, and a named one follows in any
+    /// order, as a constructor call does. A `..` last leaves the other fields
+    /// unchecked; without it every field must be matched.
+    fn record_pattern(
+        &mut self,
+        node: &Node,
+        name: &str,
+        record: &str,
+        fields: &[Type],
+        mutable: bool,
+        generalize: bool,
+    ) -> Vec<Pattern> {
+        let labels: Vec<String> = self
+            .environment
+            .definitions
+            .get(record)
+            .map(|d| {
+                d.record_fields
+                    .iter()
+                    .map(|(label, _)| label.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.record_patterns.insert(
+            node.span,
+            RecordPattern {
+                record: record.to_owned(),
+                fields: labels.clone(),
+            },
+        );
+        let listed = labels
+            .iter()
+            .map(|label| format!("`{label}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let payloads = node.children.iter().skip(1).collect::<Vec<_>>();
+        let rest = payloads
+            .iter()
+            .position(|child| child.kind == K::PatternRest);
+        if let Some(at) = rest {
+            let rest_node = payloads[at];
+            if at + 1 < payloads.len() {
+                self.error(
+                    rest_node,
+                    "E_PATTERN_REST",
+                    "A record pattern's `..` must come last.",
+                    "Move `..` to the end of the pattern, after the fields it leaves out.",
+                );
+            }
+            if !rest_node.children.is_empty() {
+                self.error(
+                    rest_node,
+                    "E_PATTERN_REST",
+                    "A record pattern's `..` binds no name.",
+                    "Write `..` alone. The fields it leaves out are not bound.",
+                );
+            }
+        }
+        let mut slots: Vec<Option<&Node>> = vec![None; labels.len()];
+        let mut next = 0;
+        let mut positional = 0;
+        let mut named = false;
+        for child in payloads.iter().filter(|child| child.kind != K::PatternRest) {
+            if child.kind == K::NamedPattern {
+                named = true;
+                let label = child
+                    .children
+                    .first()
+                    .map(|n| self.text(n).to_owned())
+                    .unwrap_or_default();
+                let value = child.children.last().unwrap_or(child);
+                match labels.iter().position(|field| *field == label) {
+                    Some(slot) if slots[slot].is_none() => slots[slot] = Some(value),
+                    Some(_) => {
+                        self.error(
+                            child,
+                            "E_PATTERN_CASE",
+                            format!("Record `{name}` names field `{label}` twice."),
+                            "Match each field exactly once.",
+                        );
+                        self.bind_invalid(child);
+                    }
+                    None => {
+                        self.error(
+                            child,
+                            "E_PATTERN_CASE",
+                            format!("Record `{name}` has no field named `{label}`."),
+                            &format!("Use one of its fields: {listed}."),
+                        );
+                        self.bind_invalid(child);
+                    }
+                }
+            } else {
+                positional += 1;
+                if next < labels.len() {
+                    slots[next] = Some(child);
+                    next += 1;
+                } else {
+                    self.bind_invalid(child);
+                }
+            }
+        }
+        if positional > labels.len() {
+            self.error(
+                node,
+                "E_PATTERN_ARITY",
+                format!(
+                    "Record `{name}` has {} fields ({listed}), but this pattern gives {positional}.",
+                    labels.len()
+                ),
+                "Give one sub-pattern for each field, in declaration order.",
+            );
+        } else if rest.is_none() {
+            let missing = labels
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| slots[*slot].is_none())
+                .map(|(_, label)| format!("`{label}`"))
+                .collect::<Vec<_>>();
+            if !missing.is_empty() && named {
+                self.error(
+                    node,
+                    "E_PATTERN_ARITY",
+                    format!("Record pattern `{name}` leaves out {}.", missing.join(", ")),
+                    "Name every field, or end the pattern with `..` to ignore the rest.",
+                );
+            } else if !missing.is_empty() {
+                self.error(
+                    node,
+                    "E_PATTERN_ARITY",
+                    format!(
+                        "Record `{name}` has {} fields ({listed}), but this pattern gives {positional}.",
+                        labels.len()
+                    ),
+                    "Give one sub-pattern for each field, in declaration order, or name the fields you match and end with `..`.",
+                );
+            }
+        }
+        // A private field is read only where field access may read it. A `..` leaves it out.
+        let visible: Vec<bool> = labels
+            .iter()
+            .map(|label| {
+                self.environment
+                    .definitions
+                    .get(record)
+                    .is_some_and(|definition| self.can_access(record, definition, label))
+            })
+            .collect();
+        slots
+            .iter()
+            .enumerate()
+            .map(|(slot, argument)| match argument {
+                Some(argument) if !visible[slot] => {
+                    self.error(
+                        argument,
+                        "E_MEMBER_PRIVATE",
+                        format!(
+                            "Field `{}` of `{name}` is private, so this pattern cannot read it.",
+                            labels[slot]
+                        ),
+                        "Match a public field, or leave this one out with `..`.",
+                    );
+                    self.bind_invalid(argument);
+                    Pattern::Any
+                }
+                Some(argument) => {
+                    let ty = fields.get(slot).cloned().unwrap_or(Type::Invalid);
+                    self.pattern(argument, &ty, mutable, generalize)
+                }
+                None => Pattern::Any,
+            })
+            .collect()
+    }
+
+    /// Whether a pattern matches every value of its type. A record pattern does when every
+    /// payload it names does. `pattern` records each record pattern it checks, so ask
+    /// after the pattern has been checked.
+    fn irrefutable(&self, node: &Node) -> bool {
+        match node.kind {
+            K::Name | K::PatternName | K::PatternWildcard => true,
+            K::PatternTuple => node.children.iter().all(|child| self.irrefutable(child)),
+            K::PatternList => node.children.len() == 1 && node.children[0].kind == K::PatternRest,
+            K::PatternConstructor => {
+                self.record_patterns.contains_key(&node.span)
+                    && node.children.iter().skip(1).all(|child| match child.kind {
+                        K::PatternRest => true,
+                        K::NamedPattern => child
+                            .children
+                            .last()
+                            .is_some_and(|value| self.irrefutable(value)),
+                        _ => self.irrefutable(child),
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a pattern spells a record's name. Only the value's type decides whether it
+    /// matches, so this is a guess until `pattern` has checked the value.
+    fn record_named(&self, node: &Node) -> bool {
+        node.kind == K::PatternConstructor
+            && node.children.first().is_some_and(|name| {
+                self.environment
+                    .names
+                    .get(&crate::lexer::path_name(self.text(name)))
+                    .and_then(|id| self.environment.definitions.get(id))
+                    .is_some_and(|definition| definition.record)
+            })
+    }
+
+    /// A for loop or comprehension binds every item, so its pattern must match every item.
+    fn refutable_loop_pattern(&mut self, pattern: &Node) {
+        if !self.irrefutable(pattern) {
+            self.error(
+                pattern,
+                "E_REFUTABLE_LOOP",
+                "A for loop or comprehension binds every item, so its pattern cannot fail.",
+                "Use a pattern that matches every item, then test the part you need with match.",
+            );
+        }
+    }
+
+    /// Declares the names of a pattern that is not checked, so the arm that uses them
+    /// does not report each one as unknown.
+    fn bind_invalid(&mut self, node: &Node) {
+        let names = node
+            .descendants()
+            .filter(|n| n.kind == K::PatternName)
+            .collect::<Vec<_>>();
+        for name in names {
+            let text = self.named_child(name);
+            self.bind(name, &text, Type::Invalid, false, false);
+        }
+    }
+
     /// Checks a case pattern's payloads and returns one pattern per field.
     /// Positional patterns fill the fields in order; named ones follow in any
     /// order, the same rule calls use.
@@ -16031,6 +16335,18 @@ impl Checker<'_> {
         generalize: bool,
     ) -> Vec<Pattern> {
         let children = node.children.iter().skip(1).collect::<Vec<_>>();
+        if let Some(rest) = children.iter().find(|child| child.kind == K::PatternRest) {
+            self.error(
+                rest,
+                "E_PATTERN_REST",
+                format!("Case `{case}` names every payload, so `..` does not apply to it."),
+                "`..` is for record patterns. Write a pattern for each payload of this case.",
+            );
+            for child in children.iter().filter(|child| child.kind != K::PatternRest) {
+                self.bind_invalid(child);
+            }
+            return fields.iter().map(|_| Pattern::Any).collect();
+        }
         if !children.iter().any(|child| child.kind == K::NamedPattern) {
             if children.len() != fields.len() {
                 self.error(
@@ -16218,8 +16534,25 @@ impl Checker<'_> {
         )
     }
 
+    /// Whether `name` spells the type `id`, as written in this file or through an import.
+    fn names_type(&self, name: &str, id: &str) -> bool {
+        self.environment
+            .names
+            .get(&crate::lexer::path_name(name))
+            .is_some_and(|found| found == id)
+    }
+
     fn pattern_case_matches(&self, name: &str, key: &str) -> bool {
         let name = crate::lexer::path_name(name);
+        // A record is its own only case, so a pattern matches it by the record's name.
+        if self
+            .environment
+            .definitions
+            .get(key)
+            .is_some_and(|d| d.record)
+        {
+            return self.names_type(&name, key);
+        }
         if let Some((owner, case)) = name.rsplit_once('.') {
             let Some(owner) = self.environment.names.get(owner).map(String::as_str) else {
                 return false;
@@ -16324,6 +16657,20 @@ impl Checker<'_> {
             }
             Type::Named(name, args) => {
                 let definition = self.environment.definitions.get(name)?;
+                if definition.record {
+                    let substitutions: BTreeMap<String, Type> = definition
+                        .parameters
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let fields = definition
+                        .record_fields
+                        .iter()
+                        .map(|(_, ty)| ty.replace_parameters(&substitutions))
+                        .collect();
+                    return Some(vec![(name.clone(), fields)]);
+                }
                 if definition.kind != K::Enum {
                     return None;
                 }
