@@ -15783,6 +15783,20 @@ impl Checker<'_> {
                 } else {
                     self.named_child(node)
                 };
+                if let Some(owner) = self.enum_with_case(&ty, &name) {
+                    // The parser knows the cases of this file's enums only, so it read an
+                    // imported one as a new name, which would match every value.
+                    self.error(
+                        node,
+                        "E_PATTERN_CASE",
+                        format!("`{name}` is a case of {owner}, so it cannot be a new name here."),
+                        &format!(
+                            "Write `{owner}.{name}` to match the case, or choose another name."
+                        ),
+                    );
+                    self.bind_invalid(node);
+                    return Pattern::Any;
+                }
                 if let Type::Union(parts) = &ty
                     && self.narrow_unions
                 {
@@ -16636,6 +16650,26 @@ impl Checker<'_> {
             .names
             .get(&crate::lexer::path_name(name))
             .is_some_and(|found| found == id)
+    }
+
+    /// The enum of `ty`, or of one of its alternatives, that has a case called `name`.
+    fn enum_with_case(&self, ty: &Type, name: &str) -> Option<String> {
+        match ty {
+            Type::Union(parts) => parts
+                .iter()
+                .find_map(|part| self.enum_with_case(&self.inference.resolve(part), name)),
+            Type::Indexed(inner, _) => self.enum_with_case(inner, name),
+            Type::Named(id, _) => self
+                .environment
+                .definitions
+                .get(id)
+                .filter(|definition| {
+                    definition.kind == K::Enum
+                        && definition.variants.iter().any(|case| case.name == name)
+                })
+                .map(|_| id.rsplit('.').next().unwrap_or(id).to_owned()),
+            _ => None,
+        }
     }
 
     fn pattern_case_matches(&self, name: &str, key: &str) -> bool {

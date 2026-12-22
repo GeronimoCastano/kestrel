@@ -12,6 +12,9 @@ bumps the minor number.
 - A `for` loop or comprehension refuses a pattern that can fail, such as
   `for ((a, 1) in pairs)`, with `E_REFUTABLE_LOOP`. Before, the body ran for the
   items it should have skipped.
+- A bare case of an imported enum inside a pattern, such as `Some(Red)`, is an error
+  that says to write `Some(Color.Red)`. Before, `Red` was a new name there and matched
+  every color.
 - `let options : Options := args.read()?` fills a record from the command line.
   A field with a default becomes an option such as `--port 9000`, and a field with
   none becomes a required word. `--help` prints a page made from the record and its

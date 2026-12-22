@@ -81,3 +81,31 @@ fn a_library_path_resolves_a_module_outside_the_project() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn a_bare_case_of_an_imported_enum_is_not_a_new_name() {
+    use kestrel::{modules::check_text, native::TemporaryDirectory};
+
+    let folder = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    std::fs::write(
+        folder.path().join("colors.kes"),
+        "public enum Color { Red, Green }\n",
+    )
+    .unwrap();
+    let codes = |pattern: &str| {
+        let text = format!(
+            "import colors.{{Color}}\nlet c : Color? := Some(Color.Green)\nprint(match c {{ {pattern}, _ => 0 }})\n"
+        );
+        check_text(folder.path().join("main.kes"), folder.path(), text)
+            .unwrap()
+            .modules
+            .iter()
+            .flat_map(|module| &module.checked.diagnostics)
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>()
+    };
+    // `Red` would otherwise match every color.
+    assert_eq!(codes("Some(Red) => 1"), ["E_PATTERN_CASE"]);
+    assert_eq!(codes("Some(Color.Red) => 1"), [""; 0]);
+    assert_eq!(codes("Some(Color.Red) => 1, Some(X) => 2"), [""; 0]);
+}
