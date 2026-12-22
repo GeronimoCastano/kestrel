@@ -238,7 +238,9 @@ fn statements(code: &[Statement], path: &mut LoopPath, uses: &mut Uses) {
                 atom(a, uses);
                 cleanups(pending, uses);
             }
-            Statement::TailCall(_, arguments) => arguments.iter().for_each(|(a, _)| atom(a, uses)),
+            Statement::TailCall(_, arguments, _) => {
+                arguments.iter().for_each(|(a, _)| atom(a, uses))
+            }
             Statement::Drop(_) => {}
             Statement::Spawn { scope, call, .. } => {
                 mention(*scope, uses);

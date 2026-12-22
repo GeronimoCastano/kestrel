@@ -362,7 +362,9 @@ pub enum Statement {
     Break(usize, Vec<Cleanup>),
     Continue(usize, Vec<Cleanup>),
     Return(Atom, Vec<Cleanup>),
-    TailCall(usize, Vec<(Atom, Passing)>),
+    /// A call in return position, with the call's location. The location is for a
+    /// call trace when the callee cannot take the frame, as with a different signature.
+    TailCall(usize, Vec<(Atom, Passing)>, Location),
     Drop(Vec<Slot>),
     Spawn {
         id: usize,
@@ -390,12 +392,25 @@ pub struct Local {
     pub parameter: bool,
     pub owned: bool,
 }
+/// The name a call trace shows for a function, as the program wrote it: `Class.method`,
+/// `lambda in NAME`, `module.name` for a standard function, and `main` for top-level code.
+#[derive(Clone, Debug)]
+pub struct TraceName {
+    pub name: String,
+    /// A standard-library function. A trace shows it by name but counts it apart from the
+    /// program's own calls, so a deep recursion through the library keeps the program's lines.
+    pub standard: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Function {
     pub name: String,
     /// Where the declaration sits, so a compiler message about the generated C
     /// names the Kestrel function instead of `k_fn_<index>`.
     pub origin: Option<Location>,
+    /// How a call trace shows this function. `None` for compiler-generated helpers,
+    /// which stay out of traces.
+    pub trace: Option<TraceName>,
     pub parameters: Vec<(Slot, Ty, Passing)>,
     pub result: Ty,
     pub locals: Vec<Local>,
@@ -500,6 +515,9 @@ pub struct Program {
     /// The program imports std.http, so its C includes the HTTP transfer. A program
     /// without the import carries no HTTP code and no reference to libcurl or WinHTTP.
     pub http_runtime: bool,
+    /// Emit the call trace that a runtime stop prints after its message. Off by default,
+    /// so a plain build's C carries no trace code.
+    pub trace: bool,
 }
 
 /// A C function that takes text: its wrapper copies each String with a final NUL.
@@ -918,6 +936,11 @@ fn lower_inner(
         Ty::Unit,
         true,
     );
+    // Top-level code shows in a call trace as `main`, the way a script's caller does.
+    builder.trace = Some(TraceName {
+        name: "main".into(),
+        standard: false,
+    });
     if let Some(state) = session.as_ref() {
         builder.scopes[0].names = state.names.clone();
         builder.scopes[0].owned = state.owned.clone();
@@ -1095,6 +1118,7 @@ fn lower_inner(
         globals: compiler.globals,
         tail_groups: vec![],
         tests: false,
+        trace: false,
         http_runtime: project
             .modules
             .iter()
@@ -2806,6 +2830,25 @@ impl<'a> Compiler<'a> {
             next_task: 0,
         }
     }
+    /// How a call trace shows a declared function. A standard function carries its
+    /// module, as in `list.map`; a program's own function shows its name alone.
+    fn trace_name(&self, module: usize, name: &str) -> TraceName {
+        match self.project.modules[module]
+            .parsed
+            .source
+            .name
+            .strip_prefix("std.")
+        {
+            Some(short) => TraceName {
+                name: format!("{short}.{name}"),
+                standard: true,
+            },
+            None => TraceName {
+                name: name.to_owned(),
+                standard: false,
+            },
+        }
+    }
     fn build_function(&mut self, pending: &Pending) -> Result<Function> {
         let definition = &pending.definition;
         let declared = definition
@@ -2824,6 +2867,7 @@ impl<'a> Compiler<'a> {
             Some((owner, _)) => format!("{owner}.{declared}"),
             None => declared,
         };
+        let trace = self.trace_name(definition.module, &name);
         let result = pending.native_result;
         let invariants = if pending.skip_invariants {
             vec![]
@@ -2840,6 +2884,7 @@ impl<'a> Compiler<'a> {
         );
         let origin = builder.location(&definition.node);
         builder.origin = Some(origin);
+        builder.trace = Some(trace);
         let constructor = definition.node.kind == K::Constructor;
         builder.constructor = constructor;
         builder.invariants = invariants;
@@ -3196,6 +3241,8 @@ struct Scope {
 }
 struct Builder<'a, 'b> {
     compiler: &'b mut Compiler<'a>,
+    /// How a call trace shows the function being built; see `Function::trace`.
+    trace: Option<TraceName>,
     /// Set while rendering a debug view, so Strings inside containers show quoted.
     debug_render: bool,
     /// Set while print shows a value: a large tensor is shortened there, while text() stays exact.
@@ -3317,7 +3364,7 @@ fn mixed_view(a: Ty, b: Ty) -> Option<usize> {
         _ => None,
     }
 }
-fn ends_with_return(code: &[Statement]) -> bool {
+pub(crate) fn ends_with_return(code: &[Statement]) -> bool {
     match code.iter().rev().find(|s| !matches!(s, Statement::Drop(_))) {
         Some(Statement::Return(..) | Statement::TailCall(..)) => true,
         Some(Statement::If(_, a, b)) => ends_with_return(a) && ends_with_return(b),
@@ -3337,6 +3384,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     ) -> Self {
         Self {
             compiler,
+            trace: None,
             module,
             mono,
             name,
@@ -3385,6 +3433,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             Function {
                 name: self.name,
                 origin: self.origin,
+                trace: self.trace,
                 parameters: self.parameters,
                 result: self.result,
                 locals: self.locals,
@@ -3396,6 +3445,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         Function {
             name: self.name,
             origin: self.origin,
+            trace: self.trace,
             parameters: self.parameters,
             result: self.result,
             locals: self.locals,
@@ -4540,6 +4590,17 @@ impl<'a, 'b> Builder<'a, 'b> {
                         result,
                         false,
                     );
+                    // A lambda inside a lambda names the declaration around both.
+                    let outer = self.trace.as_ref();
+                    let standard = outer.is_some_and(|trace| trace.standard);
+                    let name = match outer {
+                        Some(trace) => format!(
+                            "lambda in {}",
+                            trace.name.strip_prefix("lambda in ").unwrap_or(&trace.name)
+                        ),
+                        None => "lambda".into(),
+                    };
+                    builder.trace = Some(TraceName { name, standard });
                     let env_slot = builder.local(Ty::Ref(env), true, false);
                     builder
                         .parameters
@@ -16090,7 +16151,7 @@ fn prepare_tail_calls(
                             let safe = safe(signatures, current, *target, args, derived, escaping);
                             edges.push((*target, loc.clone(), identical, safe));
                             if safe {
-                                let tail = Statement::TailCall(*target, args.clone());
+                                let tail = Statement::TailCall(*target, args.clone(), loc.clone());
                                 code.splice(j..=i, [tail]);
                                 i = j;
                             }
@@ -16103,7 +16164,10 @@ fn prepare_tail_calls(
                             let safe = safe(signatures, current, *target, args, derived, escaping);
                             edges.push((*target, loc.clone(), identical, safe));
                             if safe {
-                                code.splice(j..=i, [Statement::TailCall(*target, args.clone())]);
+                                code.splice(
+                                    j..=i,
+                                    [Statement::TailCall(*target, args.clone(), loc.clone())],
+                                );
                                 i = j;
                             }
                             break;
