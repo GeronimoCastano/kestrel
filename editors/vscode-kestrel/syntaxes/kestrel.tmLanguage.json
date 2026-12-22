@@ -170,46 +170,44 @@
       "patterns": [
         {
           "name": "string.interpolated.kestrel",
+          "begin": "f\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "include": "#format-body"
+            }
+          ]
+        },
+        {
+          "name": "string.interpolated.kestrel",
           "begin": "f\"",
           "end": "\"",
           "patterns": [
             {
-              "name": "constant.character.escape.kestrel",
-              "match": "\\\\."
-            },
-            {
-              "name": "constant.character.escape.kestrel",
-              "match": "\\{\\{"
-            },
-            {
-              "name": "constant.character.escape.kestrel",
-              "match": "\\}\\}"
-            },
-            {
-              "name": "meta.interpolation.kestrel",
-              "begin": "\\{",
-              "end": "\\}",
-              "patterns": [
-                {
-                  "include": "source.kestrel"
-                },
-                {
-                  "name": "variable.other.kestrel",
-                  "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
-                }
-              ],
-              "beginCaptures": {
-                "0": {
-                  "name": "punctuation.definition.interpolation.begin.kestrel"
-                }
-              },
-              "endCaptures": {
-                "0": {
-                  "name": "punctuation.definition.interpolation.end.kestrel"
-                }
-              }
+              "include": "#format-body"
             }
           ]
+        },
+        {
+          "name": "string.quoted.triple.kestrel",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.kestrel",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.raw.kestrel",
+          "begin": "r\"\"\"",
+          "end": "\"\"\""
+        },
+        {
+          "name": "string.quoted.raw.kestrel",
+          "begin": "r\"",
+          "end": "\""
         },
         {
           "name": "string.quoted.double.kestrel",
@@ -221,6 +219,46 @@
               "match": "\\\\."
             }
           ]
+        }
+      ]
+    },
+    "format-body": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.kestrel",
+          "match": "\\\\."
+        },
+        {
+          "name": "constant.character.escape.kestrel",
+          "match": "\\{\\{"
+        },
+        {
+          "name": "constant.character.escape.kestrel",
+          "match": "\\}\\}"
+        },
+        {
+          "name": "meta.interpolation.kestrel",
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "source.kestrel"
+            },
+            {
+              "name": "variable.other.kestrel",
+              "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
+            }
+          ],
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.interpolation.begin.kestrel"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.interpolation.end.kestrel"
+            }
+          }
         }
       ]
     },
