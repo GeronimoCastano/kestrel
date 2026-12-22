@@ -417,10 +417,12 @@ let doubled := [x * 2.0 for x in sides if x > 1.0]
 
 - A list is persistent. Its contents cannot change in place.
 - The square brackets around `x * 2.0` build a new list from an existing one. This is a comprehension.
-- For a copyable item type, `xs[i]` and `xs.at(i)` copy one item and stop on an invalid index.
-  `xs.get(i)` returns `Some(item)` or `None` for a negative or too-large index. This includes nested
-  lists, tuples, records and options whose values copy. For example, `[[1,2],[3,4]][1][0]` is 3.
-  Iterate to borrow move-only elements. Use an Array for indexed writes.
+- `xs[i]` reads one item and stops on an invalid index. An item that copies comes out as a value,
+  and `xs.at(i)` does the same. An item that moves is lent, as from an Array: `nodes[0].height`
+  reads a field in place, and the List cannot be replaced while a name still holds the item.
+  Items of a List never change, so writing through one is refused with `E_LIST_WRITE`.
+  `xs.get(i)` returns `Some(item)` or `None` for a negative or too-large index, and lends an item
+  that moves. For example, `[[1,2],[3,4]][1][0]` is 3. Use an Array for indexed writes.
 
 ## Maps
 

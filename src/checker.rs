@@ -9210,11 +9210,9 @@ impl Checker<'_> {
                 let index = self.infer(&node.children[1], Some(&Type::named("Int")));
                 self.require(&node.children[1], &Type::named("Int"), &index);
                 match self.inference.resolve(&head) {
-                    Type::Named(name, args) if name == "Array" && args.len() == 1 => {
-                        args[0].clone()
-                    }
+                    // A List lends an item that moves, as an Array does.
                     Type::Named(name, args)
-                        if name == "List" && args.len() == 1 && crate::types::copies(&args[0]) =>
+                        if matches!(name.as_str(), "Array" | "List") && args.len() == 1 =>
                     {
                         args[0].clone()
                     }
@@ -9246,7 +9244,7 @@ impl Checker<'_> {
                             node,
                             "E_INDEX_TYPE",
                             format!("{other} cannot be indexed with brackets."),
-                            "Brackets read arrays, strings and lists of copyable items. Use get for a Map or iterate over move-only elements.",
+                            "Brackets read arrays, lists and strings. Use get for a Map.",
                         );
                         Type::Invalid
                     }
@@ -13686,8 +13684,8 @@ impl Checker<'_> {
                 "append" | "push" | "add" if base_name(&receiver) == Some("List") => {
                     "A List never changes. Make a longer one with `xs = xs + [value]`, or grow an Array with append."
                 }
-                "at" | "get" if base_name(&receiver) == Some("List") => {
-                    "at and get read a List whose items copy. Visit items that move with a for loop."
+                "at" if base_name(&receiver) == Some("List") => {
+                    "at copies an item out of a List. Read an item that moves in place with `xs[i]`, or with get for an Option."
                 }
                 _ => "Check the member name and the receiver's declared traits.",
             };
@@ -13834,17 +13832,23 @@ impl Checker<'_> {
             return self.tensor_member(receiver, name);
         }
         let function = |params, result| Some(Type::function(params, result));
-        // A list retains its elements even when a read returns an owned value.
+        // A list retains its elements even when a read returns an owned value. get lends an
+        // item that moves, as first and last do; at only copies.
         if matches!(name, "at" | "get")
             && let Type::Named(base, arguments) = receiver
             && base == "List"
             && let [element] = arguments.as_slice()
-            && crate::types::copies(element)
+            && (name == "get" || crate::types::copies(element))
         {
-            let item = if name == "get" {
-                Type::applied("Option", vec![element.clone()])
-            } else {
+            let item = if crate::types::copies(element) {
                 element.clone()
+            } else {
+                Type::StoredView(Box::new(element.clone()))
+            };
+            let item = if name == "get" {
+                Type::applied("Option", vec![item])
+            } else {
+                item
             };
             return function(vec![Type::named("Int")], item);
         }

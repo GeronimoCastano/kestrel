@@ -769,3 +769,124 @@ fn lambda_escape_hints_name_the_missing_move() {
         "{text}"
     );
 }
+
+const JOB: &str = r####"class Job { public var n : Int
+ public final name : String
+ new(n : Int) { this.n = n
+ this.name = f"job {n}" }
+ public mut function bump() : void { this.n = this.n + 1 } }
+class Team { public var lead : Job
+ public var jobs : List[Job]
+ public var slots : Array[Job]
+ new(n : Int) { this.lead = Job(n)
+ this.jobs = [Job(n), Job(n + 1)]
+ this.slots = Array.generate(2, i => Job(i)) }
+ public function second() : Job = this.jobs[1] }
+function change(mut job : Job) : void { job.n = 50 }
+"####;
+
+#[test]
+fn a_list_lends_an_item_that_moves() {
+    let source = format!(
+        "{JOB}{}",
+        r####"let teams := [Team(1), Team(5)]
+print(teams[1].jobs[1].name)
+print(teams[1].second().name)
+print(teams[0].slots[1].name)
+let kept := range(4).map(i => Job(i)).toList()[3]
+print(kept.name)
+let slot := Array.generate(4, i => Job(i))[3]
+let noise := range(50).map(i => f"text {i}").toList()
+print(slot.name)
+let table := Array.generate(2, i => [Job(i), Job(i + 10)])
+print(table[1][1].name)
+let option := [Job(3), Job(6)].get(1)
+match option { Some(job) => print(job.name), None => print("none"), }
+match teams.get(2) { Some(team) => print(team.lead.name), None => print("none"), }
+match teams.get(0 - 1) { Some(team) => print(team.lead.name), None => print("none"), }
+function firstOf[T](xs : List[T]) : T = xs[0]
+print(firstOf(teams[1].jobs).name)
+print(firstOf([3, 4]))
+"####
+    );
+    let output = run(&source, &[], "run");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "job 6", "job 6", "job 1", "job 3", "job 3", "job 11", "job 6", "none", "none",
+            "job 5", "3"
+        ]
+    );
+}
+
+#[test]
+fn a_list_index_past_the_end_stops_the_program() {
+    let output = run(
+        &format!("{JOB}let jobs := [Job(4)]\nprint(jobs[3].n)\n"),
+        &[],
+        "run",
+    );
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("List index out of bounds"), "{error}");
+}
+
+#[test]
+fn an_item_lent_by_a_list_never_changes() {
+    for change in [
+        "teams[0].lead = Job(9)",
+        "teams[0].lead.n = 9",
+        "teams[0].lead.n += 9",
+        "teams[0].slots[1] = Job(3)",
+        "teams[0].slots[1].n = 3",
+        "teams[0].slots.append(Job(3))",
+        "teams[0].lead.bump()",
+        "change(teams[0].lead)",
+    ] {
+        refused(
+            &format!("{JOB}let teams := [Team(1)]\n{change}\n"),
+            "E_LIST_WRITE",
+        );
+    }
+    for change in [
+        "jobs[0].bump()",
+        "change(jobs[0])",
+        "let job := jobs[0]\njob.n = 4",
+    ] {
+        refused(
+            &format!("{JOB}let jobs := [Job(1)]\n{change}\n"),
+            "E_MUT_PARAMETER",
+        );
+    }
+}
+
+#[test]
+fn an_item_view_keeps_its_list_borrowed() {
+    for read in ["let job := jobs[0]", "let job := jobs.get(0)"] {
+        refused(
+            &format!(
+                "{JOB}function f() : void {{\n let mut jobs := [Job(1)]\n {read}\n jobs = [Job(2)]\n let last := job\n}}\nf()\n"
+            ),
+            "E_BORROW_CONFLICT",
+        );
+    }
+    refused(
+        &format!(
+            "{JOB}function f() : Job {{\n let jobs := [Job(1)]\n return jobs[0]\n}}\nprint(f().n)\n"
+        ),
+        "E_BORROW_ESCAPE",
+    );
+    refused(
+        &format!(
+            "{JOB}let jobs := [Job(1)]\nlet mut kept := Array.generate(1, i => Job(i))\nkept.append(jobs[0])\n"
+        ),
+        "E_MOVE_BORROWED",
+    );
+}

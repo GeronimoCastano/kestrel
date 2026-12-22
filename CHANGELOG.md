@@ -13,6 +13,12 @@ bumps the minor number.
   `borderRadius` gives "Did you mean `radius`?". The error lists 16 parameters
   at most, and a call without a required argument says which one it needs.
 - `append`, `push` or `add` on a List now say what to use instead.
+- `xs[i]` and `xs.get(i)` read a List whose items move, such as
+  `nodes[0].height`. They lend the item, as an Array does, and changing it is
+  refused with `E_LIST_WRITE`.
+- An item taken from an Array that nothing else holds, as in
+  `Array.generate(4, i => Job(i))[3]`, keeps that Array until the item is gone.
+  It could read freed memory.
 - `kestrel test` links the Kestrel UI engine when a test calls it, as
   `kestrel run` does. A program that imports a Kestrel UI module without calling
   the engine no longer needs the engine to build.

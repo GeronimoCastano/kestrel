@@ -220,6 +220,10 @@ static int64_t k_array_index(int64_t index, int64_t length, KLocation loc) {
     if (index < 0 || index >= length) k_trap(loc, "Array index out of range");
     return index;
 }
+static int64_t k_list_index(int64_t index, int64_t length, KLocation loc) {
+    if (index < 0 || index >= length) k_trap(loc, "List index out of bounds");
+    return index;
+}
 static int64_t k_div(int64_t a, int64_t b, KLocation loc) {
     if (b == 0) k_trap(loc, "Int division by zero");
     if (a == INT64_MIN && b == -1) k_trap(loc, "Int division overflow");

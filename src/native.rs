@@ -1559,6 +1559,12 @@ impl Emitter<'_> {
                 if name == "arrayIndex" {
                     return Ok(format!("k_array_index({}, {}, {at})", args[0], args[1]));
                 }
+                if name == "listIndex" {
+                    return Ok(format!("k_list_index({}, {}, {at})", args[0], args[1]));
+                }
+                if name == "inRange" {
+                    return Ok(format!("(({0}) >= 0 && ({0}) < ({1}))", args[0], args[1]));
+                }
                 if name == "stringAt" {
                     return Ok(format!("k_string_at({}, {}, {at})", args[0], args[1]));
                 }
@@ -3559,13 +3565,13 @@ fn kui_link_libraries() -> &'static [&'static str] {
 /// own when the program imports it and calls the engine.
 pub fn link_libraries(
     checked: &crate::modules::ProjectCheck,
+    program: &Program,
     mut libraries: Vec<String>,
 ) -> Vec<String> {
     if program.calls_c && uses_kui(checked) {
         for library in kui_link_libraries() {
             if !libraries.iter().any(|name| name == library) {
                 libraries.push((*library).to_owned());
-    program: &Program,
             }
         }
     }

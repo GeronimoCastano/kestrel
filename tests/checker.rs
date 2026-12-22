@@ -843,7 +843,7 @@ fn list_errors_say_what_to_use() {
         assert!(hint(&format!("let xs := [1, 2]\nxs.{name}(3)")).contains("xs + [value]"));
     }
     let job = "class Job { new() { } }\nlet jobs := [Job()]\n";
-    assert!(hint(&format!("{job}jobs.at(0)")).contains("for loop"));
+    assert!(hint(&format!("{job}jobs.at(0)")).contains("xs[i]"));
 }
 
 #[test]
