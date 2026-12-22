@@ -91,15 +91,9 @@ pub fn rewrite(text: &str) -> Result<String, String> {
         let Some(call) = run_call(item, text) else {
             continue;
         };
-        let state = call
-            .children
-            .iter()
-            .filter(|child| child.kind == K::Argument)
-            .nth(3)
-            .and_then(|argument| argument.children.first());
-        let Some(state) = state else {
+        let Some(state) = state_value(call, text) else {
             return Err(
-                "A hot build keeps the state of a top-level run(...) call, which takes the state as its fourth argument."
+                "A hot build keeps the state of a top-level run(...) call, which takes the state as `state` or as its fourth argument."
                     .into(),
             );
         };
@@ -154,6 +148,33 @@ fn run_call<'a>(item: &'a Node, text: &str) -> Option<&'a Node> {
     let named_run =
         callee.kind == K::Name && text.get(callee.span.start..callee.span.end) == Some("run");
     named_run.then_some(call)
+}
+
+/// The value of the state argument of a run call: the argument named `state`, which is the
+/// parameter of kui's run, or else the fourth positional argument. A named argument has its name
+/// first and its value last; a positional argument has only its value.
+fn state_value<'a>(call: &'a Node, text: &str) -> Option<&'a Node> {
+    let arguments: Vec<&'a Node> = call
+        .children
+        .iter()
+        .filter(|child| matches!(child.kind, K::Argument | K::NamedArgument))
+        .collect();
+    let named = arguments.iter().copied().find(|argument| {
+        argument.kind == K::NamedArgument
+            && argument
+                .children
+                .first()
+                .is_some_and(|name| text.get(name.span.start..name.span.end) == Some("state"))
+    });
+    match named {
+        Some(argument) => argument.children.last(),
+        None => {
+            let fourth = arguments.get(3).copied()?;
+            (fourth.kind == K::Argument)
+                .then(|| fourth.children.last())
+                .flatten()
+        }
+    }
 }
 
 /// The diagnostic for a hot-reload state that is not a class.
@@ -257,6 +278,42 @@ mod tests {
     fn a_run_call_without_a_state_argument_is_refused() {
         let error = rewrite("run(\"x\", 1, 1)?\n").unwrap_err();
         assert!(error.contains("fourth argument"), "{error}");
+    }
+
+    #[test]
+    fn a_named_state_argument_is_found_by_its_name() {
+        let text = "run(title = \"x\", width = 1, height = 1, view = v, state = S())?\n";
+        let output = rewrite(text).unwrap();
+        let line = output
+            .lines()
+            .find(|line| line.contains("kestrelHotRestore"))
+            .unwrap();
+        assert!(
+            line.contains("kestrelHotRestore(kestrelHotRead()?, S())"),
+            "{line}"
+        );
+        assert!(
+            line.contains("view = v, state = kestrelHotState1)?"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_state_named_among_positional_arguments_is_found_by_its_name() {
+        let text = "run(\"x\", 1, 1, state = S(), view = v)?\n";
+        let output = rewrite(text).unwrap();
+        let line = output
+            .lines()
+            .find(|line| line.contains("kestrelHotRestore"))
+            .unwrap();
+        assert!(
+            line.contains("kestrelHotRestore(kestrelHotRead()?, S())"),
+            "{line}"
+        );
+        assert!(
+            line.contains("run(\"x\", 1, 1, state = kestrelHotState1, view = v)?"),
+            "{line}"
+        );
     }
 
     #[test]
