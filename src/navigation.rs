@@ -147,6 +147,141 @@ impl Snapshot {
         self.member_target(&class, name)
     }
 
+    /// The names a theorem's proof uses: its parameters, the hypotheses its
+    /// tactics bind with `have` or `intro`, and the declarations a tactic names.
+    /// A use resolves to the latest binding of its name before it.
+    fn resolve_proof(&self, theorem: &Node, found: &mut BTreeMap<Span, Target>) {
+        let Some(proof) = theorem.child(K::Proof) else {
+            return;
+        };
+        let source = &self.module.parsed.source;
+        let here = |span: Span| Target {
+            file: self.path.clone(),
+            span,
+        };
+        let mut scope: Vec<(&str, Target)> = vec![];
+        let mut header = vec![];
+        if let Some(parameters) = theorem.child(K::ParameterList) {
+            for parameter in parameters
+                .children
+                .iter()
+                .filter(|node| node.kind == K::Parameter)
+            {
+                if let Some(name) = parameter.child(K::Name) {
+                    scope.push((source.slice(name.span), here(name.span)));
+                }
+                header.extend(parameter.child(K::Proposition));
+            }
+        }
+        // The header's propositions read the parameters, as the proof's do.
+        header.extend(theorem.child(K::Proposition));
+        for prop in header {
+            self.resolve_names(prop, &scope, found);
+        }
+        for tactic in proof.descendants().filter(|node| node.kind == K::Tactic) {
+            let keyword = tactic
+                .children
+                .first()
+                .map_or("", |word| source.slice(word.span));
+            // `have h` and `let h` bind their second word; `intro` binds every word after it.
+            let binders = match keyword {
+                "have" | "let" => 1..2,
+                "intro" | "assume" => 1..tactic.children.len(),
+                _ => 0..0,
+            };
+            for (index, word) in tactic.children.iter().enumerate().skip(1) {
+                if word.kind != K::Name {
+                    continue;
+                }
+                let written = source.slice(word.span);
+                if binders.contains(&index) {
+                    scope.push((written, here(word.span)));
+                    found.entry(word.span).or_insert_with(|| here(word.span));
+                    continue;
+                }
+                let target = scope
+                    .iter()
+                    .rev()
+                    .find(|(bound, _)| *bound == written)
+                    .map(|(_, target)| target.clone())
+                    .or_else(|| self.proof_name_target(written));
+                if let Some(target) = target {
+                    found.entry(word.span).or_insert(target);
+                }
+            }
+            for prop in tactic
+                .children
+                .iter()
+                .filter(|node| node.kind == K::Proposition)
+            {
+                self.resolve_names(prop, &scope, found);
+            }
+        }
+    }
+
+    /// The leaf names under a proposition that a binding in `scope` names.
+    fn resolve_names(
+        &self,
+        prop: &Node,
+        scope: &[(&str, Target)],
+        found: &mut BTreeMap<Span, Target>,
+    ) {
+        let source = &self.module.parsed.source;
+        for node in prop
+            .descendants()
+            .filter(|node| node.kind == K::Name && node.children.is_empty())
+        {
+            let written = source.slice(node.span);
+            if let Some((_, target)) = scope.iter().rev().find(|(bound, _)| *bound == written) {
+                found.entry(node.span).or_insert_with(|| target.clone());
+            }
+        }
+    }
+
+    /// The top-level declaration a tactic names: in this file, else in the file
+    /// it imports the name from.
+    fn proof_name_target(&self, written: &str) -> Option<Target> {
+        let parsed = &self.module.parsed;
+        if let Some(span) = top_level_spans(parsed, written).first() {
+            return Some(Target {
+                file: self.path.clone(),
+                span: *span,
+            });
+        }
+        for import in parsed
+            .root
+            .children
+            .iter()
+            .filter(|node| node.kind == K::Import)
+        {
+            let Some(names) = import.child(K::ImportNames) else {
+                continue;
+            };
+            if !names
+                .children
+                .iter()
+                .any(|name| parsed.source.slice(name.span) == written)
+            {
+                continue;
+            }
+            let Some(head) = import.children.first() else {
+                continue;
+            };
+            let module = crate::lexer::path_name(parsed.source.slice(head.span));
+            let Some(imported) = self.imported_file(&module) else {
+                continue;
+            };
+            let Some(span) = top_level_spans(imported, written).first().copied() else {
+                continue;
+            };
+            return Some(Target {
+                file: self.file_key(&imported.source.name),
+                span,
+            });
+        }
+        None
+    }
+
     /// The parsed file a path names: the checked buffer, or a file it imports.
     fn parsed_of(&self, file: &str) -> Option<&crate::Parsed> {
         if file == self.path {
@@ -374,13 +509,24 @@ impl Snapshot {
                 let span = last_segment(written, node.span);
                 add(span, self.type_target(written));
             }
+            K::Theorem => {
+                if let Some(name) = declared_name_node(node) {
+                    add(
+                        name.span,
+                        Some(Target {
+                            file: self.path.clone(),
+                            span: name.span,
+                        }),
+                    );
+                }
+                self.resolve_proof(node, found);
+            }
             K::Function
             | K::Constructor
             | K::Class
             | K::Trait
             | K::Enum
             | K::Alias
-            | K::Theorem
             | K::Axiom
             | K::Const
             | K::Variant

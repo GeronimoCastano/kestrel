@@ -267,26 +267,25 @@ fn utf16_offset(text: &str, byte: usize) -> usize {
 /// offset into the checked text. A request outside a theorem returns no goals.
 fn goals(root: &Path, request: &Value) -> Result<Value, String> {
     let module = checked_buffer(root, request)?;
-    let text = &module.parsed.source.text;
     let offset = request
         .get("offset")
         .and_then(Value::as_u64)
         .ok_or("A goals request needs `offset`, in UTF-16 code units from the start of `text`.")?;
-    let report = goals_at(
-        &module.parsed,
-        &module.checked,
-        byte_offset(text, offset as usize),
-    );
+    let at = byte_offset(&module.parsed.source.text, offset as usize);
+    Ok(goals_json(&module, at))
+}
+
+/// The proof state at a byte offset of a checked buffer. The `goals` op and the
+/// `kestrel/goals` request both answer with it, so the two cannot drift.
+pub(crate) fn goals_json(module: &ModuleCheck, at: usize) -> Value {
+    let report = goals_at(&module.parsed, &module.checked, at);
     let trust = crate::proof::trusted_theorems(&module.parsed, &module.checked)
         .into_iter()
-        .find(|theorem| {
-            theorem.span.start <= byte_offset(text, offset as usize)
-                && byte_offset(text, offset as usize) <= theorem.span.end
-        })
+        .find(|theorem| theorem.span.start <= at && at <= theorem.span.end)
         .map(|theorem| theorem.reasons)
         .unwrap_or_default();
     let trusted = trust.iter().any(|reason| reason.starts_with("smt"));
-    Ok(json!({
+    json!({
         "theorem": report.theorem,
         "goals": report.goals.iter().map(|goal| json!({
             "variables": goal.variables,
@@ -308,23 +307,21 @@ fn goals(root: &Path, request: &Value) -> Result<Value, String> {
         "trusted": trusted,
         "trustReasons": trust,
         "inTheorem": report.in_theorem,
-    }))
+    })
 }
 
-/// Answers a request for quick fixes that overlap a UTF-16 range. The checker
-/// attached each fix to the diagnostic that explains the gap, so this only
-/// filters and serializes them.
-fn actions(root: &Path, request: &Value) -> Result<Value, String> {
-    let module = checked_buffer(root, request)?;
-    let text = &module.parsed.source.text;
-    let start = request.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let end = request
-        .get("end")
-        .and_then(Value::as_u64)
-        .map(|end| end as usize)
-        .unwrap_or_else(|| text.encode_utf16().count());
-    let start = byte_offset(text, start);
-    let end = byte_offset(text, end);
+/// A quick fix a diagnostic offers, with its edits as byte spans of the checked
+/// text. The checker attaches each fix to the diagnostic that explains the gap.
+pub(crate) struct QuickFix {
+    pub(crate) title: String,
+    pub(crate) code: String,
+    /// The span of the diagnostic the fix answers.
+    pub(crate) span: Span,
+    pub(crate) edits: Vec<(Span, String)>,
+}
+
+/// The quick fixes of the diagnostics that overlap a byte range, each once.
+pub(crate) fn quick_fixes(module: &ModuleCheck, start: usize, end: usize) -> Vec<QuickFix> {
     let (start, end) = if start <= end {
         (start, end)
     } else {
@@ -343,26 +340,48 @@ fn actions(root: &Path, request: &Value) -> Result<Value, String> {
             let edits = fix
                 .edits
                 .iter()
-                .map(|edit| {
-                    json!({
-                        "start": utf16_offset(text, edit.span.start),
-                        "end": utf16_offset(text, edit.span.end),
-                        "text": edit.text,
-                    })
-                })
+                .map(|edit| (edit.span, edit.text.clone()))
                 .collect::<Vec<_>>();
             let key = format!("{}\u{0}{edits:?}", fix.title);
             if !seen.insert(key) {
                 continue;
             }
-            found.push(json!({
-                "title": fix.title,
-                "code": diagnostic.code,
-                "kind": "quickfix",
-                "edits": edits,
-            }));
+            found.push(QuickFix {
+                title: fix.title.clone(),
+                code: diagnostic.code.to_string(),
+                span: diagnostic.span,
+                edits,
+            });
         }
     }
+    found
+}
+
+/// Answers a request for quick fixes that overlap a UTF-16 range.
+fn actions(root: &Path, request: &Value) -> Result<Value, String> {
+    let module = checked_buffer(root, request)?;
+    let text = &module.parsed.source.text;
+    let start = request.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let end = request
+        .get("end")
+        .and_then(Value::as_u64)
+        .map(|end| end as usize)
+        .unwrap_or_else(|| text.encode_utf16().count());
+    let found = quick_fixes(&module, byte_offset(text, start), byte_offset(text, end))
+        .into_iter()
+        .map(|fix| {
+            json!({
+                "title": fix.title,
+                "code": fix.code,
+                "kind": "quickfix",
+                "edits": fix.edits.iter().map(|(span, new_text)| json!({
+                    "start": utf16_offset(text, span.start),
+                    "end": utf16_offset(text, span.end),
+                    "text": new_text,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(json!({"actions": found}))
 }
 

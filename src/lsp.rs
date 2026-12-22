@@ -28,6 +28,7 @@ use crate::{
     navigation::{self, Target},
     parse_file,
     paths::CanonicalPath,
+    server,
     source::{SourceFile, Span},
     syntax::{Node, SyntaxKind as K},
     types::{FunctionType, Type},
@@ -544,6 +545,9 @@ impl Server {
             "kestrel/argumentNames" => self.argument_names(params, output)?,
             "textDocument/documentSymbol" => self.document_symbols(params),
             "textDocument/definition" => self.definition(params, output)?,
+            "kestrel/goals" => self.goals_request(params, output)?,
+            "textDocument/codeAction" => self.code_actions(params, output)?,
+            "textDocument/inlayHint" => self.inlay_hints(params, output)?,
             "textDocument/documentHighlight" => self.highlight(params, output)?,
             "textDocument/hover" => self.hover(params, output)?,
             "textDocument/completion" => self.completion(params, output)?,
@@ -586,6 +590,9 @@ impl Server {
                 "referencesProvider": true,
                 "renameProvider": {"prepareProvider": true},
                 "workspaceSymbolProvider": true,
+                "codeActionProvider": {"codeActionKinds": ["quickfix"]},
+                "inlayHintProvider": true,
+                "experimental": {"kestrel/goals": true},
                 // A dot opens a member list, a brace a selective import's
                 // names and a quote a string literal. Typing a name triggers
                 // the editor's own suggestions, so no other character is worth
@@ -1090,15 +1097,185 @@ impl Server {
                 .current(&uri, output)?
                 .and_then(|snapshot| described(&snapshot)),
         };
-        Ok(found.map_or(Value::Null, |(found, span)| {
+        // Inside a proof the goal state at the cursor follows the name's own hover.
+        let goal = self
+            .checked_at(&uri, &text, offset, output)?
+            .and_then(|(snapshot, at)| goal_markdown(&server::goals_json(&snapshot.module, at)));
+        let mut parts = vec![];
+        let mut hover = json!({});
+        if let Some((found, span)) = found {
             let source = SourceFile::new(&uri, &text);
-            json!({
-                "contents": {"kind": "markdown", "value": hover_markdown(&found)},
+            parts.push(hover_markdown(&found));
+            hover = json!({
                 "range": lsp_range(&source, span),
                 // Where the documentation comes from, for an editor that links to it.
                 "kestrel": {"name": found.name, "file": found.file, "builtin": found.builtin},
-            })
+            });
+        }
+        parts.extend(goal);
+        if parts.is_empty() {
+            return Ok(Value::Null);
+        }
+        hover["contents"] = json!({"kind": "markdown", "value": parts.join("\n\n---\n\n")});
+        Ok(hover)
+    }
+
+    /// The checked snapshot a position maps into, with the offset of the position
+    /// in that snapshot. The last good check answers when the edit since then is
+    /// somewhere else, so a half-typed file keeps its goals.
+    fn checked_at(
+        &mut self,
+        uri: &str,
+        text: &str,
+        offset: usize,
+        output: &mut impl Write,
+    ) -> Result<Option<(Arc<Snapshot>, usize)>, String> {
+        if let Some(snapshot) = self.recent(uri, output)?
+            && let Some(at) = describe::mapped_offset(&snapshot.text, text, offset)
+        {
+            return Ok(Some((snapshot, at)));
+        }
+        Ok(self.current(uri, output)?.and_then(|snapshot| {
+            let at = describe::mapped_offset(&snapshot.text, text, offset)?;
+            Some((snapshot, at))
         }))
+    }
+
+    /// The proof state at the cursor, in the same fields as the daemon's `goals` op.
+    fn goals_request(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some((uri, text, offset)) = self.position(params) else {
+            return Ok(Value::Null);
+        };
+        Ok(match self.checked_at(&uri, &text, offset, output)? {
+            Some((snapshot, at)) => server::goals_json(&snapshot.module, at),
+            None => Value::Null,
+        })
+    }
+
+    /// The quick fixes of the diagnostics a range overlaps, as one workspace edit
+    /// each. A fix is tied to the diagnostics the client sent for its span.
+    fn code_actions(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some(uri) = document_uri(params) else {
+            return Ok(json!([]));
+        };
+        let Some(text) = self.text(uri) else {
+            return Ok(json!([]));
+        };
+        let source = SourceFile::new(uri, &text);
+        let Some(range) = params.and_then(|params| params.get("range")) else {
+            return Ok(json!([]));
+        };
+        let start = position_to_offset(&source, &range["start"]);
+        let end = position_to_offset(&source, &range["end"]);
+        let Some(snapshot) = self.current(uri, output)? else {
+            return Ok(json!([]));
+        };
+        if snapshot.text != text {
+            return Ok(json!([]));
+        }
+        let sent = params
+            .and_then(|params| params.get("context")?.get("diagnostics")?.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let actions = server::quick_fixes(&snapshot.module, start, end)
+            .into_iter()
+            .map(|fix| {
+                let span = lsp_range(&source, fix.span);
+                let tied = sent
+                    .iter()
+                    .filter(|diagnostic| {
+                        diagnostic["code"].as_str() == Some(fix.code.as_str())
+                            && diagnostic["range"] == span
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let edits = fix
+                    .edits
+                    .iter()
+                    .map(|(edit, new_text)| {
+                        json!({"range": lsp_range(&source, *edit), "newText": new_text})
+                    })
+                    .collect::<Vec<_>>();
+                json!({
+                    "title": fix.title,
+                    "kind": "quickfix",
+                    "diagnostics": tied,
+                    "edit": {"changes": {uri: edits}},
+                })
+            })
+            .collect::<Vec<_>>();
+        Ok(json!(actions))
+    }
+
+    /// The inferred type of each `let` binding in a range, placed after its name.
+    /// An annotated binding, and one whose value shows its type, has no hint.
+    fn inlay_hints(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some(uri) = document_uri(params) else {
+            return Ok(json!([]));
+        };
+        let Some(text) = self.text(uri) else {
+            return Ok(json!([]));
+        };
+        let source = SourceFile::new(uri, &text);
+        let Some(range) = params.and_then(|params| params.get("range")) else {
+            return Ok(json!([]));
+        };
+        let start = position_to_offset(&source, &range["start"]);
+        let end = position_to_offset(&source, &range["end"]);
+        let Some(snapshot) = self.current(uri, output)? else {
+            return Ok(json!([]));
+        };
+        if snapshot.text != text {
+            return Ok(json!([]));
+        }
+        let parsed = &snapshot.module.parsed;
+        let types = &snapshot.module.checked.binding_types;
+        let mut hints = vec![];
+        for node in parsed.root.descendants() {
+            if node.kind != K::Binding || node.child(K::TypeName).is_some() {
+                continue;
+            }
+            let Some(name) = navigation::declared_name_node(node) else {
+                continue;
+            };
+            if name.span.end < start || name.span.end > end {
+                continue;
+            }
+            let pattern = node.child(K::PatternName).map(|pattern| pattern.span);
+            let Some(ty) = [Some(node.span), Some(name.span), pattern]
+                .into_iter()
+                .flatten()
+                .find_map(|span| types.get(&span))
+            else {
+                continue;
+            };
+            if node
+                .children
+                .last()
+                .is_some_and(|value| shows_type(value, &parsed.source))
+            {
+                continue;
+            }
+            hints.push(json!({
+                "position": lsp_position(&source, name.span.end),
+                "label": format!(": {ty}"),
+                "kind": 1,
+                "paddingLeft": true,
+            }));
+        }
+        Ok(json!(hints))
     }
 
     /// The signatures the call at the cursor can take, with the parameter the
@@ -1432,6 +1609,76 @@ fn valid_name(name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The goal state of a proof as markdown: each open goal in a fenced block, then
+/// the note that says why no goal is open. `None` outside a proof.
+fn goal_markdown(state: &Value) -> Option<String> {
+    if state["theorem"].as_str().unwrap_or_default().is_empty() {
+        return None;
+    }
+    let goals = state["goals"].as_array()?;
+    let complete = state["complete"].as_bool().unwrap_or_default();
+    let admitted = state["admitted"].as_bool().unwrap_or_default();
+    let trusted = state["trusted"].as_bool().unwrap_or_default();
+    let mut parts = vec![];
+    if let Some(error) = state["error"].as_str() {
+        parts.push(error.to_owned());
+    }
+    for (index, goal) in goals.iter().enumerate() {
+        let mut block = String::new();
+        for key in ["variables", "hypotheses"] {
+            for entry in goal[key].as_array().into_iter().flatten() {
+                let name = entry[0].as_str().unwrap_or_default();
+                let ty = entry[1].as_str().unwrap_or_default();
+                block.push_str(&format!("{name} : {ty}\n"));
+            }
+        }
+        block.push_str(&format!(
+            "⊢ {}",
+            goal["target"].as_str().unwrap_or_default()
+        ));
+        let heading = if goals.len() > 1 {
+            format!("**Goal {} of {}**\n\n", index + 1, goals.len())
+        } else {
+            String::new()
+        };
+        parts.push(format!("{heading}```kestrel\n{block}\n```"));
+    }
+    if goals.is_empty() && complete {
+        parts.push(if admitted {
+            "No goals, but this proof uses `sorry`. It cannot discharge a function requirement."
+                .to_owned()
+        } else if trusted {
+            "No goals. This proof relies on a solver result without an independently checked certificate. See `kestrel check --trusted`.".to_owned()
+        } else {
+            "No goals. The proof is complete.".to_owned()
+        });
+    }
+    if trusted && !complete {
+        parts.push(
+            "This theorem relies on a trusted SMT result. See `kestrel check --trusted`."
+                .to_owned(),
+        );
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// Whether a binding's value shows its type: a literal, or a constructor call.
+fn shows_type(value: &Node, source: &SourceFile) -> bool {
+    match value.kind {
+        K::Literal => true,
+        K::Call => value
+            .children
+            .first()
+            .and_then(|callee| match callee.kind {
+                K::Name => Some(callee),
+                K::Member | K::OptionalMember => callee.children.first(),
+                _ => None,
+            })
+            .is_some_and(|head| source.slice(head.span).starts_with(char::is_uppercase)),
+        _ => false,
+    }
 }
 
 fn hover_markdown(found: &Description) -> String {
