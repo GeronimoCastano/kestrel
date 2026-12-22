@@ -92,7 +92,7 @@ pub enum SyntaxKind {
     /// `a[i]` on an Array (Q53).
     Index,
     Slice,
-    /// `a..b`, a half-open Int range. A missing bound is a Hole: `xs[2..]` and `xs[..3]`.
+    /// `a..b`, a half-open Int range. A missing bound is a Hole, which the checker refuses.
     Range,
     /// `a..=b`, a closed Int range. It includes b even when b is the largest Int.
     RangeInclusive,

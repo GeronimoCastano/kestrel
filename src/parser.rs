@@ -3324,7 +3324,7 @@ impl<'a> Parser<'a> {
 
     /// `a..b`, `a..=b`, `a..` and `..b`. A range binds looser than arithmetic and tighter than
     /// comparison, so `0..n - 1` is `0..(n - 1)`. It shares a level with shifts. A missing bound
-    /// is a Hole. The checker accepts one only inside index brackets, as in `xs[2..]`.
+    /// is a Hole, which the checker refuses with the right spelling.
     fn range_rest(&mut self, start: usize, lower: Option<Node>, records: bool) -> PResult {
         let inclusive = self.at("..=");
         let operator = self.bump().span;
@@ -3333,8 +3333,8 @@ impl<'a> Parser<'a> {
             if inclusive {
                 self.err(
                     "E_RANGE_END",
-                    "An inclusive range needs an end, as in `xs[1..=3]`.",
-                    "Write the last value after `..=`, or write `..` for an open end.",
+                    "An inclusive range needs an end, as in `1..=3`.",
+                    "Write the last value after `..=`.",
                 );
                 return Err(());
             }

@@ -2030,16 +2030,8 @@ mod construct_tests {
     #[test]
     fn ranges_stay_tight() {
         same(
-            "let r := 1..9\nlet p := 0..=9\n",
-            "let r := 1..9\nlet p := 0..=9\n",
-        );
-    }
-
-    #[test]
-    fn range_slices_and_open_ends_stay_tight() {
-        same(
-            "let a := xs[1 ..= 3]\nlet b := xs[..=n - 1]\nlet c := xs[2..]\nlet d := xs[..]\nlet e := 0 .. n\n",
-            "let a := xs[1..=3]\nlet b := xs[..=n - 1]\nlet c := xs[2..]\nlet d := xs[..]\nlet e := 0..n\n",
+            "let r := 1..9\nlet p := 0 ..= n - 1\nlet q := 0 .. n\n",
+            "let r := 1..9\nlet p := 0..=n - 1\nlet q := 0..n\n",
         );
     }
 

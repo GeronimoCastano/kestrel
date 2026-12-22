@@ -1654,22 +1654,23 @@ print((0..5).map(x => x * 2).toList())
 - The bounds are Int. A `double` bound is refused with `E_RANGE_DOUBLE`.
 - A range binds looser than `+`, `-`, `*` and `/`, and tighter than comparisons, so `0..n - 1` is `0..(n - 1)`. It shares a level with shifts, so `0..1 << 2` is `0..(1 << 2)`; write parentheses when the two mix.
 - `a..b..c` is refused with `E_RANGE_CHAIN`. Write two ranges instead.
-- An open end, such as `2..`, works only inside an index bracket. `..=` needs an end, so `3..=` is refused with `E_RANGE_END`.
+- A range needs both bounds. `2..` is refused with `E_RANGE_OPEN` and `3..=` with `E_RANGE_END`.
 
-A range inside `[` and `]` slices a value. `xs[a..b]` takes the same part as `xs.slice(a, b)`, and `xs[a..=b]` is `xs.slice(a, b + 1)`:
+A colon inside `[` and `]` slices a value. `xs[a:b]` takes the same part as `xs.slice(a, b)`, so `b` is not included:
 
 ```kestrel
 let xs := [10, 20, 30, 40, 50]
-print(xs[1..3])     // [20, 30]
-print(xs[1..=3])    // [20, 30, 40]
-print(xs[..2])      // [10, 20]
-print(xs[3..])      // [40, 50]
-print(xs[..])       // the whole list
+print(xs[1:3])     // [20, 30]
+print(xs[:2])      // [10, 20]
+print(xs[3:])      // [40, 50]
+print(xs[-2:])     // [40, 50]
+print(xs[:])       // the whole list
 ```
 
-- Negative and out-of-range bounds behave as they do in `slice`. Because `a..=b` adds one to the end, `xs[1..=-1]` is empty. Write `xs[1..]` for the rest.
-- A List, a String, Bytes and any class with `slice(start, end)` take a range slice. A String counts what `String.slice` counts. An Array has no `slice`, so a range slice of an Array is refused with `E_RANGE_SLICE`.
-- A range slice is a new value. Assigning to one is refused with `E_SLICE_ASSIGN`.
+- A List, a String, Bytes and a tensor take a slice. A String counts what `String.slice` counts. A slice of an Array is refused with `E_SLICE_TYPE`.
+- Negative and out-of-range bounds behave as they do in `slice`.
+- A slice is a new value, so you cannot assign to part of a List or String.
+- `..` makes a range and never slices. `xs[1..3]` is refused with `E_RANGE_SLICE`, and the message gives the `:` form.
 
 ## Comparing and printing enums and records
 

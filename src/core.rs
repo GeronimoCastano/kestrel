@@ -1204,7 +1204,6 @@ impl<'a> Compiler<'a> {
             K::Index => {
                 let base = self.types[module].get(&node.children[0].span);
                 let sliced = node.children[1].kind == K::Slice
-                    || matches!(node.children[1].kind, K::Range | K::RangeInclusive)
                     || node.children[1]
                         .descendants()
                         .any(|part| part.kind == K::Slice);
@@ -6648,9 +6647,6 @@ impl<'a, 'b> Builder<'a, 'b> {
             K::Group | K::Argument => self.expression(&node.children[0]),
             K::Range | K::RangeInclusive => self.range_value(node),
             K::Index => {
-                if matches!(node.children[1].kind, K::Range | K::RangeInclusive) {
-                    return self.range_slice_value(node);
-                }
                 if crate::types::is_variable(&self.ty(&node.children[0])) {
                     return self.variable_index_value(node);
                 }
@@ -6680,6 +6676,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                         return Ok(self.temporary(
                             Ty::String,
                             Rhs::Builtin("substring".into(), Ty::String, atoms),
+                            node,
+                        ));
+                    }
+                    if base == Type::named("Bytes") {
+                        return Ok(self.temporary(
+                            Ty::String,
+                            Rhs::Builtin("system.bytes.slice".into(), Ty::String, atoms),
                             node,
                         ));
                     }
@@ -11912,109 +11915,6 @@ impl<'a, 'b> Builder<'a, 'b> {
                 inclusive: node.kind == K::RangeInclusive,
             })),
         })
-    }
-    /// `xs[a..b]` runs the same code as `xs.slice(a, b)`. A missing start is 0, and a missing end
-    /// is the largest Int, which clamps to the end of the value.
-    fn range_slice_value(&mut self, node: &Node) -> Result<Value> {
-        let owner_node = &node.children[0];
-        let range = &node.children[1];
-        let base = match self.ty(owner_node) {
-            Type::Borrow(inner) | Type::StoredView(inner) => *inner,
-            other => other,
-        };
-        let owner = self.expression(owner_node)?;
-        let start = match range.children[0].kind {
-            K::Hole => Atom::Int(0),
-            _ => self.expression(&range.children[0])?.atom,
-        };
-        let stop = match range.children[1].kind {
-            K::Hole => Atom::Int(i64::MAX),
-            _ if range.kind == K::RangeInclusive => {
-                let end = self.expression(&range.children[1])?.atom;
-                self.inclusive_stop(end, node)
-            }
-            _ => self.expression(&range.children[1])?.atom,
-        };
-        if base == Type::named("Bytes") {
-            let owner = self.borrow_value(owner);
-            return Ok(self.temporary(
-                Ty::String,
-                Rhs::Builtin(
-                    "system.bytes.slice".into(),
-                    Ty::String,
-                    vec![owner.atom, start, stop],
-                ),
-                node,
-            ));
-        }
-        if base == Type::named("String") {
-            let owner = self.borrow_value(owner);
-            return Ok(self.temporary(
-                Ty::String,
-                Rhs::Builtin(
-                    "substring".into(),
-                    Ty::String,
-                    vec![owner.atom, start, stop],
-                ),
-                node,
-            ));
-        }
-        if matches!(&base, Type::Named(name, args) if name == "List" && args.len() == 1) {
-            let owner = self.borrow_value(owner);
-            let (Ty::Record(list) | Ty::Ref(list)) = owner.native else {
-                return self.unsupported(node, "this slice");
-            };
-            return Ok(self.temporary(
-                Ty::Record(list),
-                Rhs::Builtin(
-                    format!("listShape.slice.{list}"),
-                    Ty::Unit,
-                    vec![owner.atom, start, stop],
-                ),
-                node,
-            ));
-        }
-        // A class with slice(start, end) takes the two bounds as an ordinary method call.
-        let receiver = self.freeze(owner, owner_node)?;
-        let bound = |atom: Atom| Value {
-            keepalive: BTreeSet::new(),
-            native: Ty::Int,
-            atom,
-            ty: Type::named("Int"),
-            temporary: false,
-            callable: None,
-        };
-        let result = self.ty(node);
-        self.method_call(
-            receiver,
-            "slice",
-            vec![bound(start), bound(stop)],
-            result,
-            node,
-        )
-    }
-    /// The exclusive stop for `..=end`: end + 1, except that the largest Int stays itself.
-    fn inclusive_stop(&mut self, end: Atom, node: &Node) -> Atom {
-        let stop = self.local(Ty::Int, false, false);
-        let largest = self.temporary(
-            Ty::Bool,
-            Rhs::Binary("==".into(), Ty::Int, end.clone(), Atom::Int(i64::MAX)),
-            node,
-        );
-        self.code.push(Statement::If(
-            largest.atom,
-            vec![Statement::Set(
-                stop,
-                Rhs::Copy(Atom::Int(i64::MAX)),
-                self.location(node),
-            )],
-            vec![Statement::Set(
-                stop,
-                Rhs::Binary("+".into(), Ty::Int, end, Atom::Int(1)),
-                self.location(node),
-            )],
-        ));
-        Atom::Slot(stop)
     }
     /// `a[k]` on a class that has Indexable[Key, Item] reads through at(k).
     fn indexable_read(&mut self, node: &Node) -> Result<Value> {

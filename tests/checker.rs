@@ -3350,19 +3350,25 @@ fn ranges_take_whole_number_bounds_and_refuse_the_rest() {
         "function span(n : Int) : Int = (0..n - 1).map(x => x * 2).toArray().length()\nfunction last(n : Int) : Int = match (0..=n).last() { Some(v) => v, None => 0 }",
     );
     good(
-        "function parts(xs : List[Int]) : List[Int] = xs[1..=2]\nfunction head(xs : List[Int]) : List[Int] = xs[..2]\nfunction tail(xs : List[Int]) : List[Int] = xs[1..]",
+        "function parts(xs : List[Int]) : List[Int] = xs[1:3]\nfunction head(xs : List[Int]) : List[Int] = xs[:2]\nfunction tail(xs : List[Int]) : List[Int] = xs[1:]\nfunction part(data : Bytes) : Bytes = data[1:3]",
     );
     refuses("let r := 1.0..2.0", "E_RANGE_DOUBLE");
     refuses("let r := 0..1..2", "E_RANGE_CHAIN");
     refuses("let r := 2..", "E_RANGE_OPEN");
     refuses("let r := 3..=", "E_RANGE_END");
+    for slice in ["1..3", "1..=3", "1..", "..3", ".."] {
+        refuses(
+            &format!("function part(xs : List[Int]) : List[Int] = xs[{slice}]"),
+            "E_RANGE_SLICE",
+        );
+    }
     refuses(
-        "function pick(n : Int) : Int { let a := [1, 2].toArray()\n let b := a[0..1]\n 0 }",
-        "E_RANGE_SLICE",
+        "function pick(n : Int) : Int { let a := [1, 2].toArray()\n let b := a[0:1]\n 0 }",
+        "E_SLICE_TYPE",
     );
     refuses(
-        "function set(xs : List[Int]) : Int {\n    xs[0..1] = [9]\n    0\n}",
-        "E_SLICE_ASSIGN",
+        "function set(xs : List[Int]) : Int {\n    xs[0:1] = [9]\n    0\n}",
+        "E_LIST_WRITE",
     );
 }
 

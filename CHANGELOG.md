@@ -11,9 +11,9 @@ bumps the minor number.
   and Linux and WinHTTP on Windows. A request takes a timeout and a body limit.
   A redirect to another host drops the `Authorization`, `Proxy-Authorization`
   and `Cookie` headers.
-- `a..b` and `a..=b` make the same lazy range as `range`. `xs[1..3]`, `xs[..2]`
-  and `xs[3..]` slice a List, a String, Bytes or a class with
-  `slice(start, end)`.
+- `a..b` and `a..=b` make the same lazy range as `range`, so a loop can read
+  `for (i in 0..n)`. `a..=b` includes `b`.
+- `data[1:3]` slices Bytes, as it slices a List or a String.
 - List literals take conditional items and splices:
   `[title, if open { panel }, ..rows]`. `if let` and `else if` work there too.
 - Block strings: `"""` opens a string that runs over several lines and drops the

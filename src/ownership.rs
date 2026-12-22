@@ -2281,9 +2281,8 @@ impl Pass<'_> {
                 let retains_captures = self
                     .type_of(node.span)
                     .is_some_and(|ty| self.holds_dependencies(ty));
-                // A slice of a tensor, String or List is a new value, and so is `xs[a..b]`.
+                // A slice of a tensor, String, Bytes or List is a new value.
                 let tensor_copy = node.children[1].kind == K::Slice
-                    || matches!(node.children[1].kind, K::Range | K::RangeInclusive)
                     || self
                         .type_of(node.children[0].span)
                         .is_some_and(crate::types::is_tensor)

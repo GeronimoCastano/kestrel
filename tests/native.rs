@@ -6685,53 +6685,34 @@ main()
 }
 
 #[test]
-fn range_slices_match_the_slice_method() {
+fn colon_slices_match_the_slice_method() {
     prints(
         r#"
-function main() {
-    let xs := [10, 20, 30, 40, 50]
-    print(xs[1..3])
-    print(xs[1..=3])
-    print(xs[..3])
-    print(xs[2..])
-    print(xs[..])
-    print(xs[-2..])
-    print(xs[3..99])
-    print(xs[..=9223372036854775807])
-    print(xs[4..=2])
-    print(xs[0..=0])
-    print("h\u00e9llo"[1..3])
-    print("h\u00e9llo"[..=1])
-    print("hello"[-3..])
-    print(xs[1..3] == xs.slice(1, 3))
-}
-main()
-"#,
-        "[20, 30]\n[20, 30, 40]\n[10, 20, 30]\n[30, 40, 50]\n[10, 20, 30, 40, 50]\n[40, 50]\n[40, 50]\n[10, 20, 30, 40, 50]\n[]\n[10]\nél\nhé\nllo\ntrue\n",
-    );
-}
-
-#[test]
-fn range_slices_take_bytes_and_classes_with_a_slice_method() {
-    prints(
-        r#"
-class Window(public final items : List[Int]) {
-    public function slice(start : Int, stop : Int) : Window = Window(this.items.slice(start, stop))
-}
 function main() : Int or Error with Effects {
+    let xs := [10, 20, 30, 40, 50]
+    print(xs[1:3])
+    print(xs[:3])
+    print(xs[2:])
+    print(xs[:])
+    print(xs[-2:])
+    print(xs[3:99])
+    print(xs[4:2])
+    print(xs[1:3] == xs.slice(1, 3))
+    print("h\u00e9llo"[1:3])
+    print("hello"[-3:])
     let data := Bytes([0, 255, 195, 169])?
-    print(data[1..3].toHex())
-    print(data[..=1].toHex())
-    print(data[2..].toHex())
-    let w := Window([1, 2, 3, 4, 5])
-    print(w[1..3].items)
-    print(w[..=1].items)
-    print(w[3..].items)
+    print(data[1:3].toHex())
+    print(data[:1].toHex())
+    print(data[2:].toHex())
+    print(data[:].toHex())
+    print(data[1:3].toHex() == data.slice(1, 3).toHex())
+    print(data[-2:].toHex() == data.slice(-2, 4).toHex())
+    print(data[3:99].toHex() == data.slice(3, 99).toHex())
     0
 }
 let _ := main()
 "#,
-        "ffc3\n00ff\nc3a9\n[2, 3]\n[1, 2]\n[4, 5]\n",
+        "[20, 30]\n[10, 20, 30]\n[30, 40, 50]\n[10, 20, 30, 40, 50]\n[40, 50]\n[40, 50]\n[]\ntrue\nél\nllo\nffc3\n00\nc3a9\n00ffc3a9\ntrue\ntrue\ntrue\n",
     );
 }
 
