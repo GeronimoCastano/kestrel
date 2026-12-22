@@ -1245,3 +1245,298 @@ fn a_half_typed_block_string_publishes_an_unclosed_diagnostic() {
     assert_eq!(codes, ["E_UNCLOSED_STRING"]);
     assert_eq!(client.finish(), 0);
 }
+
+/// The position of the first `needle` in `text`, moved `within` characters into
+/// it. Columns count UTF-16 units, as a client counts them.
+fn position(text: &str, needle: &str, within: usize) -> Value {
+    let index = text
+        .find(needle)
+        .unwrap_or_else(|| panic!("{needle:?} is in the test text"))
+        + within;
+    let before = &text[..index];
+    let line = before.matches('\n').count();
+    let character = before.rsplit('\n').next().unwrap().encode_utf16().count();
+    json!({"line": line, "character": character})
+}
+
+/// The `(line, character)` where a location's range starts.
+fn start(location: &Value) -> (u64, u64) {
+    let start = &location["range"]["start"];
+    (
+        start["line"].as_u64().unwrap(),
+        start["character"].as_u64().unwrap(),
+    )
+}
+
+#[test]
+fn definition_finds_the_local_parameter_and_function_a_name_refers_to() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "scope.kes");
+    let text = "function twice(n : Int) : Int = n * 2\n\nfunction use(k : Int) : Int {\n    let total := twice(k)\n    total + k\n}\n";
+    client.open(&uri, text);
+    let document = json!({"uri": uri});
+    let definition = |client: &mut Client, id: u64, at: Value| {
+        let response = client.request(
+            id,
+            "textDocument/definition",
+            json!({"textDocument": document, "position": at}),
+        );
+        response["result"][0].clone()
+    };
+    // A call goes to the function, a use of a local to its `let`, and a use
+    // of a parameter to the parameter.
+    assert_eq!(
+        start(&definition(&mut client, 2, position(text, "twice(k)", 1))),
+        (0, 9)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 3, position(text, "total + k", 0))),
+        (3, 8)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 4, position(text, "+ k", 2))),
+        (2, 13)
+    );
+    let highlights = client.request(
+        5,
+        "textDocument/documentHighlight",
+        json!({"textDocument": document, "position": position(text, "total + k", 0)}),
+    );
+    assert_eq!(
+        highlights["result"].as_array().unwrap().len(),
+        2,
+        "{highlights}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn references_and_rename_follow_a_declaration_into_the_importing_file() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let shapes_uri = file_uri(&directory, "shapes.kes");
+    let main_uri = file_uri(&directory, "main.kes");
+    let shapes =
+        "public function area(s : Int) : Int = s * 2\npublic function total(s : Int) : Int = s\n";
+    let main = "import shapes.{area}\n\nlet doubled := area(4)\n";
+    client.open(&shapes_uri, shapes);
+    client.open(&main_uri, main);
+
+    let references = client.request(
+        2,
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": main_uri},
+            "position": position(main, "area(4)", 1),
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    let found = references["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{references}"));
+    assert_eq!(found.len(), 3, "{references}");
+    assert!(
+        found
+            .iter()
+            .any(|found| found["uri"] == shapes_uri.as_str())
+    );
+
+    let renamed = client.request(
+        3,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": shapes_uri},
+            "position": position(shapes, "area(s", 1),
+            "newName": "surface",
+        }),
+    );
+    let changes = renamed["result"]["changes"]
+        .as_object()
+        .unwrap_or_else(|| panic!("{renamed}"));
+    let edits = |uri: &str| {
+        changes
+            .get(uri)
+            .map_or(0, |edits| edits.as_array().unwrap().len())
+    };
+    assert_eq!(edits(&main_uri), 2, "{renamed}");
+    assert_eq!(edits(&shapes_uri), 1, "{renamed}");
+    assert_eq!(changes[&main_uri][0]["newText"], "surface");
+
+    let keyword = client.request(
+        4,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": shapes_uri},
+            "position": position(shapes, "area(s", 1),
+            "newName": "function",
+        }),
+    );
+    assert_eq!(keyword["error"]["code"], -32602, "{keyword}");
+    assert!(
+        keyword["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("keyword")
+    );
+
+    let taken = client.request(
+        5,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": shapes_uri},
+            "position": position(shapes, "area(s", 1),
+            "newName": "total",
+        }),
+    );
+    assert_eq!(taken["error"]["code"], -32602, "{taken}");
+    assert!(
+        taken["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already declared")
+    );
+
+    let whitespace = client.request(
+        6,
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": shapes_uri}, "position": position(shapes, " : Int", 1)}),
+    );
+    assert!(whitespace["result"].is_null(), "{whitespace}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn an_unsaved_file_is_the_one_its_importers_and_definitions_read() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    // The disk copy still says `area`; the editor holds `surface`.
+    let disk = directory.path().join("shapes.kes");
+    std::fs::write(&disk, "public function area(s : Int) : Int = s * 2\n").unwrap();
+    let shapes_uri = file_uri(&directory, "shapes.kes");
+    let main_uri = file_uri(&directory, "main.kes");
+    let shapes = "public function surface(s : Int) : Int = s * 2\n";
+    let main = "import shapes.{surface}\n\nlet doubled := surface(4)\n";
+    client.open(&shapes_uri, shapes);
+    client.open(&main_uri, main);
+    let response = client.request(
+        2,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": main_uri}, "position": position(main, "surface(4)", 1)}),
+    );
+    let location = &response["result"][0];
+    assert!(
+        location["uri"].as_str().unwrap().ends_with("shapes.kes"),
+        "{response}"
+    );
+    assert_eq!(start(location), (0, 16), "{response}");
+
+    let symbols = client.request(3, "workspace/symbol", json!({"query": "surf"}));
+    let names: Vec<&str> = symbols["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|symbol| symbol["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["surface"], "{symbols}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn renaming_a_local_leaves_the_same_spelled_names_in_other_functions_alone() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "locals.kes");
+    let text = "function one(a : Int) : Int {\n    let total := a + 1\n    total * 2\n}\n\nfunction two(total : Int) : Int = total\n";
+    client.open(&uri, text);
+    let renamed = client.request(
+        2,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": position(text, "total * 2", 0),
+            "newName": "sum",
+        }),
+    );
+    let edits = renamed["result"]["changes"][&uri]
+        .as_array()
+        .unwrap_or_else(|| panic!("{renamed}"));
+    let lines: Vec<u64> = edits
+        .iter()
+        .map(|edit| edit["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, vec![1, 2], "{renamed}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn record_fields_in_constructors_and_updates_rename_with_their_declaration() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "points.kes");
+    let text = "public record Point(x : Int, y : Int)\n\nlet p := Point(x = 1, y = 2)\nlet q := p.update(x = 3)\n";
+    client.open(&uri, text);
+    let references = client.request(
+        2,
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": position(text, "x = 1", 0),
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    let lines: Vec<u64> = references["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{references}"))
+        .iter()
+        .map(|found| found["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, vec![0, 2, 3], "{references}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_half_typed_file_answers_from_its_last_good_check() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "typing.kes");
+    let good = "function twice(n : Int) : Int = n * 2\n\nfunction use(k : Int) : Int = twice(k)\n";
+    client.open(&uri, good);
+    let broken = "function twice(n : Int) : Int = n * 2\n\nfunction use(k : Int) : Int = twice(k\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": broken}],
+        }),
+    );
+    let response = client.request(
+        2,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": position(broken, "twice(k", 1)}),
+    );
+    assert_eq!(start(&response["result"][0]), (0, 9), "{response}");
+    let rename = client.request(
+        3,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": position(broken, "twice(k", 1),
+            "newName": "double",
+        }),
+    );
+    assert_eq!(rename["error"]["code"], -32803, "{rename}");
+    assert!(
+        rename["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("does not parse")
+    );
+    assert_eq!(client.finish(), 0);
+}
