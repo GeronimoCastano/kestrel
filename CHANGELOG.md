@@ -4,6 +4,33 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## Unreleased
+
+- `std.http` sends HTTP and HTTPS requests: `request`, `get`, `post`, `header`
+  and a `Response` with a status, headers and a body. It uses libcurl on macOS
+  and Linux and WinHTTP on Windows. A request takes a timeout and a body limit.
+  A redirect to another host drops the `Authorization`, `Proxy-Authorization`
+  and `Cookie` headers.
+- `a..b` and `a..=b` make the same lazy range as `range`. `xs[1..3]`, `xs[..2]`
+  and `xs[3..]` slice a List, a String, Bytes or a class with
+  `slice(start, end)`.
+- List literals take conditional items and splices:
+  `[title, if open { panel }, ..rows]`. `if let` and `else if` work there too.
+- Block strings: `"""` opens a string that runs over several lines and drops the
+  indentation of its closing quotes. `r"..."` is a raw string, and `f"{x=}"`
+  prints the expression with its value.
+- Binary literals such as `0b1111_0000`, `Int.toBin()`, `Int.toHex()` and
+  `parseInt(text, radix)` for radix 2 to 36.
+- A record constructor can leave out a field that has a default. The compiler
+  accepted these defaults before and ignored them.
+- `json.decode` fills an absent field from its default, and an absent `Option`
+  field is `None`. Before, both were errors. `ignoreUnknown = true` skips keys
+  that no field has.
+- A call can read a String, a number or another copyable value from an object
+  that it also changes, as in `open(s, s.id)`. The call gets the value from
+  before the change, so `copyOf` is no longer needed there.
+- An async task can return a record in an `Error` union.
+
 ## 0.9.0 - 2026-12-21
 
 - An `if` expression may break the line before `then`, as it already could

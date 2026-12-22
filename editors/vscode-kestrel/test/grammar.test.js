@@ -13,9 +13,18 @@ assert.deepStrictEqual(grammar.repository.variables.patterns[0], {
   match: '\\b[a-z_][A-Za-z0-9_]*\\b'
 });
 
-const fstring = grammar.repository.strings.patterns.find(pattern => pattern.name === 'string.interpolated.kestrel');
-assert(fstring);
-const interpolation = fstring.patterns.find(pattern => pattern.name === 'meta.interpolation.kestrel');
+// Both `f"…"` and `f"""…"""` read their text and interpolations from one shared rule.
+const strings = grammar.repository.strings.patterns;
+const fstrings = strings.filter(pattern => pattern.name === 'string.interpolated.kestrel');
+assert.deepStrictEqual(fstrings.map(pattern => pattern.begin), ['f"""', 'f"']);
+for (const fstring of fstrings) {
+  assert.deepStrictEqual(fstring.patterns, [{ include: '#format-body' }]);
+}
+// A block form comes before the one-line form that shares its first characters.
+const begins = strings.map(pattern => pattern.begin);
+assert(begins.indexOf('"""') < begins.indexOf('"'));
+assert(begins.indexOf('r"""') < begins.indexOf('r"'));
+const interpolation = grammar.repository['format-body'].patterns.find(pattern => pattern.name === 'meta.interpolation.kestrel');
 assert(interpolation);
 assert(interpolation.patterns.some(pattern => pattern.include === 'source.kestrel'));
 assert(interpolation.beginCaptures);

@@ -178,6 +178,13 @@ const entries = [
     documentation: 'Parses decimal integer text. A bad number is an Error.'
   },
   {
+    name: 'parseInt',
+    module: 'std.core',
+    signature: 'parseInt(text : String, radix : Int) : Int or Error',
+    parameters: ['text : String', 'radix : Int'],
+    documentation: 'Parses integer text in a radix from 2 to 36, with letters in either case. A bad number or radix is an Error.'
+  },
+  {
     name: 'parseDouble',
     module: 'std.core',
     signature: 'parseDouble(text : String) : double or Error',
@@ -477,6 +484,8 @@ const entries = [
   { name: 'hasBit', receiver: 'Int', signature: 'Int.hasBit(index : Int) : Bool', parameters: ['index : Int'], documentation: 'Whether the bit at the index is one. Index 0 is the least significant bit and 63 the sign bit; an index outside 0 to 63 stops the program.' },
   { name: 'settingBit', receiver: 'Int', signature: 'Int.settingBit(index : Int) : Int', parameters: ['index : Int'], documentation: 'A copy of the number with the bit at the index set to one. The index runs from 0 to 63.' },
   { name: 'clearingBit', receiver: 'Int', signature: 'Int.clearingBit(index : Int) : Int', parameters: ['index : Int'], documentation: 'A copy of the number with the bit at the index set to zero. The index runs from 0 to 63.' },
+  { name: 'toBin', receiver: 'Int', signature: 'Int.toBin() : String', parameters: [], documentation: 'The binary digits, with no prefix. A negative number keeps its minus sign.' },
+  { name: 'toHex', receiver: 'Int', signature: 'Int.toHex() : String', parameters: [], documentation: 'The lowercase hexadecimal digits, with no prefix. A negative number keeps its minus sign.' },
   { name: 'isOdd', receiver: 'Int', signature: 'Int.isOdd() : Bool', parameters: [], documentation: 'Whether the number is not divisible by two.' },
   { name: 'abs', receiver: 'double', signature: 'double.abs() : double', parameters: [], documentation: 'The absolute value.' },
   { name: 'sqrt', receiver: 'double', signature: 'double.sqrt() : double', parameters: [], documentation: 'The square root.' },
