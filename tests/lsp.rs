@@ -1099,3 +1099,37 @@ fn a_bad_binary_digit_is_published_while_the_line_is_half_typed() {
     assert_eq!(codes, ["E_NUMBER", "E_NUMBER"]);
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn a_block_string_keeps_later_diagnostics_on_their_own_lines() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "blocks.kes");
+    client.open(
+        &uri,
+        "let s := \"\"\"\n  one\n  two\n  \"\"\"\nlet n : Int = \"x\"\n",
+    );
+    let diagnostics = client.diagnostics(&uri);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0]["code"], "E_TYPE");
+    assert_eq!(diagnostics[0]["range"]["start"]["line"], 4);
+    assert_eq!(diagnostics[0]["range"]["start"]["character"], 14);
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_half_typed_block_string_publishes_an_unclosed_diagnostic() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "half-block.kes");
+    client.open(&uri, "let s := \"\"\"\none\n");
+    let diagnostics = client.diagnostics(&uri);
+    let codes = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic["code"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, ["E_UNCLOSED_STRING"]);
+    assert_eq!(client.finish(), 0);
+}

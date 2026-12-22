@@ -1,0 +1,12 @@
+let total := 3.5
+let message := f"total is {total}"
+let price := f"price is {total:.2f}"   // a colon sets the format
+let plain := "braces stay {plain}"    // no f, so nothing is filled in
+print(f"{total=}")                     // total=3.5
+let note := """
+    Dear reader,
+      the indent comes from the closing quotes.
+    """
+print(note)                            // two lines
+let path := r"C:\temp\new"             // raw: backslashes stay
+print(path)                            // C:\temp\new
