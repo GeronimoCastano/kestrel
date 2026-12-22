@@ -9503,7 +9503,9 @@ impl Checker<'_> {
                     .map(|parameter| self.inference.resolve(&parameter.ty))
                     .or_else(|| match self.inference.resolve(&callable) {
                         Type::Overloaded(functions) => {
-                            self.pipe_argument_hint(&functions, &node.children[0], expected)
+                            let hint =
+                                self.pipe_argument_hint(&functions, &node.children[0], expected);
+                            self.adopt_hint(hint)
                         }
                         _ => None,
                     });
@@ -11138,6 +11140,18 @@ impl Checker<'_> {
         }
     }
 
+    /// A hint worked out on a copy of the inference state can name variables that only the
+    /// copy has. This gives each of them a new variable here, where the argument is checked.
+    fn adopt_hint(&mut self, hint: Option<Type>) -> Option<Type> {
+        let hint = hint?;
+        let foreign = hint
+            .variables()
+            .into_iter()
+            .filter(|variable| !self.inference.knows(*variable))
+            .collect::<BTreeSet<_>>();
+        Some(self.inference.instantiate_variables(&hint, &foreign))
+    }
+
     fn overload_argument_hint(
         &self,
         functions: &[FunctionType],
@@ -11716,7 +11730,9 @@ impl Checker<'_> {
                 })
                 .or_else(|| match &callable {
                     Type::Overloaded(functions) => {
-                        self.overload_argument_hint(functions, inputs, &arguments, index, expected)
+                        let hint = self
+                            .overload_argument_hint(functions, inputs, &arguments, index, expected);
+                        self.adopt_hint(hint)
                     }
                     _ => None,
                 });

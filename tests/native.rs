@@ -6684,6 +6684,26 @@ main()
     );
 }
 
+// The argument's hint named a type variable of a dropped inference state, which crashed the checker.
+#[test]
+fn generic_overloads_may_differ_in_their_number_of_parameters() {
+    prints(
+        r#"
+function go[S](state : S) : String = "one"
+function go[S, M](state : S, message : M) : String = "two"
+function each[T : Copy](xs : List[T], f : (T) -> Int) : String = f"each {f(xs[0])}"
+function each[T : Copy, U](xs : List[T], f : (T) -> Int, g : (T) -> U) : String = f"both {f(xs[0])}"
+print(go(1))
+print(go(1, "a"))
+print(go("a", message = 2.0))
+print(each([3, 4], x => x + 1))
+print(each([3, 4], x => x + 2, x => "s"))
+print(5 |> go)
+"#,
+        "one\ntwo\ntwo\neach 4\nboth 5\none\n",
+    );
+}
+
 #[test]
 fn colon_slices_match_the_slice_method() {
     prints(

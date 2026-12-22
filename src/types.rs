@@ -567,6 +567,10 @@ impl Inference {
         self.bindings.push(None);
         Type::Variable(id)
     }
+    /// Whether this state made the variable, rather than a copy that was dropped.
+    pub fn knows(&self, variable: usize) -> bool {
+        variable < self.bindings.len()
+    }
     pub fn resolve(&self, ty: &Type) -> Type {
         ty.map(&mut |t| {
             if let Type::Variable(id) = t {
