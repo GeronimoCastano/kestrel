@@ -1,9 +1,10 @@
 # Language server
 
 `kestrel lsp` speaks the Language Server Protocol over standard input and
-output, so any LSP client gives you diagnostics, formatting, an outline, hover
-and completion. It runs the same checker as `kestrel check`, which means the
-editor reports what the command line reports.
+output, so any LSP client gets diagnostics, formatting, an outline, hover,
+completion, go to definition, references, rename and the proof state at the
+cursor. It runs the same checker as `kestrel check`, so the editor reports what
+the command line reports.
 
 This is a second server. `kestrel serve` keeps the one-JSON-per-line protocol
 the VS Code extension used before it moved, and still answers the extension's
@@ -32,6 +33,14 @@ client starts the process in.
 | `textDocument/hover` | A signature and its `///` documentation |
 | `textDocument/completion` | Keywords, known names, import paths and exports, and members after a dot |
 | `textDocument/signatureHelp` | Callable signatures and the callee's `///` documentation |
+| `textDocument/definition` | The declaration of the name under the cursor, in this file or another |
+| `textDocument/references` | Every use of the name in the package, with the declaration when asked |
+| `textDocument/documentHighlight` | The uses of the name in this file |
+| `textDocument/prepareRename`, `textDocument/rename` | The name's range, then an edit that renames it across the package |
+| `workspace/symbol` | Top-level declarations across the package whose names contain the query |
+| `textDocument/codeAction` | Quick fixes the checker attaches to the diagnostics in a range |
+| `textDocument/inlayHint` | The inferred type of each `let` binding, after its name |
+| `kestrel/goals` | The proof state at a position, in the fields of the `goals` op |
 | `shutdown`, `exit` | Stops answering, then ends the process with status 0 |
 
 The server answers a request it does not implement with `Method not found`, and
@@ -52,6 +61,12 @@ The capabilities it advertises:
   gets a flat `SymbolInformation` list.
 - `hoverProvider` and `completionProvider`, triggered by `.`, `(`, `,`, `"`
   and `{`, and `signatureHelpProvider`, triggered by `(` and `,`.
+- `definitionProvider`, `referencesProvider`, `documentHighlightProvider` and
+  `workspaceSymbolProvider`.
+- `renameProvider` with `prepareProvider`, so a client asks for the name's range
+  before it asks for the edit.
+- `codeActionProvider` with the `quickfix` kind, and `inlayHintProvider`.
+- `experimental`, with `kestrel/goals` set to `true`.
 
 ## Diagnostics
 
@@ -119,9 +134,67 @@ The server does not check a buffer with a syntax error, because the checker
 needs a complete program. Two exceptions keep working on a half-written buffer:
 completion inside an import statement needs only the text, and completion after
 a dot checks a copy with a placeholder name after the dot, which leaves the
-receiver where it was and gives the checker a complete program to read. Hover
-and the rest of completion wait until the syntax closes again, while formatting
-and the outline keep working.
+receiver where it was and gives the checker a complete program to read. Completion
+waits until the syntax closes again. Hover, go to definition and the proof state
+use the last buffer that parsed, as long as the edit since then leaves the name
+under the cursor alone. Formatting and the outline keep working.
+
+## Navigation
+
+Go to definition, references and highlight read the checker's own records. They
+follow a local, a parameter, a function (the overload a call chose), a method, a
+field, an enum case in a pattern, a record field in a constructor or an update, a
+named argument, a type, an import and a module name. A theorem that a tactic
+names, and a hypothesis a proof uses, resolve the same way.
+
+A declaration in another file opens that file. A name from the standard library
+has no file on disk, so definition returns nothing for it.
+
+References search the package: every `.kes` file under the `--root` folder. The
+search skips hidden folders, `target`, `node_modules` and `build`. An open file
+counts with its unsaved text, and so does every file that imports it.
+
+Rename changes the declaration and every use across the package. It refuses:
+
+- a name that is not an identifier, or that is a keyword;
+- a name already declared at the top level of the declaring file;
+- a file in the package that does not parse;
+- a declaration outside the package folder, or in the standard library;
+- an edit that gives a renamed file an error it did not have before.
+
+Overloads of one top-level function rename together. A local rename touches only
+that local, so another function that uses the same spelling keeps its name.
+
+Workspace symbols lists top-level declarations across the package whose names
+contain the query, up to 500. A client that cancels a package-wide request with
+`$/cancelRequest` stops the search at the next file.
+
+## Proofs
+
+Hover inside a `by { ... }` block shows the goal state at the cursor. Each open
+goal lists its variables and hypotheses, then its target after `⊢`. A finished
+proof says `No goals. The proof is complete.` A proof that uses `sorry` says so,
+and so does a proof that relies on a solver result with no checked certificate.
+A name hover keeps its signature and documentation, then shows the goal state.
+
+The `kestrel/goals` request answers the fields of the daemon's `goals` op:
+`theorem`, `goals`, `cases`, `error`, `complete`, `admitted`, `trusted`,
+`trustReasons` and `inTheorem`. It takes a text document position. `complete`
+describes the whole proof, not only the step under the cursor.
+
+Code actions offer the fixes the checker attaches to the diagnostics in the
+requested range, such as adding the missing case to a `match`. Each action
+carries one workspace edit and the diagnostics the client sent for its span. An
+action appears only while the buffer matches the text the checker read.
+
+Inlay hints show the inferred type of each `let` binding, after its name. A
+binding gets no hint when it has an annotation, or when its value shows the type
+by itself: a literal, or a call that starts with a capital letter, such as
+`Point(x = 1, y = 2)`.
+
+In a proof, a theorem named in a tactic, such as `rw [plusSame]`, goes to its
+declaration. A hypothesis or a parameter goes to the place that bound it: the
+header, a `have`, or an `intro`.
 
 ## Neovim
 
@@ -171,3 +244,106 @@ What the client gives you with no further configuration:
 
 An outline plugin such as Aerial or Trouble reads the same
 `textDocument/documentSymbol` request.
+
+### Goal state in a split
+
+This snippet shows the proof state in a split below the window. It asks
+`kestrel/goals` 150 ms after the cursor stops.
+
+```lua
+local goals_win, goals_buf
+local timer = vim.uv.new_timer()
+
+local function draw(state)
+  local lines = {}
+  if state.error then table.insert(lines, state.error) end
+  local goals = state.goals or {}
+  for index, goal in ipairs(goals) do
+    table.insert(lines, ("Goal %d of %d"):format(index, #goals))
+    for _, pair in ipairs(goal.variables) do table.insert(lines, pair[1] .. " : " .. pair[2]) end
+    for _, pair in ipairs(goal.hypotheses) do table.insert(lines, pair[1] .. " : " .. pair[2]) end
+    table.insert(lines, "⊢ " .. goal.target)
+    table.insert(lines, "")
+  end
+  if state.complete and #goals == 0 then table.insert(lines, "No goals. The proof is complete.") end
+  if #lines == 0 then lines = { "No proof at the cursor." } end
+
+  if not (goals_buf and vim.api.nvim_buf_is_valid(goals_buf)) then
+    goals_buf = vim.api.nvim_create_buf(false, true)
+  end
+  if not (goals_win and vim.api.nvim_win_is_valid(goals_win)) then
+    local here = vim.api.nvim_get_current_win()
+    vim.cmd("botright 12split")
+    goals_win = vim.api.nvim_get_current_win()
+    vim.api.nvim_win_set_buf(goals_win, goals_buf)
+    vim.api.nvim_set_current_win(here)
+  end
+  vim.api.nvim_buf_set_lines(goals_buf, 0, -1, false, lines)
+end
+
+local function ask()
+  local client = vim.lsp.get_clients({ name = "kestrel", bufnr = 0 })[1]
+  if not client then return end
+  local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+  client:request("kestrel/goals", params, function(err, state)
+    if not err then vim.schedule(function() draw(state or {}) end) end
+  end, 0)
+end
+
+vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+  pattern = "*.kes",
+  callback = function()
+    timer:stop()
+    timer:start(150, 0, vim.schedule_wrap(ask))
+  end,
+})
+```
+
+## Helix
+
+Helix reads its language servers from `~/.config/helix/languages.toml`:
+
+```toml
+[[language]]
+name = "kestrel"
+scope = "source.kestrel"
+file-types = ["kes"]
+language-servers = ["kestrel-lsp"]
+
+[language-server.kestrel-lsp]
+command = "kestrel"
+args = ["lsp"]
+```
+
+Helix starts the server in the folder it opened from. To name the package folder,
+add `"--root", "/path/to/project"` to `args`. Highlighting needs a tree-sitter
+grammar registered under the `scope` name, which this page does not cover. The
+server does not need one.
+
+## Zed
+
+Zed starts a server only for a language it knows, so `.kes` files need a Kestrel
+language first. An extension that declares one for the `kes` suffix provides it.
+Then point the server at the binary in `settings.json`:
+
+```json
+{
+  "lsp": {
+    "kestrel": {
+      "binary": {
+        "path": "kestrel",
+        "arguments": ["lsp"]
+      }
+    }
+  },
+  "languages": {
+    "Kestrel": {
+      "language_servers": ["kestrel"]
+    }
+  }
+}
+```
+
+Add `"--root", "/path/to/project"` to `arguments` to name the package folder. If
+the server does not start, check the key names against Zed's current docs for
+language servers.
