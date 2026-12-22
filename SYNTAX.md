@@ -120,6 +120,16 @@ scaled(scale = 3.0, 2.0)     // error: positional arguments come first
 ```
 
 - A call names an argument with `=`. A default value sits in the parameter list.
+- A record field can have a default too. A constructor call leaves out a field
+  that has one, and the field takes its default:
+
+```kestrel
+record Post(id : String, liked : Bool = false, title : String = "untitled")
+
+let post := Post("a", title = "Hello")
+print(post.liked)                    // false
+print(post.title)                    // Hello
+```
 
 ## Numbers
 

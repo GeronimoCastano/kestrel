@@ -148,9 +148,10 @@ print(p.x + p.y)
 ```
 
 Without an expected type the compiler reports `E_JSON_TARGET` and asks for the
-annotation. Decoding is strict. A missing field, an unknown field, a wrong JSON
-kind, a number out of range for `Int`, a string that is not a number for `Int`,
-and malformed text each return a `RuntimeError.Message` error.
+annotation. A field that the object lacks takes its declared default, and an
+`Option` field that the object lacks is `None`. Any other missing field, a wrong
+JSON kind, a number out of range for `Int`, a string that is not a number for
+`Int`, and malformed text each return a `RuntimeError.Message` error.
 
 ```kestrel
 let bad : Point or Error := json.decode("{\"x\": 1}")
@@ -162,6 +163,26 @@ print(match bad {
 
 ```text
 JSON: Point is missing field "y".
+```
+
+A key that no field has is an error by default. The optional `ignoreUnknown`
+argument skips such keys instead, at every level of the object, including
+objects inside lists and options.
+
+| Argument | Meaning |
+|---|---|
+| `ignoreUnknown : Bool` | `true` skips keys that no field has. Defaults to `false`. |
+
+```kestrel
+record Pair(x : Int, y : Int = 0)
+
+let loose : Pair or Error := json.decode("{\"x\": 1, \"z\": 2}", ignoreUnknown = true)
+let p := loose?
+print(p.x + p.y)
+```
+
+```text
+1
 ```
 
 ## The JSON form of each type
