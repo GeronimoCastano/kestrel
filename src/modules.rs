@@ -736,16 +736,31 @@ impl Loader {
             .as_ref()
             .filter(|(overlay, _)| overlay == path)
             .map(|(_, name)| name.clone());
-        Ok(parse_file(
-            if let Some(name) = overlay {
-                name
-            } else if session.is_some() {
-                "<session>".into()
-            } else {
-                path.display().to_string()
-            },
-            source,
-        ))
+        let name = if let Some(name) = overlay {
+            name
+        } else if session.is_some() {
+            "<session>".into()
+        } else {
+            path.display().to_string()
+        };
+        // A hot build rewrites its entry file. A file it cannot rewrite is checked as
+        // written, with the reason reported as a diagnostic on the file.
+        if crate::hot::enabled() && self.entry.as_deref() == Some(path) {
+            return Ok(match crate::hot::rewrite(&source) {
+                Ok(rewritten) => parse_file(name, rewritten),
+                Err(message) => {
+                    let mut parsed = parse_file(name, source);
+                    parsed.diagnostics.push(
+                        Diagnostic::new("E_HOT_RUN", message, crate::source::Span::new(0, 0))
+                            .with_hint(
+                                "Hot reload keeps the state of the top-level run(...) call.",
+                            ),
+                    );
+                    parsed
+                }
+            });
+        }
+        Ok(parse_file(name, source))
     }
 
     /// The folder one module's `fs.resource` paths are relative to: its package's

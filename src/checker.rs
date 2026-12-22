@@ -57,6 +57,9 @@ pub struct Checked {
     /// `json.encode` and `json.decode` calls, with the value type the compiler
     /// writes a traversal for. Entries name the call expression.
     pub(crate) json_targets: BTreeMap<Span, Type>,
+    /// The fields of each hot-reload state (see `hot.rs`), by the span of its restore or
+    /// save call. A field with a reason cannot be kept, and the reason says why.
+    pub(crate) hot_fields: BTreeMap<Span, Vec<crate::hot::HotField>>,
     /// Every path declared by `fs.resource` and found under the package folder,
     /// deduplicated. The manifest and the generated C read this set.
     pub resources: BTreeSet<String>,
@@ -559,6 +562,7 @@ pub(crate) fn check_in(
             python: BTreeMap::new(),
             c_callback_values: BTreeMap::new(),
             json_targets: BTreeMap::new(),
+            hot_fields: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_calls: BTreeMap::new(),
             environment: imports,
@@ -607,6 +611,7 @@ pub(crate) fn check_in(
     }
     checker.finish_to_array();
     checker.finish_json();
+    checker.finish_hot_calls();
     let expression_types: Vec<(Span, Type)> = std::mem::take(&mut checker.expression_types)
         .into_iter()
         .map(|(span, ty)| (span, checker.inference.resolve(&ty)))
@@ -837,6 +842,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
             .collect(),
         c_callback_values: checker.c_callback_values,
         json_targets: checker.json_targets,
+        hot_fields: checker.hot_fields,
         resources: checker.resources,
         resource_calls: checker.resource_calls,
         environment: checker.environment,
@@ -1240,6 +1246,10 @@ struct Checker<'a> {
     json_calls: Vec<(Span, bool, Type)>,
     /// The value type of each accepted JSON call, by call span.
     json_targets: BTreeMap<Span, Type>,
+    /// The hot-reload restore and save calls: the call, whether it restores, and the state type.
+    hot_calls: Vec<(Span, bool, Type)>,
+    /// The fields of each hot-reload state, by the span of its call.
+    hot_fields: BTreeMap<Span, Vec<crate::hot::HotField>>,
     /// The folder `fs.resource` paths are relative to, when one is known.
     resource_root: Option<std::path::PathBuf>,
     /// Every accepted `fs.resource` path, deduplicated.
@@ -1380,6 +1390,8 @@ impl<'a> Checker<'a> {
             static_fields: BTreeMap::new(),
             json_calls: Vec::new(),
             json_targets: BTreeMap::new(),
+            hot_calls: Vec::new(),
+            hot_fields: BTreeMap::new(),
             resource_root: None,
             resources: BTreeSet::new(),
             resource_calls: BTreeMap::new(),
@@ -3414,6 +3426,15 @@ impl<'a> Checker<'a> {
             let mut symbol = self.symbol(ty, Visibility::Public);
             symbol.reference = Some(Reference::Builtin(format!("std.core.{name}")));
             self.environment.values.entry(name.into()).or_insert(symbol);
+        }
+        // The hot-reload builtins exist only in hot builds, so a normal program never sees
+        // their names.
+        if crate::hot::enabled() {
+            for (name, ty) in crate::hot::builtin_types() {
+                let mut symbol = self.symbol(ty, Visibility::Public);
+                symbol.reference = Some(Reference::Builtin(format!("std.core.{name}")));
+                self.environment.values.entry(name.into()).or_insert(symbol);
+            }
         }
     }
     /// Registers each type a file declares, with an empty definition.
@@ -13188,6 +13209,17 @@ impl Checker<'_> {
             Callable::Builtin(name) if name == "std.json.decode" => {
                 (false, call.type_arguments.get("T").cloned())
             }
+            // A hot-reload call keeps the fields of its state that have a JSON form, so it is
+            // checked field by field in `finish_hot_calls` rather than as a whole.
+            Callable::Builtin(name)
+                if name == crate::hot::RESTORE_BUILTIN || name == crate::hot::SAVE_BUILTIN =>
+            {
+                let restores = name == crate::hot::RESTORE_BUILTIN;
+                let ty = call.type_arguments.get("T").cloned();
+                self.hot_calls
+                    .push((node.span, restores, ty.unwrap_or(Type::Invalid)));
+                return;
+            }
             _ => return,
         };
         self.json_calls
@@ -13323,6 +13355,86 @@ impl Checker<'_> {
         }
     }
 
+    /// Checks the hot-reload calls of a hot build. Their state must be a class, and each of
+    /// its fields is checked on its own: a field with a JSON form is kept, and any other field
+    /// keeps its fresh value, with the reason it has no form recorded for the report.
+    fn finish_hot_calls(&mut self) {
+        for (span, restores, ty) in std::mem::take(&mut self.hot_calls) {
+            let ty = self.inference.resolve(&ty);
+            if ty == Type::Invalid {
+                continue;
+            }
+            let Type::Named(name, args) = &ty else {
+                self.diagnostics.push(crate::hot::state_error(&ty, span));
+                continue;
+            };
+            let Some(definition) = self.environment.definitions.get(name) else {
+                self.diagnostics.push(crate::hot::state_error(&ty, span));
+                continue;
+            };
+            if definition.kind != K::Class {
+                self.diagnostics.push(crate::hot::state_error(&ty, span));
+                continue;
+            }
+            let fields: Vec<crate::hot::HotField> = self
+                .hot_class_fields(name, args)
+                .into_iter()
+                .map(|(field, field_ty)| {
+                    let reason = self
+                        .json_form(&field_ty, !restores, &mut BTreeSet::new())
+                        .err();
+                    (field, reason)
+                })
+                .collect();
+            self.json_targets.insert(span, ty.clone());
+            self.hot_fields.insert(span, fields);
+        }
+    }
+
+    /// The fields a hot state class holds, its ancestors' fields first, as the runtime layout puts
+    /// them. Each field's type has the type arguments of the class that declares it applied.
+    fn hot_class_fields(&self, name: &str, args: &[Type]) -> Vec<(String, Type)> {
+        let mut chain: Vec<(&Definition, BTreeMap<String, Type>)> = vec![];
+        let mut seen = BTreeSet::new();
+        let mut current = (name.to_owned(), args.to_vec());
+        while seen.insert(current.0.clone()) {
+            let Some(definition) = self.environment.definitions.get(&current.0) else {
+                break;
+            };
+            let substitutions: BTreeMap<String, Type> = definition
+                .parameters
+                .iter()
+                .cloned()
+                .zip(current.1.iter().cloned())
+                .collect();
+            let parent = match &definition.parent {
+                Some(Type::Named(parent, parent_args)) if parent.as_str() != "Object" => Some((
+                    parent.clone(),
+                    parent_args
+                        .iter()
+                        .map(|arg| arg.replace_parameters(&substitutions))
+                        .collect::<Vec<Type>>(),
+                )),
+                _ => None,
+            };
+            chain.push((definition, substitutions));
+            match parent {
+                Some(next) => current = next,
+                None => break,
+            }
+        }
+        chain
+            .iter()
+            .rev()
+            .flat_map(|(definition, substitutions)| {
+                definition
+                    .fields
+                    .iter()
+                    .map(move |(field, ty)| (field.clone(), ty.replace_parameters(substitutions)))
+            })
+            .collect()
+    }
+
     /// Why a value of this type has no JSON form, or `Ok` when it has one.
     fn json_form(
         &self,
@@ -13334,6 +13446,10 @@ impl Checker<'_> {
             Type::Named(name, args) => match name.as_str() {
                 "Int" | "Nat" | "double" | "Bool" | "String" if args.is_empty() => Ok(()),
                 "Option" | "List" | "Set" if args.len() == 1 => {
+                    self.json_form(&args[0], encode, seen)
+                }
+                // A hot build also keeps an Array, which a normal program's JSON refuses.
+                "Array" if args.len() == 1 && crate::hot::enabled() => {
                     self.json_form(&args[0], encode, seen)
                 }
                 "Map" if args.len() == 2 => {
@@ -13380,7 +13496,9 @@ impl Checker<'_> {
         let Some(definition) = self.environment.definitions.get(name) else {
             return Err(format!("`{ty}`"));
         };
-        if definition.kind != K::Enum && !definition.record {
+        // A hot build also keeps the fields of a class: they are what the snapshot holds.
+        let kept_class = crate::hot::enabled() && definition.kind == K::Class;
+        if definition.kind != K::Enum && !definition.record && !kept_class {
             return Err(format!("the class `{ty}`"));
         }
         let substitutions = definition

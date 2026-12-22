@@ -808,7 +808,7 @@ impl Builder<'_, '_> {
                 let list = self.json_list(json_native, items, node)?;
                 self.json_array_node(list, node)
             }
-            LayoutKind::List(_) => {
+            LayoutKind::List(_) | LayoutKind::Array(_) => {
                 let (list_id, _) = self.json_list_layout(node)?;
                 let mut output = self.json_dynamic_list(node)?;
                 self.for_each(value, node, |builder, item, _| {
@@ -970,6 +970,9 @@ impl Builder<'_, '_> {
             LayoutKind::Tuple => self.json_decode_tuple(source, id, json, union, node),
             LayoutKind::List(element) => {
                 self.json_decode_list(source, element, json, union, node)
+            }
+            LayoutKind::Array(element) => {
+                self.json_decode_array(source, id, element, json, union, node)
             }
             LayoutKind::Map(info) if info.style == MapStyle::Map => {
                 self.json_decode_map(source, id, &info, json, union, node)
