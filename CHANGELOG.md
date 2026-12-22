@@ -16,6 +16,11 @@ bumps the minor number.
   A field with a default becomes an option such as `--port 9000`, and a field with
   none becomes a required word. `--help` prints a page made from the record and its
   comments. `args.decode` reads a list of words, and `args.help` returns the page.
+- A runtime stop, such as a division by zero, prints the calls that led to it, one
+  `called from FILE:LINE:COL NAME` line for each. `kestrel run`, `kestrel test` and
+  `kestrel build --hot` do this, and `kestrel build --trace` adds it to a plain
+  build. `--no-trace` turns it off. A program that spends its time on tiny recursive
+  calls runs slower with traces on.
 - `std.http` sends HTTP and HTTPS requests: `request`, `get`, `post`, `header`
   and a `Response` with a status, headers and a body. It uses libcurl on macOS
   and Linux and WinHTTP on Windows. A request takes a timeout and a body limit.

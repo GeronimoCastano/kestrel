@@ -191,7 +191,7 @@ let quotient := 7.checkedDivide(0)     // Int or Error
 ```
 
 - `Int` is 64-bit and fast. `BigInt` holds numbers of any size.
-- Overflow and division by zero stop the program. The `checked` versions return `Int or Error`.
+- Overflow and division by zero stop the program. The `checked` versions return `Int or Error`. The stop prints the calls that led to it; see Failures.
 
 ### Bases
 
@@ -686,6 +686,8 @@ function totalOrZero(a : String) : Int = match parse(a) {
 - The claim of a proof parameter must follow from the facts on the caller's path. A `while` loop's condition is a fact in its body until a call changes the stack, so a second `pop(h)` in the same body is refused.
 - `match` handles both cases. A name pattern catches the value case.
 - Enum cases are written bare when the type is clear from context. The type name is added only when two enums share a case name.
+- A runtime stop prints its message and expression, then one `called from FILE:LINE:COL NAME` line for each call that led to it, innermost first. `run` and `test` print these by default, and so does `build --hot`. `build --trace` turns them on for a plain build, and `--no-trace` turns them off.
+- A trace shows the 12 innermost and 4 outermost calls. `... N more calls` stands for the calls between them, and calls from one place collapse into `(N times)`. A task ends with `in a task started at FILE:LINE:COL`. A stack overflow ends the program without a trace.
 
 ### Error-handling regions
 

@@ -233,6 +233,8 @@ fn build(root: &Path, request: &Value) -> Result<Value, String> {
                     })
                     .collect::<String>()
             })?;
+            // The preview is a development build, so it keeps the trace of a runtime stop.
+            program.trace = true;
             program.c_libraries = crate::native::link_libraries(project, vec![]);
             crate::native::build_quickly(&program, &output)
         })
