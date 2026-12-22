@@ -192,7 +192,7 @@ pub(crate) fn lex_range(text: &str, start: usize, end: usize) -> Lexed {
             c if "(){}[],:;.@?+-*/%&|^!~=<>∈⊆→∧∨¬∀∃∅₀".contains(c) => {
                 const PAIRS: &[&str] = &[
                     ":=", "=>", "->", "|>", "==", "!=", "<=", ">=", "&&", "||", "**", "<<", ">>",
-                    "..", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=",
+                    "..=", "..", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=",
                 ];
                 if let Some(pair) = PAIRS.iter().find(|pair| text[i..end].starts_with(**pair)) {
                     i += pair.len();

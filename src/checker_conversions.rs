@@ -132,8 +132,10 @@ impl Checker<'_> {
                     );
                     return Some(Type::Invalid);
                 }
-                let known_length =
-                    (ungroup(input).kind == K::List).then(|| ungroup(input).children.len() as u64);
+                // A spread or a conditional item does not fix the count of a literal's items.
+                let known_length = (ungroup(input).kind == K::List
+                    && !ungroup(input).list_has_forms())
+                .then(|| ungroup(input).children.len() as u64);
                 let shape = if ordered.len() == 2 {
                     let written = ordered[1].2;
                     let ty = self.infer(written, None);

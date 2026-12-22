@@ -6661,6 +6661,96 @@ print(seen)
 }
 
 #[test]
+fn range_operators_run_like_the_range_builtin() {
+    prints(
+        r#"
+function main() {
+    for (i in 0..3) { print(i) }
+    for (i in 0..=3) { print(i) }
+    for (i in 5..3) { print("never") }
+    for (i in 5..=4) { print("never") }
+    for (i in 9223372036854775806..=9223372036854775807) { print(i) }
+    let n := 4
+    for (i in 0..n - 1) { print(i) }
+    print((0..5).map(x => x * 2).toList())
+    print((0..=4).filter(x => x % 2 == 0).toList())
+    print([x * x for x in 1..=3])
+    let r := 2..5
+    print(r.map(x => x + 100).toList())
+}
+main()
+"#,
+        "0\n1\n2\n0\n1\n2\n3\n9223372036854775806\n9223372036854775807\n0\n1\n2\n[0, 2, 4, 6, 8]\n[0, 2, 4]\n[1, 4, 9]\n[102, 103, 104]\n",
+    );
+}
+
+#[test]
+fn range_slices_match_the_slice_method() {
+    prints(
+        r#"
+function main() {
+    let xs := [10, 20, 30, 40, 50]
+    print(xs[1..3])
+    print(xs[1..=3])
+    print(xs[..3])
+    print(xs[2..])
+    print(xs[..])
+    print(xs[-2..])
+    print(xs[3..99])
+    print(xs[..=9223372036854775807])
+    print(xs[4..=2])
+    print(xs[0..=0])
+    print("h\u00e9llo"[1..3])
+    print("h\u00e9llo"[..=1])
+    print("hello"[-3..])
+    print(xs[1..3] == xs.slice(1, 3))
+}
+main()
+"#,
+        "[20, 30]\n[20, 30, 40]\n[10, 20, 30]\n[30, 40, 50]\n[10, 20, 30, 40, 50]\n[40, 50]\n[40, 50]\n[10, 20, 30, 40, 50]\n[]\n[10]\nél\nhé\nllo\ntrue\n",
+    );
+}
+
+#[test]
+fn range_slices_take_bytes_and_classes_with_a_slice_method() {
+    prints(
+        r#"
+class Window(public final items : List[Int]) {
+    public function slice(start : Int, stop : Int) : Window = Window(this.items.slice(start, stop))
+}
+function main() : Int or Error with Effects {
+    let data := Bytes([0, 255, 195, 169])?
+    print(data[1..3].toHex())
+    print(data[..=1].toHex())
+    print(data[2..].toHex())
+    let w := Window([1, 2, 3, 4, 5])
+    print(w[1..3].items)
+    print(w[..=1].items)
+    print(w[3..].items)
+    0
+}
+let _ := main()
+"#,
+        "ffc3\n00ff\nc3a9\n[2, 3]\n[1, 2]\n[4, 5]\n",
+    );
+}
+
+#[test]
+fn range_precedence_groups_arithmetic_inside_the_bounds() {
+    prints(
+        r#"
+function main() {
+    let n := 3
+    for (i in 1..1 + 2) { print(i) }
+    for (i in 0..n * 2) { print(i) }
+}
+main()
+"#,
+        "1\n2\n0\n1\n2\n3\n4\n5\n",
+    );
+}
+
+#[test]
 fn to_array_copies_a_list_or_lazy_traversal_once_into_an_array() {
     prints(
         r#"
@@ -9777,5 +9867,150 @@ swap(s, s.n)
 print("ok")
 "#,
         "kept\nok\n",
+    );
+}
+
+#[test]
+fn list_items_check_conditions_in_place_and_splice_iterables() {
+    prints(
+        r#"
+function main() {
+    let xs := [1, 2]
+    let n := 3
+    print([if n > 1 { ..xs }, 0])
+    print([if n > 5 { ..xs } else if n > 2 { 7 }, 1])
+    print([if n > 1 { if n > 2 { 8 } }, 9])
+    let empty : List[Int] = [if false { 1 }]
+    print(empty)
+    print([..xs, if n == 3 { 5 }, ..[if false { 9 }, 6]])
+    print([..(0..3).map(x => x * 10), ..xs.map(x => x + 1)])
+    let s := Set(1, 2)
+    let all := [..s, 3]
+    print(all.length())
+    print(Array([..xs, if n > 1 { 3 }]).length())
+    match xs { [head, ..rest] => print(head + rest.length()), _ => print(0) }
+}
+main()
+"#,
+        "[1, 2, 0]\n[7, 1]\n[8, 9]\n[]\n[1, 2, 5, 6]\n[0, 10, 20, 2, 3]\n3\n3\n2\n",
+    );
+}
+
+#[test]
+fn list_items_with_whole_if_else_stay_one_item() {
+    prints(
+        r#"
+function main() {
+    let n := 2
+    print([if n > 1 { 5 } else { 6 }, 7])
+    print([if n > 1 then 7 else 8])
+    print([if n == 5 { 1 } else if n == 6 { 2 } else { 3 }, 4])
+    print([if n == 1 { 1 } else if n == 2 { 2 } else if n == 3 { 3 }])
+    print([0, if n == 0 { 10 }, if n < 0 { 20 }, 30])
+}
+main()
+"#,
+        "[5, 7]\n[7]\n[3, 4]\n[2]\n[0, 30]\n",
+    );
+}
+
+#[test]
+fn list_items_bind_if_let_patterns_and_skip_none() {
+    prints(
+        r#"
+function main() {
+    let maybe : Option[Int] = Some(4)
+    print([if let Some(v) := maybe { v * 2 }, 1])
+    let none : Option[Int] = None
+    print([if let Some(v) := none { v }, 9])
+    print([if let Some(v) := none { v } else if maybe.isSome() { 100 }])
+    print([if let Some(v) := maybe { v } else if false { 100 }])
+}
+main()
+"#,
+        "[8, 1]\n[9]\n[100]\n[4]\n",
+    );
+}
+
+#[test]
+fn list_items_evaluate_once_in_order_and_skip_untaken_branches() {
+    prints(
+        r#"
+function note(x : Int) : Int with Effects {
+    print(x)
+    x
+}
+function main() {
+    let log := [note(1), if note(2) > 0 { note(3) }, if note(0) > 0 { note(4) }, note(5)]
+    print(log)
+}
+main()
+"#,
+        "1\n2\n3\n0\n5\n[1, 3, 5]\n",
+    );
+}
+
+#[test]
+fn list_items_question_marks_propagate_out_of_the_function() {
+    prints(
+        r#"
+function parse(s : String) : Int or Error = parseInt(s)
+function pair(a : String, b : String) : List[Int] or Error = [parse(a)?, if a == b { parse(b)? }]
+function show(a : String, b : String) : Int or Error with Effects {
+    print(pair(a, b)?)
+    0
+}
+function main() : void with Effects {
+    let _ := show("1", "1")
+    let _ := show("1", "2")
+    let _ := show("x", "1")
+    print("end")
+}
+main()
+"#,
+        "[1, 1]\n[1]\nend\n",
+    );
+}
+
+#[test]
+fn list_splices_of_class_elements_share_the_items() {
+    prints(
+        r#"
+class Crate(public final v : Int)
+function main() {
+    let crates := [Crate(1), Crate(2)]
+    let more := [..crates, Crate(3)]
+    for (c in more) { print(c.v) }
+    for (c in crates) { print(c.v) }
+    let mixed := [if crates.length() > 1 { Crate(4) }, ..crates]
+    for (c in mixed) { print(c.v) }
+}
+main()
+"#,
+        "1\n2\n3\n1\n2\n4\n1\n2\n",
+    );
+}
+
+#[test]
+fn list_items_move_class_values_into_the_list_once() {
+    prints(
+        r#"
+class Crate(public final v : Int)
+function main() {
+    let crates := [Crate(1), Crate(2)]
+    let mut total := 0
+    for (i in range(3)) {
+        let batch := [..crates, if i == 1 { Crate(9) }]
+        for (c in batch) { total = total + c.v }
+    }
+    print(total)
+    let extra := Crate(5)
+    let kept := [if crates.length() == 2 { extra }, Crate(6)]
+    print(kept.length())
+    for (c in kept) { print(c.v) }
+}
+main()
+"#,
+        "18\n2\n5\n6\n",
     );
 }

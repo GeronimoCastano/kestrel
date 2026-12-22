@@ -1858,6 +1858,13 @@ impl<'a> Parser<'a> {
                 );
                 return Err(());
             }
+            if self.at_range_operator() {
+                if RANGE_BINDING < min_bp {
+                    break;
+                }
+                lhs = self.range_rest(start, Some(lhs), records)?;
+                continue;
+            }
             let custom = self.custom_operators.get(self.word()).copied();
             if let Some(custom) = custom {
                 if custom.left_bp < min_bp {
@@ -1901,6 +1908,9 @@ impl<'a> Parser<'a> {
         let start = self.start();
         if let Some(lambda) = self.try_lambda() {
             return lambda;
+        }
+        if self.at_range_operator() {
+            return self.range_rest(start, None, records);
         }
         match self.word() {
             "async" | "await" | "cancel" | "taskReady"
@@ -2338,7 +2348,16 @@ impl<'a> Parser<'a> {
                 _ => {}
             }
         }
-        children.push(self.expr(0, true)?);
+        let element = self.list_item()?;
+        if self.at("for") && matches!(element.kind, K::Spread | K::ListIf | K::ListIfLet) {
+            self.err(
+                "E_COMPREHENSION_ELEMENT",
+                "A comprehension's element is one value, not a spread or a conditional item.",
+                "Write the element alone, and move any condition into `if` after `for`.",
+            );
+            return Err(());
+        }
+        children.push(element);
         if self.eat("for") {
             let pattern = self.value_pattern()?;
             self.expect("in")?;
@@ -2378,11 +2397,152 @@ impl<'a> Parser<'a> {
             if self.at("]") {
                 break;
             }
-            children.push(self.expr(0, true)?);
+            children.push(self.list_item()?);
             self.soft();
         }
         self.expect("]")?;
         Ok(self.node(K::List, start, children))
+    }
+
+    /// One item of a list literal. `..xs` splices an Iterable, and an `if` whose chain ends
+    /// without an else is one conditional item. Any other expression is one item.
+    fn list_item(&mut self) -> PResult {
+        let start = self.start();
+        if self.at("..") {
+            self.bump();
+            let source = self.expr(0, true)?;
+            return Ok(self.node(K::Spread, start, vec![source]));
+        }
+        if self.at("if") && self.list_chain_is_conditional() {
+            return self.list_conditional();
+        }
+        self.expr(0, true)
+    }
+
+    /// Whether the `if` at the cursor starts a conditional list item: its chain of `if` and
+    /// `if let` links ends without an else. A chain with a final else is an ordinary
+    /// expression. The scan reads brackets only and builds no nodes.
+    fn list_chain_is_conditional(&self) -> bool {
+        let mut at = self.pos;
+        loop {
+            let mut cursor = self.skip_newlines(at + 1);
+            if self.text_of(cursor) == "let" {
+                let Some(assign) = self.scan_head(self.skip_newlines(cursor + 1), ":=") else {
+                    return false;
+                };
+                cursor = assign + 1;
+            }
+            let Some(open) = self.scan_head(cursor, "{") else {
+                return false;
+            };
+            let Some(close) = self.matching_brace(open) else {
+                return false;
+            };
+            let next = self.skip_newlines(close + 1);
+            if self.text_of(next) != "else" {
+                return true;
+            }
+            let after = self.skip_newlines(next + 1);
+            if self.text_of(after) != "if" {
+                return false;
+            }
+            at = after;
+        }
+    }
+
+    /// The first `stop` token from `from` outside any brackets. The head ends early at a
+    /// separator, `then`, a closing bracket or the end of the input, and then there is none.
+    fn scan_head(&self, from: usize, stop: &str) -> Option<usize> {
+        let mut depth = 0_usize;
+        let mut index = from;
+        while index < self.tokens.len() {
+            let text = self.text_of(index);
+            if depth == 0 && text == stop {
+                return Some(index);
+            }
+            match text {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" if depth == 0 => return None,
+                ")" | "]" | "}" => depth -= 1,
+                "," | ";" | "then" if depth == 0 => return None,
+                _ => {}
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// The `}` that closes the `{` at `open`.
+    fn matching_brace(&self, open: usize) -> Option<usize> {
+        let mut depth = 0_usize;
+        for index in open..self.tokens.len() {
+            match self.text_of(index) {
+                "{" => depth += 1,
+                "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The conditional list item at the cursor and its `else if` links. The caller checked with
+    /// `list_chain_is_conditional` that the chain ends without an else.
+    fn list_conditional(&mut self) -> PResult {
+        let start = self.start();
+        self.bump();
+        let mut children = vec![];
+        let kind = if self.eat("let") {
+            children.push(self.pattern()?);
+            self.expect(":=")?;
+            children.push(self.expr(0, false)?);
+            K::ListIfLet
+        } else {
+            children.push(self.expr(0, false)?);
+            K::ListIf
+        };
+        children.push(self.list_branch()?);
+        let checkpoint = self.pos;
+        self.soft();
+        if self.eat("else") {
+            self.soft();
+            children.push(self.list_conditional()?);
+        } else {
+            self.pos = checkpoint;
+        }
+        Ok(self.node(kind, start, children))
+    }
+
+    /// The braces around the one item that a conditional list item adds.
+    fn list_branch(&mut self) -> PResult {
+        self.soft();
+        self.expect("{")?;
+        self.soft();
+        let item = self.list_item()?;
+        self.soft();
+        self.expect("}")?;
+        Ok(item)
+    }
+
+    fn text_of(&self, index: usize) -> &'a str {
+        self.tokens
+            .get(index)
+            .map_or("", |token| &self.text[token.span.range()])
+    }
+
+    fn skip_newlines(&self, mut index: usize) -> usize {
+        while self
+            .tokens
+            .get(index)
+            .is_some_and(|token| token.kind == TokenKind::Newline)
+        {
+            index += 1;
+        }
+        index
     }
 
     /// `when` also names values: the standard ODE solver passes its middle time
@@ -3080,7 +3240,7 @@ impl<'a> Parser<'a> {
         {
             let integer = self.token().kind == TokenKind::Integer;
             let literal = Node::leaf(K::PatternLiteral, self.bump().span);
-            if integer && !self.binding_pattern && self.at("..") {
+            if integer && !self.binding_pattern && self.at_range_operator() {
                 return self.range_pattern(start, literal);
             }
             return Ok(literal);
@@ -3097,7 +3257,7 @@ impl<'a> Parser<'a> {
             let integer = self.token().kind == TokenKind::Integer;
             self.bump();
             let literal = self.node(K::PatternLiteral, start, vec![]);
-            if integer && !self.binding_pattern && self.at("..") {
+            if integer && !self.binding_pattern && self.at_range_operator() {
                 return self.range_pattern(start, literal);
             }
             return Ok(literal);
@@ -3158,14 +3318,65 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn at_range_operator(&self) -> bool {
+        self.at("..") || self.at("..=")
+    }
+
+    /// `a..b`, `a..=b`, `a..` and `..b`. A range binds looser than arithmetic and tighter than
+    /// comparison, so `0..n - 1` is `0..(n - 1)`. It shares a level with shifts. A missing bound
+    /// is a Hole. The checker accepts one only inside index brackets, as in `xs[2..]`.
+    fn range_rest(&mut self, start: usize, lower: Option<Node>, records: bool) -> PResult {
+        let inclusive = self.at("..=");
+        let operator = self.bump().span;
+        let lower = lower.unwrap_or_else(|| Node::leaf(K::Hole, Span::new(start, start)));
+        let upper = if self.range_end_missing() {
+            if inclusive {
+                self.err(
+                    "E_RANGE_END",
+                    "An inclusive range needs an end, as in `xs[1..=3]`.",
+                    "Write the last value after `..=`, or write `..` for an open end.",
+                );
+                return Err(());
+            }
+            Node::leaf(K::Hole, Span::new(operator.end, operator.end))
+        } else {
+            self.expr(RANGE_BINDING, records)?
+        };
+        if matches!(upper.kind, K::Range | K::RangeInclusive) {
+            self.err(
+                "E_RANGE_CHAIN",
+                "A range takes two bounds, so `a..b..c` has no meaning.",
+                "Write two ranges, such as `a..b` and `b..c`, or group one with parentheses.",
+            );
+            return Err(());
+        }
+        let kind = if inclusive {
+            K::RangeInclusive
+        } else {
+            K::Range
+        };
+        Ok(self.node(kind, start, vec![lower, upper]))
+    }
+
+    /// Whether a range stops right after its `..`: a closing bracket, a comma, a brace or a line end.
+    fn range_end_missing(&self) -> bool {
+        self.eof()
+            || self.newline()
+            || self.at("]")
+            || self.at(")")
+            || self.at(",")
+            || self.at("}")
+            || self.at("{")
+    }
+
     /// `0..10` and `0..=9` after a scalar integer pattern.
     fn range_pattern(&mut self, start: usize, lower: Node) -> PResult {
-        self.bump();
-        let kind = if self.eat("=") {
+        let kind = if self.at("..=") {
             K::PatternRangeInclusive
         } else {
             K::PatternRange
         };
+        self.bump();
         let bound = self.start();
         if self.eat("-") {
             if self.token().kind != TokenKind::Integer {
@@ -3651,6 +3862,10 @@ fn proof_binding(name: Span, condition: &Node, mut block: Node) -> Node {
     block.children.insert(0, binding);
     block
 }
+
+/// Binding power of `..` and `..=`: looser than arithmetic (10), level with shifts (9), and tighter
+/// than comparison (8).
+const RANGE_BINDING: u8 = 9;
 
 fn infix(op: &str, proposition: bool) -> Option<(u8, u8)> {
     if matches!(op, "->" | "→" | "\\to") && proposition {
