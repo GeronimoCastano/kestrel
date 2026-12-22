@@ -710,7 +710,19 @@ let total := 3.5
 let message := f"total is {total}"
 let price := f"price is {total:.2f}"   // a colon sets the format
 let plain := "braces stay {plain}"    // no f, so nothing is filled in
+print(f"{total=}")                     // total=3.5
+let note := """
+    Dear reader,
+      the indent comes from the closing quotes.
+    """
+print(note)                            // two lines
+let path := r"C:\temp\new"             // raw: backslashes stay
+print(path)                            // C:\temp\new
 ```
+
+- `"""` opens a block string that runs over several lines. Its escapes work as they do in `"…"`. The line break after the opening quotes goes, and so does the line break before closing quotes that stand on their own line. The closing quotes' indentation comes off every later line. A line indented less than the closing quotes is an error.
+- `r"…"` is a raw string: backslashes are plain text, and the string ends at the next quote. `r"""…"""` is a raw block string.
+- `f"{x=}"` prints the source text, `=`, and the value in debug form: `x=3`, or `s="hi"` for a string. A format spec replaces the debug form, so `f"{x=:.2f}"` prints `x=3.00`.
 
 ## Theorems
 
