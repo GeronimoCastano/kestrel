@@ -1341,9 +1341,11 @@ fn literal(text: &str) -> Option<Term> {
         "false" => return Some(Term::Bool(false)),
         _ => {}
     }
-    if let Some(inner) = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
-        return (!inner.contains('\\') && !inner.contains('{'))
-            .then(|| Term::Text(inner.to_owned()));
+    if crate::strings::is_literal(text) {
+        return (!text.contains('\\') && !text.contains('{'))
+            .then(|| crate::strings::literal_value(text, 0).ok())
+            .flatten()
+            .map(Term::Text);
     }
     let digits = text.replace('_', "");
     if let Some((radix, based)) = crate::lexer::based_digits(&digits) {

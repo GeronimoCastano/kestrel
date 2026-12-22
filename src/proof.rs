@@ -4009,12 +4009,16 @@ impl<'a> Kernel<'a> {
                 match text.as_str() {
                     "true" => Ok((Term::Bool(true), Type::named("Bool"))),
                     "false" => Ok((Term::Bool(false), Type::named("Bool"))),
-                    _ if text.starts_with('"') || crate::lexer::is_double_literal(&text) => fail(
-                        node.span,
-                        "E_PROOF_UNSUPPORTED",
-                        "The kernel reasons about Nat, Int, Bool and enums; this literal is none of them.",
-                        "State the theorem about numbers, truth values or enum cases.",
-                    ),
+                    _ if crate::strings::is_literal(&text)
+                        || crate::lexer::is_double_literal(&text) =>
+                    {
+                        fail(
+                            node.span,
+                            "E_PROOF_UNSUPPORTED",
+                            "The kernel reasons about Nat, Int, Bool and enums; this literal is none of them.",
+                            "State the theorem about numbers, truth values or enum cases.",
+                        )
+                    }
                     _ if expected == Some(&nat()) => match text.parse::<u64>() {
                         Ok(n) => Ok((Term::Nat(n), nat())),
                         Err(_) => fail(

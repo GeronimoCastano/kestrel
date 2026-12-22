@@ -3228,11 +3228,7 @@ impl<'a> Parser<'a> {
         }
         let literal = self.token();
         let raw = &self.text[literal.span.range()];
-        let symbol = raw
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .unwrap_or("")
-            .to_owned();
+        let symbol = crate::strings::literal_value(raw, literal.span.start).unwrap_or_default();
         if symbol.is_empty() {
             self.err(
                 "E_OPERATOR_SYMBOL",
@@ -3487,14 +3483,44 @@ impl<'a> Parser<'a> {
     }
 
     fn format_string(&mut self) -> PResult {
+        // Text pieces leave out the bytes that a block string drops, so each piece decodes as
+        // one run of source text.
+        fn text_pieces(
+            children: &mut Vec<Node>,
+            from: usize,
+            to: usize,
+            removals: &[std::ops::Range<usize>],
+        ) {
+            let mut at = from;
+            for removal in removals {
+                if removal.end <= at || removal.start >= to {
+                    continue;
+                }
+                if removal.start > at {
+                    children.push(Node::leaf(K::FormatText, Span::new(at, removal.start)));
+                }
+                at = at.max(removal.end);
+            }
+            if at < to {
+                children.push(Node::leaf(K::FormatText, Span::new(at, to)));
+            }
+        }
         let token = self.bump();
         let end = token.span.end;
-        let content_end = if self.text.as_bytes().get(end.wrapping_sub(1)) == Some(&b'"') {
-            end - 1
+        let start = token.span.start;
+        // `f"""…"""` is a block string: its lines follow the block rules.
+        let block = self.text[start..end].starts_with("f\"\"\"");
+        let (open, closing) = if block { (4, 3) } else { (2, 1) };
+        let closed =
+            end - start >= open + closing && self.text[start..end].ends_with(&"\"".repeat(closing));
+        let content_end = if closed { end - closing } else { end };
+        let removals = if block {
+            crate::strings::block_removals(self.text, start + open, content_end, 0, true)
+                .unwrap_or_default()
         } else {
-            end
+            vec![]
         };
-        let mut i = token.span.start + 2;
+        let mut i = start + open;
         let mut chunk = i;
         let mut children = vec![];
         let bytes = self.text.as_bytes();
@@ -3526,9 +3552,7 @@ impl<'a> Parser<'a> {
                 i += self.text[i..content_end].chars().next().unwrap().len_utf8();
                 continue;
             }
-            if chunk < i {
-                children.push(Node::leaf(K::FormatText, Span::new(chunk, i)));
-            }
+            text_pieces(&mut children, chunk, i, &removals);
             let Some(close) = lexer::interpolation_end(self.text, i + 1, content_end, self.depth)
             else {
                 self.diagnostics.push(Diagnostic::new(
@@ -3544,8 +3568,21 @@ impl<'a> Parser<'a> {
             inner.case_names = self.case_names.clone();
             let expression = inner.expr(0, true);
             let mut interpolation = vec![];
+            // `{x=}` shows the source text up to the `=`, then the debug form of the value.
+            let mut debug = None;
             if let Ok(expression) = expression {
                 interpolation.push(expression);
+                if inner.at("=") {
+                    let equals = inner.bump().span;
+                    // As in Python, the label keeps the spaces after the `=`.
+                    let spaces = self.text[equals.end..close]
+                        .bytes()
+                        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                        .count();
+                    let label = Span::new(i + 1, equals.end + spaces);
+                    children.push(Node::leaf(K::FormatText, label));
+                    debug = Some(equals);
+                }
             }
             // `{x:=+8}` lexes `:=` as one token; its `=` is the alignment.
             let walrus = inner.at(":=");
@@ -3578,6 +3615,11 @@ impl<'a> Parser<'a> {
                     "Put one expression inside each pair of braces.",
                 );
             }
+            if let Some(equals) = debug
+                && !interpolation.iter().any(|n| n.kind == K::FormatSpec)
+            {
+                interpolation.push(Node::leaf(K::FormatDebug, equals));
+            }
             self.diagnostics
                 .extend(lexed.diagnostics.into_iter().filter(|d| {
                     !interpolation
@@ -3593,9 +3635,7 @@ impl<'a> Parser<'a> {
             i = close + 1;
             chunk = i;
         }
-        if chunk < content_end {
-            children.push(Node::leaf(K::FormatText, Span::new(chunk, content_end)));
-        }
+        text_pieces(&mut children, chunk, content_end, &removals);
         Ok(Node::new(K::FormatString, token.span, children))
     }
 }

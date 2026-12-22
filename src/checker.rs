@@ -1533,7 +1533,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let text = self.text(node).to_owned();
-        if text.starts_with('"')
+        if crate::strings::is_literal(&text)
             || matches!(text.as_str(), "true" | "false")
             || crate::lexer::is_double_literal(&text)
         {
@@ -5004,7 +5004,7 @@ impl<'a> Checker<'a> {
             }
             K::LiteralType => {
                 let text = self.text(node);
-                match crate::strings::decode(&text[1..text.len() - 1], node.span.start + 1, false) {
+                match crate::strings::literal_value(text, node.span.start) {
                     Ok(value) => Type::LiteralStrings(BTreeSet::from([value])),
                     Err(error) => {
                         self.diagnostics.push(error);
@@ -8709,7 +8709,7 @@ impl Checker<'_> {
             return None;
         }
         let text = self.text(literal);
-        if !text.starts_with('"') {
+        if !crate::strings::is_literal(text) {
             return None;
         }
         let name = self.text(value).to_owned();
@@ -8722,8 +8722,7 @@ impl Checker<'_> {
         if symbol.mutable || self.borrowed_parameters.get(&name) == Some(&true) {
             return None;
         }
-        let literal =
-            crate::strings::decode(&text[1..text.len() - 1], literal.span.start + 1, false).ok()?;
+        let literal = crate::strings::literal_value(text, literal.span.start).ok()?;
         let ty = self.inference.resolve(&symbol.ty);
         if ty != Type::named("String")
             && !matches!(&ty, Type::LiteralStrings(values) if values.contains(&literal))
@@ -8882,14 +8881,10 @@ impl Checker<'_> {
             K::Literal => {
                 let text = self.text(node);
                 let resolved = self.value_expected(expected);
-                let ty = if text.starts_with('"') {
+                let ty = if crate::strings::is_literal(text) {
                     if let Some(Type::LiteralStrings(wanted)) = resolved.as_ref() {
-                        let value = crate::strings::decode(
-                            &text[1..text.len() - 1],
-                            node.span.start + 1,
-                            false,
-                        )
-                        .unwrap_or_default();
+                        let value = crate::strings::literal_value(text, node.span.start)
+                            .unwrap_or_default();
                         if wanted.contains(&value) {
                             Type::LiteralStrings(wanted.clone())
                         } else {
@@ -11170,7 +11165,7 @@ impl Checker<'_> {
         }
         let receiver = ungroup(&callee.children[0]);
         let literal = self.text(receiver).to_owned();
-        if receiver.kind != K::Literal || !literal.starts_with('"') {
+        if receiver.kind != K::Literal || !crate::strings::is_literal(&literal) {
             // A template held in a variable could only fail at run time. Only a plain name
             // is looked at here, so no expression is checked twice.
             let name = self.text(receiver).to_owned();
@@ -11196,11 +11191,7 @@ impl Checker<'_> {
             return None;
         }
         self.infer(receiver, None);
-        let template = match crate::strings::decode(
-            &literal[1..literal.len() - 1],
-            receiver.span.start + 1,
-            false,
-        ) {
+        let template = match crate::strings::literal_value(&literal, receiver.span.start) {
             Ok(text) => text,
             Err(_) => return Some(Type::Invalid),
         };
@@ -11554,15 +11545,11 @@ impl Checker<'_> {
                 let mut hint = wanted.clone();
                 if hint.is_none()
                     && value.kind == K::Literal
-                    && self.text(value).starts_with('"')
+                    && crate::strings::is_literal(self.text(value))
                     && matches!(&callable, Type::Overloaded(functions) if functions.iter().any(|f| f.parameters.iter().any(|p| matches!(p.ty, Type::LiteralStrings(_)))))
                 {
                     let text = self.text(value);
-                    if let Ok(decoded) = crate::strings::decode(
-                        &text[1..text.len() - 1],
-                        value.span.start + 1,
-                        false,
-                    ) {
+                    if let Ok(decoded) = crate::strings::literal_value(text, value.span.start) {
                         hint = Some(Type::LiteralStrings(BTreeSet::from([decoded])));
                     }
                 }
@@ -12991,10 +12978,7 @@ impl Checker<'_> {
         };
         let value = ungroup(argument.children.last().unwrap_or(argument));
         let raw = self.text(value);
-        let Some(inner) = raw
-            .strip_prefix('"')
-            .and_then(|text| text.strip_suffix('"'))
-        else {
+        let Some(()) = crate::strings::is_literal(raw).then_some(()) else {
             self.diagnostics.push(
                 Diagnostic::new(
                     "E_RESOURCE_PATH",
@@ -13005,13 +12989,14 @@ impl Checker<'_> {
             );
             return;
         };
-        let path = match crate::strings::decode(inner, value.span.start + 1, false) {
+        let path = match crate::strings::literal_value(raw, value.span.start) {
             Ok(path) => path,
             Err(diagnostic) => {
                 self.diagnostics.push(diagnostic);
                 return;
             }
         };
+        let inner = crate::strings::content(raw);
         if let Err(invalid) = crate::resources::validate(&path) {
             // The literal's escapes would move the offsets, so a decorated path
             // falls back to highlighting the whole literal.
@@ -15412,7 +15397,7 @@ impl Checker<'_> {
             }
             K::PatternLiteral => {
                 let text = self.text(node).to_owned();
-                if text.starts_with('"')
+                if crate::strings::is_literal(&text)
                     && let Type::Union(parts) = &ty
                     && let Some((index, part)) = parts
                         .iter()
@@ -15426,12 +15411,11 @@ impl Checker<'_> {
                 }
                 let found = if matches!(text.as_str(), "true" | "false") {
                     Type::named("Bool")
-                } else if text.starts_with('"') {
+                } else if crate::strings::is_literal(&text) {
                     if matches!(ty, Type::LiteralStrings(_)) {
-                        Type::LiteralStrings(BTreeSet::from([crate::strings::decode(
-                            &text[1..text.len() - 1],
-                            node.span.start + 1,
-                            false,
+                        Type::LiteralStrings(BTreeSet::from([crate::strings::literal_value(
+                            &text,
+                            node.span.start,
                         )
                         .unwrap_or_default()]))
                     } else {

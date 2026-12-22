@@ -1,14 +1,277 @@
-//! JSON escape decoding for literals, with original byte positions in errors.
+//! String literal values: JSON escapes, block and raw strings, with original byte positions in errors.
 use crate::{diagnostic::Diagnostic, source::Span};
+use std::ops::Range;
+
+/// How a string literal is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// `"…"`: escapes, one line.
+    Plain,
+    /// `"""…"""`: escapes, several lines.
+    Block,
+    /// `r"…"`: no escapes, one line.
+    Raw,
+    /// `r"""…"""`: no escapes, several lines.
+    RawBlock,
+}
+
+/// The shape of a string literal token, and the length of its opening delimiter.
+pub(crate) fn shape(text: &str) -> Option<(Shape, usize)> {
+    if text.starts_with("\"\"\"") {
+        Some((Shape::Block, 3))
+    } else if text.starts_with('"') {
+        Some((Shape::Plain, 1))
+    } else if text.starts_with("r\"\"\"") {
+        Some((Shape::RawBlock, 4))
+    } else if text.starts_with("r\"") {
+        Some((Shape::Raw, 2))
+    } else {
+        None
+    }
+}
+
+/// Whether a token's text is a string literal: `"…"`, `"""…"""`, `r"…"` or `r"""…"""`.
+/// Format strings such as `f"…"` are separate, because they hold interpolations.
+pub fn is_literal(text: &str) -> bool {
+    shape(text).is_some()
+}
+
+/// The text between a string literal's delimiters, before any escape or block rule applies.
+/// Text that is not a string literal gives an empty string.
+pub fn content(text: &str) -> &str {
+    match shape(text) {
+        Some((shape, open)) => {
+            let close = if matches!(shape, Shape::Block | Shape::RawBlock) {
+                3
+            } else {
+                1
+            };
+            text.get(open..text.len().saturating_sub(close))
+                .unwrap_or("")
+        }
+        None => "",
+    }
+}
+
+/// The value of a string literal token, with its delimiters removed and its escapes decoded.
+/// `offset` is where the token starts in the source, so errors point at the right characters.
+pub fn literal_value(text: &str, offset: usize) -> Result<String, Diagnostic> {
+    let Some((shape, open)) = shape(text) else {
+        return Err(Diagnostic::new(
+            "E_STRING_LITERAL",
+            "This is not a string literal.",
+            Span::new(offset, offset + text.len()),
+        ));
+    };
+    let close = if matches!(shape, Shape::Block | Shape::RawBlock) {
+        3
+    } else {
+        1
+    };
+    if text.len() < open + close || !text.ends_with(&"\"".repeat(close)) {
+        return Err(Diagnostic::new(
+            "E_STRING_LITERAL",
+            "This string literal is not closed.",
+            Span::new(offset, offset + text.len()),
+        ));
+    }
+    let (start, end) = (open, text.len() - close);
+    match shape {
+        Shape::Plain => decode(&text[start..end], offset + start, false),
+        Shape::Raw => Ok(text[start..end].to_owned()),
+        Shape::Block => {
+            let removals = block_removals(text, start, end, offset, false)?;
+            decode_kept(text, start, end, &removals, offset, false, true)
+        }
+        Shape::RawBlock => {
+            let removals = block_removals(text, start, end, offset, false)?;
+            Ok(kept(start, end, &removals)
+                .into_iter()
+                .map(|range| &text[range])
+                .collect())
+        }
+    }
+}
+
+/// The value of a literal piece of a block format string. Its line breaks stay, as in any
+/// block string, and its escapes decode as usual.
+pub fn decode_block(text: &str, offset: usize) -> Result<String, Diagnostic> {
+    let mut output = String::with_capacity(text.len());
+    scan(text, offset, true, true, Some(&mut output))?;
+    Ok(output)
+}
 
 pub fn decode(text: &str, offset: usize, formatted: bool) -> Result<String, Diagnostic> {
     let mut output = String::with_capacity(text.len());
-    scan(text, offset, formatted, Some(&mut output))?;
+    scan(text, offset, formatted, false, Some(&mut output))?;
     Ok(output)
 }
 
 pub(crate) fn validate(text: &str, offset: usize, formatted: bool) -> Result<(), Diagnostic> {
-    scan(text, offset, formatted, None)
+    scan(text, offset, formatted, false, None)
+}
+
+/// The parts of `start..end` that a block string keeps, as ranges of the same text.
+fn kept(start: usize, end: usize, removals: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut kept = vec![];
+    let mut at = start;
+    for removal in removals {
+        if removal.end <= at || removal.start >= end {
+            continue;
+        }
+        if removal.start > at {
+            kept.push(at..removal.start);
+        }
+        at = at.max(removal.end);
+    }
+    if at < end {
+        kept.push(at..end);
+    }
+    kept
+}
+
+/// Decodes the kept parts of `text[start..end]`, reporting positions from `offset`.
+fn decode_kept(
+    text: &str,
+    start: usize,
+    end: usize,
+    removals: &[Range<usize>],
+    offset: usize,
+    formatted: bool,
+    block: bool,
+) -> Result<String, Diagnostic> {
+    let mut output = String::new();
+    for range in kept(start, end, removals) {
+        scan(
+            &text[range.clone()],
+            offset + range.start,
+            formatted,
+            block,
+            Some(&mut output),
+        )?;
+    }
+    Ok(output)
+}
+
+/// The bytes that a block string leaves out of its content `text[start..end]`, as ranges
+/// of `text`. The newline that opens the block goes, and so does the newline before a
+/// closing delimiter that has its own line, along with that delimiter's indentation. Each
+/// later line loses that indentation, and a blank line becomes empty. A carriage return of
+/// a CRLF pair goes, so every line break reads as `\n`. A line that is indented less than
+/// the closing delimiter is an error. `offset` locates errors in the source. A format
+/// string's interpolations are skipped: their lines are code, not text.
+pub(crate) fn block_removals(
+    text: &str,
+    start: usize,
+    end: usize,
+    offset: usize,
+    formatted: bool,
+) -> Result<Vec<Range<usize>>, Diagnostic> {
+    let bytes = text.as_bytes();
+    let mut newlines = vec![];
+    let mut carriage_returns = vec![];
+    let mut i = start;
+    while i < end {
+        match bytes[i] {
+            b'\n' => {
+                newlines.push(i);
+                i += 1;
+            }
+            b'\r' if i + 1 < end && bytes[i + 1] == b'\n' => {
+                carriage_returns.push(i);
+                i += 1;
+            }
+            b'{' if formatted => {
+                if i + 1 < end && bytes[i + 1] == b'{' {
+                    i += 2;
+                    continue;
+                }
+                let Some(close) = crate::lexer::interpolation_end(text, i + 1, end, 0) else {
+                    break;
+                };
+                i = close + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    let mut removals: Vec<Range<usize>> = carriage_returns.iter().map(|&at| at..at + 1).collect();
+    if start < end && bytes[start] == b'\n' {
+        removals.push(start..start + 1);
+    } else if start + 1 < end && bytes[start] == b'\r' && bytes[start + 1] == b'\n' {
+        removals.push(start..start + 2);
+    }
+    let mut body_end = end;
+    let mut indent = start..start;
+    if let Some(&newline) = newlines.last()
+        && bytes[newline + 1..end]
+            .iter()
+            .all(|byte| matches!(byte, b' ' | b'\t'))
+    {
+        removals.push(newline..end);
+        body_end = newline;
+        indent = newline + 1..end;
+    }
+    let indent_bytes = &bytes[indent.clone()];
+    if !indent_bytes.is_empty() {
+        for (index, &newline) in newlines.iter().enumerate() {
+            if newline >= body_end {
+                break;
+            }
+            let line_start = newline + 1;
+            let line_end = newlines
+                .get(index + 1)
+                .copied()
+                .filter(|next| *next < body_end)
+                .unwrap_or(body_end);
+            let line = &bytes[line_start..line_end];
+            if line.starts_with(indent_bytes) {
+                removals.push(line_start..line_start + indent_bytes.len());
+            } else if line.iter().all(|byte| matches!(byte, b' ' | b'\t' | b'\r')) {
+                removals.push(line_start..line_end);
+            } else {
+                return Err(Diagnostic::new(
+                    "E_STRING_INDENT",
+                    "This line of a block string is indented less than its closing delimiter.",
+                    Span::new(offset + line_start, offset + line_end),
+                )
+                .with_hint(
+                    "Indent every line to match the closing \"\"\", or move the closing \"\"\" left.",
+                ));
+            }
+        }
+    }
+    removals.retain(|removal| removal.start < removal.end);
+    removals.sort_by_key(|removal| removal.start);
+    let mut merged: Vec<Range<usize>> = vec![];
+    for removal in removals {
+        match merged.last_mut() {
+            Some(last) if removal.start <= last.end => last.end = last.end.max(removal.end),
+            _ => merged.push(removal),
+        }
+    }
+    Ok(merged)
+}
+
+/// Checks a block string whose content is `text[start..end]`: its indentation, and its
+/// escapes unless it is raw. `formatted` selects the format-string rules for braces.
+pub(crate) fn validate_block(
+    text: &str,
+    start: usize,
+    end: usize,
+    formatted: bool,
+    raw: bool,
+) -> Result<(), Diagnostic> {
+    let removals = block_removals(text, start, end, 0, formatted)?;
+    if raw {
+        Ok(())
+    } else if formatted {
+        validate_formatted_in(text, start, end, &removals, true)
+    } else {
+        for range in kept(start, end, &removals) {
+            scan(&text[range.clone()], range.start, false, true, None)?;
+        }
+        Ok(())
+    }
 }
 
 fn error(offset: usize, start: usize, end: usize, message: &str) -> Diagnostic {
@@ -40,6 +303,7 @@ fn scan(
     text: &str,
     offset: usize,
     formatted: bool,
+    block: bool,
     mut output: Option<&mut String>,
 ) -> Result<(), Diagnostic> {
     let bytes = text.as_bytes();
@@ -113,7 +377,8 @@ fn scan(
             }
         } else {
             let ch = text[i..].chars().next().unwrap();
-            if ch < '\u{0020}' {
+            // A block string keeps its line breaks and tabs; other control characters stay errors.
+            if ch < '\u{0020}' && !(block && matches!(ch, '\n' | '\t')) {
                 return Err(error(
                     offset,
                     i,
@@ -136,6 +401,18 @@ fn scan(
 
 /// Validate only literal chunks; the parser lexes interpolation expressions separately.
 pub(crate) fn validate_formatted(text: &str, start: usize, end: usize) -> Result<(), Diagnostic> {
+    validate_formatted_in(text, start, end, &[], false)
+}
+
+/// Validates the literal chunks of `text[start..end]` apart from the bytes that a block
+/// string drops, and allows the line breaks of a block.
+fn validate_formatted_in(
+    text: &str,
+    start: usize,
+    end: usize,
+    removals: &[Range<usize>],
+    block: bool,
+) -> Result<(), Diagnostic> {
     let mut i = start;
     let mut chunk = start;
     let bytes = text.as_bytes();
@@ -148,7 +425,7 @@ pub(crate) fn validate_formatted(text: &str, start: usize, end: usize) -> Result
         } else if matches!(bytes[i], b'{' | b'}') && bytes.get(i + 1) == Some(&bytes[i]) {
             i += 2;
         } else if bytes[i] == b'{' {
-            validate(&text[chunk..i], chunk, true)?;
+            validate_chunk(text, chunk, i, removals, block)?;
             let Some(close) = crate::lexer::interpolation_end(text, i + 1, end, 0) else {
                 return Ok(());
             };
@@ -158,7 +435,20 @@ pub(crate) fn validate_formatted(text: &str, start: usize, end: usize) -> Result
             i += text[i..end].chars().next().unwrap().len_utf8();
         }
     }
-    validate(&text[chunk..end], chunk, true)
+    validate_chunk(text, chunk, end, removals, block)
+}
+
+fn validate_chunk(
+    text: &str,
+    from: usize,
+    to: usize,
+    removals: &[Range<usize>],
+    block: bool,
+) -> Result<(), Diagnostic> {
+    for range in kept(from, to, removals) {
+        scan(&text[range.clone()], range.start, true, block, None)?;
+    }
+    Ok(())
 }
 
 /// What a format spec such as `>8,.2f` asks of its value (Python's mini-language).

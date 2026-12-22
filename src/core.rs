@@ -6322,13 +6322,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                 node,
             ));
         }
-        let atom = if text.starts_with('"') {
+        let atom = if crate::strings::is_literal(text) {
             Atom::Text(
-                crate::strings::decode(&text[1..text.len() - 1], node.span.start + 1, false)
-                    .map_err(|diagnostic| LocatedDiagnostic {
+                crate::strings::literal_value(text, node.span.start).map_err(|diagnostic| {
+                    LocatedDiagnostic {
                         module: self.module,
                         diagnostic,
-                    })?,
+                    }
+                })?,
             )
         } else if matches!(text, "true" | "false") {
             Atom::Bool(text == "true")
@@ -7655,20 +7656,27 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             K::FormatString => {
                 let mut parts = vec![];
+                let block = self.text(node).starts_with("f\"\"\"");
                 for child in &node.children {
                     if child.kind == K::FormatText {
-                        parts.push(Atom::Text(
-                            crate::strings::decode(self.text(child), child.span.start, true)
-                                .map_err(|diagnostic| LocatedDiagnostic {
-                                    module: self.module,
-                                    diagnostic,
-                                })?,
-                        ));
+                        let text = self.text(child);
+                        let decoded = if block {
+                            crate::strings::decode_block(text, child.span.start)
+                        } else {
+                            crate::strings::decode(text, child.span.start, true)
+                        };
+                        parts.push(Atom::Text(decoded.map_err(|diagnostic| {
+                            LocatedDiagnostic {
+                                module: self.module,
+                                diagnostic,
+                            }
+                        })?));
                     } else if child.kind == K::Interpolation {
                         let value = self.expression(&child.children[0])?;
                         let spec = child
                             .child(K::FormatSpec)
-                            .map(|spec| self.text(spec).to_owned());
+                            .map(|spec| self.text(spec).to_owned())
+                            .or_else(|| child.child(K::FormatDebug).map(|_| "?".to_owned()));
                         let piece = self.format_piece(value, spec.as_deref(), child)?;
                         parts.push(piece);
                     }
@@ -8772,7 +8780,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     }
                     K::PatternLiteral => {
                         let text = self.text(pattern);
-                        let wanted = if text.starts_with('"') {
+                        let wanted = if crate::strings::is_literal(text) {
                             "String"
                         } else if matches!(text, "true" | "false") {
                             "Bool"
@@ -8858,15 +8866,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let atom = match value.native {
                     Ty::Bool => Atom::Bool(text == "true"),
                     Ty::String => Atom::Text(
-                        crate::strings::decode(
-                            &text[1..text.len() - 1],
-                            pattern.span.start + 1,
-                            false,
-                        )
-                        .map_err(|diagnostic| LocatedDiagnostic {
-                            module: self.module,
-                            diagnostic,
-                        })?,
+                        crate::strings::literal_value(text, pattern.span.start).map_err(
+                            |diagnostic| LocatedDiagnostic {
+                                module: self.module,
+                                diagnostic,
+                            },
+                        )?,
                     ),
                     Ty::Double => {
                         let text = text.replace('_', "");
@@ -14714,12 +14719,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     .first()
                     .map(|receiver| self.text(ungroup_node(receiver)).to_owned())
                     .unwrap_or_default();
-                let template =
-                    crate::strings::decode(&literal[1..literal.len() - 1], node.span.start, false)
-                        .map_err(|diagnostic| LocatedDiagnostic {
-                            module: self.module,
-                            diagnostic,
-                        })?;
+                let template = crate::strings::literal_value(&literal, node.span.start).map_err(
+                    |diagnostic| LocatedDiagnostic {
+                        module: self.module,
+                        diagnostic,
+                    },
+                )?;
                 let pieces = crate::strings::template_pieces(&template).map_err(|message| {
                     LocatedDiagnostic {
                         module: self.module,

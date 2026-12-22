@@ -1203,7 +1203,7 @@ fn literal_items(source: &SourceFile, offset: usize, values: &BTreeSet<&String>)
     let typed = lex(&text[..offset]).tokens.into_iter().rev().find(|token| {
         token.span.end == offset
             && token.span.start < offset
-            && text[token.span.start..].starts_with('"')
+            && crate::strings::is_literal(&text[token.span.start..])
     });
     values
         .iter()

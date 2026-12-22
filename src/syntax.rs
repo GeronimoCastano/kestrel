@@ -142,6 +142,8 @@ pub enum SyntaxKind {
     FormatText,
     Interpolation,
     FormatSpec,
+    /// The `=` of `{x=}`: the value's debug form, when no format spec follows.
+    FormatDebug,
     Theorem,
     /// An unnamed theorem that is checked but cannot be cited.
     Example,

@@ -346,7 +346,7 @@ fn compare(
     let text = source.slice(right.span);
     match fact.kind {
         Kind::Text => {
-            let Some(value) = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')) else {
+            let Ok(value) = crate::strings::literal_value(text, right.span.start) else {
                 diagnostics.push(
                     Diagnostic::new(
                         "E_TARGET_TYPE",
@@ -360,7 +360,7 @@ fn compare(
                 );
                 return None;
             };
-            if !fact.values.contains(&value) {
+            if !fact.values.contains(&value.as_str()) {
                 diagnostics.push(
                     Diagnostic::new(
                         "E_TARGET_VALUE",
@@ -378,7 +378,7 @@ fn compare(
             Some(if operator == "==" { equal } else { !equal })
         }
         Kind::Integer => {
-            if text.starts_with('"') || matches!(text, "true" | "false") {
+            if crate::strings::is_literal(text) || matches!(text, "true" | "false") {
                 diagnostics.push(
                     Diagnostic::new(
                         "E_TARGET_TYPE",
