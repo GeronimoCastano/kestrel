@@ -1245,3 +1245,47 @@ fn a_half_typed_block_string_publishes_an_unclosed_diagnostic() {
     assert_eq!(codes, ["E_UNCLOSED_STRING"]);
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn completion_after_args_lists_the_command_line_functions() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "args_completion.kes");
+    // The buffer ends in `args.`, so it does not parse. The alias still offers
+    // the std.args builtins.
+    let text = "import std.args\nlet e := args.";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 1, "character": 14}}),
+    );
+    let names = labels(&response);
+    for name in ["decode", "help", "read"] {
+        assert!(names.iter().any(|label| label == name), "{names:?}");
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn hover_shows_the_command_line_read_signature() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "args_hover.kes");
+    let text = "import std.args\nrecord Options(input : String)\nlet a : Options or Error := args.read()\n";
+    client.open(&uri, text);
+    let column = text.lines().nth(2).unwrap().find("read").unwrap() + 1;
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": column}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(
+        value.contains("args.read : () -> Options or Error with Effects"),
+        "{value}"
+    );
+    assert_eq!(client.finish(), 0);
+}
