@@ -472,12 +472,24 @@ print(failure(json.decode("{\"name\":\"e\",\"inner\":{}}")))
 
 #[test]
 fn an_unknown_argument_name_or_a_non_bool_flag_is_refused() {
-    refuses(
+    let typo = refuses(
         "import std.json\nrecord P(x : Int)\nlet a : P or Error := json.decode(\"{\\\"x\\\":1}\", ignoreUnkown = true)\n",
         "E_CALL_ARGUMENTS",
     );
-    refuses(
+    assert!(
+        typo.iter()
+            .any(|message| message.contains("parameter named `ignoreUnkown`")
+                && message.contains("ignoreUnknown : Bool")),
+        "{typo:?}"
+    );
+    let mistyped = refuses(
         "import std.json\nrecord P(x : Int)\nlet b : P or Error := json.decode(\"{\\\"x\\\":1}\", ignoreUnknown = 1)\n",
         "E_CALL_ARGUMENTS",
+    );
+    assert!(
+        mistyped
+            .iter()
+            .any(|message| message.contains("expects type `Bool`")),
+        "{mistyped:?}"
     );
 }
