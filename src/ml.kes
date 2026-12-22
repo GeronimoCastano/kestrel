@@ -363,7 +363,7 @@ public class LogisticRegression {
                 }
             }
             if fitIntercept {
-                return FittedLogisticRegression(theta[1 : terms], theta[0])
+                return FittedLogisticRegression(theta[1:terms], theta[0])
             }
             return FittedLogisticRegression(theta, 0.0)
         }
@@ -1595,7 +1595,7 @@ public class Chains {
         if count == 0 || parameter < 0 || parameter >= this.dimension() {
             return []
         }
-        return this.samples[0 : count, parameter].toList()
+        return this.samples[0:count, parameter].toList()
     }
 
     public function mean() : List[double] {

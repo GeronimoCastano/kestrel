@@ -14,6 +14,8 @@ bumps the minor number.
 - `a..b` and `a..=b` make the same lazy range as `range`, so a loop can read
   `for (i in 0..n)`. `a..=b` includes `b`.
 - `data[1:3]` slices Bytes, as it slices a List or a String.
+- `kestrel fmt` writes a slice without spaces, as `xs[1:3]` and `xs[2:]`. Before,
+  it wrote `xs[1 : 3]` and `xs[2 :]`.
 - List literals take conditional items and splices:
   `[title, if open { panel }, ..rows]`. `if let` and `else if` work there too.
 - Block strings: `"""` opens a string that runs over several lines and drops the

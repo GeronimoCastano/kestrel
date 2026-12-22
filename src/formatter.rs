@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// The formatter style revision. Bump it when formatting output changes.
-pub const FORMAT_REVISION: u32 = 2;
+pub const FORMAT_REVISION: u32 = 3;
 
 /// The widest line the formatter aims for, counted in characters.
 pub const MAX_WIDTH: usize = 100;
@@ -64,6 +64,8 @@ struct Atom {
     /// alone cannot tell `f(x)` from a tactic written `trans (x)`, so the two
     /// ambiguous bracket cases keep the author's spacing.
     space_before: bool,
+    /// The `:` of a slice, which takes no spaces: `xs[1:3]`.
+    slice_colon: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +80,25 @@ struct Group {
 
 fn token_before_is_space(tokens: &[Token], boundary: usize) -> bool {
     boundary > 0 && tokens[boundary - 1].kind == TokenKind::Whitespace
+}
+
+/// Whether a `[` after these elements opens type parameters, whose `:` gives a bound, as in
+/// `function largest[T : Comparable]`. They follow a declaration's name, `new` or `example`.
+/// A `:` directly inside any other brackets is a slice.
+fn takes_type_parameters(before: &[Element]) -> bool {
+    let mut words = before
+        .iter()
+        .rev()
+        .filter(|element| !matches!(element, Element::Newline))
+        .map(|element| match element {
+            Element::Atom(atom) => atom.text.as_str(),
+            _ => "",
+        });
+    matches!(words.next(), Some("new" | "example"))
+        || matches!(
+            words.next(),
+            Some("function" | "type" | "class" | "trait" | "record" | "enum" | "theorem" | "axiom")
+        )
 }
 
 fn parse_elements(
@@ -133,7 +154,14 @@ fn parse_elements(
                 };
                 let open_span = token.span;
                 *at += 1;
-                let children = parse_elements(text, tokens, at, Some(close_char), depth + 1)?;
+                let mut children = parse_elements(text, tokens, at, Some(close_char), depth + 1)?;
+                if open == '[' && !takes_type_parameters(&elements) {
+                    for child in &mut children {
+                        if let Element::Atom(atom) = child {
+                            atom.slice_colon = atom.text == ":";
+                        }
+                    }
+                }
                 let Some(close_token) = tokens.get(*at).copied() else {
                     return Err(vec![Diagnostic::new(
                         "E_FORMAT_SYNTAX",
@@ -176,6 +204,7 @@ fn parse_elements(
                             word.to_owned()
                         },
                         space_before,
+                        slice_colon: false,
                     })),
                 }
             }
@@ -688,6 +717,7 @@ fn import_doc(spec: &ImportSpec) -> Doc {
                             kind: TokenKind::Word,
                             text: name.clone(),
                             space_before: false,
+                            slice_colon: false,
                         })],
                         comma: false,
                         trailing: None,
@@ -982,6 +1012,7 @@ fn elements_doc_inner(elements: &[Element], allow_force: bool) -> Doc {
                     after_break = true;
                 }
                 let space = !after_break
+                    && !atom.slice_colon
                     && needs_space(
                         previous.as_ref(),
                         &atom.text,
@@ -996,7 +1027,7 @@ fn elements_doc_inner(elements: &[Element], allow_force: bool) -> Doc {
                 }
                 value.push_str(&atom.text);
                 current.push(text(value));
-                let tight_after = matches!(atom.text.as_str(), ".." | "..=");
+                let tight_after = atom.slice_colon || matches!(atom.text.as_str(), ".." | "..=");
                 if let Some(precedence) = break_precedence(&atom.text)
                     && !prefix
                     && !postfix
@@ -1289,7 +1320,10 @@ fn needs_space(
         // lex as one: `- -1`, `+ +1`, `& &x`, `! =` and the compound pairs.
         return merges(&previous.text, value);
     }
-    if value == ":" || previous.text == ":" {
+    if previous.text == ":" {
+        return !previous.tight_after;
+    }
+    if value == ":" {
         return true;
     }
     if value == "{" {
@@ -2033,6 +2067,27 @@ mod construct_tests {
             "let r := 1..9\nlet p := 0 ..= n - 1\nlet q := 0 .. n\n",
             "let r := 1..9\nlet p := 0..=n - 1\nlet q := 0..n\n",
         );
+    }
+
+    #[test]
+    fn slices_stay_tight_and_bounds_keep_their_spaces() {
+        same(
+            "let a := xs[1 : 3]\nlet b := xs[2 :]\nlet c := xs[: n - 1]\nlet d := xs[:]\nlet e := xs[-2 : -1]\nlet f := grid[0 : 2, 1 :]\nlet g := make(x)[(a) : (b)]\nlet h := [xs[1 : 2], ys]\n",
+            "let a := xs[1:3]\nlet b := xs[2:]\nlet c := xs[:n - 1]\nlet d := xs[:]\nlet e := xs[-2:-1]\nlet f := grid[0:2, 1:]\nlet g := make(x)[(a):(b)]\nlet h := [xs[1:2], ys]\n",
+        );
+        same(
+            "function top[T : Comparable](xs : List[T]) : List[T] = xs[0 : 1]\ntheorem same[T : Equals](x : T) : x = x { rfl }\n",
+            "function top[T : Comparable](xs : List[T]) : List[T] = xs[0:1]\n\ntheorem same[T : Equals](x : T) : x = x { rfl }\n",
+        );
+        for header in [
+            "class Bag[T : Copy, U : Equals + Copy] {}\n",
+            "trait Bag[T : Copy] {}\n",
+            "record Bag[T : Copy](item : T)\n",
+            "public enum Bag[T : Copy] { Empty }\n",
+            "example[T : Equals](x : T) : x = x { rfl }\n",
+        ] {
+            assert!(format_text(header).unwrap().contains("T : "), "{header}");
+        }
     }
 
     #[test]
