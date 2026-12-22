@@ -167,7 +167,7 @@ impl Builder<'_, '_> {
             Ok(Value::unit())
         })?;
         let (_, readable) = self.isolated(|builder| {
-            builder.restore_entries(output, json, json_native, object, layout, fields, node)?;
+            builder.restore_entries(output, (json, json_native, object), layout, fields, node)?;
             Ok(Value::unit())
         })?;
         self.code
@@ -181,13 +181,12 @@ impl Builder<'_, '_> {
     fn restore_entries(
         &mut self,
         output: Slot,
-        json: &Value,
-        json_native: Ty,
-        object: usize,
+        source: (&Value, Ty, usize),
         layout: &[(String, Ty)],
         fields: &[crate::hot::HotField],
         node: &Node,
     ) -> Result<()> {
+        let (json, json_native, object) = source;
         let entries_ty = Type::applied("List", vec![self.json_pair_type()]);
         let entries_native = self.native_type(&entries_ty, node)?;
         let mut seen = vec![];
