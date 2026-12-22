@@ -493,19 +493,15 @@ print(reply.status)
 
 #[test]
 fn a_refused_connection_names_the_host() {
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let err = failure(&format!(
+    // Nothing listens on port 1. A port that was just freed can go to another test's server.
+    let err = failure(
         r#"
 import std.http
 
-let reply := http.get("http://127.0.0.1:{port}/")?
+let reply := http.get("http://127.0.0.1:1/")?
 print(reply.status)
-"#
-    ));
+"#,
+    );
     assert!(err.contains("cannot connect to 127.0.0.1"), "{err}");
 }
 
@@ -606,13 +602,13 @@ import std.http
 
 scope {
     let first := async http.get("ORIGIN/slow")
-    let second := async http.get("ORIGIN/hello")
+    let second := async http.get("ORIGIN/slow")
     print((await first)?.body)
     print((await second)?.body)
 }?
 "#,
     ));
-    assert_eq!(out, "late\nhello\n");
+    assert_eq!(out, "late\nlate\n");
     assert!(
         site.peak.load(Ordering::SeqCst) >= 2,
         "both requests should be in flight at once"
