@@ -125,6 +125,7 @@ nav:
           - std.time: std/time.md
           - std.datetime: std/datetime.md
           - std.process: std/process.md
+          - std.http: std/http.md
           - std.term: std/term.md
           - std.python: std/python.md
           - std.c: std/c.md
