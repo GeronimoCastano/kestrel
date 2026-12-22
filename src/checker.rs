@@ -13142,29 +13142,63 @@ impl Checker<'_> {
                 self.diagnostics.push(crate::hot::state_error(&ty, span));
                 continue;
             }
-            let substitutions = definition
-                .parameters
-                .iter()
-                .cloned()
-                .zip(args.iter().cloned())
-                .collect();
-            let fields: Vec<crate::hot::HotField> = definition
-                .fields
-                .iter()
+            let fields: Vec<crate::hot::HotField> = self
+                .hot_class_fields(name, args)
+                .into_iter()
                 .map(|(field, field_ty)| {
                     let reason = self
-                        .json_form(
-                            &field_ty.replace_parameters(&substitutions),
-                            !restores,
-                            &mut BTreeSet::new(),
-                        )
+                        .json_form(&field_ty, !restores, &mut BTreeSet::new())
                         .err();
-                    (field.clone(), reason)
+                    (field, reason)
                 })
                 .collect();
             self.json_targets.insert(span, ty.clone());
             self.hot_fields.insert(span, fields);
         }
+    }
+
+    /// The fields a hot state class holds, its ancestors' fields first, as the runtime layout puts
+    /// them. Each field's type has the type arguments of the class that declares it applied.
+    fn hot_class_fields(&self, name: &str, args: &[Type]) -> Vec<(String, Type)> {
+        let mut chain: Vec<(&Definition, BTreeMap<String, Type>)> = vec![];
+        let mut seen = BTreeSet::new();
+        let mut current = (name.to_owned(), args.to_vec());
+        while seen.insert(current.0.clone()) {
+            let Some(definition) = self.environment.definitions.get(&current.0) else {
+                break;
+            };
+            let substitutions: BTreeMap<String, Type> = definition
+                .parameters
+                .iter()
+                .cloned()
+                .zip(current.1.iter().cloned())
+                .collect();
+            let parent = match &definition.parent {
+                Some(Type::Named(parent, parent_args)) if parent.as_str() != "Object" => Some((
+                    parent.clone(),
+                    parent_args
+                        .iter()
+                        .map(|arg| arg.replace_parameters(&substitutions))
+                        .collect::<Vec<Type>>(),
+                )),
+                _ => None,
+            };
+            chain.push((definition, substitutions));
+            match parent {
+                Some(next) => current = next,
+                None => break,
+            }
+        }
+        chain
+            .iter()
+            .rev()
+            .flat_map(|(definition, substitutions)| {
+                definition
+                    .fields
+                    .iter()
+                    .map(move |(field, ty)| (field.clone(), ty.replace_parameters(substitutions)))
+            })
+            .collect()
     }
 
     /// Why a value of this type has no JSON form, or `Ok` when it has one.
