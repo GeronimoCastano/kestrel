@@ -984,6 +984,7 @@ pub fn run(root: &Path, libraries: Vec<String>, arguments: &[String]) -> Result<
                     jobs: std::thread::available_parallelism().map_or(4, |n| n.get()),
                     libraries: session.libraries.clone(),
                     timeout: None,
+                    trace: false,
                 };
                 match crate::testing::run(&session.root, &options, &mut io::stdout()) {
                     Ok(passed) => success &= passed,

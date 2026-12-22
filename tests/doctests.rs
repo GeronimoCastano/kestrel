@@ -24,6 +24,7 @@ fn report(package: &Path, filter: Option<&str>) -> (bool, String) {
             filter: filter.map(str::to_owned),
             jobs: 4,
             libraries: vec![],
+            trace: false,
         },
         &mut out,
     )

@@ -125,6 +125,7 @@ fn run() -> Result<bool, String> {
     let mut target: Option<String> = None;
     let mut manifest: Option<PathBuf> = None;
     let mut hot = false;
+    let mut trace: Option<bool> = None;
     let mut libraries = vec![];
     let mut lib_template = false;
     let mut bin_template = false;
@@ -305,6 +306,20 @@ fn run() -> Result<bool, String> {
             // A development build that keeps the state of its run(...) call across
             // rebuilds. `kestrel run` and packaged builds never set it.
             "--hot" if command == "build" => hot = true,
+            // A traced program prints the calls that lead to a runtime stop. A run and a test
+            // trace by default, a build only when asked or when it is a hot build.
+            "--trace" if command == "build" => {
+                if trace == Some(false) {
+                    return Err("--trace and --no-trace exclude each other.".into());
+                }
+                trace = Some(true)
+            }
+            "--no-trace" if matches!(command.as_str(), "build" | "run" | "test") => {
+                if trace == Some(true) {
+                    return Err("--trace and --no-trace exclude each other.".into());
+                }
+                trace = Some(false)
+            }
             "--link" => {
                 let name = args
                     .next()
@@ -487,6 +502,7 @@ fn run() -> Result<bool, String> {
             jobs: jobs
                 .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get())),
             libraries,
+            trace: trace.unwrap_or(true),
         };
         let properties = kestrel::testing::PropertyOptions {
             cases: cases.unwrap_or(kestrel::testing::DEFAULT_CASES),
@@ -767,6 +783,7 @@ fn run() -> Result<bool, String> {
             },
             libraries,
             script_args,
+            trace,
         );
     }
     if output.is_some() || emit_c.is_some() || !libraries.is_empty() {
@@ -1077,6 +1094,7 @@ fn native_command(
     artifacts: Artifacts,
     libraries: Vec<String>,
     arguments: Vec<String>,
+    trace: Option<bool>,
 ) -> Result<bool, String> {
     let checked = if path == "-" {
         let mut text = String::new();
@@ -1104,6 +1122,11 @@ fn native_command(
         }
     };
     program.c_libraries = kestrel::native::link_libraries(&checked, libraries);
+    program.trace = match (trace, command) {
+        (Some(on), _) => on,
+        (None, "run") => true,
+        (None, _) => command == "build" && kestrel::hot::enabled(),
+    };
     let destination = artifacts.executable.unwrap_or_else(|| {
         if path == "-" {
             "a.out".into()
@@ -1214,7 +1237,7 @@ fn help() {
         "Kestrel compiler (compiler and native session)\n\nUsage:\n  kestrel session [--root DIRECTORY] [--link LIBRARY] [-- ARG...]\n  kestrel notebook [--root DIRECTORY] [--link LIBRARY]\n  kestrel serve [--root DIRECTORY]
   kestrel lsp [--root DIRECTORY]
   kestrel goals [--root DIRECTORY] [--line N] [--column N] [--json] FILE
-  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [--target OS[-ARCH]] [-o EXECUTABLE] [--emit-c FILE] [--manifest FILE] [--link LIBRARY] [--hot] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER] [--filter TEXT] [--cases N] [--seed N] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY]\n  kestrel bench [FOLDER] [--filter TEXT] [--iterations N] [--warmup N] [--baseline FILE] [--max-regression PCT] [--json|--markdown] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel doc [FOLDER] --out DIRECTORY [--check] [--root DIRECTORY]\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
-input as an unsaved version of FILE, so project-local imports resolve.\n\nparse checks grammar only. check resolves imports and checks supported\nnames and types, effects, mutation permissions, moves, borrows, contracts,\nfiles and tasks. build and run compile the supported native subset using\nClang. session keeps live values and runs each entry once; :quit ends it.\n:test [FILTER] runs saved package tests without clearing session values.\ntest runs the @test functions in a package's tests folder, each in its own\nprocess. @property functions there run generated cases, and bench times the\n@bench functions in the same folder after warmup. new writes a package folder with a manifest, an entry point, a module and a test. fmt rewrites files in place; --check names files that differ and\nexits 1, and --stdin reads standard input. doc writes one Markdown page per module of a package; --check names pages that differ or are missing and exits 1. completions prints a script for bash,\nzsh or fish. doctor reports the tools, install layout, PATH, cache, lock and editor extension without changing anything.\nSee README.md for current limits."
+  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [--target OS[-ARCH]] [-o EXECUTABLE] [--emit-c FILE] [--manifest FILE] [--link LIBRARY] [--hot] [--trace | --no-trace] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] [--no-trace] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER] [--filter TEXT] [--cases N] [--seed N] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY] [--no-trace]\n  kestrel bench [FOLDER] [--filter TEXT] [--iterations N] [--warmup N] [--baseline FILE] [--max-regression PCT] [--json|--markdown] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel doc [FOLDER] --out DIRECTORY [--check] [--root DIRECTORY]\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
+input as an unsaved version of FILE, so project-local imports resolve.\n\nparse checks grammar only. check resolves imports and checks supported\nnames and types, effects, mutation permissions, moves, borrows, contracts,\nfiles and tasks. build and run compile the supported native subset using\nClang. A runtime stop prints the calls that led to it after the message, in run, test and --hot builds; build --trace adds them to a plain build and --no-trace removes them. session keeps live values and runs each entry once; :quit ends it.\n:test [FILTER] runs saved package tests without clearing session values.\ntest runs the @test functions in a package's tests folder, each in its own\nprocess. @property functions there run generated cases, and bench times the\n@bench functions in the same folder after warmup. new writes a package folder with a manifest, an entry point, a module and a test. fmt rewrites files in place; --check names files that differ and\nexits 1, and --stdin reads standard input. doc writes one Markdown page per module of a package; --check names pages that differ or are missing and exits 1. completions prints a script for bash,\nzsh or fish. doctor reports the tools, install layout, PATH, cache, lock and editor extension without changing anything.\nSee README.md for current limits."
     );
 }

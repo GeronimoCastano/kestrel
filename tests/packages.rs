@@ -25,6 +25,7 @@ fn report(package: &Path, filter: Option<&str>) -> (bool, String) {
             filter: filter.map(str::to_owned),
             jobs: 4,
             libraries: vec![],
+            trace: false,
         },
         &mut out,
     )
@@ -409,6 +410,7 @@ void writer_child(const char *path) {
             jobs: 2,
             libraries: vec![],
             timeout: Some(Duration::from_millis(500)),
+            trace: false,
         },
         &mut output,
     )
