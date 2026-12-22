@@ -23,6 +23,9 @@ pub struct Checked {
     pub(crate) propagated_members: BTreeSet<Span>,
     /// Passing mode of each argument expression, from the selected overload.
     pub argument_modes: BTreeMap<Span, Passing>,
+    /// Reads of copyable values that a mut borrow of their owner in the same call may
+    /// change. Each takes its own reference for the call instead of being refused.
+    pub(crate) retained_reads: BTreeSet<Span>,
     /// Receiver expressions of calls to mut methods.
     pub mutated_receivers: BTreeSet<Span>,
     pub(crate) mutation_roots: BTreeMap<Span, BTreeSet<String>>,
@@ -54,6 +57,9 @@ pub struct Checked {
     /// `json.encode` and `json.decode` calls, with the value type the compiler
     /// writes a traversal for. Entries name the call expression.
     pub(crate) json_targets: BTreeMap<Span, Type>,
+    /// The fields of each hot-reload state (see `hot.rs`), by the span of its restore or
+    /// save call. A field with a reason cannot be kept, and the reason says why.
+    pub(crate) hot_fields: BTreeMap<Span, Vec<crate::hot::HotField>>,
     /// Every path declared by `fs.resource` and found under the package folder,
     /// deduplicated. The manifest and the generated C read this set.
     pub resources: BTreeSet<String>,
@@ -183,6 +189,9 @@ pub(crate) struct Definition {
     /// `invariant` clauses of a class body. A subclass inherits every ancestor's
     /// clauses; each check runs at method and constructor exits.
     pub invariants: Vec<Node>,
+    /// The default expression of each record field that has one, by field name. An
+    /// omitted field takes it in the constructor, and json.decode takes it for an absent key.
+    pub field_defaults: BTreeMap<String, Node>,
     pub methods: BTreeMap<String, Vec<FunctionType>>,
     /// Methods whose written result is `Self`. An override may narrow one to a
     /// subclass, which no other result allows.
@@ -540,6 +549,7 @@ pub(crate) fn check_in(
             static_references: BTreeMap::new(),
             static_fields: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
+            retained_reads: BTreeSet::new(),
             mutated_receivers: BTreeSet::new(),
             mutation_roots: BTreeMap::new(),
             owned_returns: BTreeSet::new(),
@@ -554,6 +564,7 @@ pub(crate) fn check_in(
             python: BTreeMap::new(),
             c_callback_values: BTreeMap::new(),
             json_targets: BTreeMap::new(),
+            hot_fields: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_calls: BTreeMap::new(),
             environment: imports,
@@ -602,6 +613,7 @@ pub(crate) fn check_in(
     }
     checker.finish_to_array();
     checker.finish_json();
+    checker.finish_hot_calls();
     let expression_types: Vec<(Span, Type)> = std::mem::take(&mut checker.expression_types)
         .into_iter()
         .map(|(span, ty)| (span, checker.inference.resolve(&ty)))
@@ -778,6 +790,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
             .collect(),
         propagated_members: checker.propagated_members,
         argument_modes: checker.argument_modes,
+        retained_reads: checker.retained_reads,
         mutated_receivers: checker.mutated_receivers,
         mutation_roots: checker.mutation_roots,
         owned_returns: BTreeSet::new(),
@@ -831,6 +844,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
             .collect(),
         c_callback_values: checker.c_callback_values,
         json_targets: checker.json_targets,
+        hot_fields: checker.hot_fields,
         resources: checker.resources,
         resource_calls: checker.resource_calls,
         environment: checker.environment,
@@ -1156,6 +1170,7 @@ struct Checker<'a> {
     resolved_calls: BTreeMap<Span, ResolvedCall>,
     references: BTreeMap<Span, Reference>,
     argument_modes: BTreeMap<Span, Passing>,
+    retained_reads: BTreeSet<Span>,
     mutated_receivers: BTreeSet<Span>,
     mutation_roots: BTreeMap<Span, BTreeSet<String>>,
     place_aliases: BTreeMap<(usize, String), BTreeSet<String>>,
@@ -1233,6 +1248,10 @@ struct Checker<'a> {
     json_calls: Vec<(Span, bool, Type)>,
     /// The value type of each accepted JSON call, by call span.
     json_targets: BTreeMap<Span, Type>,
+    /// The hot-reload restore and save calls: the call, whether it restores, and the state type.
+    hot_calls: Vec<(Span, bool, Type)>,
+    /// The fields of each hot-reload state, by the span of its call.
+    hot_fields: BTreeMap<Span, Vec<crate::hot::HotField>>,
     /// The folder `fs.resource` paths are relative to, when one is known.
     resource_root: Option<std::path::PathBuf>,
     /// Every accepted `fs.resource` path, deduplicated.
@@ -1319,6 +1338,7 @@ impl<'a> Checker<'a> {
             resolved_calls: BTreeMap::new(),
             references: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
+            retained_reads: BTreeSet::new(),
             mutated_receivers: BTreeSet::new(),
             mutation_roots: BTreeMap::new(),
             place_aliases: BTreeMap::new(),
@@ -1372,6 +1392,8 @@ impl<'a> Checker<'a> {
             static_fields: BTreeMap::new(),
             json_calls: Vec::new(),
             json_targets: BTreeMap::new(),
+            hot_calls: Vec::new(),
+            hot_fields: BTreeMap::new(),
             resource_root: None,
             resources: BTreeSet::new(),
             resource_calls: BTreeMap::new(),
@@ -1535,7 +1557,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let text = self.text(node).to_owned();
-        if text.starts_with('"')
+        if crate::strings::is_literal(&text)
             || matches!(text.as_str(), "true" | "false")
             || crate::lexer::is_double_literal(&text)
         {
@@ -1551,14 +1573,9 @@ impl<'a> Checker<'a> {
             _ => (false, text.as_str()),
         };
         let mut value: u64 = 0;
-        let digits = unsigned
-            .strip_prefix("0x")
-            .or_else(|| unsigned.strip_prefix("0X"))
-            .unwrap_or(unsigned);
-        let radix: u64 = if digits.len() == unsigned.len() {
-            10
-        } else {
-            16
+        let (radix, digits): (u64, &str) = match crate::lexer::based_digits(unsigned) {
+            Some((radix, digits)) => (u64::from(radix), digits),
+            None => (10, unsigned),
         };
         let mut too_large = false;
         for character in digits.chars() {
@@ -1606,14 +1623,9 @@ impl<'a> Checker<'a> {
 
     fn check_exact_double_literal(&mut self, node: &Node, text: &str) {
         let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-        let digits = unsigned
-            .strip_prefix("0x")
-            .or_else(|| unsigned.strip_prefix("0X"))
-            .unwrap_or(unsigned);
-        let radix = if digits.len() == unsigned.len() {
-            10
-        } else {
-            16
+        let (radix, digits): (u32, &str) = match crate::lexer::based_digits(unsigned) {
+            Some(based) => based,
+            None => (10, unsigned),
         };
         let mut value: u128 = 0;
         for character in digits.chars() {
@@ -2153,7 +2165,7 @@ impl<'a> Checker<'a> {
                 self.error(expression, "E_CAPTURE_TYPE", "This parameter type would erase a function's permission to change captured state.", "Use mut (...) for a mutable callback type, and mut or move before its parameter name.");
             }
         }
-        let mut accesses = vec![];
+        let mut accesses: Vec<CallAccess> = vec![];
         let callable = match node.kind {
             K::Call => node.children.first(),
             K::Pipe => node.children.get(2),
@@ -2167,7 +2179,18 @@ impl<'a> Checker<'a> {
                 self.mutated_receivers.insert(callable.children[0].span);
             }
             if let Some(place) = self.resolved_place(&callable.children[0]) {
-                accesses.push((place, function.receiver_mutates));
+                let copies = !function.receiver_mutates
+                    && function
+                        .receiver
+                        .as_deref()
+                        .is_some_and(|ty| crate::types::plain_copy(&self.inference.resolve(ty)));
+                accesses.push(CallAccess {
+                    place,
+                    exclusive: function.receiver_mutates,
+                    mutable: function.receiver_mutates,
+                    copies,
+                    span: callable.children[0].span,
+                });
             }
         } else if function.receiver_mutates
             && let Some(callable) = callable
@@ -2178,7 +2201,13 @@ impl<'a> Checker<'a> {
                 && place.len() > 1
             {
                 place.pop();
-                accesses.push((place, true));
+                accesses.push(CallAccess {
+                    place,
+                    exclusive: true,
+                    mutable: true,
+                    copies: false,
+                    span: callable.span,
+                });
             }
         }
         for (parameter, argument) in function.parameters.iter().zip(order) {
@@ -2202,17 +2231,38 @@ impl<'a> Checker<'a> {
                 let exclusive = parameter.passing == Passing::Mut
                     || parameter.passing == Passing::Move
                         && !crate::types::copies(&self.inference.resolve(ty));
-                accesses.push((place, exclusive));
+                accesses.push(CallAccess {
+                    place,
+                    exclusive,
+                    mutable: parameter.passing == Passing::Mut,
+                    copies: !exclusive && crate::types::plain_copy(&self.inference.resolve(ty)),
+                    span: expression.span,
+                });
             }
         }
-        for (index, (place, exclusive)) in accesses.iter().enumerate() {
-            if let Some((other, _)) = accesses[..index].iter().find(|(other, other_exclusive)| {
-                (*exclusive || *other_exclusive)
-                    && (place.starts_with(other) || other.starts_with(place))
-            }) {
-                self.error(node, "E_BORROW_CONFLICT", format!("This call overlaps access to `{}` and `{}`; one requires exclusive access.", render_place(other), render_place(place)), "Pass distinct objects or disjoint fields when a receiver or argument is mut or move.");
+        let mut retained = vec![];
+        for (index, access) in accesses.iter().enumerate() {
+            let mut refused = None;
+            for other in &accesses[..index] {
+                let overlap = (access.exclusive || other.exclusive)
+                    && (access.place.starts_with(&other.place)
+                        || other.place.starts_with(&access.place));
+                if !overlap {
+                    continue;
+                }
+                if let Some(read) = owned_read(other, access).or_else(|| owned_read(access, other))
+                {
+                    retained.push(read);
+                } else {
+                    refused = Some(other);
+                    break;
+                }
+            }
+            if let Some(other) = refused {
+                self.error(node, "E_BORROW_CONFLICT", format!("This call overlaps access to `{}` and `{}`; one requires exclusive access.", render_place(&other.place), render_place(&access.place)), "Pass distinct objects or disjoint fields when a receiver or argument is mut or move.");
             }
         }
+        self.retained_reads.extend(retained);
     }
 
     /// The handle and header when an Int and an opaque handle are confused, in
@@ -3128,6 +3178,7 @@ impl<'a> Checker<'a> {
                 mutable_fields: BTreeSet::new(),
                 initialized_fields: BTreeSet::new(),
                 invariants: vec![],
+                field_defaults: BTreeMap::new(),
                 methods: BTreeMap::new(),
                 default_methods: BTreeSet::new(),
                 self_results: BTreeSet::new(),
@@ -3177,6 +3228,7 @@ impl<'a> Checker<'a> {
                 mutable_fields: BTreeSet::new(),
                 initialized_fields: BTreeSet::new(),
                 invariants: vec![],
+                field_defaults: BTreeMap::new(),
                 methods: BTreeMap::new(),
                 default_methods: BTreeSet::new(),
                 self_results: BTreeSet::new(),
@@ -3233,6 +3285,27 @@ impl<'a> Checker<'a> {
             function.parameters = parameters;
             Type::Function(function)
         };
+        // parseInt(text) reads decimal; parseInt(text, radix) reads radix 2 to 36. Two
+        // forms, not a default, so `parseInt` as a function value keeps its one-argument type.
+        let parse_int_function = |parameters: Vec<Parameter>| {
+            let Type::Function(mut function) = Type::function(
+                parameters
+                    .iter()
+                    .map(|parameter| parameter.ty.clone())
+                    .collect(),
+                Type::union(Type::named("Int"), Type::named("Error")),
+            ) else {
+                unreachable!()
+            };
+            function.parameters = parameters;
+            Type::Function(function)
+        };
+        let text_parameter = Parameter {
+            name: Some("text".into()),
+            ty: Type::named("String"),
+            default: false,
+            passing: Passing::Borrow,
+        };
         let items = [
             ("isCancelled", Type::function(vec![], Type::named("Bool"))),
             (
@@ -3241,10 +3314,16 @@ impl<'a> Checker<'a> {
             ),
             (
                 "parseInt",
-                Type::function(
-                    vec![Type::named("String")],
-                    Type::union(Type::named("Int"), Type::named("Error")),
-                ),
+                Type::Overloaded(vec![
+                    match parse_int_function(vec![text_parameter.clone()]) {
+                        Type::Function(function) => function,
+                        _ => unreachable!(),
+                    },
+                    match parse_int_function(vec![text_parameter, int_parameter("radix")]) {
+                        Type::Function(function) => function,
+                        _ => unreachable!(),
+                    },
+                ]),
             ),
             (
                 "parseDouble",
@@ -3348,6 +3427,15 @@ impl<'a> Checker<'a> {
             symbol.reference = Some(Reference::Builtin(format!("std.core.{name}")));
             self.environment.values.entry(name.into()).or_insert(symbol);
         }
+        // The hot-reload builtins exist only in hot builds, so a normal program never sees
+        // their names.
+        if crate::hot::enabled() {
+            for (name, ty) in crate::hot::builtin_types() {
+                let mut symbol = self.symbol(ty, Visibility::Public);
+                symbol.reference = Some(Reference::Builtin(format!("std.core.{name}")));
+                self.environment.values.entry(name.into()).or_insert(symbol);
+            }
+        }
     }
     /// Registers each type a file declares, with an empty definition.
     fn register_types(&mut self, nodes: &[Node]) {
@@ -3425,6 +3513,7 @@ impl<'a> Checker<'a> {
                         mutable_fields: BTreeSet::new(),
                         initialized_fields: BTreeSet::new(),
                         invariants: vec![],
+                        field_defaults: BTreeMap::new(),
                         methods: BTreeMap::new(),
                         default_methods: BTreeSet::new(),
                         self_results: BTreeSet::new(),
@@ -4884,6 +4973,7 @@ impl<'a> Checker<'a> {
                 .collect();
             let mut parameters = vec![];
             let mut names = vec![];
+            let mut defaults = BTreeMap::new();
             for field in fields {
                 let name = self.named_child(field);
                 // A generic record's fields name its type parameters; the field check above
@@ -4894,14 +4984,23 @@ impl<'a> Checker<'a> {
                     .find(|n| is_type(n.kind))
                     .map(|n| self.annotation(n, true))
                     .unwrap_or(Type::Invalid);
+                // A field's default is the expression after its type, as for a parameter.
+                let default = field
+                    .children
+                    .last()
+                    .filter(|n| !is_type(n.kind) && n.kind != K::Modifier);
+                if let Some(default) = default {
+                    defaults.insert(name.clone(), default.clone());
+                }
                 parameters.push(Parameter {
                     name: Some(name.clone()),
                     ty,
-                    default: false,
+                    default: default.is_some(),
                     passing: Passing::Move,
                 });
                 names.push(name);
             }
+            definition.field_defaults = defaults;
             let constructor = FunctionType {
                 parameters,
                 result: Box::new(instance.clone()),
@@ -4992,7 +5091,7 @@ impl<'a> Checker<'a> {
             }
             K::LiteralType => {
                 let text = self.text(node);
-                match crate::strings::decode(&text[1..text.len() - 1], node.span.start + 1, false) {
+                match crate::strings::literal_value(text, node.span.start) {
                     Ok(value) => Type::LiteralStrings(BTreeSet::from([value])),
                     Err(error) => {
                         self.diagnostics.push(error);
@@ -5267,8 +5366,8 @@ impl<'a> Checker<'a> {
             }),
             K::Literal => {
                 let text = self.text(node).replace('_', "");
-                let parsed = if let Some(hex) = text.strip_prefix("0x") {
-                    u64::from_str_radix(hex, 16)
+                let parsed = if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                    u64::from_str_radix(digits, radix)
                 } else {
                     text.parse()
                 };
@@ -6887,6 +6986,107 @@ impl Checker<'_> {
                 seen,
             )
         })
+    }
+
+    /// `a..b` and `a..=b` have the type `range(a, b)` gives: a lazy Int sequence.
+    fn range_expression(&mut self, node: &Node) -> Type {
+        // The range keeps its type after an error, so the code around it is still checked.
+        let lazy = Type::Lazy(Box::new(Type::named("Int")), Default::default());
+        if node.children.iter().any(|bound| bound.kind == K::Hole) {
+            self.error(
+                node,
+                "E_RANGE_OPEN",
+                "A range needs both bounds.",
+                "Give both bounds, as in `0..n`, or write `xs[2:]` to take the rest of a List or String. To splice items into a list, write `[..xs]`.",
+            );
+            return lazy;
+        }
+        for bound in &node.children {
+            if !self.int_range_bound(bound) {
+                break;
+            }
+        }
+        lazy
+    }
+
+    /// One bound of a range is an Int. A double bound gets its own message, not a type mismatch.
+    /// Returns false for a double, so the caller reports only the first bad bound.
+    fn int_range_bound(&mut self, bound: &Node) -> bool {
+        let ty = self.infer(bound, Some(&Type::named("Int")));
+        if self.inference.resolve(&ty) == Type::named("double") {
+            self.error(
+                bound,
+                "E_RANGE_DOUBLE",
+                "A range counts whole numbers, so its bounds must be Int, not double.",
+                "Write whole-number bounds, such as 0..10.",
+            );
+            return false;
+        }
+        self.require(bound, &Type::named("Int"), &ty);
+        true
+    }
+
+    /// One item of a list literal has the list's element type. A spread `..xs` adds every item of
+    /// the Iterable `xs`. A conditional item adds its item only when its condition holds, so
+    /// every form is checked against the element type.
+    fn list_literal_item(&mut self, item: &Node, element: &Type) {
+        match item.kind {
+            K::Spread => {
+                let source = &item.children[0];
+                let collection = self.infer(source, None);
+                let found = self.iteration_item(item, &collection, source);
+                self.require(item, element, &found);
+            }
+            K::ListIf => {
+                let condition = &item.children[0];
+                let ty = self.infer(condition, Some(&Type::named("Bool")));
+                self.require(condition, &Type::named("Bool"), &ty);
+                self.list_literal_item(&item.children[1], element);
+                if let Some(tail) = item.children.get(2) {
+                    self.list_literal_item(tail, element);
+                }
+            }
+            K::ListIfLet => {
+                let scrutinee = &item.children[1];
+                let value = self.infer(scrutinee, None);
+                let equations = self.inference.equations();
+                self.scopes.push(BTreeMap::new());
+                let _ = self.pattern(&item.children[0], &value, false, false);
+                self.list_literal_item(&item.children[2], element);
+                self.scopes.pop();
+                self.inference.restore_equations(equations);
+                // The pattern's names are not in scope in the `else if` after it.
+                if let Some(tail) = item.children.get(3) {
+                    self.list_literal_item(tail, element);
+                }
+            }
+            _ => {
+                let ty = self.infer(item, Some(element));
+                self.require(item, element, &ty);
+            }
+        }
+    }
+
+    /// A slice has one spelling, `xs[a:b]`. A range in the brackets is refused with that spelling.
+    fn refuse_range_index(&mut self, range: &Node) {
+        let bound = |bound: &Node| match bound.kind {
+            K::Hole => String::new(),
+            _ => self.text(bound).to_owned(),
+        };
+        let (start, end) = (bound(&range.children[0]), bound(&range.children[1]));
+        // The end of `a:b` is exclusive, so the last index -1 becomes an open end.
+        let end = match (range.kind == K::RangeInclusive, end.parse::<i64>()) {
+            (false, _) => end,
+            (true, Ok(-1)) => String::new(),
+            (true, Ok(last)) => last.saturating_add(1).to_string(),
+            (true, Err(_)) => format!("{end} + 1"),
+        };
+        self.error(
+            range,
+            "E_RANGE_SLICE",
+            "A range cannot slice a value. Slices use `:`.",
+            &format!("Write `[{start}:{end}]`."),
+        );
     }
 
     /// `a[k]` on a class that has `Indexable[Key, Item]` reads through at(k). The key
@@ -8697,7 +8897,7 @@ impl Checker<'_> {
             return None;
         }
         let text = self.text(literal);
-        if !text.starts_with('"') {
+        if !crate::strings::is_literal(text) {
             return None;
         }
         let name = self.text(value).to_owned();
@@ -8710,8 +8910,7 @@ impl Checker<'_> {
         if symbol.mutable || self.borrowed_parameters.get(&name) == Some(&true) {
             return None;
         }
-        let literal =
-            crate::strings::decode(&text[1..text.len() - 1], literal.span.start + 1, false).ok()?;
+        let literal = crate::strings::literal_value(text, literal.span.start).ok()?;
         let ty = self.inference.resolve(&symbol.ty);
         if ty != Type::named("String")
             && !matches!(&ty, Type::LiteralStrings(values) if values.contains(&literal))
@@ -8870,14 +9069,10 @@ impl Checker<'_> {
             K::Literal => {
                 let text = self.text(node);
                 let resolved = self.value_expected(expected);
-                let ty = if text.starts_with('"') {
+                let ty = if crate::strings::is_literal(text) {
                     if let Some(Type::LiteralStrings(wanted)) = resolved.as_ref() {
-                        let value = crate::strings::decode(
-                            &text[1..text.len() - 1],
-                            node.span.start + 1,
-                            false,
-                        )
-                        .unwrap_or_default();
+                        let value = crate::strings::literal_value(text, node.span.start)
+                            .unwrap_or_default();
                         if wanted.contains(&value) {
                             Type::LiteralStrings(wanted.clone())
                         } else {
@@ -8943,8 +9138,7 @@ impl Checker<'_> {
                     _ => self.inference.fresh(),
                 };
                 for item in &node.children {
-                    let ty = self.infer(item, Some(&element));
-                    self.require(item, &element, &ty);
+                    self.list_literal_item(item, &element);
                 }
                 Type::applied("List", vec![self.inference.resolve(&element)])
             }
@@ -9155,6 +9349,7 @@ impl Checker<'_> {
                 }
                 ty
             }
+            K::Range | K::RangeInclusive => self.range_expression(node),
             K::Call => self.call(node, expected),
             K::Member => {
                 let previous = std::mem::replace(&mut self.member_expected, expected.cloned());
@@ -9176,26 +9371,31 @@ impl Checker<'_> {
                     );
                     return Type::Invalid;
                 }
+                if matches!(node.children[1].kind, K::Range | K::RangeInclusive) {
+                    self.refuse_range_index(&node.children[1]);
+                    return Type::Invalid;
+                }
                 if crate::types::is_variable(&self.inference.resolve(&head)) {
                     return self.variable_index(node, &self.inference.resolve(&head));
                 }
                 if crate::types::is_tensor(&self.inference.resolve(&head)) {
                     return self.tensor_index(node, &self.inference.resolve(&head));
                 }
-                // `s[1:3]` and `xs[2:]` take part of a String or List, as tensors do.
+                // `s[1:3]` and `xs[2:]` take part of a String, Bytes or List, as tensors do.
                 if node.children[1].kind == K::Slice {
                     let base = match self.inference.resolve(&head) {
                         Type::Borrow(inner) | Type::StoredView(inner) => *inner,
                         other => other,
                     };
                     let sliceable = base == Type::named("String")
+                        || base == Type::named("Bytes")
                         || matches!(&base, Type::Named(name, args) if name == "List" && args.len() == 1);
                     if !sliceable {
                         self.error(
                             &node.children[1],
                             "E_SLICE_TYPE",
                             format!("{base} cannot be sliced with `a:b`."),
-                            "Slice a String, a List or a Tensor.",
+                            "Slice a String, Bytes, a List or a Tensor.",
                         );
                         return Type::Invalid;
                     }
@@ -9308,7 +9508,9 @@ impl Checker<'_> {
                     .map(|parameter| self.inference.resolve(&parameter.ty))
                     .or_else(|| match self.inference.resolve(&callable) {
                         Type::Overloaded(functions) => {
-                            self.pipe_argument_hint(&functions, &node.children[0], expected)
+                            let hint =
+                                self.pipe_argument_hint(&functions, &node.children[0], expected);
+                            self.adopt_hint(hint)
                         }
                         _ => None,
                     });
@@ -10943,6 +11145,18 @@ impl Checker<'_> {
         }
     }
 
+    /// A hint worked out on a copy of the inference state can name variables that only the
+    /// copy has. This gives each of them a new variable here, where the argument is checked.
+    fn adopt_hint(&mut self, hint: Option<Type>) -> Option<Type> {
+        let hint = hint?;
+        let foreign = hint
+            .variables()
+            .into_iter()
+            .filter(|variable| !self.inference.knows(*variable))
+            .collect::<BTreeSet<_>>();
+        Some(self.inference.instantiate_variables(&hint, &foreign))
+    }
+
     fn overload_argument_hint(
         &self,
         functions: &[FunctionType],
@@ -11158,7 +11372,7 @@ impl Checker<'_> {
         }
         let receiver = ungroup(&callee.children[0]);
         let literal = self.text(receiver).to_owned();
-        if receiver.kind != K::Literal || !literal.starts_with('"') {
+        if receiver.kind != K::Literal || !crate::strings::is_literal(&literal) {
             // A template held in a variable could only fail at run time. Only a plain name
             // is looked at here, so no expression is checked twice.
             let name = self.text(receiver).to_owned();
@@ -11184,11 +11398,7 @@ impl Checker<'_> {
             return None;
         }
         self.infer(receiver, None);
-        let template = match crate::strings::decode(
-            &literal[1..literal.len() - 1],
-            receiver.span.start + 1,
-            false,
-        ) {
+        let template = match crate::strings::literal_value(&literal, receiver.span.start) {
             Ok(text) => text,
             Err(_) => return Some(Type::Invalid),
         };
@@ -11525,7 +11735,9 @@ impl Checker<'_> {
                 })
                 .or_else(|| match &callable {
                     Type::Overloaded(functions) => {
-                        self.overload_argument_hint(functions, inputs, &arguments, index, expected)
+                        let hint = self
+                            .overload_argument_hint(functions, inputs, &arguments, index, expected);
+                        self.adopt_hint(hint)
                     }
                     _ => None,
                 });
@@ -11542,15 +11754,11 @@ impl Checker<'_> {
                 let mut hint = wanted.clone();
                 if hint.is_none()
                     && value.kind == K::Literal
-                    && self.text(value).starts_with('"')
+                    && crate::strings::is_literal(self.text(value))
                     && matches!(&callable, Type::Overloaded(functions) if functions.iter().any(|f| f.parameters.iter().any(|p| matches!(p.ty, Type::LiteralStrings(_)))))
                 {
                     let text = self.text(value);
-                    if let Ok(decoded) = crate::strings::decode(
-                        &text[1..text.len() - 1],
-                        value.span.start + 1,
-                        false,
-                    ) {
+                    if let Ok(decoded) = crate::strings::literal_value(text, value.span.start) {
                         hint = Some(Type::LiteralStrings(BTreeSet::from([decoded])));
                     }
                 }
@@ -11802,6 +12010,8 @@ impl Checker<'_> {
             Type::Tuple(parts) => parts.iter().all(|part| self.task_result_supported(part, true)),
             Type::Union(parts) if !nested => parts.iter().all(|part| {
                 self.is_error_type(part)
+                    // The success case may be a record or tuple of the same kind, as in `Response or Error`.
+                    || self.task_result_supported(part, true)
                     || matches!(part, Type::Named(name, args) if args.is_empty() && matches!(name.as_str(), "Int" | "Nat" | "double" | "Bool" | "String" | "void" | "Error"))
             }),
             _ => false,
@@ -12929,8 +13139,15 @@ impl Checker<'_> {
                 Type::named("String"),
             )
         } else {
+            // `ignoreUnknown` is optional: false refuses a key that no field has.
+            let ignore_unknown = Parameter {
+                name: Some("ignoreUnknown".into()),
+                ty: Type::named("Bool"),
+                default: true,
+                passing: Passing::Borrow,
+            };
             (
-                vec![parameter("text", Type::named("String"))],
+                vec![parameter("text", Type::named("String")), ignore_unknown],
                 Type::union(Type::Parameter("T".into()), Type::named("Error")),
             )
         };
@@ -12957,6 +13174,17 @@ impl Checker<'_> {
             Callable::Builtin(name) if name == "std.json.decode" => {
                 (false, call.type_arguments.get("T").cloned())
             }
+            // A hot-reload call keeps the fields of its state that have a JSON form, so it is
+            // checked field by field in `finish_hot_calls` rather than as a whole.
+            Callable::Builtin(name)
+                if name == crate::hot::RESTORE_BUILTIN || name == crate::hot::SAVE_BUILTIN =>
+            {
+                let restores = name == crate::hot::RESTORE_BUILTIN;
+                let ty = call.type_arguments.get("T").cloned();
+                self.hot_calls
+                    .push((node.span, restores, ty.unwrap_or(Type::Invalid)));
+                return;
+            }
             _ => return,
         };
         self.json_calls
@@ -12979,10 +13207,7 @@ impl Checker<'_> {
         };
         let value = ungroup(argument.children.last().unwrap_or(argument));
         let raw = self.text(value);
-        let Some(inner) = raw
-            .strip_prefix('"')
-            .and_then(|text| text.strip_suffix('"'))
-        else {
+        let Some(()) = crate::strings::is_literal(raw).then_some(()) else {
             self.diagnostics.push(
                 Diagnostic::new(
                     "E_RESOURCE_PATH",
@@ -12993,13 +13218,14 @@ impl Checker<'_> {
             );
             return;
         };
-        let path = match crate::strings::decode(inner, value.span.start + 1, false) {
+        let path = match crate::strings::literal_value(raw, value.span.start) {
             Ok(path) => path,
             Err(diagnostic) => {
                 self.diagnostics.push(diagnostic);
                 return;
             }
         };
+        let inner = crate::strings::content(raw);
         if let Err(invalid) = crate::resources::validate(&path) {
             // The literal's escapes would move the offsets, so a decorated path
             // falls back to highlighting the whole literal.
@@ -13094,6 +13320,86 @@ impl Checker<'_> {
         }
     }
 
+    /// Checks the hot-reload calls of a hot build. Their state must be a class, and each of
+    /// its fields is checked on its own: a field with a JSON form is kept, and any other field
+    /// keeps its fresh value, with the reason it has no form recorded for the report.
+    fn finish_hot_calls(&mut self) {
+        for (span, restores, ty) in std::mem::take(&mut self.hot_calls) {
+            let ty = self.inference.resolve(&ty);
+            if ty == Type::Invalid {
+                continue;
+            }
+            let Type::Named(name, args) = &ty else {
+                self.diagnostics.push(crate::hot::state_error(&ty, span));
+                continue;
+            };
+            let Some(definition) = self.environment.definitions.get(name) else {
+                self.diagnostics.push(crate::hot::state_error(&ty, span));
+                continue;
+            };
+            if definition.kind != K::Class {
+                self.diagnostics.push(crate::hot::state_error(&ty, span));
+                continue;
+            }
+            let fields: Vec<crate::hot::HotField> = self
+                .hot_class_fields(name, args)
+                .into_iter()
+                .map(|(field, field_ty)| {
+                    let reason = self
+                        .json_form(&field_ty, !restores, &mut BTreeSet::new())
+                        .err();
+                    (field, reason)
+                })
+                .collect();
+            self.json_targets.insert(span, ty.clone());
+            self.hot_fields.insert(span, fields);
+        }
+    }
+
+    /// The fields a hot state class holds, its ancestors' fields first, as the runtime layout puts
+    /// them. Each field's type has the type arguments of the class that declares it applied.
+    fn hot_class_fields(&self, name: &str, args: &[Type]) -> Vec<(String, Type)> {
+        let mut chain: Vec<(&Definition, BTreeMap<String, Type>)> = vec![];
+        let mut seen = BTreeSet::new();
+        let mut current = (name.to_owned(), args.to_vec());
+        while seen.insert(current.0.clone()) {
+            let Some(definition) = self.environment.definitions.get(&current.0) else {
+                break;
+            };
+            let substitutions: BTreeMap<String, Type> = definition
+                .parameters
+                .iter()
+                .cloned()
+                .zip(current.1.iter().cloned())
+                .collect();
+            let parent = match &definition.parent {
+                Some(Type::Named(parent, parent_args)) if parent.as_str() != "Object" => Some((
+                    parent.clone(),
+                    parent_args
+                        .iter()
+                        .map(|arg| arg.replace_parameters(&substitutions))
+                        .collect::<Vec<Type>>(),
+                )),
+                _ => None,
+            };
+            chain.push((definition, substitutions));
+            match parent {
+                Some(next) => current = next,
+                None => break,
+            }
+        }
+        chain
+            .iter()
+            .rev()
+            .flat_map(|(definition, substitutions)| {
+                definition
+                    .fields
+                    .iter()
+                    .map(move |(field, ty)| (field.clone(), ty.replace_parameters(substitutions)))
+            })
+            .collect()
+    }
+
     /// Why a value of this type has no JSON form, or `Ok` when it has one.
     fn json_form(
         &self,
@@ -13105,6 +13411,10 @@ impl Checker<'_> {
             Type::Named(name, args) => match name.as_str() {
                 "Int" | "Nat" | "double" | "Bool" | "String" if args.is_empty() => Ok(()),
                 "Option" | "List" | "Set" if args.len() == 1 => {
+                    self.json_form(&args[0], encode, seen)
+                }
+                // A hot build also keeps an Array, which a normal program's JSON refuses.
+                "Array" if args.len() == 1 && crate::hot::enabled() => {
                     self.json_form(&args[0], encode, seen)
                 }
                 "Map" if args.len() == 2 => {
@@ -13151,7 +13461,9 @@ impl Checker<'_> {
         let Some(definition) = self.environment.definitions.get(name) else {
             return Err(format!("`{ty}`"));
         };
-        if definition.kind != K::Enum && !definition.record {
+        // A hot build also keeps the fields of a class: they are what the snapshot holds.
+        let kept_class = crate::hot::enabled() && definition.kind == K::Class;
+        if definition.kind != K::Enum && !definition.record && !kept_class {
             return Err(format!("the class `{ty}`"));
         }
         let substitutions = definition
@@ -14240,6 +14552,7 @@ impl Checker<'_> {
                     return function(vec![], Type::named("Int"));
                 }
                 "isPrime" => return function(vec![], Type::named("Bool")),
+                "toBin" | "toHex" => return function(vec![], Type::named("String")),
                 "gcd" | "lcm" | "mod" => {
                     return function(vec![Type::named("Int")], Type::named("Int"));
                 }
@@ -15107,6 +15420,29 @@ fn place_path(node: &Node, source: &SourceFile) -> Option<Vec<String>> {
         _ => None,
     }
 }
+/// One place a call touches. `exclusive` marks an access the call holds while it runs, and
+/// `mutable` marks a `mut` borrow. `copies` marks a shared read of a value that copies by
+/// sharing storage; `span` is the expression that makes the access.
+struct CallAccess {
+    place: Vec<String>,
+    exclusive: bool,
+    mutable: bool,
+    copies: bool,
+    span: Span,
+}
+
+/// A shared read of a copyable value inside a place that the same call borrows `mut`.
+/// The read takes its own reference for the call, so the callee may change the owner
+/// and still have the value it was given. Returns the span of the read.
+fn owned_read(owner: &CallAccess, read: &CallAccess) -> Option<Span> {
+    (owner.mutable
+        && !read.exclusive
+        && read.copies
+        && read.place.len() > owner.place.len()
+        && read.place.starts_with(&owner.place))
+    .then_some(read.span)
+}
+
 /// A place path as written: `xs[0].n`, not `xs.[0].n`.
 fn render_place(path: &[String]) -> String {
     let mut text = String::new();
@@ -15345,11 +15681,8 @@ fn integer_literal(text: &str) -> Option<i64> {
         Some(b'-') => (true, &text[1..]),
         _ => (false, text.as_str()),
     };
-    let magnitude = if let Some(hex) = unsigned
-        .strip_prefix("0x")
-        .or_else(|| unsigned.strip_prefix("0X"))
-    {
-        u64::from_str_radix(hex, 16)
+    let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(unsigned) {
+        u64::from_str_radix(digits, radix)
     } else {
         unsigned.parse::<u64>()
     }
@@ -15402,7 +15735,7 @@ impl Checker<'_> {
             }
             K::PatternLiteral => {
                 let text = self.text(node).to_owned();
-                if text.starts_with('"')
+                if crate::strings::is_literal(&text)
                     && let Type::Union(parts) = &ty
                     && let Some((index, part)) = parts
                         .iter()
@@ -15416,12 +15749,11 @@ impl Checker<'_> {
                 }
                 let found = if matches!(text.as_str(), "true" | "false") {
                     Type::named("Bool")
-                } else if text.starts_with('"') {
+                } else if crate::strings::is_literal(&text) {
                     if matches!(ty, Type::LiteralStrings(_)) {
-                        Type::LiteralStrings(BTreeSet::from([crate::strings::decode(
-                            &text[1..text.len() - 1],
-                            node.span.start + 1,
-                            false,
+                        Type::LiteralStrings(BTreeSet::from([crate::strings::literal_value(
+                            &text,
+                            node.span.start,
                         )
                         .unwrap_or_default()]))
                     } else {
@@ -16479,11 +16811,8 @@ include!("checker_numerical.rs");
 /// Whether an integer literal fits a C boundary integer type.
 fn c_literal_fits(name: &str, text: &str) -> bool {
     let digits: String = text.chars().filter(|c| *c != '_').collect();
-    let value = if let Some(hex) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
-    {
-        i128::from_str_radix(hex, 16).ok()
+    let value = if let Some((radix, based)) = crate::lexer::based_digits(&digits) {
+        i128::from_str_radix(based, radix).ok()
     } else {
         digits.parse::<i128>().ok()
     };

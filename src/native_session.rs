@@ -579,6 +579,7 @@ impl Runtime {
             include_str!("system_runtime.c"),
             include_str!("regex_runtime.c"),
             include_str!("image_runtime.c"),
+            include_str!("http_runtime.c"),
         ]
         .join("\n");
         let (header, body) = runtime_parts(&source, cfg!(windows));

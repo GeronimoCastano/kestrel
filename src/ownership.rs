@@ -2281,7 +2281,7 @@ impl Pass<'_> {
                 let retains_captures = self
                     .type_of(node.span)
                     .is_some_and(|ty| self.holds_dependencies(ty));
-                // A slice of a tensor, String or List is a new value.
+                // A slice of a tensor, String, Bytes or List is a new value.
                 let tensor_copy = node.children[1].kind == K::Slice
                     || self
                         .type_of(node.children[0].span)
@@ -2436,6 +2436,10 @@ impl Pass<'_> {
                     ..Value::default()
                 };
                 self.apply(node.span, value, ctx)
+            }
+            K::Spread | K::ListIf | K::ListIfLet => {
+                self.list_item(node);
+                Value::owned(true)
             }
             K::List | K::Tuple | K::Record => {
                 for child in node.children.iter().filter(|c| is_expression(c.kind)) {
@@ -2916,7 +2920,11 @@ impl Pass<'_> {
             Ctx::Borrow
         };
         let mut value = self.eval(node, ctx);
-        if (matches!(self.type_of(node.span), Some(Type::Named(name, _)) if matches!(name.as_str(),"List"|"Map"|"Set"|"SortedSet"))
+        // The checker let this copyable read stand beside a mut borrow of its owner. The
+        // call takes its own reference, so the read holds no loan on the owner.
+        if self.checked.retained_reads.contains(&node.span) {
+            value = Value::owned(true);
+        } else if (matches!(self.type_of(node.span), Some(Type::Named(name, _)) if matches!(name.as_str(),"List"|"Map"|"Set"|"SortedSet"))
             || self.type_of(node.span).is_some_and(callable_type) && value.loans.is_empty())
             && value.place.is_none()
         {
@@ -3159,6 +3167,13 @@ impl Pass<'_> {
                 } else {
                     receiver_place = self.place_of(base);
                     let value = self.eval(base, Ctx::Borrow);
+                    // A copyable receiver that the checker let stand beside a mut borrow
+                    // of its owner is an owned copy for the call (see `argument`).
+                    let value = if self.checked.retained_reads.contains(&base.span) {
+                        Value::owned(true)
+                    } else {
+                        value
+                    };
                     // A record update with a field that cannot copy hands the receiver over.
                     if self.record_update_moves(node.span) {
                         self.take(base.span, &value);
@@ -4105,6 +4120,61 @@ impl Pass<'_> {
         merge_values(values)
     }
 
+    /// One item of a list literal, in the order the list builds it. A spread borrows its
+    /// Iterable, because the list copies the items it reads. A conditional item moves only what
+    /// its branch moves, and its branches join the way `if` does.
+    fn list_item(&mut self, item: &Node) {
+        match item.kind {
+            K::Spread => {
+                self.eval(&item.children[0], Ctx::Borrow);
+            }
+            K::ListIf => {
+                self.eval(&item.children[0], Ctx::Borrow);
+                let start = self.moved.clone();
+                let body = self.list_arm(item, 0, &item.children[1], &start);
+                let tail = self.list_tail(item, 2, &start);
+                self.join(vec![body, tail], start);
+            }
+            K::ListIfLet => {
+                let value = self.scrutinee_value(&item.children[1]);
+                let start = self.moved.clone();
+                self.push_scope(Boundary::None, item.span);
+                self.declare_pattern(&item.children[0], &value, false);
+                let body = self.list_arm(item, 0, &item.children[2], &start);
+                // The pattern's names are not in scope in the `else if` after the item.
+                self.scopes.pop();
+                let tail = self.list_tail(item, 3, &start);
+                self.join(vec![body, tail], start);
+            }
+            _ => {
+                self.eval(item, Ctx::Strict);
+            }
+        }
+    }
+
+    /// The item of a conditional list item, from the state after its condition.
+    fn list_arm(&mut self, item: &Node, arm: usize, body: &Node, start: &Moved) -> Option<Moved> {
+        self.branch_path.push(BranchStep {
+            node: item.span.start,
+            arm,
+        });
+        self.moved = start.clone();
+        self.diverged = false;
+        self.list_item(body);
+        let state = (!self.diverged).then(|| self.moved.clone());
+        self.branch_path.pop();
+        state
+    }
+
+    /// The `else if` after a conditional list item. Without one, the item adds nothing, so the
+    /// state from before the item continues.
+    fn list_tail(&mut self, item: &Node, index: usize, start: &Moved) -> Option<Moved> {
+        match item.children.get(index) {
+            Some(tail) => self.list_arm(item, 1, tail, start),
+            None => Some(start.clone()),
+        }
+    }
+
     fn if_expression(&mut self, node: &Node, ctx: Ctx) -> Value {
         let Some(condition) = node.children.first() else {
             return Value::owned(true);
@@ -4136,10 +4206,9 @@ impl Pass<'_> {
         merge_values(values)
     }
 
-    fn match_expression(&mut self, node: &Node, ctx: Ctx) -> Value {
-        let Some(scrutinee) = node.children.first() else {
-            return Value::owned(true);
-        };
+    /// The value a `match` or an `if let` item reads its pattern from. A tuple scrutinee lends its
+    /// parts, and a List, Map or Set scrutinee is read in place.
+    fn scrutinee_value(&mut self, scrutinee: &Node) -> Value {
         // `match (a, b) { ... }` only looks at its parts, so the tuple borrows them
         // instead of taking them (REVIEW 1.6).
         let mut value = if ungroup(scrutinee).kind == K::Tuple {
@@ -4180,6 +4249,14 @@ impl Pass<'_> {
                 value.loans.insert(Loan::Temporary);
             }
         }
+        value
+    }
+
+    fn match_expression(&mut self, node: &Node, ctx: Ctx) -> Value {
+        let Some(scrutinee) = node.children.first() else {
+            return Value::owned(true);
+        };
+        let value = self.scrutinee_value(scrutinee);
         let start = self.moved.clone();
         let mut values = vec![];
         let mut states = vec![];
@@ -4582,6 +4659,7 @@ fn is_expression(kind: K) -> bool {
                 | K::ForBinding
                 | K::FormatText
                 | K::FormatSpec
+                | K::FormatDebug
                 | K::Has
                 | K::Variant
                 | K::Proof

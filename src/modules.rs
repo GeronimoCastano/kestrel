@@ -105,14 +105,13 @@ pub fn read_package(folder: &Path) -> Result<Option<Package>, String> {
                 let git = if node.children.len() == 3 {
                     let decode = |literal: &Node| -> Result<String, String> {
                         let raw = parsed.source.slice(literal.span);
-                        let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
-                        else {
+                        if !crate::strings::is_literal(raw) {
                             return Err(format!(
                                 "{}: dependency source values must use double-quoted strings.",
                                 file.display()
                             ));
-                        };
-                        crate::strings::decode(inner, literal.span.start + 1, false)
+                        }
+                        crate::strings::literal_value(raw, literal.span.start)
                             .map_err(|error| error.message)
                     };
                     let url = decode(&node.children[1])?;
@@ -162,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 32] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -278,6 +277,7 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
         "kestrel_std_kesdas_sql.kes",
         include_str!("kesdas_sql.kes"),
     ),
+    ("std.http", "kestrel_std_http.kes", include_str!("http.kes")),
 ];
 
 /// Checked results of the standard modules, kept for the life of the process.
@@ -736,16 +736,31 @@ impl Loader {
             .as_ref()
             .filter(|(overlay, _)| overlay == path)
             .map(|(_, name)| name.clone());
-        Ok(parse_file(
-            if let Some(name) = overlay {
-                name
-            } else if session.is_some() {
-                "<session>".into()
-            } else {
-                path.display().to_string()
-            },
-            source,
-        ))
+        let name = if let Some(name) = overlay {
+            name
+        } else if session.is_some() {
+            "<session>".into()
+        } else {
+            path.display().to_string()
+        };
+        // A hot build rewrites its entry file. A file it cannot rewrite is checked as
+        // written, with the reason reported as a diagnostic on the file.
+        if crate::hot::enabled() && self.entry.as_deref() == Some(path) {
+            return Ok(match crate::hot::rewrite(&source) {
+                Ok(rewritten) => parse_file(name, rewritten),
+                Err(message) => {
+                    let mut parsed = parse_file(name, source);
+                    parsed.diagnostics.push(
+                        Diagnostic::new("E_HOT_RUN", message, crate::source::Span::new(0, 0))
+                            .with_hint(
+                                "Hot reload keeps the state of the top-level run(...) call.",
+                            ),
+                    );
+                    parsed
+                }
+            });
+        }
+        Ok(parse_file(name, source))
     }
 
     /// The folder one module's `fs.resource` paths are relative to: its package's
@@ -2056,6 +2071,20 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             add("toHex", Type::function(vec![bytes()], text()));
             env.names.insert("Bytes".into(), "Bytes".into());
         }
+        // The HTTP transfer behind std.http: one request, run by http_runtime.c. Each call
+        // needs `with Effects`. src/http.kes checks the arguments and builds the reply.
+        "std.http.rt" => {
+            let string = || Type::named("String");
+            let int = || Type::named("Int");
+            let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            add(
+                "request",
+                effectful(
+                    vec![string(), string(), string(), string(), int(), int()],
+                    fallible(Type::Tuple(vec![int(), string(), string()])),
+                ),
+            );
+        }
         // The PNG codec behind std.image: pixel bytes and a shape in, pixels back.
         "std.image.rt" => {
             let bytes = || Type::named("Bytes");
@@ -2264,7 +2293,7 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
 pub fn foreign_name(node: &Node, parsed: &Parsed) -> Option<String> {
     let literal = node.children.get(1)?;
     let text = parsed.source.slice(literal.span);
-    crate::strings::decode(&text[1..text.len() - 1], literal.span.start + 1, false).ok()
+    crate::strings::literal_value(text, literal.span.start).ok()
 }
 
 /// `import c "header.h"` adds the header's functions; each call must sit in `unsafe`.

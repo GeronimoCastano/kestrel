@@ -6,6 +6,38 @@ bumps the minor number.
 
 ## Unreleased
 
+- `std.http` sends HTTP and HTTPS requests: `request`, `get`, `post`, `header`
+  and a `Response` with a status, headers and a body. It uses libcurl on macOS
+  and Linux and WinHTTP on Windows. A request takes a timeout and a body limit.
+  A redirect to another host drops the `Authorization`, `Proxy-Authorization`
+  and `Cookie` headers.
+- `a..b` and `a..=b` make the same lazy range as `range`, so a loop can read
+  `for (i in 0..n)`. `a..=b` includes `b`.
+- `data[1:3]` slices Bytes, as it slices a List or a String.
+- `kestrel fmt` writes a slice without spaces, as `xs[1:3]` and `xs[2:]`. Before,
+  it wrote `xs[1 : 3]` and `xs[2 :]`.
+- List literals take conditional items and splices:
+  `[title, if open { panel }, ..rows]`. `if let` and `else if` work there too.
+- Block strings: `"""` opens a string that runs over several lines and drops the
+  indentation of its closing quotes. `r"..."` is a raw string, and `f"{x=}"`
+  prints the expression with its value.
+- Binary literals such as `0b1111_0000`, `Int.toBin()`, `Int.toHex()` and
+  `parseInt(text, radix)` for radix 2 to 36.
+- A record constructor can leave out a field that has a default. The compiler
+  accepted these defaults before and ignored them.
+- `json.decode` fills an absent field from its default, and an absent `Option`
+  field is `None`. Before, both were errors. `ignoreUnknown = true` skips keys
+  that no field has.
+- A call can read a String, a number or another copyable value from an object
+  that it also changes, as in `open(s, s.id)`. The call gets the value from
+  before the change, so `copyOf` is no longer needed there.
+- An async task can return a record in an `Error` union.
+- Calling a generic function that has an overload with another number of parameters
+  no longer crashes the checker.
+- `kestrel build --hot` makes a development build that saves the state of its
+  top-level `run(...)` or `runMessages(...)` call when it exits and restores it on
+  the next start. Kestrel UI's `make dev` uses it. Other builds do not change.
+
 ### Fixed
 
 - The proof checker accepted proofs of false statements. These routes are closed,

@@ -775,6 +775,77 @@ fn completion_after_a_module_alias_lists_the_exports() {
 }
 
 #[test]
+fn completion_inside_an_import_offers_std_http() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "http-import.kes");
+    let text = "import std.h";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": text.len()},
+        }),
+    );
+    let found = labels(&response);
+    assert!(found.iter().any(|label| label == "std.http"), "{found:?}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn completion_after_the_http_alias_lists_its_functions() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "http-alias.kes");
+    // The buffer ends in `http.`, so it has a syntax error; the members still
+    // come from the alias the import bound.
+    let text = "import std.http\n\nhttp.";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 5},
+        }),
+    );
+    let found = labels(&response);
+    for name in ["get", "post", "request", "header"] {
+        assert!(
+            found.iter().any(|label| label == name),
+            "`{name}`: {found:?}"
+        );
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn hover_on_an_http_call_shows_its_signature() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "http-hover.kes");
+    let text = concat!(
+        "import std.http\n",
+        "let reply := http.get(\"https://example.org\")?\n",
+    );
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 1, "character": 19}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("url : String"), "{value}");
+    assert!(value.contains("Response or Error"), "{value}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn completion_after_a_type_name_lists_the_static_members() {
     let directory = root();
     let mut client = Client::start(directory.path());
@@ -1059,5 +1130,118 @@ fn argument_names_come_from_the_resolved_call() {
         .collect::<Vec<_>>();
     assert_eq!(found, [(14, "width"), (17, "height")]);
     assert_eq!(names[0]["count"], 2);
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn list_items_publish_their_errors_and_keep_the_server_answering() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "items.kes");
+    client.open(
+        &uri,
+        "function join(xs : List[Int], n : Int) : List[Int] = [..xs, if n > 0 { n }]\n",
+    );
+    assert!(client.diagnostics(&uri).is_empty());
+    // A conditional item that is still being typed is published as an error, and the
+    // server keeps answering requests afterwards.
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "function join(xs : List[Int], n : Int) : List[Int] = [..xs, if n > 0 {\n"}],
+        }),
+    );
+    assert!(!client.diagnostics(&uri).is_empty());
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 3},
+            "contentChanges": [{"text": "function join(xs : List[Int], n : Int) : List[Int] = [..xs,if n>0{n}]\n"}],
+        }),
+    );
+    let response = client.request(
+        4,
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+    );
+    // A literal with a conditional item is laid out one item to a line, as the formatter does.
+    assert_eq!(
+        response["result"][0]["newText"],
+        "function join(xs : List[Int], n : Int) : List[Int] = [\n    ..xs,\n    if n > 0 { n },\n]\n"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn binary_literals_and_radix_parsing_publish_no_diagnostics_and_hover_on_to_hex() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "bases.kes");
+    client.open(
+        &uri,
+        "let flags : Int = 0b1111_0000\nprint((255).toHex())\nprint(parseInt(\"ff\", 16)?)\n",
+    );
+    assert!(client.diagnostics(&uri).is_empty());
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 1, "character": 14}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("toHex"), "{value}");
+    assert!(value.contains("String"), "{value}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_bad_binary_digit_is_published_while_the_line_is_half_typed() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "bad-binary.kes");
+    client.open(&uri, "let flags := 0b12\nlet half := 0b\n");
+    let diagnostics = client.diagnostics(&uri);
+    let codes = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic["code"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, ["E_NUMBER", "E_NUMBER"]);
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_block_string_keeps_later_diagnostics_on_their_own_lines() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "blocks.kes");
+    client.open(
+        &uri,
+        "let s := \"\"\"\n  one\n  two\n  \"\"\"\nlet n : Int = \"x\"\n",
+    );
+    let diagnostics = client.diagnostics(&uri);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0]["code"], "E_TYPE");
+    assert_eq!(diagnostics[0]["range"]["start"]["line"], 4);
+    assert_eq!(diagnostics[0]["range"]["start"]["character"], 14);
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_half_typed_block_string_publishes_an_unclosed_diagnostic() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "half-block.kes");
+    client.open(&uri, "let s := \"\"\"\none\n");
+    let diagnostics = client.diagnostics(&uri);
+    let codes = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic["code"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, ["E_UNCLOSED_STRING"]);
     assert_eq!(client.finish(), 0);
 }

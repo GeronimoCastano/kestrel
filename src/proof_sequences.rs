@@ -191,6 +191,18 @@ impl Kernel<'_> {
         expected: Option<&Type>,
         scope: &Scope,
     ) -> Found<(Term, Type)> {
+        if let Some(form) = node
+            .children
+            .iter()
+            .find(|child| matches!(child.kind, K::Spread | K::ListIf | K::ListIfLet))
+        {
+            return fail(
+                form.span,
+                "E_PROOF_UNSUPPORTED",
+                "The kernel reads only plain list items, not spreads or conditional items.",
+                "Write the items out in the theorem, or build the list outside the proof.",
+            );
+        }
         let mut item = expected
             .and_then(list_item)
             .cloned()

@@ -14696,6 +14696,69 @@
       "documentation": ""
     },
     {
+      "name": "request",
+      "signature": "std.http.request(method : String, url : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "method : String",
+        "url : String",
+        "body : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "get",
+      "signature": "std.http.get(url : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "post",
+      "signature": "std.http.post(url : String, body : String, contentType : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "body : String",
+        "contentType : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "header",
+      "signature": "std.http.header(reply : Response, name : String) : Option[String]",
+      "parameters": [
+        "reply : Response",
+        "name : String"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "Response",
+      "type": true,
+      "module": "std.http",
+      "gated": true,
+      "signature": "record Response",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "setAt",
       "signature": "MutableIndexable.setAt(key : Key, value : Item) : void",
       "parameters": [
@@ -16509,6 +16572,16 @@
       "names": [
         "SqlError",
         "run"
+      ]
+    },
+    {
+      "path": "std.http",
+      "names": [
+        "Response",
+        "get",
+        "header",
+        "post",
+        "request"
       ]
     },
     {

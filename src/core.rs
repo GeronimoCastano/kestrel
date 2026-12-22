@@ -497,6 +497,9 @@ pub struct Program {
     pub resources: Vec<String>,
     /// A test program runs the test whose index is its first argument (Stage 6).
     pub tests: bool,
+    /// The program imports std.http, so its C includes the HTTP transfer. A program
+    /// without the import carries no HTTP code and no reference to libcurl or WinHTTP.
+    pub http_runtime: bool,
 }
 
 /// A C function that takes text: its wrapper copies each String with a final NUL.
@@ -547,6 +550,8 @@ enum FunctionValue {
         start: Atom,
         stop: Atom,
         step: Atom,
+        /// `a..=b` counts b too. It stops without stepping past b, so b may be the largest Int.
+        inclusive: bool,
     },
     Named,
     /// A call with some arguments left open. A bound method value such as `c.increment`
@@ -573,6 +578,15 @@ enum IterationOwner {
     Collection(usize, Atom, Atom),
     Step(Atom),
 }
+/// The bounds of a range loop: the first value, the stop, the step, and whether the stop
+/// is included.
+struct RangeBounds {
+    start: Atom,
+    stop: Atom,
+    step: Atom,
+    inclusive: bool,
+}
+
 impl Value {
     fn unit() -> Self {
         Self {
@@ -1081,6 +1095,10 @@ fn lower_inner(
         globals: compiler.globals,
         tail_groups: vec![],
         tests: false,
+        http_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.http"),
     };
     prepare_tail_calls(&mut program, project)?;
     Ok(program)
@@ -3215,6 +3233,9 @@ struct Builder<'a, 'b> {
     result_boxes: BTreeSet<Slot>,
     result_box_calls: BTreeMap<Slot, usize>,
     active_defaults: BTreeSet<(DeclarationId, usize)>,
+    /// The `ignoreUnknown` flag of the json.decode call being lowered, or of the JSON
+    /// decoder this function builds. Nested decoders receive it from here.
+    json_ignore: Option<Atom>,
     ensures: Vec<Node>,
     ensures_names: BTreeMap<String, Value>,
     checking_ensures: bool,
@@ -3349,6 +3370,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             display_render: false,
             plain_strings: false,
             active_defaults: BTreeSet::new(),
+            json_ignore: None,
             ensures: vec![],
             ensures_names: BTreeMap::new(),
             checking_ensures: false,
@@ -3814,6 +3836,19 @@ impl<'a, 'b> Builder<'a, 'b> {
         };
         moved.ty = source;
         moved
+    }
+    /// A copyable read that the checker allowed beside a mut borrow of its owner. The call
+    /// takes its own reference when the argument is evaluated, so the owner may be
+    /// overwritten, moved or dropped while the callee still holds the value. Temporaries
+    /// and values without storage of their own need no reference.
+    fn retain_read(&mut self, value: Value, node: &Node) -> Result<Value> {
+        if value.temporary || value.callable.is_some() || !value.native.owns() {
+            return self.freeze(value, node);
+        }
+        let mut retained = self.temporary(value.native, Rhs::Copy(value.atom), node);
+        retained.ty = value.ty;
+        retained.keepalive = value.keepalive;
+        Ok(retained)
     }
     fn freeze(&mut self, value: Value, node: &Node) -> Result<Value> {
         if matches!(value.native, Ty::Record(_) | Ty::Boxed(_) | Ty::DynBox(_))
@@ -6322,13 +6357,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                 node,
             ));
         }
-        let atom = if text.starts_with('"') {
+        let atom = if crate::strings::is_literal(text) {
             Atom::Text(
-                crate::strings::decode(&text[1..text.len() - 1], node.span.start + 1, false)
-                    .map_err(|diagnostic| LocatedDiagnostic {
+                crate::strings::literal_value(text, node.span.start).map_err(|diagnostic| {
+                    LocatedDiagnostic {
                         module: self.module,
                         diagnostic,
-                    })?,
+                    }
+                })?,
             )
         } else if matches!(text, "true" | "false") {
             Atom::Bool(text == "true")
@@ -6348,8 +6384,8 @@ impl<'a, 'b> Builder<'a, 'b> {
         } else if self.native_type(&ty, node)? == Ty::Double {
             let text = text.replace('_', "");
             let parsed: std::result::Result<f64, ()> =
-                if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-                    u128::from_str_radix(hex, 16)
+                if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                    u128::from_str_radix(digits, radix)
                         .map(|value| value as f64)
                         .map_err(|_| ())
                 } else {
@@ -6365,12 +6401,11 @@ impl<'a, 'b> Builder<'a, 'b> {
             })?)
         } else {
             let text = text.replace('_', "");
-            let parsed =
-                if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-                    i64::from_str_radix(hex, 16)
-                } else {
-                    text.parse()
-                };
+            let parsed = if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                i64::from_str_radix(digits, radix)
+            } else {
+                text.parse()
+            };
             Atom::Int(parsed.map_err(|_| {
                 LocatedDiagnostic {
                     module: self.module,
@@ -6610,6 +6645,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.function_value(node)
             }
             K::Group | K::Argument => self.expression(&node.children[0]),
+            K::Range | K::RangeInclusive => self.range_value(node),
             K::Index => {
                 if crate::types::is_variable(&self.ty(&node.children[0])) {
                     return self.variable_index_value(node);
@@ -6640,6 +6676,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                         return Ok(self.temporary(
                             Ty::String,
                             Rhs::Builtin("substring".into(), Ty::String, atoms),
+                            node,
+                        ));
+                    }
+                    if base == Type::named("Bytes") {
+                        return Ok(self.temporary(
+                            Ty::String,
+                            Rhs::Builtin("system.bytes.slice".into(), Ty::String, atoms),
                             node,
                         ));
                     }
@@ -6763,6 +6806,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let LayoutKind::List(element) = self.compiler.layouts[id].kind else {
                     unreachable!()
                 };
+                if node.list_has_forms() {
+                    return self.list_with_items(node, id, element);
+                }
                 let mut values = vec![];
                 let mut owners = BTreeSet::new();
                 for child in &node.children {
@@ -7281,10 +7327,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let result = self.native_type(&self.ty(node), node)?;
                 if operator == "-" && result == Ty::Int && node.children[1].kind == K::Literal {
                     let text = self.text(&node.children[1]).replace('_', "");
-                    let magnitude = if let Some(hex) =
-                        text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))
+                    let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(&text)
                     {
-                        u64::from_str_radix(hex, 16)
+                        u64::from_str_radix(digits, radix)
                     } else {
                         text.parse::<u64>()
                     };
@@ -7657,20 +7702,27 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             K::FormatString => {
                 let mut parts = vec![];
+                let block = self.text(node).starts_with("f\"\"\"");
                 for child in &node.children {
                     if child.kind == K::FormatText {
-                        parts.push(Atom::Text(
-                            crate::strings::decode(self.text(child), child.span.start, true)
-                                .map_err(|diagnostic| LocatedDiagnostic {
-                                    module: self.module,
-                                    diagnostic,
-                                })?,
-                        ));
+                        let text = self.text(child);
+                        let decoded = if block {
+                            crate::strings::decode_block(text, child.span.start)
+                        } else {
+                            crate::strings::decode(text, child.span.start, true)
+                        };
+                        parts.push(Atom::Text(decoded.map_err(|diagnostic| {
+                            LocatedDiagnostic {
+                                module: self.module,
+                                diagnostic,
+                            }
+                        })?));
                     } else if child.kind == K::Interpolation {
                         let value = self.expression(&child.children[0])?;
                         let spec = child
                             .child(K::FormatSpec)
-                            .map(|spec| self.text(spec).to_owned());
+                            .map(|spec| self.text(spec).to_owned())
+                            .or_else(|| child.child(K::FormatDebug).map(|_| "?".to_owned()));
                         let piece = self.format_piece(value, spec.as_deref(), child)?;
                         parts.push(piece);
                     }
@@ -8690,11 +8742,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             Some(b'-') => (true, &text[1..]),
             _ => (false, text.as_str()),
         };
-        let magnitude = if let Some(hex) = unsigned
-            .strip_prefix("0x")
-            .or_else(|| unsigned.strip_prefix("0X"))
-        {
-            u64::from_str_radix(hex, 16)
+        let magnitude = if let Some((radix, digits)) = crate::lexer::based_digits(unsigned) {
+            u64::from_str_radix(digits, radix)
         } else {
             unsigned.parse::<u64>()
         };
@@ -8777,7 +8826,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     }
                     K::PatternLiteral => {
                         let text = self.text(pattern);
-                        let wanted = if text.starts_with('"') {
+                        let wanted = if crate::strings::is_literal(text) {
                             "String"
                         } else if matches!(text, "true" | "false") {
                             "Bool"
@@ -8863,27 +8912,23 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let atom = match value.native {
                     Ty::Bool => Atom::Bool(text == "true"),
                     Ty::String => Atom::Text(
-                        crate::strings::decode(
-                            &text[1..text.len() - 1],
-                            pattern.span.start + 1,
-                            false,
-                        )
-                        .map_err(|diagnostic| LocatedDiagnostic {
-                            module: self.module,
-                            diagnostic,
-                        })?,
+                        crate::strings::literal_value(text, pattern.span.start).map_err(
+                            |diagnostic| LocatedDiagnostic {
+                                module: self.module,
+                                diagnostic,
+                            },
+                        )?,
                     ),
                     Ty::Double => {
                         let text = text.replace('_', "");
-                        let parsed: std::result::Result<f64, ()> = if let Some(hex) =
-                            text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))
-                        {
-                            u128::from_str_radix(hex, 16)
-                                .map(|value| value as f64)
-                                .map_err(|_| ())
-                        } else {
-                            text.parse::<f64>().map_err(|_| ())
-                        };
+                        let parsed: std::result::Result<f64, ()> =
+                            if let Some((radix, digits)) = crate::lexer::based_digits(&text) {
+                                u128::from_str_radix(digits, radix)
+                                    .map(|value| value as f64)
+                                    .map_err(|_| ())
+                            } else {
+                                text.parse::<f64>().map_err(|_| ())
+                            };
                         Atom::Double(parsed.map_err(|_| LocatedDiagnostic {
                             module: self.module,
                             diagnostic: Diagnostic::new(
@@ -8897,14 +8942,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                         let text = text.replace('_', "");
                         let negative = text.starts_with('-');
                         let magnitude = text.trim_start_matches('-');
-                        let magnitude = if let Some(hex) = magnitude
-                            .strip_prefix("0x")
-                            .or_else(|| magnitude.strip_prefix("0X"))
-                        {
-                            u64::from_str_radix(hex, 16)
-                        } else {
-                            magnitude.parse::<u64>()
-                        };
+                        let magnitude =
+                            if let Some((radix, digits)) = crate::lexer::based_digits(magnitude) {
+                                u64::from_str_radix(digits, radix)
+                            } else {
+                                magnitude.parse::<u64>()
+                            };
                         let number = magnitude.ok().and_then(|n| {
                             if negative && n == 1u64 << 63 {
                                 Some(i64::MIN)
@@ -9236,19 +9279,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         Ok(Some(value))
     }
     fn match_expression(&mut self, node: &Node) -> Result<Value> {
-        let scrutinee = ungroup_node(&node.children[0]);
-        let value = match scrutinee.kind {
-            K::Tuple => match self.view_tuple(scrutinee)? {
-                Some(value) => value,
-                None => return self.unsupported(scrutinee, "this tuple in a match"),
-            },
-            _ => self.expression(&node.children[0])?,
-        };
-        let value = if matches!(value.native, Ty::Record(_)) {
-            value
-        } else {
-            self.freeze(value, &node.children[0])?
-        };
+        let value = self.scrutinee(&node.children[0], "a match")?;
         let (native, mixed) = self.match_native(node, &value)?;
         let slot = (native != Ty::Unit).then(|| self.local(native, false, native.owns()));
         let mixed = match native {
@@ -9753,11 +9784,20 @@ impl<'a, 'b> Builder<'a, 'b> {
             } else {
                 (sequence, vec![])
             };
-        if let Some(FunctionValue::Range { start, stop, step }) = collection.callable.as_deref() {
-            let start = start.clone();
-            let stop = stop.clone();
-            let step = step.clone();
-            return self.range_loop(start, stop, step, steps, node, &mut body);
+        if let Some(FunctionValue::Range {
+            start,
+            stop,
+            step,
+            inclusive,
+        }) = collection.callable.as_deref()
+        {
+            let bounds = RangeBounds {
+                start: start.clone(),
+                stop: stop.clone(),
+                step: step.clone(),
+                inclusive: *inclusive,
+            };
+            return self.range_loop(bounds, steps, node, &mut body);
         }
         let collection = self.freeze(collection, node)?;
         // A String loops over its characters, as the List that split("") makes (chosen 2026-11-08).
@@ -9914,9 +9954,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
     fn range_loop<F>(
         &mut self,
-        start: Atom,
-        stop: Atom,
-        step: Atom,
+        bounds: RangeBounds,
         steps: Vec<SequenceStep>,
         node: &Node,
         body: &mut F,
@@ -9924,6 +9962,12 @@ impl<'a, 'b> Builder<'a, 'b> {
     where
         F: FnMut(&mut Self, Value, Option<IterationOwner>) -> Result<()>,
     {
+        let RangeBounds {
+            start,
+            stop,
+            step,
+            inclusive,
+        } = bounds;
         self.scopes.push(Scope {
             finalizers: vec![],
             names: BTreeMap::new(),
@@ -9935,7 +9979,52 @@ impl<'a, 'b> Builder<'a, 'b> {
             Rhs::Copy(start),
             self.location(node),
         ));
+        // An inclusive range ends with a flag, not by stepping past its last value, so a stop of
+        // the largest Int cannot overflow.
+        let more = inclusive.then(|| {
+            let more = self.local(Ty::Bool, false, false);
+            self.code.push(Statement::Set(
+                more,
+                Rhs::Copy(Atom::Bool(true)),
+                self.location(node),
+            ));
+            more
+        });
         let (condition, condition_code) = self.isolated(|builder| {
+            if let Some(more) = more {
+                let ascending = builder.temporary(
+                    Ty::Bool,
+                    Rhs::Binary("<=".into(), Ty::Int, Atom::Slot(current), stop.clone()),
+                    node,
+                );
+                let condition = builder.local(Ty::Bool, false, false);
+                builder.code.push(Statement::Set(
+                    condition,
+                    Rhs::Copy(Atom::Bool(false)),
+                    builder.location(node),
+                ));
+                builder.code.push(Statement::If(
+                    Atom::Slot(more),
+                    vec![Statement::If(
+                        ascending.atom,
+                        vec![Statement::Set(
+                            condition,
+                            Rhs::Copy(Atom::Bool(true)),
+                            builder.location(node),
+                        )],
+                        vec![],
+                    )],
+                    vec![],
+                ));
+                return Ok(Value {
+                    keepalive: BTreeSet::new(),
+                    native: Ty::Bool,
+                    atom: Atom::Slot(condition),
+                    ty: Type::named("Bool"),
+                    temporary: true,
+                    callable: None,
+                });
+            }
             let positive = builder.temporary(
                 Ty::Bool,
                 Rhs::Binary(">".into(), Ty::Int, step.clone(), Atom::Int(0)),
@@ -10021,11 +10110,37 @@ impl<'a, 'b> Builder<'a, 'b> {
             Ok(Value::unit())
         })?;
         self.loops.pop();
-        let step_code = vec![Statement::Set(
-            current,
-            Rhs::Binary("+".into(), Ty::Int, Atom::Slot(current), step),
-            self.location(node),
-        )];
+        let step_code = match more {
+            Some(more) => {
+                let (_, code) = self.isolated(|builder| {
+                    let last = builder.temporary(
+                        Ty::Bool,
+                        Rhs::Binary("==".into(), Ty::Int, Atom::Slot(current), stop.clone()),
+                        node,
+                    );
+                    builder.code.push(Statement::If(
+                        last.atom,
+                        vec![Statement::Set(
+                            more,
+                            Rhs::Copy(Atom::Bool(false)),
+                            builder.location(node),
+                        )],
+                        vec![Statement::Set(
+                            current,
+                            Rhs::Binary("+".into(), Ty::Int, Atom::Slot(current), step.clone()),
+                            builder.location(node),
+                        )],
+                    ));
+                    Ok(Value::unit())
+                })?;
+                code
+            }
+            None => vec![Statement::Set(
+                current,
+                Rhs::Binary("+".into(), Ty::Int, Atom::Slot(current), step),
+                self.location(node),
+            )],
+        };
         self.code.push(Statement::Loop {
             id: loop_id,
             condition: condition_code,
@@ -10205,6 +10320,157 @@ impl<'a, 'b> Builder<'a, 'b> {
         })?;
         Ok(Value::unit())
     }
+    /// The value that a `match` or an `if let` item reads its pattern from. A tuple scrutinee is
+    /// read part by part. Any other value is frozen, so that its patterns can read it.
+    fn scrutinee(&mut self, node: &Node, context: &str) -> Result<Value> {
+        let scrutinee = ungroup_node(node);
+        let value = match scrutinee.kind {
+            K::Tuple => match self.view_tuple(scrutinee)? {
+                Some(value) => value,
+                None => return self.unsupported(scrutinee, &format!("this tuple in {context}")),
+            },
+            _ => self.expression(node)?,
+        };
+        if matches!(value.native, Ty::Record(_)) {
+            Ok(value)
+        } else {
+            self.freeze(value, node)
+        }
+    }
+
+    /// A list literal with spreads or conditional items. It starts empty and appends each item in
+    /// the order the literal writes them, so each item is evaluated once, from left to right.
+    fn list_with_items(&mut self, node: &Node, id: usize, element: Ty) -> Result<Value> {
+        if matches!(element, Ty::Dyn(_) | Ty::Ref(_))
+            || self.compiler.holds_borrow(element, &mut BTreeSet::new())
+        {
+            return self.unsupported(node, "a spread or a conditional item in a List of views");
+        }
+        let mut output = self.temporary(Ty::Record(id), Rhs::ListNew(id, vec![]), node);
+        for child in &node.children {
+            self.list_item_into(id, element, &mut output, child)?;
+        }
+        Ok(output)
+    }
+
+    /// Appends one item of a list literal. A spread appends every item of its Iterable, and a
+    /// conditional item appends its item only when its condition holds.
+    fn list_item_into(
+        &mut self,
+        id: usize,
+        element: Ty,
+        output: &mut Value,
+        item: &Node,
+    ) -> Result<()> {
+        match item.kind {
+            K::Spread => {
+                let source = self.expression(&item.children[0])?;
+                self.for_each(source, item, |builder, value, cell| {
+                    builder.append_item(id, element, output, value, cell, item)
+                })
+            }
+            K::ListIf => {
+                let condition = self.expression(&item.children[0])?;
+                let (_, then_code) = self.isolated(|builder| {
+                    builder.list_item_into(id, element, output, &item.children[1])?;
+                    Ok(Value::unit())
+                })?;
+                let (_, else_code) = self.isolated(|builder| {
+                    if let Some(tail) = item.children.get(2) {
+                        builder.list_item_into(id, element, output, tail)?;
+                    }
+                    Ok(Value::unit())
+                })?;
+                self.code
+                    .push(Statement::If(condition.atom, then_code, else_code));
+                Ok(())
+            }
+            K::ListIfLet => self.list_if_let(id, element, output, item),
+            _ => {
+                let value = self.expression(item)?;
+                self.append_item(id, element, output, value, None, item)
+            }
+        }
+    }
+
+    /// `if let p := e { item }` in a list literal. It lowers like a match: the item runs in the
+    /// pattern's arm, and the `else if` after it runs in a wildcard arm.
+    fn list_if_let(
+        &mut self,
+        id: usize,
+        element: Ty,
+        output: &mut Value,
+        item: &Node,
+    ) -> Result<()> {
+        let value = self.scrutinee(&item.children[1], "an if let")?;
+        let pattern = &item.children[0];
+        let wildcard = Node::leaf(K::PatternWildcard, item.span);
+        let arms_of = [
+            (pattern, Some(&item.children[2])),
+            (&wildcard, item.children.get(3)),
+        ];
+        let match_id = self.next_loop;
+        self.next_loop += 1;
+        let mut arms = vec![];
+        for (arm_pattern, body) in arms_of {
+            let mut lowered = None;
+            let (_, cleanup) = self.isolated(|builder| {
+                let (test, bindings) = builder.pattern_bind(arm_pattern, value.clone())?;
+                let condition = builder.temporary(Ty::Bool, Rhs::Test(test), arm_pattern);
+                let test = std::mem::take(&mut builder.code);
+                let (_, body_code) = builder.isolated(|inner| {
+                    if let Some(body) = body {
+                        inner.list_item_into(id, element, output, body)?;
+                    }
+                    Ok(Value::unit())
+                })?;
+                lowered = Some(MatchArm {
+                    test,
+                    condition: condition.atom,
+                    bindings,
+                    guard: None,
+                    body: body_code,
+                    cleanup: vec![],
+                });
+                Ok(Value::unit())
+            })?;
+            let mut arm = lowered.unwrap();
+            arm.cleanup = cleanup;
+            arms.push(arm);
+        }
+        self.code.push(Statement::Match(match_id, arms));
+        Ok(())
+    }
+
+    /// Appends one value to a list literal's output. A value of another type converts to the
+    /// element type, as a plain item does. A value read from a borrowed Iterable keeps its
+    /// `cell`, so the list shares it instead of taking it.
+    fn append_item(
+        &mut self,
+        id: usize,
+        element: Ty,
+        output: &mut Value,
+        value: Value,
+        cell: Option<IterationOwner>,
+        node: &Node,
+    ) -> Result<()> {
+        // An item read from a borrowed Iterable is a view of its element, and the list shares
+        // its owner's cell, as `append_list` does for a comprehension.
+        let viewed = cell.is_some()
+            && matches!(
+                (element, value.native),
+                (Ty::Record(a) | Ty::Boxed(a), Ty::Ref(b)) if a == b
+            );
+        let (value, cell) = if value.native == element || viewed {
+            (value, cell)
+        } else {
+            let value = self.freeze_owned(value, node)?;
+            let rhs = self.transfer(value, element, node)?;
+            (self.temporary(element, rhs, node), None)
+        };
+        self.append_list(id, output, value, cell, node)
+    }
+
     fn comprehension(&mut self, node: &Node) -> Result<Value> {
         let native = self.native_type(&self.ty(node), node)?;
         let Ty::Record(id) = native else {
@@ -10376,6 +10642,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     && (value.temporary || self.consume_receiver == Some(receiver.span))
                 {
                     value
+                } else if self.checked().retained_reads.contains(&receiver.span) {
+                    self.retain_read(value, receiver)?
                 } else {
                     self.freeze(value, receiver)?
                 },
@@ -10430,6 +10698,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.temporary(native, Rhs::Take(value.atom), expression)
             } else if mutable.contains(span) {
                 self.borrow_value(value)
+            } else if self.checked().retained_reads.contains(&expression.span) {
+                self.retain_read(value, expression)?
             } else {
                 self.freeze(value, expression)?
             };
@@ -10613,6 +10883,79 @@ impl<'a, 'b> Builder<'a, 'b> {
         Ok(())
     }
 
+    /// The default of one record field, lowered in the module that declares the record, as a
+    /// function's default is. None when the field has no default. `target` is the record with
+    /// its type arguments, which stand for the type parameters that the default names.
+    fn record_field_default(
+        &mut self,
+        target: &Type,
+        field: &str,
+        node: &Node,
+    ) -> Result<Option<Value>> {
+        let Type::Named(record, arguments) = target else {
+            return Ok(None);
+        };
+        let found = self.compiler.project.modules.iter().find_map(|checked| {
+            let definition = checked.checked.environment.definitions.get(record)?;
+            let expression = definition.field_defaults.get(field)?.clone();
+            Some((
+                definition.file.clone(),
+                definition.parameters.clone(),
+                expression,
+            ))
+        });
+        let Some((file, parameters, expression)) = found else {
+            return Ok(None);
+        };
+        let Some(module) = self
+            .compiler
+            .project
+            .modules
+            .iter()
+            .position(|checked| checked.parsed.source.name == file)
+        else {
+            return self.unsupported(node, "this record default");
+        };
+        let key = (
+            DeclarationId {
+                file,
+                span: expression.span,
+            },
+            0,
+        );
+        if !self.active_defaults.insert(key.clone()) {
+            return self.error(node, "E_DEFAULT_RECURSION", "Evaluating these omitted defaults recursively needs the same default again. Pass an argument that breaks this cycle.");
+        }
+        // The default sees the declaring module's names, never the caller's locals.
+        let names = self
+            .scopes
+            .iter_mut()
+            .map(|scope| std::mem::take(&mut scope.names))
+            .collect::<Vec<_>>();
+        let previous = self.module;
+        let previous_mono = self.mono.clone();
+        for (name, ty) in parameters.iter().zip(arguments) {
+            self.mono
+                .names
+                .insert(name.clone(), previous_mono.apply(ty));
+        }
+        self.module = module;
+        let result = self.expression(&expression).and_then(|result| {
+            if result.native == Ty::String || crate::types::copies(&result.ty) {
+                self.freeze(result, &expression)
+            } else {
+                Ok(result)
+            }
+        });
+        self.module = previous;
+        self.mono = previous_mono;
+        for (scope, names) in self.scopes.iter_mut().zip(names) {
+            scope.names = names;
+        }
+        self.active_defaults.remove(&key);
+        result.map(Some)
+    }
+
     fn default_argument(
         &mut self,
         selected: &ResolvedCall,
@@ -10621,6 +10964,34 @@ impl<'a, 'b> Builder<'a, 'b> {
         earlier: &mut [Value],
         receiver: Option<&Value>,
     ) -> Result<Value> {
+        // A record's constructor takes its omitted fields from their declared defaults.
+        if let Callable::Builtin(name) = &selected.target
+            && let Some(rest) = name.strip_prefix("record.")
+        {
+            let (_, names) = rest.split_once('|').unwrap_or((rest, ""));
+            let field = names.split(',').nth(index).unwrap_or_default();
+            let target = selected
+                .signature
+                .result
+                .replace_parameters(&selected.type_arguments);
+            return match self.record_field_default(&target, field, node)? {
+                Some(value) => Ok(value),
+                None => self.unsupported(node, "this default argument"),
+            };
+        }
+        // An omitted `ignoreUnknown` in json.decode is false.
+        if let Callable::Builtin(name) = &selected.target
+            && name == "std.json.decode"
+        {
+            return Ok(Value {
+                keepalive: BTreeSet::new(),
+                native: Ty::Bool,
+                atom: Atom::Bool(false),
+                ty: Type::named("Bool"),
+                temporary: false,
+                callable: None,
+            });
+        }
         let Callable::Declaration { id, .. } = &selected.target else {
             return self.unsupported(node, "this default argument");
         };
@@ -11523,6 +11894,27 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.compiler
             .trait_instance_for(&self.ty(node), &id)
             .is_some()
+    }
+    /// `a..b` and `a..=b` build the lazy sequence that `range(a, b)` builds, with no allocation.
+    fn range_value(&mut self, node: &Node) -> Result<Value> {
+        let start = self.expression(&node.children[0])?;
+        let stop = self.expression(&node.children[1])?;
+        let start = self.temporary(Ty::Int, Rhs::Copy(start.atom), node);
+        let stop = self.temporary(Ty::Int, Rhs::Copy(stop.atom), node);
+        let step = self.temporary(Ty::Int, Rhs::Copy(Atom::Int(1)), node);
+        Ok(Value {
+            keepalive: BTreeSet::new(),
+            native: Ty::Unit,
+            atom: Atom::Unit,
+            ty: self.ty(node),
+            temporary: true,
+            callable: Some(Box::new(FunctionValue::Range {
+                start: start.atom,
+                stop: stop.atom,
+                step: step.atom,
+                inclusive: node.kind == K::RangeInclusive,
+            })),
+        })
     }
     /// `a[k]` on a class that has Indexable[Key, Item] reads through at(k).
     fn indexable_read(&mut self, node: &Node) -> Result<Value> {
@@ -12793,6 +13185,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             if name == "std.json.encode" || name == "std.json.decode" {
                 return self.json_call(name == "std.json.encode", values, result_type, node);
             }
+            if name == crate::hot::RESTORE_BUILTIN {
+                return self.json_restore_call(values, node);
+            }
+            if name == crate::hot::SAVE_BUILTIN {
+                return self.json_save_call(values, node);
+            }
             // `fs.resource(path)` becomes the index of `path` in the program's sorted
             // table. The checker accepted the literal, so it is known here.
             if name == "std.fs.resource" {
@@ -13060,6 +13458,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     result,
                     node,
                 );
+            }
+            // The HTTP transfer sits behind std.http.rt, whose signature the module
+            // table declares, and runs in http_runtime.c.
+            if name.starts_with("std.http.rt.") {
+                self.native_type(&Type::named("std.core.RuntimeError"), node)?;
+                return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
             // The PNG codec sits behind std.image.rt, whose fixed signatures the
             // module table declares, and runs in image_runtime.c.
@@ -14628,6 +15032,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                         start: start.atom,
                         stop: stop.atom,
                         step: step.atom,
+                        inclusive: false,
                     })),
                 });
             }
@@ -14722,12 +15127,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     .first()
                     .map(|receiver| self.text(ungroup_node(receiver)).to_owned())
                     .unwrap_or_default();
-                let template =
-                    crate::strings::decode(&literal[1..literal.len() - 1], node.span.start, false)
-                        .map_err(|diagnostic| LocatedDiagnostic {
-                            module: self.module,
-                            diagnostic,
-                        })?;
+                let template = crate::strings::literal_value(&literal, node.span.start).map_err(
+                    |diagnostic| LocatedDiagnostic {
+                        module: self.module,
+                        diagnostic,
+                    },
+                )?;
                 let pieces = crate::strings::template_pieces(&template).map_err(|message| {
                     LocatedDiagnostic {
                         module: self.module,
@@ -14861,6 +15266,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     | "clearingBit"
                     | "hasBit"
                     | "isPrime"
+                    | "toBin"
+                    | "toHex"
                     | "gcd"
                     | "lcm"
                     | "mod"
@@ -16000,3 +16407,4 @@ fn trait_name_and_args(ty: &Type) -> Option<(String, Vec<Type>, BTreeMap<String,
 include!("core_variable.rs");
 include!("core_numerical.rs");
 include!("core_json.rs");
+include!("core_hot.rs");

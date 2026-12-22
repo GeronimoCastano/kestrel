@@ -363,3 +363,133 @@ print(small?)
         "18446744073709551615\n\"18446744073709551615\"\n42\n"
     );
 }
+
+#[test]
+fn an_absent_field_takes_its_default_and_an_absent_option_is_none() {
+    let output = stdout(
+        r####"import std.json
+
+record Inner(x : Int, label : String = "none")
+record Outer(name : String, count : Int = 5, note : Option[String], inner : Inner, tags : List[Inner] = [])
+
+let decoded : Outer or Error := json.decode("{\"name\":\"a\",\"inner\":{\"x\":1}}")
+let o := decoded?
+print(o.name)
+print(o.count)
+print(o.note)
+print(o.inner.label)
+print(o.tags.length())
+"####,
+    );
+    assert_eq!(output, "a\n5\nNone\nnone\n0\n");
+}
+
+#[test]
+fn a_present_value_and_a_null_option_win_over_the_defaults() {
+    let output = stdout(
+        r####"import std.json
+
+record Inner(x : Int, label : String = "none")
+record Outer(name : String, count : Int = 5, note : Option[String], inner : Inner, tags : List[Inner] = [])
+
+let text := "{\"name\":\"b\",\"count\":7,\"note\":null,\"inner\":{\"x\":2,\"label\":\"L\"},\"tags\":[{\"x\":3}]}"
+let decoded : Outer or Error := json.decode(text)
+let o := decoded?
+print(o.name)
+print(o.count)
+print(o.note)
+print(o.inner.label)
+print(o.tags.length())
+"####,
+    );
+    assert_eq!(output, "b\n7\nNone\nL\n1\n");
+}
+
+#[test]
+fn ignore_unknown_skips_unknown_keys_at_every_level() {
+    let output = stdout(
+        r####"import std.json
+
+record Inner(x : Int, label : String = "none")
+record Outer(name : String, inner : Inner, tags : List[Inner])
+
+let text := "{\"name\":\"c\",\"extra\":1,\"inner\":{\"x\":4,\"q\":[1,2]},\"tags\":[{\"x\":5,\"z\":true}]}"
+let decoded : Outer or Error := json.decode(text, ignoreUnknown = true)
+let o := decoded?
+print(o.name)
+print(o.inner.x)
+print(o.inner.label)
+print(o.tags.length())
+"####,
+    );
+    assert_eq!(output, "c\n4\nnone\n1\n");
+}
+
+#[test]
+fn ignore_unknown_can_be_a_variable_or_a_positional_argument() {
+    let output = stdout(
+        r####"import std.json
+
+record Outer(name : String)
+
+function failure(result : Outer or Error) : String =
+    match result { RuntimeError.Message(message) => message, _ => "no error" }
+
+let text := "{\"name\":\"d\",\"junk\":1}"
+let flag := true
+print(failure(json.decode(text, flag)))
+print(failure(json.decode(text, true)))
+print(failure(json.decode(text, false)))
+print(failure(json.decode(text)))
+"####,
+    );
+    assert_eq!(
+        output,
+        "no error\nno error\nJSON: Outer has no field \"junk\".\nJSON: Outer has no field \"junk\".\n"
+    );
+}
+
+#[test]
+fn a_missing_field_without_a_default_is_still_an_error_that_names_it() {
+    let output = stdout(
+        r####"import std.json
+
+record Inner(x : Int)
+record Outer(name : String, inner : Inner)
+
+function failure(result : Outer or Error) : String =
+    match result { RuntimeError.Message(message) => message, _ => "no error" }
+
+print(failure(json.decode("{\"inner\":{\"x\":1}}")))
+print(failure(json.decode("{\"name\":\"e\",\"inner\":{}}")))
+"####,
+    );
+    assert_eq!(
+        output,
+        "JSON: Outer is missing field \"name\".\nJSON: Inner is missing field \"x\".\n"
+    );
+}
+
+#[test]
+fn an_unknown_argument_name_or_a_non_bool_flag_is_refused() {
+    let typo = refuses(
+        "import std.json\nrecord P(x : Int)\nlet a : P or Error := json.decode(\"{\\\"x\\\":1}\", ignoreUnkown = true)\n",
+        "E_CALL_ARGUMENTS",
+    );
+    assert!(
+        typo.iter()
+            .any(|message| message.contains("parameter named `ignoreUnkown`")
+                && message.contains("ignoreUnknown : Bool")),
+        "{typo:?}"
+    );
+    let mistyped = refuses(
+        "import std.json\nrecord P(x : Int)\nlet b : P or Error := json.decode(\"{\\\"x\\\":1}\", ignoreUnknown = 1)\n",
+        "E_CALL_ARGUMENTS",
+    );
+    assert!(
+        mistyped
+            .iter()
+            .any(|message| message.contains("expects type `Bool`")),
+        "{mistyped:?}"
+    );
+}

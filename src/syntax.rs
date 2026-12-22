@@ -66,6 +66,15 @@ pub enum SyntaxKind {
     Group,
     Tuple,
     List,
+    /// `..xs` in a list literal: every item of the Iterable `xs`, in order. The child is the
+    /// Iterable.
+    Spread,
+    /// `if c { item }` in a list literal, with no final else. Children are the condition, the
+    /// item, and an optional `ListIf` or `ListIfLet` for the next `else if`.
+    ListIf,
+    /// `if let p := e { item }` in a list literal, with no final else. Children are the pattern,
+    /// the scrutinee, the item, and an optional `ListIf` or `ListIfLet` for the next `else if`.
+    ListIfLet,
     Comprehension,
     /// `{x : U | P}`: the set of values of `U` that satisfy `P`.
     SetBuilder,
@@ -83,6 +92,10 @@ pub enum SyntaxKind {
     /// `a[i]` on an Array (Q53).
     Index,
     Slice,
+    /// `a..b`, a half-open Int range. A missing bound is a Hole, which the checker refuses.
+    Range,
+    /// `a..=b`, a closed Int range. It includes b even when b is the largest Int.
+    RangeInclusive,
     Member,
     OptionalMember,
     Record,
@@ -142,6 +155,8 @@ pub enum SyntaxKind {
     FormatText,
     Interpolation,
     FormatSpec,
+    /// The `=` of `{x=}`: the value's debug form, when no format spec follows.
+    FormatDebug,
     Theorem,
     /// An unnamed theorem that is checked but cannot be cited.
     Example,
@@ -187,6 +202,17 @@ pub struct Node {
 }
 
 impl Node {
+    /// Whether a list literal holds a spread or a conditional item, so its item count is not
+    /// the length of the list it builds.
+    pub fn list_has_forms(&self) -> bool {
+        self.children.iter().any(|child| {
+            matches!(
+                child.kind,
+                SyntaxKind::Spread | SyntaxKind::ListIf | SyntaxKind::ListIfLet
+            )
+        })
+    }
+
     pub fn new(kind: SyntaxKind, span: Span, children: Vec<Node>) -> Self {
         Self {
             kind,

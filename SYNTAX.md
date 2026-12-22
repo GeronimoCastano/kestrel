@@ -120,6 +120,16 @@ scaled(scale = 3.0, 2.0)     // error: positional arguments come first
 ```
 
 - A call names an argument with `=`. A default value sits in the parameter list.
+- A record field can have a default too. A constructor call leaves out a field
+  that has one, and the field takes its default:
+
+```kestrel
+record Post(id : String, liked : Bool = false, title : String = "untitled")
+
+let post := Post("a", title = "Hello")
+print(post.liked)                    // false
+print(post.title)                    // Hello
+```
 
 ## Numbers
 
@@ -137,6 +147,21 @@ let quotient := 7.checkedDivide(0)     // Int or Error
 
 - `Int` is 64-bit and fast. `BigInt` holds numbers of any size.
 - Overflow and division by zero stop the program. The `checked` versions return `Int or Error`.
+
+### Bases
+
+```kestrel
+print(0b1010)                          // 10
+print(0b1111_0000)                     // 240
+print((255).toHex())                   // ff
+print((-5).toBin())                    // -101
+print(parseInt("ff", 16)?)             // 255
+print(parseInt("zz", 36)?)             // 1295
+```
+
+- `0b` starts a binary literal, which uses the digits 0 and 1. `0x` starts a hexadecimal literal. Both allow single underscores between digits. A value too wide for its type gets the same range error as a decimal literal. `0b` with no digits, or with any digit other than 0 or 1, is an error.
+- `toBin()` and `toHex()` return lowercase digits with no prefix and no padding. They match `f"{n:b}"` and `f"{n:x}"`. A negative number keeps its minus sign, so `(-255).toHex()` is `-ff`, and the smallest Int gives `-8000000000000000`.
+- `parseInt(text, radix)` reads any radix from 2 to 36, in either letter case, after an optional `+` or `-`. `parseInt(text)` reads decimal. Bad digits, empty text, overflow and a radix outside 2 to 36 each return an Error.
 
 ### Units
 
@@ -422,6 +447,24 @@ let doubled := [x * 2.0 for x in sides if x > 1.0]
   lists, tuples, records and options whose values copy. For example, `[[1,2],[3,4]][1][0]` is 3.
   Iterate to borrow move-only elements. Use an Array for indexed writes.
 
+### Items inside list literals
+
+A list literal can also hold conditional items and spliced lists:
+
+```kestrel
+let base := [1, 2]
+let items := [0, if base.length() > 1 { 10 }, ..base, ..[3, 4].filter(x => x > 3)]
+```
+
+- `if c { item }` adds the item when `c` is true. Without an `else`, a false condition adds nothing. A chain such as `if a { x } else if b { y }` adds at most one item, and adds nothing when no branch is true.
+- `if let Pattern := value { item }` works the same way. The names in the pattern exist only inside the braces.
+- `if c { a } else { b }` and `if c then a else b` each give one item, as in any other expression.
+- `..xs` adds every item of an Iterable: a List, Array, Set, lazy sequence or range. An Option is not iterable, so `..maybe` is refused with E_ITERABLE.
+- Items run once, from left to right. A branch that is not taken runs nothing.
+- Splicing a named list of move-only values borrows the list, as `+` does, so the list stays usable.
+- `[..xs for x in xs]` is refused with E_COMPREHENSION_ELEMENT, because a comprehension's element is one value.
+- Native code cannot yet splice into, or conditionally add to, a list of trait objects such as `List[Box[dyn Shape]]`. It refuses those with E_NATIVE_UNSUPPORTED. The proof kernel reads only plain items and refuses the others with E_PROOF_UNSUPPORTED.
+
 ## Maps
 
 Map and Set iteration order is unspecified. SortedSet follows Comparable order.
@@ -511,7 +554,7 @@ scope {
 
 Calling an async function into a binding, or prefixing a direct function call with `async`, starts a worker in the enclosing scope. `await` waits and consumes its handle, returning the function's typed result. A direct `await calculate(9)` can also run without an explicit scope. Handles cannot escape their scope, be copied, or be awaited twice. An unawaited Error is reported by the scope.
 
-`cancel work` requests cooperative cancellation; a worker can check `isCancelled()`. Cancellation does not forcibly interrupt native calls. Abrupt scope exits cancel pending children and join them before releasing resources. The native implementation runs direct named functions, generic ones included, when every argument copies or moves into the task. A task returns a scalar, String, void, a typed Error union, or a record or tuple whose parts are scalars, String, or further records and tuples. A record must not inherit or use traits. It rejects other results and borrowed mutable inputs.
+`cancel work` requests cooperative cancellation; a worker can check `isCancelled()`. Cancellation does not forcibly interrupt native calls. Abrupt scope exits cancel pending children and join them before releasing resources. The native implementation runs direct named functions, generic ones included, when every argument copies or moves into the task. A task returns a scalar, String, void, a typed Error union, or a record or tuple whose parts are scalars, String, or further records and tuples. An Error union may also carry a record of that kind as its success part, so `Response or Error` works as a task result. A record must not inherit or use traits. It rejects other results and borrowed mutable inputs.
 
 ## Classes
 
@@ -695,7 +738,19 @@ let total := 3.5
 let message := f"total is {total}"
 let price := f"price is {total:.2f}"   // a colon sets the format
 let plain := "braces stay {plain}"    // no f, so nothing is filled in
+print(f"{total=}")                     // total=3.5
+let note := """
+    Dear reader,
+      the indent comes from the closing quotes.
+    """
+print(note)                            // two lines
+let path := r"C:\temp\new"             // raw: backslashes stay
+print(path)                            // C:\temp\new
 ```
+
+- `"""` opens a block string that runs over several lines. Its escapes work as they do in `"…"`. The line break after the opening quotes goes, and so does the line break before closing quotes that stand on their own line. The closing quotes' indentation comes off every later line. A line indented less than the closing quotes is an error.
+- `r"…"` is a raw string: backslashes are plain text, and the string ends at the next quote. `r"""…"""` is a raw block string.
+- `f"{x=}"` prints the source text, `=`, and the value in debug form: `x=3`, or `s="hi"` for a string. A format spec replaces the debug form, so `f"{x=:.2f}"` prints `x=3.00`.
 
 ## Theorems
 
@@ -815,8 +870,34 @@ let p := Panel(sq)      // fine: sq lives longer than p
 - Parameters borrow by default, so reading needs no `&`. `move` takes ownership.
 - A field that stores a borrow says so in its type, as in `&Square`. A borrow cannot outlive its owner.
 - Many parts can read a value at once. Only one part can change it at a time.
+- A call can read a copyable value from a place that the same call borrows with `mut`. The call takes its own copy when it reads the argument, so the callee gets the value from before the call. Copyable values are String, Bytes, List, Map, Set, SortedSet, numbers, Bool, and records, tuples, enums and Options made only of these.
+- A call still refuses two arguments that name the same place when one of them is `mut`, as in `bump(s.id, s.id)`. It also refuses a class instance, Array or MutMap read beside a `mut` borrow of its owner, with `E_BORROW_CONFLICT`. Pass distinct objects in those cases.
 - No lifetime names are written. The compiler works them out.
 - Two values that point at each other (a cycle) are refused.
+
+```kestrel
+class Page {
+    public var id : String
+    new(id : String) {
+        this.id = id
+    }
+}
+
+class Site {
+    public var page : Page
+    new() {
+        this.page = Page("home")
+    }
+}
+
+function reopen(mut page : Page, id : String) : void {
+    page.id = id + "!"
+}
+
+let site := Site()
+reopen(site.page, site.page.id)    // id is read as "home" before reopen runs
+print(site.page.id)                // home!
+```
 
 ## Tests
 
@@ -1558,6 +1639,40 @@ for (i in range(6, 2, -2)) {
 - `range(stop)` covers 0 through stop-1. `range(start, stop)` starts at start; both bounds are exclusive at the stop.
 - A third argument sets the step; a negative step counts down. A zero step produces no values.
 - A range is a lazy iterable, not a List. It allocates no collection; use `toList()` when a concrete list is needed. It composes with map and filter like other lazy sequences.
+
+`a..b` is the same range as `range(a, b)`, and `a..=b` also includes `b`:
+
+```kestrel
+for (i in 0..n) {
+    print(i)
+}
+for (i in 1..=3) {
+    print(i)
+}
+print((0..5).map(x => x * 2).toList())
+```
+
+- `a..b` covers `a` through `b - 1`, and `a..=b` covers `a` through `b`, even when `b` is the largest Int. A backwards range such as `5..3` produces no values.
+- The bounds are Int. A `double` bound is refused with `E_RANGE_DOUBLE`.
+- A range binds looser than `+`, `-`, `*` and `/`, and tighter than comparisons, so `0..n - 1` is `0..(n - 1)`. It shares a level with shifts, so `0..1 << 2` is `0..(1 << 2)`; write parentheses when the two mix.
+- `a..b..c` is refused with `E_RANGE_CHAIN`. Write two ranges instead.
+- A range needs both bounds. `2..` is refused with `E_RANGE_OPEN` and `3..=` with `E_RANGE_END`.
+
+A colon inside `[` and `]` slices a value. `xs[a:b]` takes the same part as `xs.slice(a, b)`, so `b` is not included:
+
+```kestrel
+let xs := [10, 20, 30, 40, 50]
+print(xs[1:3])     // [20, 30]
+print(xs[:2])      // [10, 20]
+print(xs[3:])      // [40, 50]
+print(xs[-2:])     // [40, 50]
+print(xs[:])       // the whole list
+```
+
+- A List, a String, Bytes and a tensor take a slice. A String counts what `String.slice` counts. A slice of an Array is refused with `E_SLICE_TYPE`.
+- Negative and out-of-range bounds behave as they do in `slice`.
+- A slice is a new value, so you cannot assign to part of a List or String.
+- `..` makes a range and never slices. `xs[1..3]` is refused with `E_RANGE_SLICE`, and the message gives the `:` form.
 
 ## Comparing and printing enums and records
 

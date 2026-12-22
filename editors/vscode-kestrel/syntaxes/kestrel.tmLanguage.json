@@ -170,46 +170,44 @@
       "patterns": [
         {
           "name": "string.interpolated.kestrel",
+          "begin": "f\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "include": "#format-body"
+            }
+          ]
+        },
+        {
+          "name": "string.interpolated.kestrel",
           "begin": "f\"",
           "end": "\"",
           "patterns": [
             {
-              "name": "constant.character.escape.kestrel",
-              "match": "\\\\."
-            },
-            {
-              "name": "constant.character.escape.kestrel",
-              "match": "\\{\\{"
-            },
-            {
-              "name": "constant.character.escape.kestrel",
-              "match": "\\}\\}"
-            },
-            {
-              "name": "meta.interpolation.kestrel",
-              "begin": "\\{",
-              "end": "\\}",
-              "patterns": [
-                {
-                  "include": "source.kestrel"
-                },
-                {
-                  "name": "variable.other.kestrel",
-                  "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
-                }
-              ],
-              "beginCaptures": {
-                "0": {
-                  "name": "punctuation.definition.interpolation.begin.kestrel"
-                }
-              },
-              "endCaptures": {
-                "0": {
-                  "name": "punctuation.definition.interpolation.end.kestrel"
-                }
-              }
+              "include": "#format-body"
             }
           ]
+        },
+        {
+          "name": "string.quoted.triple.kestrel",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.kestrel",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.raw.kestrel",
+          "begin": "r\"\"\"",
+          "end": "\"\"\""
+        },
+        {
+          "name": "string.quoted.raw.kestrel",
+          "begin": "r\"",
+          "end": "\""
         },
         {
           "name": "string.quoted.double.kestrel",
@@ -224,11 +222,55 @@
         }
       ]
     },
+    "format-body": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.kestrel",
+          "match": "\\\\."
+        },
+        {
+          "name": "constant.character.escape.kestrel",
+          "match": "\\{\\{"
+        },
+        {
+          "name": "constant.character.escape.kestrel",
+          "match": "\\}\\}"
+        },
+        {
+          "name": "meta.interpolation.kestrel",
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "source.kestrel"
+            },
+            {
+              "name": "variable.other.kestrel",
+              "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
+            }
+          ],
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.interpolation.begin.kestrel"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.interpolation.end.kestrel"
+            }
+          }
+        }
+      ]
+    },
     "numbers": {
       "patterns": [
         {
           "name": "constant.numeric.hex.kestrel",
           "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.kestrel",
+          "match": "\\b0[bB][01_]+\\b"
         },
         {
           "name": "constant.numeric.kestrel",
@@ -311,7 +353,7 @@
       "patterns": [
         {
           "name": "keyword.operator.kestrel",
-          "match": "\\|>|=>|->|==|!=|<=|>=|&&|\\|\\||::|\\.\\.|\u2208|\u2209|\u2286|\u2282|\u2283|\u2287|\u222a|\u2229|\u1d9c|\u2200|\u2203|\u2192|\u2194|\u2190|\u22c3|\u22c2|\u2227|\u2228|\u00ac|\u2265|\u2264|\u2260|\u2295"
+          "match": "\\|>|=>|->|==|!=|<=|>=|&&|\\|\\||::|\\.\\.=?|\u2208|\u2209|\u2286|\u2282|\u2283|\u2287|\u222a|\u2229|\u1d9c|\u2200|\u2203|\u2192|\u2194|\u2190|\u22c3|\u22c2|\u2227|\u2228|\u00ac|\u2265|\u2264|\u2260|\u2295"
         },
         {
           "name": "keyword.operator.kestrel",

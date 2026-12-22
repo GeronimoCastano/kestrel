@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// The formatter style revision. Bump it when formatting output changes.
-pub const FORMAT_REVISION: u32 = 2;
+pub const FORMAT_REVISION: u32 = 3;
 
 /// The widest line the formatter aims for, counted in characters.
 pub const MAX_WIDTH: usize = 100;
@@ -33,10 +33,21 @@ pub fn format_text(text: &str) -> Result<String, Vec<Diagnostic>> {
     if !lexed.diagnostics.is_empty() {
         return Err(lexed.diagnostics);
     }
+    if let Some(at) = text.find(LINE_BREAK_MARK) {
+        return Err(vec![Diagnostic::new(
+            "E_FORMAT_SYNTAX",
+            "The formatter reserves U+E000 for line breaks inside strings, so it cannot format this character.",
+            Span::new(at, at + LINE_BREAK_MARK.len_utf8()),
+        )]);
+    }
     let mut at = 0;
     let elements = parse_elements(text, &lexed.tokens, &mut at, None, 0)?;
     Ok(format_elements(&elements))
 }
+
+/// Stands in for each line break inside a multi-line string while a line is rendered, so
+/// the trailing-space trim does not touch the text of the string. Restored after rendering.
+const LINE_BREAK_MARK: char = '\u{e000}';
 
 #[derive(Clone, Debug)]
 enum Element {
@@ -53,6 +64,8 @@ struct Atom {
     /// alone cannot tell `f(x)` from a tactic written `trans (x)`, so the two
     /// ambiguous bracket cases keep the author's spacing.
     space_before: bool,
+    /// The `:` of a slice, which takes no spaces: `xs[1:3]`.
+    slice_colon: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -67,6 +80,25 @@ struct Group {
 
 fn token_before_is_space(tokens: &[Token], boundary: usize) -> bool {
     boundary > 0 && tokens[boundary - 1].kind == TokenKind::Whitespace
+}
+
+/// Whether a `[` after these elements opens type parameters, whose `:` gives a bound, as in
+/// `function largest[T : Comparable]`. They follow a declaration's name, `new` or `example`.
+/// A `:` directly inside any other brackets is a slice.
+fn takes_type_parameters(before: &[Element]) -> bool {
+    let mut words = before
+        .iter()
+        .rev()
+        .filter(|element| !matches!(element, Element::Newline))
+        .map(|element| match element {
+            Element::Atom(atom) => atom.text.as_str(),
+            _ => "",
+        });
+    matches!(words.next(), Some("new" | "example"))
+        || matches!(
+            words.next(),
+            Some("function" | "type" | "class" | "trait" | "record" | "enum" | "theorem" | "axiom")
+        )
 }
 
 fn parse_elements(
@@ -122,7 +154,14 @@ fn parse_elements(
                 };
                 let open_span = token.span;
                 *at += 1;
-                let children = parse_elements(text, tokens, at, Some(close_char), depth + 1)?;
+                let mut children = parse_elements(text, tokens, at, Some(close_char), depth + 1)?;
+                if open == '[' && !takes_type_parameters(&elements) {
+                    for child in &mut children {
+                        if let Element::Atom(atom) = child {
+                            atom.slice_colon = atom.text == ":";
+                        }
+                    }
+                }
                 let Some(close_token) = tokens.get(*at).copied() else {
                     return Err(vec![Diagnostic::new(
                         "E_FORMAT_SYNTAX",
@@ -159,8 +198,13 @@ fn parse_elements(
                     TokenKind::Newline => elements.push(Element::Newline),
                     kind => elements.push(Element::Atom(Atom {
                         kind,
-                        text: word.to_owned(),
+                        text: if matches!(kind, TokenKind::String | TokenKind::FormatString) {
+                            word.replace('\n', &LINE_BREAK_MARK.to_string())
+                        } else {
+                            word.to_owned()
+                        },
                         space_before,
+                        slice_colon: false,
                     })),
                 }
             }
@@ -449,6 +493,7 @@ fn continues(current: &[Element], next: Option<&Element>) -> bool {
             | "≤"
             | "≥"
             | ".."
+            | "..="
     )
 }
 
@@ -672,6 +717,7 @@ fn import_doc(spec: &ImportSpec) -> Doc {
                             kind: TokenKind::Word,
                             text: name.clone(),
                             space_before: false,
+                            slice_colon: false,
                         })],
                         comma: false,
                         trailing: None,
@@ -836,7 +882,9 @@ fn render_doc(doc: &Doc, indent: usize) -> String {
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n");
-    rendered.trim_end_matches('\n').to_owned()
+    rendered
+        .trim_end_matches('\n')
+        .replace(LINE_BREAK_MARK, "\n")
 }
 
 fn item_doc(elements: &[Element]) -> Doc {
@@ -954,8 +1002,6 @@ fn elements_doc_inner(elements: &[Element], allow_force: bool) -> Doc {
                 let prefix = is_prefix(&atom.text, previous.as_ref(), at_start);
                 let postfix = matches!(atom.text.as_str(), "?" | "++" | "--");
                 let colon_after_parameters = atom.text == ":" && after_parameter_group;
-                let range_equal =
-                    atom.text == "=" && previous.as_ref().is_some_and(|prev| prev.text == "..");
                 after_parameter_group = false;
                 if atom.text == "else"
                     && previous
@@ -966,6 +1012,7 @@ fn elements_doc_inner(elements: &[Element], allow_force: bool) -> Doc {
                     after_break = true;
                 }
                 let space = !after_break
+                    && !atom.slice_colon
                     && needs_space(
                         previous.as_ref(),
                         &atom.text,
@@ -980,14 +1027,11 @@ fn elements_doc_inner(elements: &[Element], allow_force: bool) -> Doc {
                 }
                 value.push_str(&atom.text);
                 current.push(text(value));
-                let tight_after = atom.text == ".."
-                    || (atom.text == "="
-                        && previous.as_ref().is_some_and(|prev| prev.text == ".."));
+                let tight_after = atom.slice_colon || matches!(atom.text.as_str(), ".." | "..=");
                 if let Some(precedence) = break_precedence(&atom.text)
                     && !prefix
                     && !postfix
                     && !colon_after_parameters
-                    && !range_equal
                 {
                     current.push(Doc::Break(precedence));
                     after_break = true;
@@ -1258,11 +1302,14 @@ fn needs_space(
     }
     if matches!(
         value,
-        ")" | "]" | "," | ";" | "." | "?." | ".." | "?" | "ᶜ" | "++" | "--"
+        ")" | "]" | "," | ";" | "." | "?." | ".." | "..=" | "?" | "ᶜ" | "++" | "--"
     ) {
         return false;
     }
-    if matches!(previous.text.as_str(), "(" | "[" | "." | "?." | "..") {
+    if matches!(
+        previous.text.as_str(),
+        "(" | "[" | "." | "?." | ".." | "..="
+    ) {
         return false;
     }
     if previous.postfix {
@@ -1273,7 +1320,10 @@ fn needs_space(
         // lex as one: `- -1`, `+ +1`, `& &x`, `! =` and the compound pairs.
         return merges(&previous.text, value);
     }
-    if value == ":" || previous.text == ":" {
+    if previous.text == ":" {
+        return !previous.tight_after;
+    }
+    if value == ":" {
         return true;
     }
     if value == "{" {
@@ -2014,8 +2064,37 @@ mod construct_tests {
     #[test]
     fn ranges_stay_tight() {
         same(
-            "let r := 1..9\nlet p := 0..=9\n",
-            "let r := 1..9\nlet p := 0..=9\n",
+            "let r := 1..9\nlet p := 0 ..= n - 1\nlet q := 0 .. n\n",
+            "let r := 1..9\nlet p := 0..=n - 1\nlet q := 0..n\n",
+        );
+    }
+
+    #[test]
+    fn slices_stay_tight_and_bounds_keep_their_spaces() {
+        same(
+            "let a := xs[1 : 3]\nlet b := xs[2 :]\nlet c := xs[: n - 1]\nlet d := xs[:]\nlet e := xs[-2 : -1]\nlet f := grid[0 : 2, 1 :]\nlet g := make(x)[(a) : (b)]\nlet h := [xs[1 : 2], ys]\n",
+            "let a := xs[1:3]\nlet b := xs[2:]\nlet c := xs[:n - 1]\nlet d := xs[:]\nlet e := xs[-2:-1]\nlet f := grid[0:2, 1:]\nlet g := make(x)[(a):(b)]\nlet h := [xs[1:2], ys]\n",
+        );
+        same(
+            "function top[T : Comparable](xs : List[T]) : List[T] = xs[0 : 1]\ntheorem same[T : Equals](x : T) : x = x { rfl }\n",
+            "function top[T : Comparable](xs : List[T]) : List[T] = xs[0:1]\n\ntheorem same[T : Equals](x : T) : x = x { rfl }\n",
+        );
+        for header in [
+            "class Bag[T : Copy, U : Equals + Copy] {}\n",
+            "trait Bag[T : Copy] {}\n",
+            "record Bag[T : Copy](item : T)\n",
+            "public enum Bag[T : Copy] { Empty }\n",
+            "example[T : Equals](x : T) : x = x { rfl }\n",
+        ] {
+            assert!(format_text(header).unwrap().contains("T : "), "{header}");
+        }
+    }
+
+    #[test]
+    fn list_items_keep_splices_and_conditions_tight() {
+        same(
+            "let a := [..xs,if c{1}else if d {2}]\nlet b := [if let Some(v) := o{v},..ys.map(y=>y*2)]\n",
+            "let a := [\n    ..xs,\n    if c { 1 } else if d { 2 },\n]\nlet b := [\n    if let Some(v) := o { v },\n    ..ys.map(y => y * 2),\n]\n",
         );
     }
 
