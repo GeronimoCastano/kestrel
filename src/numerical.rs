@@ -138,6 +138,7 @@ fn class(
             initialized_fields: fields.iter().map(|(n, _)| (*n).into()).collect(),
             invariants: vec![],
             field_defaults: BTreeMap::new(),
+            record_fields: vec![],
             methods: BTreeMap::new(),
             default_methods: BTreeSet::new(),
             self_results: BTreeSet::new(),

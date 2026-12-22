@@ -1245,3 +1245,76 @@ fn a_half_typed_block_string_publishes_an_unclosed_diagnostic() {
     assert_eq!(codes, ["E_UNCLOSED_STRING"]);
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn hover_shows_the_types_of_names_a_record_pattern_binds() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "record_hover.kes");
+    let text = concat!(
+        "record P(x : Int, y : Int)\n",
+        "function f(p : P) : Int = match p {\n",
+        "    P(0, yy) => yy,\n",
+        "    P(_, _) => 0,\n",
+        "}\n",
+        "let P(xa, ya) := P(1, 2)\n",
+    );
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 9}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("yy : Int"), "{value}");
+    let response = client.request(
+        3,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 5, "character": 6}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("xa : Int"), "{value}");
+    let response = client.request(
+        4,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 4}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("record P"), "{value}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_record_pattern_with_the_wrong_arity_is_reported_and_completion_still_answers() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "record_arity.kes");
+    // The buffer has a pattern with three sub-patterns for two fields.
+    let text = concat!(
+        "record P(x : Int, y : Int)\n",
+        "function f(p : P) : Int = match p {\n",
+        "    P(0, yy, zz) => yy,\n",
+        "    P(_, _) => 0,\n",
+        "}\n",
+    );
+    client.open(&uri, text);
+    let diagnostics = client.diagnostics(&uri);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic["code"] == "E_PATTERN_ARITY"),
+        "{diagnostics:?}"
+    );
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 6}}),
+    );
+    assert!(
+        response["result"]["items"].as_array().is_some(),
+        "{response}"
+    );
+    assert_eq!(client.finish(), 0);
+}

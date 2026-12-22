@@ -8816,7 +8816,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                     K::PatternName => !self.compiler.is_error_type(part),
                     K::PatternConstructor => {
                         let name = self.text(&pattern.children[0]).to_owned();
+                        let record = self
+                            .checked()
+                            .record_patterns
+                            .get(&pattern.span)
+                            .map(|record| record.record.clone());
                         part == &Type::named("Error") && (name == "Error" || self.compiler.error_case(&name).is_some())
+                            || record.is_some_and(|record| matches!(part, Type::Named(id, _) if *id == record))
                             || cases[case].fields.first().is_some_and(|native| matches!(native, Ty::Record(id) | Ty::Ref(id) if self.compiler.layouts[*id].kind.cases().is_some_and(|variants| variants.iter().any(|v| v.name == name.rsplit('.').next().unwrap()))))
                     }
                     K::PatternTuple => matches!(part, Type::Tuple(_)),
@@ -9093,6 +9099,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
                 Ok(test)
             }
+            K::PatternConstructor if self.checked().record_patterns.contains_key(&pattern.span) => {
+                self.record_pattern(pattern, value, bindings)
+            }
             K::PatternConstructor if value.native == Ty::Nat => {
                 let name = self.text(&pattern.children[0]).rsplit('.').next().unwrap();
                 let zero = Test::Equal(Ty::Nat, value.atom.clone(), Atom::Nat(0));
@@ -9178,6 +9187,78 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             _ => self.unsupported(pattern, "this pattern"),
         }
+    }
+
+    /// A record pattern reads the record's fields by name. Its payloads, positional or named,
+    /// name header fields, and a `..` reads none, so each one reads the layout field of its name.
+    fn record_pattern(
+        &mut self,
+        pattern: &Node,
+        value: Value,
+        bindings: &mut Vec<Statement>,
+    ) -> Result<Test> {
+        let Some(record) = self.checked().record_patterns.get(&pattern.span).cloned() else {
+            return self.unsupported(pattern, "this record pattern");
+        };
+        let id = match value.native {
+            Ty::Record(id) | Ty::Ref(id) => id,
+            _ => return self.unsupported(pattern, "this record pattern"),
+        };
+        let layout = self.compiler.layouts[id].fields.clone();
+        let mut arguments: Vec<Option<&Node>> = vec![None; record.fields.len()];
+        let mut positional = 0;
+        for child in pattern.children.iter().skip(1) {
+            match child.kind {
+                K::PatternRest => {}
+                K::NamedPattern => {
+                    let label = child.children.first().map(|n| self.text(n));
+                    let slot = record
+                        .fields
+                        .iter()
+                        .position(|field| Some(field.as_str()) == label);
+                    if let (Some(slot), Some(value)) = (slot, child.children.last()) {
+                        arguments[slot] = Some(value);
+                    }
+                }
+                _ => {
+                    if positional < arguments.len() {
+                        arguments[positional] = Some(child);
+                        positional += 1;
+                    }
+                }
+            }
+        }
+        let mut test = Test::Yes;
+        for (slot, argument) in arguments.into_iter().enumerate() {
+            let Some(argument) = argument else {
+                continue;
+            };
+            let Some(index) = layout
+                .iter()
+                .position(|field| field.name == record.fields[slot])
+            else {
+                return self.unsupported(pattern, "this record field");
+            };
+            let native = layout[index].ty;
+            let child = Value {
+                keepalive: BTreeSet::new(),
+                atom: Atom::Field(Box::new(value.atom.clone()), index, native),
+                native,
+                ty: self.compiler.source_type(native),
+                temporary: false,
+                callable: None,
+            };
+            let child = if matches!(value.native, Ty::Ref(_)) {
+                self.borrow_value(child)
+            } else {
+                child
+            };
+            test = Test::And(
+                Box::new(test),
+                Box::new(self.pattern_bind_into(argument, child, bindings)?),
+            );
+        }
+        Ok(test)
     }
     /// The arms' common layout, and whether owned arms must box beside borrowed ones.
     fn match_native(&mut self, node: &Node, value: &Value) -> Result<(Ty, bool)> {
@@ -10309,7 +10390,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                 .find(|n| {
                     matches!(
                         n.kind,
-                        K::PatternName | K::PatternTuple | K::PatternWildcard
+                        K::PatternName
+                            | K::PatternTuple
+                            | K::PatternList
+                            | K::PatternConstructor
+                            | K::PatternWildcard
                     )
                 })
                 .unwrap();

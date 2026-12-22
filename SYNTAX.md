@@ -694,6 +694,32 @@ function describe(s : Shape) : String = match s {
 - `match` checks a value against each pattern in order, and runs the first one that fits.
 - The compiler checks that every case is covered.
 
+A record matches by its fields:
+
+```kestrel
+record Point(x : Int, y : Int)
+
+function describe(p : Point) : String = match p {
+    Point(0, 0) => "origin",
+    Point(0, y) => "on the y axis",
+    Point(x = a, y = 0) if a > 0 => "on the positive x axis",
+    Point(..) => "somewhere else",
+}
+
+let Point(x, y) := Point(3, 4)
+print(describe(Point(0, 0)))   // prints: origin
+print(describe(Point(0, 5)))   // prints: on the y axis
+print(describe(Point(2, 0)))   // prints: on the positive x axis
+print(describe(Point(-1, 2)))  // prints: somewhere else
+print(x + y)                   // prints: 7
+```
+
+- `Point(0, 0)` gives one sub-pattern for each field, in the order the record declares them.
+- `Point(x = a, y = 0)` names fields. The names may come in any order.
+- `..` leaves out the fields you do not name. It comes last. `Point(..)` matches any `Point`.
+- A `let` names every field, or ends with `..`. A pattern that can fail, such as `let Point(0, y) := p`, needs an `otherwise` block.
+- Enum cases name every payload, so `..` does not apply to them.
+
 ## Recursive types
 
 ```kestrel
