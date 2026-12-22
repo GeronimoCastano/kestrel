@@ -6,6 +6,12 @@ bumps the minor number.
 
 ## Unreleased
 
+- A record matches by its fields: `Point(0, y)`, `Point(y = 0, ..)` or `Point(..)`
+  in `match`, `let`, `if let`, `for` and comprehensions. The compiler checks that
+  the cases cover every value.
+- A `for` loop or comprehension refuses a pattern that can fail, such as
+  `for ((a, 1) in pairs)`, with `E_REFUTABLE_LOOP`. Before, the body ran for the
+  items it should have skipped.
 - `std.http` sends HTTP and HTTPS requests: `request`, `get`, `post`, `header`
   and a `Response` with a status, headers and a body. It uses libcurl on macOS
   and Linux and WinHTTP on Windows. A request takes a timeout and a body limit.
