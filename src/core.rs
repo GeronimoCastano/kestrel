@@ -10610,6 +10610,64 @@ impl<'a, 'b> Builder<'a, 'b> {
         Ok(())
     }
 
+    /// The default of one record field, lowered in the module that declares the record, as a
+    /// function's default is. None when the field has no default.
+    fn record_field_default(
+        &mut self,
+        record: &str,
+        field: &str,
+        node: &Node,
+    ) -> Result<Option<Value>> {
+        let found = self.compiler.project.modules.iter().find_map(|checked| {
+            let definition = checked.checked.environment.definitions.get(record)?;
+            let expression = definition.field_defaults.get(field)?.clone();
+            Some((definition.file.clone(), expression))
+        });
+        let Some((file, expression)) = found else {
+            return Ok(None);
+        };
+        let Some(module) = self
+            .compiler
+            .project
+            .modules
+            .iter()
+            .position(|checked| checked.parsed.source.name == file)
+        else {
+            return self.unsupported(node, "this record default");
+        };
+        let key = (
+            DeclarationId {
+                file,
+                span: expression.span,
+            },
+            0,
+        );
+        if !self.active_defaults.insert(key.clone()) {
+            return self.error(node, "E_DEFAULT_RECURSION", "Evaluating these omitted defaults recursively needs the same default again. Pass an argument that breaks this cycle.");
+        }
+        // The default sees the declaring module's names, never the caller's locals.
+        let names = self
+            .scopes
+            .iter_mut()
+            .map(|scope| std::mem::take(&mut scope.names))
+            .collect::<Vec<_>>();
+        let previous = self.module;
+        self.module = module;
+        let result = self.expression(&expression).and_then(|result| {
+            if result.native == Ty::String || crate::types::copies(&result.ty) {
+                self.freeze(result, &expression)
+            } else {
+                Ok(result)
+            }
+        });
+        self.module = previous;
+        for (scope, names) in self.scopes.iter_mut().zip(names) {
+            scope.names = names;
+        }
+        self.active_defaults.remove(&key);
+        result.map(Some)
+    }
+
     fn default_argument(
         &mut self,
         selected: &ResolvedCall,
@@ -10618,6 +10676,17 @@ impl<'a, 'b> Builder<'a, 'b> {
         earlier: &mut [Value],
         receiver: Option<&Value>,
     ) -> Result<Value> {
+        // A record's constructor takes its omitted fields from their declared defaults.
+        if let Callable::Builtin(name) = &selected.target
+            && let Some(rest) = name.strip_prefix("record.")
+        {
+            let (record, names) = rest.split_once('|').unwrap_or((rest, ""));
+            let field = names.split(',').nth(index).unwrap_or_default();
+            return match self.record_field_default(record, field, node)? {
+                Some(value) => Ok(value),
+                None => self.unsupported(node, "this default argument"),
+            };
+        }
         let Callable::Declaration { id, .. } = &selected.target else {
             return self.unsupported(node, "this default argument");
         };

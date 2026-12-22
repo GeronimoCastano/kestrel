@@ -183,6 +183,9 @@ pub(crate) struct Definition {
     /// `invariant` clauses of a class body. A subclass inherits every ancestor's
     /// clauses; each check runs at method and constructor exits.
     pub invariants: Vec<Node>,
+    /// The default expression of each record field that has one, by field name. An
+    /// omitted field takes it in the constructor, and json.decode takes it for an absent key.
+    pub field_defaults: BTreeMap<String, Node>,
     pub methods: BTreeMap<String, Vec<FunctionType>>,
     /// Methods whose written result is `Self`. An override may narrow one to a
     /// subclass, which no other result allows.
@@ -3116,6 +3119,7 @@ impl<'a> Checker<'a> {
                 mutable_fields: BTreeSet::new(),
                 initialized_fields: BTreeSet::new(),
                 invariants: vec![],
+                field_defaults: BTreeMap::new(),
                 methods: BTreeMap::new(),
                 default_methods: BTreeSet::new(),
                 self_results: BTreeSet::new(),
@@ -3164,6 +3168,7 @@ impl<'a> Checker<'a> {
                 mutable_fields: BTreeSet::new(),
                 initialized_fields: BTreeSet::new(),
                 invariants: vec![],
+                field_defaults: BTreeMap::new(),
                 methods: BTreeMap::new(),
                 default_methods: BTreeSet::new(),
                 self_results: BTreeSet::new(),
@@ -3438,6 +3443,7 @@ impl<'a> Checker<'a> {
                         mutable_fields: BTreeSet::new(),
                         initialized_fields: BTreeSet::new(),
                         invariants: vec![],
+                        field_defaults: BTreeMap::new(),
                         methods: BTreeMap::new(),
                         default_methods: BTreeSet::new(),
                         self_results: BTreeSet::new(),
@@ -4896,6 +4902,7 @@ impl<'a> Checker<'a> {
                 .collect();
             let mut parameters = vec![];
             let mut names = vec![];
+            let mut defaults = BTreeMap::new();
             for field in fields {
                 let name = self.named_child(field);
                 // A generic record's fields name its type parameters; the field check above
@@ -4906,14 +4913,23 @@ impl<'a> Checker<'a> {
                     .find(|n| is_type(n.kind))
                     .map(|n| self.annotation(n, true))
                     .unwrap_or(Type::Invalid);
+                // A field's default is the expression after its type, as for a parameter.
+                let default = field
+                    .children
+                    .last()
+                    .filter(|n| !is_type(n.kind) && n.kind != K::Modifier);
+                if let Some(default) = default {
+                    defaults.insert(name.clone(), default.clone());
+                }
                 parameters.push(Parameter {
                     name: Some(name.clone()),
                     ty,
-                    default: false,
+                    default: default.is_some(),
                     passing: Passing::Move,
                 });
                 names.push(name);
             }
+            definition.field_defaults = defaults;
             let constructor = FunctionType {
                 parameters,
                 result: Box::new(instance.clone()),
