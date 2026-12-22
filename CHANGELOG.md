@@ -22,6 +22,8 @@ bumps the minor number.
 - `kestrel test` links the Kestrel UI engine when a test calls it, as
   `kestrel run` does. A program that imports a Kestrel UI module without calling
   the engine no longer needs the engine to build.
+- The language server lists the members of a value taken by index or returned by
+  a call, as in `nodes[0].` and `all().`. It listed every known name there.
 - `kestrel build --emit-c FILE` writes the C and stops. Add `-o` to link the
   program too, as a build script that used both now has to.
 
