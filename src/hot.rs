@@ -144,7 +144,10 @@ pub fn rewrite(text: &str) -> Result<String, String> {
 fn run_call<'a>(item: &'a Node, text: &str) -> Option<&'a Node> {
     let call = match item.kind {
         K::Call => item,
-        K::Try | K::Propagate => item.children.first().filter(|child| child.kind == K::Call)?,
+        K::Try | K::Propagate => item
+            .children
+            .first()
+            .filter(|child| child.kind == K::Call)?,
         _ => return None,
     };
     let callee = call.children.first()?;
@@ -232,7 +235,9 @@ mod tests {
             lines[7],
             "let mut kestrelHotState1 := kestrelHotRestore(kestrelHotRead()?, Counter()); run(\"Counter\", 320, 180, kestrelHotState1, view, barColor = 0x0C0C11FF)?; kestrelHotWrite(kestrelHotSave(kestrelHotState1))?"
         );
-        assert!(output.contains("function kestrelHotWrite(text : String) : void or Error with Effects"));
+        assert!(
+            output.contains("function kestrelHotWrite(text : String) : void or Error with Effects")
+        );
         assert!(lines[0].starts_with("import std.fs as kestrelHotFs;"));
     }
 
@@ -258,17 +263,25 @@ mod tests {
     fn two_run_calls_get_two_states() {
         let text = "run(\"a\", 1, 1, A(), v)?\nrun(\"b\", 1, 1, B(), v)?\n";
         let output = rewrite(text).unwrap();
-        assert!(output.contains("let mut kestrelHotState1 := kestrelHotRestore(kestrelHotRead()?, A())"));
-        assert!(output.contains("let mut kestrelHotState2 := kestrelHotRestore(kestrelHotRead()?, B())"));
+        assert!(
+            output
+                .contains("let mut kestrelHotState1 := kestrelHotRestore(kestrelHotRead()?, A())")
+        );
+        assert!(
+            output
+                .contains("let mut kestrelHotState2 := kestrelHotRestore(kestrelHotRead()?, B())")
+        );
     }
 
     #[test]
     fn a_run_call_that_is_not_propagated_is_rewritten_too() {
         let output = rewrite("run(\"a\", 1, 1, A(), v)\n").unwrap();
-        assert!(output
-            .lines()
-            .next()
-            .unwrap()
-            .ends_with("kestrelHotWrite(kestrelHotSave(kestrelHotState1))?"));
+        assert!(
+            output
+                .lines()
+                .next()
+                .unwrap()
+                .ends_with("kestrelHotWrite(kestrelHotSave(kestrelHotState1))?")
+        );
     }
 }

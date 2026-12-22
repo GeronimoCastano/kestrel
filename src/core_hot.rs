@@ -6,7 +6,8 @@
 // with no JSON form. Each field that is not carried over is named on stderr.
 
 /// The message a restore gives when the saved text is not a JSON object.
-const HOT_UNREADABLE: &str = "kestrel hot: the saved state could not be read, so the state starts fresh.";
+const HOT_UNREADABLE: &str =
+    "kestrel hot: the saved state could not be read, so the state starts fresh.";
 
 /// Whether a state field is kept: its entry in the checked fields has no reason to be left out.
 fn hot_kept(fields: &[crate::hot::HotField], name: &str) -> bool {
@@ -20,7 +21,11 @@ impl Builder<'_, '_> {
     /// JSON form. The others are left out, and the restore names them.
     fn json_save_call(&mut self, mut values: Vec<Value>, node: &Node) -> Result<Value> {
         let Some(fields) = self.checked().hot_fields.get(&node.span).cloned() else {
-            return self.error(node, "E_NATIVE_JSON", "This hot save has no checked state fields.");
+            return self.error(
+                node,
+                "E_NATIVE_JSON",
+                "This hot save has no checked state fields.",
+            );
         };
         let Some(state) = values.pop() else {
             return self.error(node, "E_NATIVE_JSON", "kestrelHotSave needs one argument.");
@@ -62,10 +67,18 @@ impl Builder<'_, '_> {
     /// Empty text means there is no snapshot, and the fallback comes back without a word.
     fn json_restore_call(&mut self, mut values: Vec<Value>, node: &Node) -> Result<Value> {
         let Some(target) = self.checked().json_targets.get(&node.span).cloned() else {
-            return self.error(node, "E_NATIVE_JSON", "This restore has no checked target type.");
+            return self.error(
+                node,
+                "E_NATIVE_JSON",
+                "This restore has no checked target type.",
+            );
         };
         let Some(fields) = self.checked().hot_fields.get(&node.span).cloned() else {
-            return self.error(node, "E_NATIVE_JSON", "This restore has no checked state fields.");
+            return self.error(
+                node,
+                "E_NATIVE_JSON",
+                "This restore has no checked state fields.",
+            );
         };
         let fallback = values.pop().unwrap_or_else(Value::unit);
         let text = values.pop().unwrap_or_else(Value::unit);
@@ -80,8 +93,11 @@ impl Builder<'_, '_> {
         // The fallback moves into the output, and each saved field is written into it.
         let output = self.local(fallback.native, false, true);
         let location = self.location(node);
-        self.code
-            .push(Statement::Set(output, Rhs::Take(fallback.atom.clone()), location));
+        self.code.push(Statement::Set(
+            output,
+            Rhs::Take(fallback.atom.clone()),
+            location,
+        ));
         let empty = self.temporary(
             Ty::Bool,
             Rhs::Binary(
@@ -179,8 +195,11 @@ impl Builder<'_, '_> {
         for _ in layout {
             let location = self.location(node);
             let entry = self.local(Ty::Bool, false, false);
-            self.code
-                .push(Statement::Set(entry, Rhs::Copy(Atom::Bool(false)), location));
+            self.code.push(Statement::Set(
+                entry,
+                Rhs::Copy(Atom::Bool(false)),
+                location,
+            ));
             seen.push(entry);
             let location = self.location(node);
             let flag = self.local(Ty::Bool, false, false);
@@ -220,12 +239,7 @@ impl Builder<'_, '_> {
                 let (name, field_ty) = layout_for_loop[index].clone();
                 let test = builder.temporary(
                     Ty::Bool,
-                    Rhs::Binary(
-                        "==".into(),
-                        Ty::String,
-                        key.atom.clone(),
-                        Atom::Text(name),
-                    ),
+                    Rhs::Binary("==".into(), Ty::String, key.atom.clone(), Atom::Text(name)),
                     node,
                 );
                 let source = builder.compiler.source_type(field_ty);
@@ -235,9 +249,11 @@ impl Builder<'_, '_> {
                 let value = value.clone();
                 let (_, block) = builder.isolated(|builder| {
                     let location = builder.location(node);
-                    builder
-                        .code
-                        .push(Statement::Set(entry_seen, Rhs::Copy(Atom::Bool(true)), location));
+                    builder.code.push(Statement::Set(
+                        entry_seen,
+                        Rhs::Copy(Atom::Bool(true)),
+                        location,
+                    ));
                     let child = builder.json_decode(&source, value, node)?;
                     let (_, success, failed) = builder.json_split(&child, &union, node)?;
                     let (_, misfit_code) = builder.isolated(|builder| {
@@ -334,7 +350,11 @@ impl Builder<'_, '_> {
     fn hot_note(&mut self, text: String, node: &Node) -> Result<()> {
         let location = self.location(node);
         self.code.push(Statement::Evaluate(
-            Rhs::Builtin("system.io.eprint".into(), Ty::String, vec![Atom::Text(text)]),
+            Rhs::Builtin(
+                "system.io.eprint".into(),
+                Ty::String,
+                vec![Atom::Text(text)],
+            ),
             location,
         ));
         Ok(())
@@ -386,7 +406,11 @@ impl Builder<'_, '_> {
                     node,
                 );
                 builder.code.push(Statement::Evaluate(
-                    Rhs::Builtin(format!("arrayAppend.{id}"), Ty::Unit, vec![owner.atom.clone()]),
+                    Rhs::Builtin(
+                        format!("arrayAppend.{id}"),
+                        Ty::Unit,
+                        vec![owner.atom.clone()],
+                    ),
                     builder.location(node),
                 ));
                 let rhs = builder.transfer(success, element, node)?;

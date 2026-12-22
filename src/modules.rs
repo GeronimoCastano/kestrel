@@ -752,7 +752,9 @@ impl Loader {
                     let mut parsed = parse_file(name, source);
                     parsed.diagnostics.push(
                         Diagnostic::new("E_HOT_RUN", message, crate::source::Span::new(0, 0))
-                            .with_hint("Hot reload keeps the state of the top-level run(...) call."),
+                            .with_hint(
+                                "Hot reload keeps the state of the top-level run(...) call.",
+                            ),
                     );
                     parsed
                 }
