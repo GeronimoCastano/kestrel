@@ -12,6 +12,10 @@ bumps the minor number.
 - A `for` loop or comprehension refuses a pattern that can fail, such as
   `for ((a, 1) in pairs)`, with `E_REFUTABLE_LOOP`. Before, the body ran for the
   items it should have skipped.
+- `let options : Options := args.read()?` fills a record from the command line.
+  A field with a default becomes an option such as `--port 9000`, and a field with
+  none becomes a required word. `--help` prints a page made from the record and its
+  comments. `args.decode` reads a list of words, and `args.help` returns the page.
 - `std.http` sends HTTP and HTTPS requests: `request`, `get`, `post`, `header`
   and a `Response` with a status, headers and a body. It uses libcurl on macOS
   and Linux and WinHTTP on Windows. A request takes a timeout and a body limit.

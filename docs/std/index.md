@@ -70,7 +70,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.fs` | Files and directories: read, write, list, copy, remove. | [documented](fs.md) |
 | `std.path` | Paths as strings: split, join, walk. | [documented](path.md) |
 | `std.io` | Reading input and writing output. | [documented](io.md) |
-| `std.args` | Command-line flags and options. | [documented](args.md) |
+| `std.args` | Command-line records, flags and options. | [documented](args.md) |
 | `std.term` | ANSI colours and styles, a progress bar, and logs. | [documented](term.md) |
 | `std.time` | Clocks, wall time, monotonic time, sleeping. | [documented](time.md) |
 | `std.datetime` | Calendar dates and times in UTC, Unix seconds and ISO 8601. | [documented](datetime.md) |

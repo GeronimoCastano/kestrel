@@ -918,6 +918,7 @@ impl Emitter<'_> {
             "time.sleep" => format!("k_time_sleep({})", arg(0)),
             "process.exit" => format!("k_os_exit({})", arg(0)),
             "process.cwd" => "k_os_cwd()".into(),
+            "process.program" => "k_os_program()".into(),
             "process.env" => {
                 let Ty::Record(option) = ty else {
                     return Err("env needs an Option result".into());
@@ -2702,7 +2703,7 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         return Ok(output);
     }
     output.push_str(
-        "int main(int argc,char **argv) {\n    k_platform_start();\n    k_overflow_guard();\n",
+        "int main(int argc,char **argv) {\n    k_platform_start();\n    k_overflow_guard();\n    k_program_path = argc > 0 ? argv[0] : \"\";\n",
     );
     // A test program's first argument selects the test; script arguments follow it.
     let first_argument = if program.tests {

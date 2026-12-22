@@ -57,6 +57,9 @@ pub struct Checked {
     /// `json.encode` and `json.decode` calls, with the value type the compiler
     /// writes a traversal for. Entries name the call expression.
     pub(crate) json_targets: BTreeMap<Span, Type>,
+    /// `args.read`, `args.decode` and `args.help` calls, with the record type the compiler
+    /// writes the schema and the reader for. Entries name the call expression.
+    pub(crate) args_targets: BTreeMap<Span, Type>,
     /// The fields of each hot-reload state (see `hot.rs`), by the span of its restore or
     /// save call. A field with a reason cannot be kept, and the reason says why.
     pub(crate) hot_fields: BTreeMap<Span, Vec<crate::hot::HotField>>,
@@ -575,6 +578,7 @@ pub(crate) fn check_in(
             python: BTreeMap::new(),
             c_callback_values: BTreeMap::new(),
             json_targets: BTreeMap::new(),
+            args_targets: BTreeMap::new(),
             hot_fields: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_calls: BTreeMap::new(),
@@ -625,6 +629,7 @@ pub(crate) fn check_in(
     }
     checker.finish_to_array();
     checker.finish_json();
+    checker.finish_args();
     checker.finish_hot_calls();
     let expression_types: Vec<(Span, Type)> = std::mem::take(&mut checker.expression_types)
         .into_iter()
@@ -856,6 +861,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
             .collect(),
         c_callback_values: checker.c_callback_values,
         json_targets: checker.json_targets,
+        args_targets: checker.args_targets,
         hot_fields: checker.hot_fields,
         resources: checker.resources,
         resource_calls: checker.resource_calls,
@@ -1261,6 +1267,10 @@ struct Checker<'a> {
     json_calls: Vec<(Span, bool, Type)>,
     /// The value type of each accepted JSON call, by call span.
     json_targets: BTreeMap<Span, Type>,
+    /// The `args` builtin calls: the call, which builtin it is, and the record type it reads.
+    args_calls: Vec<(Span, String, Type)>,
+    /// The record type of each accepted `args` call, by call span.
+    args_targets: BTreeMap<Span, Type>,
     /// The hot-reload restore and save calls: the call, whether it restores, and the state type.
     hot_calls: Vec<(Span, bool, Type)>,
     /// The fields of each hot-reload state, by the span of its call.
@@ -1407,6 +1417,8 @@ impl<'a> Checker<'a> {
             static_fields: BTreeMap::new(),
             json_calls: Vec::new(),
             json_targets: BTreeMap::new(),
+            args_calls: Vec::new(),
+            args_targets: BTreeMap::new(),
             hot_calls: Vec::new(),
             hot_fields: BTreeMap::new(),
             resource_root: None,
@@ -11840,6 +11852,7 @@ impl Checker<'_> {
         }
         let result = self.apply(node, callable, &arguments, expected);
         self.note_json_call(node);
+        self.note_args_call(node);
         self.note_resource_call(node);
         if theorem.is_some() && result != Type::Invalid {
             self.theorem_evidence.insert(node.span);
@@ -13304,18 +13317,7 @@ impl Checker<'_> {
             if ty == Type::Invalid {
                 continue;
             }
-            let unknown = {
-                let mut open = false;
-                ty.map(&mut |part| {
-                    if matches!(part, Type::Variable(_))
-                        || matches!(part, Type::Parameter(name) if !name.is_empty())
-                    {
-                        open = true;
-                    }
-                    None
-                });
-                open
-            };
+            let unknown = type_is_open(&ty);
             if unknown {
                 let name = if encode { "encode" } else { "decode" };
                 self.diagnostics.push(
@@ -13551,6 +13553,12 @@ impl Checker<'_> {
         let receiver = self.inference.resolve(&receiver);
         if let Type::Namespace(namespace) = &receiver {
             let qualified = format!("{namespace}.{name}");
+            // The args builtins are listed under the alias for completion, but a use of one
+            // must still be a direct call, so they are checked before the lookup.
+            if matches!(name.as_str(), "read" | "decode" | "help") && self.args_namespace(namespace)
+            {
+                return self.args_member(node, &name);
+            }
             if self.environment.values.contains_key(&qualified)
                 || self.environment.names.contains_key(&qualified)
             {
@@ -17149,6 +17157,8 @@ include!("checker_tensor.rs");
 include!("checker_conversions.rs");
 
 include!("checker_numerical.rs");
+
+include!("checker_args.rs");
 
 /// Whether an integer literal fits a C boundary integer type.
 fn c_literal_fits(name: &str, text: &str) -> bool {

@@ -1810,6 +1810,23 @@ fn bind_namespace(
             .values
             .insert(format!("{alias}.{name}"), value.clone());
     }
+    // The command-line builtins have no declaration in std.args, so the alias offers them here.
+    if path == "std.args" {
+        for name in ["read", "decode", "help"] {
+            environment.values.insert(
+                format!("{alias}.{name}"),
+                Symbol {
+                    ty: crate::checker::args_builtin_type(name),
+                    quantified: BTreeSet::new(),
+                    mutable: false,
+                    visibility: Visibility::Public,
+                    access: None,
+                    origin: None,
+                    reference: None,
+                },
+            );
+        }
+    }
     for (name, ty) in &imported.names {
         environment
             .names
