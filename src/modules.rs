@@ -354,14 +354,27 @@ pub fn check_text(
     root: impl AsRef<Path>,
     text: String,
 ) -> io::Result<ProjectCheck> {
-    let (mut loader, path) = buffer_loader(path.as_ref(), root.as_ref(), text)?;
+    let (mut loader, path) = buffer_loader(path.as_ref(), root.as_ref(), text, &BTreeMap::new())?;
     loader.plan(&path)?;
     loader.load(&path)?;
     Ok(ProjectCheck::finish(loader.modules))
 }
 
+/// A hash of a file's text, which identifies an unsaved file for the cache.
+fn hash_text(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// The loader for one editor buffer, and the path the buffer stands for.
-fn buffer_loader(path: &Path, root: &Path, text: String) -> io::Result<(Loader, PathBuf)> {
+fn buffer_loader(
+    path: &Path,
+    root: &Path,
+    text: String,
+    overlays: &BTreeMap<PathBuf, String>,
+) -> io::Result<(Loader, PathBuf)> {
     let root = root.canonical()?;
     let path = match path.canonical() {
         Ok(path) => path,
@@ -377,6 +390,13 @@ fn buffer_loader(path: &Path, root: &Path, text: String) -> io::Result<(Loader, 
         }
     };
     let mut loader = Loader::new(root)?;
+    // The other unsaved files import the text the editor holds, not the disk.
+    for (other, other_text) in overlays.iter().filter(|(other, _)| **other != path) {
+        loader
+            .overlay_stamps
+            .insert(other.clone(), Stamp::Text(hash_text(other_text)));
+        loader.sources.insert(other.clone(), other_text.clone());
+    }
     loader.sources.insert(path.clone(), text);
     loader.overlay = Some((path.clone(), "-".into()));
     loader.entry = Some(path.clone());
@@ -427,6 +447,8 @@ enum Stamp {
     BuiltIn,
     Disk(Option<std::time::SystemTime>, u64),
     Missing,
+    /// A file an editor holds unsaved, by a hash of its text.
+    Text(u64),
 }
 
 impl Stamp {
@@ -447,7 +469,20 @@ impl CheckCache {
         root: &Path,
         text: String,
     ) -> io::Result<ModuleCheck> {
-        let (loader, path) = buffer_loader(path, root, text)?;
+        self.check_text_with(path, root, text, &BTreeMap::new())
+    }
+
+    /// Checks `text` as the file at `path`, reading the other files in
+    /// `overlays` from their unsaved text. A module that imports one of them is
+    /// checked again when its text changes.
+    pub fn check_text_with(
+        &mut self,
+        path: &Path,
+        root: &Path,
+        text: String,
+        overlays: &BTreeMap<PathBuf, String>,
+    ) -> io::Result<ModuleCheck> {
+        let (loader, path) = buffer_loader(path, root, text, overlays)?;
         self.check(loader, &path, |_| ()).map(|(module, ())| module)
     }
 
@@ -618,6 +653,8 @@ struct Loader {
     /// The facts of every earlier result this check used again.
     reused: BTreeMap<PathBuf, KeptFacts>,
     stamps: BTreeMap<PathBuf, Stamp>,
+    /// The identity of each unsaved file the editor supplied.
+    overlay_stamps: BTreeMap<PathBuf, Stamp>,
     /// The modules each planned module imports.
     graph: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
 }
@@ -645,6 +682,7 @@ impl Loader {
             reusable: BTreeMap::new(),
             reused: BTreeMap::new(),
             stamps: BTreeMap::new(),
+            overlay_stamps: BTreeMap::new(),
             graph: BTreeMap::new(),
         })
     }
@@ -665,6 +703,8 @@ impl Loader {
         // Read the stamp first: a write that lands in between then looks new next time.
         let stamp = if built_in {
             Stamp::BuiltIn
+        } else if let Some(stamp) = self.overlay_stamps.get(path) {
+            *stamp
         } else {
             Stamp::of(path)
         };
@@ -1402,7 +1442,7 @@ impl Loader {
         name: &str,
     ) -> Result<Option<(PathBuf, String, Vec<PathBuf>)>, (&'static str, String, &'static str)> {
         let (base, local) = self.search_root(importer, name)?;
-        let files = candidates(&base, &local);
+        let files = candidates(&base, &local, &self.sources);
         if !files.is_empty() {
             return Ok(Some((base, local, files)));
         }
@@ -1410,13 +1450,13 @@ impl Loader {
             return Ok(None);
         };
         if folder != base {
-            let files = candidates(folder, &local);
+            let files = candidates(folder, &local, &self.sources);
             if !files.is_empty() {
                 return Ok(Some((folder.to_owned(), local, files)));
             }
         }
         for library in &self.library_roots {
-            let files = candidates(library, name);
+            let files = candidates(library, name, &self.sources);
             if !files.is_empty() {
                 return Ok(Some((library.clone(), name.to_owned(), files)));
             }
@@ -1456,7 +1496,7 @@ impl Loader {
             }
             return Ok((dependency.root.clone(), rest.to_owned()));
         }
-        if candidates(&base, name).is_empty()
+        if candidates(&base, name, &self.sources).is_empty()
             && let Some(parent) = package.root.parent()
             && parent.join(first).join(PROJECT_FILE).is_file()
         {
@@ -1505,7 +1545,9 @@ fn library_roots() -> Vec<PathBuf> {
     roots
 }
 
-fn candidates(root: &Path, name: &str) -> Vec<PathBuf> {
+/// The files a dotted module name can name under `root`. A file that exists only
+/// as text the loader holds, such as an unsaved editor buffer, counts too.
+fn candidates(root: &Path, name: &str, held: &BTreeMap<PathBuf, String>) -> Vec<PathBuf> {
     let parts = name.split('.').collect::<Vec<_>>();
     let mut candidates = BTreeSet::new();
     // Both folder modules and existing dotted filenames are represented in this repository.
@@ -1519,6 +1561,8 @@ fn candidates(root: &Path, name: &str) -> Vec<PathBuf> {
             && canonical.is_file()
         {
             candidates.insert(canonical);
+        } else if held.contains_key(&candidate) {
+            candidates.insert(candidate);
         }
     }
     candidates.into_iter().collect()
@@ -1787,6 +1831,7 @@ fn bind_namespace(
             access: None,
             origin: None,
             reference: None,
+            declared: None,
         },
     );
     for (name, value) in &imported.values {
@@ -1823,6 +1868,7 @@ fn bind_namespace(
                     access: None,
                     origin: None,
                     reference: None,
+                    declared: None,
                 },
             );
         }
@@ -1944,6 +1990,7 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                 reference: Some(crate::resolution::Reference::Builtin(format!(
                     "{namespace}.{name}"
                 ))),
+                declared: None,
             },
         );
     };
@@ -2372,6 +2419,7 @@ fn foreign_import(
                 reference: Some(crate::resolution::Reference::Builtin(format!(
                     "python:{target}"
                 ))),
+                declared: None,
             },
         );
         return;
@@ -2528,6 +2576,7 @@ fn foreign_import(
                 access: None,
                 origin: None,
                 reference: Some(crate::resolution::Reference::Builtin(reference)),
+                declared: None,
             },
         );
     }
@@ -2566,6 +2615,7 @@ fn foreign_import(
                 access: None,
                 origin: None,
                 reference: Some(reference),
+                declared: None,
             },
         );
     }

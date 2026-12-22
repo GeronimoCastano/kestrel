@@ -45,6 +45,11 @@ pub struct Checked {
     pub(crate) theorem_bounds: BTreeMap<Span, BTreeMap<String, Vec<Type>>>,
     pub resolved_calls: BTreeMap<Span, ResolvedCall>,
     pub references: BTreeMap<Span, Reference>,
+    /// Each use of a local binding, and of a script-level binding, by the span
+    /// of the name written there, with the span of the name that declares it.
+    /// Both spans are in this file, so an editor finds every use from the
+    /// declaration without scanning the text.
+    pub local_references: BTreeMap<Span, Span>,
     /// `Type.field` expressions that name a static final field.
     pub static_references: BTreeMap<Span, (String, String)>,
     /// Every static final field, with the module and span of its initializer.
@@ -70,6 +75,9 @@ pub struct Checked {
     pub(crate) resource_calls: BTreeMap<Span, String>,
     /// Each record pattern, by the span of its `P(...)` node.
     pub(crate) record_patterns: BTreeMap<Span, RecordPattern>,
+    /// The type a pattern names, and the case, field or payload of it when it names one, by
+    /// the span of the name in the pattern. A payload is written `Case.payload`.
+    pub(crate) pattern_names: BTreeMap<Span, (String, Option<String>)>,
     pub(crate) environment: Environment,
 }
 
@@ -129,6 +137,9 @@ pub(crate) struct Symbol {
     pub access: Option<bool>,
     pub origin: Option<Vec<String>>,
     pub reference: Option<Reference>,
+    /// The span of the name that a binding declares, for the editor's
+    /// navigation. Bindings made by `bind` have one; imports and built-ins do not.
+    pub declared: Option<Span>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -560,6 +571,7 @@ pub(crate) fn check_in(
             propagated_members: BTreeSet::new(),
             resolved_calls: BTreeMap::new(),
             references: BTreeMap::new(),
+            local_references: BTreeMap::new(),
             static_references: BTreeMap::new(),
             static_fields: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
@@ -583,6 +595,7 @@ pub(crate) fn check_in(
             resources: BTreeSet::new(),
             resource_calls: BTreeMap::new(),
             record_patterns: BTreeMap::new(),
+            pattern_names: BTreeMap::new(),
             environment: imports,
         };
     }
@@ -849,6 +862,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
             })
             .collect(),
         references: checker.references,
+        local_references: checker.local_references,
         static_references: checker.static_references,
         static_fields: checker.static_fields,
         python: checker
@@ -866,6 +880,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
         resources: checker.resources,
         resource_calls: checker.resource_calls,
         record_patterns: checker.record_patterns,
+        pattern_names: checker.pattern_names,
         environment: checker.environment,
     }
 }
@@ -1188,6 +1203,7 @@ struct Checker<'a> {
     async_operand: Option<Span>,
     resolved_calls: BTreeMap<Span, ResolvedCall>,
     references: BTreeMap<Span, Reference>,
+    local_references: BTreeMap<Span, Span>,
     argument_modes: BTreeMap<Span, Passing>,
     retained_reads: BTreeSet<Span>,
     mutated_receivers: BTreeSet<Span>,
@@ -1285,6 +1301,7 @@ struct Checker<'a> {
     c_callback_values: BTreeMap<Span, CallbackValue>,
     /// Each record pattern, by the span of its `P(...)` node.
     record_patterns: BTreeMap<Span, RecordPattern>,
+    pattern_names: BTreeMap<Span, (String, Option<String>)>,
 }
 
 impl<'a> Checker<'a> {
@@ -1362,6 +1379,7 @@ impl<'a> Checker<'a> {
             async_operand: None,
             resolved_calls: BTreeMap::new(),
             references: BTreeMap::new(),
+            local_references: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
             retained_reads: BTreeSet::new(),
             mutated_receivers: BTreeSet::new(),
@@ -1426,6 +1444,7 @@ impl<'a> Checker<'a> {
             resource_calls: BTreeMap::new(),
             c_callback_values: BTreeMap::new(),
             record_patterns: BTreeMap::new(),
+            pattern_names: BTreeMap::new(),
         };
         checker.builtins();
         checker
@@ -3181,6 +3200,7 @@ impl<'a> Checker<'a> {
             access: None,
             origin: None,
             reference: None,
+            declared: None,
         }
     }
     fn builtins(&mut self) {
@@ -8282,6 +8302,11 @@ impl Checker<'_> {
                 .remove(&(self.scopes.len() - 1, name.to_owned()));
         }
         self.binding_types.insert(node.span, ty.clone());
+        // The declaration names itself, so the editor finds it from any use.
+        let declared = declared_name_span(node, name, self.source);
+        if name != "this" {
+            self.local_references.insert(declared, declared);
+        }
         if name == "this" {
             // The implicit receiver is bound on the function itself; any other
             // declaration named `this` would collide with it.
@@ -8366,6 +8391,7 @@ impl Checker<'_> {
                     span: node.span,
                 })
             }),
+            declared: (name != "this").then_some(declared),
         };
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.into(), symbol);
@@ -8463,6 +8489,9 @@ impl Checker<'_> {
 
     fn lookup(&mut self, node: &Node, name: &str, expected: Option<&Type>) -> Type {
         if let Some(symbol) = self.scopes.iter().rev().find_map(|s| s.get(name)).cloned() {
+            if let Some(declared) = symbol.declared {
+                self.local_references.insert(node.span, declared);
+            }
             if matches!(self.inference.resolve(&symbol.ty), Type::Named(name, _) if name == "$Task")
                 && self.task_operand != Some(node.span)
             {
@@ -8526,6 +8555,9 @@ impl Checker<'_> {
             }
             if let Some(reference) = &symbol.reference {
                 self.references.insert(node.span, reference.clone());
+            }
+            if let Some(declared) = symbol.declared {
+                self.local_references.insert(node.span, declared);
             }
             if self.constant_initializer
                 && (symbol.mutable
@@ -16034,6 +16066,7 @@ impl Checker<'_> {
                         .into_iter()
                         .find(|(key, _)| self.pattern_case_matches(&name, key))
                 {
+                    self.note_pattern_names(node, &key);
                     if self
                         .environment
                         .definitions
@@ -16090,6 +16123,45 @@ impl Checker<'_> {
                 );
                 Pattern::Any
             }
+        }
+    }
+
+    /// Records what the names of a record or case pattern refer to, for the editor.
+    fn note_pattern_names(&mut self, node: &Node, key: &str) {
+        let record = self.environment.definitions.contains_key(key);
+        let (owner, case) = match key.rsplit_once('.') {
+            Some((owner, case)) if !record => (owner, Some(case)),
+            _ => (key, None),
+        };
+        let Some(head) = node.children.first() else {
+            return;
+        };
+        // `Shape.Circle` names the enum before its case. A record has no such part.
+        let mut segments = head
+            .descendants()
+            .filter(|part| part.kind == K::Name && part.children.is_empty())
+            .map(|part| part.span)
+            .collect::<Vec<_>>();
+        if let Some(last) = segments.pop() {
+            self.pattern_names
+                .insert(last, (owner.to_owned(), case.map(str::to_owned)));
+        }
+        if let (Some(_), Some(qualifier)) = (case, segments.pop()) {
+            self.pattern_names
+                .insert(qualifier, (owner.to_owned(), None));
+        }
+        for label in node
+            .children
+            .iter()
+            .filter(|child| child.kind == K::NamedPattern)
+            .filter_map(|child| child.children.first())
+        {
+            let member = match case {
+                Some(case) => format!("{case}.{}", self.text(label)),
+                None => self.text(label).to_owned(),
+            };
+            self.pattern_names
+                .insert(label.span, (owner.to_owned(), Some(member)));
         }
     }
 
@@ -17010,6 +17082,19 @@ fn binding_name(node: &Node, source: &SourceFile) -> String {
         })
         .map(|n| source.slice(n.span).to_owned())
         .unwrap_or_default()
+}
+
+/// The span of the name a binding declares. `bind` receives the whole
+/// declaration for some bindings, such as a parameter or a function, and the
+/// name itself for others. This finds the first name under `node` that spells
+/// `name`; a node with no such name stands for itself.
+fn declared_name_span(node: &Node, name: &str, source: &SourceFile) -> Span {
+    if node.kind == K::Name {
+        return node.span;
+    }
+    node.descendants()
+        .find(|found| found.kind == K::Name && source.slice(found.span) == name)
+        .map_or(node.span, |found| found.span)
 }
 /// Arithmetic operators on user types desugar to these traits: the left
 /// operand's trait and method, then the right-side form used when the left

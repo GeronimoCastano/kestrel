@@ -30,13 +30,16 @@ pub struct Snapshot {
     pub text: String,
     pub module: ModuleCheck,
     pub library: BTreeMap<String, Arc<Parsed>>,
+    /// The file's path, which names it in the editor. A buffer is checked under
+    /// the name `-`, so its declarations need this to name their own file.
+    pub path: String,
 }
 
 /// A declaration and the file it is written in.
 #[derive(Clone, Copy)]
-struct Declared<'a> {
-    parsed: &'a Parsed,
-    node: &'a Node,
+pub(crate) struct Declared<'a> {
+    pub(crate) parsed: &'a Parsed,
+    pub(crate) node: &'a Node,
 }
 
 /// The content of one hover.
@@ -70,21 +73,21 @@ pub struct ShortSignature {
 }
 
 impl Snapshot {
-    fn file(&self, name: &str) -> Option<&Parsed> {
+    pub(crate) fn file(&self, name: &str) -> Option<&Parsed> {
         if self.module.parsed.source.name == name {
             return Some(&self.module.parsed);
         }
         self.library.get(name).map(|parsed| &**parsed)
     }
 
-    fn declaration(&self, id: &DeclarationId) -> Option<Declared<'_>> {
+    pub(crate) fn declaration(&self, id: &DeclarationId) -> Option<Declared<'_>> {
         let parsed = self.file(&id.file)?;
         let node = node_at(&parsed.root, id.span)?;
         Some(Declared { parsed, node })
     }
 
     /// The class, trait, enum or alias a definition was built from.
-    fn definition(&self, id: &str) -> Option<(Declared<'_>, &Definition)> {
+    pub(crate) fn definition(&self, id: &str) -> Option<(Declared<'_>, &Definition)> {
         let environment = &self.module.checked.environment;
         let definition = environment.definitions.get(id).or_else(|| {
             environment
@@ -103,7 +106,7 @@ impl Snapshot {
         Some((Declared { parsed, node }, definition))
     }
 
-    fn function(&self, function: &FunctionType) -> Option<Declared<'_>> {
+    pub(crate) fn function(&self, function: &FunctionType) -> Option<Declared<'_>> {
         match function.callable.as_ref()? {
             Callable::Declaration { id, .. } => self.declaration(id),
             _ => None,
@@ -296,7 +299,7 @@ impl Snapshot {
     }
 
     /// A field, method or case of `class`, looking through its parents.
-    fn inherited_member(&self, class: &str, name: &str) -> Option<Declared<'_>> {
+    pub(crate) fn inherited_member(&self, class: &str, name: &str) -> Option<Declared<'_>> {
         let mut class = class.to_owned();
         for _ in 0..32 {
             let (declared, definition) = self.definition(&class)?;
@@ -630,7 +633,7 @@ impl Snapshot {
     }
 
     /// The file an import path names among the files this check read.
-    fn imported_file(&self, module: &str) -> Option<&Parsed> {
+    pub(crate) fn imported_file(&self, module: &str) -> Option<&Parsed> {
         if let Some(parsed) = self.library.get(module) {
             return Some(parsed);
         }
@@ -924,7 +927,7 @@ fn builtin_type(name: &str) -> Option<&'static str> {
 }
 
 /// The name a declaration or a class member introduces.
-fn declared_name<'a>(parsed: &'a Parsed, node: &Node) -> Option<&'a str> {
+pub(crate) fn declared_name<'a>(parsed: &'a Parsed, node: &Node) -> Option<&'a str> {
     let name = match node.kind {
         K::Const => node
             .descendants()
@@ -941,7 +944,7 @@ fn declared_name<'a>(parsed: &'a Parsed, node: &Node) -> Option<&'a str> {
     Some(parsed.source.slice(name.span))
 }
 
-fn class_name(ty: &Type) -> Option<String> {
+pub(crate) fn class_name(ty: &Type) -> Option<String> {
     match ty {
         Type::Named(name, _) | Type::Constructor(name, _) => Some(name.clone()),
         Type::Borrow(inner) | Type::StoredView(inner) => class_name(inner),
@@ -949,7 +952,7 @@ fn class_name(ty: &Type) -> Option<String> {
     }
 }
 
-fn type_at(checked: &Checked, span: Span) -> Option<&Type> {
+pub(crate) fn type_at(checked: &Checked, span: Span) -> Option<&Type> {
     checked
         .expression_types
         .iter()
@@ -989,7 +992,7 @@ fn path_to(root: &Node, offset: usize) -> Vec<&Node> {
 }
 
 /// The declaration with exactly this span.
-fn node_at(root: &Node, span: Span) -> Option<&Node> {
+pub(crate) fn node_at(root: &Node, span: Span) -> Option<&Node> {
     let mut node = root;
     loop {
         node = node
@@ -1240,6 +1243,7 @@ mod tests {
             text: text.to_owned(),
             module,
             library: BTreeMap::new(),
+            path: "-".into(),
         }
     }
 

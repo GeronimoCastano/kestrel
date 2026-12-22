@@ -21,6 +21,12 @@ bumps the minor number.
   `kestrel build --hot` do this, and `kestrel build --trace` adds it to a plain
   build. `--no-trace` turns it off. A program that spends its time on tiny recursive
   calls runs slower with traces on.
+- `kestrel lsp` goes to a definition, finds references, highlights and renames a name
+  across the package, and searches its symbols. A rename checks the whole package
+  first and refuses an edit that would break it or change what a name refers to.
+- Hover in a proof shows the goals at the cursor, and an editor can ask for them with
+  `kestrel/goals`. The server also offers quick fixes and shows the types of `let`
+  bindings. `docs/editors/lsp.md` has setups for Neovim, Helix and Zed.
 - `std.http` sends HTTP and HTTPS requests: `request`, `get`, `post`, `header`
   and a `Response` with a status, headers and a body. It uses libcurl on macOS
   and Linux and WinHTTP on Windows. A request takes a timeout and a body limit.

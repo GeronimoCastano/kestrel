@@ -1362,3 +1362,693 @@ fn hover_shows_the_command_line_read_signature() {
     );
     assert_eq!(client.finish(), 0);
 }
+
+/// The position of the first `needle` in `text`, moved `within` characters into
+/// it. Columns count UTF-16 units, as a client counts them.
+fn position(text: &str, needle: &str, within: usize) -> Value {
+    let index = text
+        .find(needle)
+        .unwrap_or_else(|| panic!("{needle:?} is in the test text"))
+        + within;
+    let before = &text[..index];
+    let line = before.matches('\n').count();
+    let character = before.rsplit('\n').next().unwrap().encode_utf16().count();
+    json!({"line": line, "character": character})
+}
+
+/// The `(line, character)` where a location's range starts.
+fn start(location: &Value) -> (u64, u64) {
+    let start = &location["range"]["start"];
+    (
+        start["line"].as_u64().unwrap(),
+        start["character"].as_u64().unwrap(),
+    )
+}
+
+#[test]
+fn definition_finds_the_local_parameter_and_function_a_name_refers_to() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "scope.kes");
+    let text = "function twice(n : Int) : Int = n * 2\n\nfunction use(k : Int) : Int {\n    let total := twice(k)\n    total + k\n}\n";
+    client.open(&uri, text);
+    let document = json!({"uri": uri});
+    let definition = |client: &mut Client, id: u64, at: Value| {
+        let response = client.request(
+            id,
+            "textDocument/definition",
+            json!({"textDocument": document, "position": at}),
+        );
+        response["result"][0].clone()
+    };
+    // A call goes to the function, a use of a local to its `let`, and a use
+    // of a parameter to the parameter.
+    assert_eq!(
+        start(&definition(&mut client, 2, position(text, "twice(k)", 1))),
+        (0, 9)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 3, position(text, "total + k", 0))),
+        (3, 8)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 4, position(text, "+ k", 2))),
+        (2, 13)
+    );
+    let highlights = client.request(
+        5,
+        "textDocument/documentHighlight",
+        json!({"textDocument": document, "position": position(text, "total + k", 0)}),
+    );
+    assert_eq!(
+        highlights["result"].as_array().unwrap().len(),
+        2,
+        "{highlights}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn references_and_rename_follow_a_declaration_into_the_importing_file() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let shapes_uri = file_uri(&directory, "shapes.kes");
+    let main_uri = file_uri(&directory, "main.kes");
+    let shapes =
+        "public function area(s : Int) : Int = s * 2\npublic function total(s : Int) : Int = s\n";
+    let main = "import shapes.{area}\n\nlet doubled := area(4)\n";
+    client.open(&shapes_uri, shapes);
+    client.open(&main_uri, main);
+
+    let references = client.request(
+        2,
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": main_uri},
+            "position": position(main, "area(4)", 1),
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    let found = references["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{references}"));
+    assert_eq!(found.len(), 3, "{references}");
+    assert!(
+        found
+            .iter()
+            .any(|found| found["uri"] == shapes_uri.as_str())
+    );
+
+    let renamed = client.request(
+        3,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": shapes_uri},
+            "position": position(shapes, "area(s", 1),
+            "newName": "surface",
+        }),
+    );
+    let changes = renamed["result"]["changes"]
+        .as_object()
+        .unwrap_or_else(|| panic!("{renamed}"));
+    let edits = |uri: &str| {
+        changes
+            .get(uri)
+            .map_or(0, |edits| edits.as_array().unwrap().len())
+    };
+    assert_eq!(edits(&main_uri), 2, "{renamed}");
+    assert_eq!(edits(&shapes_uri), 1, "{renamed}");
+    assert_eq!(changes[&main_uri][0]["newText"], "surface");
+
+    let keyword = client.request(
+        4,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": shapes_uri},
+            "position": position(shapes, "area(s", 1),
+            "newName": "function",
+        }),
+    );
+    assert_eq!(keyword["error"]["code"], -32602, "{keyword}");
+    assert!(
+        keyword["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("keyword")
+    );
+
+    let taken = client.request(
+        5,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": shapes_uri},
+            "position": position(shapes, "area(s", 1),
+            "newName": "total",
+        }),
+    );
+    assert_eq!(taken["error"]["code"], -32602, "{taken}");
+    assert!(
+        taken["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already declared")
+    );
+
+    let whitespace = client.request(
+        6,
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": shapes_uri}, "position": position(shapes, " : Int", 1)}),
+    );
+    assert!(whitespace["result"].is_null(), "{whitespace}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn an_unsaved_file_is_the_one_its_importers_and_definitions_read() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    // The disk copy still says `area`; the editor holds `surface`.
+    let disk = directory.path().join("shapes.kes");
+    std::fs::write(&disk, "public function area(s : Int) : Int = s * 2\n").unwrap();
+    let shapes_uri = file_uri(&directory, "shapes.kes");
+    let main_uri = file_uri(&directory, "main.kes");
+    let shapes = "public function surface(s : Int) : Int = s * 2\n";
+    let main = "import shapes.{surface}\n\nlet doubled := surface(4)\n";
+    client.open(&shapes_uri, shapes);
+    client.open(&main_uri, main);
+    let response = client.request(
+        2,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": main_uri}, "position": position(main, "surface(4)", 1)}),
+    );
+    let location = &response["result"][0];
+    assert!(
+        location["uri"].as_str().unwrap().ends_with("shapes.kes"),
+        "{response}"
+    );
+    assert_eq!(start(location), (0, 16), "{response}");
+
+    let symbols = client.request(3, "workspace/symbol", json!({"query": "surf"}));
+    let names: Vec<&str> = symbols["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|symbol| symbol["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["surface"], "{symbols}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn renaming_a_local_leaves_the_same_spelled_names_in_other_functions_alone() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "locals.kes");
+    let text = "function one(a : Int) : Int {\n    let total := a + 1\n    total * 2\n}\n\nfunction two(total : Int) : Int = total\n";
+    client.open(&uri, text);
+    let renamed = client.request(
+        2,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": position(text, "total * 2", 0),
+            "newName": "sum",
+        }),
+    );
+    let edits = renamed["result"]["changes"][&uri]
+        .as_array()
+        .unwrap_or_else(|| panic!("{renamed}"));
+    let lines: Vec<u64> = edits
+        .iter()
+        .map(|edit| edit["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, vec![1, 2], "{renamed}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn record_fields_in_constructors_and_updates_rename_with_their_declaration() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "points.kes");
+    let text = "public record Point(x : Int, y : Int)\n\nlet p := Point(x = 1, y = 2)\nlet q := p.update(x = 3)\n";
+    client.open(&uri, text);
+    let references = client.request(
+        2,
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": position(text, "x = 1", 0),
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    let lines: Vec<u64> = references["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{references}"))
+        .iter()
+        .map(|found| found["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, vec![0, 2, 3], "{references}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_half_typed_file_answers_from_its_last_good_check() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "typing.kes");
+    let good = "function twice(n : Int) : Int = n * 2\n\nfunction use(k : Int) : Int = twice(k)\n";
+    client.open(&uri, good);
+    let broken = "function twice(n : Int) : Int = n * 2\n\nfunction use(k : Int) : Int = twice(k\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": broken}],
+        }),
+    );
+    let response = client.request(
+        2,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": position(broken, "twice(k", 1)}),
+    );
+    assert_eq!(start(&response["result"][0]), (0, 9), "{response}");
+    let rename = client.request(
+        3,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": position(broken, "twice(k", 1),
+            "newName": "double",
+        }),
+    );
+    assert_eq!(rename["error"]["code"], -32803, "{rename}");
+    assert!(
+        rename["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("does not parse")
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn hover_in_a_proof_shows_the_goal_state_after_any_name_hover() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "goal.kes");
+    let text = "theorem same(n : Int) : n = n by {\n    rfl\n}\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": position(text, "rfl", 0)}),
+    );
+    let value = response["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{response}"));
+    assert!(
+        value.contains("```kestrel\nn : Int\n⊢ n = n\n```"),
+        "{value}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_finished_proof_says_so_and_a_proof_with_sorry_says_it_is_admitted() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "done.kes");
+    let text = "theorem same(n : Int) : n = n by {\n    rfl\n}\n\ntheorem admitted(n : Int) : n = n + 1 by {\n    sorry\n}\n";
+    client.open(&uri, text);
+    let hover = |client: &mut Client, id: u64, at: Value| {
+        let response = client.request(
+            id,
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": at}),
+        );
+        response["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{response}"))
+            .to_owned()
+    };
+    let finished = hover(&mut client, 2, position(text, "}\n\ntheorem", 0));
+    assert!(
+        finished.contains("No goals. The proof is complete."),
+        "{finished}"
+    );
+    let admitted = hover(&mut client, 3, position(text, "sorry\n}", 6));
+    assert!(admitted.contains("uses `sorry`"), "{admitted}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn kestrel_goals_answers_with_the_fields_of_the_goals_op() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "goals.kes");
+    let text = "theorem same(n : Int) : n = n by {\n    rfl\n}\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "kestrel/goals",
+        json!({"textDocument": {"uri": uri}, "position": position(text, "rfl", 0)}),
+    );
+    let state = &response["result"];
+    assert_eq!(state["theorem"], "same", "{response}");
+    assert_eq!(state["goals"][0]["target"], "n = n", "{response}");
+    assert_eq!(
+        state["goals"][0]["variables"],
+        json!([["n", "Int"]]),
+        "{response}"
+    );
+    // `complete` is about the whole proof: this `rfl` is its last step.
+    assert_eq!(state["complete"], true, "{response}");
+    assert_eq!(state["inTheorem"], true, "{response}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_missing_case_offers_the_fix_its_diagnostic_names() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "shapes.kes");
+    let text = "enum Shape {\n    Circle(radius : double),\n    Square(side : double),\n}\n\nfunction area(s : Shape) : double {\n    match s {\n        Circle(r) => 3.0 * r * r,\n    }\n}\n";
+    client.open(&uri, text);
+    let diagnostics = client.diagnostics(&uri);
+    let diagnostic = diagnostics
+        .first()
+        .unwrap_or_else(|| panic!("a diagnostic: {diagnostics:?}"));
+    let response = client.request(
+        2,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": diagnostics},
+        }),
+    );
+    let actions = response["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{response}"));
+    let action = actions
+        .iter()
+        .find(|action| {
+            action["title"]
+                .as_str()
+                .is_some_and(|title| title.starts_with("Add the `Square("))
+        })
+        .unwrap_or_else(|| panic!("a fix for Square: {response}"));
+    assert_eq!(action["kind"], "quickfix", "{response}");
+    assert_eq!(
+        action["diagnostics"].as_array().map(Vec::len),
+        Some(1),
+        "{response}"
+    );
+    let edits = action["edit"]["changes"][&uri].as_array().unwrap();
+    assert!(
+        edits[0]["newText"].as_str().unwrap().contains("Square("),
+        "{response}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn inlay_hints_name_the_type_of_a_let_but_not_a_literal_or_a_constructor() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "lets.kes");
+    let text = "public record Point(x : Int, y : Int)\n\nfunction label(x : Int) : Int {\n    let doubled := x * 2\n    let name := \"a\"\n    let made := Point(x = 1, y = 2)\n    doubled\n}\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/inlayHint",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}},
+        }),
+    );
+    let hints = response["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{response}"));
+    assert_eq!(hints.len(), 1, "{response}");
+    assert_eq!(hints[0]["label"], ": Int", "{response}");
+    assert_eq!(
+        hints[0]["position"],
+        json!({"line": 3, "character": 15}),
+        "{response}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn definition_and_references_follow_theorems_and_hypotheses_into_proofs() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "proofs.kes");
+    let text = "theorem plusSame(a : Int) : a = a by {\n    rfl\n}\n\ntheorem useIt(n : Int, h : n = n) : n = n by {\n    have k : n = n by {\n        rfl\n    }\n    rw [plusSame]\n    exact h\n    exact k\n}\n";
+    client.open(&uri, text);
+    let document = json!({"uri": uri});
+    let definition = |client: &mut Client, id: u64, at: Value| {
+        let response = client.request(
+            id,
+            "textDocument/definition",
+            json!({"textDocument": document, "position": at}),
+        );
+        response["result"][0].clone()
+    };
+    // A theorem a tactic names goes to its declaration, a parameter used in the
+    // header or a tactic goes to the parameter, and a `have` goes to its binder.
+    assert_eq!(
+        start(&definition(&mut client, 2, position(text, "plusSame]", 2))),
+        (0, 8)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 3, position(text, "exact h", 6))),
+        (4, 23)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 4, position(text, "n = n by", 0))),
+        (4, 14)
+    );
+    assert_eq!(
+        start(&definition(&mut client, 5, position(text, "exact k", 6))),
+        (5, 9)
+    );
+    let references = client.request(
+        6,
+        "textDocument/references",
+        json!({
+            "textDocument": document,
+            "position": position(text, "plusSame]", 2),
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    let lines: Vec<u64> = references["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{references}"))
+        .iter()
+        .map(|found| found["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, vec![0, 8], "{references}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn definition_goes_to_the_overload_a_call_chose() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "overloads.kes");
+    let text = "function show(n : Int) : String = \"number\"\nfunction show(s : String) : String = s\n\nfunction use() : String = show(\"text\")\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": position(text, "show(\"text", 1)}),
+    );
+    assert_eq!(start(&response["result"][0]), (1, 9), "{response}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn definition_after_an_emoji_on_the_same_line_counts_utf16_units() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "emoji.kes");
+    let text = "function twice(n : Int) : Int = n * 2\n\nfunction label(s : String, n : Int) : String = s\n\nfunction use() : String = label(\"🙂\", twice(2))\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": position(text, "twice(2)", 1)}),
+    );
+    assert_eq!(start(&response["result"][0]), (0, 9), "{response}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn definition_reaches_an_import_its_module_and_a_name_in_an_f_string_hole() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let shapes_uri = file_uri(&directory, "shapes.kes");
+    let main_uri = file_uri(&directory, "main.kes");
+    let shapes = "public function area(s : Int) : Int = s * 2\n";
+    let main = "import shapes.{area}\nimport std.nat.{plus}\n\nlet doubled := area(4)\nlet sum := plus(1, 2)\nprint(f\"area {area(4)}\")\n";
+    client.open(&shapes_uri, shapes);
+    client.open(&main_uri, main);
+    let definition = |client: &mut Client, id: u64, at: Value| {
+        client.request(
+            id,
+            "textDocument/definition",
+            json!({"textDocument": {"uri": main_uri}, "position": at}),
+        )
+    };
+    // The module name opens its file at the top, and a hole reaches the function it calls.
+    let module = definition(&mut client, 2, position(main, "shapes.{", 1));
+    assert!(
+        module["result"][0]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("shapes.kes"),
+        "{module}"
+    );
+    assert_eq!(start(&module["result"][0]), (0, 0), "{module}");
+    let hole = definition(&mut client, 3, position(main, "area {area(4)}", 7));
+    assert_eq!(start(&hole["result"][0]), (0, 16), "{hole}");
+    // The standard library has no file on disk, so there is nothing to open.
+    let std = definition(&mut client, 4, position(main, "plus(1, 2)", 1));
+    assert!(std["result"].is_null(), "{std}");
+    assert_eq!(client.finish(), 0);
+}
+
+/// Renames the name at `needle` in `text`, a file on its own, and returns the text after
+/// the edits, or the message of a refusal.
+fn renamed(text: &str, needle: &str, name: &str) -> Result<String, String> {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "rename.kes");
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": position(text, needle, 0),
+            "newName": name,
+        }),
+    );
+    assert_eq!(client.finish(), 0);
+    if let Some(message) = response["error"]["message"].as_str() {
+        return Err(message.to_owned());
+    }
+    let edits = response["result"]["changes"][&uri]
+        .as_array()
+        .unwrap_or_else(|| panic!("{response}"));
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    for edit in edits.iter().rev() {
+        let at = |end: &str, field: &str| edit["range"][end][field].as_u64().unwrap() as usize;
+        let line = &mut lines[at("start", "line")];
+        line.replace_range(
+            at("start", "character")..at("end", "character"),
+            edit["newText"].as_str().unwrap(),
+        );
+    }
+    Ok(lines.join("\n"))
+}
+
+#[test]
+fn rename_reaches_the_names_in_patterns() {
+    let text = "record Point(x : Int, y : Int = 0)
+enum Shape { Circle(Int), Box(corner : Point), Dot }
+function area(s : Shape?) : Int = match s {
+    Some(Shape.Circle(r)) => r,
+    Some(Box(corner = Point(x, y = h))) => x * h,
+    Some(Dot) => 0,
+    None => 0,
+}
+let Point(x = a, ..) := Point(x = 3)
+for (Point(x = each, ..) in [Point(1)]) { print(each + a) }
+";
+    // Each spelling below stands for one declaration only, so the text says every use.
+    assert_eq!(
+        renamed(text, "Point(x : Int", "Spot").unwrap(),
+        text.replace("Point", "Spot")
+    );
+    assert_eq!(
+        renamed(text, "Circle(Int)", "Round").unwrap(),
+        text.replace("Circle", "Round")
+    );
+    assert_eq!(
+        renamed(text, "Dot }", "Nil").unwrap(),
+        text.replace("Dot", "Nil")
+    );
+    assert_eq!(
+        renamed(text, "corner : Point", "at").unwrap(),
+        text.replace("corner", "at")
+    );
+    assert_eq!(
+        renamed(text, "x : Int", "across").unwrap(),
+        text.replace("x : Int", "across : Int")
+            .replace("x = ", "across = ")
+    );
+}
+
+#[test]
+fn rename_reaches_the_terms_of_a_proof() {
+    let text = "enum Num { Z, S(Num) }
+function add(a : Num, b : Num) : Num = match b { Z => a, S(k) => S(add(a, k)) }
+theorem zeroLeft(n : Num) : add(Num.Z, n) = n {
+    induction n {
+        Num.Z => rfl,
+        Num.S(m) ih => congrArg(Num.S, ih),
+    }
+}
+theorem again(q : Num) : add(Num.Z, q) = q by { exact zeroLeft(q) }
+theorem swap(p : Prop, r : Prop, both : p and r) : r and p by {
+    constructor
+    exact both.right
+    exact both.left
+}
+";
+    for (needle, old, new) in [
+        ("Num {", "Num", "Peano"),
+        ("Z, S", "Z", "Nil"),
+        ("add(a", "add", "plus"),
+        ("zeroLeft", "zeroLeft", "leftZero"),
+        ("ih =>", "ih", "hyp"),
+        ("both : p", "both", "pair"),
+    ] {
+        assert_eq!(
+            renamed(text, needle, new).unwrap(),
+            text.replace(old, new),
+            "{old}"
+        );
+    }
+}
+
+#[test]
+fn rename_refuses_a_name_that_is_taken_in_an_inner_scope() {
+    let text = "function f(outer : Int) : Int {
+    let xs := [1, 2].map(n => n + outer).toList()
+    xs[0]
+}
+";
+    let message = renamed(text, "outer : Int", "n").unwrap_err();
+    assert!(message.contains("Renaming to `n` would"), "{message}");
+}

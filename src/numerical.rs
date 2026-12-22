@@ -80,6 +80,7 @@ fn add(env: &mut Environment, module: &str, name: &str, inputs: &[(&str, Type)],
             access: None,
             origin: None,
             reference: Some(Reference::Builtin(target)),
+            declared: None,
         },
     );
 }
@@ -478,6 +479,7 @@ pub(crate) fn environment(module: &str) -> Option<Environment> {
                     access: None,
                     origin: None,
                     reference: Some(Reference::Builtin("std.random.seed".into())),
+                    declared: None,
                 },
             );
         }

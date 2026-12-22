@@ -17,6 +17,7 @@ pub mod lexer;
 pub mod lsp;
 pub mod modules;
 pub mod native;
+pub mod navigation;
 mod numerical;
 pub mod ownership;
 mod package_lock;
