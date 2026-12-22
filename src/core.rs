@@ -10979,6 +10979,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                 None => self.unsupported(node, "this default argument"),
             };
         }
+        // An omitted `program` in args.help is empty, which names the running program.
+        if let Callable::Builtin(name) = &selected.target
+            && name == "std.args.help"
+        {
+            return Ok(self.temporary(Ty::String, Rhs::Copy(Atom::Text(String::new())), node));
+        }
         // An omitted `ignoreUnknown` in json.decode is false.
         if let Callable::Builtin(name) = &selected.target
             && name == "std.json.decode"
@@ -13184,6 +13190,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             if name == "std.json.encode" || name == "std.json.decode" {
                 return self.json_call(name == "std.json.encode", values, result_type, node);
+            }
+            if let Some(kind) = name.strip_prefix("std.args.") {
+                return self.args_call(kind, values, node);
             }
             if name == crate::hot::RESTORE_BUILTIN {
                 return self.json_restore_call(values, node);
@@ -16407,4 +16416,5 @@ fn trait_name_and_args(ty: &Type) -> Option<(String, Vec<Type>, BTreeMap<String,
 include!("core_variable.rs");
 include!("core_numerical.rs");
 include!("core_json.rs");
+include!("core_args.rs");
 include!("core_hot.rs");

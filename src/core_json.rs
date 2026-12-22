@@ -269,9 +269,21 @@ impl Builder<'_, '_> {
         let ignore = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
         let text = values.pop().unwrap_or_else(Value::unit);
         let parsed = self.json_static_call("parse", text, node)?;
+        self.json_read(parsed, &target, ignore, node)
+    }
+
+    /// Reads a `Json or Error` value into `target`, returning a `target or Error` union. Used by
+    /// json.decode after parsing, and by args, whose words become the same JSON object.
+    fn json_read(
+        &mut self,
+        parsed: Value,
+        target: &Type,
+        ignore: Atom,
+        node: &Node,
+    ) -> Result<Value> {
         let json_ty = Type::named("std.json.Json");
         let parsed_union = self.json_union(&json_ty, node)?;
-        let decoded_union = self.json_union(&target, node)?;
+        let decoded_union = self.json_union(target, node)?;
         let output = self.local(decoded_union.native, false, true);
         let (error, json, failed) = self.json_split(&parsed, &parsed_union, node)?;
         let (_, error_code) = self.isolated(|builder| {
@@ -283,7 +295,7 @@ impl Builder<'_, '_> {
         })?;
         let previous = self.json_ignore.replace(ignore);
         let success = self.isolated(|builder| {
-            let decoded = builder.json_decode(&target, json, node)?;
+            let decoded = builder.json_decode(target, json, node)?;
             builder.code.push(Statement::Set(
                 output,
                 Rhs::Take(decoded.atom),
@@ -307,24 +319,45 @@ impl Builder<'_, '_> {
 
     /// Calls one of `std.json`'s text functions with the value it takes.
     fn json_static_call(&mut self, name: &str, argument: Value, node: &Node) -> Result<Value> {
-        let Some((_id, signature)) = self.json_declaration(name) else {
+        self.std_call("std.json", name, vec![argument], node)
+    }
+
+    /// Calls a function that a standard module written in Kestrel declares, with the values it
+    /// takes. The module must be imported by the program, as the Kestrel declarations need it.
+    fn std_call(
+        &mut self,
+        module: &str,
+        name: &str,
+        arguments: Vec<Value>,
+        node: &Node,
+    ) -> Result<Value> {
+        // std.json keeps its own code; the other standard modules share E_NATIVE_STD.
+        let code = if module == "std.json" {
+            "E_NATIVE_JSON"
+        } else {
+            "E_NATIVE_STD"
+        };
+        let Some((_id, signature)) = self.std_declaration(module, name) else {
             return self.error(
                 node,
-                "E_NATIVE_JSON",
-                format!("std.json.{name} is not declared; import std.json to use it."),
+                code,
+                format!("{module}.{name} is not declared; import {module} to use it."),
             );
         };
         let Some(callable) = signature.callable.clone() else {
-            return self.error(node, "E_NATIVE_JSON", "std.json declares this function.");
+            return self.error(node, code, format!("{module} declares this function."));
         };
         let result = (*signature.result).clone();
         let call = ResolvedCall {
             target: callable,
             signature,
-            arguments: vec![Argument::Supplied {
-                expression: node.span,
-                hole: false,
-            }],
+            arguments: arguments
+                .iter()
+                .map(|_| Argument::Supplied {
+                    expression: node.span,
+                    hole: false,
+                })
+                .collect(),
             type_arguments: BTreeMap::new(),
             evaluation_order: vec![],
             receiver: None,
@@ -332,16 +365,16 @@ impl Builder<'_, '_> {
             overload: 0,
             partial: false,
         };
-        self.invoke(&call, vec![argument], None, node, Some(result))
+        self.invoke(&call, arguments, None, node, Some(result))
     }
 
-    /// The declaration of one `std.json` function and its checked signature.
-    fn json_declaration(&self, name: &str) -> Option<(DeclarationId, FunctionType)> {
+    /// The declaration of one function of a standard module and its checked signature.
+    fn std_declaration(&self, module: &str, name: &str) -> Option<(DeclarationId, FunctionType)> {
         self.compiler
             .definitions
             .iter()
             .find_map(|(id, definition)| {
-                if id.file != "std.json" {
+                if id.file != module {
                     return None;
                 }
                 let source = &self.compiler.project.modules[definition.module]
