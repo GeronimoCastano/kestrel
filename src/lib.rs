@@ -9,6 +9,7 @@ pub mod doc;
 pub mod doctor;
 pub mod formatter;
 pub mod game;
+pub mod hot;
 pub mod hover;
 mod identifiers;
 pub mod interop;

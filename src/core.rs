@@ -12793,6 +12793,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             if name == "std.json.encode" || name == "std.json.decode" {
                 return self.json_call(name == "std.json.encode", values, result_type, node);
             }
+            if name == crate::hot::RESTORE_BUILTIN {
+                return self.json_restore_call(values, node);
+            }
+            if name == crate::hot::SAVE_BUILTIN {
+                return self.json_save_call(values, node);
+            }
             // `fs.resource(path)` becomes the index of `path` in the program's sorted
             // table. The checker accepted the literal, so it is known here.
             if name == "std.fs.resource" {
@@ -16000,3 +16006,4 @@ fn trait_name_and_args(ty: &Type) -> Option<(String, Vec<Type>, BTreeMap<String,
 include!("core_variable.rs");
 include!("core_numerical.rs");
 include!("core_json.rs");
+include!("core_hot.rs");
