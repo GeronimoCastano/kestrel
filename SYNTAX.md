@@ -65,6 +65,58 @@ f"total is {total}"
 - A script gets its command-line arguments with `import std.process.{args}`.
 - In a session, typing a function's name shows its signature and source.
 
+## Command-line records
+
+`args.read()` reads a script's command-line words into a record. Each field
+decides how its words are read:
+
+- A field with no default, other than an Option, Bool or List, is a required
+  word. Required words fill the fields in order.
+- A field with a default, an Option, or a Bool is an option. Its name is the
+  field name in kebab-case, so `outDir` gives `--out-dir`. `--port 9000` and
+  `--port=9000` both set `port`.
+- `--verbose` sets a Bool option, and `--no-verbose` clears it.
+- A List with a default is an option that may repeat. A List with no default
+  takes all the remaining words, so it must be the last required field.
+
+```kestrel
+import std.args
+
+enum Format { Text, Json }
+
+record Options(
+    /// The file to read.
+    input : String,
+    /// The port to listen on.
+    port : Int = 8080,
+    verbose : Bool = false,
+    format : Format = Format.Text,
+    tag : List[String] = [],
+    outDir : String?,
+)
+
+let options : Options or Error := args.read()
+let failed := match options { value => false, _ => true }
+if failed {
+    let message := match options { RuntimeError.Message(text) => text, _ => "bad arguments" }
+    print(f"Error: {message}")
+} else {
+    let o := options?
+    let out := o.outDir.unwrapOr("none")
+    print(f"{o.input} port={o.port} verbose={o.verbose} format={o.format} tags={o.tag} out={out}")
+}
+```
+
+Run `kestrel run tool.kes -- notes.txt --port 9000 --verbose --out-dir=build`.
+It prints `notes.txt port=9000 verbose=true format=Text tags=[] out=build`.
+
+- `--help` and `-h` print the help and exit with status 0. `args.help(value)`
+  returns the help text for a record.
+- A bad command line gives an `Error` with one line, for example
+  `--port needs a whole number, not "abc"`.
+- `args.decode(words)` reads a list of words instead of the program's words, so
+  tests can call it.
+
 ## Printing
 
 ```kestrel
