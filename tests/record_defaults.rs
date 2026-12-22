@@ -132,3 +132,20 @@ fn the_record_defaults_example_runs_verbatim() {
         "false\nHello\n"
     );
 }
+
+#[test]
+fn a_generic_records_default_uses_its_type_arguments() {
+    assert_eq!(
+        stdout(
+            r#"import std.json as json
+record G[T](v : T, l : List[T] = [], n : Option[T] = None)
+record H[A, B](a : A, g : G[B], bs : List[B] = [])
+print(G(3))
+print(G("a", ["b"]))
+let d : H[Int, String] or Error := json.decode("{\"a\":1,\"g\":{\"v\":\"s\"}}")
+print(d?)
+"#
+        ),
+        "G(v = 3, l = [], n = None)\nG(v = a, l = [b], n = None)\nH(a = 1, g = G(v = s, l = [], n = None), bs = [])\n"
+    );
+}

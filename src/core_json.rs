@@ -1033,11 +1033,6 @@ impl Builder<'_, '_> {
     ) -> Result<Value> {
         let native = self.native_type(target, node)?;
         let fields = self.compiler.layouts[id].fields.clone();
-        // The declared defaults are looked up by the record's qualified name.
-        let record_name = match target {
-            Type::Named(name, _) => name.clone(),
-            _ => String::new(),
-        };
         let (_, json_native, json_id) = self.json_type(node)?;
         let object = self.json_case(json_id, "JObject", node)?;
         let pair = self.json_pair_type();
@@ -1161,7 +1156,7 @@ impl Builder<'_, '_> {
                 let (_, code) = builder.isolated(|builder| {
                     // An omitted field takes the default its declaration gives.
                     if let Some(default) =
-                        builder.record_field_default(&record_name, &field.name, node)?
+                        builder.record_field_default(target, &field.name, node)?
                     {
                         let rhs = builder.transfer(default, field.ty, node)?;
                         builder.code.push(Statement::Store(

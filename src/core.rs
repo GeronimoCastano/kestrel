@@ -10615,19 +10615,27 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     /// The default of one record field, lowered in the module that declares the record, as a
-    /// function's default is. None when the field has no default.
+    /// function's default is. None when the field has no default. `target` is the record with
+    /// its type arguments, which stand for the type parameters that the default names.
     fn record_field_default(
         &mut self,
-        record: &str,
+        target: &Type,
         field: &str,
         node: &Node,
     ) -> Result<Option<Value>> {
+        let Type::Named(record, arguments) = target else {
+            return Ok(None);
+        };
         let found = self.compiler.project.modules.iter().find_map(|checked| {
             let definition = checked.checked.environment.definitions.get(record)?;
             let expression = definition.field_defaults.get(field)?.clone();
-            Some((definition.file.clone(), expression))
+            Some((
+                definition.file.clone(),
+                definition.parameters.clone(),
+                expression,
+            ))
         });
-        let Some((file, expression)) = found else {
+        let Some((file, parameters, expression)) = found else {
             return Ok(None);
         };
         let Some(module) = self
@@ -10656,6 +10664,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             .map(|scope| std::mem::take(&mut scope.names))
             .collect::<Vec<_>>();
         let previous = self.module;
+        let previous_mono = self.mono.clone();
+        for (name, ty) in parameters.iter().zip(arguments) {
+            self.mono
+                .names
+                .insert(name.clone(), previous_mono.apply(ty));
+        }
         self.module = module;
         let result = self.expression(&expression).and_then(|result| {
             if result.native == Ty::String || crate::types::copies(&result.ty) {
@@ -10665,6 +10679,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
         });
         self.module = previous;
+        self.mono = previous_mono;
         for (scope, names) in self.scopes.iter_mut().zip(names) {
             scope.names = names;
         }
@@ -10684,9 +10699,13 @@ impl<'a, 'b> Builder<'a, 'b> {
         if let Callable::Builtin(name) = &selected.target
             && let Some(rest) = name.strip_prefix("record.")
         {
-            let (record, names) = rest.split_once('|').unwrap_or((rest, ""));
+            let (_, names) = rest.split_once('|').unwrap_or((rest, ""));
             let field = names.split(',').nth(index).unwrap_or_default();
-            return match self.record_field_default(record, field, node)? {
+            let target = selected
+                .signature
+                .result
+                .replace_parameters(&selected.type_arguments);
+            return match self.record_field_default(&target, field, node)? {
                 Some(value) => Ok(value),
                 None => self.unsupported(node, "this default argument"),
             };
