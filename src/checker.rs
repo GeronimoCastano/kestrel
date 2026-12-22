@@ -11842,6 +11842,8 @@ impl Checker<'_> {
             Type::Tuple(parts) => parts.iter().all(|part| self.task_result_supported(part, true)),
             Type::Union(parts) if !nested => parts.iter().all(|part| {
                 self.is_error_type(part)
+                    // The success case may be a record or tuple of the same kind, as in `Response or Error`.
+                    || self.task_result_supported(part, true)
                     || matches!(part, Type::Named(name, args) if args.is_empty() && matches!(name.as_str(), "Int" | "Nat" | "double" | "Bool" | "String" | "void" | "Error"))
             }),
             _ => false,

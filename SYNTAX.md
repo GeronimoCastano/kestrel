@@ -511,7 +511,7 @@ scope {
 
 Calling an async function into a binding, or prefixing a direct function call with `async`, starts a worker in the enclosing scope. `await` waits and consumes its handle, returning the function's typed result. A direct `await calculate(9)` can also run without an explicit scope. Handles cannot escape their scope, be copied, or be awaited twice. An unawaited Error is reported by the scope.
 
-`cancel work` requests cooperative cancellation; a worker can check `isCancelled()`. Cancellation does not forcibly interrupt native calls. Abrupt scope exits cancel pending children and join them before releasing resources. The native implementation runs direct named functions, generic ones included, when every argument copies or moves into the task. A task returns a scalar, String, void, a typed Error union, or a record or tuple whose parts are scalars, String, or further records and tuples. A record must not inherit or use traits. It rejects other results and borrowed mutable inputs.
+`cancel work` requests cooperative cancellation; a worker can check `isCancelled()`. Cancellation does not forcibly interrupt native calls. Abrupt scope exits cancel pending children and join them before releasing resources. The native implementation runs direct named functions, generic ones included, when every argument copies or moves into the task. A task returns a scalar, String, void, a typed Error union, or a record or tuple whose parts are scalars, String, or further records and tuples. An Error union may also carry a record of that kind as its success part, so `Response or Error` works as a task result. A record must not inherit or use traits. It rejects other results and borrowed mutable inputs.
 
 ## Classes
 

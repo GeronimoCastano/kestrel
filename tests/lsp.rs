@@ -775,6 +775,77 @@ fn completion_after_a_module_alias_lists_the_exports() {
 }
 
 #[test]
+fn completion_inside_an_import_offers_std_http() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "http-import.kes");
+    let text = "import std.h";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": text.len()},
+        }),
+    );
+    let found = labels(&response);
+    assert!(found.iter().any(|label| label == "std.http"), "{found:?}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn completion_after_the_http_alias_lists_its_functions() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "http-alias.kes");
+    // The buffer ends in `http.`, so it has a syntax error; the members still
+    // come from the alias the import bound.
+    let text = "import std.http\n\nhttp.";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 5},
+        }),
+    );
+    let found = labels(&response);
+    for name in ["get", "post", "request", "header"] {
+        assert!(
+            found.iter().any(|label| label == name),
+            "`{name}`: {found:?}"
+        );
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn hover_on_an_http_call_shows_its_signature() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "http-hover.kes");
+    let text = concat!(
+        "import std.http\n",
+        "let reply := http.get(\"https://example.org\")?\n",
+    );
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 1, "character": 19}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("url : String"), "{value}");
+    assert!(value.contains("Response or Error"), "{value}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn completion_after_a_type_name_lists_the_static_members() {
     let directory = root();
     let mut client = Client::start(directory.path());

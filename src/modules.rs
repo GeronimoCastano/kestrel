@@ -162,7 +162,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 32] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -278,6 +278,7 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
         "kestrel_std_kesdas_sql.kes",
         include_str!("kesdas_sql.kes"),
     ),
+    ("std.http", "kestrel_std_http.kes", include_str!("http.kes")),
 ];
 
 /// Checked results of the standard modules, kept for the life of the process.
@@ -2055,6 +2056,20 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             );
             add("toHex", Type::function(vec![bytes()], text()));
             env.names.insert("Bytes".into(), "Bytes".into());
+        }
+        // The HTTP transfer behind std.http: one request, run by http_runtime.c. Each call
+        // needs `with Effects`. src/http.kes checks the arguments and builds the reply.
+        "std.http.rt" => {
+            let string = || Type::named("String");
+            let int = || Type::named("Int");
+            let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            add(
+                "request",
+                effectful(
+                    vec![string(), string(), string(), string(), int(), int()],
+                    fallible(Type::Tuple(vec![int(), string(), string()])),
+                ),
+            );
         }
         // The PNG codec behind std.image: pixel bytes and a shape in, pixels back.
         "std.image.rt" => {

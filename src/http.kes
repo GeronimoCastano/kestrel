@@ -1,0 +1,180 @@
+// std.http: HTTP and HTTPS requests. The transfer runs in native code, through
+// libcurl on macOS and Linux or WinHTTP on Windows, loaded on first use. This file
+// checks the arguments before any network work and builds the reply a caller reads.
+//
+//     import std.http
+//
+//     let reply := http.get("https://example.org/data.json")?
+//     print(reply.status)
+//     print(reply.body)
+//     print(http.header(reply, "content-type"))
+//
+// A 404 or a 500 is a normal Response. An Error means that no reply arrived: a bad
+// URL, a host that does not resolve, a refused connection, a TLS failure, a timeout,
+// a body over maxBytes, a cancelled task, or a body that is not UTF-8 text.
+
+import std.http.rt as rt
+
+// A reply. `headers` holds the response header lines, one `Name: value` per line,
+// joined by LF; `header` reads them without regard to case. A task returns this
+// record, so its fields are only numbers and text.
+public record Response(status : Int, body : String, headers : String)
+
+// Whether a character may appear in a header name or a method: a printable ASCII
+// character that is not one of the separators of RFC 9110.
+function isTokenChar(c : String) : Bool {
+    let code := c.ord()
+    return code > 32 && code < 127 && !"(),/:;<=>?@[\\]{}\"".contains(c)
+}
+
+// A header name or a method: one or more token characters.
+function isToken(text : String) : Bool {
+    if text.isEmpty() {
+        return false
+    }
+    for (c in text.chars()) {
+        if !isTokenChar(c) {
+            return false
+        }
+    }
+    return true
+}
+
+// A header value may hold tabs and printable text, but no line break or other
+// control character, so a value can never start a second header.
+function hasControl(value : String) : Bool {
+    for (c in value.chars()) {
+        let code := c.ord()
+        if (code < 32 && code != 9) || code == 127 {
+            return true
+        }
+    }
+    return false
+}
+
+// The request header lines, as `Name: value` with an LF after each one. Errors name
+// the header but never print its value.
+function headerBlock(headers : Map[String, String]) : String or Error {
+    let mut block := ""
+    let mut seen : List[String] = []
+    for (name in headers.keys()) {
+        let value := headers.get(name) ?? ""
+        if !isToken(name) {
+            return Error(f"std.http: the header name {name} is not a valid token")
+        }
+        if hasControl(value) {
+            return Error(
+                f"std.http: the value of header {name} has a line break or a control character",
+            )
+        }
+        let key := name.toLower()
+        if seen.contains(key) {
+            return Error(f"std.http: header {name} is given more than once")
+        }
+        seen = seen + [key]
+        block = block + name + ": " + value + "\n"
+    }
+    return block
+}
+
+// The same headers with Content-Type set to `contentType`. A caller that gives the
+// type twice gets an error, so the request never sends two.
+function withContentType(
+    headers : Map[String, String],
+    contentType : String,
+) : Map[String, String] or Error {
+    for (name in headers.keys()) {
+        if name.toLower() == "content-type" {
+            return Error("std.http: Content-Type is given both as contentType and in headers")
+        }
+    }
+    return headers.put("Content-Type", contentType)
+}
+
+// Only http:// and https:// addresses. The URL is not printed, because it may hold
+// credentials.
+function checkUrl(url : String) : void or Error {
+    if url.toLower().startsWith("http://") || url.toLower().startsWith("https://") {
+        return
+    }
+    return Error("std.http: the URL must start with http:// or https://")
+}
+
+// The method is a token, such as GET or PROPFIND.
+function checkMethod(method : String) : void or Error {
+    if !isToken(method) {
+        return Error(f"std.http: the request method {method} is not a valid token")
+    }
+    return
+}
+
+// The time limit is between 1 ms and one day; the body limit is at least 1 byte.
+function checkLimits(timeoutMs : Int, maxBytes : Int) : void or Error {
+    if timeoutMs <= 0 {
+        return Error(f"std.http: timeoutMs must be greater than 0, not {timeoutMs}")
+    }
+    if timeoutMs > 86400000 {
+        return Error("std.http: timeoutMs must be at most one day, 86400000 ms")
+    }
+    if maxBytes <= 0 {
+        return Error(f"std.http: maxBytes must be greater than 0, not {maxBytes}")
+    }
+    return
+}
+
+// One request with any method. The method, URL, body and headers are checked first.
+// Redirects are followed by the transfer, and the reply is the final response. The
+// request body is sent as UTF-8 text.
+public function request(
+    method : String,
+    url : String,
+    body : String = "",
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 67108864,
+) : Response or Error with Effects {
+    checkMethod(method)?
+    checkUrl(url)?
+    checkLimits(timeoutMs, maxBytes)?
+    let block := headerBlock(headers)?
+    let (status, text, lines) := rt.request(method, url, body, block, timeoutMs, maxBytes)?
+    return Response(status, text, lines)
+}
+
+// A GET request.
+public function get(
+    url : String,
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 67108864,
+) : Response or Error with Effects = request("GET", url, "", headers, timeoutMs, maxBytes)
+
+// A POST request with `body` and the Content-Type `contentType`. An empty
+// contentType sends no Content-Type header.
+public function post(
+    url : String,
+    body : String,
+    contentType : String = "application/json",
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 67108864,
+) : Response or Error with Effects {
+    let mut sent := headers
+    if !contentType.isEmpty() {
+        sent = withContentType(headers, contentType)?
+    }
+    return request("POST", url, body, sent, timeoutMs, maxBytes)
+}
+
+// The value of a response header, matched without regard to case, with its outer
+// blanks removed. A header that appears more than once, such as Set-Cookie, gives
+// its first value here; every line is still in `reply.headers`.
+public function header(reply : Response, name : String) : Option[String] {
+    let wanted := name.toLower() + ":"
+    for (line in reply.headers.split("\n")) {
+        if line.toLower().startsWith(wanted) {
+            return Some(line.substring(wanted.length(), line.length()).trim())
+        }
+    }
+    return None
+}
