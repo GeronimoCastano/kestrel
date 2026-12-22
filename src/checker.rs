@@ -12944,8 +12944,15 @@ impl Checker<'_> {
                 Type::named("String"),
             )
         } else {
+            // `ignoreUnknown` is optional: false refuses a key that no field has.
+            let ignore_unknown = Parameter {
+                name: Some("ignoreUnknown".into()),
+                ty: Type::named("Bool"),
+                default: true,
+                passing: Passing::Borrow,
+            };
             (
-                vec![parameter("text", Type::named("String"))],
+                vec![parameter("text", Type::named("String")), ignore_unknown],
                 Type::union(Type::Parameter("T".into()), Type::named("Error")),
             )
         };
