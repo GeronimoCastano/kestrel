@@ -146,6 +146,7 @@ fn class(
             constructors: vec![],
             variants: vec![],
             alias: None,
+            opaque: false,
             visibility: Visibility::Public,
             member_visibility: fields
                 .iter()

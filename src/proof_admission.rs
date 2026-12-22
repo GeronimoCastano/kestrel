@@ -220,6 +220,92 @@ impl Kernel<'_> {
         )
     }
 
+    /// Whether a type visibly has a value, given values of the types in `given`.
+    /// An opaque type counts: nothing can show that it is empty.
+    pub(super) fn inhabited(&self, ty: &Type, given: &[Type]) -> bool {
+        self.inhabited_within(ty, given, &mut BTreeSet::new())
+    }
+
+    fn inhabited_within(&self, ty: &Type, given: &[Type], pending: &mut BTreeSet<String>) -> bool {
+        if given.contains(ty) {
+            return true;
+        }
+        match ty {
+            Type::Function(function) => {
+                let mut given = given.to_vec();
+                given.extend(function.parameters.iter().map(|p| p.ty.clone()));
+                self.inhabited_within(&function.result, &given, pending)
+            }
+            Type::Tuple(items) => items
+                .iter()
+                .all(|item| self.inhabited_within(item, given, pending)),
+            Type::Borrow(inner) => self.inhabited_within(inner, given, pending),
+            Type::Named(id, _)
+                if matches!(
+                    id.as_str(),
+                    "Nat"
+                        | "Int"
+                        | "Bool"
+                        | "Prop"
+                        | "String"
+                        | "double"
+                        | "Set"
+                        | "List"
+                        | "Option"
+                ) =>
+            {
+                true
+            }
+            Type::Named(id, args) => {
+                let Some(definition) = self.checked.environment.definitions.get(id) else {
+                    return false;
+                };
+                // A case that needs a value of its own type builds no first one.
+                if definition.parameters.len() != args.len() || !pending.insert(id.clone()) {
+                    return false;
+                }
+                let map = definition
+                    .parameters
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                let fields: Vec<Vec<&Type>> = match definition.kind {
+                    K::Enum => definition
+                        .variants
+                        .iter()
+                        .map(|variant| variant.fields.iter().collect())
+                        .collect(),
+                    K::Class => {
+                        let parent = definition
+                            .parent
+                            .iter()
+                            .filter(|parent| **parent != Type::named("Object"));
+                        vec![definition.fields.values().chain(parent).collect()]
+                    }
+                    _ => vec![],
+                };
+                let found = definition.opaque
+                    || fields.iter().any(|fields| {
+                        fields.iter().all(|field| {
+                            let field = field.replace_parameters(&map);
+                            self.inhabited_within(&field, given, pending)
+                        })
+                    });
+                pending.remove(id);
+                found
+            }
+            _ => false,
+        }
+    }
+
+    /// Checks a value the proof supplies for a quantifier: it may use only
+    /// functions the kernel can read, at arguments where they return.
+    pub(super) fn usable_value(&self, value: &Term, ctx: &Context, span: Span) -> Found<()> {
+        self.transparent(&Prop::Eq(value.clone(), value.clone()), span)?;
+        self.defined_term(value, ctx, span)
+    }
+
     /// The bodies a call to a trait method can run, so recursion that passes
     /// through a trait is seen.
     pub(super) fn trait_implementations(&self) -> BTreeMap<DeclarationId, BTreeSet<DeclarationId>> {

@@ -2564,6 +2564,10 @@ pub(crate) struct Kernel<'a> {
     /// Declared types that hold a set of themselves, or a function that takes
     /// them. Programs may use these; proofs refuse them.
     self_containing: BTreeSet<String>,
+    /// Opaque functions whose result type is not known to have a value. Naming
+    /// one assumes that it does, as an axiom would.
+    assumed_values: BTreeSet<DeclarationId>,
+    uses_assumed_value: std::cell::Cell<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -2614,6 +2618,8 @@ impl<'a> Kernel<'a> {
             access_owner: None,
             runtime_bounds: std::cell::Cell::new(false),
             self_containing: admission::self_containing(&checked.environment.definitions),
+            assumed_values: BTreeSet::new(),
+            uses_assumed_value: std::cell::Cell::new(false),
         };
         for (owner, class) in &checked.environment.definitions {
             for (name, methods) in &class.methods {
@@ -2781,6 +2787,18 @@ impl<'a> Kernel<'a> {
                     )
                 })
                 .collect::<Vec<_>>();
+            let given = params.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>();
+            if !kernel.inhabited(&signature.result, &given) {
+                kernel.assumed_values.insert(id.clone());
+                kernel.warnings.push(Diagnostic::warning(
+                    "W_PROOF_AXIOM",
+                    format!(
+                        "`{name}` returns {}, which may have no values, so a theorem that uses `{name}` assumes it has one.",
+                        signature.result
+                    ),
+                    function.span,
+                ));
+            }
             kernel.signatures.insert(
                 id.clone(),
                 (name.clone(), params, signature.result.as_ref().clone()),
@@ -5568,6 +5586,9 @@ impl<'a> Kernel<'a> {
                 let result = settle(&instantiate(&result, &variables), &holes);
                 terms.extend(self.hidden_arguments(&span, &visible, scope));
                 if self.declared_opaque.contains(&span) {
+                    if self.assumed_values.contains(&span) {
+                        self.uses_assumed_value.set(true);
+                    }
                     return Ok((
                         Term::Opaque {
                             name: name.clone(),
@@ -6873,6 +6894,7 @@ impl Kernel<'_> {
                 "Give each theorem its own name.",
             );
         }
+        self.uses_assumed_value.set(false);
         let (name, mut theorem, ctx, statement) = self.theorem_parts(node)?;
         let simp = node.children.iter().any(|child| {
             child.kind == K::Attribute
@@ -6928,6 +6950,7 @@ impl Kernel<'_> {
             self.prove(body, &statement, &ctx, &mut current)?;
         }
         theorem.trusted_smt = self.smt_trusted.get();
+        current.admitted |= self.uses_assumed_value.get();
         if current.admitted {
             theorem.admitted = true;
             // A proof that only cites an admitted theorem says so too (REVIEW2 section 2).
@@ -7827,7 +7850,9 @@ impl Kernel<'_> {
                                 "Use exists(witness, proof) only for an existential goal.",
                             );
                         };
+                        let span = witness.span;
                         let (witness, found) = self.term(witness, Some(ty), &ctx.scope)?;
+                        self.usable_value(&witness, ctx, span)?;
                         let mut map = BTreeMap::new();
                         map.insert(name.clone(), witness);
                         let mut fresh = self.fresh;
@@ -8107,6 +8132,7 @@ impl Kernel<'_> {
                                         "Apply the quantified hypothesis at a value of its type.",
                                     );
                                 }
+                                self.usable_value(&value, ctx, arg.span)?;
                                 let mut map = BTreeMap::new();
                                 map.insert(name, value);
                                 let mut fresh = self.fresh;

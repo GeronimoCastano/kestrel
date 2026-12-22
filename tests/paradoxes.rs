@@ -333,3 +333,81 @@ theorem t() : dbl(60000) = 120000 by { rfl }",
 theorem t() : down(5000) = 0 by { rfl }",
     );
 }
+
+const EMPTY: &str = "enum Never0 { Only(Never0) }
+theorem none(v : Never0) : false by { induction v { Only(w) ih => { exact ih } } }
+theorem no() : (forall v : Never0, false) by { intro v; exact none(v) }
+";
+
+fn admitted(source: &str) -> bool {
+    codes(source).iter().any(|c| c == "W_PROOF_SORRY")
+}
+
+/// A value that never comes into being cannot witness anything.
+#[test]
+fn a_function_that_never_returns_supplies_no_value() {
+    let source = format!("{EMPTY}function loop(n : Nat) : Never0 = loop(n)\n");
+    refuses(
+        &format!("{source}theorem bad() : false by {{ have h := no(); exact h(loop(0)) }}"),
+        "E_PROOF_OPAQUE",
+    );
+    refuses(
+        &format!(
+            "{source}theorem bad() : (exists v : Never0, true) by {{ exists loop(0); trivial }}"
+        ),
+        "E_PROOF_OPAQUE",
+    );
+    refuses(
+        &format!("{source}theorem bad() : (exists v : Never0, true) {{ exists(loop(0), True) }}"),
+        "E_PROOF_OPAQUE",
+    );
+}
+
+/// Declaring a value of a type that may be empty is an assumption, so what
+/// follows from it is listed as trusted, as after an `axiom`.
+#[test]
+fn an_opaque_value_of_a_possibly_empty_type_is_an_assumption() {
+    assert!(admitted(&format!(
+        "{EMPTY}opaque function c() : Never0\ntheorem bad() : false by {{ have h := no(); exact h(c()) }}"
+    )));
+    assert!(admitted(&format!(
+        "opaque function pick[T]() : T\n{EMPTY}theorem bad() : false by {{ have h := no(); exact h(pick()) }}"
+    )));
+    for declaration in [
+        "opaque function c(n : Nat) : Nat",
+        "opaque function c(n : Nat) : Set[Nat]",
+        "opaque function c(n : Nat) : Option[Nat]",
+        "opaque type Point\nopaque function c(n : Nat) : Point",
+        "enum Tree { Leaf, Node(Tree, Tree) }\nopaque function c(n : Nat) : Tree",
+    ] {
+        good(&format!(
+            "{declaration}\ntheorem same(n : Nat) : c(n) = c(n) by {{ rfl }}"
+        ));
+        assert!(!admitted(&format!(
+            "{declaration}\ntheorem same(n : Nat) : c(n) = c(n) by {{ rfl }}"
+        )));
+    }
+}
+
+#[test]
+fn an_enum_without_cases_really_is_empty() {
+    good("enum Empty {}\ntheorem none(e : Empty) : false by { cases e { } }");
+    assert!(admitted(
+        "enum Empty {}\nopaque function c() : Empty\ntheorem same() : c() = c() by { rfl }"
+    ));
+}
+
+/// Nobody listed the cases of an opaque type. That does not mean it has none.
+#[test]
+fn an_opaque_type_has_no_case_analysis() {
+    for proof in [
+        "by { cases p { } }",
+        "by { induction p { } }",
+        "{ match p { } }",
+    ] {
+        refuses(
+            &format!("opaque type Point\ntheorem none(p : Point) : false {proof}"),
+            "E_PROOF_SHAPE",
+        );
+    }
+}

@@ -21,6 +21,11 @@ bumps the minor number.
     alone when a fact outside has the same name.
   - `apply`, `rw` and `simp` check the types of the values they infer.
   - `decide` settles equality only between plain data.
+  - `cases` on an `opaque type` no longer treats it as a type without values.
+  - A value given to a `forall` fact or to `exists` must come from functions that
+    return.
+  - An `opaque function` whose result type may have no values counts as an
+    assumption, and `--trusted` lists the theorems that use it.
   - Recursion inside a lambda or a proposition, or through a trait, is checked.
 - `simp [h]` also uses what the equation `h` says after the other rules simplify it.
 - A long computation in a proof is refused instead of overflowing the stack.

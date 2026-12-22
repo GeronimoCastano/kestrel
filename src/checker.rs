@@ -197,6 +197,8 @@ pub(crate) struct Definition {
     pub constructors: Vec<FunctionType>,
     pub variants: Vec<Variant>,
     pub alias: Option<Type>,
+    /// An `opaque type`: its cases are unknown, which is not the same as none.
+    pub opaque: bool,
     pub visibility: Visibility,
     pub member_visibility: BTreeMap<String, Visibility>,
     pub file: String,
@@ -3148,6 +3150,7 @@ impl<'a> Checker<'a> {
                     })
                     .collect(),
                 alias: None,
+                opaque: false,
                 visibility: Visibility::Public,
                 member_visibility: BTreeMap::new(),
                 file: "<std.core>".into(),
@@ -3204,6 +3207,7 @@ impl<'a> Checker<'a> {
                 })
                 .collect(),
                 alias: None,
+                opaque: false,
                 visibility: Visibility::Public,
                 member_visibility: BTreeMap::new(),
                 file: "<std.core>".into(),
@@ -3430,6 +3434,7 @@ impl<'a> Checker<'a> {
                         constructors: vec![],
                         variants: vec![],
                         alias: None,
+                        opaque: opaque_type,
                         visibility: self.visibility(node),
                         member_visibility: BTreeMap::new(),
                         file: self.source.name.clone(),

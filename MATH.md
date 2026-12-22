@@ -641,8 +641,10 @@ theorem both(a : Int, A : Prop, B : Prop) : says(a, A and B) -> (A and B) by {
 A theorem may quantify over propositions directly: `forall P : Prop, P -> P`
 is proved with `intro P` and applies at any proposition.
 
-An `opaque` declaration names a symbol the kernel never unfolds. Its type is
-checked, it may return `Prop`, and `axiom` statements give its laws:
+An `opaque` declaration names a symbol the kernel never unfolds. When its result
+type may have no values, as in `opaque function pick[T]() : T`, the declaration
+assumes there is one: it warns, and `--trusted` lists the theorems that use it.
+Its type is checked, it may return `Prop`, and `axiom` statements give its laws:
 
 ```kestrel
 opaque type Point

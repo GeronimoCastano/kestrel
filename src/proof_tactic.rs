@@ -924,6 +924,7 @@ impl Kernel<'_> {
                 "Give a value of the quantified type.",
             );
         }
+        self.usable_value(&term, &goal.ctx, witness.span)?;
         let mut map = BTreeMap::new();
         map.insert(name.clone(), term);
         let mut fresh = self.fresh;

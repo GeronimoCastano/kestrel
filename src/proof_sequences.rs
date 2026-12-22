@@ -142,7 +142,7 @@ impl Kernel<'_> {
             _ => {}
         }
         let definition = self.checked.environment.definitions.get(id)?;
-        if self.self_containing.contains(id) {
+        if self.self_containing.contains(id) || definition.opaque {
             return None;
         }
         if definition.kind != K::Enum || definition.parameters.len() != arguments.len() {
