@@ -1748,3 +1748,73 @@ fn definition_and_references_follow_theorems_and_hypotheses_into_proofs() {
     assert_eq!(lines, vec![0, 8], "{references}");
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn definition_goes_to_the_overload_a_call_chose() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "overloads.kes");
+    let text = "function show(n : Int) : String = \"number\"\nfunction show(s : String) : String = s\n\nfunction use() : String = show(\"text\")\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": position(text, "show(\"text", 1)}),
+    );
+    assert_eq!(start(&response["result"][0]), (1, 9), "{response}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn definition_after_an_emoji_on_the_same_line_counts_utf16_units() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "emoji.kes");
+    let text = "function twice(n : Int) : Int = n * 2\n\nfunction label(s : String, n : Int) : String = s\n\nfunction use() : String = label(\"🙂\", twice(2))\n";
+    client.open(&uri, text);
+    let response = client.request(
+        2,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri}, "position": position(text, "twice(2)", 1)}),
+    );
+    assert_eq!(start(&response["result"][0]), (0, 9), "{response}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn definition_reaches_an_import_its_module_and_a_name_in_an_f_string_hole() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let shapes_uri = file_uri(&directory, "shapes.kes");
+    let main_uri = file_uri(&directory, "main.kes");
+    let shapes = "public function area(s : Int) : Int = s * 2\n";
+    let main = "import shapes.{area}\nimport std.nat.{plus}\n\nlet doubled := area(4)\nlet sum := plus(1, 2)\nprint(f\"area {area(4)}\")\n";
+    client.open(&shapes_uri, shapes);
+    client.open(&main_uri, main);
+    let definition = |client: &mut Client, id: u64, at: Value| {
+        client.request(
+            id,
+            "textDocument/definition",
+            json!({"textDocument": {"uri": main_uri}, "position": at}),
+        )
+    };
+    // The module name opens its file at the top, and a hole reaches the function it calls.
+    let module = definition(&mut client, 2, position(main, "shapes.{", 1));
+    assert!(
+        module["result"][0]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("shapes.kes"),
+        "{module}"
+    );
+    assert_eq!(start(&module["result"][0]), (0, 0), "{module}");
+    let hole = definition(&mut client, 3, position(main, "area {area(4)}", 7));
+    assert_eq!(start(&hole["result"][0]), (0, 16), "{hole}");
+    // The standard library has no file on disk, so there is nothing to open.
+    let std = definition(&mut client, 4, position(main, "plus(1, 2)", 1));
+    assert!(std["result"].is_null(), "{std}");
+    assert_eq!(client.finish(), 0);
+}
