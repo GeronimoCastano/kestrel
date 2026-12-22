@@ -475,6 +475,8 @@ pub struct Program {
     /// C files beside project headers, and system libraries named by `--link` (Q51).
     pub c_sources: Vec<std::path::PathBuf>,
     pub c_libraries: Vec<String>,
+    /// Whether the program calls C. Importing a header alone needs no library.
+    pub calls_c: bool,
     /// C functions that take text; each gets a wrapper copying its Strings with a final NUL.
     pub c_text_calls: BTreeMap<String, TextCall>,
     /// Top-level functions passed to a C callback parameter, one entry per
@@ -706,6 +708,8 @@ struct Compiler<'a> {
     display_from: usize,
     process_args: Option<Slot>,
     c_text_calls: BTreeMap<String, TextCall>,
+    /// Whether a lowered function calls C, so the program needs the C library.
+    calls_c: bool,
     /// The callback bindings the program passes to C, and their identity.
     callbacks: Vec<CallbackBinding>,
     callback_ids: BTreeMap<(DeclarationId, String), usize>,
@@ -1063,6 +1067,7 @@ fn lower_inner(
             vec![]
         },
         c_text_calls: compiler.c_text_calls,
+        calls_c: compiler.calls_c,
         callbacks: compiler.callbacks,
         sort_comparators: compiler.sort_comparators,
         resources: project
@@ -2761,6 +2766,7 @@ impl<'a> Compiler<'a> {
             handle_ids,
             python_modules: vec![],
             python_sites: vec![],
+            calls_c: false,
             closures: vec![],
             closure_codes: BTreeMap::new(),
             layouts: vec![],
@@ -13479,6 +13485,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 };
                 self.code.push(Statement::Evaluate(
                     Rhs::Builtin("assertError".into(), Ty::Bool, vec![condition]),
+                self.compiler.calls_c = true;
                     self.location(node),
                 ));
                 return Ok(Value::unit());

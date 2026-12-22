@@ -213,6 +213,27 @@ fn native_build_saves_a_standalone_executable_and_reviewable_c() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 #[test]
+fn native_build_with_only_emit_c_writes_the_c_and_stops() {
+    let dir = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let source = dir.path().join("app.kes");
+    std::fs::write(&source, "print(42)").unwrap();
+    let emitted = dir.path().join("app.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["build", "--link", "no_such_library", "--emit-c"])
+        .arg(&emitted)
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("Wrote "));
+    assert!(std::fs::read_to_string(emitted).unwrap().contains("k_fn_0"));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+#[test]
 fn invalid_native_build_leaves_existing_outputs_intact() {
     let dir = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
     let binary = dir.path().join("program");

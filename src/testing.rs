@@ -569,7 +569,8 @@ pub fn run_with(
             if chosen.iter().any(|(span, _)| !skipped.contains(span)) {
                 match core::lower_tests(&project, &spans) {
                     Ok(mut program) => {
-                        program.c_libraries = options.libraries.clone();
+                        program.c_libraries =
+                            native::link_libraries(&project, &program, options.libraries.clone());
                         builds.push((program, binary, first..cases.len()));
                     }
                     Err(errors) => {
@@ -774,7 +775,8 @@ pub fn run_with(
         }
         match core::lower_tests(&generated_project, &spans) {
             Ok(mut program) => {
-                program.c_libraries = options.libraries.clone();
+                program.c_libraries =
+                    native::link_libraries(&generated_project, &program, options.libraries.clone());
                 builds.push((program, binary, first..cases.len()));
             }
             Err(errors) => {
@@ -848,7 +850,8 @@ pub fn run_with(
             };
             match core::lower_tests(&project, &[span]) {
                 Ok(mut program) => {
-                    program.c_libraries = options.libraries.clone();
+                    program.c_libraries =
+                        native::link_libraries(&project, &program, options.libraries.clone());
                     let binary = temp.path().join(format!("doctest{number}"));
                     let first = cases.len();
                     cases.push(Case {
@@ -1923,7 +1926,11 @@ pub mod bench {
                                     harnesses.iter().map(|(span, _)| *span).collect::<Vec<_>>();
                                 match core::lower_tests(&generated_project, &spans) {
                                     Ok(mut program) => {
-                                        program.c_libraries = options.libraries.clone();
+                                        program.c_libraries = native::link_libraries(
+                                            &generated_project,
+                                            &program,
+                                            options.libraries.clone(),
+                                        );
                                         let binary = temp.path().join(format!("bench{number}"));
                                         let first = cases.len();
                                         for run in &runs {

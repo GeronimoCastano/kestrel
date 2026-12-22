@@ -233,7 +233,7 @@ fn build(root: &Path, request: &Value) -> Result<Value, String> {
                     })
                     .collect::<String>()
             })?;
-            program.c_libraries = crate::native::link_libraries(project, vec![]);
+            program.c_libraries = crate::native::link_libraries(project, &program, vec![]);
             crate::native::build_quickly(&program, &output)
         })
         .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;

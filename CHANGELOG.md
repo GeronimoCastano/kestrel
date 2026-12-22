@@ -12,8 +12,12 @@ bumps the minor number.
 - A call with a parameter name that does not exist suggests the closest one:
   `borderRadius` gives "Did you mean `radius`?". The error lists 16 parameters
   at most, and a call without a required argument says which one it needs.
-- `append`, `push` or `add` on a List, and `at` or `get` on a List whose items
-  move, now say what to use instead.
+- `append`, `push` or `add` on a List now say what to use instead.
+- `kestrel test` links the Kestrel UI engine when a test calls it, as
+  `kestrel run` does. A program that imports a Kestrel UI module without calling
+  the engine no longer needs the engine to build.
+- `kestrel build --emit-c FILE` writes the C and stops. Add `-o` to link the
+  program too, as a build script that used both now has to.
 
 ## 0.9.0 - 2026-12-21
 

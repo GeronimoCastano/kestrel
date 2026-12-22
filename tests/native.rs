@@ -9500,3 +9500,10 @@ print([named(8), named(9)].map(w => w.name + w.tags.at(0)).toList())
                     [w9 2 0 0.5 9]\nw2 2 0 0.5 2\nw2 2 0 0.5 2\n[w8tag8, w9tag9]\n";
     prints(&source, expected);
 }
+
+#[test]
+fn a_program_needs_a_c_library_only_when_it_calls_c() {
+    let header = "boundary\nimport c \"stdlib.h\"\n";
+    assert!(!lower(&format!("{header}print(1)")).calls_c);
+    assert!(lower(&format!("{header}print(unsafe {{ abs(1) }})")).calls_c);
+}

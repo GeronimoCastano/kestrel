@@ -3556,15 +3556,16 @@ fn kui_link_libraries() -> &'static [&'static str] {
 }
 
 /// The libraries a program links: the ones the command names, and Kestrel UI's
-/// own when the program imports it.
+/// own when the program imports it and calls the engine.
 pub fn link_libraries(
     checked: &crate::modules::ProjectCheck,
     mut libraries: Vec<String>,
 ) -> Vec<String> {
-    if uses_kui(checked) {
+    if program.calls_c && uses_kui(checked) {
         for library in kui_link_libraries() {
             if !libraries.iter().any(|name| name == library) {
                 libraries.push((*library).to_owned());
+    program: &Program,
             }
         }
     }
