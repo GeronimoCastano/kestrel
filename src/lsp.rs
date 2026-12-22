@@ -833,8 +833,10 @@ impl Server {
         else {
             return Ok(Value::Null);
         };
-        Ok(snapshot_location(&snapshot, &text, &uri, &target)
-            .map_or(Value::Null, |location| json!([location])))
+        Ok(
+            snapshot_location(&snapshot, &text, &uri, &target, &self.overlays)
+                .map_or(Value::Null, |location| json!([location])),
+        )
     }
 
     /// Every use of the name under the cursor, across the package, with the
@@ -2026,21 +2028,27 @@ fn document_text(document: &Value) -> Option<(String, String)> {
 
 /// The location of a declaration: a place in the checked buffer, or a place in
 /// the file that declares it. A standard module has no file, so it has none.
-fn snapshot_location(snapshot: &Snapshot, text: &str, uri: &str, target: &Target) -> Option<Value> {
+fn snapshot_location(
+    snapshot: &Snapshot,
+    text: &str,
+    uri: &str,
+    target: &Target,
+    open: &BTreeMap<PathBuf, String>,
+) -> Option<Value> {
     if target.file == snapshot.path {
         let span = current_span(text, &snapshot.text, target.span)?;
         let source = SourceFile::new(uri, text);
         return Some(json!({"uri": uri, "range": lsp_range(&source, span)}));
     }
+    // A file on disk, or one the editor holds unsaved. A standard module is neither,
+    // even though the checker keeps its source, so it has no location.
+    let path = Path::new(&target.file);
+    if !open.contains_key(path) && !path.is_file() {
+        return None;
+    }
     let source = match snapshot.library.get(&target.file) {
         Some(parsed) => parsed.source.clone(),
-        None => {
-            let path = Path::new(&target.file);
-            if !path.is_file() {
-                return None;
-            }
-            SourceFile::new(&target.file, std::fs::read_to_string(path).ok()?)
-        }
+        None => SourceFile::new(&target.file, std::fs::read_to_string(path).ok()?),
     };
     Some(json!({"uri": path_uri(&target.file), "range": lsp_range(&source, target.span)}))
 }
