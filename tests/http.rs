@@ -1,0 +1,911 @@
+//! std.http: requests to a server that these tests start on 127.0.0.1 with
+//! std::net. Nothing here reaches the internet.
+use kestrel::modules::check_source;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// One request the test site read.
+#[derive(Clone)]
+struct Seen {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Seen {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// A server on 127.0.0.1. Programs reach it at `origin`.
+struct Site {
+    port: u16,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    peak: Arc<AtomicUsize>,
+}
+
+impl Site {
+    fn origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    fn requests(&self) -> Vec<Seen> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+/// Starts the site. Each connection is answered on its own thread.
+fn site() -> Site {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let (log, top) = (Arc::clone(&seen), Arc::clone(&peak));
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let log = Arc::clone(&log);
+            let top = Arc::clone(&top);
+            let in_flight = Arc::clone(&in_flight);
+            thread::spawn(move || {
+                let Some(request) = read_request(&mut stream) else {
+                    return;
+                };
+                log.lock().unwrap().push(request.clone());
+                top.fetch_max(
+                    in_flight.fetch_add(1, Ordering::SeqCst) + 1,
+                    Ordering::SeqCst,
+                );
+                respond(&request, &mut stream, port);
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+    });
+    Site { port, seen, peak }
+}
+
+/// Reads one request: its head, then the bytes its Content-Length names.
+fn read_request(stream: &mut TcpStream) -> Option<Seen> {
+    let mut head = Vec::new();
+    let mut byte = [0u8];
+    while !head.ends_with(b"\r\n\r\n") {
+        if stream.read(&mut byte).ok()? == 0 {
+            return None;
+        }
+        head.push(byte[0]);
+    }
+    let text = String::from_utf8_lossy(&head).into_owned();
+    let mut lines = text.split("\r\n");
+    let mut request_line = lines.next()?.split(' ');
+    let method = request_line.next()?.to_owned();
+    let path = request_line.next()?.to_owned();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(key, value)| (key.trim().to_owned(), value.trim().to_owned()))
+        .collect();
+    let length = headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut body = vec![0u8; length];
+    stream.read_exact(&mut body).ok()?;
+    Some(Seen {
+        method,
+        path,
+        headers,
+        body,
+    })
+}
+
+/// Sends a reply with a fixed length. `headers` holds full header lines, each ending in CRLF.
+fn reply(stream: &mut TcpStream, status: &str, headers: &str, body: &[u8]) {
+    let head = format!(
+        "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+}
+
+/// Sends a reply with chunked transfer coding, one chunk per piece.
+fn chunked(stream: &mut TcpStream, pieces: &[&[u8]]) {
+    let head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+    if stream.write_all(head).is_err() {
+        return;
+    }
+    for piece in pieces {
+        let size = format!("{:x}\r\n", piece.len());
+        if stream.write_all(size.as_bytes()).is_err()
+            || stream.write_all(piece).is_err()
+            || stream.write_all(b"\r\n").is_err()
+        {
+            return;
+        }
+    }
+    let _ = stream.write_all(b"0\r\n\r\n");
+}
+
+/// The routes of the test site.
+fn respond(request: &Seen, stream: &mut TcpStream, port: u16) {
+    match request.path.as_str() {
+        "/hello" => reply(
+            stream,
+            "200 OK",
+            "Content-Type: text/plain\r\nX-Test: one\r\nX-Test: two\r\n",
+            b"hello",
+        ),
+        "/echo" => {
+            let text = format!(
+                "{}|{}|{}|{}|{}",
+                request.method,
+                String::from_utf8_lossy(&request.body),
+                request.header("x-token").unwrap_or("-"),
+                request.header("authorization").unwrap_or("-"),
+                request.header("content-type").unwrap_or("-"),
+            );
+            reply(
+                stream,
+                "200 OK",
+                "Content-Type: text/plain\r\n",
+                text.as_bytes(),
+            );
+        }
+        "/missing" => reply(stream, "404 Not Found", "", b"nope"),
+        "/broken" => reply(stream, "500 Internal Server Error", "", b"broken"),
+        "/loop" => reply(stream, "302 Found", "Location: /loop\r\n", b""),
+        "/moved" => reply(stream, "302 Found", "Location: /hello\r\n", b""),
+        "/see-other" => reply(stream, "303 See Other", "Location: /echo\r\n", b""),
+        "/keep" => reply(stream, "307 Temporary Redirect", "Location: /echo\r\n", b""),
+        "/cross-host" => reply(
+            stream,
+            "302 Found",
+            &format!("Location: http://localhost:{port}/echo\r\n"),
+            b"",
+        ),
+        "/to-ftp" => reply(
+            stream,
+            "302 Found",
+            "Location: ftp://example.org/file\r\n",
+            b"",
+        ),
+        "/slow" => {
+            thread::sleep(Duration::from_millis(1000));
+            reply(stream, "200 OK", "", b"late");
+        }
+        "/big" => reply(stream, "200 OK", "", &vec![b'a'; 2_000_000]),
+        "/chunked" => chunked(stream, &[b"hello".as_slice(), b" world".as_slice()]),
+        "/chunked-big" => {
+            let piece = vec![b'b'; 65_536];
+            let pieces: Vec<&[u8]> = (0..40).map(|_| piece.as_slice()).collect();
+            chunked(stream, &pieces);
+        }
+        "/bad-utf8" => reply(stream, "200 OK", "", &[0xff, 0xfe, b'a']),
+        "/trickle" => {
+            let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n";
+            if stream.write_all(head).is_err() {
+                return;
+            }
+            for _ in 0..1200 {
+                if stream.write_all(b"x").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        _ => reply(stream, "404 Not Found", "", b"unknown"),
+    }
+}
+
+/// The program with ORIGIN replaced by the site's address.
+fn program(site: &Site, source: &str) -> String {
+    source.replace("ORIGIN", &site.origin())
+}
+
+/// Runs `source` with `kestrel run`, with extra environment variables.
+fn run_with(environment: &[(&str, &str)], source: &str) -> (Output, Duration) {
+    let dir = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("main.kes");
+    std::fs::write(&file, source).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kestrel"));
+    command.arg("run").arg(&file).current_dir(dir.path());
+    for (name, value) in environment {
+        command.env(name, value);
+    }
+    let started = Instant::now();
+    let output = command.output().unwrap();
+    (output, started.elapsed())
+}
+
+fn run(source: &str) -> (Output, Duration) {
+    run_with(&[], source)
+}
+
+/// The standard output of a program that must succeed.
+fn stdout(source: &str) -> String {
+    let (output, _) = run(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// The standard error of a program that must fail.
+fn failure(source: &str) -> String {
+    let (output, _) = run(source);
+    assert!(
+        !output.status.success(),
+        "expected a failure, stdout was:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    String::from_utf8(output.stderr).unwrap()
+}
+
+#[test]
+fn get_returns_status_body_and_headers() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/hello")?
+print(reply.status)
+print(reply.body)
+print(http.header(reply, "CONTENT-type") ?? "none")
+print(http.header(reply, "x-test") ?? "none")
+print(http.header(reply, "x-absent") ?? "none")
+"#,
+    ));
+    assert_eq!(out, "200\nhello\ntext/plain\none\nnone\n");
+}
+
+#[test]
+fn every_response_header_line_is_kept() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/hello")?
+print(reply.headers)
+"#,
+    ));
+    assert!(out.contains("X-Test: one\n"), "{out}");
+    assert!(out.contains("X-Test: two\n"), "{out}");
+}
+
+#[test]
+fn error_statuses_are_normal_responses() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let missing := http.get("ORIGIN/missing")?
+print(missing.status)
+print(missing.body)
+let broken := http.get("ORIGIN/broken")?
+print(broken.status)
+"#,
+    ));
+    assert_eq!(out, "404\nnope\n500\n");
+}
+
+#[test]
+fn request_headers_are_sent() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/echo", headers = Map("X-Token" => "abc"))?
+print(reply.body)
+print(http.header(reply, "content-type") ?? "none")
+"#,
+    ));
+    assert_eq!(out, "GET||abc|-|-\ntext/plain\n");
+}
+
+#[test]
+fn post_sends_its_body_and_content_type() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let json := http.post("ORIGIN/echo", "{\"n\":1}")?
+print(json.body)
+let plain := http.post("ORIGIN/echo", "x", "text/plain")?
+print(plain.body)
+let none := http.post("ORIGIN/echo", "y", "")?
+print(none.body)
+"#,
+    ));
+    assert_eq!(
+        out,
+        "POST|{\"n\":1}|-|-|application/json\nPOST|x|-|-|text/plain\nPOST|y|-|-|-\n"
+    );
+}
+
+#[test]
+fn redirects_are_followed_and_keep_the_method_the_status_allows() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let moved := http.get("ORIGIN/moved")?
+print(moved.body)
+let seeing := http.post("ORIGIN/see-other", "data")?
+print(seeing.body)
+let keeping := http.post("ORIGIN/keep", "data")?
+print(keeping.body)
+"#,
+    ));
+    assert_eq!(
+        out,
+        "hello\nGET||-|-|application/json\nPOST|data|-|-|application/json\n"
+    );
+}
+
+#[test]
+fn authorization_is_dropped_when_a_redirect_changes_host() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let kept := http.get("ORIGIN/see-other", headers = Map("Authorization" => "Bearer secret"))?
+print(kept.body)
+let dropped := http.get("ORIGIN/cross-host", headers = Map("Authorization" => "Bearer secret"))?
+print(dropped.body)
+"#,
+    ));
+    assert_eq!(out, "GET||-|Bearer secret|-\nGET||-|-|-\n");
+}
+
+#[test]
+fn more_than_ten_redirects_is_an_error() {
+    let site = site();
+    let err = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/loop")?
+print(reply.status)
+"#,
+    ));
+    assert!(err.contains("more than 10 redirects"), "{err}");
+}
+
+#[test]
+fn a_redirect_to_a_non_web_address_is_refused() {
+    let site = site();
+    let err = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/to-ftp")?
+print(reply.status)
+"#,
+    ));
+    assert!(err.contains("not http or https"), "{err}");
+}
+
+#[test]
+fn a_slow_reply_times_out_and_names_the_host() {
+    let site = site();
+    let err = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/slow", timeoutMs = 300)?
+print(reply.status)
+"#,
+    ));
+    assert!(
+        err.contains("the request to 127.0.0.1 timed out after 300 ms"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_refused_connection_names_the_host() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let err = failure(&format!(
+        r#"
+import std.http
+
+let reply := http.get("http://127.0.0.1:{port}/")?
+print(reply.status)
+"#
+    ));
+    assert!(err.contains("cannot connect to 127.0.0.1"), "{err}");
+}
+
+#[test]
+fn a_body_over_the_limit_is_an_error_in_both_framings() {
+    let site = site();
+    let declared = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/big", maxBytes = 1000)?
+print(reply.status)
+"#,
+    ));
+    assert!(declared.contains("larger than 1000 bytes"), "{declared}");
+    let streamed = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/chunked-big", maxBytes = 1000)?
+print(reply.status)
+"#,
+    ));
+    assert!(streamed.contains("larger than 1000 bytes"), "{streamed}");
+}
+
+#[test]
+fn a_header_with_a_line_break_is_refused_before_anything_is_sent() {
+    let site = site();
+    let err = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/echo", headers = Map("X-Token" => "a\r\nX-Evil: 1"))?
+print(reply.status)
+"#,
+    ));
+    assert!(err.contains("control character"), "{err}");
+    assert!(
+        !err.contains("X-Evil"),
+        "the header value must not be printed: {err}"
+    );
+    assert!(site.requests().is_empty(), "nothing may be sent");
+
+    let name = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/echo", headers = Map("X-A\r\nX-B" => "1"))?
+print(reply.status)
+"#,
+    ));
+    assert!(name.contains("not a valid token"), "{name}");
+    assert!(site.requests().is_empty(), "nothing may be sent");
+}
+
+#[test]
+fn a_body_that_is_not_utf8_is_an_error() {
+    let site = site();
+    let err = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/bad-utf8")?
+print(reply.body)
+"#,
+    ));
+    assert!(err.contains("not valid UTF-8"), "{err}");
+}
+
+#[test]
+fn a_chunked_reply_is_read_whole() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/chunked")?
+print(reply.body)
+"#,
+    ));
+    assert_eq!(out, "hello world\n");
+}
+
+#[test]
+fn two_requests_run_at_the_same_time() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+scope {
+    let first := async http.get("ORIGIN/slow")
+    let second := async http.get("ORIGIN/hello")
+    print((await first)?.body)
+    print((await second)?.body)
+}?
+"#,
+    ));
+    assert_eq!(out, "late\nhello\n");
+    assert!(
+        site.peak.load(Ordering::SeqCst) >= 2,
+        "both requests should be in flight at once"
+    );
+}
+
+#[test]
+fn cancelling_a_task_stops_its_transfer() {
+    let site = site();
+    let (output, elapsed) = run(&program(
+        &site,
+        r#"
+import std.http
+import std.time
+
+scope {
+    let work := async http.get("ORIGIN/trickle", timeoutMs = 60000)
+    time.sleep(0.5)
+    cancel work
+    print((await work)?.status)
+}?
+"#,
+    ));
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "a cancelled request must not succeed"
+    );
+    assert!(err.contains("was cancelled"), "{err}");
+    assert!(
+        elapsed < Duration::from_secs(30),
+        "the transfer kept running for {elapsed:?}"
+    );
+}
+
+#[test]
+fn requests_run_clean_under_the_sanitizer() {
+    let site = site();
+    let (output, _) = run_with(
+        &[
+            ("KESTREL_SANITIZE", "1"),
+            ("ASAN_OPTIONS", "detect_leaks=0"),
+        ],
+        &program(
+            &site,
+            r#"
+import std.http
+
+let reply := http.get("ORIGIN/chunked")?
+print(reply.body)
+let json := http.post("ORIGIN/echo", "{}")?
+print(json.body)
+"#,
+        ),
+    );
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{err}");
+    assert!(
+        !err.contains("AddressSanitizer") && !err.contains("runtime error"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_program_without_the_import_carries_no_http_code() {
+    let dir = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("plain.kes");
+    let emitted = dir.path().join("plain.c");
+    std::fs::write(&file, "print(40 + 2)\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["build", "-o"])
+        .arg(dir.path().join("plain"))
+        .arg("--emit-c")
+        .arg(&emitted)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&emitted).unwrap();
+    for word in ["curl", "k_http", "WinHttp", "winhttp"] {
+        assert!(
+            !c.contains(word),
+            "the C for a program without std.http mentions {word}"
+        );
+    }
+}
+
+#[test]
+fn a_program_with_the_import_carries_the_transfer() {
+    let dir = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("http.kes");
+    let emitted = dir.path().join("http.c");
+    std::fs::write(
+        &file,
+        "import std.http\nlet reply := http.get(\"http://127.0.0.1:9/\")\nprint(1)\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["build", "-o"])
+        .arg(dir.path().join("http"))
+        .arg("--emit-c")
+        .arg(&emitted)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&emitted).unwrap();
+    assert!(c.contains("k_http_request"), "the transfer is missing");
+}
+
+#[test]
+fn an_async_task_may_return_a_record_or_an_error() {
+    let checked = check_source(
+        "pair.kes",
+        r#"
+public record Pair(first : Int, second : String)
+
+function make(n : Int) : Pair or Error {
+    return Pair(n, "two")
+}
+
+scope {
+    let work := async make(3)
+    print((await work)?.first)
+}?
+"#,
+    );
+    assert!(
+        checked.checked.is_ok(),
+        "{:#?}",
+        checked.checked.diagnostics
+    );
+}
+
+#[test]
+fn an_async_task_still_refuses_a_list_result() {
+    let checked = check_source(
+        "list.kes",
+        r#"
+function listed(n : Int) : List[Int] or Error {
+    return [n]
+}
+
+scope {
+    let work := async listed(3)
+    print((await work)?)
+}?
+"#,
+    );
+    assert!(
+        checked
+            .checked
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E_ASYNC_RESULT"),
+        "{:#?}",
+        checked.checked.diagnostics
+    );
+}
+
+#[test]
+fn http_functions_check_in_a_function_with_effects() {
+    let checked = check_source(
+        "fetch.kes",
+        r#"
+import std.http
+
+function fetch(url : String) : String or Error with Effects {
+    let reply := http.get(url)?
+    let kind := http.post(url, "{}")?
+    return (http.header(reply, "content-type") ?? "none") + kind.body
+}
+"#,
+    );
+    assert!(
+        checked.checked.is_ok(),
+        "{:#?}",
+        checked.checked.diagnostics
+    );
+}
+
+#[test]
+fn http_functions_refuse_a_missing_effect_and_a_wrong_argument() {
+    let pure = check_source(
+        "pure.kes",
+        r#"
+import std.http
+
+function fetch(url : String) : String or Error {
+    let reply := http.get(url)?
+    return reply.body
+}
+"#,
+    );
+    assert!(
+        !pure.checked.is_ok(),
+        "a call with no effects in its function must be refused"
+    );
+
+    let wrong = check_source(
+        "wrong.kes",
+        r#"
+import std.http
+
+function reply(url : String) : String or Error with Effects {
+    let reply := http.get(42)?
+    return reply.body
+}
+"#,
+    );
+    assert!(
+        !wrong.checked.is_ok(),
+        "a number is not a URL and must be refused"
+    );
+}
+
+#[test]
+fn limits_outside_their_range_are_refused_before_anything_is_sent() {
+    let site = site();
+    let zero_timeout = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/hello", timeoutMs = 0)?
+print(reply.status)
+"#,
+    ));
+    assert!(
+        zero_timeout.contains("timeoutMs must be greater than 0"),
+        "{zero_timeout}"
+    );
+    let long_timeout = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/hello", timeoutMs = 86400001)?
+print(reply.status)
+"#,
+    ));
+    assert!(long_timeout.contains("at most one day"), "{long_timeout}");
+    let no_bytes = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/hello", maxBytes = 0)?
+print(reply.status)
+"#,
+    ));
+    assert!(
+        no_bytes.contains("maxBytes must be greater than 0"),
+        "{no_bytes}"
+    );
+    assert!(site.requests().is_empty(), "a refused limit sends nothing");
+}
+
+#[test]
+fn a_bad_url_or_method_is_refused_before_anything_is_sent() {
+    let site = site();
+    let empty = failure(
+        r#"
+import std.http
+
+let reply := http.get("")?
+print(reply.status)
+"#,
+    );
+    assert!(
+        empty.contains("must start with http:// or https://"),
+        "{empty}"
+    );
+    let method = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.request("GE T", "ORIGIN/hello")?
+print(reply.status)
+"#,
+    ));
+    assert!(method.contains("not a valid token"), "{method}");
+    assert!(site.requests().is_empty(), "nothing may be sent");
+}
+
+#[test]
+fn a_duplicate_header_or_content_type_is_refused() {
+    let site = site();
+    let duplicate = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.get("ORIGIN/echo", headers = Map("X-A" => "1", "x-a" => "2"))?
+print(reply.status)
+"#,
+    ));
+    assert!(duplicate.contains("given more than once"), "{duplicate}");
+    let typed = failure(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.post("ORIGIN/echo", "x", "text/plain", headers = Map("content-type" => "text/html"))?
+print(reply.status)
+"#,
+    ));
+    assert!(typed.contains("Content-Type is given both"), "{typed}");
+    assert!(site.requests().is_empty(), "nothing may be sent");
+}
+
+#[test]
+fn unicode_text_and_empty_bodies_round_trip() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let sent := http.post("ORIGIN/echo", "héllo wörld ✓ 日本", "text/plain; charset=utf-8")?
+print(sent.body)
+let empty := http.post("ORIGIN/echo", "", "text/plain")?
+print(empty.body)
+"#,
+    ));
+    assert_eq!(
+        out,
+        "POST|héllo wörld ✓ 日本|-|-|text/plain; charset=utf-8\nPOST||-|-|text/plain\n"
+    );
+}
+
+#[test]
+fn a_head_request_has_no_body() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.request("HEAD", "ORIGIN/hello")?
+print(reply.status)
+print(reply.body)
+"#,
+    ));
+    assert_eq!(out, "200\n\n");
+}
