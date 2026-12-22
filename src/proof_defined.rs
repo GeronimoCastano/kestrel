@@ -767,13 +767,13 @@ impl<'a, 'p> Verifier<'a, 'p> {
     fn shape(&mut self, pat: &Pat, ty: &Type, ctx: &mut Context) -> Option<Term> {
         match pat {
             Pat::Bind(name) => {
-                ctx.scope = ctx.scope.with(name, Term::Var(name.clone()), ty.clone());
+                ctx.scope.bind(name, Term::Var(name.clone()), ty.clone());
                 Some(Term::Var(name.clone()))
             }
             Pat::Any => {
                 self.next += 1;
                 let name = format!("_~{}", self.next);
-                ctx.scope = ctx.scope.with(&name, Term::Var(name.clone()), ty.clone());
+                ctx.scope.bind(&name, Term::Var(name.clone()), ty.clone());
                 Some(Term::Var(name))
             }
             Pat::Lit(literal) => Some(literal.clone()),
@@ -782,7 +782,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 // proves the body defined for at least as much.
                 self.next += 1;
                 let name = format!("_~{}", self.next);
-                ctx.scope = ctx.scope.with(&name, Term::Var(name.clone()), ty.clone());
+                ctx.scope.bind(&name, Term::Var(name.clone()), ty.clone());
                 Some(Term::Var(name))
             }
             Pat::Alt(_) => None,

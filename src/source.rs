@@ -16,9 +16,71 @@ impl Span {
     }
 }
 
+/// A source file's name. Every declaration identity carries one, and the checker copies those
+/// identities constantly, so the copies share the text.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileName(std::sync::Arc<str>);
+
+impl FileName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+impl std::ops::Deref for FileName {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl std::fmt::Debug for FileName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl std::fmt::Display for FileName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(&self.0)
+    }
+}
+impl From<String> for FileName {
+    fn from(name: String) -> Self {
+        Self(name.into())
+    }
+}
+impl From<&str> for FileName {
+    fn from(name: &str) -> Self {
+        Self(name.into())
+    }
+}
+impl PartialEq<str> for FileName {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+impl PartialEq<&str> for FileName {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+impl PartialEq<String> for FileName {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other
+    }
+}
+impl AsRef<std::ffi::OsStr> for FileName {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.as_str().as_ref()
+    }
+}
+impl AsRef<std::path::Path> for FileName {
+    fn as_ref(&self) -> &std::path::Path {
+        self.as_str().as_ref()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SourceFile {
-    pub name: String,
+    pub name: FileName,
     pub text: String,
     line_starts: Vec<usize>,
 }
@@ -44,7 +106,7 @@ impl SourceFile {
             }
         }
         Self {
-            name: name.into(),
+            name: name.into().into(),
             text,
             line_starts,
         }

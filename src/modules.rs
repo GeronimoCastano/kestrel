@@ -553,7 +553,7 @@ impl CheckCache {
             .values()
             .map(|kept| {
                 let parsed = &kept.module.parsed;
-                (parsed.source.name.clone(), Arc::clone(parsed))
+                (parsed.source.name.to_string(), Arc::clone(parsed))
             })
             .collect()
     }
@@ -1231,7 +1231,7 @@ impl Loader {
                     ));
                     continue;
                 };
-                environment.definitions.extend(imported.definitions.clone());
+                merge_definitions(&mut environment.definitions, &imported.definitions);
                 for (name, handle) in &imported.c_handles {
                     environment
                         .c_handles
@@ -1595,7 +1595,7 @@ fn declare_handle(
         type_name,
         crate::interop::CHandle {
             name,
-            header: parsed.source.name.clone(),
+            header: parsed.source.name.to_string(),
             representation: crate::interop::CRepresentation::Double,
             declared: true,
         },
@@ -1696,12 +1696,32 @@ fn exported_environment(module: &ModuleCheck, same_package: bool) -> Environment
 /// Adds imported call facts. A fact from a checked body is never replaced by
 /// one built from an import cycle's headers, which only overapproximates it.
 fn merge_calls(
-    calls: &mut BTreeMap<(String, String), checker::CallFacts>,
-    imported: &BTreeMap<(String, String), checker::CallFacts>,
+    calls: &mut BTreeMap<(String, String), Arc<checker::CallFacts>>,
+    imported: &BTreeMap<(String, String), Arc<checker::CallFacts>>,
 ) {
     for (key, facts) in imported {
-        if !(facts.header && calls.get(key).is_some_and(|known| !known.header)) {
-            calls.insert(key.clone(), facts.clone());
+        match calls.get_mut(key) {
+            Some(known) if facts.header && !known.header => {}
+            Some(known) => *known = facts.clone(),
+            None => {
+                calls.insert(key.clone(), facts.clone());
+            }
+        }
+    }
+}
+
+/// Adds imported definitions. Most imports repeat what earlier ones brought, so
+/// only a new name copies its key.
+fn merge_definitions(
+    definitions: &mut BTreeMap<String, Arc<checker::Definition>>,
+    imported: &BTreeMap<String, Arc<checker::Definition>>,
+) {
+    for (id, definition) in imported {
+        match definitions.get_mut(id) {
+            Some(known) => *known = definition.clone(),
+            None => {
+                definitions.insert(id.clone(), definition.clone());
+            }
         }
     }
 }
@@ -2533,7 +2553,7 @@ fn foreign_import(
 /// or max (Q114). The math names are read only after the file's own values, so they never clash
 /// with a declaration or a local binding.
 fn merge_prelude(environment: &mut Environment, prelude: &Environment) {
-    environment.definitions.extend(prelude.definitions.clone());
+    merge_definitions(&mut environment.definitions, &prelude.definitions);
     merge_calls(&mut environment.calls, &prelude.calls);
     environment.proofs.extend(&prelude.proofs);
     for (name, ty) in &prelude.names {

@@ -188,7 +188,11 @@ pub(crate) fn check(
         source: &parsed.source,
         module,
         checked,
-        types: checked.expression_types.iter().cloned().collect(),
+        types: checked
+            .expression_types
+            .iter()
+            .map(|(span, ty)| (*span, ty))
+            .collect(),
         signatures: BTreeMap::new(),
         summaries: BTreeMap::new(),
         next: BTreeMap::new(),
@@ -225,6 +229,7 @@ pub(crate) fn check(
         // count while keeping a cap that still rejects pathological call chains.
         work: ANALYSIS_WORK_LIMIT.max(nodes.saturating_mul(200).min(ANALYSIS_WORK_CAP)),
         exhausted: false,
+        dependency_answers: Default::default(),
     };
     pass.collect_signatures(&parsed.root.children, None);
     // A function returning a borrow changes what its callers borrow, so the
@@ -277,7 +282,7 @@ struct Pass<'a> {
     source: &'a SourceFile,
     module: &'a str,
     checked: &'a Checked,
-    types: BTreeMap<Span, Type>,
+    types: BTreeMap<Span, &'a Type>,
     /// Parameter names of each function, method and constructor in this file.
     signatures: BTreeMap<Key, Vec<Vec<String>>>,
     /// Which parameters, or `this`, a function's result may borrow.
@@ -321,6 +326,8 @@ struct Pass<'a> {
     call_borrows: Vec<CallBorrow>,
     work: usize,
     exhausted: bool,
+    /// Whether each type without parameters holds something that can borrow.
+    dependency_answers: std::cell::RefCell<BTreeMap<String, bool>>,
 }
 
 struct Task {
@@ -791,7 +798,7 @@ impl Pass<'_> {
     }
 
     fn type_of(&self, span: Span) -> Option<&Type> {
-        self.types.get(&span)
+        self.types.get(&span).copied()
     }
 
     fn is_copy(&self, span: Span) -> bool {
@@ -813,7 +820,30 @@ impl Pass<'_> {
 
     /// Copied storage can contain borrowed fields or callbacks with borrowed captures.
     fn holds_dependencies(&self, ty: &Type) -> bool {
-        self.dependencies_within(ty, &mut BTreeSet::new(), 64)
+        // No type parameter reaches the fields of a definition without any, so one answer
+        // serves the whole file.
+        let kept = match ty {
+            Type::Named(name, args) if args.is_empty() => self
+                .checked
+                .environment
+                .definitions
+                .get(name)
+                .is_some_and(|definition| definition.parameters.is_empty())
+                .then_some(name),
+            _ => None,
+        };
+        if let Some(name) = kept
+            && let Some(answer) = self.dependency_answers.borrow().get(name)
+        {
+            return *answer;
+        }
+        let answer = self.dependencies_within(ty, &mut BTreeSet::new(), 64);
+        if let Some(name) = kept {
+            self.dependency_answers
+                .borrow_mut()
+                .insert(name.clone(), answer);
+        }
+        answer
     }
 
     fn dependencies_within(&self, ty: &Type, seen: &mut BTreeSet<String>, depth: usize) -> bool {
@@ -2954,7 +2984,16 @@ impl Pass<'_> {
             };
         }
         // Defaults use their declaration's script bindings, not the caller's locals.
-        let globals = self.scopes[0].clone();
+        let named = !mentioned_names(expression, self.source).is_empty();
+        let globals = if named {
+            self.scopes[0].clone()
+        } else {
+            // An expression without names looks nothing up.
+            Scope {
+                names: BTreeMap::new(),
+                ..self.scopes[0]
+            }
+        };
         let scopes = std::mem::replace(&mut self.scopes, vec![globals]);
         let diverged = self.diverged;
         self.push_scope(Boundary::Function, call);
@@ -2972,7 +3011,7 @@ impl Pass<'_> {
         }
         let events = self.events.len();
         // An expression without names uses no binding, so there is nothing to restore.
-        let uses = (!mentioned_names(expression, self.source).is_empty()).then(|| {
+        let uses = named.then(|| {
             self.uses
                 .iter()
                 .map(|(id, uses)| (*id, uses.len()))

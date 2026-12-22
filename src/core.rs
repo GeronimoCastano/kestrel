@@ -21,11 +21,10 @@ fn layout_key(ty: &Type) -> String {
         return key;
     }
     let mut permissions = vec![];
-    ty.map(&mut |part| {
+    ty.visit(&mut |part| {
         if let Type::Function(function) = part {
             permissions.push(function.receiver_mutates);
         }
-        None
     });
     format!("{key} captures={permissions:?}")
 }
@@ -338,10 +337,12 @@ pub enum Rhs {
     ClosureCall(usize, Atom, Vec<Atom>),
     /// A Python site, its receiver (when not a module) and its arguments.
     Python(usize, Vec<Atom>),
-    /// Appends a String to a String variable, in place when it holds the only reference.
-    StringAppend(Slot, Atom),
+    /// Appends a String to the String in a place, in place when that holds the only reference.
+    StringAppend(Atom, Atom),
     /// Appends a scalar's text directly, without a temporary String.
-    StringAppendText(Slot, Ty, Atom),
+    StringAppendText(Atom, Ty, Atom),
+    /// Adds a list's items to the list in a place, in place when that list has no other owner.
+    ListExtend(usize, Atom, Atom),
 }
 
 #[derive(Clone, Debug)]
@@ -597,12 +598,11 @@ impl Definition {
     fn new(module: usize, node: Node, signature: FunctionType) -> Rc<Self> {
         let mut open = false;
         for parameter in &signature.parameters {
-            parameter.ty.map(&mut |part| {
-                open |= matches!(
+            open |= parameter.ty.any(&mut |part| {
+                matches!(
                     part,
                     Type::Parameter(_) | Type::Rigid(_) | Type::Variable(_)
-                );
-                None
+                )
             });
         }
         Rc::new(Self {
@@ -1483,7 +1483,7 @@ impl<'a> Compiler<'a> {
         methods
     }
 
-    fn definition(&self, id: &str) -> Option<crate::checker::Definition> {
+    fn definition(&self, id: &str) -> Option<std::sync::Arc<crate::checker::Definition>> {
         self.project
             .modules
             .iter()
@@ -2597,7 +2597,10 @@ impl<'a> Compiler<'a> {
             .zip(args.iter().cloned())
             .collect();
         self.ancestor(
-            &definition.parent?.replace_parameters(&substitutions),
+            &definition
+                .parent
+                .as_ref()?
+                .replace_parameters(&substitutions),
             owner,
         )
     }
@@ -2630,7 +2633,7 @@ impl<'a> Compiler<'a> {
                 },
             )
             .collect::<Vec<_>>();
-        if let Some(parent) = definition.parent {
+        if let Some(parent) = &definition.parent {
             for inherited in self.methods(&parent.replace_parameters(&substitutions), name) {
                 if !methods.iter().any(|own| own.same_parameters(&inherited)) {
                     methods.push(inherited);
@@ -2954,7 +2957,7 @@ impl<'a> Compiler<'a> {
                 builder
                     .compiler
                     .definition(owner)
-                    .and_then(|definition| definition.parent)
+                    .and_then(|definition| definition.parent.clone())
                     .and_then(|parent| {
                         if let Type::Named(name, _) = parent {
                             Some(name)
@@ -3406,7 +3409,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         let (line, column) = source.position(node.span.start);
         Location {
             span: node.span,
-            file: source.name.clone(),
+            file: source.name.to_string(),
             line,
             column,
             expression: source.slice(node.span).to_owned(),
@@ -4633,34 +4636,183 @@ impl<'a, 'b> Builder<'a, 'b> {
         let value = self.freeze(value, receiver)?;
         Ok(Some((native, value.atom)))
     }
-    fn appended_pieces<'n>(&self, name: &str, value: &'n Node) -> Option<Vec<&'n Node>> {
+    /// For `place = place + a + b`, the pieces a and b, when growing the place itself gives the
+    /// same result as building a new value: no piece may change the place while it runs.
+    fn appended_pieces<'n>(&self, target: &Node, value: &'n Node) -> Option<Vec<&'n Node>> {
+        self.place_path(target)?;
         let mut pieces = vec![];
         let mut current = ungroup_node(value);
         while current.kind == K::Binary && self.text(&current.children[1]) == "+" {
             pieces.push(&current.children[2]);
             current = ungroup_node(&current.children[0]);
         }
-        if pieces.is_empty() || current.kind != K::Name || self.text(current) != name {
+        if pieces.is_empty() || self.place_path(current) != self.place_path(target) {
             return None;
         }
         pieces.reverse();
-        let unsafe_piece = |node: &Node| {
-            let reads_target = node.kind == K::Name && self.text(node) == name;
-            // Only a closure call could change the variable midway.
-            let runs_closure = matches!(node.kind, K::Call | K::Pipe)
-                && self
-                    .checked()
-                    .resolved_calls
-                    .get(&node.span)
-                    .is_none_or(|call| {
-                        matches!(call.target, Callable::Indirect | Callable::Closure(_))
-                    });
-            reads_target || runs_closure
-        };
-        let safe = pieces
+        pieces
             .iter()
-            .all(|piece| !piece.descendants().any(unsafe_piece));
-        safe.then_some(pieces)
+            .all(|piece| !piece.descendants().any(|n| self.may_change(n, target)))
+            .then_some(pieces)
+    }
+    /// The names in a variable or field path, the variable last.
+    fn place_path(&self, mut place: &Node) -> Option<Vec<&str>> {
+        let mut path = vec![];
+        while place.kind == K::Member {
+            path.push(self.text(&place.children[1]));
+            place = &place.children[0];
+        }
+        path.push(self.text(place));
+        (place.kind == K::Name).then_some(path)
+    }
+    fn mentions(&self, node: &Node, name: &str) -> bool {
+        node.descendants()
+            .any(|n| n.kind == K::Name && self.text(n) == name)
+    }
+    /// The value of `place = place.put(key, value)`. The Map or Set may move out of the place,
+    /// so the update needs no copy, when no argument can change the place first.
+    fn updated_value(&mut self, target: &Node, value: &Node) -> Result<Value> {
+        let receiver = self.updated_receiver(target, value);
+        let previous = std::mem::replace(&mut self.consume_receiver, receiver);
+        let value = self.expression(value);
+        self.consume_receiver = previous;
+        value
+    }
+    fn updated_receiver(&self, target: &Node, value: &Node) -> Option<Span> {
+        fn simple(node: &Node) -> bool {
+            matches!(
+                node.kind,
+                K::Name
+                    | K::Literal
+                    | K::One
+                    | K::Unary
+                    | K::Binary
+                    | K::Operator
+                    | K::Group
+                    | K::Member
+                    | K::Tuple
+                    | K::List
+                    | K::Argument
+                    | K::NamedArgument
+            ) && node.children.iter().all(simple)
+        }
+        fn constant(node: &Node) -> bool {
+            matches!(node.kind, K::Literal | K::One | K::Argument | K::Group)
+        }
+        let path = self.place_path(target)?;
+        let root = *path.last()?;
+        let mut call = value;
+        while call.kind == K::Call && call.children[0].kind == K::Member {
+            let receiver = &call.children[0].children[0];
+            let arguments = &call.children[1..];
+            if self.place_path(receiver).as_ref() == Some(&path) {
+                return arguments
+                    .iter()
+                    .all(|argument| {
+                        target.kind == K::Name && simple(argument)
+                            || !argument.descendants().any(|n| self.may_change(n, target))
+                    })
+                    .then_some(receiver.span);
+            }
+            // The arguments of a later update run after the place has given up its value.
+            if arguments.iter().any(|argument| {
+                // Another name can reach the object that holds a field.
+                target.kind != K::Name && !argument.descendants().all(constant)
+                    || self.mentions(argument, root)
+                    || argument.descendants().any(|n| self.may_change(n, target))
+            }) {
+                return None;
+            }
+            call = receiver;
+        }
+        None
+    }
+    /// Whether running this node, apart from its children, could change the variable or field.
+    fn may_change(&self, node: &Node, target: &Node) -> bool {
+        let Some(root) = self
+            .place_path(target)
+            .and_then(|path| path.last().copied())
+        else {
+            return true;
+        };
+        if node.kind == K::Name {
+            // A function value may have captured the variable, whoever ends up calling it.
+            let name = self.text(node);
+            let closure = self.lookup(name).is_some_and(|value| {
+                value.callable.is_some() || self.is_closure(value.native).is_some()
+            });
+            return closure
+                || self.compiler.local_functions.values().any(
+                    |(module, declaration, captures)| {
+                        *module == self.module
+                            && captures.iter().any(|(captured, _)| captured == root)
+                            && declaration
+                                .child(K::Name)
+                                .is_some_and(|n| self.text(n) == name)
+                    },
+                );
+        }
+        if node.kind == K::Lambda {
+            return self.mentions(node, root);
+        }
+        match self.checked().resolved_calls.get(&node.span) {
+            Some(call) => {
+                let signature = &call.signature;
+                let changes = signature.receiver_mutates
+                    || signature
+                        .parameters
+                        .iter()
+                        .any(|p| p.passing == Passing::Mut);
+                let moves = signature
+                    .parameters
+                    .iter()
+                    .any(|p| p.passing == Passing::Move);
+                // Another name can reach the object that holds a field.
+                matches!(call.target, Callable::Indirect | Callable::Closure(_))
+                    || changes && target.kind != K::Name
+                    || (changes || moves) && self.mentions(node, root)
+            }
+            None => matches!(node.kind, K::Call | K::Pipe),
+        }
+    }
+    /// Lowers `place = place + pieces` to growing the place. False means the ordinary
+    /// assignment has to do it.
+    fn append_into(&mut self, place: &Value, node: &Node) -> Result<bool> {
+        let list = match place.native {
+            Ty::String => None,
+            Ty::Record(id) if matches!(self.compiler.layouts[id].kind, LayoutKind::List(_)) => {
+                Some(id)
+            }
+            _ => return Ok(false),
+        };
+        let Some(pieces) = self.appended_pieces(&node.children[0], &node.children[1]) else {
+            return Ok(false);
+        };
+        // The place grows once every piece is ready, and each piece keeps the value it read,
+        // because a piece may read the place too, even through another name.
+        let single = pieces.len() == 1;
+        let mut ready = vec![];
+        for piece in pieces {
+            let location = self.location(piece);
+            let rhs = if let Some(id) = list {
+                let value = self.expression(piece)?;
+                let value = if single || value.temporary {
+                    value
+                } else {
+                    self.temporary(value.native, Rhs::Copy(value.atom), piece)
+                };
+                Rhs::ListExtend(id, place.atom.clone(), value.atom)
+            } else if let Some((native, atom)) = self.scalar_text_piece(piece)? {
+                Rhs::StringAppendText(place.atom.clone(), native, atom)
+            } else {
+                let value = self.expression(piece)?;
+                let value = self.freeze(value, piece)?;
+                Rhs::StringAppend(place.atom.clone(), value.atom)
+            };
+            ready.push(Statement::Evaluate(rhs, location));
+        }
+        self.code.extend(ready);
+        Ok(true)
     }
     fn is_closure(&self, ty: Ty) -> Option<usize> {
         match ty {
@@ -7049,7 +7201,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
                 if node.children[0].kind == K::Member {
                     let place = self.member(&node.children[0], true)?;
-                    let value = self.expression(&node.children[1])?;
+                    if self.append_into(&place, node)? {
+                        return Ok(Value::unit());
+                    }
+                    let value = self.updated_value(&node.children[0], &node.children[1])?;
                     let rhs = self.transfer(value, place.native, node)?;
                     self.code.push(Statement::Store(
                         place.atom,
@@ -7069,28 +7224,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
                 let name = self.text(&node.children[0]);
                 let target = self.lookup(name);
-                if let Some(Value {
-                    atom: Atom::Slot(slot),
-                    native: Ty::String,
-                    ..
-                }) = &target
-                    && let Some(pieces) = self.appended_pieces(name, &node.children[1])
+                if let Some(place) = &target
+                    && matches!(place.atom, Atom::Slot(_) | Atom::EnvField(..))
+                    && self.append_into(place, node)?
                 {
-                    for piece in pieces {
-                        if let Some((native, atom)) = self.scalar_text_piece(piece)? {
-                            self.code.push(Statement::Evaluate(
-                                Rhs::StringAppendText(*slot, native, atom),
-                                self.location(piece),
-                            ));
-                            continue;
-                        }
-                        let value = self.expression(piece)?;
-                        let value = self.freeze(value, piece)?;
-                        self.code.push(Statement::Evaluate(
-                            Rhs::StringAppend(*slot, value.atom),
-                            self.location(node),
-                        ));
-                    }
                     return Ok(Value::unit());
                 }
                 // A closure assigns a captured variable through its environment pointer.
@@ -7101,7 +7238,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     },
                 ) = &target
                 {
-                    let value = self.expression(&node.children[1])?;
+                    let value = self.updated_value(&node.children[0], &node.children[1])?;
                     let rhs = self.transfer(value, target.native, node)?;
                     self.code.push(Statement::Store(
                         target.atom.clone(),
@@ -7118,37 +7255,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 else {
                     return self.unsupported(node, "assignment to this value");
                 };
-                fn simple(node: &Node) -> bool {
-                    matches!(
-                        node.kind,
-                        K::Name
-                            | K::Literal
-                            | K::One
-                            | K::Unary
-                            | K::Binary
-                            | K::Operator
-                            | K::Group
-                            | K::Member
-                            | K::Tuple
-                            | K::List
-                            | K::Argument
-                            | K::NamedArgument
-                    ) && node.children.iter().all(simple)
-                }
-                let rhs = &node.children[1];
-                let consume = if rhs.kind == K::Call
-                    && rhs.children[0].kind == K::Member
-                    && rhs.children[0].children[0].kind == K::Name
-                    && self.text(&rhs.children[0].children[0]) == name
-                    && rhs.children.iter().skip(1).all(simple)
-                {
-                    Some(rhs.children[0].children[0].span)
-                } else {
-                    None
-                };
-                let previous = std::mem::replace(&mut self.consume_receiver, consume);
-                let value = self.expression(rhs)?;
-                self.consume_receiver = previous;
+                let value = self.updated_value(&node.children[0], &node.children[1])?;
                 // A name that borrows cannot keep the address of a temporary: the temporary
                 // is released at the end of this statement. The new value moves into storage
                 // that lives as long as the name, and the name borrows that storage.
@@ -13931,12 +14038,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                         Atom::Slot(first),
                         vec![],
                         vec![Statement::Evaluate(
-                            Rhs::StringAppend(slot, separator.atom.clone()),
+                            Rhs::StringAppend(Atom::Slot(slot), separator.atom.clone()),
                             loc.clone(),
                         )],
                     ));
                     builder.code.push(Statement::Evaluate(
-                        Rhs::StringAppend(slot, text.atom),
+                        Rhs::StringAppend(Atom::Slot(slot), text.atom),
                         loc.clone(),
                     ));
                     builder

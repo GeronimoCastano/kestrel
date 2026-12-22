@@ -308,6 +308,13 @@ static int64_t k_abs_int(int64_t a, KLocation loc) {
     return a < 0 ? -a : a;
 }
 
+/* Gives up one reference and says whether it was the last. Nobody else can add a reference
+   while the caller holds the only one, so that case needs no atomic write. */
+static inline bool k_release(atomic_size_t *references) {
+    return atomic_load_explicit(references, memory_order_acquire) == 1
+        || atomic_fetch_sub_explicit(references, 1, memory_order_acq_rel) == 1;
+}
+
 typedef struct { atomic_size_t references; size_t length, capacity; char bytes[]; } KStringOwner;
 typedef struct { const char *data; size_t length; KStringOwner *owner; } KString;
 static const KString k_empty = { "", 0, NULL };
@@ -327,8 +334,7 @@ static KString k_string_copy(KString s) {
     return s;
 }
 static void k_string_drop(KString *s) {
-    if (s->owner && atomic_fetch_sub_explicit(&s->owner->references, 1, memory_order_acq_rel) == 1)
-        free(s->owner);
+    if (s->owner && k_release(&s->owner->references)) free(s->owner);
     *s = k_empty;
 }
 static KString k_string_take(KString *s) {
@@ -392,44 +398,89 @@ static KString k_string_debug(KString value) {
     free(buffer);
     return result;
 }
-/* Decimal digits written from the end of a buffer; unsigned arithmetic covers INT64_MIN. */
-static KString k_text_int(int64_t value) {
-    char buffer[24];
-    char *end = buffer + sizeof buffer, *p = end;
-    uint64_t magnitude = value < 0 ? 0 - (uint64_t)value : (uint64_t)value;
-    do {
-        *--p = (char)('0' + magnitude % 10);
-        magnitude /= 10;
-    } while (magnitude);
+/* Decimal digits written backwards from the end of a buffer. */
+static char *k_digits(char *end, uint64_t value) {
+    do { *--end = (char)('0' + value % 10); value /= 10; } while (value);
+    return end;
+}
+/* Unsigned arithmetic covers INT64_MIN. */
+static char *k_int_digits(char *end, int64_t value) {
+    char *p = k_digits(end, value < 0 ? 0 - (uint64_t)value : (uint64_t)value);
     if (value < 0) *--p = '-';
+    return p;
+}
+static KString k_text_int(int64_t value) {
+    char buffer[24], *end = buffer + sizeof buffer, *p = k_int_digits(end, value);
     return k_string_bytes(p, (size_t)(end - p));
 }
 static KString k_text_nat(uint64_t value) {
-    char buffer[32];
-    int length = snprintf(buffer, sizeof buffer, "%" PRIu64, value);
-    if (length < 0 || (size_t)length >= sizeof buffer) k_fatal("Nat formatting failed");
-    return k_string_bytes(buffer, (size_t)length);
+    char buffer[24], *end = buffer + sizeof buffer, *p = k_digits(end, value);
+    return k_string_bytes(p, (size_t)(end - p));
 }
 static KString k_text_bool(bool value) {
     return value ? (KString) { "true", 4, NULL } : (KString) { "false", 5, NULL };
+}
+/* Writes a double other than NaN and returns its length. */
+static size_t k_double_digits(char buffer[64], double value) {
+    /* A whole number below 1e15 has no more than 15 digits, so "%.17g" prints all of them.
+       Negative zero keeps its sign below. */
+    if (value > -1e15 && value < 1e15 && value == (double)(int64_t)value && (value != 0.0 || !signbit(value))) {
+        char *end = buffer + 64, *p = k_int_digits(end - 2, (int64_t)value);
+        end[-2] = '.';
+        end[-1] = '0';
+        size_t count = (size_t)(end - p);
+        memmove(buffer, p, count);
+        return count;
+    }
+    locale_t previous = uselocale(k_number_locale());
+    int length = snprintf(buffer, 64, "%.17g", value);
+    uselocale(previous);
+    if (length < 0 || (size_t)length + 2 >= 64) k_fatal("double formatting failed");
+    if (isfinite(value) && !strchr(buffer, '.') && !strchr(buffer, 'e') && !strchr(buffer, 'E')) {
+        buffer[length++] = '.';
+        buffer[length++] = '0';
+    }
+    return (size_t)length;
 }
 static KString k_text_double(double value) {
     /* C libraries disagree on a NaN's sign and spelling; print it as macOS does. */
     if (isnan(value)) return (KString) { "nan", 3, NULL };
     char buffer[64];
-    locale_t previous = uselocale(k_number_locale());
-    int length = snprintf(buffer, sizeof buffer, "%.17g", value);
-    uselocale(previous);
-    if (length < 0 || (size_t)length + 2 >= sizeof buffer) k_fatal("double formatting failed");
-    if (isfinite(value) && !strchr(buffer, '.') && !strchr(buffer, 'e') && !strchr(buffer, 'E')) {
-        buffer[length++] = '.';
-        buffer[length++] = '0';
+    return k_string_bytes(buffer, k_double_digits(buffer, value));
+}
+/* "%.0f" to "%.3f" in whole numbers. The value is m * 2^-shift exactly, and m * 10^precision
+   fits 64 bits, so the bits shifted out decide the rounding: to nearest, ties to even, as
+   the C library rounds. Returns NULL for a value outside that range. */
+static char *k_fixed_digits(char *end, double value, uint32_t precision) {
+    static const uint64_t scales[] = { 1, 10, 100, 1000 };
+    if (precision > 3) return NULL;
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    int exponent = (int)(bits >> 52 & 0x7ff);
+    int shift = 1075 - exponent;
+    if (exponent == 0 ? bits << 1 != 0 : shift < 1 || shift > 63) return NULL;
+    uint64_t scaled = 0;
+    if (exponent) {
+        uint64_t whole = ((bits & ((UINT64_C(1) << 52) - 1)) | UINT64_C(1) << 52) * scales[precision];
+        uint64_t rest = whole & ((UINT64_C(1) << shift) - 1), half = UINT64_C(1) << (shift - 1);
+        scaled = whole >> shift;
+        if (rest > half || (rest == half && (scaled & 1))) ++scaled;
     }
-    return k_string_bytes(buffer, (size_t)length);
+    char *p = end;
+    if (precision) {
+        uint64_t fraction = scaled % scales[precision];
+        for (uint32_t i = 0; i < precision; ++i) { *--p = (char)('0' + fraction % 10); fraction /= 10; }
+        *--p = '.';
+    }
+    p = k_digits(p, scaled / scales[precision]);
+    if (bits >> 63) *--p = '-';
+    return p;
 }
 static KString k_text_fixed(double value, uint32_t precision) {
     if (precision > INT_MAX) k_fatal("Format precision is too large");
     if (isnan(value)) return k_string_bytes("nan", 3);
+    char buffer[32], *end = buffer + sizeof buffer, *digits = k_fixed_digits(end, value, precision);
+    if (digits) return k_string_bytes(digits, (size_t)(end - digits));
     locale_t previous = uselocale(k_number_locale());
     int length = snprintf(NULL, 0, "%.*f", (int)precision, value);
     uselocale(previous);
@@ -459,12 +510,20 @@ static void k_script_fail(KString text) {
 }
 static void k_print_nat(uint64_t value) {
     flockfile(stdout);
-    if (printf("%" PRIu64 "\n", value) < 0) k_fatal("Cannot write standard output");
+    char buffer[24], *end = buffer + sizeof buffer;
+    *--end = '\n';
+    char *p = k_digits(end, value);
+    size_t length = (size_t)(end + 1 - p);
+    if (fwrite(p, 1, length, stdout) != length) k_fatal("Cannot write standard output");
     funlockfile(stdout);
 }
 static void k_print_int(int64_t value) {
     flockfile(stdout);
-    if (printf("%" PRId64 "\n", value) < 0) k_fatal("Cannot write standard output");
+    char buffer[24], *end = buffer + sizeof buffer;
+    *--end = '\n';
+    char *p = k_int_digits(end, value);
+    size_t length = (size_t)(end + 1 - p);
+    if (fwrite(p, 1, length, stdout) != length) k_fatal("Cannot write standard output");
     funlockfile(stdout);
 }
 static void k_print_bool(bool value) {
@@ -562,18 +621,20 @@ static void k_small_free(void *block, size_t size) { (void)size; free(block); }
 #else
 typedef struct KSmallBlock { struct KSmallBlock *next; } KSmallBlock;
 typedef struct KSmallChunk { struct KSmallChunk *next; max_align_t align; } KSmallChunk;
-static _Thread_local KSmallBlock *k_small_lists[33];
-static _Thread_local char *k_small_cursor, *k_small_end;
+/* One struct, so a call finds its thread's storage once. */
+typedef struct { KSmallBlock *lists[33]; char *cursor, *end; } KSmallPool;
+static _Thread_local KSmallPool k_small_pool;
 static KSmallChunk *k_small_chunks;
 static pthread_mutex_t k_small_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *k_small_alloc(size_t size) {
     if (size > 256) { void *block = malloc(size); if (!block) k_fatal("Out of memory"); return block; }
     size_t class = (size + 7) >> 3;
     if (class == 0) class = 1;
-    KSmallBlock *block = k_small_lists[class];
-    if (block) { k_small_lists[class] = block->next; return block; }
+    KSmallPool *pool = &k_small_pool;
+    KSmallBlock *block = pool->lists[class];
+    if (block) { pool->lists[class] = block->next; return block; }
     size_t bytes = class << 3;
-    if ((size_t)(k_small_end - k_small_cursor) < bytes) {
+    if ((size_t)(pool->end - pool->cursor) < bytes) {
         size_t size_of_chunk = (size_t)1 << 16;
         KSmallChunk *chunk = malloc(size_of_chunk);
         if (!chunk) k_fatal("Out of memory");
@@ -581,11 +642,11 @@ static void *k_small_alloc(size_t size) {
         chunk->next = k_small_chunks;
         k_small_chunks = chunk;
         pthread_mutex_unlock(&k_small_lock);
-        k_small_cursor = (char *)(chunk + 1);
-        k_small_end = (char *)chunk + size_of_chunk;
+        pool->cursor = (char *)(chunk + 1);
+        pool->end = (char *)chunk + size_of_chunk;
     }
-    void *fresh = k_small_cursor;
-    k_small_cursor += bytes;
+    void *fresh = pool->cursor;
+    pool->cursor += bytes;
     return fresh;
 }
 static void k_small_free(void *block, size_t size) {
@@ -593,8 +654,9 @@ static void k_small_free(void *block, size_t size) {
     KSmallBlock *freed = block;
     size_t class = (size + 7) >> 3;
     if (class == 0) class = 1;
-    freed->next = k_small_lists[class];
-    k_small_lists[class] = freed;
+    KSmallPool *pool = &k_small_pool;
+    freed->next = pool->lists[class];
+    pool->lists[class] = freed;
 }
 #endif
 static void k_string_drop_task(void *value, KDropStack *stack) { (void)stack; k_string_drop((KString *)value); }
@@ -621,7 +683,7 @@ static KOwner *k_owner_copy(KOwner *owner) {
 }
 static void k_owner_release(void *payload, KDropStack *stack) {
     KOwner *owner = payload;
-    if (owner && atomic_fetch_sub_explicit(&owner->references, 1, memory_order_acq_rel) == 1) {
+    if (owner && k_release(&owner->references)) {
         k_drop_push(stack, owner, k_drop_free);
         owner->destroy(owner->bytes, stack);
     }
@@ -668,7 +730,7 @@ static KError k_error_copy(KError error) {
 static void k_error_drop_task(void *value, KDropStack *stack) {
     KError error = *(KError *)value;
     *(KError *)value = (KError) {0};
-    if (error.owner && atomic_fetch_sub_explicit(&error.owner->references, 1, memory_order_acq_rel) == 1) {
+    if (error.owner && k_release(&error.owner->references)) {
         k_drop_push(stack, error.owner, k_drop_free);
         k_string_drop(&error.owner->context);
         k_drop_push(stack, &error.owner->cause, k_error_drop_task);
@@ -858,6 +920,14 @@ static double k_bits_double(uint64_t bits) { double value; memcpy(&value,&bits,s
 static bool k_valid_utf8(KString text) {
     size_t i = 0;
     while (i < text.length) {
+        /* Eight ASCII bytes at a time. */
+        uint64_t word;
+        while (text.length - i >= sizeof word) {
+            memcpy(&word, text.data + i, sizeof word);
+            if (word & UINT64_C(0x8080808080808080)) break;
+            i += sizeof word;
+        }
+        if (i == text.length) break;
         unsigned char first = (unsigned char)text.data[i++];
         if (first < 0x80) continue;
         unsigned count; uint32_t code, minimum;
@@ -1051,18 +1121,12 @@ static void k_string_append(KString *target, KString piece) {
 }
 /* Direct appends skip the temporary String a text() conversion would allocate. */
 static void k_string_append_int(KString *target, int64_t value) {
-    char buffer[24];
-    char *end = buffer + sizeof buffer, *p = end;
-    uint64_t magnitude = value < 0 ? 0 - (uint64_t)value : (uint64_t)value;
-    do { *--p = (char)('0' + magnitude % 10); magnitude /= 10; } while (magnitude);
-    if (value < 0) *--p = '-';
+    char buffer[24], *end = buffer + sizeof buffer, *p = k_int_digits(end, value);
     k_string_append_bytes(target, p, (size_t)(end - p));
 }
 static void k_string_append_nat(KString *target, uint64_t value) {
-    char buffer[32];
-    int length = snprintf(buffer, sizeof buffer, "%" PRIu64, value);
-    if (length < 0 || (size_t)length >= sizeof buffer) k_fatal("Nat formatting failed");
-    k_string_append_bytes(target, buffer, (size_t)length);
+    char buffer[24], *end = buffer + sizeof buffer, *p = k_digits(end, value);
+    k_string_append_bytes(target, p, (size_t)(end - p));
 }
 static void k_string_append_bool(KString *target, bool value) {
     if (value) k_string_append_bytes(target, "true", 4);
@@ -1071,15 +1135,7 @@ static void k_string_append_bool(KString *target, bool value) {
 static void k_string_append_double(KString *target, double value) {
     if (isnan(value)) { k_string_append_bytes(target, "nan", 3); return; }
     char buffer[64];
-    locale_t previous = uselocale(k_number_locale());
-    int length = snprintf(buffer, sizeof buffer, "%.17g", value);
-    uselocale(previous);
-    if (length < 0 || (size_t)length + 2 >= sizeof buffer) k_fatal("double formatting failed");
-    if (isfinite(value) && !strchr(buffer, '.') && !strchr(buffer, 'e') && !strchr(buffer, 'E')) {
-        buffer[length++] = '.';
-        buffer[length++] = '0';
-    }
-    k_string_append_bytes(target, buffer, (size_t)length);
+    k_string_append_bytes(target, buffer, k_double_digits(buffer, value));
 }
 
 /* A short pause inside a spin-wait, so a waiting thread wastes less of its core.

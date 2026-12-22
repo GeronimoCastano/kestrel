@@ -276,6 +276,7 @@ fn inferred_void_function_runs_with_mutable_arguments() {
     );
     assert_eq!(output.stdout, b"42\n");
 }
+
 #[test]
 fn primitive_import_cycles_share_function_identities_and_tail_call_groups() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1221,6 +1222,7 @@ print(recursive(5))
         "12\nhello!\n2.5\n10\n15\n"
     );
 }
+
 #[test]
 fn constructor_fields_hold_private_state() {
     prints(
@@ -1258,6 +1260,7 @@ print(b.value())
         "a\n12\n0\n",
     );
 }
+
 #[test]
 fn local_partials_pipes_and_lambdas_execute() {
     prints(
@@ -1273,6 +1276,7 @@ print(addOffset(5))
         "12.0\n12\n",
     );
 }
+
 #[test]
 fn conversion_pipes_execute_and_keep_the_tensor_shape() {
     prints(
@@ -1285,6 +1289,7 @@ print(t.shape())
         "1.0\n[0.0, 0.0]\n[2]\n",
     );
 }
+
 #[test]
 fn pipes_pass_integer_literals_and_tuples_keep_their_conversions() {
     prints(
@@ -1305,6 +1310,7 @@ print(u[1])
         "2.0\n3.0\n3.0\n1\n2\n[0.0, 0.0]\n3\n",
     );
 }
+
 #[test]
 fn strings_copy_reassign_return_and_survive_nested_scopes() {
     prints(
@@ -1328,6 +1334,7 @@ print(f"{{ \u03bb {2.5:.2f} \u007b\u007b }}")
         "Hello, λ\nchanged\nab\nother\n😀\0end\n{ λ 2.50 {{ }\n",
     );
 }
+
 #[test]
 fn short_circuit_and_ieee_double_zero() {
     prints(
@@ -1342,6 +1349,7 @@ print("a" != "b")
         "false\ntrue\nfalse\n-0.0\ntrue\ntrue\n",
     );
 }
+
 #[test]
 fn numeric_loops_break_continue_and_early_return() {
     prints(
@@ -1371,6 +1379,7 @@ print(early(0))
         "14\n7\n9\n",
     );
 }
+
 #[test]
 fn captures_and_constants_are_read_from_the_correct_declaration() {
     prints(
@@ -1383,6 +1392,7 @@ print(captured(2))
         "9\n",
     );
 }
+
 #[test]
 fn numeric_failures_trap_with_the_source_expression() {
     for (expression, message) in [
@@ -1409,6 +1419,7 @@ fn numeric_failures_trap_with_the_source_expression() {
         "0\n-9223372036854775808\n",
     );
 }
+
 #[test]
 fn imports_use_checked_declaration_ids_for_overloads_and_constants() {
     let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
@@ -1436,6 +1447,7 @@ fn imports_use_checked_declaration_ids_for_overloads_and_constants() {
         "14\nok!\n12.0\n2.0\n"
     );
 }
+
 #[test]
 fn erased_collection_cursors_borrow_noncopyable_items() {
     prints(
@@ -1456,6 +1468,7 @@ print(pair(b = mark(2), a = mark(1)))
         "2\n1\n12\n",
     );
 }
+
 #[test]
 fn loop_string_cleanup_handles_continue_break_and_returns() {
     prints(
@@ -1506,6 +1519,7 @@ print(keep(300000, "heap" + " value"))
         "3000000\ntrue\nheap value\n"
     );
 }
+
 #[test]
 fn tail_cycles_refuse_only_borrows_of_a_frame_that_ends() {
     prints(
@@ -1534,6 +1548,7 @@ show("hello" + " world")
         "3\n3\nhello world\nhello world\n",
     );
 }
+
 #[test]
 fn native_assertions_report_both_values_on_failure() {
     prints(
@@ -1569,6 +1584,7 @@ fn classes_and_stored_borrows_compile_without_heap_boxing() {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "4.0\n");
 }
+
 #[test]
 fn class_text_and_debug_fallback_execute_user_methods() {
     let source = format!(
@@ -1577,6 +1593,7 @@ fn class_text_and_debug_fallback_execute_user_methods() {
     );
     prints(&source, "square of side 2.0\nsquare of side 2.0\n");
 }
+
 #[test]
 fn mut_methods_and_mut_arguments_change_their_original_objects() {
     prints(
@@ -1598,6 +1615,7 @@ print(b.current())
         "3\n6\n",
     );
 }
+
 #[test]
 fn returned_class_borrows_and_generic_trait_calls_preserve_identity() {
     prints(
@@ -1619,6 +1637,7 @@ print(a.area())
         "9.0\n4.0\n",
     );
 }
+
 #[test]
 fn owned_class_returns_moves_partial_fields_and_string_cleanup() {
     prints(
@@ -1642,6 +1661,7 @@ print(pair.right.label)
         "left!\nright!\n",
     );
 }
+
 #[test]
 fn inherited_methods_dispatch_to_concrete_overrides() {
     prints(
@@ -1710,6 +1730,7 @@ print(original)
         "large: 3\nsmall: 1\nhello!\nempty\n3\nkept!\nkept!\n",
     );
 }
+
 #[test]
 fn nested_patterns_short_circuit_before_reading_inactive_payloads() {
     prints(
@@ -1728,6 +1749,7 @@ print(select(Wrapped(Number(9))))
         "0\n2\n9\n",
     );
 }
+
 #[test]
 fn option_otherwise_and_guards_only_execute_when_reached() {
     prints(
@@ -1751,6 +1773,7 @@ print(unwrap(Some(5)))
         "0\n8\n8\n-1\n5\n",
     );
 }
+
 #[test]
 fn automatic_recursive_enum_boxes_are_destroyed_without_native_stack_growth() {
     prints(
@@ -1763,6 +1786,7 @@ print(match value { End => 0, Link(_) => 1, })
         "1\n",
     );
 }
+
 #[test]
 fn typed_errors_propagate_and_widen_to_the_open_error_root() {
     let source = format!(
@@ -1776,6 +1800,7 @@ print(match total("ok", "ok") {{ Parse(msg) => "bad", n => n.text(), _ => "other
     );
     prints(&source, "0\n42\nparse: \n84\n");
 }
+
 #[test]
 fn annotated_union_bindings_and_void_success_values_have_tagged_layouts() {
     prints(
@@ -1823,6 +1848,7 @@ print(field.area())
         "9.0\n16.0\n2.0\n25.0\n",
     );
 }
+
 #[test]
 fn immutable_class_script_captures_are_borrowed_by_named_functions() {
     prints(
@@ -2137,6 +2163,7 @@ print(match increment(m) { n => n.text(), _ => "error", })
         "1\nreentrant\n2\n",
     );
 }
+
 #[test]
 fn closed_channels_drain_and_failed_sends_release_owned_payloads() {
     prints(
@@ -2154,6 +2181,7 @@ print(match ch.receive() { Some(item) => item.name, None => "empty", })
         "closed\nkept!\nempty\n",
     );
 }
+
 #[test]
 fn atomic_numeric_operations_are_shared_effects_and_check_overflow() {
     prints(
@@ -2177,6 +2205,7 @@ print(d.load())
         "4\n4\ntrue\nfalse\noverflow\n9223372036854775807\n1.5\n2.0\ntrue\n4.0\n",
     );
 }
+
 #[test]
 fn files_read_write_blank_lines_eof_and_early_return() {
     let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
@@ -2279,6 +2308,7 @@ print(match narrow({path}) {{ Failed(text) => text, value => value, _ => "other"
         "Cio\nCCio\nCprimary\nCnarrow\n"
     );
 }
+
 #[test]
 fn owned_resources_release_in_reverse_local_and_field_declaration_order() {
     let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
@@ -2375,6 +2405,7 @@ print(view.label)
         "[4.0, 6.0]\n[6.0, 9.0]\n[6.0, 9.0]\n[2.0, 4.0, 6.0]\ntrue\ntrue\nfalse\ntwo\none\ntwo\ntemporary\n",
     );
 }
+
 #[test]
 fn literal_string_split_preserves_empty_pieces_and_splits_unicode_scalars() {
     prints(
@@ -2424,6 +2455,7 @@ print(done.load())
         "first\n2\nbody\n2\n",
     );
 }
+
 #[test]
 fn generic_comparison_and_atomic_double_comparison_keep_the_confirmed_ordering() {
     prints(
@@ -2499,6 +2531,7 @@ print(total)
         "owned\nborrowed\nfreshborrowed\nownedborrowed\n18\n",
     );
 }
+
 #[test]
 fn persistent_maps_keep_old_values_first_equal_keys_and_borrowed_payloads() {
     let source = format!(
@@ -2534,6 +2567,7 @@ print(match view {Some(item)=>item.label,None=>"none",})
         "old!\nnew!\ntemporary!\n",
     );
 }
+
 #[test]
 fn maps_grow_copy_values_and_mutate_through_explicit_mut_parameters() {
     prints(
@@ -2581,6 +2615,7 @@ print(Item(true).label)
         "1\n2\nkept!\n",
     );
 }
+
 #[test]
 fn recursive_enum_back_edges_and_owned_option_class_trees_are_boxed() {
     prints(
@@ -2687,6 +2722,7 @@ print(box(41).text())
         "7.0\n1.0\n9.0\n13.0\n1.0\n3.0\nlabel:ab\nlabel:c\n41\n"
     );
 }
+
 #[test]
 fn sealed_traits_dispatch_with_a_switch_and_boxes_reach_through_parameters() {
     let source = r#"
@@ -2731,6 +2767,7 @@ print(eval(Add(box(Num(2)), box(Add(box(Num(3)), box(Num(4)))))))
     );
     assert_no_leaks(&binary);
 }
+
 #[test]
 fn mut_receivers_change_the_object_behind_a_trait_object() {
     prints(
@@ -2820,6 +2857,7 @@ box!-hello z
     );
     assert_no_leaks(&binary);
 }
+
 #[test]
 fn mutating_closures_run_through_mut_parameters_and_reassigned_function_variables() {
     prints(
@@ -2983,6 +3021,7 @@ fn python_available(module: &str) -> bool {
             .output()
             .is_ok_and(|o| o.status.success())
 }
+
 #[test]
 fn python_values_cross_the_boundary_by_copy_and_are_checked_when_they_return() {
     if !python_available("json") {
@@ -3052,6 +3091,7 @@ tasks done
 ",
     );
 }
+
 #[test]
 fn numpy_results_follow_the_expected_type() {
     if !python_available("numpy") {
@@ -6715,6 +6755,258 @@ print(points[99].x)
     );
 }
 
+// `place = place + piece` and `place = place.put(...)` grow the place in storage. These pin the
+// results a rebuilt value gives, for the ways an operand can read or change the place.
+#[test]
+fn growing_a_field_keeps_what_another_name_reads() {
+    prints(
+        r#"class P { public var out : String
+    public var l : List[String]
+    public var n : List[List[Int]]
+    new() { this.out = "a"
+        this.l = ["a"]
+        this.n = [[1]] }
+    public mut function grow() : String { this.out = this.out + "G"
+        this.l = this.l + ["G"]
+        "g" }
+}
+class Q { public var p : P
+    new() { this.p = P() }
+    public mut function through() : void {
+        let r := this.p
+        this.p.out = this.p.out + "x" + r.out + r.out
+        let q := this.p
+        this.p.l = this.p.l + ["x"] + q.l + q.l
+        let t := this.p
+        this.p.n = this.p.n + [[2]] + t.n + t.n
+    }
+    public mut function spaced() : void {
+        this.p.out = this.p.out + "y" + this . p . out + (this.p).out
+        this.p.l = this.p.l + ["y"] + this . p . l + (this.p).l
+        this.p.l = this.p.l + this.p.l
+    }
+}
+let mut q := Q()
+q.through()
+q.spaced()
+print(q.p.out)
+print(q.p.l)
+print(q.p.n)
+"#,
+        r#"axaayaxaaaxaa
+[a, x, a, a, y, a, x, a, a, a, x, a, a, a, x, a, a, y, a, x, a, a, a, x, a, a]
+[[1], [2], [1], [1]]
+"#,
+    );
+}
+
+#[test]
+fn growing_a_field_keeps_nested_values_and_snapshots() {
+    prints(
+        r#"class Inner { public var names : List[String]
+    public var out : String
+    public var sep : String
+    new() { this.names = []
+        this.out = ""
+        this.sep = "," }
+    public function indent() : String = this.sep + " "
+    public mut function add(n : String) : void {
+        this.names = this.names + [n] + [n + "!"]
+        this.out = this.out + n + this.sep + this.indent() + n.length().text()
+    }
+    public mut function odd() : void {
+        this.out = this.out + this.out
+        this.names = this.names + this.names + [this.out] + this.names
+        this.out = (this.out + "x") + this.names.length().text()
+    }
+    public mut function pop() : String { this.out = this.out + "P"
+        "q" }
+    public mut function mix() : void { this.out = this.out + this.pop() + this.pop() }
+}
+class Outer { public var inner : Inner
+    public var rows : List[List[Int]]
+    new() { this.inner = Inner()
+        this.rows = [] }
+    public mut function go() : void {
+        this.inner.names = this.inner.names + ["deep"]
+        this.inner.out = this.inner.out + "deep" + this.inner.sep
+        this.rows = this.rows + [[1, 2]]
+        let kept := this.rows
+        this.rows = this.rows + [[3]] + kept
+        this.rows = this.rows + this.rows
+    }
+}
+let mut o := Outer()
+o.go()
+o.inner.add("a")
+let before := o.inner.names
+let text := o.inner.out
+o.inner.add("b")
+o.inner.odd()
+o.inner.mix()
+print(before)
+print(text)
+print(o.inner.names)
+print(o.inner.out)
+print(o.rows)
+function grow(xs : List[Int]) : List[Int] {
+    let mut out := xs
+    out = out + [1]
+    let snap := out
+    out = out + [2] + [3]
+    out = out + snap + [out.length()]
+    for (x in snap) { if x == 1 { out = out + [x + 100] } }
+    out = out + [y * 2 for y in out]
+    out
+}
+let base := [7, 8]
+print(grow(base))
+print(base)
+let mut maps : List[Map[String, Int]] = []
+for (i in range(3)) { maps = maps + [Map("k" => i)] }
+print(maps.length())
+let mut pairs : List[(Int, String)] = []
+for (i in range(20)) { pairs = pairs + [(i, i.text())] }
+let first := pairs[0]
+for (i in range(20)) { pairs = pairs + [(i, i.text())] }
+print(first)
+print(pairs)
+"#,
+        r#"[deep, a, a!]
+deep,a,, 1
+[deep, a, a!, b, b!, deep, a, a!, b, b!, deep,a,, 1b,, 1deep,a,, 1b,, 1, deep, a, a!, b, b!]
+deep,a,, 1b,, 1deep,a,, 1b,, 1x16qq
+[[1, 2], [3], [1, 2], [1, 2], [3], [1, 2]]
+[7, 8, 1, 2, 3, 7, 8, 1, 5, 101, 14, 16, 2, 4, 6, 14, 16, 2, 10, 202]
+[7, 8]
+3
+(0, 0)
+[(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15), (16, 16), (17, 17), (18, 18), (19, 19), (0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15), (16, 16), (17, 17), (18, 18), (19, 19)]
+"#,
+    );
+}
+
+#[test]
+fn a_call_that_changes_a_field_runs_before_or_after_as_written() {
+    prints(
+        r#"class P { public var out : String
+    public var l : List[String]
+    new() { this.out = "a"
+        this.l = ["a"] }
+    public mut function grow() : String { this.out = this.out + "G"
+        this.l = this.l + ["G"]
+        "g" }
+}
+function via(mut a : P, mut b : P) : void {
+    a.out = a.out + b.grow()
+    a.l = a.l + [b.grow()]
+}
+let mut p := P()
+let mut r := P()
+via(p, r)
+r = P()
+p.l = p.l + [p.grow()]
+p.out = p.out + p.grow()
+print(p.out)
+print(p.l)
+"#,
+        r#"agGg
+[a, g, g, G]
+"#,
+    );
+}
+
+#[test]
+fn map_updates_in_place_keep_snapshots_and_argument_order() {
+    prints(
+        r#"class Reg { public var m : Map[String, Int]
+    public var s : Set[Int]
+    public var l : Map[Int, List[Int]]
+    new() { this.m = Map()
+        this.s = Set()
+        this.l = Map() }
+    public function size() : Int = this.m.length()
+    public mut function bump() : Int { this.m = this.m.put("bump", 1)
+        this.m.length() }
+    public mut function go(i : Int) : void {
+        this.m = this.m.put(i.text(), i * 2)
+        this.m = this.m.put("n", this.m.length()).put("z", i).remove("3")
+        this.m = this.m.put("size", this.size())
+        this.m = this.m.put("b", this.bump()).put("c", this.bump())
+        this.m = this.m.put("d", 1).put("e", this.m.length())
+        this.s = this.s.add(i).add(i + 1)
+        this.l = this.l.put(i % 3, this.l.get(i % 3) ?? [])
+    }
+}
+let mut r := Reg()
+r.go(1)
+let snap := r.m
+for (i in range(12)) { r.go(i) }
+print(snap)
+print(r.m)
+print(r.s)
+print(r.l)
+function f() : Map[Int, Int] {
+    let mut m : Map[Int, Int] = Map(0 => 0)
+    function bump(i : Int) : Int { m = m.put(100 + i, i)
+        i }
+    m = m.put(1, bump(1))
+    m = m.put(bump(2), 2).put(3, bump(3))
+    let mut n := 0
+    let g := () => { m = m.put(200 + n, n)
+        n = n + 1
+        n }
+    m = m.put(5, g())
+    let mut log : List[Int] = []
+    let h := (x : Int) => { log = log + [x]
+        m = m.put(x, log.length()) }
+    h(40)
+    h(41)
+    m.put(999, log.length())
+}
+print(f())
+"#,
+        r#"Map(e => 6, c => 5, b => 5, n => 1, size => 3, z => 1, d => 1, 1 => 2)
+Map(1 => 2, 11 => 22, c => 19, 2 => 4, 5 => 10, b => 19, size => 18, 7 => 14, z => 11, 8 => 16, 6 => 12, 9 => 18, 0 => 0, n => 18, 4 => 8, d => 1, 10 => 20, e => 18)
+Set(0, 1, 8, 2, 6, 11, 3, 4, 7, 9, 10, 5, 12)
+Map(0 => [], 2 => [], 1 => [])
+Map(0 => 0, 1 => 1, 2 => 2, 3 => 3, 5 => 1, 40 => 1, 41 => 2, 999 => 2)
+"#,
+    );
+}
+
+#[test]
+fn a_local_function_cannot_change_a_string_or_list_midway() {
+    prints(
+        r#"function f() : List[Int] {
+    let mut s := [0]
+    function bump(i : Int) : Int {
+        s = s + [9]
+        i
+    }
+    s = s + [bump(1)]
+    s = s + [x for x in [4, 5].map(bump)]
+    let g := () => { s = s + [8]
+        2 }
+    s = s + [3]
+    s
+}
+print(f())
+function t() : String {
+    let mut s := "a"
+    function bump() : String { s = s + "b"
+        "c" }
+    for (i in range(2)) { s = s + "." + bump() + "-" }
+    s
+}
+print(t())
+"#,
+        r#"[0, 1, 4, 5, 3]
+a.c-.c-
+"#,
+    );
+}
+
 #[test]
 fn join_index_and_prepend_work_on_lists_and_arrays() {
     prints(
@@ -9244,6 +9536,7 @@ print((radians(4) - radians(1)).radians)
     );
     assert_eq!(output.stdout, b"250.0\n90.0\n3.0\n");
 }
+
 #[test]
 fn a_changing_name_that_starts_as_a_borrow_keeps_each_new_value_alive() {
     // `cursor` borrows the parameter at first. Each assignment stores an owned value

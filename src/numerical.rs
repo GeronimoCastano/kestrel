@@ -6,7 +6,10 @@ use crate::{
     syntax::SyntaxKind as K,
     types::{FunctionType, Passing, Type},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub(crate) const UNARY: &[&str] = &[
     "exp", "expm1", "log", "log1p", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan",
@@ -120,7 +123,7 @@ fn class(
     env.names.insert(name.into(), full.clone());
     env.definitions.insert(
         full,
-        Definition {
+        Arc::new(Definition {
             kind: K::Class,
             sealed: true,
             record: false,
@@ -160,8 +163,8 @@ fn class(
                     )
                 })
                 .collect(),
-            file: format!("<{module}>"),
-        },
+            file: format!("<{module}>").into(),
+        }),
     );
 }
 fn method(
@@ -182,7 +185,7 @@ fn method(
     if name == "sample" {
         f.parameters[0].passing = Passing::Mut;
     }
-    let definition = env.definitions.get_mut(&full).unwrap();
+    let definition = Arc::make_mut(env.definitions.get_mut(&full).unwrap());
     definition.methods.entry(name.into()).or_default().push(f);
     definition
         .member_visibility

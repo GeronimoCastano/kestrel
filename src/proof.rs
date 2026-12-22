@@ -18,6 +18,7 @@ use crate::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    sync::Arc,
 };
 #[path = "proof_bounds.rs"]
 mod bounds;
@@ -1246,24 +1247,83 @@ fn small_term(term: &Term) -> bool {
 /// Checked, first-order function bodies. Private helper bodies can be unfolded
 /// through a public function, but are not added to an importer's visible names.
 /// Checked theorems travel the same way; an importer sees only those its imports name.
+/// Facts by declaration. Every module holds the facts of everything it imports,
+/// so the modules share each fact and only the tables of references are copied.
+#[derive(Clone, Debug)]
+pub(crate) struct Table<V>(BTreeMap<DeclarationId, Arc<V>>);
+
+impl<V> Default for Table<V> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+impl<V> Table<V> {
+    pub fn get(&self, id: &DeclarationId) -> Option<&V> {
+        self.0.get(id).map(|value| &**value)
+    }
+    pub fn contains_key(&self, id: &DeclarationId) -> bool {
+        self.0.contains_key(id)
+    }
+    pub fn insert(&mut self, id: DeclarationId, value: V) {
+        self.0.insert(id, Arc::new(value));
+    }
+    pub fn remove(&mut self, id: &DeclarationId) {
+        self.0.remove(id);
+    }
+    pub fn keys(&self) -> impl Iterator<Item = &DeclarationId> {
+        self.0.keys()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (&DeclarationId, &V)> {
+        self.0.iter().map(|(id, value)| (id, &**value))
+    }
+    /// Takes every fact in `other`. Most are already here, by way of another
+    /// import of the same module.
+    fn extend(&mut self, other: &Self) {
+        for (id, value) in &other.0 {
+            match self.0.get_mut(id) {
+                Some(known) if Arc::ptr_eq(known, value) => {}
+                Some(known) => *known = value.clone(),
+                None => {
+                    self.0.insert(id.clone(), value.clone());
+                }
+            }
+        }
+    }
+}
+impl<V: Clone> Table<V> {
+    fn get_mut(&mut self, id: &DeclarationId) -> Option<&mut V> {
+        self.0.get_mut(id).map(Arc::make_mut)
+    }
+}
+impl<V> std::ops::Index<&DeclarationId> for Table<V> {
+    type Output = V;
+    fn index(&self, id: &DeclarationId) -> &V {
+        &self.0[id]
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Definitions {
-    signatures: BTreeMap<DeclarationId, Signature>,
-    constraints: BTreeMap<DeclarationId, Vec<(Type, Type)>>,
-    functions: BTreeMap<DeclarationId, Definition>,
-    opaque: BTreeMap<DeclarationId, String>,
-    theorems: BTreeMap<DeclarationId, Exported>,
+    signatures: Table<Signature>,
+    constraints: Table<Vec<(Type, Type)>>,
+    functions: Table<Definition>,
+    opaque: Table<String>,
+    theorems: Table<Exported>,
 }
 impl Definitions {
     pub fn extend(&mut self, other: &Self) {
-        self.signatures.extend(other.signatures.clone());
-        self.constraints.extend(other.constraints.clone());
-        self.functions.extend(other.functions.clone());
-        self.opaque.extend(other.opaque.clone());
-        self.theorems.extend(other.theorems.clone());
+        self.signatures.extend(&other.signatures);
+        self.constraints.extend(&other.constraints);
+        self.functions.extend(&other.functions);
+        self.opaque.extend(&other.opaque);
+        self.theorems.extend(&other.theorems);
     }
     pub(crate) fn hide_cycle_files(&mut self, files: &BTreeSet<String>) {
-        for id in self.signatures.keys().filter(|id| files.contains(&id.file)) {
+        for id in self
+            .signatures
+            .keys()
+            .filter(|id| files.contains(id.file.as_str()))
+        {
             self.functions.remove(id);
             self.opaque.insert(
                 id.clone(),
@@ -1283,8 +1343,8 @@ pub(crate) struct Exported {
 
 /// Normalizes terms against the module's unfoldable functions.
 pub(crate) struct Reducer<'a> {
-    pub functions: &'a BTreeMap<DeclarationId, Definition>,
-    definitions: &'a BTreeMap<String, crate::checker::Definition>,
+    pub functions: &'a Table<Definition>,
+    definitions: &'a BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
     pub fuel: usize,
     pub fresh: usize,
 }
@@ -1876,7 +1936,7 @@ pub(crate) struct Dispatch {
 fn class_as_supertype(
     mut current: Type,
     target_id: &str,
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> Option<Type> {
     for _ in 0..96 {
         let (id, args) = Kernel::class_type(&current)?;
@@ -1913,7 +1973,7 @@ fn specialize_method(
     signature: &crate::types::FunctionType,
     owner: &str,
     receiver: &Type,
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> Option<crate::types::FunctionType> {
     let definition = definitions.get(owner)?;
     let (found_owner, args) = Kernel::class_type(receiver)?;
@@ -1934,7 +1994,7 @@ fn specialize_method(
 
 fn overridden_by(
     dispatch: &Dispatch,
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> Option<String> {
     let (target_id, target_args) = Kernel::class_type(&dispatch.receiver)?;
     let normalized_receiver = Type::Named(target_id.to_owned(), target_args.to_vec());
@@ -2044,7 +2104,7 @@ fn overridden_by(
 
 fn trait_method_default(
     id: &DeclarationId,
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> bool {
     definitions.values().any(|definition| {
         definition.kind == K::Trait
@@ -2056,7 +2116,7 @@ fn trait_method_default(
 fn trait_method_signature<'a>(
     id: &DeclarationId,
     name: &str,
-    definitions: &'a BTreeMap<String, crate::checker::Definition>,
+    definitions: &'a BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> Option<&'a crate::types::FunctionType> {
     definitions.values().find_map(|definition| {
         (definition.kind == K::Trait)
@@ -2073,7 +2133,7 @@ fn concrete_trait_method(
     receiver: &Type,
     trait_method: &DeclarationId,
     name: &str,
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> Option<(DeclarationId, crate::types::FunctionType)> {
     let contract = trait_method_signature(trait_method, name, definitions)?;
     let argument_count = contract.parameters.len();
@@ -2162,12 +2222,12 @@ fn own_field_names(definition: &crate::checker::Definition) -> Vec<String> {
 fn concrete_field_path(
     ty: &Type,
     field: &str,
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> Option<(Vec<usize>, Type)> {
     fn find(
         ty: &Type,
         field: &str,
-        definitions: &BTreeMap<String, crate::checker::Definition>,
+        definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
         depth: usize,
     ) -> Option<(Vec<usize>, Type)> {
         if depth >= 96 {
@@ -2210,7 +2270,7 @@ fn concrete_receiver_projection(
     suffix: &str,
     receiver: &Type,
     value: &Term,
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> Option<Term> {
     let mut current = receiver.clone();
     let mut path = vec![];
@@ -2226,8 +2286,8 @@ fn specialize_trait_calls(
     term: &Term,
     receiver: &Type,
     receiver_value: Option<&Term>,
-    functions: &BTreeMap<DeclarationId, Definition>,
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    functions: &Table<Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> Term {
     match term {
         Term::Call {
@@ -2383,7 +2443,7 @@ fn specialize_trait_calls(
 /// in a loaded program, including classes hidden from a module's imports.
 pub(crate) fn dispatch_override_error(
     dispatches: &[Dispatch],
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
     span: Span,
 ) -> Option<Diagnostic> {
     dispatches.iter().find_map(|dispatch| {
@@ -2413,9 +2473,12 @@ impl Scope {
     fn get(&self, name: &str) -> Option<&(String, Term, Type)> {
         self.terms.iter().rev().find(|(n, _, _)| n == name)
     }
+    fn bind(&mut self, name: &str, term: Term, ty: Type) {
+        self.terms.push((name.to_owned(), term, ty));
+    }
     fn with(&self, name: &str, term: Term, ty: Type) -> Scope {
         let mut next = self.clone();
-        next.terms.push((name.to_owned(), term, ty));
+        next.bind(name, term, ty);
         next
     }
 }
@@ -2451,14 +2514,14 @@ pub(crate) struct Kernel<'a> {
     /// share a span, so only callable nodes belong in this index.
     local_nodes: BTreeMap<Span, &'a Node>,
     /// Every free function of this module: name, parameter names and types, result.
-    signatures: BTreeMap<DeclarationId, Signature>,
-    constraints: BTreeMap<DeclarationId, Vec<(Type, Type)>>,
+    signatures: Table<Signature>,
+    constraints: Table<Vec<(Type, Type)>>,
     /// The owning class for each instance method. Its synthetic receiver fields
     /// are passed along when the method term is unfolded.
     method_infos: BTreeMap<DeclarationId, MethodInfo>,
-    pub functions: BTreeMap<DeclarationId, Definition>,
+    pub functions: Table<Definition>,
     /// Why a function cannot be unfolded, for the message when a theorem names it.
-    opaque: BTreeMap<DeclarationId, String>,
+    opaque: Table<String>,
     /// Functions declared with `opaque function`. A theorem may name them; the
     /// kernel never unfolds them.
     declared_opaque: BTreeSet<DeclarationId>,
@@ -2466,7 +2529,7 @@ pub(crate) struct Kernel<'a> {
     pub theorems: BTreeMap<String, Theorem>,
     simp_theorems: Vec<String>,
     /// Checked theorems by declaration: those imported, then this module's own.
-    exported: BTreeMap<DeclarationId, Exported>,
+    exported: Table<Exported>,
     /// Functions whose every call is defined, so a proof need not unfold them to check.
     total: BTreeSet<DeclarationId>,
     /// Functions every call of which is defined over the integers and naturals:
@@ -3078,7 +3141,7 @@ impl<'a> Kernel<'a> {
             } else {
                 Term::Var(name.clone())
             };
-            scope = scope.with(name, value, ty.clone());
+            scope.bind(name, value, ty.clone());
         }
         let mut definition_params = params
             .iter()
@@ -3087,7 +3150,7 @@ impl<'a> Kernel<'a> {
         for (name, ty) in &params {
             if self.plain_class(ty).is_ok() {
                 for (projected, projected_type, _) in self.projection_specs(ty, name) {
-                    scope = scope.with(&projected, Term::Var(projected.clone()), projected_type);
+                    scope.bind(&projected, Term::Var(projected.clone()), projected_type);
                     definition_params.push(projected);
                 }
             }
@@ -3216,13 +3279,13 @@ impl<'a> Kernel<'a> {
             } else {
                 Term::Var(name.clone())
             };
-            scope = scope.with(name, value, ty.clone());
+            scope.bind(name, value, ty.clone());
             definition_params.push(name.clone());
         }
         for (name, ty) in &params {
             if self.plain_class(ty).is_ok() {
                 for (projected, projected_type, _) in self.projection_specs(ty, name) {
-                    scope = scope.with(&projected, Term::Var(projected.clone()), projected_type);
+                    scope.bind(&projected, Term::Var(projected.clone()), projected_type);
                     definition_params.push(projected);
                 }
             }
@@ -3234,7 +3297,7 @@ impl<'a> Kernel<'a> {
             .zip(type_args.iter().cloned())
             .collect::<BTreeMap<_, _>>();
         let receiver = result.clone();
-        scope = scope.with("this", Term::Var("this".into()), receiver.clone());
+        scope.bind("this", Term::Var("this".into()), receiver.clone());
         let Some(body) = node.child(K::Block) else {
             self.opaque.insert(span, "it has no body".into());
             return;
@@ -3247,7 +3310,7 @@ impl<'a> Kernel<'a> {
                     Ok(Some(value)) => {
                         evaluated.push(value.clone());
                         assigned.insert(field.clone(), value.clone());
-                        scope = scope.with(&format!("this.{field}"), value, field_type);
+                        scope.bind(&format!("this.{field}"), value, field_type);
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -3267,7 +3330,7 @@ impl<'a> Kernel<'a> {
             for (name, ty) in &params {
                 let value = Term::Var(name.clone());
                 assigned.insert(name.clone(), value.clone());
-                scope = scope.with(&format!("this.{name}"), value, ty.clone());
+                scope.bind(&format!("this.{name}"), value, ty.clone());
             }
         }
         let mut parent_value = None;
@@ -3327,7 +3390,7 @@ impl<'a> Kernel<'a> {
                 ) {
                     Ok((value, ty)) => {
                         evaluated.push(value.clone());
-                        scope = scope.with(&name, value, ty);
+                        scope.bind(&name, value, ty);
                         continue;
                     }
                     Err(error) => {
@@ -3349,11 +3412,7 @@ impl<'a> Kernel<'a> {
                     return;
                 };
                 let field = self.text(field_node).to_owned();
-                let Some((_, field_type)) = self
-                    .own_class_fields(&receiver)
-                    .ok()
-                    .and_then(|fs| fs.into_iter().find(|(name, _)| name == &field))
-                else {
+                let Some(field_type) = self.own_class_field(&receiver, &field) else {
                     self.opaque
                         .insert(span, format!("field `{field}` has no checked type"));
                     return;
@@ -3367,7 +3426,7 @@ impl<'a> Kernel<'a> {
                     Ok((value, _)) => {
                         evaluated.push(value.clone());
                         assigned.insert(field.clone(), value.clone());
-                        scope = scope.with(&format!("this.{field}"), value, field_type);
+                        scope.bind(&format!("this.{field}"), value, field_type);
                         continue;
                     }
                     Err(error) => {
@@ -3396,11 +3455,7 @@ impl<'a> Kernel<'a> {
                     return;
                 }
                 let field = self.text(&lhs.children[1]).to_owned();
-                let Some((_, field_type)) = self
-                    .own_class_fields(&receiver)
-                    .ok()
-                    .and_then(|fs| fs.into_iter().find(|(name, _)| name == &field))
-                else {
+                let Some(field_type) = self.own_class_field(&receiver, &field) else {
                     self.opaque
                         .insert(span, format!("field `{field}` has no checked type"));
                     return;
@@ -3409,7 +3464,7 @@ impl<'a> Kernel<'a> {
                     Ok((value, _)) => {
                         evaluated.push(value.clone());
                         assigned.insert(field.clone(), value.clone());
-                        scope = scope.with(&format!("this.{field}"), value, field_type);
+                        scope.bind(&format!("this.{field}"), value, field_type);
                         continue;
                     }
                     Err(error) => {
@@ -4481,7 +4536,7 @@ impl<'a> Kernel<'a> {
                         );
                     }
                     evaluated.push(value.clone());
-                    inner = inner.with(self.text(pattern), value, vty);
+                    inner.bind(self.text(pattern), value, vty);
                 }
                 let (mut result, ty) = self.term(last, expected, &inner)?;
                 // Substitution alone loses an unused binding's checked work.
@@ -4899,7 +4954,7 @@ impl<'a> Kernel<'a> {
             .map(|function| *function.result.clone());
         let mut inner = scope.clone();
         for (name, ty) in &params {
-            inner = inner.with(name, Term::Var(name.clone()), ty.clone());
+            inner.bind(name, Term::Var(name.clone()), ty.clone());
         }
         let (body, body_type) = self.term(body_node, result_expected.as_ref(), &inner)?;
         let ty = Type::Function(crate::types::FunctionType {
@@ -5523,7 +5578,7 @@ impl<'a> Kernel<'a> {
             K::PatternName => {
                 let name = self.text(node).to_owned();
                 let unique = self.fresh(&name);
-                *scope = scope.with(&name, Term::Var(unique.clone()), ty.clone());
+                scope.bind(&name, Term::Var(unique.clone()), ty.clone());
                 Ok(Pat::Bind(unique))
             }
             K::PatternLiteral => {
@@ -5663,10 +5718,7 @@ impl<'a> Kernel<'a> {
 /// only to such functions or, structurally, to themselves. Unfoldable functions
 /// never call each other in a cycle, so removing failures until nothing changes
 /// leaves exactly these.
-fn total_functions(
-    functions: &BTreeMap<DeclarationId, Definition>,
-    math: bool,
-) -> BTreeSet<DeclarationId> {
+fn total_functions(functions: &Table<Definition>, math: bool) -> BTreeSet<DeclarationId> {
     fn safe(t: &Term, me: &DeclarationId, total: &BTreeSet<DeclarationId>, math: bool) -> bool {
         let all = |ts: &[Term]| ts.iter().all(|t| safe(t, me, total, math));
         match t {
@@ -6391,7 +6443,7 @@ impl Kernel<'_> {
             // Keep projections as operations on the binder itself. This lets
             // substitution at a theorem citation replace the whole class value
             // (and its fields together) without leaving free `x.field` names.
-            inner = inner.with(&name, Term::Var(name.clone()), ty.clone());
+            inner.bind(&name, Term::Var(name.clone()), ty.clone());
             bound.push((name, ty));
         }
         let mut result = self.prop(body, &inner)?;
@@ -6964,6 +7016,26 @@ impl Kernel<'_> {
             .collect())
     }
 
+    /// The type of one field, as `own_class_fields` lists it.
+    fn own_class_field(&self, ty: &Type, field: &str) -> Option<Type> {
+        let (id, args) = Self::class_type(ty)?;
+        let definition = self.checked.environment.definitions.get(id)?;
+        if definition.kind != K::Class || definition.parameters.len() != args.len() {
+            return None;
+        }
+        let ty = definition.fields.get(field)?;
+        if args.is_empty() {
+            return Some(ty.clone());
+        }
+        let substitutions = definition
+            .parameters
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        Some(ty.replace_parameters(&substitutions))
+    }
+
     fn class_field_path(&self, ty: &Type, field: &str) -> Result<(Vec<usize>, Type), String> {
         let Some((id, args)) = Self::class_type(ty) else {
             return Err(format!("{ty} is not a class value"));
@@ -7157,7 +7229,7 @@ impl Kernel<'_> {
                         let (location, detail) = reason
                             .split_once(": ")
                             .map(|(location, detail)| (location.to_owned(), detail.to_owned()))
-                            .unwrap_or_else(|| (id.file.clone(), reason));
+                            .unwrap_or_else(|| (id.file.to_string(), reason));
                         return Err(format!("constructor at {location} is unreadable: {detail}"));
                     }
                 }
@@ -7337,11 +7409,7 @@ impl Kernel<'_> {
         }) else {
             return Ok(None);
         };
-        let Some((_, field_type)) = self
-            .own_class_fields(ty)
-            .ok()
-            .and_then(|fields| fields.into_iter().find(|(name, _)| name == field))
-        else {
+        let Some(field_type) = self.own_class_field(ty, field) else {
             return Ok(None);
         };
         self.term(initializer, Some(&field_type), scope)

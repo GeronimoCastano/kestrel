@@ -409,7 +409,7 @@ impl Snapshot {
 
     fn file_of(&self, declared: Option<Declared<'_>>) -> Option<String> {
         let file = &declared?.parsed.source.name;
-        (*file != self.module.parsed.source.name).then(|| file.clone())
+        (*file != self.module.parsed.source.name).then(|| file.to_string())
     }
 
     /// The functions a callee written as `name` or `receiver.name` can reach,

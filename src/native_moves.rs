@@ -168,8 +168,10 @@ fn rhs(rhs: &Rhs, path: &LoopPath, uses: &mut Uses) {
                 atom(a, uses);
             }
         }
-        Rhs::StringAppend(slot, a) | Rhs::StringAppendText(slot, _, a) => {
-            mention(*slot, uses);
+        Rhs::StringAppend(place, a)
+        | Rhs::StringAppendText(place, _, a)
+        | Rhs::ListExtend(_, place, a) => {
+            atom(place, uses);
             atom(a, uses);
         }
         Rhs::Cast(_, inner) => self::rhs(inner, path, uses),

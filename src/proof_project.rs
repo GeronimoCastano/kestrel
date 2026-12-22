@@ -44,7 +44,7 @@ pub(crate) fn check_project_dispatches(modules: &mut [crate::modules::ModuleChec
         ) {
             module.checked.diagnostics.push(error);
         }
-        for (id, exported) in &module.checked.environment.proofs.theorems {
+        for (id, exported) in module.checked.environment.proofs.theorems.iter() {
             if id.file != module.parsed.source.name || exported.theorem.dispatches.is_empty() {
                 continue;
             }

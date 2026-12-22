@@ -457,11 +457,10 @@ pub(crate) fn proof_or_fixes(source: &SourceFile, node: &Node, missing: &[&str])
 
 fn plain_type(ty: &Type, parameters: &[String]) -> bool {
     let mut plain = true;
-    ty.map(&mut |part| {
+    ty.visit(&mut |part| {
         if let Type::Parameter(name) = part {
             plain &= parameters.contains(name);
         }
-        None
     });
     plain
 }

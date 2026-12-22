@@ -112,7 +112,11 @@ pub(crate) fn check(
         source: &parsed.source,
         checked,
         module,
-        types: checked.expression_types.iter().cloned().collect(),
+        types: checked
+            .expression_types
+            .iter()
+            .map(|(span, ty)| (*span, ty))
+            .collect(),
         constants: BTreeMap::new(),
         local: BTreeMap::new(),
         facts: vec![],
@@ -168,7 +172,7 @@ struct Pass<'a> {
     source: &'a SourceFile,
     checked: &'a Checked,
     module: &'a str,
-    types: BTreeMap<Span, Type>,
+    types: BTreeMap<Span, &'a Type>,
     constants: BTreeMap<String, Term>,
     local: BTreeMap<Key, Vec<Requirement>>,
     /// Conditions known to hold at the current point.
@@ -306,7 +310,7 @@ impl Pass<'_> {
         match node.kind {
             K::Group if node.children.len() == 1 => self.term(&node.children[0]),
             K::Literal => {
-                if self.types.get(&node.span) == Some(&Type::named("Nat")) {
+                if self.types.get(&node.span).copied() == Some(&Type::named("Nat")) {
                     self.text(node)
                         .replace('_', "")
                         .parse()
@@ -318,9 +322,11 @@ impl Pass<'_> {
             }
             K::Name => {
                 let text = self.text(node);
-                if text == "Zero" && self.types.get(&node.span) == Some(&Type::named("Nat")) {
+                if text == "Zero"
+                    && self.types.get(&node.span).copied() == Some(&Type::named("Nat"))
+                {
                     Term::Nat(0)
-                } else if let Some(Type::Named(ty, _)) = self.types.get(&node.span)
+                } else if let Some(Type::Named(ty, _)) = self.types.get(&node.span).copied()
                     && self
                         .checked
                         .environment
@@ -442,7 +448,7 @@ impl Pass<'_> {
                             ..
                         } => {
                             let case = name.rsplit('.').next().unwrap_or(name);
-                            match self.types.get(&node.span) {
+                            match self.types.get(&node.span).copied() {
                                 Some(Type::Named(ty, _))
                                     if ty == "Nat" && case == "Succ" && args.len() == 1 =>
                                 {
@@ -519,7 +525,7 @@ impl Pass<'_> {
         }
         if let Some(body) = function_body(node) {
             self.walk(body);
-            if self.types.get(&body.span) != Some(&Type::Never) {
+            if self.types.get(&body.span).copied() != Some(&Type::Never) {
                 self.check_proof_return(body);
             }
         }
@@ -635,7 +641,7 @@ impl Pass<'_> {
                         (node.children.first(), arm.children.first())
                     {
                         let value = self.term(scrutinee);
-                        if self.types.get(&scrutinee.span) == Some(&Type::named("Nat"))
+                        if self.types.get(&scrutinee.span).copied() == Some(&Type::named("Nat"))
                             && pattern.kind == K::PatternConstructor
                         {
                             match pattern.children.first().map(|n| self.text(n)) {
@@ -832,7 +838,7 @@ impl Pass<'_> {
     }
 
     fn class_of(&self, span: Span) -> Option<String> {
-        let mut ty = self.types.get(&span)?;
+        let mut ty = self.types.get(&span).copied()?;
         while let Type::Borrow(inner) | Type::StoredView(inner) = ty {
             ty = inner;
         }
@@ -877,7 +883,7 @@ impl Pass<'_> {
             K::Group if callee.children.len() == 1 => self.callee(&callee.children[0]),
             K::Member if callee.children.len() == 2 => {
                 let base = &callee.children[0];
-                if let Some(Type::Namespace(namespace)) = self.types.get(&base.span) {
+                if let Some(Type::Namespace(namespace)) = self.types.get(&base.span).copied() {
                     let name = format!("{namespace}.{}", self.text(&callee.children[1]));
                     return self.named_callee(&name);
                 }
@@ -1268,7 +1274,7 @@ impl Pass<'_> {
             .descendants()
             .filter(|n| matches!(n.kind, K::Name | K::Member) && !heads.contains(&n.span))
         {
-            let Some(ty) = self.types.get(&node.span) else {
+            let Some(ty) = self.types.get(&node.span).copied() else {
                 continue;
             };
             let signatures = match ty {

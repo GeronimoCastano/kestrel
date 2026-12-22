@@ -100,7 +100,7 @@ impl History {
                         let span = Span::new(start - base, end.saturating_sub(base));
                         let (line, column) = source.position(span.start);
                         location.span = span;
-                        location.file = source.name.to_owned();
+                        location.file = source.name.to_string();
                         location.line = line;
                         location.column = column;
                         location.expression = source.slice(span).to_owned();

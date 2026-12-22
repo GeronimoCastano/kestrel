@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 /// Stable within a compilation, including declarations imported from another file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DeclarationId {
-    pub file: String,
+    pub file: crate::source::FileName,
     pub span: Span,
 }
 

@@ -1,6 +1,8 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fmt,
+    sync::Arc,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,23 +148,27 @@ pub fn scalar(ty: &Type) -> bool {
 }
 
 /// A copy-rule definition: its type parameters and every field or payload type.
-type CopyShape = (Vec<String>, Vec<Type>);
+type CopyShape = Arc<(Vec<String>, Vec<Type>)>;
 
 thread_local! {
     // Type parameters bounded by `Copy` in the function bodies being checked, innermost last.
     static COPY_PARAMETERS: std::cell::RefCell<Vec<BTreeSet<String>>> = const { std::cell::RefCell::new(Vec::new()) };
     static COPY_DEFINITIONS: std::cell::RefCell<BTreeMap<String, CopyShape>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    // Whether each type without arguments copies. No type parameter reaches its fields, so the
+    // answer holds for as long as the definitions above do.
+    static COPY_ANSWERS: std::cell::RefCell<BTreeMap<String, bool>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 pub(crate) struct CopyDefinitions(BTreeMap<String, CopyShape>);
 impl Drop for CopyDefinitions {
     fn drop(&mut self) {
+        COPY_ANSWERS.with(|answers| answers.borrow_mut().clear());
         COPY_DEFINITIONS
             .with(|definitions| *definitions.borrow_mut() = std::mem::take(&mut self.0));
     }
 }
 pub(crate) fn copy_definitions(
-    definitions: &BTreeMap<String, crate::checker::Definition>,
+    definitions: &BTreeMap<String, std::sync::Arc<crate::checker::Definition>>,
 ) -> CopyDefinitions {
     let values = definitions
         .iter()
@@ -172,17 +178,18 @@ pub(crate) fn copy_definitions(
         .map(|(name, d)| {
             (
                 name.clone(),
-                (
+                Arc::new((
                     d.parameters.clone(),
                     if d.record {
                         d.fields.values().cloned().collect()
                     } else {
                         d.variants.iter().flat_map(|v| v.fields.clone()).collect()
                     },
-                ),
+                )),
             )
         })
         .collect();
+    COPY_ANSWERS.with(|answers| answers.borrow_mut().clear());
     CopyDefinitions(
         COPY_DEFINITIONS
             .with(|definitions| std::mem::replace(&mut *definitions.borrow_mut(), values)),
@@ -205,22 +212,42 @@ fn aggregate_copies(ty: &Type, seen: &mut BTreeSet<String>) -> bool {
         return builtin_copies(&arguments[0]) || aggregate_copies(&arguments[0], seen);
     }
     let definition = COPY_DEFINITIONS.with(|definitions| definitions.borrow().get(name).cloned());
-    let Some((parameters, fields)) = definition else {
+    let Some(definition) = definition else {
         return false;
     };
+    let (parameters, fields) = &*definition;
+    // Inside another type the answer assumes that the outer one copies, so only a question asked
+    // about the type itself is kept.
+    let mut kept = arguments.is_empty() && parameters.is_empty() && seen.is_empty();
+    if kept && let Some(answer) = COPY_ANSWERS.with(|answers| answers.borrow().get(name).copied()) {
+        return answer;
+    }
     let key = ty.to_string();
     if !seen.insert(key.clone()) {
         return true;
     }
-    let replacements = parameters
-        .into_iter()
-        .zip(arguments.iter().cloned())
-        .collect();
-    let result = fields.into_iter().all(|field| {
-        let field = field.replace_parameters(&replacements);
-        aggregate_copies(&field, seen) || builtin_copies(&field)
-    });
+    let result = if arguments.is_empty() {
+        fields
+            .iter()
+            .all(|field| aggregate_copies(field, seen) || builtin_copies(field))
+    } else {
+        let replacements = parameters
+            .iter()
+            .cloned()
+            .zip(arguments.iter().cloned())
+            .collect();
+        fields.iter().all(|field| {
+            let field = field.replace_parameters(&replacements);
+            aggregate_copies(&field, seen) || builtin_copies(&field)
+        })
+    };
     seen.remove(&key);
+    kept &= !fields
+        .iter()
+        .any(|field| field.any(&mut |part| matches!(part, Type::Parameter(_) | Type::Rigid(_))));
+    if kept {
+        COPY_ANSWERS.with(|answers| answers.borrow_mut().insert(name.clone(), result));
+    }
     result
 }
 
@@ -254,14 +281,19 @@ pub fn plain_copy(ty: &Type) -> bool {
                 }
                 let definition =
                     COPY_DEFINITIONS.with(|definitions| definitions.borrow().get(name).cloned());
-                let Some((parameters, fields)) = definition else {
+                let Some(definition) = definition else {
                     return true;
                 };
+                let (parameters, fields) = &*definition;
                 let key = ty.to_string();
                 if !seen.insert(key.clone()) {
                     return true;
                 }
-                let replacements = parameters.into_iter().zip(args.iter().cloned()).collect();
+                let replacements = parameters
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
                 let result = fields
                     .iter()
                     .all(|field| visit(&field.replace_parameters(&replacements), seen));
@@ -383,12 +415,44 @@ impl Type {
     }
     /// Whether a named type appears anywhere inside this one.
     pub fn mentions(&self, name: &str) -> bool {
-        let mut found = false;
-        self.map(&mut |ty| {
-            found |= matches!(ty, Type::Named(n, _) if n == name);
-            None
+        self.any(&mut |ty| matches!(ty, Type::Named(n, _) if n == name))
+    }
+    /// Whether `f` holds for this type or any type inside it. It reads the parts in the order
+    /// `map` visits them, stops at the first match and builds nothing.
+    pub fn any(&self, f: &mut impl FnMut(&Type) -> bool) -> bool {
+        if f(self) {
+            return true;
+        }
+        match self {
+            Self::Named(_, args)
+            | Self::Constructor(_, args)
+            | Self::Tuple(args)
+            | Self::Union(args) => args.iter().any(|t| t.any(f)),
+            Self::Borrow(t)
+            | Self::Dynamic(t)
+            | Self::Lazy(t, _)
+            | Self::Cursor(t, _)
+            | Self::Guard(t)
+            | Self::StoredView(t)
+            | Self::Indexed(t, _) => t.any(f),
+            Self::Associated(base, bindings) => base.any(f) || bindings.values().any(|t| t.any(f)),
+            Self::Function(fun) => fun.any(f),
+            Self::Overloaded(funs) => funs.iter().any(|fun| fun.any(f)),
+            Self::LiteralStrings(_)
+            | Self::Parameter(_)
+            | Self::Rigid(_)
+            | Self::Variable(_)
+            | Self::Namespace(_)
+            | Self::Never
+            | Self::Invalid => false,
+        }
+    }
+    /// Reads this type and every type inside it.
+    pub fn visit(&self, f: &mut impl FnMut(&Type)) {
+        self.any(&mut |ty| {
+            f(ty);
+            false
         });
-        found
     }
     pub fn map(&self, f: &mut impl FnMut(&Type) -> Option<Type>) -> Type {
         if let Some(ty) = f(self) {
@@ -445,15 +509,17 @@ impl Type {
         })
     }
     pub(crate) fn same_type(&self, other: &Type) -> bool {
-        self == other || self.without_parameter_names() == other.without_parameter_names()
+        // Only a function type carries parameter names.
+        self == other
+            || self.any(&mut |ty| matches!(ty, Type::Function(_) | Type::Overloaded(_)))
+                && self.without_parameter_names() == other.without_parameter_names()
     }
     pub fn variables(&self) -> BTreeSet<usize> {
         let mut variables = BTreeSet::new();
-        self.map(&mut |ty| {
+        self.visit(&mut |ty| {
             if let Type::Variable(id) = ty {
                 variables.insert(*id);
             }
-            None
         });
         variables
     }
@@ -503,14 +569,26 @@ impl Index {
 }
 
 impl FunctionType {
+    fn any(&self, f: &mut impl FnMut(&Type) -> bool) -> bool {
+        self.parameters.iter().any(|p| p.ty.any(f))
+            || self.result.any(f)
+            || self.bounds.values().flatten().any(|t| t.any(f))
+            || self.receiver.as_ref().is_some_and(|t| t.any(f))
+            || self
+                .requirements
+                .iter()
+                .any(|(ty, requirement)| ty.any(f) || requirement.any(f))
+    }
     pub fn map(&self, f: &mut impl FnMut(&Type) -> Option<Type>) -> Self {
         Self {
             parameters: self
                 .parameters
                 .iter()
                 .map(|p| Parameter {
+                    name: p.name.clone(),
                     ty: p.ty.map(f),
-                    ..p.clone()
+                    default: p.default,
+                    passing: p.passing,
                 })
                 .collect(),
             result: Box::new(self.result.map(f)),
@@ -542,9 +620,42 @@ impl FunctionType {
     }
 }
 
+/// What each type variable is bound to. The checker saves inference before it
+/// tries a candidate and restores it when the candidate fails, so a copy shares
+/// every block of variables until one of its variables changes.
+#[derive(Clone, Debug, Default)]
+struct Bindings {
+    blocks: Vec<Arc<Vec<Option<Arc<Type>>>>>,
+    count: usize,
+}
+
+impl Bindings {
+    const BLOCK: usize = 32;
+
+    fn len(&self) -> usize {
+        self.count
+    }
+    fn push_free(&mut self) {
+        if self.count.is_multiple_of(Self::BLOCK) {
+            self.blocks.push(Arc::new(Vec::with_capacity(Self::BLOCK)));
+        }
+        Arc::make_mut(self.blocks.last_mut().unwrap()).push(None);
+        self.count += 1;
+    }
+    fn get(&self, id: usize) -> Option<&Type> {
+        self.blocks
+            .get(id / Self::BLOCK)?
+            .get(id % Self::BLOCK)?
+            .as_deref()
+    }
+    fn bind(&mut self, id: usize, ty: Type) {
+        Arc::make_mut(&mut self.blocks[id / Self::BLOCK])[id % Self::BLOCK] = Some(Arc::new(ty));
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Inference {
-    bindings: Vec<Option<Type>>,
+    bindings: Bindings,
     index_bindings: BTreeMap<String, Index>,
     next_index: usize,
     /// What a match arm learned about a fixed length: in `Cons(x, rest)`, the
@@ -564,16 +675,29 @@ pub struct IndexFacts {
 impl Inference {
     pub fn fresh(&mut self) -> Type {
         let id = self.bindings.len();
-        self.bindings.push(None);
+        self.bindings.push_free();
         Type::Variable(id)
+    }
+    /// Whether `resolve` would return the type unchanged.
+    fn settled(&self, ty: &Type) -> bool {
+        !ty.any(&mut |t| match t {
+            Type::Variable(id) => self.bindings.get(*id).is_some(),
+            Type::StoredView(_) | Type::Indexed(..) => true,
+            _ => false,
+        })
+    }
+    /// `resolve`, without a copy of a type that has nothing to resolve.
+    fn resolved<'a>(&self, ty: &'a Type) -> Cow<'a, Type> {
+        if self.settled(ty) {
+            Cow::Borrowed(ty)
+        } else {
+            Cow::Owned(self.resolve(ty))
+        }
     }
     pub fn resolve(&self, ty: &Type) -> Type {
         ty.map(&mut |t| {
             if let Type::Variable(id) = t {
-                self.bindings
-                    .get(*id)
-                    .and_then(|bound| bound.as_ref())
-                    .map(|bound| self.resolve(bound))
+                self.bindings.get(*id).map(|bound| self.resolve(bound))
             } else if let Type::StoredView(inner) = t {
                 let inner = self.resolve(inner);
                 Some(if copies(&inner) || inner == Type::Invalid {
@@ -615,6 +739,9 @@ impl Inference {
                 None
             }
         });
+        if !ty.any(&mut |part| matches!(part, Type::Indexed(..))) {
+            return (ty, parameters);
+        }
         let mut indices = BTreeMap::new();
         let ty = ty.map_indices(&mut |index| {
             if let Index::Variable(name) = index {
@@ -650,6 +777,16 @@ impl Inference {
     }
     /// Transactional: a failed overload candidate must not constrain later ones.
     pub fn unify(&mut self, expected: &Type, found: &Type) -> bool {
+        // Most pairs settle without binding anything, so there is nothing to save for them.
+        let expected = &*self.resolved(expected);
+        let found = &*self.resolved(found);
+        match (expected, found) {
+            (Type::Named(a, xs), Type::Named(b, ys)) if a != b || xs.len() != ys.len() => {
+                return false;
+            }
+            _ if expected == found => return true,
+            _ => {}
+        }
         let saved = self.clone();
         if self.unify_inner(expected, found) {
             true
@@ -659,25 +796,25 @@ impl Inference {
         }
     }
     fn unify_inner(&mut self, expected: &Type, found: &Type) -> bool {
-        let expected = self.resolve(expected);
-        let found = self.resolve(found);
+        let expected = &*self.resolved(expected);
+        let found = &*self.resolved(found);
         if expected == found
             || matches!(expected, Type::Invalid | Type::Never)
             || matches!(found, Type::Invalid | Type::Never)
         {
             return true;
         }
-        match (&expected, &found) {
+        match (expected, found) {
             (Type::Variable(id), ty) | (ty, Type::Variable(id)) => {
-                if ty.variables().contains(id) {
+                if ty.any(&mut |part| matches!(part, Type::Variable(other) if other == id)) {
                     return false;
                 }
-                self.bindings[*id] = Some(ty.clone());
+                self.bindings.bind(*id, ty.clone());
                 true
             }
             (Type::Named(a, xs), Type::Named(b, ys)) if a == b => {
                 (!matches!(a.as_str(), "Arena" | "ArenaRef")
-                    || same_capture_permissions(&expected, &found))
+                    || same_capture_permissions(expected, found))
                     && self.unify_list(xs, ys)
             }
             (Type::Tuple(xs), Type::Tuple(ys)) => self.unify_list(xs, ys),

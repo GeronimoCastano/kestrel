@@ -46,12 +46,7 @@ fn resolve_at(ty: &Type, holes: &Holes, depth: usize) -> Type {
 }
 
 fn occurs(name: &str, ty: &Type) -> bool {
-    let mut found = false;
-    ty.map(&mut |part| {
-        found |= matches!(part,Type::Parameter(other) if other == name);
-        None
-    });
-    found
+    ty.any(&mut |part| matches!(part,Type::Parameter(other) if other == name))
 }
 
 /// Matches two types, filling holes on either side. Fixed variables match only
@@ -103,13 +98,12 @@ pub(crate) fn compatible(a: &Type, b: &Type) -> bool {
 
 /// The fixed type variables a type names, in order of appearance.
 pub(crate) fn variables(ty: &Type, out: &mut Vec<String>) {
-    ty.map(&mut |part| {
+    ty.visit(&mut |part| {
         if let Some(name) = fixed(part)
             && !out.iter().any(|n| n == name)
         {
             out.push(name.to_owned());
         }
-        None
     });
 }
 
