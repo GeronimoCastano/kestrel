@@ -12,6 +12,7 @@ pub mod game;
 pub mod hover;
 mod identifiers;
 pub mod interop;
+mod kernel;
 pub mod lexer;
 pub mod lsp;
 pub mod modules;
