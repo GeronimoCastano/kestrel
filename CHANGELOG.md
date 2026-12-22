@@ -40,6 +40,11 @@ bumps the minor number.
 - Moving or dropping a class with 16 fields or more clears only the fields that
   own memory. A Kestrel UI screen of 300 cards builds and draws with 10% fewer
   instructions a frame.
+- `s = s + t` and `xs = xs + [x]` grow the string or list in place when nothing
+  else holds it. Variables, fields and captured variables all do this, and so do
+  `put`, `add` and `remove` on a Map or Set field.
+- The checker takes less time on large programs. Number formatting, UTF-8 checks
+  and products of large BigInts take less work at run time.
 - A call with a parameter name that does not exist suggests the closest one:
   `borderRadius` gives "Did you mean `radius`?". The error lists 16 parameters
   at most, and a call without a required argument says which one it needs.
@@ -81,6 +86,8 @@ bumps the minor number.
   - Recursion inside a lambda or a proposition, or through a trait, is checked.
 - `simp [h]` also uses what the equation `h` says after the other rules simplify it.
 - A long computation in a proof is refused instead of overflowing the stack.
+- `s = s + f()` uses the value `s` had before the call when `f` is a named local
+  function that changes `s`. It used the changed value.
 
 ## 0.9.0 - 2026-12-21
 

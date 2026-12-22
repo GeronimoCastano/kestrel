@@ -1,5 +1,5 @@
 record Post(id : String, liked : Bool = false, title : String = "untitled")
 
 let post := Post("a", title = "Hello")
-print(post.liked)                    // false
-print(post.title)                    // Hello
+print(post.liked) // false
+print(post.title) // Hello

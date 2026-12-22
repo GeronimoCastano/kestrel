@@ -1,6 +1,6 @@
-print(0b1010)                          // 10
-print(0b1111_0000)                     // 240
-print((255).toHex())                   // ff
-print((-5).toBin())                    // -101
-print(parseInt("ff", 16)?)             // 255
-print(parseInt("zz", 36)?)             // 1295
+print(0b1010) // 10
+print(0b1111_0000) // 240
+print((255).toHex()) // ff
+print((-5).toBin()) // -101
+print(parseInt("ff", 16)?) // 255
+print(parseInt("zz", 36)?) // 1295
