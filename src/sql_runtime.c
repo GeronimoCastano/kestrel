@@ -491,9 +491,10 @@ static void *k_sql_connect(const KSqlPool *pool, KError *error) {
             return NULL;
         }
         s->busy_timeout(db, (int)pool->timeout_ms);
-        /* SQLite ignores REFERENCES unless each connection asks for them. */
+        /* SQLite ignores REFERENCES unless each connection asks for them. With secure_delete,
+           deleted text does not stay readable in pages that SQLite writes anyway. */
         KSqlResult none = { 0 };
-        bool ok = k_sqlite_run(db, "PRAGMA foreign_keys = ON", NULL, 0, &none, error);
+        bool ok = k_sqlite_run(db, "PRAGMA foreign_keys = ON; PRAGMA secure_delete = FAST", NULL, 0, &none, error);
         k_sql_result_clear(&none);
         if (ok) return db;
         s->close_file(db);

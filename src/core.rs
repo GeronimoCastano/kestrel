@@ -16,7 +16,16 @@ use std::{
 mod views;
 
 fn layout_key(ty: &Type) -> String {
-    let key = ty.without_parameter_names().to_string();
+    let mut key = ty.without_parameter_names().to_string();
+    // A type prints without its module, and two modules can each have an `Item`.
+    ty.visit(&mut |part| {
+        if let Type::Named(name, _) = part
+            && name.contains('.')
+        {
+            key.push('@');
+            key.push_str(name);
+        }
+    });
     if !ty.mentions("Arena") && !ty.mentions("ArenaRef") {
         return key;
     }
@@ -1889,7 +1898,7 @@ impl<'a> Compiler<'a> {
             .any(|ty| matches!(ty,Ty::Record(child) if self.by_value_reaches(child,target,seen)))
     }
     fn trait_layout(&mut self, requirement: &Type) -> std::result::Result<usize, String> {
-        let key = format!("dyn {requirement}");
+        let key = format!("dyn {}", layout_key(requirement));
         if let Some(id) = self.layout_ids.get(&key) {
             return Ok(*id);
         }
@@ -2112,7 +2121,7 @@ impl<'a> Compiler<'a> {
             {
                 return Ok(Ty::Boxed(id));
             }
-            let key = format!("cell {ty}");
+            let key = format!("cell {}", layout_key(ty));
             if let Some(id) = self.layout_ids.get(&key) {
                 return Ok(Ty::Boxed(*id));
             }
@@ -6346,7 +6355,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn class_view(&mut self, base: &Type, classes: BTreeSet<usize>, node: &Node) -> Result<Ty> {
-        let key = format!("class view {base} {classes:?}");
+        let key = format!("class view {} {classes:?}", layout_key(base));
         if let Some(id) = self.compiler.layout_ids.get(&key) {
             return Ok(Ty::Record(*id));
         }

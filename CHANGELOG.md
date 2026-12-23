@@ -39,6 +39,8 @@ bumps the minor number.
   `Int or Error`. Before, only a function without an Error in its result matched.
 - When the system has no more threads, `spawn` of a function that can return an Error gives
   that error through the scope. Before, the program stopped.
+- Two modules can each have a type with the same name, and a program can use lists of both.
+  Before, native code could take one type's layout for the other.
 - `json.decode` and `json.encode` work with fields of type `json.Json`.
 
 ## 0.11.0 - 2026-12-23

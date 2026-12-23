@@ -1827,3 +1827,37 @@ fn inferred_effects_flow_through_imports_and_typed_recursive_cycles() {
         rejected.render_diagnostics()
     );
 }
+
+#[test]
+fn types_with_one_name_in_two_modules_keep_their_own_layouts() {
+    // The program lays out List[Value] of `small` first. `large` must not reuse it.
+    let project = Project::new(&[
+        (
+            "small.kes",
+            "public enum Value {\nWord(String)\nWhole(Int)\n}\nfunction total(values : List[Value] = []) : Int {\nlet mut n := 0\nfor (value in values) {\nn = n + match value {\nValue.Word(t) => t.length(),\nValue.Whole(k) => k,\n}\n}\nreturn n\n}\npublic function run(values : List[Value] = []) : Int = total(values)\npublic function sample() : Int = run([Value.Whole(4), Value.Word(\"abc\")])\n",
+        ),
+        (
+            "large.kes",
+            "public enum Value {\nReal(double)\nWhole(Int)\nWord(String)\n}\nfunction kindOf(value : Value) : String = match value {\nReal(x) => f\"r{x}\",\nWhole(n) => f\"i{n}\",\nWord(t) => t,\n}\npublic function run(values : List[Value] = []) : String = values.map(kindOf).join(\" \")\n",
+        ),
+        (
+            "main.kes",
+            "import large\nimport small.{run, sample}\nprint(run())\nprint(large.run([Value.Word(\"new\"), Value.Real(1.5), Value.Whole(2)]))\nprint(sample())\n",
+        ),
+    ]);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["run", "--root"])
+        .arg(&project.0)
+        .arg(project.0.join("main.kes"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "0\nnew r1.5 i2\n7\n"
+    );
+}
