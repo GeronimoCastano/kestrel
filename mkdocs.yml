@@ -70,6 +70,8 @@ nav:
       - Formatter: formatter.md
       - Reference docs: doc.md
   - Packages: packages.md
+  - Guides:
+      - Payments: payments.md
   - Standard library:
       - Overview: std/index.md
       - Core:

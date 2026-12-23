@@ -35,6 +35,8 @@ bumps the minor number.
   others serving.
 - `http.Response` and `http.BytesResponse` have a default for `headers`, and `withHeader` adds
   one safely.
+- `examples/shop` is a shop server that takes payments with Stripe and PayPal. The new guide
+  Payments explains it.
 - A function parameter such as `work : Int -> T or Error` accepts a function that returns
   `Int or Error`. Before, only a function without an Error in its result matched.
 - When the system has no more threads, `spawn` of a function that can return an Error gives

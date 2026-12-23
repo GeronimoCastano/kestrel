@@ -1,0 +1,156 @@
+// The shop: what it sells, its orders and its answers. The app says what and how many. The
+// server knows the price.
+
+import pay.{
+    Order,
+    PayPal,
+    Stripe,
+    capturePayPal,
+    paidWithStripe,
+    paypalPage,
+    signedByStripe,
+    stripePage,
+}
+import std.http
+import std.json
+import std.random
+import std.sql
+import std.time
+
+public record Shop(db : Database, home : String, stripe : Stripe, paypal : PayPal)
+
+public const TABLES :=
+    [
+        "CREATE TABLE orders (id TEXT PRIMARY KEY, item TEXT NOT NULL, count INTEGER NOT NULL, cents INTEGER NOT NULL, state TEXT NOT NULL, payment TEXT NOT NULL)",
+    ]
+
+public function price(item : String) : Option[Int] =
+    match item { "mug" => Some(1200), "poster" => Some(850), _ => None }
+
+record Wish(item : String, count : Int, payWith : String = "stripe")
+
+record Started(order : String, pay : String)
+
+record State(order : String, state : String)
+
+public function answer(shop : Shop, q : Request) : Response or Error with Effects =
+    match (q.method, q.path) {
+        ("POST", "/orders") => order(shop, q),
+        ("POST", "/stripe") => stripeSays(shop, q),
+        ("GET", "/done") => done(shop, q.param("order") ?? ""),
+        ("GET", path) => match path.split("/") {
+            ["", "orders", id] =>
+                match find(shop.db, id)?{
+                    Some(found) =>
+                        Response(
+                            200,
+                            json.encode(State(id, found.state)),
+                            "Content-Type: application/json",
+                        ),
+                    None => Response(404, "No such order"),
+                },
+            _ => Response(404, "Not found"),
+        },
+        _ => Response(404, "Not found"),
+    }
+
+function order(shop : Shop, q : Request) : Response or Error with Effects {
+    let read : Wish or Error := json.decode(q.text()?)
+    let wish := match read {
+        Error(_) => return Response(400, "Send an item and a count"),
+        wish => wish,
+    }
+    let each := match price(wish.item) {
+        Some(cents) => cents,
+        None => return Response(404, "No such item"),
+    }
+    if wish.count < 1 || wish.count > 20 {
+        return Response(400, "The count must be from 1 to 20")
+    }
+    // The id is also the key to the order's state, so it must be impossible to guess.
+    let id := random.secureBytes(16).toHex()
+    let fresh := Order(id, wish.item, wish.count, each * wish.count, "waiting", "")
+    let back := f"{shop.home}/done?order={id}"
+    let (payment, page) := match wish.payWith {
+        "stripe" => stripePage(shop.stripe, fresh, back)?,
+        "paypal" => paypalPage(shop.paypal, fresh, back)?,
+        _ => return Response(400, "Pay with stripe or paypal"),
+    }
+    shop.db.execute(
+        "INSERT INTO orders (id, item, count, cents, state, payment) VALUES (?, ?, ?, ?, 'waiting', ?)",
+        [
+            SqlValue.Text(id),
+            SqlValue.Text(fresh.item),
+            Integer(fresh.count),
+            Integer(fresh.cents),
+            SqlValue.Text(payment),
+        ],
+    )?
+    return Response(201, json.encode(Started(id, page)), "Content-Type: application/json")
+}
+
+function find(db : Database, id : String) : Option[Order] or Error with Effects {
+    for (row in db.query("SELECT * FROM orders WHERE id = ?", [SqlValue.Text(id)])?) {
+        return Some(
+            Order(
+                id,
+                row.text("item")?,
+                row.int("count")?,
+                row.int("cents")?,
+                row.text("state")?,
+                row.text("payment")?,
+            ),
+        )
+    }
+    return None
+}
+
+// Marks the order as paid and packs it. Payment companies repeat their messages, and two can
+// arrive at once. The UPDATE changes the row for one of them only, so an order is packed once.
+function paid(db : Database, id : String, cents : Int) : void or Error with Effects {
+    let changed :=
+        db.execute(
+            "UPDATE orders SET state = 'paid' WHERE id = ? AND cents = ? AND state = 'waiting'",
+            [SqlValue.Text(id), Integer(cents)],
+        )?
+    if changed == 0 {
+        return
+    }
+    print(f"pack order {id}")
+}
+
+// Stripe calls this address after a payment. Any reply but 2xx makes it try again later.
+function stripeSays(shop : Shop, q : Request) : Response or Error with Effects {
+    let signature := q.header("Stripe-Signature") ?? ""
+    if !signedByStripe(
+        q.body,
+        signature,
+        shop.stripe.webhookSecret,
+        time.now().floor().checkedToInt()?,
+    ) {
+        return Response(400, "Not signed by Stripe")
+    }
+    match paidWithStripe(q.text()?)?{ Some((id, cents)) => paid(shop.db, id, cents)?, None => {} }
+    return Response(200, "")
+}
+
+// Where the browser goes after the payment page. Reaching this page proves nothing, since
+// anyone can open it. A PayPal order is taken here; a Stripe order waits for the message.
+function done(shop : Shop, id : String) : Response or Error with Effects {
+    let order := match find(shop.db, id)?{
+        Some(order) => order,
+        None => return Response(404, "No such order"),
+    }
+    if order.state == "waiting" && !order.payment.startsWith("cs_") {
+        match capturePayPal(shop.paypal, order)?{
+            Some(cents) => paid(shop.db, id, cents)?,
+            None => {},
+        }
+    }
+    let state := match find(shop.db, id)?{ Some(now) => now.state, None => "gone" }
+    return Response(
+        200,
+        if state == "paid" then "Thank you. You can go back to the app."
+            else "Your payment is not complete yet. You can go back to the app.",
+    )
+}
