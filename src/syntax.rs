@@ -178,6 +178,8 @@ pub enum SyntaxKind {
     Simp,
     /// Optional trusted arithmetic solver inside a proof (Q72).
     Smt,
+    /// `arith`, `algebra` or `auto` inside a proof, with the facts to use.
+    Automation,
     /// The `by { ... }` block of a theorem, whose child is a TacticScript.
     TacticProof,
     /// A newline-separated sequence of tactics.

@@ -267,3 +267,118 @@ fn a_running_program_still_has_64_bits() {
         ["E_INTEGER_LITERAL_RANGE"]
     );
 }
+
+#[test]
+fn algebra_proves_equations_from_the_laws_of_a_ring() {
+    certified(
+        "theorem t(a b : Int) : (a + b) * (a + b) = a * a + 2 * a * b + b * b by { algebra }",
+    );
+    certified(
+        "theorem t(a b : Nat) : (a + b) * (a + b) = a * a + 2 * a * b + b * b by { algebra }",
+    );
+    certified("theorem t(a b : Int) : a - b = 0 - (b - a) { algebra }");
+    certified(
+        "theorem t(a b c : Int, h : a = b + c) : a * a = b * b + 2 * b * c + c * c by { algebra [h] }",
+    );
+    for (claim, code) in [
+        ("(a + b) * (a + b) = a * a + b * b", "E_PROOF_ALGEBRA"),
+        ("a = a + 1", "E_PROOF_ALGEBRA"),
+        ("a * b = b * a + 0 * a + 1", "E_PROOF_ALGEBRA"),
+        ("a < a + 1", "E_PROOF_SHAPE"),
+    ] {
+        let source = format!("theorem t(a b : Int) : {claim} by {{ algebra }}");
+        assert_eq!(codes(&source), [code], "{source}");
+    }
+    // It uses a fact only when the proof names it.
+    assert_eq!(
+        codes("theorem t(a b : Int, h : a = b) : a * 2 = b * 2 by { algebra }"),
+        ["E_PROOF_ALGEBRA"]
+    );
+    // `a - b` has no value when b is larger.
+    assert_eq!(
+        codes("theorem t(a b : Nat) : a - b + b = a by { algebra }"),
+        ["E_PROOF_UNDEFINED"]
+    );
+}
+
+#[test]
+fn arith_proves_comparisons_from_the_facts_around_it() {
+    certified("theorem t(a b c : Int, h : a < b, k : b <= c) : a < c by { arith }");
+    certified("theorem t(n : Nat, h : 0 < n) : n < 2 * n by { arith }");
+    certified("theorem t(a : Int) : 0 <= a * a by { arith }");
+    certified("theorem t(a b : Int, h : a < b) : a + 1 <= b { arith }");
+    certified(
+        "theorem less(a : Int) : a < a + 1 by { arith }\ntheorem t(a b : Int, h : a + 1 < b) : a < b by { arith [less(a)] }",
+    );
+    for claim in ["a < b", "a = b", "a * b >= 0", "false", "2 * a = 1"] {
+        let source = format!("theorem t(a b : Int, h : a <= b) : {claim} by {{ arith }}");
+        assert_eq!(codes(&source), ["E_PROOF_ARITH"], "{source}");
+    }
+}
+
+const FOUND: [&str; 9] = [
+    "theorem t(p q : Prop) : p and q -> q and p by { auto }",
+    "theorem t(p q : Prop) : p or q -> q or p by { auto }",
+    "theorem t(p q r : Prop) : (p -> q) -> (q -> r) -> p -> r by { auto }",
+    "theorem t(p q r : Prop) : p and (q or r) -> (p and q) or (p and r) by { auto }",
+    "theorem t(p q : Prop) : (p ↔ q) -> (q ↔ p) by { auto }",
+    "theorem t(a : Nat) : exists k : Nat, k = a by { auto }",
+    "theorem t(p : Nat -> Prop, h : forall n : Nat, p(n)) : p(3) and p(4) by { auto }",
+    "theorem t(p q : Prop) : not (p or q) -> not p by { auto }",
+    "theorem t(a b : Int) : a < b -> not (b < a) by { auto }",
+];
+
+#[test]
+fn auto_finds_short_proofs() {
+    for source in FOUND {
+        certified(source);
+    }
+    certified(
+        "theorem step(n : Nat) : n < n + 1 by { arith }\ntheorem t(n : Nat) : n < n + 1 and n = n by { auto [step] }",
+    );
+    for claim in [
+        "p",
+        "false",
+        "p or q -> p and q",
+        "(p -> q) -> (q -> p)",
+        "p or not q",
+        "not (p and q) -> not p",
+        "exists n : Nat, n < 0",
+    ] {
+        let source = format!("theorem t(p q : Prop) : {claim} by {{ auto }}");
+        assert_eq!(codes(&source), ["E_PROOF_AUTO"], "{source}");
+    }
+}
+
+#[test]
+fn the_steps_that_auto_prints_are_a_proof() {
+    for source in FOUND {
+        let asked = source.replace("{ auto }", "{\n  auto?\n}");
+        let module = check_source("proof.kes", &asked);
+        assert!(module.checked.is_ok(), "{asked}");
+        let warnings = &module.checked.diagnostics;
+        let found = warnings.iter().find(|w| w.code == "W_PROOF_AUTO");
+        let found = found.unwrap_or_else(|| panic!("no steps for {asked}"));
+        let (_, steps) = found.message.split_once('\n').unwrap();
+        let written = asked.replace("auto?", steps);
+        assert!(!written.contains("auto"), "{written}");
+        certified(&written);
+    }
+}
+
+#[test]
+fn names_from_lean_say_which_word_to_write() {
+    for (lean, word) in [
+        ("ring", "algebra"),
+        ("omega", "arith"),
+        ("linarith", "arith"),
+        ("aesop", "auto"),
+        ("norm_num", "decide"),
+    ] {
+        let source = format!("theorem t(a : Int) : a = a by {{ {lean} }}");
+        let module = check_source("proof.kes", &source);
+        let found = &module.checked.diagnostics[0];
+        assert_eq!(found.code, "E_TACTIC_UNKNOWN", "{source}");
+        assert!(format!("{:?}", found.hint).contains(word), "{found:?}");
+    }
+}

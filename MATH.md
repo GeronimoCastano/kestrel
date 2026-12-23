@@ -437,6 +437,9 @@ Lean users expect.
 | `rfl` | Closes an equality or an iff whose sides reduce to the same term. |
 | `decide` | Computes a closed proposition. |
 | `trivial` | Tries reflexivity, `true`, a hypothesis and structural conjunction/disjunction. |
+| `algebra` / `algebra [h]` | Proves an equation that follows from the laws of `+`, `-` and `*`, such as `(a + b) * (a + b) = a * a + 2 * a * b + b * b`. It uses an assumption only when you name it. |
+| `arith` / `arith [h]` | Proves `=`, `<`, `<=`, `>`, `>=` and `false` about Nat and Int from the assumptions. |
+| `auto` / `auto [thm]` | Looks for a short proof: it opens the goal and the facts, applies assumptions and the theorems you name, and tries `arith` and `simp`. `auto?` prints the steps it found, and the editor can write them in place. |
 | `smt` | Proves a goal about whole numbers from the assumptions: `+`, `-`, `*`, `/`, `%`, comparisons, Bool logic and `if`. The proof kernel checks its answer. Z3 is asked only when the built-in arithmetic does not find a proof, and `kestrel check --trusted FILE` lists a result that rests on Z3 alone. It rejects a goal with a counterexample and a Nat subtraction that may go below zero. |
 | `sorry` | Closes the goal with an admitted proof and a warning. |
 | `skip` | Does nothing. |

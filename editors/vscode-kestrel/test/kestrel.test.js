@@ -132,7 +132,7 @@ for (const name of [
   'intro', 'exact', 'apply', 'have', 'cases', 'induction', 'simp', 'rw',
   'constructor', 'left', 'right', 'exists', 'assumption', 'contradiction',
   'byCases', 'strongInduction', 'calc',
-  'exfalso', 'rfl', 'symm', 'trans', 'decide', 'trivial', 'smt', 'pushNeg', 'ext',
+  'exfalso', 'rfl', 'symm', 'trans', 'decide', 'trivial', 'arith', 'algebra', 'auto', 'smt', 'pushNeg', 'ext',
   'byContra', 'repeat', 'try', 'skip', 'done', 'sorry'
 ]) {
   assert(tacticNames.has(name), `tactic metadata covers ${name}`);

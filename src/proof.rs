@@ -23,6 +23,8 @@ use std::{
 };
 #[path = "proof_admission.rs"]
 mod admission;
+#[path = "proof_auto.rs"]
+mod auto;
 #[path = "proof_bounds.rs"]
 mod bounds;
 #[path = "proof_certify.rs"]
@@ -8087,6 +8089,7 @@ impl Kernel<'_> {
                 self.record.proof = self.solve_arithmetic(node, goal, ctx)?;
                 Ok(())
             }
+            K::Automation => self.automation(node, goal, ctx, current),
             K::Tuple => self.prove_tuple(&node.children, node.span, goal, ctx, current),
             K::Lambda => {
                 let name = node

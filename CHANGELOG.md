@@ -14,6 +14,10 @@ bumps the minor number.
 - In a proof, `let (k, hk) := h` names the parts of an `exists`, an `and` or an `iff`,
   `cases h { Left(hp) => { ... } Right(hq) => { ... } }` names the sides of an `or`, and
   `rw [h] at k` rewrites an assumption.
+- Three tactics look for a proof. `algebra` proves an equation from the laws of `+` and `*`,
+  `arith` proves comparisons between numbers from the facts around the goal, and `auto`
+  searches through short logical proofs. `auto?` prints the steps. A name from Lean such as
+  `ring`, `omega` or `linarith` gives an error that says which word to write.
 - A theorem parameter can state a fact about an earlier one: `h : p(3)` or `h : even(n)`.
   Before, it was read as a type.
 - Numbers in proofs have no size limit, so `2 ** 100 > 2 ** 99` has a proof.

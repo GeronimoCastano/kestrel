@@ -456,7 +456,7 @@ const tacticLabels = labelsAfter('theorem t : forall n : Nat, n = n by {\n    ')
 for (const name of [
   'intro', 'exact', 'apply', 'have', 'cases', 'induction', 'simp', 'rw',
   'constructor', 'left', 'right', 'exists', 'assumption', 'contradiction',
-  'exfalso', 'rfl', 'symm', 'trans', 'decide', 'trivial', 'smt', 'pushNeg', 'ext',
+  'exfalso', 'rfl', 'symm', 'trans', 'decide', 'trivial', 'arith', 'algebra', 'auto', 'smt', 'pushNeg', 'ext',
   'byContra', 'repeat', 'try', 'skip', 'done', 'sorry'
 ]) {
   assert(tacticLabels.includes(name), `a proof script offers ${name}: ${tacticLabels.slice(0, 8)}`);

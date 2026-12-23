@@ -272,6 +272,33 @@ const TACTICS = [
     example: 'byContra h'
   },
   {
+    name: 'arith',
+    aliases: [],
+    signature: 'arith [facts]',
+    insert: 'arith',
+    summary: 'Prove a comparison between numbers.',
+    body: 'Proves `=`, `<`, `<=`, `>`, `>=` or `false` about Nat and Int from the hypotheses. `arith [h]` uses one more fact.',
+    example: 'arith'
+  },
+  {
+    name: 'algebra',
+    aliases: [],
+    signature: 'algebra [equations]',
+    insert: 'algebra',
+    summary: 'Prove an equation from the laws of + and *.',
+    body: 'Proves an equation whose two sides are the same after multiplying out and sorting. It uses a hypothesis only when you name it, as in `algebra [h]`.',
+    example: 'algebra'
+  },
+  {
+    name: 'auto',
+    aliases: [],
+    signature: 'auto [theorems]',
+    insert: 'auto',
+    summary: 'Look for a short proof.',
+    body: 'Opens the goal and the hypotheses, applies hypotheses and the theorems you name, and tries `arith` and `simp`. `auto?` prints the steps it found, with a quick fix that writes them down.',
+    example: 'auto'
+  },
+  {
     name: 'smt',
     aliases: [],
     signature: 'smt',

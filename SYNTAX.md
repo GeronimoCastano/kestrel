@@ -864,7 +864,7 @@ An explicit proof term is still valid. Add `by` before the braces for a tactic
 script. The core tactics are `intro`, `intros`, `exact`, `assumption`, `apply`,
 `constructor`, `left`, `right`, `exists`, `cases`, `byCases`, `induction`,
 `strongInduction`, `calc`, `simp`, `rw`, `have`, `let`, `symm`, `trans`, `exfalso`, `contradiction`, `rfl`, `decide`,
-`trivial`, `smt`, `pushNeg`, `ext`, `byContra`, `skip`, `done`, `repeat` and `try`;
+`trivial`, `arith`, `algebra`, `auto`, `smt`, `pushNeg`, `ext`, `byContra`, `skip`, `done`, `repeat` and `try`;
 a `{ ... }` block is a bullet for
 the current goal. A statement may use `forall n : Nat, P`, `exists n : Nat, P`,
 `P -> Q` and `true`. Quantified types are Nat, Int, Bool, an enum or a theorem
@@ -876,6 +876,13 @@ each direct recursive field of an `induction` case takes a hypothesis name after
 `let (hp, hq) := h` for an `and` or an `iff`, and
 `cases h { Left(hp) => { ... } Right(hq) => { ... } }` for an `or`.
 `rw [h] at k` rewrites the assumption `k`.
+Five words look for a proof themselves: `algebra` proves an equation from the
+laws of `+` and `*`, `arith` proves `=`, `<` and `<=` between numbers from the
+facts around the goal, `decide` computes a goal without variables, `simp`
+rewrites, and `auto` searches through the logical steps and tries the others.
+`algebra [h]`, `arith [h]` and `auto [h]` use one more fact or theorem, and
+`auto?` prints the steps it found. `arith`, `algebra` and `auto` are also proof
+terms: `theorem t(a b : Int) : a + b = b + a { algebra }`.
 The script must close every goal unless it uses `sorry`, which admits the goal
 with a warning. Theorem parameters may be proof hypotheses, as in
 `h : x ∈ A`, `h : p(3)` or `h : p` for an earlier parameter `p`; `Set[U]`, `x ∈ A`, `A ⊆ B`, `A ∪ B`, `A ∩ B` and `Aᶜ` are

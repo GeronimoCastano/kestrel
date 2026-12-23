@@ -150,7 +150,7 @@
         },
         {
           "name": "keyword.control.tactic.kestrel",
-          "match": "\\b(intro|intros|exact|apply|assumption|constructor|left|right|exists|cases|byCases|induction|strongInduction|generalizing|calc|simp|rw|have|symm|trans|exfalso|contradiction|rfl|decide|trivial|pushNeg|ext|byContra|skip|done|repeat|try|smt|sorry)\\b"
+          "match": "\\b(intro|intros|exact|apply|assumption|constructor|left|right|exists|cases|byCases|induction|strongInduction|generalizing|calc|simp|rw|have|symm|trans|exfalso|contradiction|rfl|decide|trivial|pushNeg|ext|byContra|skip|done|repeat|try|arith|algebra|auto|smt|sorry)\\b"
         },
         {
           "name": "keyword.other.kestrel",

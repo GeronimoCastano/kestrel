@@ -614,6 +614,17 @@ impl Kernel<'_> {
         super::arith::arith_in(&mut self.record.theory, &target, &facts, nonlinear)
     }
 
+    /// An equation that the laws of a ring give, from these facts if any.
+    pub(super) fn by_algebra(&mut self, goal: &Prop, ctx: &Context, given: bool) -> Evidence {
+        if !matches!(self.unfold_head(goal), Prop::Eq(..)) {
+            return Err("not an equation".into());
+        }
+        let mut ctx = ctx.clone();
+        // Only the facts that `algebra [h]` cites have no name.
+        ctx.hyps.retain(|(name, _)| name.is_empty());
+        self.by_arithmetic(goal, &ctx, given)
+    }
+
     /// `b = a` from `from`, the equation `a = b`.
     pub(super) fn by_symmetry(&mut self, from: &Prop, ctx: &Context) -> Result<Build, String> {
         let Tm::Eq(ty, a, _) = self.claim(from, ctx)? else {

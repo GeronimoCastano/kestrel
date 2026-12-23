@@ -9,13 +9,27 @@ use super::*;
 use crate::kernel::term::Tm;
 
 #[derive(Clone)]
-struct TacticGoal {
-    ctx: Context,
-    target: Prop,
+pub(super) struct TacticGoal {
+    pub ctx: Context,
+    pub target: Prop,
     _span: Span,
     /// Where the goal's proof goes, once it has one.
     hole: usize,
 }
+
+impl TacticGoal {
+    pub fn new(ctx: Context, target: Prop, span: Span) -> Self {
+        Self {
+            ctx,
+            target,
+            _span: span,
+            hole: 0,
+        }
+    }
+}
+
+/// How to open a fact, its first part unless that is a value, and the rest.
+pub(super) type Split = (Result<certify::Build, String>, Option<Prop>, Prop);
 
 /// What `intro` did: the goal as it was, and the name or premise it moved.
 enum Introduced {
@@ -182,22 +196,8 @@ fn ungroup(mut node: &Node) -> &Node {
 }
 
 impl Kernel<'_> {
-    fn tactic_goal(ctx: Context, target: Prop, span: Span) -> TacticGoal {
-        TacticGoal {
-            ctx,
-            target,
-            _span: span,
-            hole: 0,
-        }
-    }
-
     fn tactic_subgoal(&self, ctx: &Context, target: Prop, span: Span) -> TacticGoal {
-        TacticGoal {
-            ctx: ctx.clone(),
-            target,
-            _span: span,
-            hole: 0,
-        }
+        TacticGoal::new(ctx.clone(), target, span)
     }
 
     /// Checks a theorem's `by { ... }` proof.
@@ -216,7 +216,7 @@ impl Kernel<'_> {
                 "Write by { ... }.",
             );
         };
-        let initial = Self::tactic_goal(ctx.clone(), statement.clone(), body.span);
+        let initial = TacticGoal::new(ctx.clone(), statement.clone(), body.span);
         let mut record = vec![];
         self.run_script(script, initial, current, &mut record)
     }
@@ -345,8 +345,14 @@ impl Kernel<'_> {
         let hole = goal.hole;
         self.record.build = Err(String::new());
         let mut produced = match keyword.as_str() {
-            "intro" | "intros" => {
-                self.tactic_intro(node, args, goal, current, keyword == "intros")?
+            "intros" => vec![self.introduce(node, &[], goal, current)?],
+            "intro" => {
+                let names = args.iter().map(|name| self.text(name).to_owned());
+                let names = names.collect::<Vec<_>>();
+                if names.is_empty() {
+                    return self.tactic_argument(node, "intro needs a name for each binder.");
+                }
+                vec![self.introduce(node, &names, goal, current)?]
             }
             "exact" => {
                 let Some(term) = args.first() else {
@@ -422,6 +428,12 @@ impl Kernel<'_> {
                     let proof = self.record.took();
                     self.closed(proof);
                 }
+                vec![]
+            }
+            "arith" | "algebra" | "auto" => {
+                self.automation(node, &goal.target, &goal.ctx, current)?;
+                let proof = self.record.took();
+                self.closed(proof);
                 vec![]
             }
             "smt" => {
@@ -584,8 +596,19 @@ impl Kernel<'_> {
                     match keyword.as_str() {
                         "rewrite" => "Write `rw [h]`.",
                         "use" => "Write `exists w`.",
+                        "ring" | "ring_nf" | "field_simp" | "group" | "abel" => "Write `algebra`.",
+                        "omega" | "linarith" | "nlinarith" | "positivity" => "Write `arith`.",
+                        "norm_num" => "Write `decide`, or `arith` when the goal has variables.",
+                        "push_cast" | "norm_cast" | "simp_all" => "Write `simp`.",
+                        "grind" | "aesop" | "tauto" | "itauto" | "blast" => "Write `auto`.",
+                        "obtain" | "rcases" => {
+                            "Write `let (k, hk) := h`, or `cases h` for an `or`."
+                        }
+                        "push_neg" => "Write `pushNeg`.",
+                        "by_contra" => "Write `byContra h`.",
+                        "by_cases" => "Write `byCases h : (n > 0)`.",
                         _ => {
-                            "Use intro, exact, apply, cases, byCases, induction, strongInduction, calc, simp, rw, constructor, left, right, exists, have, let, assumption, contradiction, exfalso, symm, trans, rfl, decide, trivial, smt, pushNeg, ext, byContra, skip, done, sorry, repeat or try."
+                            "Use intro, exact, apply, cases, byCases, induction, strongInduction, calc, simp, rw, constructor, left, right, exists, have, let, assumption, contradiction, exfalso, symm, trans, rfl, decide, trivial, smt, arith, algebra, auto, pushNeg, ext, byContra, skip, done, sorry, repeat or try."
                         }
                     },
                 );
@@ -612,14 +635,15 @@ impl Kernel<'_> {
         )
     }
 
-    fn tactic_intro(
+    /// `intro a b`, or `intros` when there are no names.
+    pub(super) fn introduce(
         &mut self,
         node: &Node,
-        names: &[Node],
+        names: &[String],
         goal: TacticGoal,
         current: &mut Current,
-        all: bool,
-    ) -> Found<Vec<TacticGoal>> {
+    ) -> Found<TacticGoal> {
+        let all = names.is_empty();
         let mut goal = goal;
         let mut given = names.iter();
         let mut steps = vec![];
@@ -632,10 +656,10 @@ impl Kernel<'_> {
                     _ => self.fresh("h"),
                 }
             } else {
-                let Some(node) = given.next() else {
+                let Some(name) = given.next() else {
                     return self.tactic_argument(node, "intro needs a name for each binder.");
                 };
-                self.text(node).to_owned()
+                name.clone()
             };
             match target {
                 Prop::Forall {
@@ -695,7 +719,7 @@ impl Kernel<'_> {
             }
         }
         self.record.build = introduced(steps);
-        Ok(vec![goal])
+        Ok(goal)
     }
 
     /// The variable an introduced name stands for. A name already in use keeps
@@ -784,7 +808,7 @@ impl Kernel<'_> {
         )
     }
 
-    fn close_trivial(&mut self, goal: &TacticGoal) -> Found<()> {
+    pub(super) fn close_trivial(&mut self, goal: &TacticGoal) -> Found<()> {
         if self.closes_simple(&goal.target) {
             self.defined_prop(&goal.target, &goal.ctx, Span::new(0, 0))?;
             return Ok(());
@@ -829,7 +853,7 @@ impl Kernel<'_> {
         }
     }
 
-    fn close_contradiction(&mut self, node: &Node, goal: &TacticGoal) -> Found<()> {
+    pub(super) fn close_contradiction(&mut self, node: &Node, goal: &TacticGoal) -> Found<()> {
         if goal
             .ctx
             .hyps
@@ -1094,7 +1118,7 @@ impl Kernel<'_> {
                 let script = proof.child(K::TacticScript).ok_or_else(|| {
                     Diagnostic::new("E_TACTIC", "This proof has no tactic script.", proof.span)
                 })?;
-                let initial = Self::tactic_goal(goal.ctx.clone(), claim_prop.clone(), proof.span);
+                let initial = TacticGoal::new(goal.ctx.clone(), claim_prop.clone(), proof.span);
                 let mut ignored = vec![];
                 self.run_script(script, initial, current, &mut ignored)?;
             }
@@ -2041,38 +2065,29 @@ impl Kernel<'_> {
         let mut fact = fact;
         while rest.len() > 1 {
             let first = rest.next().unwrap();
-            let proof = self.held(&fact, ctx);
-            let normal = self.normal(&fact);
-            let opened = self.unfold_head(&normal);
-            let parts = match &opened {
-                Prop::And(a, b) => Some(((**a).clone(), (**b).clone())),
-                Prop::Iff(a, b) => Some((
-                    Prop::Implies(a.clone(), b.clone()),
-                    Prop::Implies(b.clone(), a.clone()),
-                )),
-                _ => None,
-            };
-            if let Some((left, right)) = parts {
-                builds.push(self.by_split(&opened, proof, goal, ctx));
-                self.name_parts(first, left, goal, ctx, builds, current)?;
-                fact = right;
-                continue;
-            }
-            let Prop::Exists { name, ty, body } = &opened else {
-                return fail(
-                    pattern.span,
-                    "E_PROOF_SHAPE",
-                    format!(
-                        "A tuple names the parts of an `and`, an `iff` or an `exists`, and this is `{}`.",
-                        pretty_prop(&fact)
-                    ),
-                    "Use cases for an `or`, or bind one name.",
-                );
-            };
             let written = match first.kind {
                 K::PatternName => self.text(first),
-                K::PatternWildcard => "_",
-                _ => {
+                _ => "_",
+            }
+            .to_owned();
+            let (build, left, right) = match self.split_fact(&fact, &written, goal, ctx, current) {
+                Some(parts) => parts,
+                None => {
+                    return fail(
+                        pattern.span,
+                        "E_PROOF_SHAPE",
+                        format!(
+                            "A tuple names the parts of an `and`, an `iff` or an `exists`, and this is `{}`.",
+                            pretty_prop(&fact)
+                        ),
+                        "Use cases for an `or`, or bind one name.",
+                    );
+                }
+            };
+            builds.push(build);
+            match left {
+                Some(left) => self.name_parts(first, left, goal, ctx, builds, current)?,
+                None if first.kind == K::PatternTuple => {
                     return fail(
                         first.span,
                         "E_PROOF_SHAPE",
@@ -2080,19 +2095,46 @@ impl Kernel<'_> {
                         "Write `let (k, hk) := h`.",
                     );
                 }
+                None => {}
             }
-            .to_owned();
-            let witness = if written == "_" {
-                self.fresh("w")
-            } else {
-                self.new_variable(&written, ctx, goal, current)
-            };
-            let (build, body) =
-                self.name_example((name, ty, body), (&written, witness), proof, goal, ctx);
-            builds.push(build);
-            fact = body;
+            fact = right;
         }
         self.name_parts(rest.next().unwrap(), fact, goal, ctx, builds, current)
+    }
+
+    /// The two parts of an `and`, an `iff` or an `exists`. The value of an
+    /// `exists` comes into scope as `written`, so only its fact is returned.
+    pub(super) fn split_fact(
+        &mut self,
+        fact: &Prop,
+        written: &str,
+        goal: &Prop,
+        ctx: &mut Context,
+        current: &Current,
+    ) -> Option<Split> {
+        let proof = self.held(fact, ctx);
+        let normal = self.normal(fact);
+        let opened = self.unfold_head(&normal);
+        let (left, right) = match &opened {
+            Prop::And(a, b) => ((**a).clone(), (**b).clone()),
+            Prop::Iff(a, b) => (
+                Prop::Implies(a.clone(), b.clone()),
+                Prop::Implies(b.clone(), a.clone()),
+            ),
+            Prop::Exists { name, ty, body } => {
+                let witness = if written == "_" {
+                    self.fresh("w")
+                } else {
+                    self.new_variable(written, ctx, goal, current)
+                };
+                let (build, body) =
+                    self.name_example((name, ty, body), (written, witness), proof, goal, ctx);
+                return Some((build, None, body));
+            }
+            _ => return None,
+        };
+        let build = self.by_split(&opened, proof, goal, ctx);
+        Some((build, Some(left), right))
     }
 
     fn tactic_let(
@@ -2295,6 +2337,20 @@ impl Kernel<'_> {
             ),
             _ => (crate::lexer::path_name(self.text(rule_node)), vec![]),
         };
+        let projected = projected.then_some(rule_node);
+        self.apply_named(node, &callee, &explicit, projected, goal, current)
+    }
+
+    /// `apply` with a fact or a theorem of this name, or with a projection.
+    pub(super) fn apply_named(
+        &mut self,
+        node: &Node,
+        callee: &str,
+        explicit: &[&Node],
+        projected: Option<&Node>,
+        goal: &TacticGoal,
+        current: &mut Current,
+    ) -> Found<Vec<TacticGoal>> {
         let mut supplied = BTreeMap::new();
         // Set only when the rule is a theorem. A hypothesis can share a
         // theorem's name, and its variables are fixed, not parameters.
@@ -2303,7 +2359,7 @@ impl Kernel<'_> {
         let mut variables = Holes::new();
         let mut types = Holes::new();
         let mut proof = Err(String::new());
-        let mut rule = if projected {
+        let mut rule = if let Some(rule_node) = projected {
             let rule = self.infer(rule_node, &goal.ctx, current)?;
             proof = self.record.took();
             rule
@@ -2317,7 +2373,7 @@ impl Kernel<'_> {
         {
             proof = self.held(&prop, &goal.ctx);
             prop
-        } else if let Some(theorem) = self.theorems.get(&callee).cloned() {
+        } else if let Some(theorem) = self.theorems.get(callee).cloned() {
             if theorem.trusted_smt {
                 self.smt_trusted.set(true);
             }
@@ -2384,7 +2440,7 @@ impl Kernel<'_> {
             statement
         } else {
             return fail(
-                rule_node.span,
+                node.children.get(1).map_or(node.span, |rule| rule.span),
                 "E_PROOF_UNKNOWN",
                 format!("`{callee}` is not an assumption or a checked theorem."),
                 "Apply an assumption from requires or an earlier theorem.",
@@ -2705,7 +2761,9 @@ impl Kernel<'_> {
 }
 
 /// One step from several that each leave one goal.
-fn in_turn(steps: Vec<Result<certify::Build, String>>) -> Result<certify::Build, String> {
+pub(super) fn in_turn(
+    steps: Vec<Result<certify::Build, String>>,
+) -> Result<certify::Build, String> {
     let steps = steps.into_iter().collect::<Result<Vec<_>, _>>()?;
     Ok(Box::new(move |mut parts| {
         for step in steps.into_iter().rev() {
@@ -3053,7 +3111,7 @@ impl Kernel<'_> {
                 in_theorem: true,
             };
         };
-        let initial = Self::tactic_goal(ctx.clone(), statement.clone(), body.span);
+        let initial = TacticGoal::new(ctx.clone(), statement.clone(), body.span);
         let initial_goals = snapshot(std::slice::from_ref(&initial));
         if body.kind != K::TacticProof {
             return GoalReport {

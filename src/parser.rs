@@ -2030,6 +2030,9 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(self.node(K::Smt, start, vec![]))
             }
+            "arith" | "algebra" | "auto" if self.proving && self.peek_word(1) != "(" => {
+                self.automation(K::Automation)
+            }
             "simp" if self.proving => {
                 self.bump();
                 let mut rules = vec![];
@@ -2951,6 +2954,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            "arith" | "algebra" | "auto" => self.automation(K::Tactic),
             "rw" | "rewrite" | "simp" => {
                 self.bump();
                 let mut rules = vec![];
@@ -3104,6 +3108,31 @@ impl<'a> Parser<'a> {
                 Ok(self.node(K::Tactic, start, vec![keyword_node]))
             }
         }
+    }
+
+    /// `arith`, `algebra [h]` or `auto?`: the word, the facts to use, and `?`.
+    fn automation(&mut self, kind: K) -> PResult {
+        let start = self.start();
+        let explains = self.word() == "auto";
+        let word = self.bump().span;
+        let mut children = vec![Node::leaf(K::Name, word)];
+        let asks = explains && self.at("?") && self.start() == word.end;
+        let asks = asks.then(|| self.bump().span);
+        if self.at("[") && !self.newline() {
+            self.bump();
+            self.soft();
+            while !self.eof() && !self.at("]") {
+                children.push(self.expr(0, false)?);
+                self.soft();
+                if !self.eat(",") {
+                    break;
+                }
+                self.soft();
+            }
+            self.expect("]")?;
+        }
+        children.extend(asks.map(|span| Node::leaf(K::Operator, span)));
+        Ok(self.node(kind, start, children))
     }
 
     fn tactic_branches(&mut self) -> PResult {
