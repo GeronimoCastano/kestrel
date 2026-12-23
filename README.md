@@ -436,7 +436,9 @@ a buffer you have not saved. `build --emit-c PATH` writes
 the generated C and stops; add `-o` to link the program too. `run --emit-c PATH`
 keeps the C of the program it runs. `--manifest FILE` writes the JSON list of files declared with
 [`fs.resource`](docs/std/fs.md), which a packager copies beside the executable.
-`kestrel fmt --check FILE...` reports files that need formatting and
+`build --hot` makes a development build that
+keeps the state of a Kestrel UI app from one build to the next, which `make dev`
+in Kestrel UI uses. `kestrel fmt --check FILE...` reports files that need formatting and
 exits 1; see [the formatter page](docs/formatter.md).
 
 `kestrel doc FOLDER --out DIR` writes one page per module, and
@@ -553,7 +555,7 @@ feature bumps the minor number: `0.4.0`. Every release is listed in
 
 ## Limits
 
-Kestrel is version 0.5. It refuses some programs on purpose. Each refusal comes
+Kestrel refuses some programs on purpose. Each refusal comes
 with a named diagnostic such as `E_NATIVE_OWNERSHIP` or `E_TRAIT_CONFLICT`,
 never with silent bad output. The short list:
 

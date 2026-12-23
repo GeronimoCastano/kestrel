@@ -4,7 +4,7 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
-## Unreleased
+## 0.10.0 - 2026-12-22
 
 - `std.http` sends HTTP and HTTPS requests: `request`, `get`, `post`, `header`
   and a `Response` with a status, headers and a body. It uses libcurl on macOS
@@ -17,7 +17,7 @@ bumps the minor number.
 - `kestrel fmt` writes a slice without spaces, as `xs[1:3]` and `xs[2:]`. Before,
   it wrote `xs[1 : 3]` and `xs[2 :]`.
 - List literals take conditional items and splices:
-  `[title, if open { panel }, ..rows]`. `if let` and `else if` work there too.
+  `[title, if expanded { panel }, ..rows]`. `if let` and `else if` work there too.
 - Block strings: `"""` opens a string that runs over several lines and drops the
   indentation of its closing quotes. `r"..."` is a raw string, and `f"{x=}"`
   prints the expression with its value.
@@ -62,6 +62,9 @@ bumps the minor number.
   a call, as in `nodes[0].` and `all().`. It listed every known name there.
 - `kestrel build --emit-c FILE` writes the C and stops. Add `-o` to link the
   program too, as a build script that used both now has to.
+- The VS Code extension moves to 0.11.0. Its type hints cover ranges, slices, List
+  items, comprehensions, conditional items, block and raw strings, binary literals,
+  `??`, `if` with blocks, and the fields of library records.
 
 ### Fixed
 
@@ -88,6 +91,10 @@ bumps the minor number.
 - A long computation in a proof is refused instead of overflowing the stack.
 - `s = s + f()` uses the value `s` had before the call when `f` is a named local
   function that changes `s`. It used the changed value.
+- An open file in the editor can use the `package` members of its own folder. The
+  editor reported `E_MEMBER_PRIVATE` where `kestrel check` accepted the file.
+- A call to a generic function that does not fit names the argument that is wrong.
+  It blamed the first argument with a type parameter.
 
 ## 0.9.0 - 2026-12-21
 
