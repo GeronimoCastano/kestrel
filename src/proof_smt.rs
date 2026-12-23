@@ -669,10 +669,26 @@ fn solver_output(executable: &Path, query: &str, timeout: Duration) -> Result<St
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     fn executable(dir: &crate::native::TemporaryDirectory, body: &str) -> std::path::PathBuf {
         let path = dir.path().join("solver");
-        std::fs::write(&path, format!("#!/usr/bin/env python3\n{body}\n")).unwrap();
+        // A shell writes the file. If this process held it open for writing, a child that another
+        // test starts could inherit the handle, and Linux would refuse to run the script.
+        let mut shell = Command::new("sh")
+            .args(["-c", "cat > \"$0\""])
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let script = format!("#!/usr/bin/env python3\n{body}\n");
+        shell
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        assert!(shell.wait().unwrap().success());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         path
     }
@@ -691,10 +707,9 @@ mod tests {
             ),
         ] {
             let path = executable(&dir, body);
-            assert_eq!(
-                solver(&path, "(check-sat)", Duration::from_secs(1)).ok(),
-                expected
-            );
+            // The answer matters here, not the time, and Python starts slowly on a busy machine.
+            let answer = solver(&path, "(check-sat)", Duration::from_secs(60));
+            assert_eq!(answer.clone().ok(), expected, "{body}: {answer:?}");
         }
         assert!(solver(&dir.path().join("missing"), "", Duration::from_millis(25)).is_err());
     }
