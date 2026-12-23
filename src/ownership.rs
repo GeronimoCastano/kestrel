@@ -4738,6 +4738,7 @@ fn is_expression(kind: K) -> bool {
                 | K::Effects
                 | K::Requires
                 | K::Ensures
+                | K::Decreases
                 | K::TypeName
                 | K::TypeApplication
                 | K::OptionalType

@@ -4,6 +4,7 @@
 //! or why it has none. Nothing here is trusted. A mistake in this file loses a
 //! certificate; it cannot make a false theorem pass, because `Theory::prove`
 //! checks the finished proof on its own.
+use super::measure::Recursive;
 use super::rules::{self, apply, assume, at, compute, given, rule, take, truth};
 use super::*;
 use crate::kernel::{
@@ -353,6 +354,20 @@ pub(super) fn using(claim: &Tm, proof: Pf, body: Pf) -> Pf {
 
 pub(super) fn known(claim: &Tm) -> Pf {
     given(&label(claim))
+}
+
+/// A function's parts, read for the kernel.
+struct Read {
+    variables: Vec<Name>,
+    args: Vec<(Name, Ty)>,
+    result: Ty,
+    body: Option<Tm>,
+    /// The number its calls make smaller, and whether it is an Int.
+    measure: Option<(Tm, bool)>,
+}
+
+fn function_constant(id: &DeclarationId, shown: &str) -> String {
+    constant_name(id, shown.rsplit('.').next().unwrap_or(shown))
 }
 
 fn constant_name(id: &DeclarationId, name: &str) -> String {
@@ -800,6 +815,14 @@ impl Prover<'_> {
         let theory = self.theory;
         if depth > 24 {
             return Err("the closing search nests too deeply".into());
+        }
+        for (claim, proof) in facts {
+            if claim == goal {
+                return Ok(proof.clone());
+            }
+        }
+        if let Some((claim, steps)) = measure::computed(theory, goal) {
+            return Ok(steps.back(self.show(&claim, facts, depth + 1)?));
         }
         for (claim, proof) in facts {
             if theory.converts(claim, goal) {
@@ -1716,7 +1739,7 @@ impl Kernel<'_> {
 
     /// Defines a function in the theory, once, and returns its constant.
     fn ensure_function(&mut self, id: &DeclarationId, shown_name: &str) -> Result<String, String> {
-        let name = constant_name(id, shown_name.rsplit('.').next().unwrap_or(shown_name));
+        let name = function_constant(id, shown_name);
         if self.record.defining.contains_key(&name) || self.record.theory.constant(&name).is_some()
         {
             return Ok(name);
@@ -1737,50 +1760,14 @@ impl Kernel<'_> {
     }
 
     fn define_function(&mut self, id: &DeclarationId, name: &str) -> Result<(), String> {
-        let (_, params, result) = self
-            .signatures
-            .get(id)
-            .cloned()
-            .ok_or("it has no signature")?;
-        let mut s = Session::default();
-        let mut args: Vec<(Name, Ty)> = vec![];
-        for (param, ty) in &params {
-            let ty = self.kernel_type(ty, &mut s)?;
-            let kernel = self.record.unique(param);
-            s.local.push((param.clone(), kernel.clone(), ty.clone()));
-            args.push((kernel.into(), ty));
-        }
-        let result = self.kernel_type(&result, &mut s)?;
-        let mut variables = vec![];
-        for ty in args.iter().map(|(_, ty)| ty).chain([&result]) {
-            type_variables(ty, &mut variables);
-        }
-        if variables.iter().any(|v| v.starts_with('?')) {
-            return Err("its type is not known".into());
-        }
-        let ty = Ty::arrows(args.iter().map(|(_, ty)| ty.clone()), result.clone());
-        let Some(definition) = self.functions.get(id).cloned() else {
+        let read = self.read_function(id, name)?;
+        let (variables, args, result) = (read.variables, read.args, read.result);
+        let Some(body) = read.body else {
+            let ty = Ty::arrows(args.into_iter().map(|(_, ty)| ty), result);
             let witness = witness(&self.record.theory, &ty, &mut vec![], 0)
                 .ok_or("its type may have no value")?;
             return self.theory().declare(name, variables, ty, &witness);
         };
-        let names = definition.params.iter().filter(|p| !p.contains('.'));
-        let names = names.cloned().collect::<Vec<_>>();
-        if names.len() != params.len() {
-            return Err("its parameters are not the ones it declares".into());
-        }
-        // The body names its parameters as the definition does.
-        for (index, name) in names.iter().enumerate() {
-            s.local[index].0 = name.clone();
-            let kernel = s.local[index].1.clone();
-            self.class_parameter(name, &kernel, &params[index].1, &mut s)?;
-        }
-        self.record
-            .defining
-            .insert(name.to_owned(), (variables.clone(), ty));
-        let (body, found) = self.kernel_term(&definition.body, &Context::default(), &mut s)?;
-        s.unify(&result, &found)?;
-        let body = s.done(&body);
         if !mentions(&body, name) {
             let closed = args
                 .iter()
@@ -1807,6 +1794,164 @@ impl Kernel<'_> {
             }
         }
         Err(last)
+    }
+
+    /// Defines a function whose own calls make a number smaller: the one it
+    /// says, or one that works.
+    pub(super) fn define_measured(&mut self, id: &DeclarationId) -> Result<(), String> {
+        let shown = self
+            .signatures
+            .get(id)
+            .ok_or("it has no signature")?
+            .0
+            .clone();
+        let name = function_constant(id, &shown);
+        let read = self.read_function(id, &name);
+        self.record.defining.remove(&name);
+        let read = read?;
+        let body = read.body.ok_or("it has no body")?;
+        let ty = Ty::arrows(
+            read.args.iter().map(|(_, ty)| ty.clone()),
+            read.result.clone(),
+        );
+        let witness = witness(&self.record.theory, &ty, &mut vec![], 0)
+            .ok_or("its result type may have no value")?;
+        let function = Recursive {
+            name: &name,
+            variables: read.variables,
+            args: read.args,
+            result: read.result,
+            body,
+            witness,
+        };
+        // A function that recurses on a piece of a value keeps that definition.
+        let keeps = self.functions[id].recursion == Recursion::Structural;
+        let mut theory = self.record.theory.clone();
+        let mut last = "no number that its calls make smaller was found".to_owned();
+        let measures = match read.measure {
+            Some(measure) => vec![measure],
+            None => function.guesses(),
+        };
+        for (measure, integer) in measures {
+            match function.define(&mut theory, &measure, integer) {
+                Ok(()) => {
+                    if !keeps {
+                        self.record.theory = theory;
+                    }
+                    return Ok(());
+                }
+                Err(why) => last = why,
+            }
+        }
+        Err(last)
+    }
+
+    /// The equation between a call to this function and its body, as a theorem.
+    pub(super) fn function_equation(&mut self, name: &str) -> Option<Theorem> {
+        let mut found = self.visible_functions(name).into_iter();
+        let (id, None) = (found.next()?, found.next()) else {
+            return None;
+        };
+        let definition = self.functions.get(&id)?.clone();
+        let (shown, params, _) = self.signatures.get(&id)?.clone();
+        let plain = definition.requires.is_empty()
+            && definition.preconditions.is_empty()
+            && definition.recursion != Recursion::Pending
+            && definition.params.len() == params.len()
+            && definition.params.iter().all(|p| !p.contains('.'));
+        if !plain {
+            return None;
+        }
+        let constant = self.ensure_function(&id, &shown).ok()?;
+        measure::prove_equation(self.theory(), &constant).ok()?;
+        let params = definition.params.iter().cloned();
+        let params = params.zip(self.signatures[&id].1.iter().map(|(_, ty)| ty.clone()));
+        let params = params.collect::<Vec<_>>();
+        let call = Term::Call {
+            function: id,
+            name: shown,
+            args: params.iter().map(|(n, _)| Term::Var(n.clone())).collect(),
+            dispatch: None,
+        };
+        Some(Theorem {
+            params,
+            bounds: BTreeMap::new(),
+            requires: vec![],
+            statement: Prop::Eq(call, definition.body),
+            dispatches: vec![],
+            presupposes: false,
+            admitted: false,
+            trusted_smt: false,
+            fact: Some(measure::equation_name(&constant)),
+            unchecked: None,
+        })
+    }
+
+    /// What a function says, in the kernel's terms.
+    fn read_function(&mut self, id: &DeclarationId, name: &str) -> Result<Read, String> {
+        let (_, params, result) = self
+            .signatures
+            .get(id)
+            .cloned()
+            .ok_or("it has no signature")?;
+        let mut s = Session::default();
+        let mut args: Vec<(Name, Ty)> = vec![];
+        for (param, ty) in &params {
+            let ty = self.kernel_type(ty, &mut s)?;
+            let kernel = self.record.unique(param);
+            s.local.push((param.clone(), kernel.clone(), ty.clone()));
+            args.push((kernel.into(), ty));
+        }
+        let result = self.kernel_type(&result, &mut s)?;
+        let mut variables = vec![];
+        for ty in args.iter().map(|(_, ty)| ty).chain([&result]) {
+            type_variables(ty, &mut variables);
+        }
+        if variables.iter().any(|v| v.starts_with('?')) {
+            return Err("its type is not known".into());
+        }
+        let ty = Ty::arrows(args.iter().map(|(_, ty)| ty.clone()), result.clone());
+        let Some(definition) = self.functions.get(id).cloned() else {
+            return Ok(Read {
+                variables,
+                args,
+                result,
+                body: None,
+                measure: None,
+            });
+        };
+        let names = definition.params.iter().filter(|p| !p.contains('.'));
+        let names = names.cloned().collect::<Vec<_>>();
+        if names.len() != params.len() {
+            return Err("its parameters are not the ones it declares".into());
+        }
+        // The body names its parameters as the definition does.
+        for (index, name) in names.iter().enumerate() {
+            s.local[index].0 = name.clone();
+            let kernel = s.local[index].1.clone();
+            self.class_parameter(name, &kernel, &params[index].1, &mut s)?;
+        }
+        self.record
+            .defining
+            .insert(name.to_owned(), (variables.clone(), ty));
+        let (body, found) = self.kernel_term(&definition.body, &Context::default(), &mut s)?;
+        s.unify(&result, &found)?;
+        let body = s.done(&body);
+        let measure = match &definition.decreases {
+            Some(measure) => {
+                let (measure, ty) = self.kernel_term(measure, &Context::default(), &mut s)?;
+                let integer = s.known(&ty) == rules::int();
+                Some((s.done(&measure), integer))
+            }
+            None => None,
+        };
+        Ok(Read {
+            variables,
+            args,
+            result,
+            body: Some(body),
+            measure,
+        })
     }
 
     /// `[]` does not say what it lists. When a case split made it from a

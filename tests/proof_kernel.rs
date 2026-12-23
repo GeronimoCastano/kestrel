@@ -70,6 +70,80 @@ fn a_proof_the_kernel_cannot_state_is_listed_with_its_citations() {
     );
 }
 
+const GCD: &str =
+    "function gcd(a : Nat, b : Nat) : Nat decreases b = if b == 0 { a } else { gcd(b, a % b) }\n";
+
+#[test]
+fn a_function_may_recurse_while_a_number_decreases() {
+    let proved = format!(
+        r#"{GCD}
+theorem known() : gcd(12, 18) = 6 by {{ decide }}
+theorem many() : gcd(12586269025, 7778742049) = 1 by {{ decide }}
+theorem zero(a : Nat) : gcd(a, 0) = a by {{ rfl }}
+theorem step(a b : Nat, h : 0 < b) : gcd(a, b) = gcd(b, a % b) by {{ simp [gcd] }}
+theorem stepByHand(a b : Nat, h : 0 < b) : gcd(a, b) = gcd(b, a % b) by {{ rw [gcd]; arith }}
+
+function digits(n : Nat) : Nat = if n < 10 {{ 1 }} else {{ 1 + digits(n / 10) }}
+theorem five() : digits(12345) = 5 by {{ decide }}
+theorem atLeastOne(n : Nat) : digits(n) >= 1 by {{ rw [digits]; arith }}
+
+function upTo(i : Int, n : Int) : Int = if i >= n {{ 0 }} else {{ i + upTo(i + 1, n) }}
+theorem sum() : upTo(0, 300) = 44850 by {{ decide }}
+
+function pairs(xs : List[Int]) : Int = match xs {{
+  [] => 0,
+  [x] => x,
+  [x, y, ..rest] => x + pairs([y, ..rest])
+}}
+theorem three() : pairs([1, 2, 3]) = 6 by {{ decide }}
+theorem two(x y : Int, rest : List[Int]) : pairs([x, y, ..rest]) = x + pairs([y, ..rest]) by {{ rw [pairs]; rfl }}
+
+function every[T](xs : List[T], n : Nat) : Nat decreases xs.length() = match xs {{
+  [] => n,
+  [x, ..rest] => every(rest, n + 1)
+}}
+theorem count() : every([true, false], 0) = 2 by {{ decide }}
+
+function add(a : Nat, b : Nat) : Nat = match a {{ Zero => b, Succ(k) => Succ(add(k, b)) }}
+theorem unfold(a b : Nat) : add(Succ(a), b) = Succ(add(a, b)) by {{ rw [add]; rfl }}
+"#
+    );
+    assert_eq!(listed("decreases.kes", &proved), []);
+}
+
+#[test]
+fn a_number_that_does_not_decrease_is_refused() {
+    for body in [
+        "f(n : Nat) : Nat decreases n = if n == 0 { 0 } else { f(n + 1) }",
+        "f(n : Nat) : Nat decreases n = f(n)",
+        "f(n : Nat) : Nat decreases n = f(n) + 1",
+        // Below zero the calls never stop.
+        "f(n : Int) : Int decreases n = if n == 0 { 0 } else { f(n - 1) }",
+        "f(a : Nat, b : Nat) : Nat decreases a = if b == 0 { a } else { f(a + 1, b - 1) }",
+        "f(a : Nat, b : Nat) : Nat decreases a = if a == 0 { 0 } else { f(a - b, b) + 1 }",
+        "f(n : Nat) : Prop decreases n = not f(n)",
+        // The inner call returns a number nobody knows to be smaller.
+        "f(n : Nat) : Nat decreases n = if n == 0 { 0 } else { f(f(n - 1)) }",
+        "f(n : Nat, m : Nat) : Nat decreases m = match n { Zero => 0, Succ(k) => f(k, m) }",
+        "f(s : String) : Int decreases s = 0",
+        "f(n : Nat) : Nat with Effects decreases n = n",
+    ] {
+        let source = format!("function {body}\n");
+        assert_eq!(codes(&source), ["E_DECREASES"], "{body}");
+    }
+    let without =
+        "function f(n : Int) : Int = f(n) + 1\ntheorem bad(n : Int) : f(n) = f(n) + 1 by { rfl }\n";
+    assert_eq!(codes(without), ["E_PROOF_OPAQUE"]);
+    for theorem in [
+        "theorem t() : gcd(12, 18) = 5 by { decide }",
+        "theorem t(a b : Nat) : gcd(a, b) = gcd(b, a % b) by { simp [gcd] }",
+        "theorem t(a b : Nat) : gcd(a, b) = a by { rw [gcd]; rfl }",
+        "theorem t(a b : Nat) : gcd(a, b) = a by { rw [gcd]; arith }",
+    ] {
+        assert!(!codes(&format!("{GCD}{theorem}\n")).is_empty(), "{theorem}");
+    }
+}
+
 fn codes(source: &str) -> Vec<&'static str> {
     let module = check_source("proof.kes", source);
     let diagnostics = &module.checked.diagnostics;

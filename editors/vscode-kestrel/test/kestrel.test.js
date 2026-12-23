@@ -28,6 +28,12 @@ assert.strictEqual(greet.owner, '');
 assert.deepStrictEqual(greet.parameters.map(p => [p.name, p.type]), [['name', 'String']]);
 assert.strictEqual(kestrel.signature(greet), 'greet(name : String) : void with Effects');
 
+// A clause after the result type is not part of the type.
+for (const clause of ['requires n > 0', 'ensures result > 0', 'decreases n']) {
+  const [fn] = kestrel.parseDocument(`function half(n : Nat) : Nat ${clause} = n / 2\n`).functions;
+  assert.strictEqual(fn.result, 'Nat', clause);
+}
+
 const bump = model.functions.find(fn => fn.name === 'bump');
 assert.strictEqual(bump.owner, 'Counter');
 assert.deepStrictEqual(bump.parameters, []);

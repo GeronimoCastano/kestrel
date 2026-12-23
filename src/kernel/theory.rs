@@ -100,6 +100,35 @@ impl Theory {
         Some((&constant.params, &constant.ty))
     }
 
+    /// Whether a constant builds a value of its type.
+    pub fn is_case(&self, name: &str) -> bool {
+        matches!(
+            self.constants.get(name).map(|c| &c.body),
+            Some(Body::Case(_))
+        )
+    }
+
+    /// A defined function's arguments, its result type, a call to it and what
+    /// its author wrote for it.
+    #[allow(clippy::type_complexity)]
+    pub fn written(&self, name: &str) -> Option<(Vec<(Name, Ty)>, Ty, Tm, Tm)> {
+        let constant = self.constants.get(name)?;
+        let (Body::Plain(body) | Body::Fix { body, .. }) = &constant.body else {
+            return None;
+        };
+        let (mut args, mut result, mut body) = (vec![], constant.ty.clone(), (**body).clone());
+        while let (Tm::Lam(ty, inner), Ty::Fun(_, to)) = (&body, &result) {
+            let name: Name = format!("arg%{}", args.len()).into();
+            let next = inner.open(&Tm::Free(name.clone()));
+            args.push((name, ty.clone()));
+            result = (**to).clone();
+            body = next;
+        }
+        let own = Tm::Const(name.into(), vars(&constant.params));
+        let call = Tm::app(own, args.iter().map(|(name, _)| Tm::Free(name.clone())));
+        Some((args, result, call, body))
+    }
+
     /// The cases of a declared type, each with its number of fields.
     pub fn cases(&self, name: &str) -> Option<&[(Name, usize)]> {
         self.types.get(name).map(|info| &*info.cases)

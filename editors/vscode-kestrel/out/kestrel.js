@@ -10,7 +10,7 @@ const modules = require('./modules');
 const KEYWORDS = [
   'let', 'var', 'mut', 'move', 'function', 'class', 'trait', 'enum', 'alias',
   'const', 'new', 'public', 'private', 'package', 'static', 'final',
-  'sealed', 'invariant', 'abstract', 'with', 'Effects', 'requires', 'ensures', 'has',
+  'sealed', 'invariant', 'abstract', 'with', 'Effects', 'requires', 'ensures', 'decreases', 'has',
   'extends', 'import', 'as', 'depends', 'if', 'then', 'else', 'match', 'for',
   'in', 'while', 'break', 'continue', 'return', 'scope', 'spawn', 'using',
   'unsafe', 'async', 'await', 'cancel', 'taskReady', 'try', 'propagate',
@@ -808,7 +808,7 @@ function parseReturnType(text, clean, from) {
   while (j < clean.length) {
     const current = clean[j];
     if (depth === 0 && (current === '=' || current === '{' || current === '\n')) break;
-    if (depth === 0 && /\b(requires|ensures)\b/.test(clean.slice(j, j + 10))) break;
+    if (depth === 0 && /^\s(?:requires|ensures|decreases)\b/.test(clean.slice(j, j + 11))) break;
     if (current === '(' || current === '[' || current === '{') depth += 1;
     else if (current === ')' || current === ']' || current === '}') {
       if (depth === 0) break;

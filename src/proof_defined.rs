@@ -626,6 +626,14 @@ impl<'a, 'p> Verifier<'a, 'p> {
                     .collect();
                 self.preconditions(term, &def.preconditions, &map)?;
                 self.requirements(term, &def.requires, &map, depth)?;
+                if def.recursion != Recursion::Structural {
+                    let mode = usize::from(!self.kernel.runtime_bounds.get());
+                    if !self.kernel.whole_bodies[mode].contains(function) {
+                        return self.error(term);
+                    }
+                    self.remember(term);
+                    return Ok(());
+                }
                 let mut body = def.body.subst(&map, &mut 0);
                 if let Some(receiver) = dispatch
                     && trait_method_default(function, &self.kernel.checked.environment.definitions)

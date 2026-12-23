@@ -1317,6 +1317,7 @@ fn is_header(kind: K) -> bool {
             | K::Effects
             | K::Requires
             | K::Ensures
+            | K::Decreases
     )
 }
 

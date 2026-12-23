@@ -3189,7 +3189,12 @@ impl<'a> Compiler<'a> {
             node.span.start >= parameter_end
                 && !matches!(
                     node.kind,
-                    K::ReturnType | K::Effects | K::Requires | K::Ensures | K::Modifier
+                    K::ReturnType
+                        | K::Effects
+                        | K::Requires
+                        | K::Ensures
+                        | K::Decreases
+                        | K::Modifier
                 )
         }) else {
             return builder.unsupported(&definition.node, "a function without a body");

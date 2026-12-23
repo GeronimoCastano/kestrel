@@ -607,6 +607,10 @@ fn callable(parsed: &Parsed, node: &Node, head: &str) -> String {
         text.push_str(" ensures ");
         text.push_str(&joined(parsed, clause));
     }
+    if let Some(clause) = node.child(K::Decreases) {
+        text.push_str(" decreases ");
+        text.push_str(&joined(parsed, clause));
+    }
     text
 }
 

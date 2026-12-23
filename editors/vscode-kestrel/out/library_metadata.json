@@ -3152,7 +3152,7 @@
     },
     {
       "name": "at",
-      "signature": "Series.at(position : Int) : Scal",
+      "signature": "Series.at(position : Int) : Scalar",
       "parameters": [
         "position : Int"
       ],
@@ -5409,7 +5409,7 @@
     },
     {
       "name": "at",
-      "signature": "DataFrame.at(name : String) : Seri",
+      "signature": "DataFrame.at(name : String) : Series",
       "parameters": [
         "name : String"
       ],
@@ -13229,7 +13229,7 @@
     },
     {
       "name": "toBytes",
-      "signature": "BinaryWriter.toBytes() : Byt",
+      "signature": "BinaryWriter.toBytes() : Bytes",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryWriter",
@@ -13237,7 +13237,7 @@
     },
     {
       "name": "u8",
-      "signature": "BinaryWriter.u8(value : Int) : vo",
+      "signature": "BinaryWriter.u8(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13247,7 +13247,7 @@
     },
     {
       "name": "i8",
-      "signature": "BinaryWriter.i8(value : Int) : vo",
+      "signature": "BinaryWriter.i8(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13257,7 +13257,7 @@
     },
     {
       "name": "u16le",
-      "signature": "BinaryWriter.u16le(value : Int) : vo",
+      "signature": "BinaryWriter.u16le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13267,7 +13267,7 @@
     },
     {
       "name": "u16be",
-      "signature": "BinaryWriter.u16be(value : Int) : vo",
+      "signature": "BinaryWriter.u16be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13277,7 +13277,7 @@
     },
     {
       "name": "u32le",
-      "signature": "BinaryWriter.u32le(value : Int) : vo",
+      "signature": "BinaryWriter.u32le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13287,7 +13287,7 @@
     },
     {
       "name": "u32be",
-      "signature": "BinaryWriter.u32be(value : Int) : vo",
+      "signature": "BinaryWriter.u32be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13297,7 +13297,7 @@
     },
     {
       "name": "u64le",
-      "signature": "BinaryWriter.u64le(value : Int) : vo",
+      "signature": "BinaryWriter.u64le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13307,7 +13307,7 @@
     },
     {
       "name": "u64be",
-      "signature": "BinaryWriter.u64be(value : Int) : vo",
+      "signature": "BinaryWriter.u64be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13317,7 +13317,7 @@
     },
     {
       "name": "i16le",
-      "signature": "BinaryWriter.i16le(value : Int) : vo",
+      "signature": "BinaryWriter.i16le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13327,7 +13327,7 @@
     },
     {
       "name": "i16be",
-      "signature": "BinaryWriter.i16be(value : Int) : vo",
+      "signature": "BinaryWriter.i16be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13337,7 +13337,7 @@
     },
     {
       "name": "i32le",
-      "signature": "BinaryWriter.i32le(value : Int) : vo",
+      "signature": "BinaryWriter.i32le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13347,7 +13347,7 @@
     },
     {
       "name": "i32be",
-      "signature": "BinaryWriter.i32be(value : Int) : vo",
+      "signature": "BinaryWriter.i32be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13377,7 +13377,7 @@
     },
     {
       "name": "f32le",
-      "signature": "BinaryWriter.f32le(value : double) : vo",
+      "signature": "BinaryWriter.f32le(value : double) : void",
       "parameters": [
         "value : double"
       ],
@@ -13387,7 +13387,7 @@
     },
     {
       "name": "f32be",
-      "signature": "BinaryWriter.f32be(value : double) : vo",
+      "signature": "BinaryWriter.f32be(value : double) : void",
       "parameters": [
         "value : double"
       ],
@@ -13417,7 +13417,7 @@
     },
     {
       "name": "varint",
-      "signature": "BinaryWriter.varint(value : Int) : vo",
+      "signature": "BinaryWriter.varint(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -13427,7 +13427,7 @@
     },
     {
       "name": "zigzag",
-      "signature": "BinaryWriter.zigzag(value : Int) : vo",
+      "signature": "BinaryWriter.zigzag(value : Int) : void",
       "parameters": [
         "value : Int"
       ],

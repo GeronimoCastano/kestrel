@@ -44,6 +44,7 @@ pub enum SyntaxKind {
     Effects,
     Requires,
     Ensures,
+    Decreases,
     /// `invariant <expression>` in a class body.
     Invariant,
     TypeName,

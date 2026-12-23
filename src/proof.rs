@@ -49,6 +49,8 @@ mod project_dispatch;
 pub(crate) use project_dispatch::check_project_dispatches;
 #[path = "proof_arith.rs"]
 mod arith;
+#[path = "proof_measure.rs"]
+mod measure;
 #[path = "proof_number.rs"]
 pub(crate) mod number;
 #[path = "proof_requirements.rs"]
@@ -64,6 +66,7 @@ mod smt;
 #[path = "proof_tactic.rs"]
 mod tactics;
 use generic::{Holes, compatible, instantiate, settle, unify};
+use measure::Recursion;
 pub use tactics::{GoalReport, ProofGoal, goals_at};
 use tactics::{pretty_prop, unify_prop};
 
@@ -1248,6 +1251,9 @@ pub(crate) struct Definition {
     /// Run-time `requires` conditions over its parameters. A proof must establish
     /// them at each call, which then stands for the success value (Q80).
     pub preconditions: Vec<Prop>,
+    pub recursion: measure::Recursion,
+    /// The number that the function says its calls make smaller.
+    pub decreases: Option<Term>,
 }
 
 fn small_term(term: &Term) -> bool {
@@ -1410,7 +1416,13 @@ pub(crate) struct Reducer<'a> {
 /// says the step replaced a call by its body.
 enum Step {
     Done(Term),
-    Next { term: Term, unfolded: bool },
+    Next {
+        term: Term,
+        unfolded: bool,
+    },
+    /// The body of a function that a decreasing number ends. Its call stays
+    /// folded where the body waits for a test.
+    Measured(Term),
 }
 
 /// A value at the head of a term, which a pattern can test.
@@ -1501,7 +1513,12 @@ impl Reducer<'_> {
                 Term::Op(field_marker(field, &nested), vec![args[0].clone()])
             }
             Term::Call { function, args, .. } => {
-                let Some(definition) = self.functions.get(function) else {
+                let open = |d: &&Definition| match d.recursion {
+                    Recursion::Structural => true,
+                    Recursion::Pending => false,
+                    Recursion::Measured => args.iter().all(closed),
+                };
+                let Some(definition) = self.functions.get(function).filter(open) else {
                     return Term::Op(field_marker("?", path), vec![value.clone()]);
                 };
                 let map = definition
@@ -1525,6 +1542,7 @@ impl Reducer<'_> {
         self.nesting += 1;
         let mut current: Option<Term> = None;
         let mut folded = None;
+        let mut measured = None;
         let result = loop {
             let here = current.as_ref().unwrap_or(t);
             if !self.spend() {
@@ -1538,6 +1556,10 @@ impl Reducer<'_> {
                     }
                     current = Some(term);
                 }
+                Step::Measured(term) => {
+                    measured = Some(here.clone());
+                    current = Some(term);
+                }
             }
         };
         self.nesting -= 1;
@@ -1546,10 +1568,38 @@ impl Reducer<'_> {
         // able to inspect that result. A stuck match stays folded. A conditional
         // that the match reached is a real step: the branches are known, and a
         // tactic such as byCases can reduce the condition.
-        match folded {
-            Some(call) if matches!(result, Term::Match(..)) => call,
+        match (measured, folded) {
+            (Some(call), _) if matches!(result, Term::Match(..) | Term::If(..)) => call,
+            (_, Some(call)) if matches!(result, Term::Match(..)) => call,
             _ => result,
         }
+    }
+
+    /// A call whose recursion a decreasing number ends. Unfolding it on unknown
+    /// values would not stop, so it unfolds on known ones, or where its body
+    /// needs no further call.
+    fn measured_step(&mut self, t: &Term, function: &DeclarationId, args: &[Term]) -> Step {
+        let definition = &self.functions[function];
+        if definition.recursion == Recursion::Pending {
+            return Step::Done(t.clone());
+        }
+        let known = args.iter().all(closed);
+        let args = args.iter().map(|arg| self.whnf(arg)).collect::<Vec<_>>();
+        let map = definition.params.iter().cloned().zip(args).collect();
+        let body = definition.body.subst(&map, &mut self.fresh);
+        if known {
+            return Step::Measured(body);
+        }
+        let value = self.whnf(&body);
+        let mut calls = BTreeSet::new();
+        callees(&value, &mut calls);
+        Step::Done(
+            if matches!(value, Term::Match(..) | Term::If(..)) || calls.contains(function) {
+                t.clone()
+            } else {
+                value
+            },
+        )
     }
 
     fn step(&mut self, t: &Term) -> Step {
@@ -1576,6 +1626,9 @@ impl Reducer<'_> {
                 let Some(definition) = self.functions.get(function) else {
                     return Step::Done(t.clone());
                 };
+                if definition.recursion != Recursion::Structural {
+                    return self.measured_step(t, function, args);
+                }
                 let map = definition
                     .params
                     .iter()
@@ -2740,7 +2793,12 @@ pub(crate) struct Kernel<'a> {
     /// Functions every call of which is defined over the integers and naturals:
     /// `Succ`, `+` and `*` cannot fail there (REVIEW 2.8).
     total_math: BTreeSet<DeclarationId>,
+    /// Functions with a decreasing number whose bodies are defined wherever
+    /// their preconditions hold: for 64-bit numbers, and for all numbers.
+    whole_bodies: [BTreeSet<DeclarationId>; 2],
     fresh: usize,
+    /// The call that `rw [f]` is unfolding.
+    unfolding: Option<Term>,
     /// Counts the types a proof names only because nothing determined them.
     unknown_types: std::cell::Cell<usize>,
     warnings: Vec<Diagnostic>,
@@ -2806,7 +2864,9 @@ impl<'a> Kernel<'a> {
             exported: checked.environment.proofs.theorems.clone(),
             total: BTreeSet::new(),
             total_math: BTreeSet::new(),
+            whole_bodies: Default::default(),
             fresh: 0,
+            unfolding: None,
             unknown_types: std::cell::Cell::new(0),
             warnings: vec![],
             tactic_states: vec![],
@@ -3193,8 +3253,10 @@ impl<'a> Kernel<'a> {
         }
         kernel.reject_mutual_recursion();
         kernel.reject_opaque_dependencies();
+        kernel.settle_recursions();
         kernel.total = total_functions(&kernel.functions, false);
         kernel.total_math = total_functions(&kernel.functions, true);
+        kernel.check_whole_bodies();
         kernel
     }
 
@@ -3434,11 +3496,30 @@ impl<'a> Kernel<'a> {
             n.span.start >= parameter_end
                 && !matches!(
                     n.kind,
-                    K::ReturnType | K::Effects | K::Requires | K::Ensures | K::Modifier
+                    K::ReturnType
+                        | K::Effects
+                        | K::Requires
+                        | K::Ensures
+                        | K::Decreases
+                        | K::Modifier
                 )
         }) else {
             self.opaque.insert(span, "it has no body".into());
             return;
+        };
+        let measure = node.child(K::Decreases).and_then(|n| n.children.first());
+        let decreases = match measure.map(|n| self.term(n, None, &scope)).transpose() {
+            Ok(found) => found.map(|(term, _)| term),
+            Err(error) => {
+                self.opaque.insert(
+                    span,
+                    format!(
+                        "its `decreases` uses a form the kernel cannot read ({})",
+                        error.message
+                    ),
+                );
+                return;
+            }
         };
         let result = self.signatures[&span].2.clone();
         match self.term(body, Some(&result), &scope) {
@@ -3448,22 +3529,23 @@ impl<'a> Kernel<'a> {
                     "its expanded body exceeds the proof term limit".into(),
                 );
             }
-            Ok((body, _)) => match structural(&span, &definition_params, &body) {
-                Ok(()) => {
-                    self.functions.insert(
-                        span,
-                        Definition {
-                            params: definition_params,
-                            body,
-                            requires,
-                            preconditions,
-                        },
-                    );
-                }
-                Err(reason) => {
-                    self.opaque.insert(span, reason);
-                }
-            },
+            Ok((body, _)) => {
+                let recursion = match structural(&span, &definition_params, &body) {
+                    Ok(()) => Recursion::Structural,
+                    Err(_) => Recursion::Pending,
+                };
+                self.functions.insert(
+                    span,
+                    Definition {
+                        params: definition_params,
+                        body,
+                        requires,
+                        preconditions,
+                        recursion,
+                        decreases,
+                    },
+                );
+            }
             Err(error) => {
                 self.opaque.insert(
                     span,
@@ -3814,6 +3896,8 @@ impl<'a> Kernel<'a> {
                         body,
                         requires: vec![],
                         preconditions: vec![],
+                        recursion: Recursion::Structural,
+                        decreases: None,
                     },
                 );
             }
@@ -6033,7 +6117,9 @@ fn total_functions(functions: &Table<Definition>, math: bool) -> BTreeSet<Declar
     }
     let mut total = functions
         .iter()
-        .filter(|(_, d)| d.requires.is_empty() && d.preconditions.is_empty())
+        .filter(|(_, d)| {
+            d.requires.is_empty() && d.preconditions.is_empty() && d.recursion != Recursion::Pending
+        })
         .map(|(id, _)| id.clone())
         .collect::<BTreeSet<_>>();
     loop {
@@ -6047,6 +6133,13 @@ fn total_functions(functions: &Table<Definition>, math: bool) -> BTreeSet<Declar
         }
         total = kept;
     }
+}
+
+/// Whether a term names no variable.
+fn closed(t: &Term) -> bool {
+    let mut free = BTreeSet::new();
+    t.free(&mut free);
+    free.is_empty()
 }
 
 fn callees(t: &Term, out: &mut BTreeSet<DeclarationId>) {
@@ -6941,7 +7034,11 @@ impl Kernel<'_> {
                     Term::Call { function, name, args, dispatch } => {
                         if let Some(reason) = kernel.opaque.get(function) {
                             problem.get_or_insert(format!("names `{name}`, which the kernel cannot unfold: {reason}"));
-                        } else if !kernel.functions.contains_key(function) {
+                        } else if let Some(definition) = kernel.functions.get(function) {
+                            if definition.recursion == Recursion::Pending {
+                                problem.get_or_insert(format!("names `{name}`, whose calls to itself are not known to end"));
+                            }
+                        } else {
                             problem.get_or_insert(format!("names `{name}`, whose definition is unavailable to the kernel"));
                         }
                         args.iter().for_each(|a| visit(a, kernel, problem, seen));

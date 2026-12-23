@@ -918,6 +918,29 @@ function count(n : Nat) : Nat requires addZeroR(n) {
 - A function may require a theorem. Functions without a requirement are still allowed.
 - The caller must establish a required theorem's assumptions at compile time. The function body may use its conclusion. This requirement adds no Error result or run-time check.
 
+## Functions that call themselves
+
+```kestrel
+function gcd(a : Nat, b : Nat) : Nat decreases b = if b == 0 { a } else { gcd(b, a % b) }
+
+theorem example() : gcd(12, 18) = 6 by { decide }
+
+theorem step(a b : Nat, h : 0 < b) : gcd(a, b) = gcd(b, a % b) by { simp [gcd] }
+
+function digits(n : Nat) : Nat = if n < 10 { 1 } else { 1 + digits(n / 10) }
+
+theorem atLeastOne(n : Nat) : digits(n) >= 1 by {
+    rw [digits]
+    arith
+}
+```
+
+- A proof can use a function only when its calls to itself come to an end. A call that passes a piece a `match` took out of a parameter always does. For any other call, a number must get smaller and stay at zero or above.
+- The compiler tries the numbers and the list lengths among the parameters, their sums and their differences. `digits` needs no clause.
+- `decreases` states the number when the compiler finds none, or for the reader. It is a Nat or an Int over the parameters, and it follows `requires` and `ensures`. The kernel checks it, and `E_DECREASES` reports a clause that it cannot confirm.
+- The clause has no effect on the running program. A function that no proof uses needs none.
+- `rw [f]` replaces the first call of `f` in the goal by the body of `f`. `simp [f]` does so for each call whose tests the facts decide. A call on known values computes by itself.
+
 ## Lists with a known length
 
 ```kestrel

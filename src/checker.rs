@@ -7702,6 +7702,29 @@ impl Checker<'_> {
         crate::types::pop_copy_parameters();
     }
     /// `@property` takes generated values and answers with one Bool per case.
+    /// `decreases n`: a Nat or an Int, computed from the parameters alone.
+    fn check_measure(&mut self, measure: &Node, signature: &FunctionType) {
+        let allowed = std::mem::replace(&mut self.effects_allowed, false);
+        let receiver = std::mem::replace(&mut self.receiver_mutable, false);
+        let parameters = self.borrowed_parameters.clone();
+        for name in signature.parameters.iter().filter_map(|p| p.name.as_ref()) {
+            self.borrowed_parameters.insert(name.clone(), false);
+        }
+        let found = self.infer(measure, None);
+        self.effects_allowed = allowed;
+        self.receiver_mutable = receiver;
+        self.borrowed_parameters = parameters;
+        let number = [Type::named("Nat"), Type::named("Int"), Type::Invalid];
+        if !number.contains(&found) {
+            self.error(
+                measure,
+                "E_DECREASES",
+                format!("decreases needs a Nat or an Int, not {found}."),
+                "Write a number that gets smaller at each call, such as n or xs.length().",
+            );
+        }
+    }
+
     fn property_signature(&mut self, node: &Node, signature: &FunctionType) {
         if node.child(K::TypeParameters).is_some() {
             self.error(
@@ -7903,6 +7926,14 @@ impl Checker<'_> {
                     "E_ENSURES_ABSTRACT",
                     "A postcondition needs a function body to check.",
                     "Write ensures on the method implementation.",
+                );
+            }
+            if let Some(measure) = node.child(K::Decreases) {
+                self.error(
+                    measure,
+                    "E_DECREASES",
+                    "A function without a body makes no calls that could decrease.",
+                    "Write decreases on the method implementation.",
                 );
             }
             if owner
@@ -8122,6 +8153,11 @@ impl Checker<'_> {
             self.effects_allowed = allowed;
             self.receiver_mutable = receiver_mutable;
             self.borrowed_parameters = parameters;
+        }
+        if let Some(measure) = node.child(K::Decreases)
+            && let Some(expression) = measure.children.first()
+        {
+            self.check_measure(expression, &signature);
         }
         for condition in node.children.iter().filter(|n| n.kind == K::Ensures) {
             if node.kind == K::Constructor {
@@ -15765,6 +15801,7 @@ fn function_body(node: &Node) -> Option<&Node> {
                     | K::Effects
                     | K::Requires
                     | K::Ensures
+                    | K::Decreases
             )
     })
 }

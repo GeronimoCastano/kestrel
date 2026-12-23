@@ -1,6 +1,7 @@
 //! Bounded left-to-right rewriting with already checked equations.
 use super::certify::{Frame, Part};
 use super::*;
+use crate::kernel::{Pf, foundation::bool_type, term::Tm};
 use std::rc::Rc;
 
 const REWRITE_LIMIT: usize = 4096;
@@ -32,6 +33,8 @@ struct Rule {
     /// A theorem holds at every type; a hypothesis only at the types its own
     /// theorem fixed.
     general: bool,
+    /// The rule replaces a call by the body of its function.
+    definition: bool,
 }
 
 /// Peels the `forall` binders of a hypothesis into theorem parameters, so a
@@ -306,6 +309,7 @@ impl Kernel<'_> {
         for (name, reverse, inline) in entries {
             let shown = if name.is_empty() { "this rule" } else { &name };
             let mut local_rule = true;
+            let mut definition = false;
             let mut source = Source::Theorem;
             let theorem = if let Some((proposition, proof)) = inline {
                 source = Source::Fact(proposition.clone(), proof);
@@ -317,7 +321,11 @@ impl Kernel<'_> {
                     )
                     .with_hint("Pass a rule written with `=` or `↔`.")
                 })?
-            } else if let Some(theorem) = self.theorems.get(&name) {
+            } else if let Some(theorem) = self.theorems.get(&name).cloned().or_else(|| {
+                let found = self.definition_rule(&name, ctx);
+                definition = found.is_some();
+                found
+            }) {
                 local_rule = false;
                 if theorem.admitted {
                     return fail(
@@ -327,7 +335,7 @@ impl Kernel<'_> {
                         "Prove the theorem or use `exact` and accept an admitted result.",
                     );
                 }
-                theorem.clone()
+                theorem
             } else if let Some((_, prop)) = ctx.hyps.iter().rev().find(|(n, _)| n == &name) {
                 source = Source::Fact(prop.clone(), self.held(prop, ctx));
                 // A local hypothesis may be quantified: `hIdL : forall a, op(e,a)=a`
@@ -387,6 +395,7 @@ impl Kernel<'_> {
             };
             let mut rule = self.build_rule(node, shown, theorem, reverse, local_rule)?;
             rule.source = source;
+            rule.definition = definition;
             rules.push(rule);
         }
         Ok(rules)
@@ -444,6 +453,7 @@ impl Kernel<'_> {
                     reverse,
                     source: Source::Theorem,
                     general: !local_rule,
+                    definition: false,
                 })
             }
             Prop::Iff(left, right) => {
@@ -473,6 +483,7 @@ impl Kernel<'_> {
                     reverse,
                     source: Source::Theorem,
                     general: !local_rule,
+                    definition: false,
                 })
             }
             _ => fail(
@@ -500,6 +511,7 @@ impl Kernel<'_> {
         // the second side would undo the first.
         let mut current = goal.clone();
         let mut seen = BTreeSet::new();
+        self.unfolding = None;
         // A goal that `rfl` already closes needs no rewrite; the next tactic
         // finishes it. This also makes a redundant `rw` harmless.
         let mut changed = self.reflexive_goal(goal);
@@ -978,6 +990,14 @@ impl Kernel<'_> {
             }
             let next = specialize_term_types(&rule.right, &types).subst(&map, &mut self.fresh);
             if next != normal {
+                // `rw [f]` unfolds the first call it meets, wherever that call
+                // stands. The calls its body makes stay as they are.
+                if rule.definition {
+                    if self.unfolding.as_ref().is_some_and(|call| *call != normal) {
+                        continue;
+                    }
+                    self.unfolding = Some(normal.clone());
+                }
                 if rule.theorem.trusted_smt {
                     self.smt_trusted.set(true);
                 }
@@ -1232,6 +1252,18 @@ impl Kernel<'_> {
                 if requires.iter().any(|p| !self.holds_here(p, ctx, span)) {
                     continue;
                 }
+                if rule.definition && !rule.reverse {
+                    let body = specialize_term_types(&rule.right, &types);
+                    let body = body.subst(&map, &mut self.fresh);
+                    let proof = self.rule_proof(rule, &map, &types, ctx).0;
+                    let Some((next, proof)) = self.unfolded_call(&term, &body, proof, ctx) else {
+                        continue;
+                    };
+                    let stated = Prop::Eq(term.clone(), next.clone());
+                    self.rewrote(proof, &stated, false, ctx);
+                    rewritten = Some(next);
+                    break;
+                }
                 for (name, _) in &rule.theorem.params {
                     self.defined_term(&map[name], ctx, span)?;
                 }
@@ -1268,6 +1300,45 @@ impl Kernel<'_> {
                 return Self::simp_limit(span);
             }
         }
+    }
+
+    /// What a call becomes where the facts here answer the tests its body
+    /// starts with, and why. Unfolding a call without them would never stop.
+    fn unfolded_call(
+        &mut self,
+        call: &Term,
+        body: &Term,
+        proof: certify::Evidence,
+        ctx: &Context,
+    ) -> Option<(Term, certify::Evidence)> {
+        let mut body = self.reducer().whnf(body);
+        let mut proof = proof;
+        while let Term::If(test, yes, no) = body {
+            let (value, why) = [true, false].into_iter().find_map(|value| {
+                let answer = Prop::Eq((*test).clone(), Term::Bool(value));
+                Some((value, self.by_arithmetic(&answer, ctx, false).ok()?))
+            })?;
+            let name = self.fresh("test");
+            let mut inner = ctx.clone();
+            let var = Term::Var(name.clone());
+            inner.scope.bind(&name, var.clone(), Type::named("Bool"));
+            let open = Term::If(Box::new(var), yes.clone(), no.clone());
+            let open = self.claim(&Prop::Eq(call.clone(), open), &inner);
+            body = self.reducer().whnf(if value { &yes } else { &no });
+            let shown = self.claim(&Prop::Eq(call.clone(), body.clone()), ctx);
+            proof = proof.and_then(|proof| {
+                let within = Tm::lam(&name, bool_type(), &open?);
+                Ok(rules::compute(
+                    shown?,
+                    Pf::Replace {
+                        equation: Box::new(why),
+                        within,
+                        proof: Box::new(proof),
+                    },
+                ))
+            });
+        }
+        (!matches!(body, Term::Match(..))).then_some((body, proof))
     }
 
     pub(super) fn simp_match(

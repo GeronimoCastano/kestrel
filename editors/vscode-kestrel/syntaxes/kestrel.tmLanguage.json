@@ -146,7 +146,7 @@
         },
         {
           "name": "storage.modifier.kestrel",
-          "match": "\\b(public|private|package|static|final|var|mut|move|sealed|invariant|abstract|pure|infer|with|Effects|requires|ensures|depends|from|at)\\b"
+          "match": "\\b(public|private|package|static|final|var|mut|move|sealed|invariant|abstract|pure|infer|with|Effects|requires|ensures|decreases|depends|from|at)\\b"
         },
         {
           "name": "keyword.control.tactic.kestrel",

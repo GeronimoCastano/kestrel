@@ -101,6 +101,7 @@ const KEYWORDS: &[&str] = &[
     "Effects",
     "else",
     "ensures",
+    "decreases",
     "enum",
     "extends",
     "false",

@@ -1413,6 +1413,7 @@ fn is_space_keyword(value: &str) -> bool {
             | "not"
             | "requires"
             | "ensures"
+            | "decreases"
             | "with"
             | "has"
             | "move"

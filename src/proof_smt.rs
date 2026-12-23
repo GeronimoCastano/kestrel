@@ -109,6 +109,10 @@ impl Encoder<'_> {
             return None;
         }
         let definition = self.functions.get(function)?;
+        // The solver would unfold a call on an unknown value without end.
+        if definition.recursion != Recursion::Structural {
+            return None;
+        }
         if !definition.requires.is_empty() || !definition.preconditions.is_empty() {
             return None;
         }

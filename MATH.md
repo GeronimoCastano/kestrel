@@ -614,7 +614,9 @@ sketch. `src/game.rs` holds them, and `src/game.html` is the client.
 ## Kernel scope
 
 The proof kernel reads `Nat`, `Int`, `Bool`, enums, `Set[U]` and type variables.
-It unfolds pure, structurally recursive functions. Members of `Set[U]` are
+It unfolds pure functions whose calls to themselves come to an end: each call
+passes a piece of a value, or makes a number smaller. `decreases` names that
+number when the compiler does not find it. Members of `Set[U]` are
 proof objects with `∈`, `⊆`, `∪`, `∩` and `ᶜ`; the runtime hash set's
 `contains` is a separate computation. Functions, tensors, matrices and complex numbers remain values,
 not proof objects yet.

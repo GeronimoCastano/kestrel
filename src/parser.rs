@@ -902,6 +902,11 @@ impl<'a> Parser<'a> {
             let condition = self.expr(0, false)?;
             children.push(self.node(K::Ensures, start, vec![condition]));
         }
+        if self.eat("decreases") {
+            let start = self.tokens[self.pos - 1].span.start;
+            let measure = self.expr(0, false)?;
+            children.push(self.node(K::Decreases, start, vec![measure]));
+        }
         if constructor {
             self.soft();
             children.push(self.block()?);

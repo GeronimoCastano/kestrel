@@ -18,6 +18,11 @@ bumps the minor number.
   `arith` proves comparisons between numbers from the facts around the goal, and `auto`
   searches through short logical proofs. `auto?` prints the steps. A name from Lean such as
   `ring`, `omega` or `linarith` gives an error that says which word to write.
+- A proof can use a function that calls itself on any smaller value, such as `gcd(b, a % b)`.
+  The compiler looks for a number that gets smaller at each call. When it finds none, write
+  the number: `function gcd(a : Nat, b : Nat) : Nat decreases b = ...`. `rw [gcd]` replaces a
+  call by the function's body, and `simp [gcd]` does so where the facts decide its tests.
+- Proofs read a list with a spread, such as `[y, ..rest]`.
 - A theorem parameter can state a fact about an earlier one: `h : p(3)` or `h : even(n)`.
   Before, it was read as a type.
 - Numbers in proofs have no size limit, so `2 ** 100 > 2 ** 99` has a proof.

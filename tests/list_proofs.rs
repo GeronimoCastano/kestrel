@@ -273,14 +273,18 @@ fn list_proofs_are_erased_without_changing_generated_code() {
 }
 
 #[test]
-fn list_items_with_spreads_or_conditions_are_outside_the_kernel() {
-    refuses(
-        "theorem bad(xs : List[Int]) : [..xs] = xs { rfl }",
-        "E_PROOF_UNSUPPORTED",
-    );
+fn a_proof_reads_spreads_and_refuses_conditional_items() {
+    good("theorem ok(xs : List[Int]) : [..xs] = xs { rfl }");
+    good("theorem ok(x : Int, xs ys : List[Int]) : [x, ..xs, ..ys] = [x] + xs + ys by { simp }");
+    good("theorem ok(xs : List[Int]) : [1] + xs = [1, ..xs] { rfl }");
+    for claim in [
+        "theorem bad(xs : List[Int]) : [1, ..xs] = xs { rfl }",
+        "theorem bad(xs ys : List[Int]) : [..xs, ..ys] = [..ys, ..xs] { rfl }",
+    ] {
+        assert!(!check(&parse_file("lists.kes", claim)).is_ok(), "{claim}");
+    }
     refuses(
         "theorem bad(c : Bool) : [if c { 1 }] = [1] { rfl }",
         "E_PROOF_UNSUPPORTED",
     );
-    good("theorem ok(xs : List[Int]) : [1] + xs = [1] + xs { rfl }");
 }

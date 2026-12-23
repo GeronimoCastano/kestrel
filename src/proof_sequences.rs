@@ -181,12 +181,12 @@ impl Kernel<'_> {
         if let Some(form) = node
             .children
             .iter()
-            .find(|child| matches!(child.kind, K::Spread | K::ListIf | K::ListIfLet))
+            .find(|child| matches!(child.kind, K::ListIf | K::ListIfLet))
         {
             return fail(
                 form.span,
                 "E_PROOF_UNSUPPORTED",
-                "The kernel reads only plain list items, not spreads or conditional items.",
+                "The kernel reads plain list items and spreads, not conditional items.",
                 "Write the items out in the theorem, or build the list outside the proof.",
             );
         }
@@ -197,7 +197,23 @@ impl Kernel<'_> {
         let mut values = vec![];
         let mut holes = Holes::new();
         for child in &node.children {
-            let (value, found) = self.term(child, Some(&generic::resolve(&item, &holes)), scope)?;
+            let known = generic::resolve(&item, &holes);
+            let spread = child.kind == K::Spread;
+            let (value, found) = if spread {
+                let list = Type::applied("List", vec![known]);
+                let (value, found) = self.term(&child.children[0], Some(&list), scope)?;
+                let Some(item) = list_item(&found) else {
+                    return fail(
+                        child.span,
+                        "E_PROOF_TYPE",
+                        "A spread in a proof needs a List value.",
+                        "Spread a List, or write its items out.",
+                    );
+                };
+                (value, item.clone())
+            } else {
+                self.term(child, Some(&known), scope)?
+            };
             if !unify(&item, &found, &mut holes) {
                 return fail(
                     child.span,
@@ -209,12 +225,21 @@ impl Kernel<'_> {
             if item == Type::Parameter("?".into()) {
                 item = found;
             }
-            values.push(value);
+            values.push((value, spread));
         }
-        let value = values
-            .into_iter()
-            .rev()
-            .fold(nil(), |rest, value| cons(value, rest));
+        let mut items = values.into_iter().rev();
+        let mut value = match items.next() {
+            Some((list, true)) => list,
+            Some((item, false)) => cons(item, nil()),
+            None => nil(),
+        };
+        for (part, spread) in items {
+            value = if spread {
+                Term::Op("$list.concat".into(), vec![part, value])
+            } else {
+                cons(part, value)
+            };
+        }
         Ok((value, Type::applied("List", vec![settle(&item, &holes)])))
     }
 

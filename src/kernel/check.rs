@@ -211,6 +211,9 @@ pub(super) struct Machine<'a> {
     /// Names that stay folded while something outside the kernel reads a term.
     /// Empty when a proof is checked.
     keep: Vec<Name>,
+    /// Leaves the functions that `Nat.steps` defines folded, for a reader that
+    /// evaluates their calls one at a time. Off when a proof is checked.
+    folded: bool,
 }
 
 impl<'a> Machine<'a> {
@@ -222,7 +225,14 @@ impl<'a> Machine<'a> {
             next: 0,
             shortcuts: true,
             keep: vec![],
+            folded: false,
         }
+    }
+
+    /// Whether a reader wants this constant as written. One that `Nat.steps`
+    /// defines would unfold for as long as its steps last.
+    fn stays(&self, name: &Name) -> bool {
+        !self.keep.is_empty() && (self.keep.contains(name) || self.theory.is_stepped(name))
     }
 
     fn spend(&mut self) -> Result<(), Fault> {
@@ -338,7 +348,10 @@ impl<'a> Machine<'a> {
             };
             let next = match head {
                 Tm::Lam(_, body) if !args.is_empty() => apply(body.open(&args[0]), &args[1..]),
-                Tm::Const(name, _) if self.keep.contains(name) => {
+                Tm::Const(name, _) if self.folded && self.theory.is_stepped(name) => {
+                    return Ok(term);
+                }
+                Tm::Const(name, _) if self.stays(name) => {
                     let keep = std::mem::take(&mut self.keep);
                     let value = self.whnf(&term, true);
                     self.keep = keep;
@@ -515,6 +528,41 @@ impl Theory {
         }
     }
 
+    /// The type of a term over these type parameters and variables.
+    pub fn type_of(&self, params: &[Name], vars: &[(Name, Ty)], term: &Tm) -> Result<Ty, Fault> {
+        type_of(self, params, vars, term)
+    }
+
+    /// Computes a term's outermost form, or unfolds the definition there if it
+    /// has that form already. Stepped functions stay folded.
+    pub fn opened(&self, term: &Tm) -> Tm {
+        let mut machine = self.guess();
+        machine.folded = true;
+        let Ok(mut open) = machine.whnf(term, false) else {
+            return term.clone();
+        };
+        let stepped = matches!(open.spine().0, Tm::Const(name, _) if self.is_stepped(name));
+        if open == *term && !stepped {
+            let next = machine.unfold_once(term);
+            open = next
+                .and_then(|next| machine.whnf(&next, false))
+                .unwrap_or(open);
+        }
+        open
+    }
+
+    /// Whether a constant is defined as a number of steps of a function.
+    pub fn is_stepped(&self, name: &str) -> bool {
+        let Some(Body::Plain(body)) = self.constants.get(name).map(|c| &c.body) else {
+            return false;
+        };
+        let mut body = &**body;
+        while let Tm::Lam(_, inner) = body {
+            body = inner;
+        }
+        matches!(body.spine().0, Tm::Const(name, _) if &**name == "Nat.steps")
+    }
+
     /// Whether two terms seem to compute to the same thing.
     pub fn converts(&self, a: &Tm, b: &Tm) -> bool {
         self.guess().same(a, b).unwrap_or(false)
@@ -532,7 +580,7 @@ impl Theory {
                 Ok(next) => term = next,
                 Err(_) => return term,
             }
-            let kept = matches!(term.spine().0, Tm::Const(name, _) if keep.contains(&&**name));
+            let kept = matches!(term.spine().0, Tm::Const(name, _) if machine.stays(name));
             if kept || machine.height(&term).is_none() {
                 return term;
             }
