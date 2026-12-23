@@ -138,6 +138,20 @@ let note := first.get("note")?
 assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(database, kestrel.parseDocument(database)).map(b => [b.name, b.type])), {
   db: 'Database', changed: 'Int', rows: 'List[Row]', first: 'Row', name: 'String', cents: 'Int', note: 'Option[String]'
 });
+// Redis's replies and messages too.
+const store = `import std.redis
+let cache := redis.connect("redis://127.0.0.1:6379")?
+let known := cache.get("prices")?
+let reply := cache.command(["LRANGE", "jobs", "0", "9"])?
+let jobs := reply.list()?
+let visits := cache.command(["INCR", "visits"])?.int()?
+let news := cache.subscribe(["chat"])?
+let message := news.receive()?
+let words := message.text
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(store, kestrel.parseDocument(store)).map(b => [b.name, b.type])), {
+  cache: 'Redis', known: 'Option[String]', reply: 'Reply', jobs: 'List[Reply]', visits: 'Int', news: 'Subscription', message: 'Message', words: 'String'
+});
 // A handler's request keeps its types.
 const handler = `import std.http
 function answer(q : Request) : Response or Error with Effects {

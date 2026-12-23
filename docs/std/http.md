@@ -364,3 +364,13 @@ with most application servers. Keep `host` at its default when the proxy runs on
 computer.
 
 One process holds up to 100,000 connections when the system allows that many open files.
+
+To serve more people, run several servers behind the load balancer. Three habits make that
+safe:
+
+- Keep what matters in one [database](sql.md), which every copy shares. Let it decide
+  contested steps, as in `UPDATE products SET stock = stock - 1 WHERE id = ? AND stock > 0`,
+  so two copies never sell the same last item.
+- Use [Redis](redis.md) for answers worth keeping for a minute and for messages between
+  copies. Treat an Error from it as a missing answer, so the server works without it.
+- Answer a path such as `/health`, so the load balancer sends nobody to a copy that is gone.

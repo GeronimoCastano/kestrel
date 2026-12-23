@@ -165,7 +165,15 @@ public record Database(id : Int, ticket : Int, postgres : Bool) {
     // step runs in one transaction. Add steps at the end and never change one that has run.
     public function migrate(steps : List[String]) : Int or Error with Effects {
         if this.postgres {
-            this.execute("CREATE TABLE IF NOT EXISTS kestrel_schema (version integer NOT NULL)")?
+            // Two of these at once would fail, IF NOT EXISTS or not, so the copies take turns.
+            this.transaction(
+                tx => {
+                    tx.execute("SELECT pg_advisory_xact_lock(7236284109)")?
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS kestrel_schema (version integer NOT NULL)",
+                    )
+                },
+            )?
         }
         let mut version := this.transaction(tx => tx.migrateStep(steps))?
         while version < steps.length() {

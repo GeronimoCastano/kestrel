@@ -109,6 +109,36 @@ fn postgres_runs_the_shared_program() {
 }
 
 #[test]
+fn postgres_copies_that_start_together_run_each_step_once() {
+    let Ok(address) = std::env::var("KESTREL_TEST_POSTGRES") else {
+        eprintln!("skipped: KESTREL_TEST_POSTGRES is not set");
+        return;
+    };
+    // A schema of its own, since another test uses the same tables at the same time.
+    let source = r#"
+import std.sql
+
+function start(db : Database) : void or Error with Effects {
+    let _ := db.migrate(["CREATE TABLE race (id BIGINT)", "INSERT INTO race VALUES (1)"])?
+}
+
+let db := sql.connect("ADDRESS?options=-csearch_path%3Dkestrel_race", connections = 8)?
+db.execute("DROP SCHEMA IF EXISTS kestrel_race CASCADE; CREATE SCHEMA kestrel_race")?
+for (_ in 0..10) {
+    db.execute("DROP TABLE IF EXISTS race; DROP TABLE IF EXISTS kestrel_schema")?
+    scope {
+        for (_i in 0..8) { spawn start(db) }
+    }?
+    if db.query("SELECT id FROM race")?.length() != 1 { print("a step ran twice") }
+}
+db.execute("DROP SCHEMA kestrel_race CASCADE")?
+print("done")
+"#
+    .replace("ADDRESS", &address);
+    assert_eq!(stdout(&source), "done\n");
+}
+
+#[test]
 fn postgres_replaces_a_broken_connection_and_keeps_bytes() {
     let Ok(address) = std::env::var("KESTREL_TEST_POSTGRES") else {
         eprintln!("skipped: KESTREL_TEST_POSTGRES is not set");
