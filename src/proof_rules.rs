@@ -644,7 +644,126 @@ fn booleans(t: &mut Theory) -> Result<(), Fault> {
         "Bool.eq",
         vec![],
         two(on(v("a"), v("b"), call("Bool.not", [v("b")]))),
-    )
+    )?;
+    bool_parts(t)
+}
+
+/// `a && b` holds exactly when both do, and `a || b` when one does.
+fn bool_parts(t: &mut Theory) -> Result<(), Fault> {
+    let holds = |b: Tm| Tm::eq(bool_type(), b, truth(true));
+    for (op, join) in [("Bool.and", and as fn(Tm, Tm) -> Tm), ("Bool.or", or)] {
+        let whole = |a: Tm| holds(call(op, [a, v("b")]));
+        let parts = |a: Tm| join(holds(a), holds(v("b")));
+        let one = |a: Tm| iff(whole(a.clone()), parts(a));
+        let case = |value: bool| {
+            let a = truth(value);
+            let b = holds(v("b"));
+            let (whole, parts) = (whole(a.clone()), parts(a.clone()));
+            let same = || Pf::Same(truth(true));
+            let sides = || vec![holds(a.clone()), b.clone()];
+            // `false = true` gives anything.
+            let never = |proof: Pf, goal: Tm| {
+                let pick = Tm::lam(
+                    "x",
+                    bool_type(),
+                    &split(
+                        "Bool",
+                        &[],
+                        Ty::Prop,
+                        v("x"),
+                        vec![goal.clone(), constant("true")],
+                    ),
+                );
+                let start = compute(
+                    Tm::app(pick.clone(), [truth(false)]),
+                    rule("true.intro", vec![], [], []),
+                );
+                compute(
+                    goal,
+                    Pf::Replace {
+                        equation: Box::new(proof),
+                        within: pick,
+                        proof: Box::new(start),
+                    },
+                )
+            };
+            let (to, from) = match (op, value) {
+                ("Bool.and", true) => (
+                    rule(
+                        "and.intro",
+                        vec![],
+                        sides(),
+                        [
+                            compute(holds(a.clone()), same()),
+                            compute(b.clone(), given("w")),
+                        ],
+                    ),
+                    compute(
+                        whole.clone(),
+                        rule("and.right", vec![], sides(), [given("p")]),
+                    ),
+                ),
+                ("Bool.and", false) => (
+                    never(compute(holds(a.clone()), given("w")), parts.clone()),
+                    never(
+                        rule("and.left", vec![], sides(), [given("p")]),
+                        whole.clone(),
+                    ),
+                ),
+                (_, true) => (
+                    rule(
+                        "or.left",
+                        vec![],
+                        sides(),
+                        [compute(holds(a.clone()), same())],
+                    ),
+                    compute(whole.clone(), same()),
+                ),
+                (_, false) => (
+                    rule(
+                        "or.right",
+                        vec![],
+                        sides(),
+                        [compute(b.clone(), given("w"))],
+                    ),
+                    rule(
+                        "or.elim",
+                        vec![],
+                        [holds(a.clone()), b.clone(), whole.clone()],
+                        [
+                            given("p"),
+                            assume("l", holds(a.clone()), never(given("l"), whole.clone())),
+                            assume("r", b.clone(), compute(whole.clone(), given("r"))),
+                        ],
+                    ),
+                ),
+            };
+            compute(
+                one(a),
+                rule(
+                    "iff.intro",
+                    vec![],
+                    [whole.clone(), parts.clone()],
+                    [assume("w", whole, to), assume("p", parts, from)],
+                ),
+            )
+        };
+        let motive = Tm::lam("a", bool_type(), &one(v("a")));
+        let each = rule(
+            "Bool#induction",
+            vec![],
+            [motive],
+            [case(true), case(false)],
+        );
+        let claim = Tm::all("a", bool_type(), &Tm::all("b", bool_type(), &one(v("a"))));
+        let proof = take(
+            "a",
+            bool_type(),
+            take("b", bool_type(), compute(one(v("a")), at(each, [v("a")]))),
+        );
+        t.prove(&format!("{op}.parts"), vec![], claim, &proof)?;
+    }
+    Ok(())
 }
 
 /// `match n { Zero => zero, Succ(k) => next }`, where `next` names k.
@@ -1063,7 +1182,130 @@ fn containers(t: &mut Theory) -> Result<(), Fault> {
         vec![some(v("x")), again("List.last")],
     );
     let body = on(v("xs"), option(), none(), last);
-    t.define_recursive("List.last", params(), &xs, 0, option(), &body)
+    t.define_recursive("List.last", params(), &xs, 0, option(), &body)?;
+    parts_of_lists(t)
+}
+
+/// Slices, items, sums, `map` and `filter`. A place is an Int, and these count
+/// with its size: a proof shows first that it is not negative.
+fn parts_of_lists(t: &mut Theory) -> Result<(), Fault> {
+    let item = || tv("T");
+    let params = || vec![Name::from("T")];
+    let list = || Ty::con("List", vec![item()]);
+    let own = |name: &str| Tm::Const(name.into(), vec![item()]);
+    let nil = || own("List.list:nil");
+    let cons = |x: Tm, rest: Tm| Tm::app(own("List.list:cons"), [x, rest]);
+    let on = |of: Ty, result: Ty, empty: Tm, pair: Tm| {
+        let whole = Ty::con("List", vec![of.clone()]);
+        let pair = Tm::lam("x", of.clone(), &Tm::lam("rest", whole, &pair));
+        split("List", &[of], result, v("xs"), vec![empty, pair])
+    };
+    let size = || call("Int.abs", [v("i")]);
+    let xs = (Name::from("xs"), list());
+    let n = (Name::from("n"), nat());
+    let x = (Name::from("d"), item());
+
+    // The first n items, the items after them, and item n.
+    let more = cons(v("x"), Tm::app(own("List.takeNat"), [v("rest"), v("k")]));
+    let body = on(
+        item(),
+        list(),
+        nil(),
+        on_nat(v("n"), list(), nil(), "k", more),
+    );
+    let args = [xs.clone(), n.clone()];
+    t.define_recursive("List.takeNat", params(), &args, 0, list(), &body)?;
+    let less = Tm::app(own("List.dropNat"), [v("rest"), v("k")]);
+    let all = cons(v("x"), v("rest"));
+    let body = on(
+        item(),
+        list(),
+        nil(),
+        on_nat(v("n"), list(), all, "k", less),
+    );
+    t.define_recursive("List.dropNat", params(), &args, 0, list(), &body)?;
+    let later = Tm::app(own("List.atNat"), [v("d"), v("rest"), v("k")]);
+    let body = on(
+        item(),
+        item(),
+        v("d"),
+        on_nat(v("n"), item(), v("x"), "k", later),
+    );
+    let args = [x.clone(), xs.clone(), n.clone()];
+    t.define_recursive("List.atNat", params(), &args, 1, item(), &body)?;
+    let later = cons(
+        v("x"),
+        Tm::app(own("List.setNat"), [v("rest"), v("k"), v("d")]),
+    );
+    let now = cons(v("d"), v("rest"));
+    let body = on(
+        item(),
+        list(),
+        nil(),
+        on_nat(v("n"), list(), now, "k", later),
+    );
+    let args = [xs.clone(), n, x];
+    t.define_recursive("List.setNat", params(), &args, 0, list(), &body)?;
+    let with = |names: &[(&str, Ty)], body: Tm| {
+        names
+            .iter()
+            .rev()
+            .fold(body, |body, (name, ty)| Tm::lam(name, ty.clone(), &body))
+    };
+    for (name, base) in [("List.take", "List.takeNat"), ("List.drop", "List.dropNat")] {
+        let body = Tm::app(own(base), [v("xs"), size()]);
+        t.define(name, params(), with(&[("xs", list()), ("i", int())], body))?;
+    }
+    let body = Tm::app(own("List.atNat"), [v("d"), v("xs"), size()]);
+    let names = [("d", item()), ("xs", list()), ("i", int())];
+    t.define("List.at", params(), with(&names, body))?;
+    let body = Tm::app(own("List.setNat"), [v("xs"), size(), v("d")]);
+    let names = [("xs", list()), ("i", int()), ("d", item())];
+    t.define("List.set", params(), with(&names, body))?;
+
+    let zero = call("Int.ofNat", [Tm::Nat(0.into())]);
+    let sum = call("Int.add", [v("x"), call("List.sum", [v("rest")])]);
+    let numbers = [(Name::from("xs"), Ty::con("List", vec![int()]))];
+    let body = on(int(), int(), zero, sum);
+    t.define_recursive("List.sum", vec![], &numbers, 0, int(), &body)?;
+
+    let test = (Name::from("p"), Ty::fun(item(), bool_type()));
+    let rest = || Tm::app(own("List.filter"), [v("rest"), v("p")]);
+    let kept = split(
+        "Bool",
+        &[],
+        list(),
+        Tm::app(v("p"), [v("x")]),
+        vec![cons(v("x"), rest()), rest()],
+    );
+    let body = on(item(), list(), nil(), kept);
+    t.define_recursive(
+        "List.filter",
+        params(),
+        &[xs.clone(), test],
+        0,
+        list(),
+        &body,
+    )?;
+
+    let to = || tv("U");
+    let other = || Ty::con("List", vec![to()]);
+    let both = || vec![item(), to()];
+    let change = (Name::from("f"), Ty::fun(item(), to()));
+    let body = on(
+        item(),
+        other(),
+        Tm::Const("List.list:nil".into(), vec![to()]),
+        Tm::app(
+            Tm::Const("List.list:cons".into(), vec![to()]),
+            [
+                Tm::app(v("f"), [v("x")]),
+                Tm::app(Tm::Const("List.map".into(), both()), [v("rest"), v("f")]),
+            ],
+        ),
+    );
+    let names = vec![Name::from("T"), Name::from("U")];
+    t.define_recursive("List.map", names, &[xs, change], 0, other(), &body)
 }
 
 #[cfg(test)]

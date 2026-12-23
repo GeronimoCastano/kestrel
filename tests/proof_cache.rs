@@ -31,10 +31,13 @@ impl Project {
     }
 
     fn check(&self, options: &[&str]) -> (bool, String) {
+        self.kestrel(&[&["check"], options].concat())
+    }
+
+    fn kestrel(&self, words: &[&str]) -> (bool, String) {
         let cache = self.0.join("cache");
         let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
-            .arg("check")
-            .args(options)
+            .args(words)
             .arg("main.kes")
             .current_dir(&self.0)
             .env("XDG_CACHE_HOME", &cache)
@@ -116,6 +119,28 @@ fn an_admitted_proof_in_an_import_is_reported_each_time() {
     assert_eq!(project.check(&[]), first);
     let (_, text) = project.check(&["--trusted"]);
     assert!(text.contains("doubled") && text.contains("four"), "{text}");
+}
+
+#[test]
+fn a_kept_promise_stays_proved_and_an_open_one_stays_checked() {
+    let project = Project::new("proof-cache-promises");
+    project.write(
+        "facts.kes",
+        "public function up(n : Int) : Int ensures result > n { n + 1 }
+public function same(n : Int) : Int ensures result > 0 { n }
+",
+    );
+    project.write(
+        "main.kes",
+        "import facts.{up, same}\nprint(up(1) + same(2))\n",
+    );
+    let mut programs = vec![];
+    for _ in 0..2 {
+        project.kestrel(&["build", "--emit-c", "main.c"]);
+        programs.push(fs::read_to_string(project.0.join("main.c")).unwrap());
+    }
+    assert_eq!(programs[0], programs[1]);
+    assert_eq!(programs[0].matches("Postcondition failed").count(), 1);
 }
 
 #[test]

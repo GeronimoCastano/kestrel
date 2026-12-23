@@ -15,7 +15,7 @@ KEYWORDS = [
     "let", "mut", "const", "function", "class", "enum", "trait", "alias", "import", "public",
     "private", "package", "static", "final", "var", "new", "this", "match", "if", "else",
     "then", "for", "in", "while", "break", "continue", "return", "using", "scope", "spawn",
-    "move", "extends", "has", "requires", "ensures", "decreases", "unsafe", "true", "false", "otherwise",
+    "move", "extends", "has", "requires", "ensures", "decreases", "invariant", "unsafe", "true", "false", "otherwise",
 ]
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")

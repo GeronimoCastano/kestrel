@@ -1404,6 +1404,13 @@ impl Pass<'_> {
 
     /// Checks a value that leaves the current function.
     fn give_back(&mut self, span: Span, value: &Value) {
+        // Only proofs hold a value of a quotient, so nothing owns or frees it.
+        if let Some(Type::Named(name, _)) = self.type_of(span)
+            && (self.checked.environment.definitions.get(name))
+                .is_some_and(|d| d.quotient.is_some())
+        {
+            return;
+        }
         let (loans, lambda) = if let Some(place) = &value.place {
             let canonical = self.canonical(place);
             if canonical.captured && self.frame().moving_lambda {
@@ -1599,6 +1606,10 @@ impl Pass<'_> {
                     self.returns.push((node.span, frame));
                 }
                 self.diverged = true;
+            }
+            K::Tactic | K::Proposition => {}
+            K::Invariant => {
+                self.eval(&node.children[0], Ctx::Borrow);
             }
             K::Break => {
                 if let Some(flow) = self.loops.last_mut() {

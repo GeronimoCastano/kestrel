@@ -55,6 +55,10 @@ mod algebra;
 mod arith;
 #[path = "proof_laws.rs"]
 mod laws;
+#[path = "proof_loops.rs"]
+mod loops;
+pub(crate) use loops::{LIST_FACTS, promises};
+pub use loops::{Promise, Promises};
 #[path = "proof_measure.rs"]
 mod measure;
 #[path = "proof_number.rs"]
@@ -309,6 +313,8 @@ const CHOOSE: &str = "$choose";
 
 /// A Nat as the same Int, and the size of an Int as a Nat.
 const AS_INT: &str = "$int";
+/// The operations on a list that take a place in it.
+const PLACES: [&str; 4] = ["$list.at", "$list.take", "$list.drop", "$list.set"];
 const SIZE: &str = "$size";
 
 /// One-step unfolding for tactics: only the outer set operation changes.
@@ -553,6 +559,9 @@ impl fmt::Display for Term {
                 _ => write!(f, "choose({})", args[0]),
             },
             Term::Op(op, args) if op == "$list.concat" => write!(f, "({} + {})", args[0], args[1]),
+            Term::Op(op, args) if op == "$list.at" => write!(f, "{}[{}]", args[0], args[1]),
+            Term::Op(op, args) if op == "$list.take" => write!(f, "{}[:{}]", args[0], args[1]),
+            Term::Op(op, args) if op == "$list.drop" => write!(f, "{}[{}:]", args[0], args[1]),
             Term::Op(op, args) if op.starts_with("$list.") || op.starts_with("$option.") => {
                 let method = op.split('.').nth(1).unwrap_or(op);
                 write!(f, "{}.{method}({})", args[0], list(&args[1..]))
@@ -2314,6 +2323,9 @@ pub(crate) struct Theorem {
     pub fact: Option<String>,
     /// Why the small kernel has not checked this proof.
     pub unchecked: Option<String>,
+    /// Type variables whose use here needs some value, as `xs[i]` does for a
+    /// place outside the list. The fact holds for each choice of that value.
+    pub samples: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2970,6 +2982,8 @@ pub(crate) struct Kernel<'a> {
     uses_assumed_value: std::cell::Cell<bool>,
     /// What the proofs so far leave for the small kernel to check.
     record: certify::Record,
+    /// What functions promise, and whether it is proved.
+    promises: Promises,
 }
 
 #[derive(Clone, Debug)]
@@ -3032,6 +3046,7 @@ impl<'a> Kernel<'a> {
             self_containing: admission::self_containing(&checked.environment.definitions),
             assumed_values: BTreeSet::new(),
             uses_assumed_value: std::cell::Cell::new(false),
+            promises: Promises::new(),
             record: certify::Record::new(
                 checked
                     .environment
@@ -4779,6 +4794,7 @@ impl<'a> Kernel<'a> {
         match node.kind {
             K::Group => self.term(&node.children[0], expected, scope),
             K::List => self.list_literal(node, expected, scope),
+            K::Index => self.list_index(node, scope),
             K::SetBuilder => self.set_builder(node, expected, scope),
             K::Choose => self.choose_term(node, scope),
             K::SetLiteral => self.set_literal(node, expected, scope),
@@ -6589,7 +6605,7 @@ fn total_functions(
                 (matches!(
                     op.as_str(),
                     "<" | "<=" | ">" | ">=" | "==" | "!=" | "&&" | "||" | "!" | "seq"
-                ) || op.starts_with("$list.")
+                ) || op.starts_with("$list.") && !PLACES.contains(&op.as_str())
                     || op.starts_with("$option.")
                     || math
                         && (matches!(op.as_str(), "+" | "*" | CHOOSE)
@@ -6954,9 +6970,39 @@ impl Kernel<'_> {
                     )),
                 }
             }
+            // A set that a function returns shows its body: `x ∈ interval(a, b)`.
+            Prop::Mem(value, set @ Term::Call { .. }) => {
+                let mut reducer = self.reducer();
+                let opened = reducer.whnf(set);
+                self.fresh = reducer.fresh;
+                set_membership_head(value.clone(), opened)
+            }
             Prop::Mem(value, set) => set_membership_head(value.clone(), set.clone()),
             // A claim that a function returned.
             Prop::Atom(Term::Prop(inner)) => self.unfold_head(inner),
+            // `a && b` holds when both parts do. A call shows its body for that.
+            Prop::Holds(Term::Op(op, args)) if matches!(op.as_str(), "&&" | "||") => {
+                let [a, b] = args.as_slice() else {
+                    return prop.clone();
+                };
+                let holds = |value: &Term| Box::new(Prop::Holds(value.clone()));
+                if op == "&&" {
+                    Prop::And(holds(a), holds(b))
+                } else {
+                    Prop::Or(holds(a), holds(b))
+                }
+            }
+            Prop::Holds(value @ Term::Call { .. }) => {
+                let mut reducer = self.reducer();
+                let opened = reducer.whnf(value);
+                self.fresh = reducer.fresh;
+                match &opened {
+                    Term::Op(op, _) if matches!(op.as_str(), "&&" | "||") => {
+                        self.unfold_head(&Prop::Holds(opened))
+                    }
+                    _ => prop.clone(),
+                }
+            }
             _ => prop.clone(),
         }
     }
@@ -7831,6 +7877,7 @@ impl Kernel<'_> {
             trusted_smt: false,
             fact: None,
             unchecked: None,
+            samples: vec![],
         };
         if let Some(error) = dispatch_override_error(
             &theorem.dispatches,
@@ -8714,7 +8761,7 @@ impl Kernel<'_> {
             "E_PROOF_MISMATCH",
             format!("This proves `{found}`, but the goal is `{goal}`."),
             if found.to_string() == goal.to_string() {
-                "They read the same because two different values share a name. Give one of them a new name."
+                "They read the same because two values share a name, or because a Nat becomes an Int as a whole on one side and part by part on the other. Rename a value, or prove the equality with `arith`."
             } else {
                 "Both sides are shown after the kernel unfolds the pure functions it can."
             },
@@ -9616,7 +9663,7 @@ impl Kernel<'_> {
         let member = self.text(&node.children[1]).to_owned();
         let shown = self.text(node).to_owned();
         let proof = self.record.took();
-        self.record.proof = self.side(&prop, &member, proof, ctx);
+        self.record.proof = self.side((&base, &prop), &member, proof, ctx);
         match (member.as_str(), prop) {
             ("left", Prop::And(a, _)) => Ok(*a),
             ("right", Prop::And(_, b)) => Ok(*b),
@@ -9929,7 +9976,18 @@ impl Kernel<'_> {
                 .first()
                 .map(|arg| self.term_type(arg, ctx))
                 .unwrap_or(Type::Invalid),
-            Term::Op(op, _) if op == "$list.length" => Type::named("Int"),
+            Term::Op(op, _) if matches!(op.as_str(), "$list.length" | "$list.sum") => {
+                Type::named("Int")
+            }
+            Term::Op(op, args) if op == "$list.at" => {
+                sequences::list_item(&self.term_type(&args[0], ctx))
+                    .cloned()
+                    .unwrap_or(Type::Invalid)
+            }
+            Term::Op(op, args) if op == "$list.map" => match self.term_type(&args[1], ctx) {
+                Type::Function(function) => Type::applied("List", vec![*function.result]),
+                _ => Type::Invalid,
+            },
             Term::Op(op, _)
                 if matches!(
                     op.as_str(),
@@ -10489,7 +10547,7 @@ impl Kernel<'_> {
         }
         let whole = Prop::Or(Box::new(sides.0), Box::new(sides.1));
         let held = self.held(&whole, ctx);
-        let build = self.by_split(&whole, held, goal, ctx);
+        let build = self.by_split((&whole, &whole), held, goal, ctx);
         self.assembled(build, 2, |_| proofs.into());
         Ok(())
     }
@@ -10614,20 +10672,19 @@ type Outcome = (
     Vec<Diagnostic>,
     BTreeMap<Span, crate::contracts::Requirement>,
     Definitions,
+    Promises,
 );
 
 fn check_module(parsed: &Parsed, checked: &Checked) -> Outcome {
-    let theorems = parsed
-        .root
-        .children
-        .iter()
-        .filter(|n| matches!(n.kind, K::Theorem | K::Example | K::Axiom))
-        .collect::<Vec<_>>();
     let mut kernel = Kernel::new(parsed, checked);
-    let mut errors = theorems
-        .into_iter()
-        .filter_map(|node| kernel.theorem(node).err())
-        .collect::<Vec<_>>();
+    let mut errors = vec![];
+    for node in &parsed.root.children {
+        match node.kind {
+            K::Theorem | K::Example | K::Axiom => errors.extend(kernel.theorem(node).err()),
+            K::Function if promises(node) => errors.extend(kernel.promise(node)),
+            _ => {}
+        }
+    }
     errors.extend(kernel.check_quotients());
     errors.extend(kernel.check_laws());
     let (found, requirements) = kernel.function_requirements();
@@ -10641,7 +10698,7 @@ fn check_module(parsed: &Parsed, checked: &Checked) -> Outcome {
         theorems: kernel.exported,
         theory: Some(kernel.record.theory),
     };
-    (errors, requirements, definitions)
+    (errors, requirements, definitions, kernel.promises)
 }
 
 /// A theorem that rests on a solver, an axiom or an admission, or whose proof

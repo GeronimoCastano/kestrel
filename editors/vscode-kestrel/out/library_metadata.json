@@ -16641,7 +16641,11 @@
     {
       "path": "std.real",
       "names": [
+        "archimedes",
+        "boundedMultiples",
         "boundsAbove",
+        "complete",
+        "floorExists",
         "leastBound"
       ]
     },
@@ -16654,9 +16658,14 @@
         "Ring",
         "Z2",
         "Z2Group",
+        "z2Distrib",
         "z2Neg",
         "z2Plus",
-        "z2Times"
+        "z2PlusAssoc",
+        "z2PlusNeg",
+        "z2PlusZeroL",
+        "z2Times",
+        "z2TimesAssoc"
       ]
     },
     {
@@ -16699,7 +16708,27 @@
       "path": "std.nat",
       "names": [
         "plus",
-        "times"
+        "plusSuccR",
+        "plusZeroR",
+        "times",
+        "timesZeroR"
+      ]
+    },
+    {
+      "path": "std.list",
+      "names": [
+        "dropNone",
+        "filterJoined",
+        "joinedAgain",
+        "joinedNone",
+        "lengthJoined",
+        "lengthMapped",
+        "lengthPositive",
+        "mapJoined",
+        "sumJoined",
+        "takeNext",
+        "takeNone",
+        "takeWhole"
       ]
     },
     {

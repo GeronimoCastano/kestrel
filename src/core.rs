@@ -3178,7 +3178,9 @@ impl<'a> Compiler<'a> {
             .node
             .children
             .iter()
-            .filter(|n| n.kind == K::Ensures)
+            .filter(|n| n.kind == K::Ensures && !builder.keeps_promises(n.span))
+            // A claim that no program can check has been proved.
+            .filter(|n| n.child(K::Proposition).is_none())
             .cloned()
             .collect::<Vec<_>>();
         let ensures_names = builder.scopes[0].names.clone();
@@ -6187,6 +6189,40 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         Ok(())
     }
+    /// Whether the compiler proved every promise of the function around `span`,
+    /// so that none of them needs a check.
+    fn keeps_promises(&self, span: Span) -> bool {
+        self.checked().promises.iter().any(|(function, promise)| {
+            function.start <= span.start && span.end <= function.end && promise.unproved.is_none()
+        })
+    }
+    /// A loop's invariant is checked at the start of each round until the
+    /// compiler has proved it.
+    fn loop_invariant(&mut self, node: &Node) -> Result<Value> {
+        if node.child(K::Proposition).is_some() || self.keeps_promises(node.span) {
+            return Ok(Value::unit());
+        }
+        let condition = &node.children[0];
+        let text = self.text(condition).to_owned();
+        let place = self.location(condition);
+        let (_, check) = self.isolated(|builder| {
+            let holds = builder.expression(condition)?;
+            let failure = Statement::Evaluate(
+                Rhs::Builtin(
+                    "invariantFailed".into(),
+                    Ty::Unit,
+                    vec![Atom::Text(format!("Loop invariant failed: {text}"))],
+                ),
+                place,
+            );
+            builder
+                .code
+                .push(Statement::If(holds.atom, vec![], vec![failure]));
+            Ok(Value::unit())
+        })?;
+        self.code.extend(check);
+        Ok(Value::unit())
+    }
     fn invariant_predicates(&mut self) -> Result<()> {
         let names = self
             .scopes
@@ -7196,7 +7232,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             K::Using => self.using_expression(node),
             K::Unsafe => self.expression(&node.children[0]),
             // A proof is erased: the condition it proves is not evaluated again (Q115).
-            K::ProofWitness => Ok(Value::unit()),
+            K::ProofWitness | K::Tactic => Ok(Value::unit()),
+            K::Invariant => self.loop_invariant(node),
             K::Scope => self.task_scope(node),
             K::Spawn => self.spawn(node),
             K::Async => self.spawn(node),
@@ -7905,6 +7942,15 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
             }
             K::Call | K::Pipe => self.call(node),
+            K::SetBuilder => Err(LocatedDiagnostic {
+                module: self.module,
+                diagnostic: Diagnostic::new(
+                    "E_MATH_ONLY",
+                    "A set that a property describes exists only in proofs, so a program cannot run it.",
+                    node.span,
+                )
+                .with_hint("List the members, as in `{1, 2, 3}`, or filter a collection."),
+            }),
             K::Choose => Err(LocatedDiagnostic {
                 module: self.module,
                 diagnostic: Diagnostic::new(

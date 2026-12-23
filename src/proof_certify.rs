@@ -92,6 +92,7 @@ impl Frame {
 }
 
 /// `within` with the hole filled by one side of the equation, then the other.
+#[derive(Clone)]
 pub(super) struct Rewrite {
     /// The type, both sides, the proof of their equation, and `within`.
     pub result: Result<(Ty, Tm, Tm, Pf, Tm), String>,
@@ -273,6 +274,23 @@ impl Session {
     fn unsettled(&self, ty: &Ty) -> bool {
         let unknown = |t: &Ty| matches!(t, Ty::Var(name) if Self::slot(name).is_some());
         self.known(ty).any(&mut |t| unknown(t))
+    }
+
+    /// The term with its types settled, and with it the values that stand for a
+    /// place outside a list of these types.
+    fn whole(&self, theory: &Theory, term: &Tm) -> Tm {
+        let mut term = self.done(term);
+        let mut used = BTreeSet::new();
+        super::evidence::free_names(&term, &mut used);
+        for name in used {
+            if let Some(slot) = name.strip_prefix(SAMPLE)
+                && Self::slot(slot).is_some()
+                && let Some(value) = sample(theory, &self.done_type(&Ty::Var(slot.into())))
+            {
+                term = term.close(&name).open(&value);
+            }
+        }
+        term
     }
 
     /// The term with its types written out. Nothing depends on a type that is
@@ -600,6 +618,67 @@ pub(super) fn different(
     }
 }
 
+/// `a && b` as a claim that it is true, and what it says of its parts.
+fn bool_parts(theory: &Theory, claim: &Tm) -> Option<(String, [Tm; 2], Tm)> {
+    let Tm::Eq(Ty::Con(name, _), value, yes) = claim else {
+        return None;
+    };
+    if &**name != "Bool" || theory.case(yes).is_none_or(|(case, _)| case != 0) {
+        return None;
+    }
+    let value = theory.expose(value, &["Bool.and", "Bool.or"]);
+    let (Tm::Const(op, _), [a, b]) = (value.spine().0, &value.spine().1[..]) else {
+        return None;
+    };
+    let holds = |b: &Tm| Tm::eq(bool_type(), b.clone(), rules::truth(true));
+    let join = match &**op {
+        "Bool.and" => and,
+        "Bool.or" => or,
+        _ => return None,
+    };
+    let sides = [(**a).clone(), (**b).clone()];
+    let parts = join(holds(a), holds(b));
+    Some((format!("{op}.parts"), sides, parts))
+}
+
+/// The claim `a and b` from a proof that `a && b` is true.
+pub(super) fn from_bool(theory: &Theory, claim: &Tm, proof: &Pf) -> Option<(Tm, Pf)> {
+    let (law, sides, parts) = bool_parts(theory, claim)?;
+    let whole = whole_bool(&law, &sides);
+    let law = rule(&law, vec![], sides, []);
+    let proof = compute(whole.clone(), proof.clone());
+    let proof = rule("iff.mp", vec![], [whole, parts.clone()], [law, proof]);
+    Some((parts, proof))
+}
+
+fn whole_bool(law: &str, sides: &[Tm; 2]) -> Tm {
+    let op = law.trim_end_matches(".parts");
+    let value = Tm::app(constant(op), sides.clone());
+    Tm::eq(bool_type(), value, rules::truth(true))
+}
+
+/// `compute`, which also crosses between `a && b` and `a and b`.
+pub(super) fn opened(theory: &Theory, proof: Pf, from: &Tm, to: &Tm) -> Pf {
+    let plain = |proof| compute(to.clone(), proof);
+    if theory.converts(from, to) {
+        return plain(proof);
+    }
+    if let Some((parts, proof)) = from_bool(theory, from, &proof)
+        && theory.converts(&parts, to)
+    {
+        return plain(proof);
+    }
+    if let Some((law, sides, parts)) = bool_parts(theory, to)
+        && theory.converts(from, &parts)
+    {
+        let whole = whole_bool(&law, &sides);
+        let law = rule(&law, vec![], sides, []);
+        let proof = compute(parts.clone(), proof);
+        return plain(rule("iff.mpr", vec![], [whole, parts], [law, proof]));
+    }
+    plain(proof)
+}
+
 /// The claim `to` from a proof of `from`, when they say the same thing.
 pub(super) fn adapt(theory: &Theory, proof: Pf, from: &Tm, to: &Tm) -> Evidence {
     if theory.converts(from, to) {
@@ -637,6 +716,9 @@ pub(super) fn adapt(theory: &Theory, proof: Pf, from: &Tm, to: &Tm) -> Evidence 
         }
         (_, View::Eq(..)) if matches!(view(theory, from), View::True) => {
             Prover { theory, next: 0 }.show(to, &[], 0)
+        }
+        _ if bool_parts(theory, from).is_some() || bool_parts(theory, to).is_some() => {
+            Ok(opened(theory, proof, from, to))
         }
         _ => Err(format!(
             "one claim does not give the next: {} from {}",
@@ -1577,6 +1659,18 @@ impl Kernel<'_> {
             let values = values.into_iter().map(|(value, _)| value);
             return Ok((Tm::app(constant(name), values), to));
         }
+        if op == "$list.at" {
+            let Ty::Con(_, items) = s.known(&values[0].1) else {
+                return Err("an unreadable list".into());
+            };
+            let item = items[0].clone();
+            // What a place outside the list would hold; no proof can reach one.
+            let sample = sample(&self.record.theory, &item).ok_or("a list of unknown items")?;
+            let mut all = vec![(sample, item)];
+            all.extend(values);
+            let head = self.use_constant("List.at", s)?;
+            return self.call_kernel(head, all, s);
+        }
         if let Some(name) = op
             .strip_prefix("$list.")
             .map(|n| format!("List.{n}"))
@@ -2039,6 +2133,7 @@ impl Kernel<'_> {
             trusted_smt: false,
             fact: Some(measure::equation_name(&constant)),
             unchecked: None,
+            samples: vec![],
         })
     }
 
@@ -2091,12 +2186,12 @@ impl Kernel<'_> {
             .insert(name.to_owned(), (variables.clone(), ty));
         let (body, found) = self.kernel_term(&definition.body, &Context::default(), &mut s)?;
         s.unify(&result, &found)?;
-        let body = s.done(&body);
+        let body = s.whole(&self.record.theory, &body);
         let measure = match &definition.decreases {
             Some(measure) => {
                 let (measure, ty) = self.kernel_term(measure, &Context::default(), &mut s)?;
                 let integer = s.known(&ty) == rules::int();
-                Some((s.done(&measure), integer))
+                Some((s.whole(&self.record.theory, &measure), integer))
             }
             None => None,
         };
@@ -2148,7 +2243,7 @@ impl Kernel<'_> {
     ) -> Result<Tm, String> {
         let claim = self.kernel_prop(p, ctx, s)?;
         self.settle_types(ctx, s);
-        Ok(s.done(&claim))
+        Ok(s.whole(&self.record.theory, &claim))
     }
 
     pub(super) fn term_in(
@@ -2173,7 +2268,7 @@ impl Kernel<'_> {
             s.unify(&ty, &found)?;
         }
         self.settle_types(ctx, &mut s);
-        Ok((s.done(&term), s.done_type(&found)))
+        Ok((s.whole(&self.record.theory, &term), s.done_type(&found)))
     }
 
     pub(super) fn type_here(&mut self, ty: &Type) -> Result<Ty, String> {
@@ -2250,7 +2345,11 @@ impl Kernel<'_> {
             let Tm::Imp(premise, rest) = claim else {
                 return Err("a cited theorem lost a premise".into());
             };
-            let shown = self.closes_claim(&premise, ctx)?;
+            let shown = self.closes_claim(&premise, ctx).or_else(|why| {
+                let facts = self.facts(ctx);
+                super::arith::arith_in(&mut self.record.theory, &premise, &facts, &[], false)
+                    .map_err(|_| why)
+            })?;
             proof = apply(proof, [shown]);
             claim = (*rest).clone();
         }
@@ -2299,6 +2398,15 @@ impl Kernel<'_> {
             claim = body.open(&value);
             values.push(value);
         }
+        let hole = |name: &str| format!("sample%{name}");
+        for name in &theorem.samples {
+            let Tm::All(_, body) = &claim else {
+                return Err("a cited theorem lost a parameter".into());
+            };
+            let value = Tm::free(&hole(name));
+            claim = body.open(&value);
+            values.push(value);
+        }
         if let Some(statement) = statement {
             let expected = self.kernel_prop(statement, ctx, &mut s)?;
             let mut end = &claim;
@@ -2311,8 +2419,21 @@ impl Kernel<'_> {
         }
         self.settle_types(ctx, &mut s);
         let types = types.iter().map(|t| s.done_type(t)).collect::<Vec<_>>();
-        let values = values.iter().map(|v| s.done(v)).collect::<Vec<_>>();
-        let mut claim = s.done(&claim);
+        let mut values = values
+            .iter()
+            .map(|v| s.whole(&self.record.theory, v))
+            .collect::<Vec<_>>();
+        let mut claim = s.whole(&self.record.theory, &claim);
+        for name in &theorem.samples {
+            let index = fact.params.iter().position(|p| **p == **name);
+            let ty = index.map(|index| &types[index]);
+            let value = ty.and_then(|ty| sample(&theory, ty));
+            let value = value.ok_or("a cited theorem has no value of its type")?;
+            claim = claim.close(&hole(name)).open(&value);
+            for argument in &mut values {
+                *argument = argument.close(&hole(name)).open(&value);
+            }
+        }
         let mut proof = at(Pf::Fact(name.as_str().into(), types.clone()), values);
         for law in &theorem.laws {
             let Tm::Imp(premise, rest) = &claim else {
@@ -2499,7 +2620,7 @@ impl Kernel<'_> {
         index: usize,
         ctx: &Context,
     ) -> Result<(), String> {
-        let (_, claim, variables, premises) = self.theorem_claim(theorem, ctx)?;
+        let (_, claim, variables, premises) = self.theorem_claim(&mut theorem.clone(), ctx)?;
         drop(claim);
         let mut body = self.claim(&theorem.statement, ctx)?;
         for premise in premises.iter().rev() {
@@ -2608,7 +2729,7 @@ impl Kernel<'_> {
     #[allow(clippy::type_complexity)]
     fn theorem_claim(
         &mut self,
-        theorem: &Theorem,
+        theorem: &mut Theorem,
         ctx: &Context,
     ) -> Result<(Vec<Name>, Tm, Vec<(String, Ty)>, Vec<Tm>), String> {
         let mut premises = vec![];
@@ -2626,6 +2747,15 @@ impl Kernel<'_> {
         }
         for operation in &theorem.operations {
             variables.push((operation.name.clone(), self.type_here(&operation.ty)?));
+        }
+        let mut used = BTreeSet::new();
+        super::evidence::free_names(&claim, &mut used);
+        theorem.samples.clear();
+        for name in used {
+            if let Some(ty) = name.strip_prefix(SAMPLE) {
+                theorem.samples.push(ty.to_owned());
+                variables.push((name.clone(), Ty::Var(ty.into())));
+            }
         }
         for (name, ty) in variables.iter().rev() {
             claim = Tm::all(name, ty.clone(), &claim);
@@ -2718,6 +2848,21 @@ fn scrutinee(body: &Tm) -> Option<Name> {
 }
 
 /// Some value of a type, which shows that a symbol of the type may exist.
+/// Some value of a type. A type variable has the one that a theorem about it
+/// takes besides its parameters.
+fn sample(theory: &Theory, ty: &Ty) -> Option<Tm> {
+    let mut given = vec![];
+    ty.any(&mut |part| {
+        if let Ty::Var(name) = part {
+            given.push((format!("{SAMPLE}{name}"), part.clone()));
+        }
+        false
+    });
+    witness(theory, ty, &mut given, 0)
+}
+
+const SAMPLE: &str = "some%";
+
 fn witness(theory: &Theory, ty: &Ty, given: &mut Vec<(String, Ty)>, depth: usize) -> Option<Tm> {
     if let Some((name, _)) = given.iter().find(|(_, found)| found == ty) {
         return Some(Tm::free(name));

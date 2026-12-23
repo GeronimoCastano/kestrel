@@ -386,6 +386,31 @@ fn hover_shows_the_signature_and_the_documentation() {
 }
 
 #[test]
+fn hover_says_whether_the_promises_of_a_function_are_proved() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "promise.kes");
+    let text = "function up(n : Int) : Int ensures result > n { n + 1 }
+function same(n : Int) : Int ensures result > 0 { n }
+";
+    client.open(&uri, text);
+    for (line, column, words) in [
+        (0, 10, "are proved, so the program does not check them"),
+        (1, 11, "The program checks its promises while it runs."),
+    ] {
+        let response = client.request(
+            2 + line,
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": column}}),
+        );
+        let value = response["result"]["contents"]["value"].as_str().unwrap();
+        assert!(value.contains(words), "{value}");
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn a_change_republishes_diagnostics() {
     let directory = root();
     let mut client = Client::start(directory.path());

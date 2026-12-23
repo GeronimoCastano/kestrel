@@ -32,7 +32,65 @@ fn braces(head: &str, script: Vec<String>) -> Vec<String> {
     lines
 }
 
+/// A claim or a term that does not compute until a condition has an answer.
+struct Stuck<T> {
+    condition: Term,
+    /// It with that `if` in sight, and with each answer in its place.
+    whole: T,
+    yes: T,
+    no: T,
+}
+
+impl<T> Stuck<T> {
+    fn inside<U>(self, put: impl Fn(T) -> U) -> Stuck<U> {
+        Stuck {
+            condition: self.condition,
+            whole: put(self.whole),
+            yes: put(self.yes),
+            no: put(self.no),
+        }
+    }
+}
+
 impl Kernel<'_> {
+    /// The proof of `goal` from its two versions. A side that is `wrong` comes
+    /// with a proof that its answer is impossible.
+    fn by_answer(
+        &mut self,
+        open: &Stuck<Prop>,
+        goal: &Prop,
+        wrong: [bool; 2],
+        ctx: &Context,
+    ) -> Result<certify::Build, String> {
+        use super::rules::{compute, rule, symm, truth};
+        use crate::kernel::{foundation::bool_type, term::Tm};
+        let (whole, goal) = (self.claim(&open.whole, ctx)?, self.claim(goal, ctx)?);
+        let (value, _) = self.value(&open.condition, None, ctx)?;
+        let hole = self.fresh("answer");
+        let within = super::measure::replaced(&whole, &value, &Tm::free(&hole));
+        let within = Tm::lam(&hole, bool_type(), &within);
+        Ok(Box::new(move |parts| {
+            let mut sides = vec![];
+            for (index, proof) in parts.into_iter().enumerate() {
+                let answer = truth(index == 0);
+                let claim = Tm::eq(bool_type(), value.clone(), answer.clone());
+                let proof = if wrong[index] {
+                    rule("absurd", vec![], [goal.clone()], [proof])
+                } else {
+                    let start = compute(Tm::app(within.clone(), [answer]), proof);
+                    let there = crate::kernel::Pf::Replace {
+                        equation: Box::new(symm(&bool_type(), &value, certify::known(&claim))),
+                        within: within.clone(),
+                        proof: Box::new(start),
+                    };
+                    compute(goal.clone(), compute(whole.clone(), there))
+                };
+                sides.push(certify::suppose(&claim, proof));
+            }
+            Ok(rule("bool.cases", vec![], [value, goal], sides))
+        }))
+    }
+
     /// The word and rules of `arith [h]`, with `true` for `auto?`.
     fn automation_parts<'n>(&self, node: &'n Node) -> (String, &'n [Node], bool) {
         let word = self.text(&node.children[0]).to_owned();
@@ -110,7 +168,7 @@ impl Kernel<'_> {
         Ok(())
     }
 
-    fn auto(
+    pub(super) fn auto(
         &mut self,
         node: &Node,
         rules: &[Node],
@@ -120,6 +178,13 @@ impl Kernel<'_> {
         current: &mut Current,
     ) -> Found<()> {
         self.defined_prop(goal, ctx, node.span)?;
+        // An induction hypothesis that waits for assumptions is an implication.
+        let mut ctx = ctx.clone();
+        for (name, needs, statement) in std::mem::take(&mut ctx.conditional) {
+            let claim = super::evidence::conditional_claim(&needs, &statement);
+            ctx.hyps.push((name, claim));
+        }
+        let ctx = &ctx;
         let mut search = Search {
             node,
             rules,
@@ -195,6 +260,14 @@ impl Kernel<'_> {
             return Some(answer);
         }
         let opened = self.unfold_head(goal);
+        // `not (x = None)` can follow from what x is, before anything is assumed.
+        if matches!(opened, Prop::Not(_))
+            && let Some(answer) = self.tried(current, |kernel, current| {
+                kernel.computed(search, goal, ctx, current)
+            })
+        {
+            return Some(answer);
+        }
         if matches!(
             opened,
             Prop::Forall { .. } | Prop::Implies(..) | Prop::Not(..)
@@ -231,6 +304,9 @@ impl Kernel<'_> {
             return Some(answer);
         }
         let choices = choices.checked_sub(1)?;
+        if let Some(open) = self.stuck_claim(goal) {
+            return self.by_condition(search, &open, goal, ctx, current, choices);
+        }
         match &opened {
             Prop::Or(a, b) => {
                 for (side, word, left) in [(a, "left", true), (b, "right", false)] {
@@ -277,6 +353,138 @@ impl Kernel<'_> {
             _ => {}
         }
         self.backward(search, goal, ctx, current, choices)
+    }
+
+    /// The first `if` that keeps a claim from computing further.
+    fn stuck_claim(&mut self, goal: &Prop) -> Option<Stuck<Prop>> {
+        let sides = match goal {
+            Prop::Holds(t) => vec![t],
+            Prop::Eq(a, b) => vec![a, b],
+            _ => return None,
+        };
+        let index = |i: usize, value: Term| match goal {
+            Prop::Eq(_, b) if i == 0 => Prop::Eq(value, b.clone()),
+            Prop::Eq(a, _) => Prop::Eq(a.clone(), value),
+            _ => Prop::Holds(value),
+        };
+        for (i, side) in sides.into_iter().enumerate() {
+            if let Some(found) = self.stuck_term(side, 0) {
+                return Some(found.inside(|value| index(i, value)));
+            }
+        }
+        None
+    }
+
+    fn stuck_term(&mut self, term: &Term, depth: usize) -> Option<Stuck<Term>> {
+        if depth > 16 {
+            return None;
+        }
+        let term = if matches!(term, Term::Call { .. }) {
+            let mut reducer = self.reducer();
+            let open = reducer.whnf(term);
+            self.fresh = reducer.fresh;
+            open
+        } else {
+            term.clone()
+        };
+        let args = match &term {
+            Term::If(condition, yes, no) => {
+                return Some(Stuck {
+                    condition: (**condition).clone(),
+                    whole: term.clone(),
+                    yes: (**yes).clone(),
+                    no: (**no).clone(),
+                });
+            }
+            Term::Match(value, arms) => {
+                let found = self.stuck_term(value, depth + 1)?;
+                return Some(found.inside(|value| Term::Match(Box::new(value), arms.clone())));
+            }
+            Term::Call { args, .. } | Term::Ctor { args, .. } | Term::Op(_, args) => args,
+            _ => return None,
+        };
+        for (i, arg) in args.iter().enumerate() {
+            if let Some(found) = self.stuck_term(arg, depth + 1) {
+                return Some(found.inside(|value| {
+                    let mut term = term.clone();
+                    if let Term::Call { args, .. } | Term::Ctor { args, .. } | Term::Op(_, args) =
+                        &mut term
+                    {
+                        args[i] = value;
+                    }
+                    term
+                }));
+            }
+        }
+        None
+    }
+
+    /// Goes on with both answers of the `if` that a goal is stuck on, or with
+    /// the one that is known here.
+    fn by_condition(
+        &mut self,
+        search: &mut Search,
+        open: &Stuck<Prop>,
+        goal: &Prop,
+        ctx: &Context,
+        current: &mut Current,
+        choices: usize,
+    ) -> Option<Answer> {
+        let sides = [(true, &open.yes), (false, &open.no)];
+        let holds = sides.map(|(value, _)| Prop::Eq(open.condition.clone(), Term::Bool(value)));
+        let known = |claim: &Prop| {
+            let mut facts = ctx.hyps.iter().map(|(_, fact)| fact);
+            facts.any(|fact| {
+                fact == claim
+                    || matches!((fact, claim), (Prop::Holds(c), Prop::Eq(d, Term::Bool(true))) if c == d)
+                    || matches!((fact, claim), (Prop::Not(p), Prop::Eq(d, Term::Bool(false)))
+                        if matches!(p.as_ref(), Prop::Holds(c) if c == d))
+            })
+        };
+        let name = self.free_name("h", ctx, goal);
+        let mut proofs = vec![];
+        let mut script = vec![format!(
+            "byCases {name} : {}",
+            tactics::pretty_prop(&Prop::Holds(open.condition.clone()))
+        )];
+        let rules = search.rules.iter().map(|rule| self.text(rule));
+        let rules = rules.collect::<Vec<_>>().join(", ");
+        let word = if rules.is_empty() {
+            "auto".to_owned()
+        } else {
+            format!("auto [{rules}]")
+        };
+        for (index, (_, part)) in sides.into_iter().enumerate() {
+            // The other answer is known to be wrong here.
+            if known(&holds[1 - index]) {
+                script = vec![];
+                proofs.push(self.closes(&Prop::False, &{
+                    let mut ctx = ctx.clone();
+                    ctx.hyps.push((name.clone(), holds[index].clone()));
+                    ctx
+                }));
+                continue;
+            }
+            let mut side = ctx.clone();
+            if !known(&holds[index]) {
+                side.hyps.push((name.clone(), holds[index].clone()));
+            }
+            let answer = self.look(search, part, &side, current, choices)?;
+            proofs.push(answer.proof);
+            if !script.is_empty() {
+                script.extend(braces("", vec![word.clone()]));
+            }
+        }
+        if script.is_empty() {
+            script.push(word);
+        }
+        let proofs = proofs.into_iter().collect::<Result<Vec<_>, _>>();
+        let wrong = [known(&holds[1]), known(&holds[0])];
+        let build = self.by_answer(open, goal, wrong, ctx);
+        Some(Answer {
+            proof: build.and_then(|build| build(proofs?)),
+            script,
+        })
     }
 
     /// Closes a goal that needs one small step.
@@ -332,7 +540,37 @@ impl Kernel<'_> {
             });
         }
         self.undo(saved, current);
-        None
+        // The same with a fact such as `x = Some(v)`, which says what x is.
+        let names = ctx
+            .hyps
+            .iter()
+            .filter(|(name, fact)| {
+                !name.is_empty()
+                    && matches!(
+                        fact,
+                        Prop::Eq(
+                            Term::Var(_),
+                            Term::Ctor { .. } | Term::Nat(_) | Term::Int(_)
+                        )
+                    )
+            })
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            return None;
+        }
+        let rules = self.collect_rules_with(&simp, &names, ctx, current);
+        let left = self.simplified_claim(goal, ctx, &rules.ok()?, search.node.span);
+        let (left, trace, wider) = left?;
+        let proof = self.closes(&left, &wider).ok()?;
+        let whole = self.claim(goal, ctx);
+        let written = search.rules.iter().map(|rule| self.text(rule).to_owned());
+        let written = written.chain(names).collect::<Vec<_>>().join(", ");
+        Some(Answer {
+            proof: Self::unwound(trace, Ok(proof))
+                .and_then(|proof| Ok(super::rules::compute(whole?, proof))),
+            script: vec![format!("simp [{written}]")],
+        })
     }
 
     /// `intro` for a `forall`, an implication or a `not`.
@@ -406,7 +644,7 @@ impl Kernel<'_> {
                 }
                 Prop::Or(a, b) => {
                     let proof = self.held(&fact, ctx);
-                    let build = self.by_split(&opened, proof, goal, ctx);
+                    let build = self.by_split((&fact, &opened), proof, goal, ctx);
                     let side = self.free_name("h", ctx, goal);
                     let mut sides = vec![];
                     let mut script = vec![format!("cases {name} {{")];
@@ -595,7 +833,7 @@ impl Kernel<'_> {
     }
 
     /// A name for a script that nothing here uses yet.
-    fn free_name(&self, base: &str, ctx: &Context, goal: &Prop) -> String {
+    pub(super) fn free_name(&self, base: &str, ctx: &Context, goal: &Prop) -> String {
         let base = base.trim_end_matches(|c: char| c.is_ascii_digit());
         let base = if base.is_empty() || base.starts_with('@') {
             "x"

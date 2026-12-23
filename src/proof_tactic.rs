@@ -844,7 +844,7 @@ impl Kernel<'_> {
 
     /// Propositions that need no assumptions or rule citations. Each case is a
     /// kernel rule, so closing by this test adds no trusted step.
-    fn closes_simple(&mut self, prop: &Prop) -> bool {
+    pub(super) fn closes_simple(&mut self, prop: &Prop) -> bool {
         match prop {
             Prop::True => true,
             Prop::False => false,
@@ -856,7 +856,12 @@ impl Kernel<'_> {
             Prop::Holds(_) | Prop::Mem(..) | Prop::Subset { .. } | Prop::Atom(_) => false,
             Prop::And(a, b) => self.closes_simple(a) && self.closes_simple(b),
             Prop::Or(a, b) => self.closes_simple(a) || self.closes_simple(b),
-            Prop::Not(inner) => matches!(self.normal(inner), Prop::False),
+            Prop::Not(inner) => match self.normal(inner) {
+                Prop::False => true,
+                // `Some(v) = None` holds for no v.
+                Prop::Eq(a, b) => values_clash(&a, &b),
+                _ => false,
+            },
             Prop::Implies(premise, conclusion) => {
                 matches!(self.normal(premise), Prop::False) || self.closes_simple(conclusion)
             }
@@ -1763,6 +1768,11 @@ impl Kernel<'_> {
         match fact {
             Prop::And(..) | Prop::Or(..) | Prop::Iff(..) | Prop::Exists { .. } => fact.clone(),
             _ => {
+                if let Prop::Holds(_) = fact
+                    && let opened @ (Prop::And(..) | Prop::Or(..)) = self.unfold_head(fact)
+                {
+                    return opened;
+                }
                 let normal = self.normal(fact);
                 self.unfold_head(&normal)
             }
@@ -1850,7 +1860,7 @@ impl Kernel<'_> {
             );
         }
         let proof = self.fact_here(&fact, &goal.ctx);
-        let split = self.by_split(&opened, proof, &goal.target, &goal.ctx);
+        let split = self.by_split((&fact, &opened), proof, &goal.target, &goal.ctx);
         let mut sides = vec![];
         for (case, block, start, builds) in pending {
             let hole = start.hole;
@@ -1899,7 +1909,8 @@ impl Kernel<'_> {
         let source = prop.clone();
         let opened = self.parts_of(&prop);
         let proof = self.fact_here(&source, &goal.ctx);
-        self.record.build = self.by_split(&opened, proof.clone(), &goal.target, &goal.ctx);
+        self.record.build =
+            self.by_split((&source, &opened), proof.clone(), &goal.target, &goal.ctx);
         match opened {
             Prop::And(a, b) => {
                 let mut ctx = goal.ctx.clone();
@@ -2178,7 +2189,7 @@ impl Kernel<'_> {
             }
             _ => return None,
         };
-        let build = self.by_split(&opened, proof, goal, ctx);
+        let build = self.by_split((fact, &opened), proof, goal, ctx);
         Some((build, Some(left), right))
     }
 
@@ -2406,6 +2417,54 @@ impl Kernel<'_> {
     }
 
     /// `apply` with a fact or a theorem of this name, or with a projection.
+    /// Gives the values that a goal leaves open from the known facts: the ones
+    /// that make the most premises true. Two equally good choices give none.
+    fn values_from_facts(
+        &mut self,
+        premises: &[Prop],
+        holes: &BTreeMap<String, Type>,
+        ctx: &Context,
+        binding: &mut BTreeMap<String, Term>,
+    ) {
+        let mut open = holes.keys().cloned().collect::<BTreeSet<_>>();
+        open.retain(|name| !binding.contains_key(name));
+        let facts = ctx.hyps.iter().map(|(_, fact)| fact).collect::<Vec<_>>();
+        let filled = |premise: &Prop, map: &BTreeMap<String, Term>, fresh: &mut usize| {
+            let mut map = map.clone();
+            map.retain(|name, _| holes.contains_key(name));
+            premise.subst_prop(&map, fresh)
+        };
+        let mut best: Option<(usize, BTreeMap<String, Term>)> = None;
+        let mut tied = false;
+        for premise in premises {
+            let premise = filled(premise, binding, &mut self.fresh);
+            for fact in &facts {
+                let mut found = BTreeMap::new();
+                if !unify_prop(&premise, fact, &open, &mut found)
+                    || open.iter().any(|name| !found.contains_key(name))
+                {
+                    continue;
+                }
+                let known = premises
+                    .iter()
+                    .filter(|premise| {
+                        let premise = filled(premise, binding, &mut self.fresh);
+                        let premise = filled(&premise, &found, &mut self.fresh);
+                        facts.contains(&&premise)
+                    })
+                    .count();
+                match &best {
+                    Some((count, _)) if *count > known => {}
+                    Some((count, other)) if *count == known => tied |= *other != found,
+                    _ => (best, tied) = (Some((known, found)), false),
+                }
+            }
+        }
+        if let Some((_, found)) = best.filter(|_| !tied) {
+            binding.extend(found);
+        }
+    }
+
     pub(super) fn apply_named(
         &mut self,
         node: &Node,
@@ -2683,6 +2742,17 @@ impl Kernel<'_> {
         {
             target = opened;
         }
+        // `f(y) - f(x)` matches `f(b) + -f(a)`, which `rw` leaves behind, once
+        // both show what the operators mean.
+        if !matched_whole
+            && !hole_names.is_empty()
+            && !unify_prop(&rule, &target, &hole_names, &mut binding.clone())
+        {
+            let (open_rule, open_target) = (self.normal(&rule), self.normal(&target));
+            if unify_prop(&open_rule, &open_target, &hole_names, &mut binding.clone()) {
+                (rule, target) = (open_rule, open_target);
+            }
+        }
         generic::match_types(&rule, &target, &mut types);
         if !matched_whole && !unify_prop(&rule, &target, &hole_names, &mut binding) {
             // Definitions in an argument can differ syntactically while being
@@ -2711,6 +2781,9 @@ impl Kernel<'_> {
                 binding.entry(name.clone()).or_insert_with(|| value.clone());
             }
         }
+        if holes.keys().any(|name| !binding.contains_key(name)) {
+            self.values_from_facts(&premises, &holes, &goal.ctx, &mut binding);
+        }
         for name in holes.keys() {
             if !binding.contains_key(name) {
                 return fail(
@@ -2720,7 +2793,7 @@ impl Kernel<'_> {
                         "`{callee}` needs a value for `{}`, and the goal does not determine it.",
                         shown(name)
                     ),
-                    "Pass the argument explicitly, as in apply addZeroR(n).",
+                    "No single known fact gives it either. Pass the argument, as in apply addZeroR(n).",
                 );
             }
         }

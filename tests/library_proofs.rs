@@ -25,7 +25,7 @@ fn the_kernel_checks_every_proof_of_the_library() {
         assert!(!shown.contains(": trusted "), "{shown}");
         checked.push(path.file_name().unwrap().to_owned());
     }
-    for module in ["algebra.kes", "nat.kes", "real.kes"] {
+    for module in ["algebra.kes", "lists.kes", "nat.kes", "real.kes"] {
         assert!(checked.iter().any(|name| name == module), "{checked:?}");
     }
 }

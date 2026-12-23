@@ -50,6 +50,10 @@ for (const [module, file] of sources) {
     else entry.gated = module !== 'std.core';
     add(entry);
   }
+  // An import can name a theorem, which no program calls.
+  for (const m of clean.matchAll(/\bpublic\s+theorem\s+([A-Za-z]\w*)/g)) {
+    const names = moduleMap.get(module) || new Set(); names.add(m[1]); moduleMap.set(module, names);
+  }
   for (const m of clean.matchAll(/\bpublic\s+(class|enum|record|trait)\s+([A-Z]\w*)(\[[^\n{]*?\])?/g)) {
     const entry = { name: m[2], type: true, module, gated: module !== 'std.core', signature: `${m[1]} ${m[2]}${m[3] || ''}` };
     const open = m.index + m[0].length;

@@ -176,6 +176,16 @@ impl<'a> Parser<'a> {
             false
         }
     }
+    /// A part of a function's header, which may start its own line.
+    fn clause(&mut self, word: &str) -> bool {
+        let start = self.pos;
+        self.soft();
+        let found = self.eat(word);
+        if !found {
+            self.pos = start;
+        }
+        found
+    }
     fn soft(&mut self) {
         while self.newline() {
             self.bump();
@@ -915,17 +925,17 @@ impl<'a> Parser<'a> {
             self.expect("Effects")?;
             children.push(self.node(K::Effects, start, vec![]));
         }
-        while self.eat("requires") {
+        while self.clause("requires") {
             let start = self.tokens[self.pos - 1].span.start;
             let requirement = self.expr(0, false)?;
             children.push(self.node(K::Requires, start, vec![requirement]));
         }
-        while self.eat("ensures") {
+        while self.clause("ensures") {
             let start = self.tokens[self.pos - 1].span.start;
-            let condition = self.expr(0, false)?;
+            let condition = self.promised()?;
             children.push(self.node(K::Ensures, start, vec![condition]));
         }
-        if self.eat("decreases") {
+        if self.clause("decreases") {
             let start = self.tokens[self.pos - 1].span.start;
             let measure = self.expr(0, false)?;
             children.push(self.node(K::Decreases, start, vec![measure]));
@@ -1215,8 +1225,25 @@ impl<'a> Parser<'a> {
     fn invariant(&mut self) -> PResult {
         let start = self.start();
         self.bump();
-        let expression = self.expr(0, false)?;
+        let expression = self.promised()?;
         Ok(self.node(K::Invariant, start, vec![expression]))
+    }
+
+    /// The condition of an `ensures` or an `invariant`. One that starts with
+    /// `forall` or `exists` is a claim, which only a proof can settle.
+    fn promised(&mut self) -> PResult {
+        let quantified = matches!(
+            self.peek_word(0),
+            "forall" | "∀" | "∃" | "\\forall" | "\\exists"
+        ) || self.at("exists") && self.peek_word(1) != "(";
+        if !quantified {
+            return self.expr(0, false);
+        }
+        let start = self.start();
+        let previous = std::mem::replace(&mut self.proposition, true);
+        let claim = self.expr(0, false);
+        self.proposition = previous;
+        Ok(self.node(K::Proposition, start, vec![claim?]))
     }
 
     fn has(&mut self) -> PResult {
@@ -1497,12 +1524,27 @@ impl<'a> Parser<'a> {
         Ok(self.node(K::ShapeType, start, dimensions))
     }
 
+    /// Whether `have h : claim` or `have h := proof` starts here.
+    fn have_ahead(&self) -> bool {
+        self.tokens
+            .get(self.pos + 1)
+            .is_some_and(|token| token.kind == TokenKind::Word)
+            && matches!(self.peek_word(2), ":" | ":=")
+    }
+
     fn statement(&mut self) -> PResult {
         let start = self.start();
         match self.word() {
             "let" => self.binding(false),
             "when" if self.at_when_statement() => self.when_statement(),
             "for" => self.for_loop(),
+            "invariant" => self.invariant(),
+            "have" if !self.proving && self.have_ahead() => {
+                let proving = std::mem::replace(&mut self.proving, true);
+                let step = self.tactic();
+                self.proving = proving;
+                step
+            }
             "while" => {
                 self.bump();
                 let proof = self.proof_name();
@@ -3050,6 +3092,7 @@ impl<'a> Parser<'a> {
                         }
                         self.soft();
                     }
+                    self.soft();
                     self.expect("]")?;
                 }
                 let mut children = vec![keyword_node];

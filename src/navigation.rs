@@ -416,6 +416,20 @@ impl Snapshot {
                 self.resolve_names(body, scope, found);
                 scope.truncate(outer);
             }
+            // `{x : Int | P}` names x for P.
+            K::SetBuilder => {
+                let [name, _, body] = term.children.as_slice() else {
+                    return;
+                };
+                let target = Target {
+                    file: self.path.clone(),
+                    span: name.span,
+                };
+                found.entry(name.span).or_insert_with(|| target.clone());
+                scope.push((source.slice(name.span), target));
+                self.resolve_names(body, scope, found);
+                scope.pop();
+            }
             // A type is resolved with the other written types.
             K::TypeName => {}
             _ => {

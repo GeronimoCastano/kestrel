@@ -50,6 +50,27 @@
     ],
     "description": "A Kestrel @property function, checked over generated cases"
   },
+  "Verified function": {
+    "prefix": "verified",
+    "body": [
+      "@verified",
+      "function ${1:name}(${2:n} : ${3:Int}) : ${4:Int}",
+      "    ensures ${5:result >= 0} {",
+      "    ${0:n}",
+      "}"
+    ],
+    "description": "A Kestrel function whose promises must be proved"
+  },
+  "Loop with an invariant": {
+    "prefix": "invariant",
+    "body": [
+      "for (${1:i} in range(${2:n})) {",
+      "    invariant ${3:total >= 0}",
+      "    ${0}",
+      "}"
+    ],
+    "description": "A Kestrel loop that states what holds at each round"
+  },
   "Benchmark": {
     "prefix": "bench",
     "body": [

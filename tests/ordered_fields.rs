@@ -214,3 +214,23 @@ theorem c() : Real.fromInt(-2).abs() = 2 by {{ arith }}
         ],
     );
 }
+
+#[test]
+fn a_fraction_takes_its_sign_from_products() {
+    let square = "function square(x : Real) : Real = x ** 2\n";
+    proves(&format!(
+        "{REAL}{square}
+theorem a(x : Real, h : 0 < x) : 0 <= 1 / (x + 2) ** 2 by {{ arith }}
+theorem b(x y : Real, h : 0 < x, i : 0 < y) : 0 < 1 / (x * y) by {{ arith }}
+theorem c(x : Real) : square(x) = x * x by {{ rw [square]; algebra }}
+"
+    ));
+    refuses(
+        REAL,
+        "E_PROOF_ARITH",
+        &[
+            "theorem a(x y : Real, h : 0 < x) : 0 < 1 / (x * y) by { arith }",
+            "theorem a(x : Real, h : 0 < x) : 1 <= 1 / (x + 2) ** 2 by { arith }",
+        ],
+    );
+}

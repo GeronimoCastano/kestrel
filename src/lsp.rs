@@ -115,6 +115,7 @@ const KEYWORDS: &[&str] = &[
     "iff",
     "import",
     "in",
+    "invariant",
     "let",
     "match",
     "move",
@@ -1086,7 +1087,13 @@ impl Server {
         };
         let described = |snapshot: &Snapshot| {
             let at = describe::mapped_offset(&snapshot.text, &text, offset)?;
-            let found = snapshot.describe(at)?;
+            let mut found = snapshot.describe(at)?;
+            if let Some(kept) = promise_text(&snapshot.module.checked, &snapshot.text, &found) {
+                if !found.documentation.is_empty() {
+                    found.documentation.push_str("\n\n");
+                }
+                found.documentation.push_str(&kept);
+            }
             let start = offset.checked_sub(at.checked_sub(found.span.start)?)?;
             let end = start + (found.span.end - found.span.start);
             (text.get(start..end) == snapshot.text.get(found.span.range()))
@@ -1738,6 +1745,24 @@ fn shows_type(value: &Node, source: &SourceFile) -> bool {
             .is_some_and(|head| source.slice(head.span).starts_with(char::is_uppercase)),
         _ => false,
     }
+}
+
+/// Whether the promises of the function under the cursor are proved.
+fn promise_text(
+    checked: &crate::checker::Checked,
+    text: &str,
+    found: &Description,
+) -> Option<String> {
+    let promise = checked.promises.values().find(|promise| {
+        found.file.is_none() && text.get(promise.name.range()) == Some(found.name.as_str())
+    })?;
+    Some(match &promise.unproved {
+        None => "Its promises are proved, so the program does not check them.".into(),
+        Some(why) => format!(
+            "The program checks its promises while it runs. {}",
+            why.message
+        ),
+    })
 }
 
 fn hover_markdown(found: &Description) -> String {

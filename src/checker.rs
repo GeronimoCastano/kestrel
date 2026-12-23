@@ -44,6 +44,8 @@ pub struct Checked {
     /// Direct calls to checked theorems used as erased proof arguments.
     pub(crate) theorem_evidence: BTreeSet<Span>,
     pub(crate) state_proof_dispatches: Vec<crate::proof::Dispatch>,
+    /// What each function promises, and whether it is proved.
+    pub promises: crate::proof::Promises,
     pub(crate) theorem_requirements: BTreeSet<Span>,
     pub(crate) theorem_bounds: BTreeMap<Span, BTreeMap<String, Vec<Type>>>,
     pub resolved_calls: BTreeMap<Span, ResolvedCall>,
@@ -628,6 +630,7 @@ pub(crate) fn check_in(
             contract_checks: BTreeMap::new(),
             theorem_evidence: BTreeSet::new(),
             state_proof_dispatches: vec![],
+            promises: BTreeMap::new(),
             theorem_requirements: BTreeSet::new(),
             theorem_bounds: BTreeMap::new(),
             python: BTreeMap::new(),
@@ -668,6 +671,9 @@ pub(crate) fn check_in(
         })
         .map(|n| n.span)
         .collect();
+    let functions = parsed.root.children.iter();
+    let functions = functions.filter(|n| n.kind == K::Function);
+    checker.provable = functions.map(|n| n.span).collect();
     checker.declarations(&parsed.root.children);
     checker.collect_local_theorems(&parsed.root.children);
     // Bodies see the same copy rule as the ownership pass and native lowering: an enum,
@@ -813,7 +819,8 @@ pub(crate) fn check_in(
         checked.diagnostics.extend(found);
         checked.owned_returns = exports.owned_returns;
         // Check evidence before contract reasoning can use a required theorem.
-        let (found, proofs, definitions) = crate::proof::check(parsed, &checked);
+        let (found, proofs, definitions, promises) = crate::proof::check(parsed, &checked);
+        checked.promises = promises;
         checked.diagnostics.extend(found);
         checked.environment.proofs = definitions;
         let (found, statuses, requires, state, dispatches) =
@@ -886,6 +893,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
         contract_checks: BTreeMap::new(),
         theorem_evidence: checker.theorem_evidence,
         state_proof_dispatches: vec![],
+        promises: BTreeMap::new(),
         theorem_requirements: checker.theorem_requirements,
         theorem_bounds: checker.theorem_bounds,
         resolved_calls: checker
@@ -1301,6 +1309,10 @@ struct Checker<'a> {
     widened: BTreeMap<Span, Type>,
     borrowed_views: BTreeMap<Span, Type>,
     theorem_requirements: BTreeSet<Span>,
+    /// The top-level functions, whose promises the proof kernel can read.
+    provable: Vec<Span>,
+    /// Invariants at the start of a loop's body.
+    loop_invariants: BTreeSet<Span>,
     theorem_bounds: BTreeMap<Span, BTreeMap<String, Vec<Type>>>,
     local_theorems: BTreeMap<String, TheoremSignature>,
     theorem_evidence: BTreeSet<Span>,
@@ -1477,6 +1489,8 @@ impl<'a> Checker<'a> {
             widened: BTreeMap::new(),
             borrowed_views: BTreeMap::new(),
             theorem_requirements: BTreeSet::new(),
+            provable: vec![],
+            loop_invariants: BTreeSet::new(),
             theorem_bounds: BTreeMap::new(),
             local_theorems: BTreeMap::new(),
             theorem_evidence: BTreeSet::new(),
@@ -2826,6 +2840,10 @@ impl<'a> Checker<'a> {
     /// The type of an operator between numbers that exist only in proofs, or
     /// between one of them and a whole number.
     fn proof_number_binary(&self, operator: &str, left: &Type, right: &Type) -> Option<Type> {
+        if operator == "**" {
+            let raised = self.holds_whole_numbers(left) && *right == Type::named("Nat");
+            return raised.then(|| left.clone());
+        }
         let whole = |ty: &Type| *ty == Type::named("Int") || *ty == Type::named("Nat");
         let ty = if whole(left) { right } else { left };
         if left != right && !(whole(left) || whole(right)) {
@@ -3267,7 +3285,13 @@ impl<'a> Checker<'a> {
                 continue;
             }
             match (name.as_str(), node.kind, top_level) {
-                ("test", K::Function, true) | ("simp", K::Theorem, true) => {}
+                ("test" | "verified", K::Function, true) | ("simp", K::Theorem, true) => {}
+                ("verified", _, _) => self.error(
+                    attribute,
+                    "E_ATTRIBUTE_CONTEXT",
+                    "`@verified` marks a top-level function whose promises must be proved.",
+                    "Put it above a function with `ensures` or a loop `invariant`.",
+                ),
                 ("property", K::Function, true) | ("bench", K::Function, true) => {}
                 ("skip", K::Function, true) if node.children.iter().any(|child| child.kind == K::Attribute && child.children.first().is_some_and(|name| self.text(name) == "test")) => {}
                 ("skip", _, _) => self.error(attribute, "E_ATTRIBUTE_CONTEXT", "@skip belongs on a top-level @test function.", "Use @test and @skip on the same function."),
@@ -8794,7 +8818,11 @@ impl Checker<'_> {
             self.borrowed_parameters.insert("result".into(), false);
             self.scopes.push(BTreeMap::new());
             self.bind(condition, "result", success, false, false);
-            if let Some(expression) = condition.children.first() {
+            if let Some(claim) = condition.child(K::Proposition) {
+                self.proves_here(claim);
+            }
+            let program = |n: &&Node| n.kind != K::Proposition;
+            if let Some(expression) = condition.children.first().filter(program) {
                 let found = self.infer(expression, Some(&Type::named("Bool")));
                 self.require(expression, &Type::named("Bool"), &found);
                 for child in expression.descendants() {
@@ -10249,6 +10277,19 @@ impl Checker<'_> {
                 self.scopes.pop();
                 ty
             }
+            // `{x : T | P(x)}`, which only proofs can read.
+            K::SetBuilder => {
+                let [name_node, ty, body] = node.children.as_slice() else {
+                    return Type::Invalid;
+                };
+                let name = self.text(name_node).to_owned();
+                let ty = self.annotation(ty, false);
+                self.scopes.push(BTreeMap::new());
+                self.bind(name_node, &name, ty.clone(), false, false);
+                self.check_prop_value(body);
+                self.scopes.pop();
+                Type::applied("Set", vec![ty])
+            }
             K::Pipe => {
                 // A conversion name is callable as a pipe target even though it
                 // has no first-class value: `1 |> double`, `[0, 0] |> Tensor`.
@@ -10539,6 +10580,23 @@ impl Checker<'_> {
                 Type::Never
             }
             K::While | K::For => self.loop_statement(node),
+            K::Invariant => {
+                if !self.loop_invariants.contains(&node.span) {
+                    self.error(
+                        node,
+                        "E_INVARIANT_CONTEXT",
+                        "A loop's invariants stand at the start of its body.",
+                        "Move this line to the top of the loop, above the first step.",
+                    );
+                }
+                self.pure_condition(&node.children[0]);
+                Type::named("void")
+            }
+            // `have` states a step for the proof of this function's promises.
+            K::Tactic => {
+                self.proves_here(node);
+                Type::named("void")
+            }
             K::Break | K::Continue => {
                 let depth = self.loop_depth;
                 if let Some((barrier, exits)) = self.exit_barriers.last_mut()
@@ -11557,6 +11615,11 @@ impl Checker<'_> {
             self.inference.resolve(&left),
             self.inference.resolve(&right),
         );
+        // A written exponent, as in `x ** 2`, is a Nat.
+        let r = match int_literal_expression(&node.children[2], self.source) && operator == "**" {
+            true if self.holds_whole_numbers(&l) => Type::named("Nat"),
+            _ => r,
+        };
         if let Some(ty) = self.proof_number_binary(&operator, &l, &r) {
             return ty;
         }
@@ -16009,6 +16072,33 @@ impl Checker<'_> {
         Type::Invalid
     }
 
+    /// A step that only a proof can settle needs a function that proofs read.
+    fn proves_here(&mut self, node: &Node) {
+        let inside = |f: &Span| f.start <= node.span.start && node.span.end <= f.end;
+        if !self.provable.iter().any(inside) {
+            self.error(
+                node,
+                "E_VERIFY_CONTEXT",
+                "Only a top-level function can hold a claim that has to be proved.",
+                "Move this code into a top-level function, or write a condition that the program can check.",
+            );
+        }
+    }
+
+    /// A condition that only looks: it changes nothing and does no outside work.
+    fn pure_condition(&mut self, expression: &Node) {
+        // Only the proof kernel reads a claim with `forall` or `exists`.
+        if expression.kind == K::Proposition {
+            return self.proves_here(expression);
+        }
+        let allowed = std::mem::replace(&mut self.effects_allowed, false);
+        let receiver = std::mem::replace(&mut self.receiver_mutable, false);
+        let ty = self.infer(expression, Some(&Type::named("Bool")));
+        self.require(expression, &Type::named("Bool"), &ty);
+        self.effects_allowed = allowed;
+        self.receiver_mutable = receiver;
+    }
+
     fn loop_statement(&mut self, node: &Node) -> Type {
         let before_initialization = self.initializing_fields.clone();
         self.scopes.push(BTreeMap::new());
@@ -16055,7 +16145,14 @@ impl Checker<'_> {
             self.require(&node.children[1], &Type::named("Bool"), &condition);
             self.infer(&node.children[2], None);
         }
-        self.infer(node.children.last().unwrap(), None);
+        let body = node.children.last().unwrap();
+        let named = |n: &&Node| {
+            n.kind == K::Binding && n.children.last().is_some_and(|v| v.kind == K::ProofWitness)
+        };
+        let invariants = body.children.iter().skip_while(named);
+        let invariants = invariants.take_while(|n| n.kind == K::Invariant);
+        self.loop_invariants.extend(invariants.map(|n| n.span));
+        self.infer(body, None);
         self.loop_depth -= 1;
         self.scopes.pop();
         self.initializing_fields = before_initialization;
@@ -16119,6 +16216,8 @@ impl Checker<'_> {
                     | K::Break
                     | K::Continue
                     | K::Spawn
+                    | K::Invariant
+                    | K::Tactic
             ) || is_declaration(node.kind)
             {
                 continue;

@@ -137,6 +137,7 @@ fn check_evidence(
             trusted_smt: false,
             fact: None,
             unchecked: None,
+            samples: vec![],
         },
     };
     kernel.runtime_bounds.set(true);

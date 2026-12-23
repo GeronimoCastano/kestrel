@@ -260,6 +260,7 @@ impl Kernel<'_> {
                 trusted_smt,
                 fact: None,
                 unchecked: None,
+                samples: vec![],
             };
             let name = format!("{owner}.{fact}");
             let place = quotient_part(self.parsed.source.name.as_str(), class, index + 2);

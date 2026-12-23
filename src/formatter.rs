@@ -319,6 +319,10 @@ fn split_items(elements: &[Element]) -> Vec<Item> {
             if continues(&current, elements.get(at)) {
                 continue;
             }
+            if starts_clause(&current, elements.get(at)) {
+                current.push(Element::Newline);
+                continue;
+            }
             items.push(make_item(std::mem::take(&mut current), blank));
             blank = count.saturating_sub(1);
             continue;
@@ -417,6 +421,48 @@ fn declaration_start(elements: &[Element]) -> bool {
         );
     }
     false
+}
+
+/// Whether the next line is an `ensures` or another part of this header.
+fn starts_clause(current: &[Element], next: Option<&Element>) -> bool {
+    let word = |element: &Element, words: &[&str]| matches!(element, Element::Atom(atom) if words.contains(&atom.text.as_str()));
+    let end = signature_end(current);
+    next.is_some_and(|next| word(next, &["requires", "ensures", "decreases"]))
+        && end == current.len()
+        && current
+            .iter()
+            .any(|element| word(element, &["function", "new"]))
+}
+
+/// A header whose clauses have their own lines, which stay one step in.
+fn clauses_doc(elements: &[Element]) -> Option<Doc> {
+    let lines = elements
+        .split(|element| matches!(element, Element::Newline))
+        .collect::<Vec<_>>();
+    let ([head, clauses @ ..], true) = (lines.as_slice(), lines.len() > 1) else {
+        return None;
+    };
+    let mut body = None;
+    let mut inner = vec![];
+    for clause in clauses {
+        let mut clause = *clause;
+        if let Some((Element::Group(group), rest)) = clause.split_last()
+            && group.open == '{'
+        {
+            body = Some(block_doc(group));
+            clause = rest;
+        }
+        inner.push(Doc::HardLine);
+        inner.push(Doc::Group(Box::new(elements_doc(clause))));
+    }
+    let mut parts = vec![
+        Doc::Group(Box::new(elements_doc(head))),
+        Doc::Nest(4, Box::new(Doc::Concat(inner))),
+    ];
+    if let Some(body) = body {
+        parts.extend([text(" "), Doc::Outside(Box::new(body))]);
+    }
+    Some(Doc::Concat(parts))
 }
 
 fn continues(current: &[Element], next: Option<&Element>) -> bool {
@@ -763,6 +809,8 @@ enum Doc {
     },
     /// A brace that must stay attached to the text before it. It always
     /// closes the current line segment, but its own contents may stay flat.
+    /// What follows a nested part on its line but belongs to the line above it.
+    Outside(Box<Doc>),
     HardGroup(Box<Doc>),
     /// Makes the enclosing group break; renders nothing.
     BreakParent,
@@ -777,7 +825,7 @@ fn flat_width(doc: &Doc) -> Option<usize> {
         Doc::Text(value) => Some(value.chars().count()),
         Doc::Line | Doc::Break(_) => Some(1),
         Doc::SoftLine => Some(0),
-        Doc::HardLine | Doc::HardGroup(_) | Doc::BreakParent => None,
+        Doc::HardLine | Doc::HardGroup(_) | Doc::Outside(_) | Doc::BreakParent => None,
         Doc::Concat(parts) => {
             let mut width = 0;
             for part in parts {
@@ -855,6 +903,10 @@ impl Renderer {
                 self.column += value.chars().count();
             }
             Doc::HardGroup(inner) => self.render(inner, indent, Mode::Break),
+            Doc::Outside(inner) => {
+                self.line_indent = indent;
+                self.render(inner, indent, Mode::Break);
+            }
             Doc::BreakParent => {}
         }
     }
@@ -938,6 +990,9 @@ fn item_doc(elements: &[Element]) -> Doc {
             parts.push(Doc::Nest(4, Box::new(item_doc(after))));
         }
         return Doc::Concat(parts);
+    }
+    if let Some(doc) = clauses_doc(elements) {
+        return doc;
     }
     Doc::Group(Box::new(elements_doc(elements)))
 }
@@ -1498,7 +1553,7 @@ fn split_rows(elements: &[Element]) -> Vec<Row> {
             Element::Atom(atom)
                 if matches!(
                     atom.text.as_str(),
-                    "forall" | "exists" | "∀" | "∃" | "\\forall" | "\\exists"
+                    "forall" | "exists" | "choose" | "∀" | "∃" | "\\forall" | "\\exists"
                 ) =>
             {
                 quantifier = true;
@@ -2153,6 +2208,20 @@ mod construct_tests {
         same(
             "function f(n : Int) = match n { left => 1, right => 2 }\n",
             "function f(n : Int) = match n { left => 1, right => 2 }\n",
+        );
+    }
+
+    #[test]
+    fn a_long_choice_gets_no_comma() {
+        let source = "function pick(first second : Int -> Int) : Int = 1 + (choose x : Int, first(x) = second(x + 1) and first(x + 2) = second(x + 3))\n";
+        let formatted = format(source);
+        assert!(
+            formatted.contains('\n') && !formatted.contains(",\n    )"),
+            "{formatted}"
+        );
+        assert!(
+            !formatted.replace([' ', '\n'], "").contains(",)"),
+            "{formatted}"
         );
     }
 

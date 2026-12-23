@@ -23,6 +23,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.func` | Function helpers such as `identity`. | [documented](func.md) |
 | `std.algebra` | Traits for algebraic structures: `Group`, `Ring`, `CommutativeRing`, `OrderedField`. | [documented](algebra.md) |
 | `std.graph` | Graphs and digraphs: traversals, shortest paths, components, cycles. | [documented](graph.md) |
+| `std.list` | Facts about slices, items, sums and joins of a List, for proofs. | [documented](list.md) |
 | `std.nat` | Natural numbers as structural functions, for proofs by induction. | [documented](nat.md) |
 | `std.test` | Assertions and helpers for `@test`, `@property` and `@bench` functions. | [documented](test.md) |
 

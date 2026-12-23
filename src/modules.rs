@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 32] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -241,6 +241,11 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
         include_str!("dual.kes"),
     ),
     ("std.nat", "kestrel_std_nat.kes", include_str!("nat.kes")),
+    (
+        "std.list",
+        "kestrel_std_list.kes",
+        include_str!("lists.kes"),
+    ),
     (
         "std.binary",
         "kestrel_std_binary.kes",
@@ -904,6 +909,13 @@ impl Loader {
                     }
                 }
             }
+            if parsed.root.children.iter().any(crate::proof::promises)
+                && let Some((file, _)) = virtual_module(crate::proof::LIST_FACTS)
+            {
+                let target = virtual_path(&self.root, file);
+                edges.insert(target.clone());
+                queue.push(target);
+            }
             // Every other file depends on the prelude, so the prelude is planned and loaded with it.
             if path != prelude_path(&self.root) {
                 edges.insert(prelude_path(&self.root));
@@ -1078,9 +1090,9 @@ impl Loader {
             true => None,
             false => self.proof_mark(path, &parsed),
         };
-        if mark.as_ref().is_some_and(|mark| mark.is_file()) {
+        if let Some(kept) = mark.as_deref().and_then(crate::proof_cache::recall) {
             // A file loaded once keeps its first answer.
-            let _ = parsed.source.proved.set(());
+            let _ = parsed.source.proved.set(kept);
         }
         let mut checked = match cached {
             Some(checked) => checked,
@@ -1110,7 +1122,13 @@ impl Loader {
             && checked.diagnostics.is_empty()
             && crate::proof::trusted_theorems(&parsed, &checked).is_empty()
         {
-            crate::proof_cache::remember(&mark);
+            let kept = checked
+                .promises
+                .iter()
+                .filter(|(_, promise)| promise.unproved.is_none())
+                .map(|(function, _)| function.start)
+                .collect::<Vec<_>>();
+            crate::proof_cache::remember(&mark, &kept);
         }
         checked.diagnostics.splice(0..0, diagnostics);
         checked.environment.proofs.hide_cycle_files(&self.cyclic);
@@ -1124,7 +1142,9 @@ impl Loader {
     /// What says that the proofs of an imported file checked before. `None` for
     /// a file with no proofs, and when the cache is off.
     fn proof_mark(&self, path: &Path, parsed: &Parsed) -> Option<PathBuf> {
-        let proves = |node: &Node| matches!(node.kind, K::Theorem | K::Example);
+        let proves = |node: &Node| {
+            matches!(node.kind, K::Theorem | K::Example) || crate::proof::promises(node)
+        };
         if !parsed.root.children.iter().any(proves) {
             return None;
         }
@@ -1474,6 +1494,15 @@ impl Loader {
             let index = self.load(&prelude_path(&self.root))?;
             let prelude = exported_environment(&self.modules[index], true);
             merge_prelude(&mut environment, &prelude);
+        }
+        // A promise may use the facts about lists without an import. They reach
+        // the proofs only, never the names of the file.
+        if parsed.root.children.iter().any(crate::proof::promises)
+            && let Some((file, _)) = virtual_module(crate::proof::LIST_FACTS)
+        {
+            let index = self.load(&virtual_path(&self.root, file))?;
+            let facts = &self.modules[index].checked.environment.proofs;
+            environment.proofs.extend(facts);
         }
         Ok((environment, diagnostics))
     }

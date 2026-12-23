@@ -14,7 +14,7 @@ fn refuses(source: &str, code: &str) {
     let parsed = parse_file("tactics.kes", source);
     let checked = check(&parsed);
     assert!(
-        checked.diagnostics.iter().any(|d| d.code == code),
+        checked.diagnostics.iter().any(|d| d.code.starts_with(code)),
         "Expected {code}: {source}\n{:#?}",
         checked.diagnostics
     );
@@ -854,4 +854,195 @@ fn an_induction_hypothesis_takes_a_proof_of_its_assumption() {
     };
     good(&gap("by { arith }"));
     refuses(&gap("h"), "E_PROOF_MISMATCH");
+}
+
+#[test]
+fn a_function_returns_a_described_set() {
+    let below = "function below(b : Int) : Set[Int] = {x : Int | 0 <= x and x < b}\n";
+    good(&format!(
+        "{below}theorem out(x : Int, h : x ∈ below(3)) : x < 3 by {{ exact h.right }}
+theorem into(x : Int, h : 0 <= x, i : x < 3) : x ∈ below(3) by {{ constructor; exact h; exact i }}
+"
+    ));
+    refuses(
+        &format!(
+            "{below}theorem out(x : Int, h : x ∈ below(3)) : x < 2 by {{ have p := h.right; arith }}\n"
+        ),
+        "E_PROOF_ARITH",
+    );
+    refuses(
+        &format!("{below}theorem into(x : Int, h : x < 3) : x ∈ below(3) by {{ exact h }}\n"),
+        "E_PROOF_MISMATCH",
+    );
+    // `x < true` is no claim, and neither is a number.
+    refuses(
+        "function odd(b : Int) : Set[Int] = {x : Int | x + b}\n",
+        "E_TYPE",
+    );
+}
+
+#[test]
+fn apply_reads_through_operators() {
+    let real = "import std.real.{Real}\n";
+    let close = "theorem step(f : Real -> Real, x y e : Real, close : forall a b : Real, (f(b) - f(a)).abs() <= e)";
+    good(&format!(
+        "{real}{close} : (f(y) + -f(x)).abs() <= e by {{ apply close }}\n"
+    ));
+    refuses(
+        &format!("{real}{close} : (f(y) + f(x)).abs() <= e by {{ apply close }}\n"),
+        "E_PROOF_MISMATCH",
+    );
+}
+
+#[test]
+fn a_rewrite_list_may_wrap() {
+    good(
+        "function f(n : Int) : Int = if n == 0 { 1 } else { 2 }
+theorem s(n : Int, h : n != 0) : f(n) = 2 by {
+    rw [f]
+    byCases p : n == 0
+    { arith }
+    { rw [p]; rfl }
+}
+theorem t(n : Int, h : 0 < n) : f(n) + 1 = 3 by {
+    rw [
+        s(n)(
+            by { arith },
+        )
+    ]
+    rfl
+}
+",
+    );
+}
+
+#[test]
+fn proofs_read_the_parts_of_a_list() {
+    good(
+        "theorem slice(a b c : Int) : [a, b, c][1:] = [b, c] by { rfl }
+theorem first(a b c : Int) : [a, b, c][:2] = [a, b] by { rfl }
+theorem item(a b c : Int) : [a, b, c][1] = b by { rfl }
+theorem total(a b : Int) : [a, b].sum() = a + b by { arith }
+theorem mapped(a b : Int) : [a, b].map(x => x + 1).toList() = [a + 1, b + 1] by { rfl }
+theorem kept() : [1, 5, 2].filter(x => x > 1).toList() = [5, 2] by { rfl }
+",
+    );
+    for (claim, code) in [
+        ("[a, b][:1] = [b]", "E_PROOF"),
+        ("[a, b][5] = a", "E_PROOF"),
+        ("[a, b][-1:] = [b]", "E_PROOF"),
+        ("[a, b].sum() = a", "E_PROOF"),
+        ("[a, b].map(x => x + 1).toList() = [a, b]", "E_PROOF"),
+    ] {
+        refuses(
+            &format!("theorem wrong(a b : Int) : {claim} by {{ rfl }}\n"),
+            code,
+        );
+    }
+    // A place that may be outside has no value to speak about.
+    refuses(
+        "theorem open(xs : List[Int], i : Int) : xs[i] = xs[i] by { rfl }\n",
+        "E_PROOF_UNDEFINED",
+    );
+}
+
+#[test]
+fn the_library_knows_slices() {
+    good(
+        "import std.list.{takeNext, takeWhole, sumJoined}
+theorem next(xs : List[Int], i : Int, l : 0 <= i, h : i < xs.length()) : xs[:i + 1].sum() = xs[:i].sum() + xs[i] by {
+    rw [takeNext(xs, i)(l, h), sumJoined]
+    arith
+}
+",
+    );
+    refuses(
+        "import std.list.{takeNext}
+theorem next(xs : List[Int], i : Int, l : 0 <= i) : xs[:i + 1] = xs[:i] + [xs[i]] by { apply takeNext; arith; arith }
+",
+        "E_PROOF",
+    );
+}
+
+const WITHIN: &str = "function within(a b x : Int) : Bool = a <= x && x <= b
+function outside(a b x : Int) : Bool = x < a || b < x
+";
+
+#[test]
+fn tactics_open_and_and_or_on_bool() {
+    good(&format!(
+        "{WITHIN}theorem low(a b x : Int, h : within(a, b, x)) : a <= x by {{ exact h.left }}
+theorem parts(a b x : Int, h : within(a, b, x)) : a <= b by {{ let (l, r) := h; arith }}
+theorem join(a b x : Int, l : a <= x, r : x <= b) : within(a, b, x) by {{ constructor; exact l; exact r }}
+theorem side(a b x : Int, h : x < a) : outside(a, b, x) by {{ left; exact h }}
+theorem either(a b x : Int, h : outside(a, b, x), k : a <= b) : x < b or a < x by {{
+    cases h {{
+        Left(l) => {{ left; arith }}
+        Right(r) => {{ right; arith }}
+    }}
+}}
+theorem found(a b x : Int, l : a <= x, r : x <= b) : within(a, b, x) by {{ auto }}
+"
+    ));
+    refuses(
+        &format!(
+            "{WITHIN}theorem bad(a b x : Int, h : outside(a, b, x)) : x < a by {{ exact h.left }}\n"
+        ),
+        "E_PROOF_SHAPE",
+    );
+    refuses(
+        &format!(
+            "{WITHIN}theorem bad(a b x : Int, h : a <= x) : within(a, b, x) by {{ constructor; exact h; exact h }}\n"
+        ),
+        "E_PROOF_MISMATCH",
+    );
+    refuses(
+        &format!("{WITHIN}theorem bad(a b x : Int, h : a <= x) : outside(a, b, x) by {{ auto }}\n"),
+        "E_PROOF_AUTO",
+    );
+}
+
+#[test]
+fn auto_splits_on_an_if_and_uses_conditional_steps() {
+    let insert = "function atMost(x : Int, xs : List[Int]) : Bool = match xs {
+    [] => true,
+    [y, ..rest] => x <= y && atMost(x, rest),
+}
+function insert(x : Int, xs : List[Int]) : List[Int] = match xs {
+    [] => [x],
+    [y, ..rest] => if x <= y { [x, y, ..rest] } else { [y] + insert(x, rest) },
+}
+";
+    let claim = |premise: &str| {
+        format!(
+            "{insert}theorem kept(b x : Int, xs : List[Int]{premise}, k : atMost(b, xs)) : atMost(b, insert(x, xs)) by {{
+    induction xs {{
+        [] => {{ auto }}
+        [y, ..rest] ih => {{ auto }}
+    }}
+}}
+"
+        )
+    };
+    good(&claim(", h : b <= x"));
+    refuses(&claim(""), "E_PROOF_AUTO");
+}
+
+#[test]
+fn apply_reads_a_value_from_the_facts() {
+    let chain = "theorem chain(a b c : Int, h : a <= b, k : b <= c) : a <= c by { arith }\n";
+    good(&format!(
+        "{chain}theorem t(x y z : Int, h : x <= y, k : y <= z) : x <= z by {{ apply chain; exact h; exact k }}\n"
+    ));
+    // Two values would do equally well, or none does.
+    refuses(
+        &format!(
+            "{chain}theorem t(x y z w : Int, h : x <= y, k : w <= z) : x <= z by {{ apply chain; exact h; exact k }}\n"
+        ),
+        "E_PROOF_UNKNOWN",
+    );
+    refuses(
+        &format!("{chain}theorem t(x z : Int) : x <= z by {{ apply chain }}\n"),
+        "E_PROOF_UNKNOWN",
+    );
 }

@@ -408,11 +408,11 @@ Lean users expect.
 | `intros` | Repeats `intro` with generated names until the goal is not a quantifier or implication. |
 | `exact p` | Closes the goal with the proof term `p`, checked by the kernel. `p` may be a projection such as `h.left`. |
 | `assumption` | Closes the goal with a hypothesis of the same proposition. |
-| `apply thm` / `apply h` | Matches a theorem's conclusion against the goal and makes its premises new goals. Arguments may be explicit: `apply addZeroR(n)`. The premises become goals in the order in which the theorem lists them. |
+| `apply thm` / `apply h` | Matches a theorem's conclusion against the goal and makes its premises new goals. Arguments may be explicit: `apply addZeroR(n)`. An argument that the goal does not show comes from the assumptions when only one fits. The premises become goals in the order in which the theorem lists them. |
 | `ext` | Proves a set equality `A = B` through the two subset goals `A ⊆ B` and `B ⊆ A`. |
 | `byContra h` | Classical proof by contradiction: assumes `h : not P` and changes the goal `P` to `false`. |
 | `pushNeg` | Pushes negations inward: `not (not P)` becomes `P`, `not (P and Q)` becomes `not P or not Q`, `not (P or Q)` becomes `not P and not Q`, and negations move through `->`, `forall` and `exists`. |
-| `constructor` | Splits `P and Q` into two goals, or `P ↔ Q` into the two implications; closes `true`. |
+| `constructor` | Splits `P and Q` into two goals, or `P ↔ Q` into the two implications; closes `true`. A Bool `a && b` splits in the same way, also behind a function, and `a \|\| b` works with `left`, `right` and `cases`. |
 | `left` / `right` | Proves one side of `P or Q`. |
 | `exists w` | Proves `exists x, P` with the witness `w`. |
 | `byCases h : c` | Splits the proof on a Bool condition: `h : c = true` in the first goal, `h : c = false` in the second. The condition must have a value. With a proposition, as in `byCases h : a <= b` over `Real`, the cases are `h : P` and `h : not P`. |
@@ -439,7 +439,7 @@ Lean users expect.
 | `trivial` | Tries reflexivity, `true`, a hypothesis and structural conjunction/disjunction. |
 | `algebra` / `algebra [h]` | Proves an equation that follows from the laws of `+`, `-` and `*`, such as `(a + b) * (a + b) = a * a + 2 * a * b + b * b`. It uses an assumption only when you name it. |
 | `arith` / `arith [h]` | Proves `=`, `<`, `<=`, `>`, `>=` and `false` about Nat and Int from the assumptions. It also proves them for a type that proves the laws of `OrderedField`, such as `Real`, with `/` and `abs()`. |
-| `auto` / `auto [thm]` | Looks for a short proof: it opens the goal and the facts, applies assumptions and the theorems you name, and tries `arith` and `simp`. `auto?` prints the steps it found, and the editor can write them in place. |
+| `auto` / `auto [thm]` | Looks for a short proof: it opens the goal and the facts, applies assumptions and the theorems you name, tries `arith` and `simp`, and splits on an `if` that the goal waits for. `auto?` prints the steps it found, and the editor can write them in place. |
 | `smt` | Proves a goal about whole numbers from the assumptions: `+`, `-`, `*`, `/`, `%`, comparisons, Bool logic and `if`. The proof kernel checks its answer. Z3 is asked only when the built-in arithmetic does not find a proof, and `kestrel check --trusted FILE` lists a result that rests on Z3 alone. It rejects a goal with a counterexample and a Nat subtraction that may go below zero. |
 | `sorry` | Closes the goal with an admitted proof and a warning. |
 | `skip` | Does nothing. |
@@ -603,6 +603,7 @@ sketch. `src/game.rs` holds them, and `src/game.html` is the client.
 | Module | Contents |
 |---|---|
 | `std.nat` | Structural `plus` and `times`, with checked `plusZeroR`, `plusSuccR` and `timesZeroR`. |
+| `std.list` | Facts about `xs[:i]`, `xs[i:]`, `xs[i]`, `length`, `sum`, `map`, `filter` and `+` of a List. |
 | `std.func` | `identity`, `compose`, `constant`. |
 | `std.algebra` | `Group` and `Ring` traits, a `Z2Group` instance, finite `Z/2Z`, and checked associativity, identity, inverse and distributivity laws. |
 | `std.real` | The exact real numbers with their laws, the archimedean property and completeness. Proofs only. |

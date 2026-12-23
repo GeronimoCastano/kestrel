@@ -1,0 +1,173 @@
+// Facts about slices, items and sums of a List, for proofs.
+//
+// A place in a list is an Int. The proofs count with a Nat, which has a first
+// value to start from, and `placed` moves between the two.
+
+/// Every place that is not negative is the Int of some Nat.
+theorem placed(i : Int, h : 0 <= i) : exists n : Nat, n.toInt() = i by {
+    exists i.abs()
+    arith
+}
+
+/// No list has a negative length.
+public theorem lengthPositive[T](xs : List[T]) : 0 <= xs.length() by {
+    induction xs {
+        [] => { arith }
+        [x, ..rest] ih => { arith }
+    }
+}
+
+/// A slice of the first zero items is empty.
+@simp
+public theorem takeNone[T](xs : List[T]) : xs[:0] = [] by {
+    cases xs {
+        [] => { rfl }
+        [x, ..rest] => { rfl }
+    }
+}
+
+/// Leaving out no items leaves the list.
+@simp
+public theorem dropNone[T](xs : List[T]) : xs[0:] = xs by {
+    cases xs {
+        [] => { rfl }
+        [x, ..rest] => { rfl }
+    }
+}
+
+theorem takeWholeNat[T](xs : List[T]) : forall n : Nat, xs.length() <= n.toInt() -> xs[:n] = xs by {
+    induction xs {
+        [] => { intro n; intro h; rfl }
+        [x, ..rest] ih => {
+            intro n
+            intro h
+            have p := lengthPositive(rest)
+            cases n {
+                Zero => { arith }
+                Succ(k) => {
+                    have q : rest.length() <= k.toInt() by { arith }
+                    have r := ih(k)(q)
+                    simp [r]
+                }
+            }
+        }
+    }
+}
+
+/// A slice that ends at or after the last item is the list.
+@simp
+public theorem takeWhole[T](xs : List[T], i : Int, h : xs.length() <= i) : xs[:i] = xs by {
+    let (n, p) := placed(i)(
+        by { have q := lengthPositive(xs); arith },
+    )
+    rw [← p]
+    apply takeWholeNat(xs)
+    arith
+}
+
+theorem takeNextNat[T](
+    xs : List[T],
+) : forall n : Nat, n.toInt() < xs.length() -> xs[:n.toInt() + 1] = xs[:n] + [xs[n]] by {
+    induction xs {
+        [] => { intro n; intro h; exfalso; arith }
+        [x, ..rest] ih => {
+            intro n
+            intro h
+            cases n {
+                Zero => { simp }
+                Succ(k) => {
+                    have q : k.toInt() < rest.length() by { arith }
+                    have r := ih(k)(q)
+                    simp [r]
+                }
+            }
+        }
+    }
+}
+
+/// One more item: $xs[:i + 1] = xs[:i] + [xs[i]]$.
+@simp
+public theorem takeNext[T](
+    xs : List[T],
+    i : Int,
+    low : 0 <= i,
+    high : i < xs.length(),
+) : xs[:i + 1] = xs[:i] + [xs[i]] by {
+    let (n, p) := placed(i)(low)
+    rw [← p]
+    apply takeNextNat(xs)
+    arith
+}
+
+/// The sum of two joined lists is the sum of their sums.
+@simp
+public theorem sumJoined(xs ys : List[Int]) : (xs + ys).sum() = xs.sum() + ys.sum() by {
+    induction xs {
+        [] => { arith }
+        [x, ..rest] ih => { arith }
+    }
+}
+
+/// The length of two joined lists is the sum of their lengths.
+@simp
+public theorem lengthJoined[T](xs ys : List[T]) : (xs + ys).length() = xs.length() + ys.length() by {
+    induction xs {
+        [] => { arith }
+        [x, ..rest] ih => { arith }
+    }
+}
+
+/// `map` works on each part of a joined list.
+@simp
+public theorem mapJoined[T, U](
+    xs ys : List[T],
+    f : T -> U,
+) : (xs + ys).map(f) = xs.map(f) + ys.map(f) by {
+    induction xs {
+        [] => { rfl }
+        [x, ..rest] ih => { simp [ih] }
+    }
+}
+
+/// `map` keeps the length.
+@simp
+public theorem lengthMapped[T, U](xs : List[T], f : T -> U) : xs.map(f).length() = xs.length() by {
+    induction xs {
+        [] => { rfl }
+        [x, ..rest] ih => { simp [ih] }
+    }
+}
+
+/// `filter` works on each part of a joined list.
+@simp
+public theorem filterJoined[T](
+    xs ys : List[T],
+    p : T -> Bool,
+) : (xs + ys).filter(p) = xs.filter(p) + ys.filter(p) by {
+    induction xs {
+        [] => { rfl }
+        [x, ..rest] ih => {
+            byCases h : p(x)
+            { simp [h, ih] }
+            { simp [h, ih] }
+        }
+    }
+}
+
+/// Joining lists needs no order of work.
+@simp
+public theorem joinedAgain[T](xs ys zs : List[T]) : (xs + ys) + zs = xs + (ys + zs) by {
+    induction xs {
+        [] => { rfl }
+        [x, ..rest] ih => { simp [ih] }
+    }
+}
+
+/// An empty list adds nothing at the end.
+@simp
+public theorem joinedNone[T](xs : List[T]) : xs + [] = xs by {
+    induction xs {
+        [] => { rfl }
+        [x, ..rest] ih => { simp [ih] }
+    }
+}

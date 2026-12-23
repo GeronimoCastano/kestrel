@@ -1,7 +1,7 @@
 //! Remembers which files' proofs already checked, so that importing a library
 //! does not prove it again.
 //!
-//! A mark is an empty file named after everything the check depended on: the
+//! A mark is a small file named after everything the check depended on: the
 //! text of the file and of all it imports. Marks lie in the user's cache folder,
 //! in a folder for this build of the compiler, and never in a project, so a
 //! repository cannot bring its own. The file named on a command line is always
@@ -76,9 +76,17 @@ pub(crate) fn mark<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>) -> O
     Some(folder.join(digest(parts)))
 }
 
-/// A cache that cannot be written only costs time.
-pub(crate) fn remember(mark: &Path) {
-    let _ = fs::write(mark, "");
+/// Marks a file whose proofs checked. `kept` says where the functions start
+/// whose promises are proved. A cache that cannot be written only costs time.
+pub(crate) fn remember(mark: &Path, kept: &[usize]) {
+    let lines = kept.iter().map(|start| format!("{start}\n"));
+    let _ = fs::write(mark, lines.collect::<String>());
+}
+
+/// What `remember` wrote, if this file has a mark.
+pub(crate) fn recall(mark: &Path) -> Option<Vec<usize>> {
+    let text = fs::read_to_string(mark).ok()?;
+    text.lines().map(|line| line.parse().ok()).collect()
 }
 
 #[cfg(test)]

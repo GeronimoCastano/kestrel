@@ -1,0 +1,84 @@
+/// Whether each item is at most the next one.
+function sorted(xs : List[Int]) : Bool =
+    match xs { [] => true, [x, ..rest] => atMostAll(x, rest) && sorted(rest) }
+
+/// Whether x is at most every item.
+function atMostAll(x : Int, xs : List[Int]) : Bool =
+    match xs { [] => true, [y, ..rest] => x <= y && atMostAll(x, rest) }
+
+/// How many items equal v.
+function count(v : Int, xs : List[Int]) : Int = match xs {
+    [] => 0,
+    [x, ..rest] => (
+        if x == v { 1 } else { 0 }
+    ) + count(v, rest),
+}
+
+/// Puts x at its place in a sorted list.
+function insert(x : Int, xs : List[Int]) : List[Int] = match xs {
+    [] => [x],
+    [y, ..rest] => if x <= y { [x, y, ..rest] } else { [y] + insert(x, rest) }
+}
+
+theorem atMostLess(
+    x y : Int,
+    xs : List[Int],
+    h : x <= y,
+    k : atMostAll(y, xs),
+) : atMostAll(x, xs) by {
+    induction xs {
+        [] => { rfl }
+        [z, ..rest] ih => { auto }
+    }
+}
+
+theorem insertAtMost(
+    b x : Int,
+    xs : List[Int],
+    h : b <= x,
+    k : atMostAll(b, xs),
+) : atMostAll(b, insert(x, xs)) by {
+    induction xs {
+        [] => { auto }
+        [y, ..rest] ih => { auto }
+    }
+}
+
+theorem insertSorted(x : Int, xs : List[Int], h : sorted(xs)) : sorted(insert(x, xs)) by {
+    induction xs {
+        [] => { rfl }
+        [y, ..rest] ih => { auto [atMostLess, insertAtMost] }
+    }
+}
+
+theorem insertKeeps(
+    v x : Int,
+    xs : List[Int],
+) : count(v, insert(x, xs)) = count(v, [x]) + count(v, xs) by {
+    induction xs {
+        [] => { arith }
+        [y, ..rest] ih => { auto }
+    }
+}
+
+theorem countJoined(v : Int, xs ys : List[Int]) : count(v, xs + ys) = count(v, xs) + count(v, ys) by {
+    induction xs {
+        [] => { arith }
+        [y, ..rest] ih => { arith }
+    }
+}
+
+@verified
+function sort(xs : List[Int]) : List[Int]
+    ensures sorted(result)
+    ensures forall v : Int, count(v, result) = count(v, xs) {
+    let mut out : List[Int] := []
+    for ((i, x) in xs.enumerate()) {
+        invariant sorted(out)
+        invariant forall v : Int, count(v, out) = count(v, xs[:i])
+        out = insert(x, out)
+    }
+    out
+}
+print(sort([3, 1, 2, 9, 4]))
+print(sort([]))

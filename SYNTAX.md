@@ -1432,6 +1432,32 @@ print(nonnegative(4))
 - Conditions may read result, copyable parameters and read-only this. They cannot mutate or move result, read a noncopyable parameter, propagate Error or return early. Parameters cannot be named result when ensures is present.
 - Postconditions belong to concrete function and method bodies. They do not transfer to overrides; constructors and abstract declarations cannot use them. A pending check is work after the body call, so that call is not a tail call.
 
+## Proved functions and loops
+
+```kestrel
+@verified
+function total(xs : List[Int]) : Int ensures result == xs.sum() {
+    let mut s := 0
+    for (i in range(xs.length())) {
+        invariant s == xs[:i].sum()
+        s = s + xs[i]
+    }
+    s
+}
+
+print(total([1, 2, 3]))    // 6
+```
+
+- The compiler tries to prove each `ensures` clause. A function whose clauses are all proved runs without the checks. The other functions check their clauses while they run, and the hover of the name says which case it is and why.
+- `invariant` lines open the body of a `for` or a `while`. They state what holds before each round and after the last one. Anywhere else they get `E_INVARIANT_CONTEXT`. The program checks an invariant that has no proof and stops with `Loop invariant failed` and its place.
+- In a `for` over `range(n)`, `a..b` or `xs.enumerate()`, an invariant can name the place `i`. After the last round, `i` is the end of the range.
+- `@verified` before a top-level function makes a missing proof an error, `E_VERIFY_UNPROVED`. `E_VERIFY_UNSUPPORTED` reports a part that proofs cannot read, such as printing, `double`, a `mut` parameter or a change to a shared object.
+- `have h : claim by { ... }` in a body proves a step that the compiler does not find alone. It does not run. A theorem above the function is found without being named.
+- A clause may start with `forall` or `exists`, as in `ensures forall v : Int, count(v, result) = count(v, xs)`. No program can check that, so the function has to be proved even without `@verified`.
+- An `ensures` clause can start its own line, indented by four spaces.
+- A proof speaks about the value that a call returns. It does not say that a `while` ends, and an Int that passes 64 bits still stops the program.
+- `testdata/language/verified_sort.kes` proves an insertion sort: the result is in order and holds the same items.
+
 ## Bounded proofs
 
 ```kestrel
@@ -2098,8 +2124,10 @@ concatenation, length, emptiness, reversal and copyable first/last values.
 
 These proofs add no runtime storage or list conversion. Native lists keep
 their array-backed representation, and list-pattern tails keep their existing
-copying cost. The fragment includes reversal proofs and length preservation for insertion
-sort. It does not claim full sorting correctness. Indexed Vec proofs remain outside this fragment.
+copying cost. Proofs also read `xs[i]`, `xs[:i]`, `xs[i:]`, `sum()`, `map` and
+`filter` of a List, and `std.list` has facts about them. An item or a slice needs a place
+that is known to exist: `xs[i] = xs[i]` alone gets `E_PROOF_UNDEFINED`. Indexed Vec proofs
+remain outside this fragment.
 
 ## Proof results and state evidence
 

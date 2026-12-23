@@ -22,7 +22,7 @@ pub(super) struct Branch {
 }
 
 /// `needs -> statement`, as an induction hypothesis with conditions reads.
-fn conditional_claim(needs: &[Prop], statement: &Prop) -> Prop {
+pub(super) fn conditional_claim(needs: &[Prop], statement: &Prop) -> Prop {
     needs.iter().rev().fold(statement.clone(), |to, need| {
         Prop::Implies(Box::new(need.clone()), Box::new(to))
     })
@@ -827,9 +827,11 @@ impl Kernel<'_> {
             return Err("a goal with no parts".into());
         };
         let sides = [self.claim(a, ctx)?, self.claim(b, ctx)?];
-        let goal = self.claim(goal, ctx)?;
+        let (whole, goal) = (self.claim(opened, ctx)?, self.claim(goal, ctx)?);
+        let theory = self.record.theory.clone();
         Ok(Box::new(move |parts| {
-            Ok(compute(goal, rule(name, vec![], sides, both(parts)?)))
+            let proof = rule(name, vec![], sides, both(parts)?);
+            Ok(certify::opened(&theory, proof, &whole, &goal))
         }))
     }
 
@@ -860,10 +862,12 @@ impl Kernel<'_> {
             return Err("a goal with no sides".into());
         };
         let sides = [self.claim(a, ctx)?, self.claim(b, ctx)?];
-        let goal = self.claim(goal, ctx)?;
+        let (whole, goal) = (self.claim(opened, ctx)?, self.claim(goal, ctx)?);
         let name = if left { "or.left" } else { "or.right" };
+        let theory = self.record.theory.clone();
         Ok(Box::new(move |parts| {
-            Ok(compute(goal, rule(name, vec![], sides, [only(parts)?])))
+            let proof = rule(name, vec![], sides, [only(parts)?]);
+            Ok(certify::opened(&theory, proof, &whole, &goal))
         }))
     }
 
@@ -973,7 +977,7 @@ impl Kernel<'_> {
     /// `cases h` for an assumption with two parts.
     pub(super) fn by_split(
         &mut self,
-        opened: &Prop,
+        (fact, opened): (&Prop, &Prop),
         proof: Evidence,
         goal: &Prop,
         ctx: &Context,
@@ -984,7 +988,8 @@ impl Kernel<'_> {
         let whole = self.claim(opened, ctx)?;
         let sides = [self.claim(a, ctx)?, self.claim(b, ctx)?];
         let goal = self.claim(goal, ctx)?;
-        let proof = compute(whole, proof?);
+        let fact = self.claim(fact, ctx)?;
+        let proof = certify::opened(&self.record.theory, proof?, &fact, &whole);
         Ok(match opened {
             Prop::Or(..) => Box::new(move |parts| {
                 let [first, second] = both(parts)?;
@@ -1124,7 +1129,7 @@ impl Kernel<'_> {
     /// One side of an `and`.
     pub(super) fn side(
         &mut self,
-        whole: &Prop,
+        (base, whole): (&Prop, &Prop),
         member: &str,
         proof: Evidence,
         ctx: &Context,
@@ -1133,7 +1138,9 @@ impl Kernel<'_> {
             return Err("a fact with no sides".into());
         };
         let sides = [self.claim(a, ctx)?, self.claim(b, ctx)?];
-        let proof = compute(self.claim(whole, ctx)?, proof?);
+        let whole = self.claim(whole, ctx)?;
+        let base = self.claim(base, ctx)?;
+        let proof = certify::opened(&self.record.theory, proof?, &base, &whole);
         Ok(rule(&format!("and.{member}"), vec![], sides, [proof]))
     }
 
@@ -1159,6 +1166,9 @@ impl Kernel<'_> {
 
 /// The two facts that an `and` or an `iff` holds.
 pub(super) fn sides(theory: &crate::kernel::Theory, claim: &Tm, proof: &Pf) -> Vec<(Tm, Pf)> {
+    if let Some((claim, proof)) = super::certify::from_bool(theory, claim, proof) {
+        return sides(theory, &claim, &proof);
+    }
     let claim = theory.expose(
         claim,
         &["and", "iff", "or", "not", "exists", "true", "false"],
@@ -1203,7 +1213,7 @@ fn theory_expose(theory: &crate::kernel::Theory, claim: &Tm) -> Tm {
     theory.expose(claim, &["and", "true"])
 }
 
-fn free_names(t: &Tm, out: &mut BTreeSet<String>) {
+pub(super) fn free_names(t: &Tm, out: &mut BTreeSet<String>) {
     match t {
         Tm::Free(name) => {
             out.insert(name.to_string());

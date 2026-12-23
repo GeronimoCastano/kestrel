@@ -348,7 +348,17 @@ impl Search<'_> {
             let mut inner = state.clone();
             self.read_order(&mut inner, &denied, &given(&name));
             let facts = &inner.numbers[&index];
-            let Some(clash) = self.combine(&inner, index, &facts.rows, &facts.zeros) else {
+            let mut clash = self.combine(&inner, index, &facts.rows, &facts.zeros);
+            // The sign of `x * y` or `x ** 2` may need products of the facts.
+            let last = facts.rows.last();
+            if clash.is_none()
+                && last.is_some_and(|(row, _)| row.value.terms.keys().any(|m| m.len() > 1))
+            {
+                let mut rows = facts.rows.clone();
+                rows.extend(self.row_products(&inner, index));
+                clash = self.combine(&inner, index, &rows, &facts.zeros);
+            }
+            let Some(clash) = clash else {
                 continue;
             };
             let proof = super::rules::compute(

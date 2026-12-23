@@ -84,6 +84,7 @@ pub(super) fn quantified_rule(prop: &Prop, fresh: &mut usize) -> Option<Theorem>
         trusted_smt: false,
         fact: None,
         unchecked: None,
+        samples: vec![],
     })
 }
 
@@ -122,7 +123,7 @@ impl Kernel<'_> {
             // its head so simp can close goals such as `a ∈ {a}` without a
             // separate tactic.
             for _ in 0..8 {
-                if self.closes_set_simple(&rewritten) {
+                if self.closes_simple(&rewritten) {
                     self.record.proof = self.simplified(goal, &rewritten, &ctx);
                     return self.defined_prop(goal, &ctx, node.span);
                 }
@@ -267,33 +268,20 @@ impl Kernel<'_> {
         Ok(rules::compute(self.claim(goal, ctx)?, proof))
     }
 
-    /// The structural closures that `simp` may use after unfolding a set
-    /// membership. It mirrors the logical shape of `closes_simple` in the
-    /// tactic module, restricted to propositions the kernel can decide here.
-    fn closes_set_simple(&mut self, prop: &Prop) -> bool {
-        match prop {
-            Prop::True => true,
-            Prop::False => false,
-            Prop::Eq(a, b) => self.same(
-                &Prop::Eq(a.clone(), a.clone()),
-                &Prop::Eq(a.clone(), b.clone()),
-            ),
-            Prop::Holds(Term::Bool(value)) => *value,
-            Prop::Holds(_) | Prop::Mem(..) | Prop::Subset { .. } | Prop::Atom(_) => false,
-            Prop::And(a, b) => self.closes_set_simple(a) && self.closes_set_simple(b),
-            Prop::Or(a, b) => self.closes_set_simple(a) || self.closes_set_simple(b),
-            Prop::Not(inner) => matches!(self.normal(inner), Prop::False),
-            Prop::Implies(premise, conclusion) => {
-                matches!(self.normal(premise), Prop::False) || self.closes_set_simple(conclusion)
-            }
-            Prop::Iff(a, b) => self.same(a, b),
-            Prop::Forall { .. } | Prop::Exists { .. } => false,
-        }
-    }
-
-    fn collect_rules(
+    pub(super) fn collect_rules(
         &mut self,
         node: &Node,
+        ctx: &Context,
+        current: &mut Current,
+    ) -> Found<Vec<Rule>> {
+        self.collect_rules_with(node, &[], ctx, current)
+    }
+
+    /// The same, with more theorems and facts by name.
+    pub(super) fn collect_rules_with(
+        &mut self,
+        node: &Node,
+        more: &[String],
         ctx: &Context,
         current: &mut Current,
     ) -> Found<Vec<Rule>> {
@@ -333,6 +321,7 @@ impl Kernel<'_> {
                 entries.push((name, reverse, None));
             }
         }
+        entries.extend(more.iter().map(|name| (name.clone(), false, None)));
         let mut rules = vec![];
         for (name, reverse, inline) in entries {
             let shown = if name.is_empty() { "this rule" } else { &name };
@@ -1075,7 +1064,7 @@ impl Kernel<'_> {
         Ok(None)
     }
 
-    fn rewrite_prop(
+    pub(super) fn rewrite_prop(
         &mut self,
         prop: &Prop,
         ctx: &mut Context,

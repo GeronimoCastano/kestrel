@@ -85,8 +85,9 @@ pub struct SourceFile {
     pub(crate) buffer_folder: Option<std::path::PathBuf>,
     pub text: String,
     line_starts: Vec<usize>,
-    /// Whether an earlier run checked these proofs, with the same imports.
-    pub(crate) proved: std::sync::OnceLock<()>,
+    /// Set when an earlier run checked these proofs, with the same imports. It
+    /// holds where the functions start whose promises that run proved.
+    pub(crate) proved: std::sync::OnceLock<Vec<usize>>,
 }
 
 impl SourceFile {

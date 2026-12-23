@@ -552,6 +552,8 @@ impl Pass<'_> {
             return;
         }
         match node.kind {
+            // The proof kernel has checked the step.
+            K::Tactic | K::Proposition => {}
             K::ProofWitness => self.check_witness(node),
             K::Binding => {
                 for child in node.children.iter().filter(|n| n.kind != K::PatternName) {

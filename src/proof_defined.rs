@@ -249,6 +249,10 @@ impl<'a, 'p> Verifier<'a, 'p> {
                         _ => left.multiply(right),
                     })
                 }
+                ("$list.length", [_]) => Some(Range(0, OPEN_HIGH)),
+                (AS_INT | SIZE, [a]) => r(a)
+                    .filter(|range| range.0 >= 0)
+                    .or(Some(Range(0, OPEN_HIGH))),
                 _ => self.values(&self.kernel.term_type(term, &self.ctx)),
             },
             Term::If(c, a, b) => match self.truth(c) {
@@ -714,7 +718,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 // subtraction below zero can fail (REVIEW 2.8).
                 let mathematical = !self.kernel.runtime_bounds.get();
                 if let Term::Op(op, args) = term
-                    && !self.divides(op, args)
+                    && (!self.divides(op, args) || !self.inside(op, args))
                 {
                     return self.error(term);
                 }
@@ -961,6 +965,21 @@ impl<'a, 'p> Verifier<'a, 'p> {
     fn under(&mut self, name: &str, ty: &Type, body: &Prop) -> Found<()> {
         let fresh = self.bind(name, ty);
         self.prop(&body.rename_free(name, &fresh, &mut 0))
+    }
+
+    /// Whether a place in a list is one: an item needs a place from 0 up to the
+    /// length, and a slice may end after the last item.
+    fn inside(&mut self, op: &str, args: &[Term]) -> bool {
+        if !PLACES.contains(&op) {
+            return true;
+        }
+        let (list, place) = (&args[0], &args[1]);
+        let test = |op: &str, a: Term, b: Term| Prop::Holds(Term::Op(op.into(), vec![a, b]));
+        let low = self.range(place, 0).is_some_and(|range| range.0 >= 0)
+            || self.established(&test("<=", Term::int(0), place.clone()));
+        let length = Term::Op("$list.length".into(), vec![list.clone()]);
+        low && (matches!(op, "$list.take" | "$list.drop")
+            || self.established(&test("<", place.clone(), length)))
     }
 
     /// Whether a division, remainder or power has a value: the divisor is not

@@ -48,6 +48,12 @@ bumps the minor number.
 - A statement can say `forall x ∈ s, P`, `exists x ∈ s, P`, `forall m n : Int, P` and
   `exists unique x : T, P`. `iff` works beside `↔`.
 - `calc` chains `<`, `<=` and `iff` as well as `=`.
+- `apply` finds a function from its values and reads through operators, so `f(y) - f(x)`
+  matches `f(b) + -f(a)`. `ih(p)` passes a proof of the condition that `ih` waits for.
+- A function can return a set that a property describes, such as
+  `{x : Real | a <= x and x <= b}`. Only proofs can read one.
+- mathlib covers real analysis: limits, series, rearrangements, continuity, derivatives,
+  compact sets and the Riemann integral.
 - `t(a, b)(h)` cites a theorem with proofs of its premises, `by { ... }` can stand where a
   proof is expected, and `byCases h : P` splits on a proposition.
 - A `Nat` stands where a proof or a function that returns `Prop` expects an `Int`.
@@ -56,6 +62,15 @@ bumps the minor number.
 - Imported files whose proofs all checked are not proved again until they, their imports or
   the compiler change. `--trusted` proves everything.
 - Numbers in proofs have no size limit, so `2 ** 100 > 2 ** 99` has a proof.
+- `@verified` before a function asks for a proof of its `ensures` clauses. A loop states what
+  holds at each round with `invariant` lines, and `have h : claim by { ... }` proves a step
+  inside a body. Clauses that are proved are not checked at run time, with or without
+  `@verified`. An insertion sort written with a loop is proved in the tests.
+- `ensures` and `invariant` take `forall` and `exists`. Such a function has to be proved.
+- Proofs read `xs[i]`, slices, `sum`, `map` and `filter` of a List, and the new
+  module `std.list` holds facts about them.
+- Tactics open `a && b` and `a || b` like `and` and `or`. `auto` splits on an `if`, and
+  `apply` takes an argument from the assumptions when only one fits.
 - `process.run(["git", "commit", "-m", message])` runs a program without a shell, so each
   argument arrives unchanged. `process.run(text)` still uses the shell.
 - `process.env(name)` returns `Option[String] or Error`, so write `process.env("HOME")?`.
