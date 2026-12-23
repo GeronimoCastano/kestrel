@@ -1054,6 +1054,11 @@ impl Kernel<'_> {
                 continue;
             }
             let definition = self.checked.environment.definitions.get(&id).cloned();
+            if definition.as_ref().is_some_and(|d| d.quotient.is_some()) {
+                return Err(format!(
+                    "the laws of the relation of `{id}` are not proved yet"
+                ));
+            }
             let shape = definition.filter(|d| !d.opaque && d.parameters.len() == arity);
             let cases = match &shape {
                 Some(d) if d.kind == K::Enum => d
@@ -1374,27 +1379,27 @@ impl Kernel<'_> {
                 self.call_kernel(head, args, s)
             }
             Term::Opaque { name, args } => {
-                let found = args
-                    .iter()
-                    .map(|a| self.term_type(a, ctx))
-                    .collect::<Vec<_>>();
-                let id = self
-                    .declared_opaque
-                    .iter()
-                    .find(|id| {
-                        self.signatures
-                            .get(id)
-                            .is_some_and(|(declared, params, _)| {
-                                declared == name
-                                    && params.len() == found.len()
-                                    && params
-                                        .iter()
-                                        .zip(&found)
-                                        .all(|((_, p), f)| *f == Type::Invalid || compatible(p, f))
-                            })
-                    })
-                    .cloned()
-                    .ok_or_else(|| format!("`{name}` has no declaration the kernel can read"))?;
+                let mut named = vec![];
+                for id in &self.declared_opaque {
+                    if let Some((declared, params, _)) = self.signatures.get(id)
+                        && declared == name
+                        && params.len() == args.len()
+                    {
+                        named.push((id, params));
+                    }
+                }
+                // The arguments pick one of several declarations.
+                if named.len() > 1 {
+                    let found = args.iter().map(|a| self.term_type(a, ctx));
+                    let found = found.collect::<Vec<_>>();
+                    named.retain(|(_, params)| {
+                        let mut pairs = params.iter().zip(&found);
+                        pairs.all(|((_, p), f)| *f == Type::Invalid || compatible(p, f))
+                    });
+                }
+                let id = named.first().map(|(id, _)| (*id).clone());
+                let id =
+                    id.ok_or_else(|| format!("`{name}` has no declaration the kernel can read"))?;
                 let constant = self.ensure_function(&id, name)?;
                 let head = self.use_constant(&constant, s)?;
                 let args = self.terms(args, ctx, s)?;
@@ -1494,6 +1499,51 @@ impl Kernel<'_> {
         }
     }
 
+    /// A value of a type, which `choose` gives when no value has the property.
+    fn some_value(&self, ty: &Ty) -> Result<Tm, String> {
+        witness(&self.record.theory, ty, &mut vec![], 0)
+            .ok_or_else(|| "the kernel knows no value of the chosen type".into())
+    }
+
+    /// Whether every use of a type has some value, so that `choose` can give
+    /// one. A quotient has one by its law `inhabited`, which the kernel may not
+    /// have read yet.
+    pub(super) fn has_value(&mut self, ty: &Type) -> bool {
+        if let Some(base) = self.quotient_of(ty).map(|q| q.base.clone()) {
+            return self.has_value(&base);
+        }
+        if let Type::Function(function) = ty {
+            return self.has_value(&function.result);
+        }
+        self.type_here(ty)
+            .is_ok_and(|ty| self.some_value(&ty).is_ok())
+    }
+
+    /// The property at the chosen value, from a proof that some value has it.
+    pub(super) fn choosing(
+        &mut self,
+        claim: &Prop,
+        proof: Evidence,
+        result: &Prop,
+        ctx: &Context,
+    ) -> Evidence {
+        let (element, test) = match self.claim(claim, ctx)? {
+            Tm::App(head, test) => match &*head {
+                Tm::Const(_, types) => (types[0].clone(), test),
+                _ => return Err("an unreadable `exists`".into()),
+            },
+            _ => return Err("an unreadable `exists`".into()),
+        };
+        let default = self.some_value(&element)?;
+        let proof = rule(
+            "choice",
+            vec![element],
+            [default, (*test).clone()],
+            [proof?],
+        );
+        Ok(compute(self.claim(result, ctx)?, proof))
+    }
+
     fn kernel_operator(
         &mut self,
         op: &str,
@@ -1510,6 +1560,23 @@ impl Kernel<'_> {
             return self.taken(value, s.known(&ty), &path);
         }
         let values = self.terms(args, ctx, s)?;
+        if op == CHOOSE {
+            let (test, ty) = values.into_iter().next().ok_or("an unreadable choice")?;
+            let Ty::Fun(element, _) = s.known(&ty) else {
+                return Err("an unreadable choice".into());
+            };
+            let default = self.some_value(&element)?;
+            let head = Tm::Const("choose".into(), vec![(*element).clone()]);
+            return Ok((Tm::app(head, [default, test]), (*element).clone()));
+        }
+        if let Some((name, to)) = match op {
+            AS_INT => Some(("Int.ofNat", rules::int())),
+            SIZE => Some(("Int.abs", Ty::con("Nat", vec![]))),
+            _ => None,
+        } {
+            let values = values.into_iter().map(|(value, _)| value);
+            return Ok((Tm::app(constant(name), values), to));
+        }
         if let Some(name) = op
             .strip_prefix("$list.")
             .map(|n| format!("List.{n}"))
@@ -1817,6 +1884,12 @@ impl Kernel<'_> {
 
     /// Defines a function in the theory, once, and returns its constant.
     fn ensure_function(&mut self, id: &DeclarationId, shown_name: &str) -> Result<String, String> {
+        if let Some(name) = self.quotient_constant(id) {
+            return match self.record.theory.constant(&name) {
+                Some(_) => Ok(name),
+                None => Err(format!("the laws of `{name}` are not proved yet")),
+            };
+        }
         let name = function_constant(id, shown_name);
         if self.record.defining.contains_key(&name) || self.record.theory.constant(&name).is_some()
         {
@@ -2638,6 +2711,19 @@ fn witness(theory: &Theory, ty: &Ty, given: &mut Vec<(String, Ty)>, depth: usize
             let body = witness(theory, to, given, depth);
             given.pop();
             Some(Tm::lam(&name, (**from).clone(), &body?))
+        }
+        Ty::Con(name, args) if theory.constant(&format!("{name}.of")).is_some() => {
+            // A quotient has the class of any value of its base.
+            let of = format!("{name}.of");
+            let (params, ty) = theory.constant(&of)?;
+            let Ty::Fun(base, _) = ty.subst(&|v| {
+                let index = params.iter().position(|p| **p == *v)?;
+                args.get(index).cloned()
+            }) else {
+                return None;
+            };
+            let value = witness(theory, &base, given, depth + 1)?;
+            Some(Tm::app(Tm::Const(of.into(), args.clone()), [value]))
         }
         Ty::Con(name, args) if depth < 8 => (0..theory.cases(name)?.len()).find_map(|index| {
             let (case, fields) = case_types(theory, ty, index)?;

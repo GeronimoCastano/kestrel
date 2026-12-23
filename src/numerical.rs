@@ -151,6 +151,7 @@ fn class(
             traits: vec![],
             theorems: BTreeMap::new(),
             instances: BTreeMap::new(),
+            quotient: None,
             constructors: vec![],
             variants: vec![],
             alias: None,

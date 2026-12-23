@@ -5,7 +5,7 @@
 //! - `funext`: functions that agree everywhere are equal;
 //! - `propext`: propositions that imply each other are equal;
 //! - `classical`: a proposition holds or its negation does;
-//! - `choice`: if every x has some y with `R(x, y)`, a function picks one.
+//! - `choice`: if some x satisfies P, then `choose` gives one that does.
 //!
 //! These are the axioms of Isabelle/HOL and of Lean's Mathlib.
 use super::{
@@ -169,19 +169,21 @@ fn axioms(t: &mut Theory) -> Result<(), Fault> {
         vec![],
         for_all(&[("p", Ty::Prop)], or(v("p"), not(v("p")))),
     )?;
-    let related = |y: Tm| Tm::app(v("R"), [v("x"), y]);
+    // The first argument is a value to give when nothing satisfies P. It keeps
+    // `choose` a function of every type, one without values too.
+    let test = Ty::fun(a.clone(), Ty::Prop);
+    let picks = Ty::arrows([a.clone(), test.clone()], a.clone());
+    let anything = lambda(&[("d", a.clone()), ("P", test.clone())], v("d"));
+    t.declare("choose", names(&["A"]), picks, &anything)?;
+    let choose = Tm::Const("choose".into(), vec![a.clone()]);
+    let picked = Tm::app(choose, [v("d"), v("P")]);
+    let some = Tm::app(Tm::Const("exists".into(), vec![a.clone()]), [v("P")]);
     t.postulate(
         "choice",
-        names(&["A", "B"]),
+        names(&["A"]),
         for_all(
-            &[("R", Ty::arrows([a.clone(), b.clone()], Ty::Prop))],
-            Tm::imp(
-                for_all(
-                    &[("x", a.clone())],
-                    exists("y", b.clone(), &related(v("y"))),
-                ),
-                exists("f", function, &for_all(&[("x", a)], related(at("f", "x")))),
-            ),
+            &[("d", a), ("P", test)],
+            Tm::imp(some, Tm::app(v("P"), [picked])),
         ),
     )
 }

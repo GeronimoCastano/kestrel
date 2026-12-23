@@ -57,6 +57,8 @@ mod laws;
 mod measure;
 #[path = "proof_number.rs"]
 pub(crate) mod number;
+#[path = "proof_quotient.rs"]
+mod quotient;
 #[path = "proof_requirements.rs"]
 mod requirements;
 #[path = "proof_ring.rs"]
@@ -299,6 +301,14 @@ fn family_binder(value: &Term, set: &Term) -> String {
 /// `x ∈ A ∪ B` is definitionally `x ∈ A or x ∈ B`, and similarly for
 /// intersection and complement. Expanding here lets the ordinary logical
 /// tactics work without a separate set-membership rule for every tactic.
+/// The operator of `choose x : T, P(x)`. Its argument is the set of the values
+/// with the property.
+const CHOOSE: &str = "$choose";
+
+/// A Nat as the same Int, and the size of an Int as a Nat.
+const AS_INT: &str = "$int";
+const SIZE: &str = "$size";
+
 /// One-step unfolding for tactics: only the outer set operation changes.
 fn set_membership_head(value: Term, set: Term) -> Prop {
     match set {
@@ -503,14 +513,30 @@ impl fmt::Display for Term {
             }
             Term::Ctor { case, args, .. } if args.is_empty() => write!(f, "{case}"),
             Term::Ctor { case, args, .. } => write!(f, "{case}({})", list(args)),
-            Term::Call { name, args, .. } | Term::Opaque { name, args } => {
-                write!(f, "{name}({})", list(args))
+            Term::Call { name, args, .. } => write!(f, "{name}({})", list(args)),
+            // `T.of`, without the module that declares T.
+            Term::Opaque { name, args } => {
+                let shown = match name.rmatch_indices('.').nth(1) {
+                    Some((at, _)) => &name[at + 1..],
+                    None => name,
+                };
+                write!(f, "{shown}({})", list(args))
             }
             Term::Op(op, args) if op.starts_with("$field:") && args.len() == 1 => {
                 let (_, field) = field_marker_parts(op).unwrap_or((vec![], "?"));
                 write!(f, "{}.{}", args[0], field)
             }
             Term::Op(op, args) if args.len() == 1 && op == "ᶜ" => write!(f, "{}ᶜ", args[0]),
+            Term::Op(op, args) if op == AS_INT => write!(f, "{}", args[0]),
+            Term::Op(op, args) if op == SIZE => write!(f, "{}.abs()", args[0]),
+            Term::Op(op, args) if op == CHOOSE => match &args[0] {
+                Term::Builder {
+                    name,
+                    element,
+                    body,
+                } => write!(f, "(choose {} : {element}, {body})", shown(name)),
+                _ => write!(f, "choose({})", args[0]),
+            },
             Term::Op(op, args) if op == "$list.concat" => write!(f, "({} + {})", args[0], args[1]),
             Term::Op(op, args) if op.starts_with("$list.") || op.starts_with("$option.") => {
                 let method = op.split('.').nth(1).unwrap_or(op);
@@ -661,6 +687,7 @@ impl Term {
                 name: name.clone(),
                 args: args.iter().map(|a| a.subst(map, fresh)).collect(),
             },
+            Term::Op(op, args) if op == AS_INT => as_int(args[0].subst(map, fresh)),
             Term::Op(op, args) => Term::Op(
                 op.clone(),
                 args.iter().map(|a| a.subst(map, fresh)).collect(),
@@ -1939,6 +1966,11 @@ impl Reducer<'_> {
                 body: Box::new(body.map(&mut |t| self.nf(t))),
             },
             Term::Finite(elements) => Term::Finite(elements.iter().map(|e| self.nf(e)).collect()),
+            Term::App(function, args) => Term::App(
+                Box::new(self.nf(&function)),
+                args.iter().map(|a| self.nf(a)).collect(),
+            ),
+            Term::Lam(params, body) => Term::Lam(params, Box::new(self.nf(&body))),
             Term::Prop(prop) => Term::Prop(Box::new(self.nf_prop(&prop))),
             other => other,
         }
@@ -2012,6 +2044,18 @@ impl Reducer<'_> {
     }
 }
 
+fn as_int(term: Term) -> Term {
+    match term {
+        Term::Nat(n) => Term::Int(Integer::from(n)),
+        // The next Nat is the next Int, so `Succ(k)` reads as `k + 1`.
+        Term::Ctor { case, mut args, .. } if case == "Succ" && args.len() == 1 => {
+            let before = as_int(args.remove(0));
+            Term::Op("+".into(), vec![before, Term::int(1)])
+        }
+        term => Term::Op(AS_INT.into(), vec![term]),
+    }
+}
+
 /// Arithmetic and comparisons on literal arguments. A division by zero stays
 /// unreduced, and so does a result past 64 bits when `bounded` asks for what a
 /// running program does.
@@ -2020,6 +2064,10 @@ fn compute(op: &str, args: &[Term], bounded: bool) -> Option<Term> {
     let nat = |n: Natural| (!bounded || n.to_u64().is_some()).then_some(Term::Nat(n));
     Some(match (op, args) {
         ("!", [Term::Bool(a)]) => Term::Bool(!a),
+        (AS_INT, [Term::Nat(a)]) => int(Integer::from(a.clone()))?,
+        (AS_INT, [term @ Term::Ctor { case, .. }]) if case == "Succ" => as_int(term.clone()),
+        (AS_INT, [Term::Ctor { case, .. }]) if case == "Zero" => Term::int(0),
+        (SIZE, [Term::Int(a)]) => nat(a.size().clone())?,
         ("-", [Term::Int(a)]) => int(a.neg())?,
         ("+", [Term::Int(a), Term::Int(b)]) => int(a.add(b))?,
         ("-", [Term::Int(a), Term::Int(b)]) => int(a.sub(b))?,
@@ -2838,6 +2886,8 @@ pub(crate) struct Kernel<'a> {
     fresh: usize,
     /// The call that `rw [f]` is unfolding.
     unfolding: Option<Term>,
+    /// What `rw` wrote where the result has the rewritten term in it.
+    grown: Vec<Term>,
     /// Counts the types a proof names only because nothing determined them.
     unknown_types: std::cell::Cell<usize>,
     warnings: Vec<Diagnostic>,
@@ -2910,6 +2960,7 @@ impl<'a> Kernel<'a> {
             whole_bodies: Default::default(),
             fresh: 0,
             unfolding: None,
+            grown: vec![],
             unknown_types: std::cell::Cell::new(0),
             warnings: vec![],
             tactic_states: vec![],
@@ -2977,6 +3028,7 @@ impl<'a> Kernel<'a> {
                 }
             }
         }
+        kernel.quotient_functions();
         // Imported theorems precede every local one, so any local proof may cite them.
         for (name, id) in &checked.environment.theorems {
             if let Some(exported) = kernel.exported.get(id) {
@@ -4185,14 +4237,16 @@ impl<'a> Kernel<'a> {
 
     /// A transparent wrapper cannot hide a nonterminating or unreadable callee.
     fn reject_opaque_dependencies(&mut self) {
-        fn opaque(term: &Term) -> Option<String> {
-            if let Term::Opaque { name, .. } = term {
+        fn opaque(kernel: &Kernel<'_>, term: &Term) -> Option<String> {
+            if let Term::Opaque { name, .. } = term
+                && !kernel.names_quotient(name)
+            {
                 return Some(name.clone());
             }
             let mut found = None;
             term.each_child(&mut |child| {
                 if found.is_none() {
-                    found = opaque(child);
+                    found = opaque(kernel, child);
                 }
             });
             found
@@ -4216,7 +4270,7 @@ impl<'a> Kernel<'a> {
                                         })
                                 })
                         });
-                    let reason = opaque(&definition.body).or_else(|| {
+                    let reason = opaque(self, &definition.body).or_else(|| {
                         missing.map(|callee| {
                             self.signatures
                                 .get(callee)
@@ -4356,6 +4410,37 @@ impl<'a> Kernel<'a> {
         ))
     }
 
+    /// `choose x : T, P(x)`: a value with the property if T has one, and some
+    /// value of T that nothing describes if it has none.
+    fn choose_term(&mut self, node: &Node, scope: &Scope) -> Found<(Term, Type)> {
+        let [binder, body] = node.children.as_slice() else {
+            return fail(
+                node.span,
+                "E_PROOF_SHAPE",
+                "choose needs one variable and a property.",
+                "Write choose x : T, P(x).",
+            );
+        };
+        let name = self.text(&binder.children[0]).to_owned();
+        let element = self.quantified_type(&binder.children[1], scope)?;
+        if !self.has_value(&element) {
+            return fail(
+                node.span,
+                "E_PROOF_CHOICE",
+                format!("choose needs a type that has a value, and {element} may have none."),
+                "Choose from a type such as Int, or take a value of the type as a parameter.",
+            );
+        }
+        let inner = scope.with(&name, Term::Var(name.clone()), element.clone());
+        let body = Box::new(self.prop(body, &inner)?);
+        let builder = Term::Builder {
+            name,
+            element: element.clone(),
+            body,
+        };
+        Ok((Term::Op(CHOOSE.into(), vec![builder]), element))
+    }
+
     /// `{a, b}`, `{a}` or `∅`. The elements supply the universe; the empty set
     /// takes it from the expected type.
     fn set_literal(
@@ -4385,7 +4470,35 @@ impl<'a> Kernel<'a> {
         Ok((Term::Finite(elements), ty))
     }
 
-    /// Elaborates an expression into a term and its type.
+    /// Reads two sides that need one type. The side that comes first may be the
+    /// Nat, so it becomes an Int once the other turns out to be one.
+    fn two_sides(
+        &mut self,
+        (left, right): (&Node, &Node),
+        expected: Option<&Type>,
+        scope: &Scope,
+    ) -> Found<((Term, Type), (Term, Type))> {
+        let literal = |node: &Node| matches!(node.kind, K::Literal | K::List | K::SetLiteral);
+        if literal(left) && !literal(right) {
+            let right = self.term(right, expected, scope)?;
+            return Ok((self.term(left, Some(&right.1), scope)?, right));
+        }
+        let first = self.term(left, expected, scope)?;
+        let second = self.term(right, Some(&first.1), scope);
+        if first.1 == nat() && second.as_ref().is_ok_and(|(_, ty)| *ty == nat()) {
+            return Ok((first, second?));
+        }
+        if first.1 == nat() {
+            let whole = Type::named("Int");
+            if let Ok(second) = self.term(right, Some(&whole), scope) {
+                return Ok((self.term(left, Some(&whole), scope)?, second));
+            }
+        }
+        Ok((first, second?))
+    }
+
+    /// Elaborates an expression into a term and its type. A Nat becomes the same
+    /// Int where the place needs an Int.
     fn term(&mut self, node: &Node, expected: Option<&Type>, scope: &Scope) -> Found<(Term, Type)> {
         if node.kind == K::OptionalMember && self.checked.propagated_members.contains(&node.span) {
             return self.term(
@@ -4419,6 +4532,9 @@ impl<'a> Kernel<'a> {
             && *expected != Type::Invalid
             && !compatible(expected, &ty)
         {
+            if ty == nat() && *expected == Type::named("Int") {
+                return Ok((as_int(term), Type::named("Int")));
+            }
             return fail(
                 node.span,
                 "E_PROOF_TYPE",
@@ -4439,6 +4555,7 @@ impl<'a> Kernel<'a> {
             K::Group => self.term(&node.children[0], expected, scope),
             K::List => self.list_literal(node, expected, scope),
             K::SetBuilder => self.set_builder(node, expected, scope),
+            K::Choose => self.choose_term(node, scope),
             K::SetLiteral => self.set_literal(node, expected, scope),
             K::Literal => {
                 let text = self.text(node).replace('_', "");
@@ -4753,27 +4870,15 @@ impl<'a> Kernel<'a> {
                     }
                     return Ok((Term::Op(op, vec![left, right]), left_type));
                 }
-                let ((left, lt), (right, rt)) =
-                    if matches!(node.children[0].kind, K::Literal | K::List)
-                        && !matches!(node.children[2].kind, K::Literal | K::List)
-                    {
-                        let right = self.term(&node.children[2], None, scope)?;
-                        (self.term(&node.children[0], Some(&right.1), scope)?, right)
-                    } else {
-                        let operand_type =
-                            if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "**") {
-                                expected
-                            } else {
-                                None
-                            };
-                        let left = self.term(&node.children[0], operand_type, scope)?;
-                        let right = self.term(&node.children[2], Some(&left.1), scope)?;
-                        (left, right)
-                    };
+                let operand_type =
+                    expected.filter(|_| matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "**"));
+                let sides = (&node.children[0], &node.children[2]);
+                let ((left, lt), (right, rt)) = self.two_sides(sides, operand_type, scope)?;
                 let method = crate::checker::OPERATOR_TRAITS
                     .iter()
                     .find_map(|(symbol, _, method, _, _)| (*symbol == op).then_some(*method));
                 let own = matches!(lt, Type::Parameter(_) | Type::Rigid(_))
+                    || self.quotient_of(&lt).is_some()
                     || self.plain_class(&lt).is_ok();
                 if own
                     && let Some(found) = self.operator_call(
@@ -5198,6 +5303,7 @@ impl<'a> Kernel<'a> {
                 .is_some_and(|definition| definition.kind == K::Trait);
             if let Err(reason) = self.plain_class(&receiver_type)
                 && !trait_receiver
+                && self.quotient_of(&receiver_type).is_none()
             {
                 return fail(
                     receiver_node.span,
@@ -5277,6 +5383,10 @@ impl<'a> Kernel<'a> {
                 );
             }
             result = expected.clone();
+        }
+        if let Some(name) = self.quotient_constant(&id) {
+            let args = actual_terms;
+            return Ok((Term::Opaque { name, args }, result));
         }
         Ok((
             Term::Call {
@@ -5612,6 +5722,25 @@ impl<'a> Kernel<'a> {
         }
         if callee.kind == K::Member && callee.children.len() == 2 {
             let method = self.text(&callee.children[1]).to_owned();
+            // `n.toInt()` writes out what a place that needs an Int does.
+            if method == "toInt"
+                && args.is_empty()
+                && let Ok((value, ty)) = self.term(&callee.children[0], None, scope)
+                && ty == nat()
+            {
+                return Ok((as_int(value), Type::named("Int")));
+            }
+            if method == "abs"
+                && args.is_empty()
+                && let Ok((value, ty)) = self.term(&callee.children[0], None, scope)
+                && ty == Type::named("Int")
+            {
+                let size = Term::Op(SIZE.into(), vec![value]);
+                return Ok(match expected {
+                    Some(place) if *place == nat() => (size, nat()),
+                    _ => (as_int(size), Type::named("Int")),
+                });
+            }
             if let Some(found) = self.method_named(node, callee, method, &args, expected, scope)? {
                 return Ok(found);
             }
@@ -5924,6 +6053,10 @@ impl<'a> Kernel<'a> {
             ));
         }
         let mut bound_failure = None;
+        // An overload that takes the arguments as they are wins over one that
+        // needs a Nat to become an Int.
+        let several = candidates.len() > 1;
+        let mut widened = None;
         for span in candidates {
             let Some((_, params, result)) = self.signatures.get(&span).cloned() else {
                 return fail(
@@ -5973,28 +6106,32 @@ impl<'a> Kernel<'a> {
                 }
                 let result = settle(&instantiate(&result, &variables), &holes);
                 terms.extend(self.hidden_arguments(&span, &visible, scope));
-                if self.declared_opaque.contains(&span) {
+                let widens = |t: &Term| matches!(t, Term::Op(op, _) if op == AS_INT);
+                let widens = several && terms.iter().any(widens);
+                let made = if self.declared_opaque.contains(&span) {
                     if self.assumed_values.contains(&span) {
                         self.uses_assumed_value.set(true);
                     }
-                    return Ok((
-                        Term::Opaque {
-                            name: name.clone(),
-                            args: terms,
-                        },
-                        result,
-                    ));
-                }
-                return Ok((
+                    Term::Opaque {
+                        name: name.clone(),
+                        args: terms,
+                    }
+                } else {
                     Term::Call {
                         function: span,
                         name: name.clone(),
                         args: terms,
                         dispatch: None,
-                    },
-                    result,
-                ));
+                    }
+                };
+                if !widens {
+                    return Ok((made, result));
+                }
+                widened.get_or_insert((made, result));
             }
+        }
+        if let Some(found) = widened {
+            return Ok(found);
         }
         if let Some(error) = bound_failure {
             return Err(error);
@@ -6450,8 +6587,15 @@ impl Kernel<'_> {
         if a == b {
             return true;
         }
-        let a = self.normal(a);
-        let b = self.normal(b);
+        // `byCases h : c` gives `c = true`, which says that c holds.
+        let holding = |p: Prop| match p {
+            Prop::Eq(test, Term::Bool(true)) | Prop::Eq(Term::Bool(true), test) => {
+                Prop::Holds(test)
+            }
+            p => p,
+        };
+        let a = holding(self.normal(a));
+        let b = holding(self.normal(b));
         if a == b || a.alpha_normalize() == b.alpha_normalize() {
             return true;
         }
@@ -6574,16 +6718,7 @@ impl Kernel<'_> {
                         let (left, right) = (&node.children[0], &node.children[2]);
                         // A bare literal or an empty set takes its type from
                         // the other side.
-                        let (a, b) = if matches!(left.kind, K::Literal | K::SetLiteral)
-                            && right.kind != K::SetLiteral
-                        {
-                            let (b, ty) = self.term(right, None, scope)?;
-                            (self.term(left, Some(&ty), scope)?, (b, ty))
-                        } else {
-                            let a = self.term(left, None, scope)?;
-                            let b = self.term(right, Some(&a.1), scope)?;
-                            (a, b)
-                        };
+                        let (a, b) = self.two_sides((left, right), None, scope)?;
                         if !compatible(&a.1, &b.1) {
                             return fail(
                                 node.span,
@@ -6793,6 +6928,9 @@ impl Kernel<'_> {
                                     && definition.parameters.is_empty() =>
                             {
                                 let ty = Type::named(id);
+                                if self.quotient_of(&ty).is_some() {
+                                    return Ok(ty);
+                                }
                                 self.plain_class(&ty).map(|_| ty).map_err(|reason| {
                                     Diagnostic::new(
                                         "E_PROOF_UNSUPPORTED",
@@ -6933,6 +7071,9 @@ impl Kernel<'_> {
                     .map(|arg| self.quantified_type(arg, scope))
                     .collect::<Found<Vec<_>>>()?;
                 let ty = Type::Named(id.to_owned(), args);
+                if self.quotient_of(&ty).is_some() {
+                    return Ok(ty);
+                }
                 self.plain_class(&ty).map(|_| ty.clone()).map_err(|reason| {
                     Diagnostic::new(
                         "E_PROOF_UNSUPPORTED",
@@ -7356,6 +7497,11 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn theorem(&mut self, node: &Node) -> Found<()> {
+        self.stated_theorem(node)?;
+        self.quotient_after(node)
+    }
+
+    fn stated_theorem(&mut self, node: &Node) -> Found<()> {
         let name = self.theorem_name(node);
         if self.theorems.contains_key(&name) {
             let imported = self.checked.environment.theorems.contains_key(&name);
@@ -7593,6 +7739,9 @@ impl Kernel<'_> {
         if definition.kind != K::Class || definition.parameters.len() != args.len() {
             return Err(format!("`{id}` is not a concrete class"));
         }
+        if definition.opaque {
+            return Err(format!("the values of `{id}` are classes of a relation"));
+        }
         let substitutions = definition
             .parameters
             .iter()
@@ -7628,6 +7777,9 @@ impl Kernel<'_> {
         if definition.kind != K::Class || definition.parameters.len() != args.len() {
             return Err(format!("`{id}` is not a concrete class"));
         }
+        if definition.opaque {
+            return Err(format!("the values of `{id}` are classes of a relation"));
+        }
         let substitutions = definition
             .parameters
             .iter()
@@ -7650,7 +7802,10 @@ impl Kernel<'_> {
     fn own_class_field(&self, ty: &Type, field: &str) -> Option<Type> {
         let (id, args) = Self::class_type(ty)?;
         let definition = self.checked.environment.definitions.get(id)?;
-        if definition.kind != K::Class || definition.parameters.len() != args.len() {
+        if definition.kind != K::Class
+            || definition.opaque
+            || definition.parameters.len() != args.len()
+        {
             return None;
         }
         let ty = definition.fields.get(field)?;
@@ -7675,6 +7830,9 @@ impl Kernel<'_> {
         };
         if definition.kind != K::Class || definition.parameters.len() != args.len() {
             return Err(format!("`{id}` is not a concrete class"));
+        }
+        if definition.opaque {
+            return Err(format!("the values of `{id}` are classes of a relation"));
         }
         let substitutions = definition
             .parameters
@@ -8682,8 +8840,12 @@ impl Kernel<'_> {
                 let args = self.arguments(node);
                 // A projected fact can take arguments too: `h.left(x)` applies
                 // the left side of a conjunction.
-                let projects = node.children[0].kind == K::Member
-                    && self.projects_fact(&node.children[0], ctx, current);
+                if let Some(proof) = self.cite_with(node, &args, ctx, current)? {
+                    return Ok(proof);
+                }
+                let projects = matches!(node.children[0].kind, K::Call | K::Group)
+                    || node.children[0].kind == K::Member
+                        && self.projects_fact(&node.children[0], ctx, current);
                 let projected = if projects {
                     Some(self.infer(&node.children[0], ctx, current)?)
                 } else {
@@ -8876,6 +9038,31 @@ impl Kernel<'_> {
                         }
                         Ok(Prop::Eq(a, d))
                     }
+                    ("chosen", [arg]) if !self.theorems.contains_key("chosen") => {
+                        let claim = self.infer(arg, ctx, current)?;
+                        let proof = self.record.took();
+                        let claim = self.unfold_head(&claim);
+                        let Prop::Exists { name, ty, body } = claim.clone() else {
+                            return fail(
+                                arg.span,
+                                "E_PROOF_SHAPE",
+                                format!("`chosen` needs an `exists`, but this proves `{claim}`."),
+                                "Pass a proof that some value has the property.",
+                            );
+                        };
+                        let value = Term::Op(
+                            CHOOSE.into(),
+                            vec![Term::Builder {
+                                name: name.clone(),
+                                element: ty.clone(),
+                                body: body.clone(),
+                            }],
+                        );
+                        let map = BTreeMap::from([(name, value)]);
+                        let result = body.subst_prop(&map, &mut self.fresh);
+                        self.record.proof = self.choosing(&claim, proof, &result, ctx);
+                        Ok(result)
+                    }
                     ("congrArg", [f, p]) => {
                         let premise = self.infer(p, ctx, current)?;
                         let Prop::Eq(a, b) = &premise else {
@@ -8900,7 +9087,7 @@ impl Kernel<'_> {
                         Ok(result)
                     }
                     _ if self.theorems.contains_key(&callee) || callee == current.name => {
-                        self.cite(&callee, &args, node.span, ctx, current)
+                        self.cite(&callee, &args, &[], node.span, ctx, current)
                     }
                     _ if let Some(later) = self.declared(&callee, current.start) => {
                         if later {
@@ -8991,7 +9178,7 @@ impl Kernel<'_> {
         if self.theorems.get(name).is_some_and(|t| t.params.is_empty())
             || name == current.name && current.theorem.params.is_empty()
         {
-            return self.cite(name, &[], span, ctx, current);
+            return self.cite(name, &[], &[], span, ctx, current);
         }
         fail(
             span,
@@ -9331,6 +9518,12 @@ impl Kernel<'_> {
                 Type::named("Bool")
             }
             Term::Op(op, args) if op == "seq" => self.term_type(&args[1], ctx),
+            Term::Op(op, _) if op == AS_INT => Type::named("Int"),
+            Term::Op(op, _) if op == SIZE => nat(),
+            Term::Op(op, args) if op == CHOOSE => match &args[0] {
+                Term::Builder { element, .. } => element.clone(),
+                _ => Type::Invalid,
+            },
             // A union or intersection carries its universe in whichever side
             // is not the empty literal.
             Term::Op(op, args) if matches!(op.as_str(), "∪" | "∩") => args
@@ -9372,11 +9565,66 @@ impl Kernel<'_> {
         }
     }
 
+    /// `t(a, b)(h)`: a theorem at its arguments, then a proof of each premise.
+    /// Without the second list, the premises must hold where the theorem is
+    /// cited.
+    fn cite_with(
+        &mut self,
+        node: &Node,
+        premises: &[&Node],
+        ctx: &Context,
+        current: &mut Current,
+    ) -> Found<Option<Prop>> {
+        let cited = &node.children[0];
+        let name = match cited.kind {
+            K::Call => &cited.children[0],
+            _ => cited,
+        };
+        if !matches!(name.kind, K::Name | K::Member) {
+            return Ok(None);
+        }
+        let name = crate::lexer::path_name(self.text(name));
+        let takes = self
+            .theorems
+            .get(&name)
+            .filter(|t| cited.kind == K::Call || t.params.is_empty())
+            .map(|t| t.requires.len());
+        if takes != Some(premises.len())
+            || premises.is_empty()
+            || ctx.hyps.iter().any(|(held, _)| *held == name)
+        {
+            return Ok(None);
+        }
+        let mut wider = ctx.clone();
+        let mut given = vec![];
+        for premise in premises {
+            let claim = self.infer(premise, ctx, current)?;
+            given.push((claim.clone(), self.record.took()));
+            wider.hyps.push((String::new(), claim));
+        }
+        let args = match cited.kind {
+            K::Call => self.arguments(cited),
+            _ => vec![],
+        };
+        let claims = given.iter().map(|(claim, _)| claim.clone());
+        let claims = claims.collect::<Vec<_>>();
+        let result = self.cite(&name, &args, &claims, cited.span, &wider, current)?;
+        let mut proof = self.record.took();
+        for (claim, premise) in given.into_iter().rev() {
+            proof = self
+                .claim(&claim, ctx)
+                .and_then(|claim| Ok(certify::using(&claim, premise?, proof?)));
+        }
+        self.record.proof = proof;
+        Ok(Some(result))
+    }
+
     /// Instantiates a theorem with arguments and checks its assumptions (Q70).
     fn cite(
         &mut self,
         name: &str,
         args: &[&Node],
+        given: &[Prop],
         span: Span,
         ctx: &Context,
         current: &mut Current,
@@ -9488,7 +9736,17 @@ impl Kernel<'_> {
             .collect::<Vec<_>>();
         let statement = substitute(&theorem.statement);
         self.fresh = fresh;
-        for (hname, needed) in requires {
+        for (index, (hname, needed)) in requires.into_iter().enumerate() {
+            if let Some(claim) = given.get(index)
+                && !self.same(claim, &needed)
+            {
+                return fail(
+                    span,
+                    "E_PROOF_MISMATCH",
+                    format!("`{name}` needs `{needed}` here, but this proves `{claim}`."),
+                    "Pass the proofs in the order of the theorem's assumptions.",
+                );
+            }
             if !self.holds_here(&needed, ctx, span) {
                 return fail(
                     span,
@@ -9957,6 +10215,7 @@ fn check_module(parsed: &Parsed, checked: &Checked) -> Outcome {
         .into_iter()
         .filter_map(|node| kernel.theorem(node).err())
         .collect::<Vec<_>>();
+    errors.extend(kernel.check_quotients());
     errors.extend(kernel.check_laws());
     let (found, requirements) = kernel.function_requirements();
     errors.extend(found);

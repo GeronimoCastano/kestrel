@@ -888,13 +888,14 @@ fn integers(t: &mut Theory) -> Result<(), Fault> {
     };
     let nats = |name: &str, a: Tm, b: Tm| call(name, [a, b]);
     let (m, n) = (|| v("m"), || v("n"));
+    // The second number leads, so that `k + 1` computes to the next one.
     t.define(
         "Int.add",
         vec![],
         four(
             int(),
             [
-                of(nats("Nat.add", m(), n())),
+                of(nats("Nat.add", n(), m())),
                 nats("Int.subNat", m(), succ(n())),
                 nats("Int.subNat", n(), succ(m())),
                 neg(succ(nats("Nat.add", m(), n()))),

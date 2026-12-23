@@ -7905,6 +7905,15 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
             }
             K::Call | K::Pipe => self.call(node),
+            K::Choose => Err(LocatedDiagnostic {
+                module: self.module,
+                diagnostic: Diagnostic::new(
+                    "E_MATH_ONLY",
+                    "`choose` exists only in proofs, so a program cannot run it.",
+                    node.span,
+                )
+                .with_hint("Compute the value, for example with a loop that looks for it."),
+            }),
             K::Lambda => {
                 // Only names the body reads are captured; parameters shadow nothing.
                 let parameters = node
@@ -13401,6 +13410,20 @@ impl<'a, 'b> Builder<'a, 'b> {
             .unwrap_or_else(Value::unit))
     }
 
+    /// The written name of `T.of` or `T.raw`, which a quotient declares.
+    fn quotient_function(&self, id: &DeclarationId) -> Option<String> {
+        let definitions = &self.checked().environment.definitions;
+        definitions.iter().find_map(|(owner, definition)| {
+            let quotient = definition.quotient.as_ref()?;
+            let owner = owner.rsplit('.').next().unwrap_or(owner);
+            match id {
+                id if *id == quotient.of => Some(format!("{owner}.of")),
+                id if *id == quotient.raw => Some(format!("{owner}.raw")),
+                _ => None,
+            }
+        })
+    }
+
     fn invoke(
         &mut self,
         selected: &ResolvedCall,
@@ -15909,11 +15932,19 @@ impl<'a, 'b> Builder<'a, 'b> {
                 .cloned()
                 .ok_or_else(|| LocatedDiagnostic {
                     module: self.module,
-                    diagnostic: Diagnostic::new(
-                        "E_NATIVE_DECLARATION",
-                        "This callable has no native declaration body.",
-                        node.span,
-                    ),
+                    diagnostic: match self.quotient_function(id) {
+                        Some(name) => Diagnostic::new(
+                            "E_MATH_ONLY",
+                            format!("`{name}` exists only in proofs, so a program cannot run it."),
+                            node.span,
+                        )
+                        .with_hint("Compute with a type that has values, such as Int or double."),
+                        None => Diagnostic::new(
+                            "E_NATIVE_DECLARATION",
+                            "This callable has no native declaration body.",
+                            node.span,
+                        ),
+                    },
                 })?;
         let constructor_call = definition.node.kind == K::Constructor;
         owners.clear();

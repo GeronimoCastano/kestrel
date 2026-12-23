@@ -454,3 +454,86 @@ fn goals_stay_visible_when_exact_has_no_argument_yet() {
             .is_some_and(|error| error.contains("E_TACTIC_ARGUMENT"))
     );
 }
+
+#[test]
+fn apply_leaves_the_premises_in_their_written_order() {
+    let two = "theorem all(p q r : Prop, h : p, i : q, j : r) : p and q and r by { constructor; constructor; exact h; exact i; exact j }\n";
+    let state = "theorem order(p q r s : Prop, k : s, a : s -> p, b : s -> q, c : s -> r) : p and q and r by ";
+    good(&format!(
+        "{two}{state}{{ apply all(p, q, r); exact a(k); exact b(k); exact c(k) }}"
+    ));
+    good(&format!(
+        "{two}{state}{{ apply all; exact a(k); exact b(k); exact c(k) }}"
+    ));
+    refuses(
+        &format!("{two}{state}{{ apply all; exact c(k); exact b(k); exact a(k) }}"),
+        "E_PROOF_MISMATCH",
+    );
+}
+
+#[test]
+fn a_cited_theorem_takes_proofs_of_its_premises() {
+    let two = "theorem grow(a b : Int, h : a > 0, i : b > a) : b > 1 by { arith }\n";
+    good(&format!(
+        "{two}theorem use(x : Int, p : 3 > 0, q : x > 3) : x > 1 by {{ exact grow(3, x)(p, q) }}"
+    ));
+    refuses(
+        &format!(
+            "{two}theorem use(a b : Int, h : a > 0, i : b > a) : b > 1 by {{ exact grow(a, b)(i, i) }}"
+        ),
+        "E_PROOF_MISMATCH",
+    );
+}
+
+#[test]
+fn rw_reads_a_part_of_a_fact_and_a_definition() {
+    good(
+        "theorem one(p : Int -> Prop, x : Int, h : p(3), i : 0 < 1 and x = 3) : p(x) by { rw [i.right]; exact h }",
+    );
+    let double = "function double(a : Int) : Int = a + a\n";
+    good(&format!(
+        "{double}theorem t(p : Int -> Prop, h : p(6)) : p(double(3)) by {{ rw [double]; exact h }}"
+    ));
+    refuses(
+        &format!(
+            "{double}theorem t(p : Int -> Prop, h : p(7)) : p(double(3)) by {{ rw [double]; exact h }}"
+        ),
+        "E_PROOF_MISMATCH",
+    );
+}
+
+#[test]
+fn rfl_computes_inside_a_function() {
+    let double = "function double(a : Int) : Int = a + a\n";
+    good(&format!(
+        "{double}theorem t(f : (Int -> Int) -> Int, a : Int) : f(n => double(a) + n) = f(n => a + a + n) by {{ rfl }}"
+    ));
+    refuses(
+        &format!(
+            "{double}theorem t(f : (Int -> Int) -> Int, a : Int) : f(n => double(a) + n) = f(n => a + n) by {{ rfl }}"
+        ),
+        "E_PROOF_MISMATCH",
+    );
+}
+
+#[test]
+fn a_test_that_is_true_holds() {
+    good(
+        "theorem t(p : Int -> Prop, n : Int, h : 0 <= n -> p(n), i : p(n)) : p(n) by { byCases s : 0 <= n; exact h(s); exact i }",
+    );
+    refuses(
+        "theorem t(p : Int -> Prop, n : Int, h : 0 <= n -> p(n)) : p(n) by { byCases s : 0 <= n; exact h(s); exact h(s) }",
+        "E_PROOF_MISMATCH",
+    );
+}
+
+#[test]
+fn smt_reads_the_value_of_an_unknown_function_as_a_number() {
+    good(
+        "theorem t(f : Int -> Int, k a : Int, h : 0 <= k, i : f(a) <= 3) : k * f(a) <= k * 3 by { smt }",
+    );
+    refuses(
+        "theorem t(f : Int -> Int, k a : Int, i : f(a) <= 3) : k * f(a) <= k * 3 by { smt }",
+        "E_PROOF_SMT_UNSUPPORTED",
+    );
+}

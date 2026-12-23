@@ -195,6 +195,32 @@ pub(crate) struct CallFacts {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct Quotient {
+    pub base: Type,
+    /// The function that decides which values of the base are one value here.
+    pub relation: (String, DeclarationId),
+    pub of: DeclarationId,
+    pub raw: DeclarationId,
+}
+
+/// What a quotient says about its two functions. `T.of(a)` is the class of a
+/// value and `T.raw(t)` picks a value of a class.
+pub(crate) const QUOTIENT_FACTS: [&str; 4] = ["related", "made", "same", "back"];
+
+/// What the block of a quotient proves about its relation.
+pub(crate) const QUOTIENT_LAWS: [&str; 3] = ["symmetric", "transitive", "inhabited"];
+
+/// The identity of a function or a fact that a quotient declares without
+/// writing it. No node has an empty span inside the word `quotient`.
+pub(crate) fn quotient_part(file: &str, class: Span, index: usize) -> DeclarationId {
+    let at = class.start + 1 + index;
+    DeclarationId {
+        file: file.into(),
+        span: Span::new(at, at),
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct Definition {
     pub kind: K,
     pub sealed: bool,
@@ -242,7 +268,10 @@ pub(crate) struct Definition {
     pub constructors: Vec<FunctionType>,
     pub variants: Vec<Variant>,
     pub alias: Option<Type>,
-    /// An `opaque type`: its cases are unknown, which is not the same as none.
+    /// The classes of a relation, from `quotient T = Base by relation`.
+    pub quotient: Option<Quotient>,
+    /// An `opaque type` or a `quotient`: its cases are unknown, which is not the
+    /// same as none.
     pub opaque: bool,
     pub visibility: Visibility,
     pub member_visibility: BTreeMap<String, Visibility>,
@@ -3298,6 +3327,7 @@ impl<'a> Checker<'a> {
                     traits: vec![],
                     theorems: BTreeMap::new(),
                     instances: BTreeMap::new(),
+                    quotient: None,
                     constructors: vec![],
                     variants: [("Zero", vec![]), ("Succ", vec![Type::named("Nat")])]
                         .into_iter()
@@ -3353,6 +3383,7 @@ impl<'a> Checker<'a> {
                     traits: vec![],
                     theorems: BTreeMap::new(),
                     instances: BTreeMap::new(),
+                    quotient: None,
                     constructors: vec![],
                     variants: [
                         "Arithmetic",
@@ -3642,10 +3673,11 @@ impl<'a> Checker<'a> {
                         traits: vec![],
                         theorems: BTreeMap::new(),
                         instances: BTreeMap::new(),
+                        quotient: None,
                         constructors: vec![],
                         variants: vec![],
                         alias: None,
-                        opaque: opaque_type,
+                        opaque: opaque_type || node.child(K::Quotient).is_some(),
                         visibility: self.visibility(node),
                         member_visibility: BTreeMap::new(),
                         file: self.source.name.clone(),
@@ -3750,6 +3782,7 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
+        self.quotient_relations(nodes);
         self.infer_declaration_signatures(nodes);
         self.collect_instances(nodes);
         self.check_constructor_field_inheritance(nodes);
@@ -4299,6 +4332,16 @@ impl<'a> Checker<'a> {
                 let Some(parent_definition) = self.environment.definitions.get(parent_id) else {
                     break;
                 };
+                if parent_definition.quotient.is_some() {
+                    let parent_name = parent_id.rsplit('.').next().unwrap_or(parent_id);
+                    self.error(
+                        node,
+                        "E_QUOTIENT_MEMBER",
+                        format!("`{parent_name}` is a quotient, and no class extends one."),
+                        "Use the quotient as the type of a value.",
+                    );
+                    break;
+                }
                 if !parent_definition.constructor_fields.is_empty()
                     && !node
                         .descendants()
@@ -4875,6 +4918,126 @@ impl<'a> Checker<'a> {
         Type::named("void")
     }
 
+    /// `quotient T = Base by relation`: a class without fields or constructors,
+    /// whose values come from `T.of`. Only proofs can use it.
+    fn quotient(
+        &mut self,
+        node: &Node,
+        parts: &Node,
+        instance: &Type,
+        definition: &mut Definition,
+    ) {
+        let Some(base) = parts.children.first() else {
+            return;
+        };
+        for member in &node.children {
+            let field = matches!(member.kind, K::Binding | K::Constructor | K::Invariant);
+            if field || is_type(member.kind) {
+                self.error(
+                    member,
+                    "E_QUOTIENT_MEMBER",
+                    "A quotient holds only functions, theorems and `has`.",
+                    "Its values come from `of`, so it has no fields, constructor or parent class.",
+                );
+            }
+        }
+        let base = self.annotation(base, false);
+        let own_name = self.named_child(node);
+        let part = |index| quotient_part(self.source.name.as_str(), node.span, index);
+        let function = |index: usize, name: &str, from: &Type, to: &Type| FunctionType {
+            parameters: vec![Parameter {
+                name: Some("value".into()),
+                ty: from.clone(),
+                default: false,
+                passing: Passing::Borrow,
+            }],
+            result: Box::new(to.clone()),
+            bounds: BTreeMap::new(),
+            requirements: vec![],
+            effects: false,
+            asynchronous: false,
+            receiver_mutates: false,
+            callable: Some(Callable::Declaration {
+                id: part(index),
+                name: name.into(),
+                owner: self.environment.names.get(&own_name).cloned(),
+                kind: DeclarationKind::StaticMethod,
+            }),
+            receiver: None,
+        };
+        let of = function(0, "of", &base, instance);
+        let raw = function(1, "raw", instance, &base);
+        for (name, function) in [("of", of), ("raw", raw)] {
+            definition.methods.insert(name.into(), vec![function]);
+            definition.static_methods.insert(name.into());
+            definition
+                .member_visibility
+                .insert(name.into(), Visibility::Public);
+        }
+        for (index, fact) in QUOTIENT_FACTS.iter().enumerate() {
+            definition.theorems.insert((*fact).into(), part(index + 2));
+        }
+        definition.quotient = Some(Quotient {
+            base,
+            // `quotient_relations` finds the function once the file's are known.
+            relation: (String::new(), part(0)),
+            of: part(0),
+            raw: part(1),
+        });
+    }
+
+    /// Finds the relation of each quotient, which its file declares as a function.
+    fn quotient_relations(&mut self, nodes: &[Node]) {
+        for node in nodes {
+            let Some([_, relation]) = node.child(K::Quotient).map(|n| n.children.as_slice()) else {
+                continue;
+            };
+            let Some(id) = self.environment.names.get(&self.named_child(node)).cloned() else {
+                continue;
+            };
+            let Some(base) = self
+                .environment
+                .definitions
+                .get(&id)
+                .and_then(|d| d.quotient.as_ref())
+                .map(|q| q.base.clone())
+            else {
+                continue;
+            };
+            let name = self.text(relation).to_owned();
+            let functions = match self.environment.values.get(&name).map(|s| &s.ty) {
+                Some(Type::Function(function)) => vec![function.clone()],
+                Some(Type::Overloaded(list)) => list.clone(),
+                _ => vec![],
+            };
+            let relates = functions.iter().find_map(|function| {
+                let takes = matches!(function.parameters.as_slice(), [a, b] if a.ty == base && b.ty == base);
+                match &function.callable {
+                    Some(Callable::Declaration { id, .. })
+                        if takes && *function.result == Type::named("Prop") =>
+                    {
+                        Some(id.clone())
+                    }
+                    _ => None,
+                }
+            });
+            let Some(relates) = relates else {
+                self.error(
+                    relation,
+                    "E_QUOTIENT_RELATION",
+                    format!("`{name}` is not a relation on {base}."),
+                    &format!("Write `function {name}(a b : {base}) : Prop = ...` in this file."),
+                );
+                continue;
+            };
+            if let Some(definition) = self.environment.definitions.get_mut(&id)
+                && let Some(quotient) = &mut Arc::make_mut(definition).quotient
+            {
+                quotient.relation = (name, relates);
+            }
+        }
+    }
+
     fn definition(&mut self, node: &Node) {
         let name = self.named_child(node);
         let Some(id) = self.environment.names.get(&name).cloned() else {
@@ -4914,6 +5077,9 @@ impl<'a> Checker<'a> {
             &mut self.associated_names,
             definition.associated_types.clone(),
         );
+        if let Some(parts) = node.child(K::Quotient) {
+            self.quotient(node, parts, &instance, &mut definition);
+        }
         let mut declared_associated = BTreeSet::new();
         for member in &node.children {
             if self.modifier(member, "mut") && !matches!(member.kind, K::Function | K::Constructor)
@@ -9975,6 +10141,23 @@ impl Checker<'_> {
                 }
             }
             K::Lambda => self.lambda(node, expected),
+            // `choose x : T, P(x)`, which only proofs can read.
+            K::Choose => {
+                let [binder, body] = node.children.as_slice() else {
+                    return Type::Invalid;
+                };
+                let (Some(name_node), Some(ty)) = (binder.child(K::Name), binder.children.last())
+                else {
+                    return Type::Invalid;
+                };
+                let name = self.text(name_node).to_owned();
+                let ty = self.annotation(ty, false);
+                self.scopes.push(BTreeMap::new());
+                self.bind(name_node, &name, ty.clone(), false, false);
+                self.check_prop_value(body);
+                self.scopes.pop();
+                ty
+            }
             K::Pipe => {
                 // A conversion name is callable as a pipe target even though it
                 // has no first-class value: `1 |> double`, `[0, 0] |> Tensor`.

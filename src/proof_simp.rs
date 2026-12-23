@@ -317,7 +317,10 @@ impl Kernel<'_> {
             } else {
                 (rule, false)
             };
-            if path.kind == super::K::Call {
+            // `h.right` is a part of a fact, and `Nat.addComm` names a theorem.
+            let part = path.kind == super::K::Member
+                && self.projects_fact(&path.children[0], ctx, current);
+            if path.kind == super::K::Call || part {
                 let proposition = self.infer(path, ctx, current)?;
                 let proof = self.record.took();
                 entries.push((String::new(), reverse, Some((proposition, proof))));
@@ -547,6 +550,7 @@ impl Kernel<'_> {
         let mut current = goal.clone();
         let mut seen = BTreeSet::new();
         self.unfolding = None;
+        self.grown.clear();
         // A goal that `rfl` already closes needs no rewrite; the next tactic
         // finishes it. This also makes a redundant `rw` harmless.
         let mut changed = self.reflexive_goal(goal);
@@ -576,6 +580,15 @@ impl Kernel<'_> {
             let normal = self.normal(goal);
             if normal != *goal {
                 return Ok(normal);
+            }
+            // `f(x) = body` holds by computation, so a goal already reads the
+            // same with `f` folded or not.
+            let mut reducer = self.reducer();
+            let mut computes = |rule: &Rule| {
+                rule.iff.is_none() && reducer.nf(&rule.left) == reducer.nf(&rule.right)
+            };
+            if rules.iter().any(&mut computes) {
+                return Ok(goal.clone());
             }
             return fail(
                 node.span,
@@ -994,6 +1007,9 @@ impl Kernel<'_> {
         span: Span,
     ) -> Found<Option<Term>> {
         let normal = self.reducer().nf(term);
+        if self.grown.contains(&normal) {
+            return Ok(None);
+        }
         for rule in rules {
             if rule.iff.is_some() {
                 continue;
@@ -1034,6 +1050,12 @@ impl Kernel<'_> {
                         continue;
                     }
                     self.unfolding = Some(normal.clone());
+                }
+                // `rw [← made(x)]` turns x into `of(raw(x))`, which has x in it.
+                // The x that the rule wrote stays.
+                let written = self.reducer().nf(&next);
+                if written != normal && holds_term(&written, &normal) {
+                    self.grown.push(written);
                 }
                 if rule.theorem.trusted_smt {
                     self.smt_trusted.set(true);
@@ -1459,4 +1481,11 @@ impl Kernel<'_> {
             _ => pattern == term || alpha_term_at(pattern, 0) == alpha_term_at(term, 0),
         }
     }
+}
+
+/// Whether `part` stands anywhere in `whole`.
+fn holds_term(whole: &Term, part: &Term) -> bool {
+    let mut found = whole == part;
+    whole.each_child(&mut |child| found = found || holds_term(child, part));
+    found
 }

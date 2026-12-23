@@ -187,7 +187,7 @@ fn statements_may_name_only_pure_structurally_recursive_functions() {
         "E_PROOF_UNSUPPORTED",
     );
     refuses(
-        "theorem t(n : Nat, i : Int) : n = i { rfl }",
+        "theorem t(n : Nat, b : Bool) : n = b { rfl }",
         "E_PROOF_TYPE",
     );
 }
@@ -505,8 +505,8 @@ fn smt_refuses_recursive_calls_it_cannot_encode() {
         "E_PROOF_SMT_UNSUPPORTED",
     );
     refuses(
-        "function discarded(n : Nat) : Nat {let unused := n + 1\nZero}\ntheorem unsafeProof(n : Nat) : discarded(n) = Zero {smt}",
-        "E_PROOF_SMT_UNSUPPORTED",
+        "function discarded(n : Nat) : Nat {let unused := n - 1\nZero}\ntheorem unsafeProof(n : Nat) : discarded(n) = Zero {smt}",
+        "E_PROOF_UNDEFINED",
     );
     good("theorem bools(a : Bool,b : Bool) : (a && b) = (b && a) {smt}");
 }

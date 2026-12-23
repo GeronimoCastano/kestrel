@@ -341,6 +341,13 @@ impl<'a> Parser<'a> {
             && word(2) == "{"
     }
 
+    /// `quotient` is a word only before a type name and `=` or type parameters.
+    fn at_quotient(&self) -> bool {
+        self.peek_word(1)
+            .starts_with(|c: char| c.is_ascii_uppercase())
+            && matches!(self.peek_word(2), "=" | "[")
+    }
+
     /// Each function in an `extend` block becomes a top-level function whose first child names
     /// the extended type. Its first parameter is the receiver: `xs.take(2)` calls `take(xs, 2)`.
     fn extend_block(&mut self) -> Result<Vec<Node>, ()> {
@@ -594,6 +601,7 @@ impl<'a> Parser<'a> {
             "opaque" if !member => self.opaque()?,
             "new" if member => self.function(true)?,
             "class" | "trait" => self.class()?,
+            "quotient" if !member && self.at_quotient() => self.class()?,
             "record" if !member => self.record_declaration()?,
             "enum" => self.enum_decl()?,
             "infixl" | "infixr" | "infix" if !member => self.operator_declaration()?,
@@ -965,11 +973,21 @@ impl<'a> Parser<'a> {
 
     fn class_inner(&mut self) -> PResult {
         let start = self.start();
-        let kind = if self.at("class") { K::Class } else { K::Trait };
+        let kind = if self.at("trait") { K::Trait } else { K::Class };
+        let quotient = self.at("quotient");
         self.bump();
         let mut children = vec![self.name()?];
         if self.at("[") {
             children.push(self.type_parameters()?);
+        }
+        if quotient {
+            // `quotient Real = Int -> Int by near { ... }`
+            self.expect("=")?;
+            let start = self.start();
+            let base = self.ty()?;
+            self.expect("by")?;
+            let relation = self.name()?;
+            children.push(self.node(K::Quotient, start, vec![base, relation]));
         }
         let primary = kind == K::Class && self.at("(");
         let constructor = if primary {
@@ -2074,6 +2092,7 @@ impl<'a> Parser<'a> {
                 }
                 Ok(self.node(K::Simp, start, rules))
             }
+            "choose" if self.peek_word(2) == ":" => self.quantifier(),
             "not" | "¬" | "\\not" | "\\neg" if self.proposition => {
                 let op = Node::leaf(K::Operator, self.bump().span);
                 let value = self.expr(12, records)?;
@@ -2774,11 +2793,16 @@ impl<'a> Parser<'a> {
         Ok(self.node(K::If, start, children))
     }
 
-    /// `forall n : Nat, P` or `forall (n : Nat), P`. The binder lives only
+    /// `forall n : Nat, P` or `forall (n : Nat), P`, or `exists` or `choose` in
+    /// the place of `forall`. The binder lives only
     /// inside the body, so it is scoped by `value_names`.
     fn quantifier(&mut self) -> PResult {
         let start = self.start();
-        let exists = matches!(self.word(), "exists" | "∃" | "\\exists");
+        let kind = match self.word() {
+            "exists" | "∃" | "\\exists" => K::Exists,
+            "choose" => K::Choose,
+            _ => K::Forall,
+        };
         self.bump();
         let mut binders = vec![];
         let binder_start = self.start();
@@ -2828,7 +2852,7 @@ impl<'a> Parser<'a> {
         let mut children = binders;
         children.push(body);
         let _ = binder_start;
-        Ok(self.node(if exists { K::Exists } else { K::Forall }, start, children))
+        Ok(self.node(kind, start, children))
     }
 
     /// `by { intro n; induction n { ... } }` after a theorem statement.
@@ -4097,6 +4121,7 @@ fn declaration_start(word: &str) -> bool {
         "function"
             | "class"
             | "trait"
+            | "quotient"
             | "enum"
             | "alias"
             | "infixl"

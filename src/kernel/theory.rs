@@ -489,6 +489,99 @@ impl Theory {
         self.add_constant(name, params, ty, body)
     }
 
+    /// Declares a type whose values are the classes of a relation on `base`.
+    /// The proofs show that the relation is symmetric, that it is transitive
+    /// and that it relates something, so the type has a value. It need not
+    /// relate every value to itself: the others have no class.
+    ///
+    /// `T.of` gives the class of a value and `T.raw` picks a value of a class.
+    /// The four facts below say no more than that, and hold in any model of
+    /// the theory once the classes are added to it.
+    pub fn declare_quotient(
+        &mut self,
+        name: &str,
+        params: Vec<Name>,
+        base: &Ty,
+        relation: &Tm,
+        proofs: [&Pf; 3],
+    ) -> Result<(), Fault> {
+        self.valid_type(base, &params)?;
+        let related = |a: &Tm, b: &Tm| Tm::app(relation.clone(), [a.clone(), b.clone()]);
+        if check::type_of(self, &params, &[], relation)?
+            != Ty::arrows([base.clone(), base.clone()], Ty::Prop)
+        {
+            return Err(format!("{name} needs a relation on its base type"));
+        }
+        let (x, y, z) = (Tm::free("x"), Tm::free("y"), Tm::free("z"));
+        let all = |names: &[&str], ty: &Ty, body: Tm| {
+            let bind = |body, name: &&str| Tm::all(name, ty.clone(), &body);
+            names.iter().rev().fold(body, bind)
+        };
+        let laws = Self::quotient_laws(base, relation);
+        let mut axioms = BTreeSet::new();
+        for (law, proof) in laws.iter().zip(proofs) {
+            axioms.extend(check::prove(self, &params, law, proof)?);
+        }
+        let mut next = self.clone();
+        next.declare_type(name, params.len())?;
+        let own = Ty::Con(name.into(), vars(&params));
+        let (of, raw) = (format!("{name}.of"), format!("{name}.raw"));
+        let into = Ty::fun(base.clone(), own.clone());
+        let back = Ty::fun(own.clone(), base.clone());
+        next.add_constant(&of, params.clone(), into, Body::Opaque)?;
+        next.add_constant(&raw, params.clone(), back, Body::Opaque)?;
+        let call = |f: &str, t: &Tm| Tm::app(Tm::Const(f.into(), vars(&params)), [t.clone()]);
+        let picked = call(&raw, &z);
+        let same = Tm::eq(own.clone(), call(&of, &x), call(&of, &y));
+        let round = call(&raw, &call(&of, &x));
+        let facts = [
+            ("related", all(&["z"], &own, related(&picked, &picked))),
+            (
+                "made",
+                all(&["z"], &own, Tm::eq(own.clone(), call(&of, &picked), z)),
+            ),
+            (
+                "same",
+                all(&["x", "y"], base, Tm::imp(related(&x, &y), same)),
+            ),
+            (
+                "back",
+                all(&["x"], base, Tm::imp(related(&x, &x), related(&round, &x))),
+            ),
+        ];
+        for (fact, claim) in facts {
+            next.add_fact(
+                &format!("{name}#{fact}"),
+                params.clone(),
+                claim,
+                axioms.clone(),
+            )?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// What `declare_quotient` asks of a relation: symmetric, transitive, and
+    /// true of some value and itself.
+    pub fn quotient_laws(base: &Ty, relation: &Tm) -> [Tm; 3] {
+        let related = |a: &str, b: &str| Tm::app(relation.clone(), [Tm::free(a), Tm::free(b)]);
+        let all = |names: &[&str], body: Tm| {
+            let bind = |body, name: &&str| Tm::all(name, base.clone(), &body);
+            names.iter().rev().fold(body, bind)
+        };
+        [
+            all(&["x", "y"], Tm::imp(related("x", "y"), related("y", "x"))),
+            all(
+                &["x", "y", "z"],
+                Tm::imp(
+                    related("x", "y"),
+                    Tm::imp(related("y", "z"), related("x", "z")),
+                ),
+            ),
+            super::foundation::exists("x", base.clone(), &related("x", "x")),
+        ]
+    }
+
     /// Accepts a claim without proof. Every fact that uses it says so.
     pub fn assume(&mut self, name: &str, params: Vec<Name>, claim: Tm) -> Result<(), Fault> {
         self.add_fact(name, params, claim, BTreeSet::from([name.into()]))

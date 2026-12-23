@@ -2461,7 +2461,7 @@ impl Kernel<'_> {
                 .specialize_types(&variables)
                 .subst_prop(&map, &mut fresh);
             self.fresh = fresh;
-            for (_, premise) in &theorem.requires {
+            for (_, premise) in theorem.requires.iter().rev() {
                 let premise = premise
                     .specialize_types(&variables)
                     .subst_prop(&map, &mut fresh);
@@ -2502,7 +2502,8 @@ impl Kernel<'_> {
                         .specialize_types(&variables)
                         .resolve_types(&self.applied_holes(&variables, &types))
                         .subst_prop(&supplied, &mut self.fresh);
-                    proof = self.stated(theorem, &supplied, &stated, &goal.ctx);
+                    let used = self.instance(theorem, &supplied, Some(&stated), &goal.ctx);
+                    proof = used.map(|(proof, _)| proof);
                 }
                 let proof = self.becomes(proof, &rule, &goal.target, &goal.ctx);
                 self.closed(proof);
@@ -2593,12 +2594,11 @@ impl Kernel<'_> {
         if has_class_params {
             rule = self.normal(&rule);
         }
-        let target = if has_class_params {
+        let mut target = if has_class_params {
             self.normal(&goal.target)
         } else {
             goal.target.clone()
         };
-        generic::match_types(&rule, &target, &mut types);
         // Matching fills only the holes. Explicit arguments were already
         // substituted into the statement, so they must not be applied again:
         // a supplied `a := 1` would otherwise rewrite the goal's own `a`.
@@ -2608,6 +2608,15 @@ impl Kernel<'_> {
             BTreeMap::new()
         };
         let hole_names = holes.keys().cloned().collect::<BTreeSet<_>>();
+        // `x + y = y + x` matches `T.of(a) = T.of(b)` once `+` shows its body.
+        if !matched_whole
+            && !unify_prop(&rule, &target, &hole_names, &mut binding.clone())
+            && let Some(opened) = self.opened_sides(&target)
+            && unify_prop(&rule, &opened, &hole_names, &mut binding.clone())
+        {
+            target = opened;
+        }
+        generic::match_types(&rule, &target, &mut types);
         if !matched_whole && !unify_prop(&rule, &target, &hole_names, &mut binding) {
             // Definitions in an argument can differ syntactically while being
             // the same proposition (`fdiff(s, t)` against `FDiff(s, t)`). With
@@ -2737,7 +2746,8 @@ impl Kernel<'_> {
                 .specialize_types(&variables)
                 .resolve_types(&types)
                 .subst_prop(&binding, &mut self.fresh);
-            proof = self.stated(theorem, &binding, &stated, &goal.ctx);
+            let used = self.instance(theorem, &binding, Some(&stated), &goal.ctx);
+            proof = used.map(|(proof, _)| proof);
         }
         let mut steps = vec![];
         for name in uses {
@@ -2745,6 +2755,19 @@ impl Kernel<'_> {
         }
         self.record.build = self.by_applying(proof, steps, (&instance, &goal.target), &goal.ctx);
         Ok(goals)
+    }
+
+    /// An equality with the call at the head of each side unfolded, if that
+    /// changes a side.
+    fn opened_sides(&mut self, goal: &Prop) -> Option<Prop> {
+        let Prop::Eq(left, right) = goal else {
+            return None;
+        };
+        let mut reducer = self.reducer();
+        let opened = Prop::Eq(reducer.whnf(left), reducer.whnf(right));
+        let fresh = reducer.fresh;
+        self.fresh = fresh;
+        (opened != *goal).then_some(opened)
     }
 
     /// Turns a quantified variable into a hole that no other name can meet.

@@ -698,31 +698,6 @@ impl Kernel<'_> {
         Self::carried(trace, proof)
     }
 
-    /// A theorem at these values, as `apply` states it: the premise listed last
-    /// comes first.
-    pub(super) fn stated(
-        &mut self,
-        theorem: &Theorem,
-        map: &BTreeMap<String, Term>,
-        statement: &Prop,
-        ctx: &Context,
-    ) -> Evidence {
-        let (mut proof, mut claim) = self.instance(theorem, map, Some(statement), ctx)?;
-        let mut premises = vec![];
-        for _ in &theorem.requires {
-            let Tm::Imp(premise, rest) = claim else {
-                return Err("a cited theorem lost a premise".into());
-            };
-            premises.push((*premise).clone());
-            claim = (*rest).clone();
-        }
-        if premises.len() > 1 {
-            proof = apply(proof, premises.iter().map(known));
-            proof = premises.iter().fold(proof, |body, p| suppose(p, body));
-        }
-        Ok(proof)
-    }
-
     /// `apply`: a value for each quantifier, and a goal for each premise.
     pub(super) fn by_applying(
         &mut self,

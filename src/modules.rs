@@ -1803,6 +1803,14 @@ fn exported_environment(module: &ModuleCheck, same_package: bool) -> Environment
                 .is_some_and(|d| accessible(d.visibility, same_package))
         {
             result.names.insert(name.into(), id.clone());
+            // A quotient has facts that no node of the file states.
+            let definition = &module.checked.environment.definitions[id];
+            if definition.quotient.is_some() {
+                for fact in checker::QUOTIENT_FACTS {
+                    let declared = definition.theorems[fact].clone();
+                    result.theorems.insert(format!("{name}.{fact}"), declared);
+                }
+            }
         }
     }
     result

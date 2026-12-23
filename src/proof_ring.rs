@@ -2173,9 +2173,10 @@ impl Ring<'_> {
             return Ok(self.atom(term));
         };
         let same = match (&**name, args.len()) {
-            ("Nat.add", 2) => plus(of(arg(0)), of(arg(1))),
+            // `Int.add` computes with its second number first.
+            ("Nat.add", 2) => plus(of(arg(1)), of(arg(0))),
             ("Nat.mul", 2) => times(of(arg(0)), of(arg(1))),
-            ("Nat.Succ", 1) => plus(number(1), of(arg(0))),
+            ("Nat.Succ", 1) => plus(of(arg(0)), number(1)),
             ("Nat.sub", 2) => {
                 let test = call("Nat.le", [arg(1), arg(0)]);
                 let (value, proof) =

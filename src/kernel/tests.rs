@@ -386,3 +386,129 @@ fn connectives_are_what_they_say() {
     );
     assert!(!proves(&t, &zero_is_one, &both));
 }
+
+/// Proofs that a relation is symmetric, transitive and true somewhere, taken
+/// from three assumed facts.
+fn assumed_laws(t: &mut Theory, relation: &Tm) -> [Pf; 3] {
+    let laws = Theory::quotient_laws(&nat(), relation);
+    let names = ["symmetric", "transitive", "inhabited"];
+    for (name, law) in names.iter().zip(laws) {
+        t.assume(name, vec![], law).unwrap();
+    }
+    names.map(|name| Pf::Fact(name.into(), vec![]))
+}
+
+#[test]
+fn a_quotient_needs_a_relation_with_its_laws() {
+    let always = Tm::lam("x", nat(), &Tm::lam("y", nat(), &eq(n(0), n(0))));
+    let yes = |names: &[&str], premises: usize| {
+        let mut proof = Pf::Same(n(0));
+        for i in 0..premises {
+            proof = Pf::Assume(
+                format!("h{i}").as_str().into(),
+                eq(n(0), n(0)),
+                Box::new(proof),
+            );
+        }
+        for name in names.iter().rev() {
+            proof = Pf::Take((*name).into(), nat(), Box::new(proof));
+        }
+        let laws = Theory::quotient_laws(&nat(), &always);
+        let claim = if names.is_empty() {
+            &laws[2]
+        } else {
+            &laws[names.len() - 2]
+        };
+        Pf::Compute(claim.clone(), Box::new(proof))
+    };
+    // Some value relates to itself: from `forall x, p(x) -> r`, r.
+    let holds = Tm::app(always.clone(), [v("x"), v("x")]);
+    let each = Tm::all("x", nat(), &Tm::imp(holds.clone(), v("r")));
+    let some = Pf::Compute(
+        Theory::quotient_laws(&nat(), &always)[2].clone(),
+        Box::new(Pf::Take(
+            "r".into(),
+            Ty::Prop,
+            Box::new(Pf::Assume(
+                "k".into(),
+                each,
+                Box::new(Pf::Apply(
+                    Box::new(Pf::At(given("k"), n(0))),
+                    Box::new(Pf::Compute(
+                        Tm::app(always.clone(), [n(0), n(0)]),
+                        Box::new(Pf::Same(n(0))),
+                    )),
+                )),
+            )),
+        )),
+    );
+    let (symmetric, transitive) = (yes(&["x", "y"], 1), yes(&["x", "y", "z"], 2));
+    let mut t = base();
+    t.declare_quotient(
+        "One",
+        vec![],
+        &nat(),
+        &always,
+        [&symmetric, &transitive, &some],
+    )
+    .unwrap();
+    // Every two values have one class, and nothing was assumed.
+    let one = Ty::con("One", vec![]);
+    let class = |k| Tm::app(constant("One.of"), [n(k)]);
+    let same = |a, b| Tm::eq(one.clone(), class(a), class(b));
+    let at = |proof: Pf, k| Pf::At(Box::new(proof), n(k));
+    let proof = Pf::Apply(
+        Box::new(at(at(Pf::Fact("One#same".into(), vec![]), 3), 4)),
+        Box::new(Pf::Compute(
+            Tm::app(always.clone(), [n(3), n(4)]),
+            Box::new(Pf::Same(n(0))),
+        )),
+    );
+    t.prove("joined", vec![], same(3, 4), &proof).unwrap();
+    assert!(t.fact("joined").unwrap().axioms.is_empty());
+    // Classes do not compute, so equal classes say nothing about the values.
+    assert!(!proves(&t, &eq(n(3), n(4)), &proof));
+    assert!(!proves(&t, &same(3, 5), &proof));
+    // The name is taken, and a proof of another claim does not count.
+    let laws = [&symmetric, &transitive, &some];
+    assert!(
+        t.declare_quotient("One", vec![], &nat(), &always, laws)
+            .is_err()
+    );
+    for wrong in [
+        [&transitive, &transitive, &some],
+        [&symmetric, &symmetric, &some],
+        [&symmetric, &transitive, &symmetric],
+    ] {
+        assert!(
+            t.declare_quotient("Two", vec![], &nat(), &always, wrong)
+                .is_err()
+        );
+        assert!(t.constant("Two.of").is_none() && t.cases("Two").is_none());
+    }
+    // A relation on another type, or with a type variable the type does not have.
+    assert!(
+        t.declare_quotient("Two", vec![], &bool_type(), &always, laws)
+            .is_err()
+    );
+    let loose = Ty::Var("A".into());
+    assert!(
+        t.declare_quotient("Two", vec![], &loose, &always, laws)
+            .is_err()
+    );
+}
+
+#[test]
+fn a_quotient_carries_the_axioms_behind_its_laws() {
+    let mut t = base();
+    // Nothing relates to anything, so only an axiom can say that a class exists.
+    let never = Tm::lam("x", nat(), &Tm::lam("y", nat(), &eq(n(0), n(1))));
+    let proofs = assumed_laws(&mut t, &never);
+    let [a, b, c] = &proofs;
+    t.declare_quotient("Empty", vec![], &nat(), &never, [a, b, c])
+        .unwrap();
+    for fact in ["related", "made", "same", "back"] {
+        let fact = t.fact(&format!("Empty#{fact}")).unwrap();
+        assert!(fact.axioms.contains("inhabited"));
+    }
+}

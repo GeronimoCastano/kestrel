@@ -13,6 +13,8 @@ pub enum SyntaxKind {
     /// `opaque function ...` or `opaque type ...`: a proof-only declaration
     /// with no body and no run-time representation.
     Opaque,
+    /// The base type and the relation of a `quotient`, inside its class node.
+    Quotient,
     Constructor,
     /// Marker on the synthesized constructor of a class header.
     PrimaryConstructor,
@@ -79,6 +81,8 @@ pub enum SyntaxKind {
     Comprehension,
     /// `{x : U | P}`: the set of values of `U` that satisfy `P`.
     SetBuilder,
+    /// `choose x : T, P(x)`: some value with the property.
+    Choose,
     /// `{a, b}`, `{a}` or the empty set `∅`.
     SetLiteral,
     /// A later `for p in xs if g` clause of a comprehension, nested inside the earlier ones.

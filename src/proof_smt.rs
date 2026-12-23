@@ -520,7 +520,21 @@ impl Kernel<'_> {
             classes: &self.checked.environment.definitions,
             methods: &self.method_infos,
         };
-        let goal = encoder.prop(goal, 0)?;
+        let goal = match encoder.prop(goal, 0) {
+            Ok(goal) => goal,
+            Err(unsupported) => {
+                // A solver has no word for `f(n)`. The kernel's own arithmetic
+                // reads it as a number that nothing else describes.
+                if math {
+                    let found = self.by_arithmetic(kernel_goal, ctx, true);
+                    if found.is_ok() {
+                        self.defined_prop(kernel_goal, ctx, node.span)?;
+                        return Ok(found);
+                    }
+                }
+                return Err(unsupported);
+            }
+        };
         let mut defined = goal.checks;
         let mut assumptions = vec![];
         // A case split already supplies a machine-representable constructor.
