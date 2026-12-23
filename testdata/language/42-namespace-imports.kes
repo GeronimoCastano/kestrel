@@ -1,5 +1,5 @@
-import std.math as m
 import std.fs
+import std.math as m
 
 let root := m.sqrt
 print(root(9.0))

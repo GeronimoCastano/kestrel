@@ -62,8 +62,7 @@ public class Parsed {
 }
 
 function optionName(word : String) : String =
-    if word.startsWith("--") then word.slice(2, word.length())
-    else word.slice(1, word.length())
+    if word.startsWith("--") then word.slice(2, word.length()) else word.slice(1, word.length())
 
 function isOption(word : String) : Bool = word.length() > 1 && word.startsWith("-") && word != "--"
 
@@ -98,11 +97,7 @@ public function parse(words : List[String], valued : List[String] = []) : Parsed
             let name := optionName(word)
             let equals := name.find("=")
             if equals >= 0 {
-                options =
-                    options.put(
-                        name.slice(0, equals),
-                        name.slice(equals + 1, name.length()),
-                    )
+                options = options.put(name.slice(0, equals), name.slice(equals + 1, name.length()))
             } else if valued.contains(name) {
                 pending = Some(name)
             } else {
