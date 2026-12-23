@@ -4,7 +4,7 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
-## Unreleased
+## 0.11.0 - 2026-12-23
 
 - Some names repeated a method or module that Kestrel already had, so this release
   removes them. The error for each old name says what to write:
