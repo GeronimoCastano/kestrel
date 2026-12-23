@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 30] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -276,6 +276,7 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 30] = [
         include_str!("kesdas_sql.kes"),
     ),
     ("std.http", "kestrel_std_http.kes", include_str!("http.kes")),
+    ("std.sql", "kestrel_std_sql.kes", include_str!("sql.kes")),
 ];
 
 /// Checked results of the standard modules, kept for the life of the process.
@@ -2206,6 +2207,39 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                 ),
             );
             env.names.insert("Bytes".into(), "Bytes".into());
+        }
+        // The databases behind std.sql, run by sql_runtime.c. src/sql.kes checks the
+        // arguments and builds the rows.
+        "std.sql.rt" => {
+            let string = || Type::named("String");
+            let int = || Type::named("Int");
+            let list = |of: Type| Type::applied("List", vec![of]);
+            let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            // open(postgres, target, connections, timeoutMs) gives the database's number.
+            add(
+                "open",
+                effectful(
+                    vec![Type::named("Bool"), string(), int(), int()],
+                    fallible(int()),
+                ),
+            );
+            add("close", effectful(vec![int()], Type::named("void")));
+            // pin gives a transaction its connection's ticket, and unpin ends it.
+            add("pin", effectful(vec![int()], fallible(int())));
+            add("unpin", effectful(vec![int(), int()], Type::named("void")));
+            // run(database, ticket, sql, kinds, values) gives the changed rows, the column
+            // names and the cells, row after row.
+            add(
+                "run",
+                effectful(
+                    vec![int(), int(), string(), string(), list(string())],
+                    fallible(Type::Tuple(vec![
+                        int(),
+                        list(string()),
+                        list(Type::applied("Option", vec![string()])),
+                    ])),
+                ),
+            );
         }
         // The PNG codec behind std.image: pixel bytes and a shape in, pixels back.
         "std.image.rt" => {

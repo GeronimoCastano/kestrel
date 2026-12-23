@@ -26,6 +26,11 @@ bumps the minor number.
   differ.
 - A `scope` frees each spawned task soon after it finishes. Before, it kept all of them until
   the scope ended, so a long-running program used more and more memory.
+- `std.sql` reads and writes SQLite and PostgreSQL databases: `sql.connect(address)`, then
+  `execute`, `query`, `transaction` and `migrate`. Tasks share one `Database`, which keeps a
+  pool of connections.
+- A function parameter such as `work : Int -> T or Error` accepts a function that returns
+  `Int or Error`. Before, only a function without an Error in its result matched.
 - When the system has no more threads, `spawn` of a function that can return an Error gives
   that error through the scope. Before, the program stopped.
 - `json.decode` and `json.encode` work with fields of type `json.Json`.

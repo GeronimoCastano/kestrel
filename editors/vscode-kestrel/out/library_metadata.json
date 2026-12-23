@@ -14921,6 +14921,193 @@
       "documentation": ""
     },
     {
+      "name": "get",
+      "signature": "Row.get(name : String) : Option[String] or Error",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.sql",
+      "receiver": "Row",
+      "documentation": ""
+    },
+    {
+      "name": "isNull",
+      "signature": "Row.isNull(name : String) : Bool or Error",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.sql",
+      "receiver": "Row",
+      "documentation": ""
+    },
+    {
+      "name": "text",
+      "signature": "Row.text(name : String) : String or Error",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.sql",
+      "receiver": "Row",
+      "documentation": ""
+    },
+    {
+      "name": "int",
+      "signature": "Row.int(name : String) : Int or Error",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.sql",
+      "receiver": "Row",
+      "documentation": ""
+    },
+    {
+      "name": "real",
+      "signature": "Row.real(name : String) : double or Error",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.sql",
+      "receiver": "Row",
+      "documentation": ""
+    },
+    {
+      "name": "bool",
+      "signature": "Row.bool(name : String) : Bool or Error",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.sql",
+      "receiver": "Row",
+      "documentation": ""
+    },
+    {
+      "name": "bytes",
+      "signature": "Row.bytes(name : String) : Bytes or Error",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.sql",
+      "receiver": "Row",
+      "documentation": ""
+    },
+    {
+      "name": "execute",
+      "signature": "Database.execute(sql : String, values : List[SqlValue]) : Int or Error with Effects",
+      "parameters": [
+        "sql : String",
+        "values : List[SqlValue]"
+      ],
+      "module": "std.sql",
+      "receiver": "Database",
+      "documentation": ""
+    },
+    {
+      "name": "query",
+      "signature": "Database.query(sql : String, values : List[SqlValue]) : List[Row] or",
+      "parameters": [
+        "sql : String",
+        "values : List[SqlValue]"
+      ],
+      "module": "std.sql",
+      "receiver": "Database",
+      "documentation": ""
+    },
+    {
+      "name": "transaction",
+      "signature": "Database.transaction[T](work : Database -> T or Error with Effects) : T or",
+      "parameters": [
+        "work : Database -> T or Error with Effects"
+      ],
+      "module": "std.sql",
+      "receiver": "Database",
+      "documentation": ""
+    },
+    {
+      "name": "migrate",
+      "signature": "Database.migrate(steps : List[String]) : Int or Error with Effects",
+      "parameters": [
+        "steps : List[String]"
+      ],
+      "module": "std.sql",
+      "receiver": "Database",
+      "documentation": ""
+    },
+    {
+      "name": "close",
+      "signature": "Database.close() : void with Effects",
+      "parameters": [],
+      "module": "std.sql",
+      "receiver": "Database",
+      "documentation": ""
+    },
+    {
+      "name": "connect",
+      "signature": "std.sql.connect(address : String, connections : Int, timeoutMs : Int) : Database or Error with Effects",
+      "parameters": [
+        "address : String",
+        "connections : Int",
+        "timeoutMs : Int"
+      ],
+      "module": "std.sql",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "SqlValue",
+      "type": true,
+      "module": "std.sql",
+      "gated": true,
+      "signature": "enum SqlValue",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Row",
+      "type": true,
+      "module": "std.sql",
+      "gated": true,
+      "signature": "record Row",
+      "fields": [
+        {
+          "name": "columns",
+          "type": "List[String]"
+        },
+        {
+          "name": "cells",
+          "type": "List[Option[String]]"
+        },
+        {
+          "name": "start",
+          "type": "Int"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Database",
+      "type": true,
+      "module": "std.sql",
+      "gated": true,
+      "signature": "record Database",
+      "fields": [
+        {
+          "name": "id",
+          "type": "Int"
+        },
+        {
+          "name": "ticket",
+          "type": "Int"
+        },
+        {
+          "name": "postgres",
+          "type": "Bool"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "setAt",
       "signature": "MutableIndexable.setAt(key : Key, value : Item) : void",
       "parameters": [
@@ -16682,6 +16869,15 @@
         "header",
         "post",
         "request"
+      ]
+    },
+    {
+      "path": "std.sql",
+      "names": [
+        "Database",
+        "Row",
+        "SqlValue",
+        "connect"
       ]
     },
     {

@@ -207,6 +207,8 @@ for (const name of ['variance', 'stddev', 'covariance']) assert(statistics.inclu
 assert(labelsAfter('import std.random.{Rng}\nRng.').includes('seeded'));
 assert(labelsAfter('import std.random.{').includes('seed'));
 assert(labelsAfter('import std.random.{').includes('secureBytes'));
+assert(labelsAfter('import std.sql\nsql.').includes('connect'));
+for (const name of ['execute', 'query', 'transaction', 'migrate', 'close']) assert(labelsAfter('import std.sql\nlet db := sql.connect("sqlite::memory:")?\ndb.').includes(name), name);
 assert(labelsAfter('import std.random\nrandom.Rng.').includes('seeded'));
 assert(labelsAfter('import std.numeric.linalg\nlet A := Tensor.ones((3, 2))\nlet factor := linalg.qr(A)\nfactor.').includes('q'));
 assert(labelsAfter('import std.numeric.linalg\nlinalg.pinv(Tensor.ones((2, 2)), ').includes('rcond'));

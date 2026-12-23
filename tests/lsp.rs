@@ -846,6 +846,55 @@ fn hover_on_an_http_call_shows_its_signature() {
 }
 
 #[test]
+fn std_sql_completes_its_functions_methods_and_columns() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let head = "import std.sql\n\nlet db := sql.connect(\"sqlite::memory:\")?\n";
+    for (id, (name, text, wanted)) in [
+        (
+            "sql-module.kes",
+            "import std.sql\n\nsql.".to_owned(),
+            vec!["connect"],
+        ),
+        (
+            "sql-database.kes",
+            format!("{head}db."),
+            vec!["execute", "query", "transaction", "migrate", "close"],
+        ),
+        (
+            "sql-row.kes",
+            format!("{head}let row := db.query(\"SELECT 1 AS n\")?[0]\nrow."),
+            vec!["text", "int", "real", "bool", "bytes", "get", "isNull"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uri = file_uri(&directory, name);
+        client.open(&uri, &text);
+        let line = text.lines().count() - 1;
+        let character = text.lines().last().unwrap().len();
+        let response = client.request(
+            id as u64 + 2,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character},
+            }),
+        );
+        let found = labels(&response);
+        for label in wanted {
+            assert!(
+                found.iter().any(|each| each == label),
+                "{name} `{label}`: {found:?}"
+            );
+        }
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn completion_after_an_index_or_a_call_lists_the_members_of_its_value() {
     let directory = root();
     let mut client = Client::start(directory.path());

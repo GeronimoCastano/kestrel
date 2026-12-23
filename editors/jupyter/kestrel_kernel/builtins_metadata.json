@@ -781,6 +781,15 @@
       ]
     },
     {
+      "path": "std.sql",
+      "names": [
+        "Database",
+        "Row",
+        "SqlValue",
+        "connect"
+      ]
+    },
+    {
       "path": "std.fs",
       "names": [
         "appendBytes",
@@ -3391,6 +3400,17 @@
       ],
       "documentation": "",
       "module": "std.http"
+    },
+    {
+      "name": "connect",
+      "signature": "std.sql.connect(address : String, connections : Int, timeoutMs : Int) : Database or Error with Effects",
+      "parameters": [
+        "address : String",
+        "connections : Int",
+        "timeoutMs : Int"
+      ],
+      "documentation": "",
+      "module": "std.sql"
     },
     {
       "name": "readFile",
@@ -24426,6 +24446,130 @@
         "parameters": [],
         "documentation": "",
         "module": "std.kesdas.sql"
+      }
+    ],
+    "Row": [
+      {
+        "name": "get",
+        "receiver": "Row",
+        "signature": "Row.get(name : String) : Option[String] or Error",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "isNull",
+        "receiver": "Row",
+        "signature": "Row.isNull(name : String) : Bool or Error",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "text",
+        "receiver": "Row",
+        "signature": "Row.text(name : String) : String or Error",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "int",
+        "receiver": "Row",
+        "signature": "Row.int(name : String) : Int or Error",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "real",
+        "receiver": "Row",
+        "signature": "Row.real(name : String) : double or Error",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "bool",
+        "receiver": "Row",
+        "signature": "Row.bool(name : String) : Bool or Error",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "bytes",
+        "receiver": "Row",
+        "signature": "Row.bytes(name : String) : Bytes or Error",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      }
+    ],
+    "Database": [
+      {
+        "name": "execute",
+        "receiver": "Database",
+        "signature": "Database.execute(sql : String, values : List[SqlValue]) : Int or Error with Effects",
+        "parameters": [
+          "sql : String",
+          "values : List[SqlValue]"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "query",
+        "receiver": "Database",
+        "signature": "Database.query(sql : String, values : List[SqlValue]) : List[Row] or",
+        "parameters": [
+          "sql : String",
+          "values : List[SqlValue]"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "transaction",
+        "receiver": "Database",
+        "signature": "Database.transaction[T](work : Database -> T or Error with Effects) : T or",
+        "parameters": [
+          "work : Database -> T or Error with Effects"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "migrate",
+        "receiver": "Database",
+        "signature": "Database.migrate(steps : List[String]) : Int or Error with Effects",
+        "parameters": [
+          "steps : List[String]"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "close",
+        "receiver": "Database",
+        "signature": "Database.close() : void with Effects",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.sql"
       }
     ],
     "MutableIndexable": [

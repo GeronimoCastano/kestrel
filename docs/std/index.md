@@ -73,6 +73,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.datetime` | Calendar dates and times in UTC, Unix seconds and ISO 8601. | [documented](datetime.md) |
 | `std.process` | Running commands, environment variables, exit status. | [documented](process.md) |
 | `std.http` | HTTP and HTTPS requests with timeouts, redirects and size limits. | [documented](http.md) |
+| `std.sql` | SQLite and PostgreSQL: statements, rows, transactions and migrations. | [documented](sql.md) |
 | `std.python` | Embedding Python and moving values across the boundary. | [documented](python.md) |
 | `std.c` | Calling C functions and passing structs. | [documented](c.md) |
 

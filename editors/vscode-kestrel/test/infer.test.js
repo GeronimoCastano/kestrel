@@ -125,6 +125,19 @@ assert.deepStrictEqual(formTypes, {
   mixed: '', note: 'String', path: 'String', nested: 'String', bits: 'Int', cards: 'List[Card]', height: 'double',
   area: 'double', status: 'Int', kind: 'String', squares: 'List[Int]', branch: 'Int', half: '', last: 'Int'
 });
+// A database's rows keep their types through the calls and the loop.
+const database = `import std.sql
+let db := sql.connect("sqlite:shop.db")?
+let changed := db.execute("DELETE FROM orders")?
+let rows := db.query("SELECT name, cents FROM orders")?
+let first := rows[0]
+let name := first.text("name")?
+let cents := db.query("SELECT cents FROM orders")?[0].int("cents")?
+let note := first.get("note")?
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(database, kestrel.parseDocument(database)).map(b => [b.name, b.type])), {
+  db: 'Database', changed: 'Int', rows: 'List[Row]', first: 'Row', name: 'String', cents: 'Int', note: 'Option[String]'
+});
 // Text inside a block or raw string never reads as code, and an unclosed quote ends with its line.
 assert.strictEqual(kestrel.sanitize('a """x "y" {\n z""" b').trim().replace(/ +/g, ' '), 'a b');
 assert.strictEqual(kestrel.sanitize('r"\\" + b').trim().replace(/ +/g, ' '), 'r + b');

@@ -580,6 +580,7 @@ impl Runtime {
             include_str!("regex_runtime.c"),
             include_str!("image_runtime.c"),
             include_str!("http_runtime.c"),
+            include_str!("sql_runtime.c"),
         ]
         .join("\n");
         let (header, body) = runtime_parts(&source, cfg!(windows));

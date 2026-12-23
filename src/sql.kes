@@ -1,0 +1,238 @@
+// std.sql: SQLite and PostgreSQL behind one interface. The libraries are the databases'
+// own, loaded on first use. This file checks the arguments and builds the rows; pools and
+// connections live in sql_runtime.c.
+//
+//     import std.sql
+//
+//     let db := sql.connect("sqlite:shop.db")?
+//     db.execute("INSERT INTO orders (name, cents) VALUES (?, ?)", [Text("Ana"), Integer(1200)])?
+//     for (row in db.query("SELECT name, cents FROM orders")?) {
+//         print(row.text("name")?)
+//     }
+
+import std.encoding
+import std.sql.rt as rt
+
+// A value for a `?` in a statement. The database receives it apart from the SQL, so text
+// from a user never becomes SQL.
+public enum SqlValue {
+    Text(String)
+    Integer(Int)
+    Real(double)
+    Boolean(Bool)
+    Blob(Bytes)
+    Null
+}
+
+// How the runtime reads the text of a value.
+function kindOf(value : SqlValue) : String =
+    match value {
+        Text(_) => "t",
+        Integer(_) => "i",
+        Real(_) => "r",
+        Boolean(_) => "b",
+        Blob(_) => "x",
+        Null => "n",
+    }
+
+function textOf(value : SqlValue) : String or Error = match value {
+    Text(text) => text,
+    Integer(number) => f"{number}",
+    Real(number) =>
+        if number.isFinite() then f"{number}" else Error("std.sql: a Real value must be finite"),
+    Boolean(flag) => if flag then "true" else "false",
+    Blob(data) => "\\x" + data.toHex(),
+    Null => "",
+}
+
+// One row of a result. Read a value by its column's name.
+public record Row(columns : List[String], cells : List[Option[String]], start : Int) {
+    // The value as text, or None for SQL NULL. A name the result lacks is an Error.
+    public function get(name : String) : Option[String] or Error {
+        for ((i, column) in this.columns.enumerate()) {
+            if column == name {
+                return this.cells[this.start + i]
+            }
+        }
+        return Error(f"std.sql: the result has no column {name}. It has: {this.columns.join(", ")}")
+    }
+
+    public function isNull(name : String) : Bool or Error = this.get(name)?.isNone()
+
+    // The readers below return an Error for NULL. Use `get` for a column that may be NULL.
+    public function text(name : String) : String or Error =
+        match this.get(name)?{
+            Some(value) => value,
+            None => Error(f"std.sql: column {name} is NULL"),
+        }
+
+    public function int(name : String) : Int or Error =
+        match parseInt(this.text(name)?) {
+            Error(_) => Error(f"std.sql: column {name} is not an integer"),
+            value => value,
+        }
+
+    public function real(name : String) : double or Error =
+        match parseDouble(this.text(name)?) {
+            Error(_) => Error(f"std.sql: column {name} is not a number"),
+            value => value,
+        }
+
+    // PostgreSQL writes t and f. SQLite has no boolean type and keeps 1 and 0.
+    public function bool(name : String) : Bool or Error =
+        match this.text(name)?{
+            "t" | "1" | "true" => true,
+            "f" | "0" | "false" => false,
+            _ => Error(f"std.sql: column {name} is not a boolean"),
+        }
+
+    public function bytes(name : String) : Bytes or Error {
+        let value := this.text(name)?
+        // SQLite keeps text and bytes apart, so a text column gives its UTF-8 bytes.
+        return encoding.hexDecodeBytes(
+            if value.startsWith("\\x") then value.slice(2, value.length())
+                else value.bytes().toHex(),
+        )
+    }
+}
+
+// An open database. Every task can use the same value at the same time. `ticket` is 0,
+// except for the value that `transaction` gives, which holds one connection.
+public record Database(id : Int, ticket : Int, postgres : Bool) {
+    function run(
+        sql : String,
+        values : List[SqlValue],
+    ) : (Int, List[String], List[Option[String]]) or Error with Effects {
+        let texts : Array[String] = Array.empty()
+        for (value in values) {
+            texts.append(textOf(value)?)
+        }
+        return rt.run(this.id, this.ticket, sql, values.map(kindOf).join(""), texts.toList())
+    }
+
+    // Runs a statement and returns how many rows it changed. Without values, `sql` may hold
+    // several statements.
+    public function execute(sql : String, values : List[SqlValue] = []) : Int or Error with Effects {
+        let (changed, _, _) := this.run(sql, values)?
+        return changed
+    }
+
+    // Runs a statement and returns its rows.
+    public function query(sql : String, values : List[SqlValue] = []) : List[Row] or
+        Error with Effects {
+            let (_, columns, cells) := this.run(sql, values)?
+            let rows : Array[Row] = Array.empty()
+            if columns.length() > 0 {
+                for (i in 0..cells.length() / columns.length()) {
+                    rows.append(Row(columns, cells, i * columns.length()))
+                }
+            }
+            return rows.toList()
+        }
+
+    // Runs `work` in a transaction: all of its changes are kept, or none when it returns an
+    // Error. Only statements on the value that `work` receives belong to the transaction.
+    public function transaction[T](work : Database -> T or Error with Effects) : T or
+        Error with Effects {
+            if this.ticket != 0 {
+                return Error("std.sql: a transaction is already open here")
+            }
+            let tx := Database(this.id, rt.pin(this.id)?, this.postgres)
+            // SQLite takes the write lock now. A later upgrade could fail halfway.
+            match tx.execute(if this.postgres then "BEGIN" else "BEGIN IMMEDIATE") {
+                Error(e) => {
+                    rt.unpin(this.id, tx.ticket)
+                    return e
+                },
+                _ => {},
+            }
+            match work(tx) {
+                Error(e) => {
+                    let _ := tx.execute("ROLLBACK")
+                    rt.unpin(this.id, tx.ticket)
+                    return e
+                },
+                value => {
+                    let ended := tx.execute("COMMIT")
+                    rt.unpin(this.id, tx.ticket)
+                    ended?
+                    return value
+                },
+            }
+        }
+
+    // Brings the tables up to date. Step i, counted from 0, takes version i to i + 1, and each
+    // step runs in one transaction. Add steps at the end and never change one that has run.
+    public function migrate(steps : List[String]) : Int or Error with Effects {
+        if this.postgres {
+            this.execute("CREATE TABLE IF NOT EXISTS kestrel_schema (version integer NOT NULL)")?
+        }
+        let mut version := this.transaction(tx => tx.migrateStep(steps))?
+        while version < steps.length() {
+            version = this.transaction(tx => tx.migrateStep(steps))?
+        }
+        return version
+    }
+
+    function migrateStep(steps : List[String]) : Int or Error with Effects {
+        if this.postgres {
+            // Several copies of a server may start together. The first one runs the step.
+            this.execute("LOCK TABLE kestrel_schema IN EXCLUSIVE MODE")?
+        }
+        let version := this.schemaVersion()?
+        if version > steps.length() {
+            return Error(
+                f"std.sql: the database has version {version}, but this program knows {steps.length()} steps. Nothing was changed",
+            )
+        }
+        if version == steps.length() {
+            return version
+        }
+        this.execute(steps[version])?
+        if this.postgres {
+            this.execute("DELETE FROM kestrel_schema")?
+            this.execute("INSERT INTO kestrel_schema (version) VALUES (?)", [Integer(version + 1)])?
+        } else {
+            this.execute(f"PRAGMA user_version = {version + 1}")?
+        }
+        return version + 1
+    }
+
+    function schemaVersion() : Int or Error with Effects {
+        let rows :=
+            this.query(
+                if this.postgres then "SELECT version AS user_version FROM kestrel_schema"
+                    else "PRAGMA user_version",
+            )?
+        return if rows.isEmpty() then 0 else rows[0].int("user_version")?
+    }
+
+    // Closes the connections. A statement that is running finishes first.
+    public function close() : void with Effects = rt.close(this.id)
+}
+
+// Opens `sqlite:FILE`, `sqlite::memory:` or `postgres://user:password@host/name`.
+// `connections` is the most that PostgreSQL gets at once from this program. `timeoutMs`
+// limits the wait for a connection and for SQLite's lock.
+public function connect(
+    address : String,
+    connections : Int = 10,
+    timeoutMs : Int = 5000,
+) : Database or Error with Effects {
+    if connections < 1 || connections > 1000 {
+        return Error(f"std.sql: connections must be from 1 to 1000, not {connections}")
+    }
+    if timeoutMs < 1 || timeoutMs > 86400000 {
+        return Error(f"std.sql: timeoutMs must be from 1 to 86400000, not {timeoutMs}")
+    }
+    let postgres := address.startsWith("postgres://") || address.startsWith("postgresql://")
+    if !postgres && !address.startsWith("sqlite:") {
+        // The address may hold a password, so the message does not repeat it.
+        return Error("std.sql: the address must start with sqlite: or postgres://")
+    }
+    let target := if postgres then address else address.slice("sqlite:".length(), address.length())
+    if target.isEmpty() {
+        return Error("std.sql: sqlite: needs a file name, or :memory:")
+    }
+    return Database(rt.open(postgres, target, connections, timeoutMs)?, 0, postgres)
+}

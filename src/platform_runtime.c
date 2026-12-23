@@ -157,13 +157,23 @@ static int k_win_pthread_cond_init(KWinCondition *condition, const void *attribu
     return 0;
 }
 static int k_win_pthread_cond_destroy(KWinCondition *condition) { (void)condition; return 0; }
-static int k_win_pthread_cond_wait(KWinCondition *condition, KWinMutex *mutex) {
+static BOOL k_win_cond_sleep(KWinCondition *condition, KWinMutex *mutex, DWORD milliseconds) {
     unsigned depth = mutex->depth;
     InterlockedExchange(&mutex->owner, 0);
-    BOOL woke = SleepConditionVariableSRW(&condition->variable, &mutex->lock, INFINITE, 0);
+    BOOL woke = SleepConditionVariableSRW(&condition->variable, &mutex->lock, milliseconds, 0);
     InterlockedExchange(&mutex->owner, (LONG)GetCurrentThreadId());
     mutex->depth = depth;
-    return woke ? 0 : EINVAL;
+    return woke;
+}
+static int k_win_pthread_cond_wait(KWinCondition *condition, KWinMutex *mutex) {
+    return k_win_cond_sleep(condition, mutex, INFINITE) ? 0 : EINVAL;
+}
+/* `until` is a time of CLOCK_REALTIME, as in POSIX. */
+static int k_win_pthread_cond_timedwait(KWinCondition *condition, KWinMutex *mutex, const struct timespec *until) {
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    int64_t left = ((int64_t)until->tv_sec - (int64_t)now.tv_sec) * 1000 + (until->tv_nsec - now.tv_nsec) / 1000000;
+    return k_win_cond_sleep(condition, mutex, left <= 0 ? 0 : left < 0x7fffffff ? (DWORD)left : 0x7fffffff) ? 0 : ETIMEDOUT;
 }
 static int k_win_pthread_cond_signal(KWinCondition *condition) { WakeConditionVariable(&condition->variable); return 0; }
 static int k_win_pthread_cond_broadcast(KWinCondition *condition) { WakeAllConditionVariable(&condition->variable); return 0; }
@@ -466,6 +476,8 @@ static KWinLocale k_win_uselocale(KWinLocale locale) { return locale; }
 #define pthread_cond_destroy k_win_pthread_cond_destroy
 #undef pthread_cond_wait
 #define pthread_cond_wait k_win_pthread_cond_wait
+#undef pthread_cond_timedwait
+#define pthread_cond_timedwait k_win_pthread_cond_timedwait
 #undef pthread_cond_signal
 #define pthread_cond_signal k_win_pthread_cond_signal
 #undef pthread_cond_broadcast

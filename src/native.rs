@@ -2744,6 +2744,12 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         if program.http_runtime {
             output.push_str(include_str!("http_runtime.c"));
         }
+        if program.sql_runtime {
+            if program.c_libraries.iter().any(|name| name == "sqlite3") {
+                output.push_str("#define K_SQLITE_LINKED\n");
+            }
+            output.push_str(include_str!("sql_runtime.c"));
+        }
     }
     for header in &program.c_headers {
         writeln!(output, "#include \"{header}\"").unwrap();
