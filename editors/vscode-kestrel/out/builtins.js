@@ -297,6 +297,13 @@ const entries = [
     documentation: 'Raises the base to the exponent.'
   },
   {
+    name: 'atan2',
+    module: 'std.math',
+    signature: 'atan2(y : double, x : double) : double',
+    parameters: ['y : double', 'x : double'],
+    documentation: 'The angle in radians from the positive x axis to the point (x, y).'
+  },
+  {
     name: 'floor',
     module: 'std.math',
     signature: 'floor(x : double) : double',

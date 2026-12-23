@@ -777,6 +777,11 @@ function combineBinary(split, model, scope, depth) {
     return tensorOperator(op, tensorLeft, tensorRight);
   }
   if (op === '+' && leftType === 'String' && rightType === 'String') return 'String';
+  // A List joins another List or a lazy sequence of the same items into a new List.
+  if (op === '+' && [leftType, rightType].every(type => ['List', 'Lazy'].includes(baseName(type)))) {
+    const items = typeArguments(leftType)[0];
+    return items && items === typeArguments(rightType)[0] ? `List[${items}]` : '';
+  }
   const series = seriesOperator(op, leftType, rightType);
   if (series) return series;
   if (leftType === 'Complex' || rightType === 'Complex') {

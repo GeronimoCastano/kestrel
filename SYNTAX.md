@@ -507,6 +507,8 @@ let items := [0, if base.length() > 1 { 10 }, ..base, ..[3, 4].filter(x => x > 3
 - `if let Pattern := value { item }` works the same way. The names in the pattern exist only inside the braces.
 - `if c { a } else { b }` and `if c then a else b` each give one item, as in any other expression.
 - `..xs` adds every item of an Iterable: a List, Array, Set, lazy sequence or range. An Option is not iterable, so `..maybe` is refused with E_ITERABLE.
+- `xs + ys` joins two Lists. Either side may be a lazy sequence, so `xs.filter(f) + [9]` gives a List.
+- A List cannot take an item that another collection keeps. An Array holds each class instance in its slot, so `..rows` and `rows.toList()` are refused with `E_MOVE_BORROWED` when `rows` is an `Array` of a class. Build such a List with a comprehension, `[Row(i) for i in 0..n]`, or with `rows = rows + [Row(i)]`. Records and other items that copy have no such limit.
 - Items run once, from left to right. A branch that is not taken runs nothing.
 - Splicing a named list of move-only values borrows the list, as `+` does, so the list stays usable.
 - `[..xs for x in xs]` is refused with E_COMPREHENSION_ELEMENT, because a comprehension's element is one value.
@@ -691,7 +693,7 @@ function totalOrZero(a : String) : Int = match parse(a) {
 - `match` handles both cases. A name pattern catches the value case.
 - Enum cases are written bare when the type is clear from context. The type name is added only when two enums share a case name.
 - A runtime stop prints its message and expression, then one `called from FILE:LINE:COL NAME` line for each call that led to it, innermost first. `run` and `test` print these by default, and so does `build --hot`. `build --trace` turns them on for a plain build, and `--no-trace` turns them off.
-- A trace shows the 12 innermost and 4 outermost calls. `... N more calls` stands for the calls between them, and calls from one place collapse into `(N times)`. A task ends with `in a task started at FILE:LINE:COL`. A stack overflow ends the program without a trace.
+- A trace shows the 12 innermost and 4 outermost calls. `... N more calls` stands for the calls between them, and calls from one place collapse into `(N times)`. A task ends with `in a task started at FILE:LINE:COL`. A stack overflow ends the program without a trace. So does a crash in C code, which the program reports as `native code crashed` before the system ends it.
 
 ### Error-handling regions
 
@@ -744,6 +746,28 @@ function describe(s : Shape) : String = match s {
 
 - `match` checks a value against each pattern in order, and runs the first one that fits.
 - The compiler checks that every case is covered.
+
+A constant in a pattern matches the values equal to it:
+
+```kestrel
+const NOT_FOUND : Int = 404
+const GONE : Int = 410
+
+function describe(status : Int) : String = match status {
+    200 => "fine",
+    NOT_FOUND | GONE => "missing",
+    _ => "other",
+}
+
+print(describe(404))   // prints: missing
+```
+
+- The constant is an `Int`, `Nat`, `String` or `double`. Another type is refused with `E_PATTERN_CONSTANT`; compare it in a guard.
+- `Some(NOT_FOUND)` works too, and `status.NOT_FOUND` names a constant of the module `status`.
+- A constant never completes a match, so the match also needs `_` or a name.
+- When the matched enum has a case with the same name, the case is chosen.
+- A `let` pattern makes new names, so `let (GONE, x) := pair` makes a local `GONE`.
+- The proof kernel does not read constant patterns yet and refuses them.
 
 A record matches by its fields:
 

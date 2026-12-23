@@ -18,6 +18,7 @@ const cases = [
   ['range toArray', 'let a := range(3).toArray()\n', { a: 'Array[Int]' }],
   ['map chain', 'let list := [1, 2, 3]\nlet doubled := list.map(n => n * 2).toList()\n', { doubled: 'List[Int]' }],
   ['map stays lazy', 'let d := range(4).map(n => n * 2)\n', { d: 'Lazy[Int]' }],
+  ['a list and a lazy sequence', 'let j := [1, 2, 3].filter(n => n > 1) + [9]\nlet k := [9] + range(3)\nlet m := [1] + ["a"]\n', { j: 'List[Int]', k: 'List[Int]', m: '' }],
   ['filter chain', 'let f := [1, 2, 3].filter(n => n > 1).toArray()\n', { f: 'Array[Int]' }],
   ['map changes type', 'let s := [1, 2].map(n => n + 1).toList()\n', { s: 'List[Int]' }],
   ['array index', 'let a := Array(3, 0)\nlet x := a[0]\nlet n := a.length()\n', { a: 'Array[Int]', x: 'Int', n: 'Int' }],

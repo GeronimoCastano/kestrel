@@ -18,7 +18,7 @@ const modules = [
   { path: 'std.kesplot', names: ['Figure', 'Style', 'version', 'backendReport'] },
   { path: 'std.ml', names: require('./ml').names },
   { path: 'std.core', names: ['Option', 'Tensor', 'DynTensor', 'Variable', 'Error', 'RuntimeError', 'Text', 'Equals', 'Comparable', 'Iterable', 'Iterator', 'Multipliable', 'RightMultipliable', 'Box'] },
-  { path: 'std.math', names: ['PI', 'E', 'sqrt', 'abs', 'min', 'max', 'pow', 'floor', 'ceil', 'round', 'exp', 'expm1', 'log', 'log1p', 'log2', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh'] },
+  { path: 'std.math', names: ['PI', 'E', 'sqrt', 'abs', 'min', 'max', 'pow', 'atan2', 'floor', 'ceil', 'round', 'exp', 'expm1', 'log', 'log1p', 'log2', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh'] },
   { path: 'std.memory', names: ['Arena', 'ArenaRef'] },
   { path: 'std.numeric.linalg', names: ['dot', 'outer', 'norm', 'frobeniusNorm', 'spectralNorm', 'solve', 'solveLower', 'solveUpper', 'lu', 'qr', 'cholesky', 'svd', 'pinv', 'rank', 'det', 'inverse', 'eigh', 'leastSquares', 'LU', 'QR', 'SVD', 'Eigh'] },
   { path: 'std.numeric.stats', names: ['mean', 'variance', 'stddev', 'covariance', 'correlation', 'quantile', 'percentile', 'median', 'mode', 'histogram'] },

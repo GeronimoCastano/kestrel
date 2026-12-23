@@ -61,6 +61,20 @@ print(math.round(2.5))    // 3.0
 print(math.pow(9.0, 0.5))   // 3.0
 ```
 
+### `atan2(y : double, x : double) : double`
+
+The angle in radians from the positive x axis to the point `(x, y)`, between
+$-\pi$ and $\pi$. The signs of both arguments choose the quadrant.
+
+| Argument | Meaning |
+|---|---|
+| `y : double` | The vertical coordinate. |
+| `x : double` | The horizontal coordinate. |
+
+```kestrel
+print(math.atan2(1.0, -1.0))   // 2.3561944901923448
+```
+
 ## Whole numbers
 
 `abs`, `min` and `max` also accept `Int` and `BigInt`, and return the type they

@@ -76,6 +76,7 @@ struct Binding {
     lambda: bool,
     changed_captures: BTreeSet<usize>,
     dependency_copy: bool,
+    lends: bool,
     declared: Span,
     lifetime: Span,
 }
@@ -99,6 +100,9 @@ struct Value {
     copy: bool,
     function_copy: bool,
     dependency_copy: bool,
+    /// A lazy sequence whose items stay in storage that a List cannot share, or a lambda whose
+    /// result is such a borrow.
+    lends: bool,
 }
 
 impl Value {
@@ -141,6 +145,7 @@ struct Frame {
     key: Option<Key>,
     constructor: bool,
     moving_lambda: bool,
+    returns_borrow: bool,
 }
 
 struct Event {
@@ -543,6 +548,7 @@ impl Pass<'_> {
             key,
             constructor,
             moving_lambda: false,
+            returns_borrow: false,
         });
         self.frame_count += 1;
     }
@@ -575,6 +581,7 @@ impl Pass<'_> {
             lambda: value.lambda,
             changed_captures: value.changed_captures.clone(),
             dependency_copy: value.dependency_copy,
+            lends: value.lends,
             declared: span,
             lifetime: self.scopes.last().map(|s| s.lifetime).unwrap_or(span),
         });
@@ -1237,7 +1244,10 @@ impl Pass<'_> {
 
     fn apply(&mut self, span: Span, value: Value, ctx: Ctx) -> Value {
         if value.copy {
-            return Value::owned(true);
+            return Value {
+                lends: value.lends,
+                ..Value::owned(true)
+            };
         }
         match ctx {
             Ctx::Borrow => value,
@@ -1274,6 +1284,7 @@ impl Pass<'_> {
                         loans: binding.loans.clone(),
                         lambda: binding.lambda,
                         changed_captures: binding.changed_captures.clone(),
+                        lends: binding.lends,
                         ..Value::default()
                     };
                 }
@@ -1476,6 +1487,7 @@ impl Pass<'_> {
             self.lambda_escape(span, &loans);
             return;
         }
+        self.frames.last_mut().unwrap().returns_borrow = true;
         let frame = self.frame().id;
         for loan in &loans {
             match loan {
@@ -2620,13 +2632,21 @@ impl Pass<'_> {
                     .iter()
                     .filter(|c| is_expression(c.kind))
                     .collect::<Vec<_>>();
+                // `+` with a lazy sequence builds a List from its items.
+                let collects = self.is_list(node.span);
                 for (index, operand) in operands.iter().enumerate() {
                     if short_circuit && index > 0 {
                         let before = self.moved.clone();
                         self.eval(operand, Ctx::Borrow);
                         self.moved = merge(&before, &self.moved);
                     } else {
-                        self.eval(operand, Ctx::Borrow);
+                        let value = self.eval(operand, Ctx::Borrow);
+                        if collects
+                            && matches!(self.type_of(operand.span), Some(Type::Lazy(..)))
+                            && self.lends_items(operand, &value)
+                        {
+                            self.refuse_lent_items(operand.span, operand);
+                        }
                     }
                 }
                 let value = Value::owned(self.is_copy(node.span));
@@ -2765,6 +2785,7 @@ impl Pass<'_> {
                         self.type_of(node.span),
                         Some(Type::Borrow(_) | Type::StoredView(_))
                     ) && !matches!(place.root,Root::Binding(id) if matches!(self.bindings[id].origin,Origin::Param) && !self.bindings[id].readonly),
+                lends: matches!(place.root, Root::Binding(id) if self.bindings[id].lends),
                 place: Some(place.clone()),
                 lambda,
                 changed_captures: self.callable_changes(node),
@@ -3916,8 +3937,38 @@ impl Pass<'_> {
         }) {
             return Value::owned(false);
         }
+        // `toList` and `sorted` build a List from the items; `filter` passes them on.
+        let mut lends = false;
+        if let Some(receiver) = &receiver
+            && let Some(crate::resolution::Callable::Builtin(name)) = self
+                .checked
+                .resolved_calls
+                .get(&node.span)
+                .map(|call| &call.target)
+        {
+            let sequence = &callee.children[0];
+            match name.rsplit('.').next().unwrap() {
+                "toList" | "sorted" if self.lends_items(sequence, receiver) => {
+                    self.refuse_lent_items(node.span, sequence);
+                }
+                "filter" => lends = self.lends_items(sequence, receiver),
+                "map" => {
+                    lends = matches!(self.type_of(node.span), Some(Type::Lazy(item, _)) if !copies(item))
+                        && node.children.get(1).is_some_and(|argument| {
+                            self.callback_lends(
+                                argument.children.last().unwrap_or(argument),
+                                arguments.first().map(|(_, _, value)| value),
+                            )
+                        });
+                }
+                _ => {}
+            }
+        }
         if self.is_copy(node.span) && (!returns_dependencies || loans.is_empty()) {
-            return Value::owned(true);
+            return Value {
+                lends,
+                ..Value::owned(true)
+            };
         }
         if let Some(id) = stepping {
             loans.insert(Loan::Step(id));
@@ -3937,6 +3988,7 @@ impl Pass<'_> {
                 BTreeSet::new()
             },
             loans,
+            lends,
             ..Value::default()
         }
     }
@@ -4072,7 +4124,7 @@ impl Pass<'_> {
             self.eval(body, Ctx::Return);
         }
         self.scopes.pop();
-        self.frames.pop();
+        let lends = self.frames.pop().is_some_and(|frame| frame.returns_borrow);
         let captured = self.captures.pop().unwrap_or_default();
         let mut globals = self
             .captured_globals
@@ -4153,6 +4205,7 @@ impl Pass<'_> {
                 lambda: !globals.is_empty(),
                 copy: globals.is_empty(),
                 loans: globals,
+                lends,
                 ..Value::default()
             };
         }
@@ -4182,8 +4235,58 @@ impl Pass<'_> {
             copy: loans.is_empty(),
             changed_captures,
             loans,
+            lends,
             ..Value::default()
         }
+    }
+
+    /// Whether the items of a sequence stay in storage that a List cannot share. An Array keeps
+    /// each item in its slot and a map keeps each entry in its table, while a List shares the
+    /// cells of another List.
+    fn lends_items(&self, sequence: &Node, value: &Value) -> bool {
+        let mut ty = self.type_of(sequence.span);
+        while let Some(Type::Borrow(inner) | Type::StoredView(inner)) = ty {
+            ty = Some(inner);
+        }
+        value.lends
+            || matches!(ty, Some(Type::Named(name, items))
+                if matches!(name.as_str(), "Array" | "Map" | "MutMap")
+                    && items.iter().any(|item| !copies(item)))
+    }
+
+    /// Whether a function given to `map` returns a borrow, as `c => c` does.
+    fn callback_lends(&self, callback: &Node, value: Option<&Value>) -> bool {
+        if value.is_some_and(|value| value.lends) {
+            return true;
+        }
+        let callback = ungroup(callback);
+        let name = self.text(callback);
+        if callback.kind != K::Name
+            || self
+                .scopes
+                .iter()
+                .any(|scope| scope.names.contains_key(name))
+        {
+            return false;
+        }
+        self.summary(&(String::new(), name.to_owned()))
+            .is_some_and(|loans| !loans.is_empty())
+    }
+
+    /// Refuses a List built from items that another owner keeps.
+    fn refuse_lent_items(&mut self, span: Span, sequence: &Node) {
+        let sequence = ungroup(sequence);
+        let owner = if sequence.kind == K::Name {
+            format!("`{}`", self.text(sequence))
+        } else {
+            "this sequence".to_owned()
+        };
+        self.error(
+            span,
+            "E_MOVE_BORROWED",
+            format!("The items of {owner} stay with their owner, so a List cannot take them."),
+            "Build the List directly, with a comprehension or `xs = xs + [item]`; take items out of an Array with pop(); or make a new item from each one with map.",
+        );
     }
 
     fn branch(&mut self, node: &Node, ctx: Ctx, start: &Moved) -> (Value, Option<Moved>) {
@@ -4225,7 +4328,11 @@ impl Pass<'_> {
     fn list_item(&mut self, item: &Node) {
         match item.kind {
             K::Spread => {
-                self.eval(&item.children[0], Ctx::Borrow);
+                let sequence = &item.children[0];
+                let value = self.eval(sequence, Ctx::Borrow);
+                if self.lends_items(sequence, &value) {
+                    self.refuse_lent_items(item.span, sequence);
+                }
             }
             K::ListIf => {
                 self.eval(&item.children[0], Ctx::Borrow);

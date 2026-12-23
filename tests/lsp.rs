@@ -2121,6 +2121,25 @@ for (Point(x = each, ..) in [Point(1)]) { print(each + a) }
 }
 
 #[test]
+fn rename_reaches_a_constant_in_a_pattern() {
+    let text = "const GONE : Int = 410
+function known(status : Int) : Bool = match status { GONE => true, _ => false }
+function held(status : Int?) : Bool = match status { Some(GONE) => true, _ => false }
+print(GONE)
+";
+    for place in [
+        "GONE : Int",
+        "GONE => true, _ => false }\nfunction held",
+        "GONE) => true",
+    ] {
+        assert_eq!(
+            renamed(text, place, "MISSING").unwrap(),
+            text.replace("GONE", "MISSING")
+        );
+    }
+}
+
+#[test]
 fn rename_reaches_the_terms_of_a_proof() {
     let text = "enum Num { Z, S(Num) }
 function add(a : Num, b : Num) : Num = match b { Z => a, S(k) => S(add(a, k)) }

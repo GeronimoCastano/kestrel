@@ -422,6 +422,7 @@
         "min",
         "max",
         "pow",
+        "atan2",
         "floor",
         "ceil",
         "round",
@@ -969,6 +970,16 @@
         "exponent : double"
       ],
       "documentation": "Raises the base to the exponent.",
+      "module": "std.math"
+    },
+    {
+      "name": "atan2",
+      "signature": "atan2(y : double, x : double) : double",
+      "parameters": [
+        "y : double",
+        "x : double"
+      ],
+      "documentation": "The angle in radians from the positive x axis to the point (x, y).",
       "module": "std.math"
     },
     {
