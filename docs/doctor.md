@@ -13,7 +13,7 @@ ok    commit      4f2a9c1d7e30
 ok    layout      Homebrew install at /opt/homebrew
 ok    clang       Apple clang version 17.0.0 at /usr/bin/clang
 ok    lapack      Accelerate framework
-warn  z3          not found, so `smt` proofs will fail
+warn  z3          not found, so some `smt` proofs will fail
       fix: install it with `brew install z3`, or set KESTREL_Z3
 ok    path        /opt/homebrew/bin/kestrel is this binary
 ok    cache       ~/Library/Caches/kestrel/packages is writable
@@ -41,7 +41,7 @@ Each line names a check and its result. A `fix:` line names the command that cha
 
 A failed required check makes the exit status 1. A warning leaves it at 0.
 
-`lapack` warns instead of failing because `std.numeric.linalg` falls back to plain loops when no BLAS library loads. The result is correct and slower. `z3` warns because only `smt` proofs use it.
+`lapack` warns instead of failing because `std.numeric.linalg` falls back to plain loops when no BLAS library loads. The result is correct and slower. `z3` warns because only `smt` proofs use it, and only when the built-in arithmetic finds no proof.
 
 A malformed `kestrel.lock` fails the check when the project declares dependencies and warns otherwise. A dependency without a pin, a pin with a changed Git source, or a pin without a cached copy warns, and `kestrel fetch` resolves it.
 
@@ -55,7 +55,7 @@ A malformed `kestrel.lock` fails the check when the project declares dependencie
 The JSON object carries the version, commit, platform, target, layout, install root, project and cache. Its `checks` array gives each check a `name`, `level`, `status`, `detail` and `fix`. The object ends with the warning count, the failure count and `healthy`. The example below keeps one check and drops the rest.
 
 ```json
-{"version":"0.4.1","commit":"4f2a9c1d7e30","platform":"macOS","target":"aarch64-apple-darwin","layout":"homebrew","installRoot":"/opt/homebrew","project":"/Users/ana/code/shop","cache":"/Users/ana/Library/Caches/kestrel/packages","checks":[{"name":"z3","level":"warning","status":"warn","detail":"not found, so `smt` proofs will fail","fix":"install it with `brew install z3`, or set KESTREL_Z3"}],"warnings":1,"failures":0,"healthy":true}
+{"version":"0.4.1","commit":"4f2a9c1d7e30","platform":"macOS","target":"aarch64-apple-darwin","layout":"homebrew","installRoot":"/opt/homebrew","project":"/Users/ana/code/shop","cache":"/Users/ana/Library/Caches/kestrel/packages","checks":[{"name":"z3","level":"warning","status":"warn","detail":"not found, so some `smt` proofs will fail","fix":"install it with `brew install z3`, or set KESTREL_Z3"}],"warnings":1,"failures":0,"healthy":true}
 ```
 
 ## Exit codes

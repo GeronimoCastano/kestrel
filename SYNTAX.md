@@ -863,7 +863,7 @@ theorem addZeroR(n : Nat) : add(n, Zero) = n {
 An explicit proof term is still valid. Add `by` before the braces for a tactic
 script. The core tactics are `intro`, `intros`, `exact`, `assumption`, `apply`,
 `constructor`, `left`, `right`, `exists`, `cases`, `byCases`, `induction`,
-`strongInduction`, `calc`, `simp`, `rw`, `have`, `symm`, `trans`, `exfalso`, `contradiction`, `rfl`, `decide`,
+`strongInduction`, `calc`, `simp`, `rw`, `have`, `let`, `symm`, `trans`, `exfalso`, `contradiction`, `rfl`, `decide`,
 `trivial`, `smt`, `pushNeg`, `ext`, `byContra`, `skip`, `done`, `repeat` and `try`;
 a `{ ... }` block is a bullet for
 the current goal. A statement may use `forall n : Nat, P`, `exists n : Nat, P`,
@@ -872,10 +872,13 @@ type variable. `cases` and `induction` take one tactic block per constructor, an
 each direct recursive field of an `induction` case takes a hypothesis name after the pattern, in field order. A case with no recursive fields takes no names.
 `cases h3` names its new hypotheses after the fact it splits (`h3l`, `h3r`,
 `h3mp`, `h3mpr`, `h3w`), and `cases h` keeps `hl`, `hr`, `hmp`, `hmpr` and
-`hw`.
+`hw`. To choose the names, write `let (k, hk) := h` for an `exists`,
+`let (hp, hq) := h` for an `and` or an `iff`, and
+`cases h { Left(hp) => { ... } Right(hq) => { ... } }` for an `or`.
+`rw [h] at k` rewrites the assumption `k`.
 The script must close every goal unless it uses `sorry`, which admits the goal
 with a warning. Theorem parameters may be proof hypotheses, as in
-`h : x ∈ A`; `Set[U]`, `x ∈ A`, `A ⊆ B`, `A ∪ B`, `A ∩ B` and `Aᶜ` are
+`h : x ∈ A`, `h : p(3)` or `h : p` for an earlier parameter `p`; `Set[U]`, `x ∈ A`, `A ⊆ B`, `A ∪ B`, `A ∩ B` and `Aᶜ` are
 proof-level set expressions. `x ∉ A` is `not (x ∈ A)`. `P ↔ Q` is an iff;
 `constructor` splits it. `ext` splits a set equality into two subsets, and
 `byContra h` proves `P` classically by assuming `h : not P` and changing the
@@ -1203,10 +1206,10 @@ print(n + 1)
 print(n - 1)
 ```
 
-- `smt` uses an installed Z3 during checking; compiled programs need no solver. The kernel independently checks certificates for supported linear integer goals. `kestrel check --trusted FILE` lists successful solver results it cannot check, including nonlinear goals, plus axioms, admissions and proofs that cite them.
-- The first backend accepts Int `+`, `-`, `*`, Nat `+`, `-`, comparisons, Bool logic and conditional expressions. It respects short-circuit evaluation. Function calls and enum values need explicit proofs or case splitting.
+- `smt` proves arithmetic goals from the assumptions, and the proof kernel checks the result. It asks an installed Z3 only when the built-in arithmetic finds no proof; compiled programs need no solver. `kestrel check --trusted FILE` lists results that rest on Z3 alone, axioms, admissions, proofs the kernel could not check, and the proofs that cite any of them.
+- It accepts Int and Nat `+`, `-`, `*`, `/`, `%`, comparisons, Bool logic and conditional expressions, and respects short-circuit evaluation. Function calls and enum values need explicit proofs or case splitting. An assumption that is not arithmetic is left out.
 - In a proof, `Int` is the integers and `Nat` the natural numbers, so a theorem carries no overflow conditions: `(n + 1) > n` holds for every `n`. A Nat subtraction below Zero is still undefined, so `n - 1` needs `n > 0` first.
-- Unknown answers, timeout, malformed output and missing tools fail checking. `KESTREL_Z3` selects an executable; queries have a two-second solver limit and a three-second process limit.
+- An unknown answer, a timeout, malformed output or a missing Z3 fails checking when Z3 was needed. `KESTREL_Z3` selects an executable; queries have a two-second solver limit and a three-second process limit.
 - At run time, Nat `+` stops on overflow and `-` stops below Zero. `checkedAdd` and `checkedSubtract` return `Nat or Error`. A program never continues with a wrong value, so a fact proved over the unbounded numbers stays true wherever the program runs.
 
 ## Arenas

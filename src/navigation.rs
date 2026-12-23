@@ -217,43 +217,92 @@ impl Snapshot {
         for block in proof.children.iter().filter(|node| node.kind == K::Block) {
             self.resolve_names(block, &mut scope, found);
         }
-        for tactic in proof.descendants().filter(|node| node.kind == K::Tactic) {
-            let keyword = tactic
-                .children
-                .first()
-                .map_or("", |word| source.slice(word.span));
-            // `have h` and `let h` bind their second word; `intro` binds every word after it.
-            let binders = match keyword {
-                "have" | "let" => 1..2,
-                "intro" | "assume" => 1..tactic.children.len(),
-                _ => 0..0,
+        for script in proof.children.iter().filter(|n| n.kind == K::TacticProof) {
+            self.resolve_script(script, &mut scope, found);
+        }
+    }
+
+    /// The names in a tactic script, or in one branch of it. What a script binds
+    /// ends with it.
+    fn resolve_script<'a>(
+        &'a self,
+        script: &Node,
+        scope: &mut Vec<(&'a str, Target)>,
+        found: &mut BTreeMap<Span, Target>,
+    ) {
+        let outer = scope.len();
+        for child in &script.children {
+            match child.kind {
+                K::Tactic => self.resolve_tactic(child, scope, found),
+                K::TacticScript | K::TacticBlock | K::TacticBranch => {
+                    self.resolve_script(child, scope, found);
+                }
+                // The pattern of a branch, and the names of its hypotheses.
+                _ => self.resolve_binders(child, scope, found),
+            }
+        }
+        scope.truncate(outer);
+    }
+
+    /// Each name a pattern gives, and the enum cases it tests.
+    fn resolve_binders<'a>(
+        &'a self,
+        pattern: &Node,
+        scope: &mut Vec<(&'a str, Target)>,
+        found: &mut BTreeMap<Span, Target>,
+    ) {
+        let source = &self.module.parsed.source;
+        for head in pattern
+            .descendants()
+            .filter(|node| node.kind == K::PatternConstructor)
+            .filter_map(|node| node.children.first())
+        {
+            if let Some(target) = self.proof_case_target(source.slice(head.span)) {
+                found.entry(head.span).or_insert(target);
+            }
+        }
+        let names = pattern
+            .descendants()
+            .filter(|node| node.kind == K::PatternName)
+            .filter_map(declared_name_node)
+            .chain(Some(pattern).filter(|node| node.kind == K::Name));
+        for name in names {
+            let target = Target {
+                file: self.path.clone(),
+                span: name.span,
             };
-            for (index, word) in tactic.children.iter().enumerate().skip(1) {
-                if word.kind != K::Name {
-                    continue;
-                }
-                let written = source.slice(word.span);
-                if binders.contains(&index) {
-                    scope.push((written, here(word.span)));
-                    found.entry(word.span).or_insert_with(|| here(word.span));
-                    continue;
-                }
-                let target = scope
-                    .iter()
-                    .rev()
-                    .find(|(bound, _)| *bound == written)
-                    .map(|(_, target)| target.clone())
-                    .or_else(|| self.proof_name_target(written));
-                if let Some(target) = target {
-                    found.entry(word.span).or_insert(target);
-                }
+            found.entry(name.span).or_insert_with(|| target.clone());
+            scope.push((source.slice(name.span), target));
+        }
+    }
+
+    fn resolve_tactic<'a>(
+        &'a self,
+        tactic: &Node,
+        scope: &mut Vec<(&'a str, Target)>,
+        found: &mut BTreeMap<Span, Target>,
+    ) {
+        let source = &self.module.parsed.source;
+        let keyword = tactic
+            .children
+            .first()
+            .map_or("", |word| source.slice(word.span));
+        // `have h` and `let (a, b)` bind their second word, and `intro` binds every
+        // word after it. A `have` or `let` is in scope after its own proof.
+        let binders = match keyword {
+            "have" | "let" | "byCases" | "byContra" => 1..2,
+            "intro" => 1..tactic.children.len(),
+            _ => 0..0,
+        };
+        for (index, part) in tactic.children.iter().enumerate().skip(1) {
+            match part.kind {
+                _ if binders.contains(&index) => {}
+                K::TacticProof | K::TacticBlock => self.resolve_script(part, scope, found),
+                _ => self.resolve_names(part, scope, found),
             }
-            // The terms and propositions a tactic holds, such as `h.right` in `exact h.right`.
-            for term in tactic.children.iter().filter(|node| node.kind != K::Name) {
-                if term.kind != K::Tactic && term.kind != K::TacticScript {
-                    self.resolve_names(term, &mut scope, found);
-                }
-            }
+        }
+        for binder in tactic.children.get(binders).unwrap_or(&[]) {
+            self.resolve_binders(binder, scope, found);
         }
     }
 

@@ -18,7 +18,7 @@ pub(crate) struct Data {
     pub cases: Vec<(Name, Vec<Ty>)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct TypeInfo {
     /// For each parameter, whether every value holds it only positively, so a
     /// recursive type may pass itself there.
@@ -27,7 +27,7 @@ pub(super) struct TypeInfo {
 }
 
 /// What a constant computes to.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Body {
     /// Nothing: an opaque symbol.
     Opaque,
@@ -45,7 +45,7 @@ pub(super) enum Body {
     Split(Name),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Constant {
     pub params: Vec<Name>,
     pub ty: Ty,
@@ -55,7 +55,7 @@ pub(super) struct Constant {
     pub height: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Fact {
     pub params: Vec<Name>,
     pub claim: Tm,
@@ -92,6 +92,47 @@ fn distinct<'a>(names: impl IntoIterator<Item = &'a Name>) -> bool {
 impl Theory {
     pub fn fact(&self, name: &str) -> Option<&Fact> {
         self.facts.get(name).map(|fact| &**fact)
+    }
+
+    /// The type variables and the type of a declared constant.
+    pub fn constant(&self, name: &str) -> Option<(&[Name], &Ty)> {
+        let constant = self.constants.get(name)?;
+        Some((&constant.params, &constant.ty))
+    }
+
+    /// The cases of a declared type, each with its number of fields.
+    pub fn cases(&self, name: &str) -> Option<&[(Name, usize)]> {
+        self.types.get(name).map(|info| &*info.cases)
+    }
+
+    /// Adds what another theory declares. Both checked their own entries, and a
+    /// name they share must mean the same thing in each.
+    pub fn merge(&mut self, other: &Theory) -> Result<(), Fault> {
+        fn join<T: PartialEq>(
+            into: &BTreeMap<Name, Arc<T>>,
+            from: &BTreeMap<Name, Arc<T>>,
+        ) -> Result<BTreeMap<Name, Arc<T>>, Fault> {
+            let mut joined = into.clone();
+            for (name, entry) in from {
+                match into.get(name) {
+                    Some(found) if !Arc::ptr_eq(found, entry) && found != entry => {
+                        return Err(format!("{name} has two meanings"));
+                    }
+                    Some(_) => {}
+                    None => {
+                        joined.insert(name.clone(), entry.clone());
+                    }
+                }
+            }
+            Ok(joined)
+        }
+        let merged = Theory {
+            types: join(&self.types, &other.types)?,
+            constants: join(&self.constants, &other.constants)?,
+            facts: join(&self.facts, &other.facts)?,
+        };
+        *self = merged;
+        Ok(())
     }
 
     /// Every type constructor exists with its number of arguments, and every

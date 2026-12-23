@@ -65,12 +65,21 @@ const TACTICS = [
     example: 'have h4 := h1(h3)'
   },
   {
+    name: 'let',
+    aliases: [],
+    signature: 'let (a, b) := h',
+    insert: 'let (${1:k}, ${2:hk}) := ${3:h}',
+    summary: 'Name the parts of a fact.',
+    body: '`let (k, hk) := h` takes a value `k` from an `exists`, with the fact `hk` about it. On an `and` or an `iff` it names the two sides. Tuples nest, `let (k, hp, hq) := h` takes more parts, and `_` skips one.',
+    example: 'let (k, hk) := h'
+  },
+  {
     name: 'cases',
     aliases: [],
     signature: 'cases h',
     insert: 'cases ${1:h}',
     summary: 'Split a value or hypothesis into cases.',
-    body: '`cases h` on an `and` adds `<name>l` and `<name>r`, so `cases h` gives `hl : P` and `hr : Q`. On an `or` it leaves one goal per side, named `<name>l` and `<name>r`. On an `iff` it adds `<name>mp` and `<name>mpr`; on an `exists` it names the witness and adds `<name>w`. `cases n { ... }` splits a `Nat` or enum parameter and needs one branch per constructor.',
+    body: '`cases h` on an `and` adds `<name>l` and `<name>r`, so `cases h` gives `hl : P` and `hr : Q`. On an `or` it leaves one goal per side, named `<name>l` and `<name>r`. On an `iff` it adds `<name>mp` and `<name>mpr`; on an `exists` it names the witness and adds `<name>w`. `cases h { Left(hp) => { ... } Right(hq) => { ... } }` proves both sides of an `or` with names you choose. `cases n { ... }` splits a `Nat` or enum parameter and needs one branch per constructor.',
     example: 'cases n {\n    Zero => { rfl }\n    Succ(k) => { simp }\n}'
   },
   {
@@ -124,7 +133,7 @@ const TACTICS = [
     signature: 'rw [rule]',
     insert: 'rw [${1:rule}]',
     summary: 'Rewrite the goal with a cited equality.',
-    body: '`rw [rule]` rewrites with a cited checked equality, plus the `@simp` lemmas, throughout the goal. Put `←` before a rule, as in `rw [← h]`, to use it from right to left. It leaves the rewritten goal and fails when nothing changes.',
+    body: '`rw [rule]` rewrites with a cited checked equality, plus the `@simp` lemmas, throughout the goal. Put `←` before a rule, as in `rw [← h]`, to use it from right to left. It leaves the rewritten goal and fails when nothing changes. `rw [rule] at k` rewrites the hypothesis `k` instead.',
     example: 'rw [addZero]'
   },
   {
@@ -267,8 +276,8 @@ const TACTICS = [
     aliases: [],
     signature: 'smt',
     insert: 'smt',
-    summary: 'Discharge an arithmetic goal with Z3.',
-    body: 'Asks Z3 about integer arithmetic and independently checks supported linear certificates. Other successful solver results remain trusted and are listed by `kestrel check --trusted`. Nat underflow and division by zero must be ruled out. Install `z3` or set `KESTREL_Z3`.',
+    summary: 'Prove an arithmetic goal.',
+    body: 'Proves a goal about whole numbers from the hypotheses, and the proof kernel checks the result. It asks Z3 only when the built-in arithmetic finds no proof; `kestrel check --trusted` lists a result that rests on Z3 alone. Nat underflow and division by zero must be ruled out.',
     example: 'smt'
   },
   {

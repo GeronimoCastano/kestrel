@@ -1,7 +1,7 @@
 # Install
 
 One command installs Kestrel with everything it uses: the compiler, a C compiler
-for `kestrel build` and `kestrel run`, LAPACK for `std.numeric.linalg`, and Z3 for `smt`
+for `kestrel build` and `kestrel run`, LAPACK for `std.numeric.linalg`, and Z3 for harder `smt`
 proofs. The standard library is inside the compiler.
 
 The current release is **0.11.0**. CI runs the full test suite on macOS, Linux and
@@ -45,7 +45,7 @@ release zip, checks it against the release's `SHA256SUMS`, and unpacks it to
 |---|---|
 | `bin` | `kestrel.exe` and `libopenblas.dll` |
 | `toolchain` | Clang and the Windows headers and libraries, from llvm-mingw |
-| `z3` | Z3 for `smt` proofs |
+| `z3` | Z3 for harder `smt` proofs |
 
 It adds `bin` and, when the archive carries it, `python` to your user `PATH`,
 runs a first program to check the install, and

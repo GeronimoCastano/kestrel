@@ -4,13 +4,50 @@
 //! justified by the same kernel that checks explicit terms, so the tactic layer
 //! adds no trusted steps: it either closes a goal through `prove`, splits a goal
 //! into strictly smaller goals, or introduces a local name.
+use super::certify::Build;
 use super::*;
+use crate::kernel::term::Tm;
 
 #[derive(Clone)]
 struct TacticGoal {
     ctx: Context,
     target: Prop,
     _span: Span,
+    /// Where the goal's proof goes, once it has one.
+    hole: usize,
+}
+
+/// What `intro` did: the goal as it was, and the name or premise it moved.
+enum Introduced {
+    Variable(
+        Result<Tm, String>,
+        String,
+        Result<crate::kernel::term::Ty, String>,
+    ),
+    Premise(Result<Tm, String>, Result<Tm, String>),
+}
+
+fn introduced(steps: Vec<Introduced>) -> Result<Build, String> {
+    let mut ready = vec![];
+    for step in steps {
+        ready.push(match step {
+            Introduced::Variable(whole, name, ty) => (whole?, Some((name, ty?)), None),
+            Introduced::Premise(whole, premise) => (whole?, None, Some(premise?)),
+        });
+    }
+    Ok(Box::new(move |parts| {
+        let mut proof = evidence::only(parts)?;
+        for (whole, variable, premise) in ready.into_iter().rev() {
+            if let Some((name, ty)) = variable {
+                proof = rules::take(&name, ty, proof);
+            }
+            if let Some(premise) = premise {
+                proof = certify::suppose(&premise, proof);
+            }
+            proof = rules::compute(whole, proof);
+        }
+        Ok(proof)
+    }))
 }
 
 /// One goal as the editor shows it.
@@ -150,6 +187,7 @@ impl Kernel<'_> {
             ctx,
             target,
             _span: span,
+            hole: 0,
         }
     }
 
@@ -158,6 +196,7 @@ impl Kernel<'_> {
             ctx: ctx.clone(),
             target,
             _span: span,
+            hole: 0,
         }
     }
 
@@ -190,9 +229,13 @@ impl Kernel<'_> {
         current: &mut Current,
         record: &mut Vec<StepState>,
     ) -> Found<()> {
+        let mut initial = initial;
+        initial.hole = self.record.goal();
+        let root = initial.hole;
         let mut state = vec![initial];
         self.run_tactics_into(script, &mut state, current, Some(record))?;
         if state.is_empty() {
+            self.record.proof = self.record.finish(root);
             Ok(())
         } else {
             fail(
@@ -268,7 +311,9 @@ impl Kernel<'_> {
                 "This proof uses `sorry`; the theorem is not trusted for function requirements.",
                 node.span,
             ));
-            state.remove(0);
+            let goal = state.remove(0);
+            self.record.build = Err("it uses `sorry`".into());
+            self.record.replaced(goal.hole, vec![], &keyword);
             return Ok(());
         }
         if keyword == "repeat" || keyword == "try" {
@@ -297,7 +342,9 @@ impl Kernel<'_> {
                     .unwrap_or_default()
             );
         }
-        let produced = match keyword.as_str() {
+        let hole = goal.hole;
+        self.record.build = Err(String::new());
+        let mut produced = match keyword.as_str() {
             "intro" | "intros" => {
                 self.tactic_intro(node, args, goal, current, keyword == "intros")?
             }
@@ -306,6 +353,8 @@ impl Kernel<'_> {
                     return self.tactic_argument(node, "exact needs a proof term.");
                 };
                 self.prove(term, &goal.target, &goal.ctx, current)?;
+                let proof = self.record.took();
+                self.closed(proof);
                 vec![]
             }
             "assumption" => {
@@ -325,10 +374,14 @@ impl Kernel<'_> {
                     );
                 };
                 self.defined_from(&goal.target, &fact, &goal.ctx, node.span)?;
+                let proof = self.held(&fact, &goal.ctx);
+                let proof = self.becomes(proof, &fact, &goal.target, &goal.ctx);
+                self.closed(proof);
                 vec![]
             }
             "rfl" => {
                 self.close_rfl(node, &goal)?;
+                self.closes_with(&goal.target, &goal.ctx);
                 vec![]
             }
             "decide" => {
@@ -354,22 +407,27 @@ impl Kernel<'_> {
                         );
                     }
                 }
+                self.closes_with(&goal.target, &goal.ctx);
                 vec![]
             }
             "simp" => {
                 let simp = Node::new(K::Simp, node.span, node.children[1..].to_vec());
                 if self.closes_simple(&goal.target) {
                     self.defined_prop(&goal.target, &goal.ctx, node.span)?;
+                    self.closes_with(&goal.target, &goal.ctx);
                 } else {
                     // simplify rewrites, unfolds the outer set membership and
                     // checks the structural closures that remain.
                     self.simplify(&simp, &goal.target, &goal.ctx, current)?;
+                    let proof = self.record.took();
+                    self.closed(proof);
                 }
                 vec![]
             }
             "smt" => {
                 let smt = Node::new(K::Smt, node.span, vec![]);
-                self.solve_arithmetic(&smt, &goal.target, &goal.ctx)?;
+                let proof = self.solve_arithmetic(&smt, &goal.target, &goal.ctx)?;
+                self.closed(proof);
                 vec![]
             }
             "constructor" => self.tactic_constructor(node, &goal)?,
@@ -383,7 +441,9 @@ impl Kernel<'_> {
                 } else {
                     goal.target.clone()
                 };
-                goal.target = self.push_neg(target);
+                let left = self.push_neg(target.clone());
+                self.record.build = self.by_pushing(&target, &left, &goal.ctx);
+                goal.target = left;
                 vec![goal]
             }
             "byContra" => {
@@ -394,9 +454,10 @@ impl Kernel<'_> {
                 let name = self.text(name).to_owned();
                 self.defined_prop(&goal.target, &goal.ctx, node.span)?;
                 let mut goal = goal;
-                goal.ctx
-                    .hyps
-                    .push((name, Prop::Not(Box::new(goal.target.clone()))));
+                let denied = Prop::Not(Box::new(goal.target.clone()));
+                let build = self.by_contra(&goal.target, &denied, &goal.ctx);
+                self.record.build = build;
+                goal.ctx.hyps.push((name, denied));
                 goal.target = Prop::False;
                 vec![goal]
             }
@@ -415,6 +476,8 @@ impl Kernel<'_> {
                 };
                 let mut swapped = goal.clone();
                 swapped.target = Prop::Eq(b.clone(), a.clone());
+                let from = swapped.target.clone();
+                self.record.build = self.by_symmetry(&from, &goal.ctx);
                 vec![swapped]
             }
             "trans" => {
@@ -442,24 +505,30 @@ impl Kernel<'_> {
                         "Use a term of the goal's type.",
                     );
                 }
+                let first = Prop::Eq(a.clone(), mid.clone());
+                self.record.build = self.by_chain(&first, &goal.ctx);
                 vec![
-                    self.tactic_subgoal(&goal.ctx, Prop::Eq(a.clone(), mid.clone()), node.span),
+                    self.tactic_subgoal(&goal.ctx, first, node.span),
                     self.tactic_subgoal(&goal.ctx, Prop::Eq(mid, b.clone()), node.span),
                 ]
             }
             "exfalso" => {
+                self.record.build = self.by_absurdity(&goal.target, &goal.ctx);
                 vec![TacticGoal {
                     ctx: goal.ctx.clone(),
                     target: Prop::False,
                     _span: node.span,
+                    hole: 0,
                 }]
             }
             "contradiction" => {
                 self.close_contradiction(node, &goal)?;
+                self.closes_with(&goal.target, &goal.ctx);
                 vec![]
             }
             "trivial" => {
                 if self.close_trivial(&goal).is_ok() {
+                    self.closes_with(&goal.target, &goal.ctx);
                     vec![]
                 } else {
                     return fail(
@@ -489,15 +558,23 @@ impl Kernel<'_> {
             }
             "strongInduction" => self.tactic_cases(node, args, goal, current, true, true, &[])?,
             "have" => vec![self.tactic_have(node, args, goal, current)?],
+            "let" => vec![self.tactic_let(node, args, goal, current)?],
             "apply" => self.tactic_apply(node, args, &goal, current)?,
             "rw" => {
-                let rule_node = Node::new(K::Simp, node.span, node.children[1..].to_vec());
-                let rewritten = self.rewrite(&rule_node, &goal.target, &goal.ctx, current)?;
-                // Rewriting reduces terms, which can drop one that has no value.
-                self.defined_from(&goal.target, &rewritten, &goal.ctx, node.span)?;
-                let mut rewritten_goal = goal;
-                rewritten_goal.target = rewritten;
-                vec![rewritten_goal]
+                let place = args.iter().position(|arg| arg.kind == K::TacticPlace);
+                let rules = &args[..place.unwrap_or(args.len())];
+                let rule_node = Node::new(K::Simp, node.span, rules.to_vec());
+                if let Some(place) = place {
+                    vec![self.rewrite_facts(node, &rule_node, &args[place], goal, current)?]
+                } else {
+                    let rewritten = self.rewrite(&rule_node, &goal.target, &goal.ctx, current)?;
+                    // Rewriting reduces terms, which can drop one that has no value.
+                    self.defined_from(&goal.target, &rewritten, &goal.ctx, node.span)?;
+                    self.record.build = self.by_rewriting(&goal.target, &goal.ctx);
+                    let mut rewritten_goal = goal;
+                    rewritten_goal.target = rewritten;
+                    vec![rewritten_goal]
+                }
             }
             _ => {
                 return fail(
@@ -508,12 +585,17 @@ impl Kernel<'_> {
                         "rewrite" => "Write `rw [h]`.",
                         "use" => "Write `exists w`.",
                         _ => {
-                            "Use intro, exact, apply, cases, byCases, induction, strongInduction, calc, simp, rw, constructor, left, right, exists, have, assumption, contradiction, exfalso, symm, trans, rfl, decide, trivial, smt, pushNeg, ext, byContra, skip, done, sorry, repeat or try."
+                            "Use intro, exact, apply, cases, byCases, induction, strongInduction, calc, simp, rw, constructor, left, right, exists, have, let, assumption, contradiction, exfalso, symm, trans, rfl, decide, trivial, smt, pushNeg, ext, byContra, skip, done, sorry, repeat or try."
                         }
                     },
                 );
             }
         };
+        for goal in &mut produced {
+            goal.hole = self.record.goal();
+        }
+        let rest = produced.iter().map(|goal| goal.hole).collect();
+        self.record.replaced(hole, rest, &keyword);
         state.remove(0);
         for (index, goal) in produced.into_iter().enumerate() {
             state.insert(index, goal);
@@ -540,7 +622,9 @@ impl Kernel<'_> {
     ) -> Found<Vec<TacticGoal>> {
         let mut goal = goal;
         let mut given = names.iter();
+        let mut steps = vec![];
         loop {
+            let whole = self.claim(&goal.target, &goal.ctx);
             let target = self.open_goal(&goal.target, &goal.ctx, node.span)?;
             let name = if all {
                 match &target {
@@ -566,6 +650,8 @@ impl Kernel<'_> {
                     let target = body.subst_prop(&map, &mut fresh);
                     self.fresh = fresh;
                     let ty = self.fixed_type(&ty);
+                    let sort = self.type_here(&ty);
+                    steps.push(Introduced::Variable(whole, variable.clone(), sort));
                     goal.ctx.scope.bind(&name, Term::Var(variable), ty);
                     goal.target = target;
                 }
@@ -573,11 +659,15 @@ impl Kernel<'_> {
                 // reduction, so everything it mentions must have a value.
                 Prop::Implies(premise, conclusion) => {
                     self.defined_prop(&premise, &goal.ctx, node.span)?;
+                    let given = self.claim(&premise, &goal.ctx);
+                    steps.push(Introduced::Premise(whole, given));
                     goal.ctx.hyps.push((name, *premise));
                     goal.target = *conclusion;
                 }
                 Prop::Not(inner) => {
                     self.defined_prop(&inner, &goal.ctx, node.span)?;
+                    let given = self.claim(&inner, &goal.ctx);
+                    steps.push(Introduced::Premise(whole, given));
                     goal.ctx.hyps.push((name, *inner));
                     goal.target = Prop::False;
                 }
@@ -604,6 +694,7 @@ impl Kernel<'_> {
                 break;
             }
         }
+        self.record.build = introduced(steps);
         Ok(vec![goal])
     }
 
@@ -768,6 +859,7 @@ impl Kernel<'_> {
 
     fn tactic_constructor(&mut self, node: &Node, goal: &TacticGoal) -> Found<Vec<TacticGoal>> {
         let target = self.open_goal(&goal.target, &goal.ctx, node.span)?;
+        self.record.build = self.by_parts(&target, &goal.target, &goal.ctx);
         match &target {
             Prop::And(a, b) => Ok(vec![
                 self.tactic_subgoal(&goal.ctx, (**a).clone(), node.span),
@@ -882,6 +974,7 @@ impl Kernel<'_> {
         };
         let forward = self.subset_prop(left.clone(), right.clone(), element.clone());
         let backward = self.subset_prop(right.clone(), left.clone(), element);
+        self.record.build = self.by_members(&goal.target, &goal.ctx);
         Ok(vec![
             self.tactic_subgoal(&goal.ctx, forward, node.span),
             self.tactic_subgoal(&goal.ctx, backward, node.span),
@@ -913,6 +1006,7 @@ impl Kernel<'_> {
         } else {
             b.as_ref().clone()
         };
+        self.record.build = self.by_side(&target_prop, &goal.target, left, &goal.ctx);
         Ok(vec![self.tactic_subgoal(&goal.ctx, target, node.span)])
     }
 
@@ -945,6 +1039,7 @@ impl Kernel<'_> {
         }
         self.usable_value(&term, &goal.ctx, witness.span)?;
         self.defined_prop(&goal.target, &goal.ctx, node.span)?;
+        self.record.build = self.by_witness(&target_prop, &goal.target, &term, &goal.ctx);
         let mut map = BTreeMap::new();
         map.insert(name.clone(), term);
         let mut fresh = self.fresh;
@@ -976,6 +1071,8 @@ impl Kernel<'_> {
                 );
             }
             let claim_prop = self.infer(proof, &goal.ctx, current)?;
+            let proof = self.record.took();
+            self.record.build = self.by_fact(&claim_prop, proof, &goal.ctx);
             goal.ctx.hyps.push((name, claim_prop));
             return Ok(goal);
         }
@@ -1003,6 +1100,8 @@ impl Kernel<'_> {
             }
             _ => self.prove(proof, &claim_prop, &goal.ctx, current)?,
         }
+        let proof = self.record.took();
+        self.record.build = self.by_fact(&claim_prop, proof, &goal.ctx);
         goal.ctx.hyps.push((name, claim_prop));
         Ok(goal)
     }
@@ -1033,6 +1132,7 @@ impl Kernel<'_> {
         };
         let mut previous: Option<Term> = None;
         let mut first: Option<Term> = None;
+        let mut links = vec![];
         for line in &lines.children {
             let (left, right, proof) = match line.children.as_slice() {
                 [left, right, proof] => (left, right, proof),
@@ -1067,6 +1167,8 @@ impl Kernel<'_> {
             }
             let claim = Prop::Eq(left_term.clone(), right_term.clone());
             self.prove(proof, &claim, &goal.ctx, current)?;
+            let proof = self.record.took();
+            links.push((claim, proof));
             first.get_or_insert(left_term);
             previous = Some(right_term);
         }
@@ -1089,7 +1191,11 @@ impl Kernel<'_> {
                 "End calc with the right side of the goal.",
             );
         }
-        self.defined_from(&goal.target, &Prop::Eq(first, last), &goal.ctx, node.span)?;
+        let whole = Prop::Eq(first, last);
+        self.defined_from(&goal.target, &whole, &goal.ctx, node.span)?;
+        let proof = self.chained(links, &goal.ctx);
+        let proof = self.becomes(proof, &whole, &goal.target, &goal.ctx);
+        self.closed(proof);
         Ok(vec![])
     }
 
@@ -1208,6 +1314,9 @@ impl Kernel<'_> {
                     }
                 };
             }
+            if let Some(branches) = args.iter().find(|arg| arg.kind == K::TacticBlock) {
+                return self.cases_or(node, branches, prop, &goal, current);
+            }
             return self.cases_hypothesis(node, &root, prop, &goal, false);
         }
         let name = self.text(scrutinee).to_owned();
@@ -1220,6 +1329,9 @@ impl Kernel<'_> {
                 .find(|(n, _)| *n == name)
                 .cloned()
         {
+            if let Some(branches) = args.iter().find(|arg| arg.kind == K::TacticBlock) {
+                return self.cases_or(node, branches, prop, &goal, current);
+            }
             return self.cases_hypothesis(node, &name, prop, &goal, true);
         }
         let Some((_, Term::Var(var), ty)) = goal.ctx.scope.get(&name).cloned() else {
@@ -1267,6 +1379,7 @@ impl Kernel<'_> {
         // `induction x generalizing y, z` reverts y and z before the split, so
         // the induction hypothesis is quantified over them and can be used at
         // a value the statement did not fix.
+        let mut whole: Option<Context> = None;
         let mut generalized_names: Vec<(String, String, Type)> = vec![];
         let mut base_target = goal.target.clone();
         if !generalized.is_empty() {
@@ -1322,8 +1435,8 @@ impl Kernel<'_> {
                     body: Box::new(base_target),
                 };
             }
-            goal.ctx = ctx;
             goal.target = base_target.clone();
+            whole = Some(std::mem::replace(&mut goal.ctx, ctx));
         }
         let Some(branches) = args.iter().find(|arg| arg.kind == K::TacticBlock) else {
             return fail(
@@ -1334,7 +1447,7 @@ impl Kernel<'_> {
             );
         };
         let mut covered = BTreeSet::new();
-        let mut pending: Vec<(String, &Node, TacticGoal)> = vec![];
+        let mut pending: Vec<(String, &Node, TacticGoal, Term)> = vec![];
         for branch in &branches.children {
             let pattern = &branch.children[0];
             let ih_names = &branch.children[1..branch.children.len() - 1];
@@ -1511,19 +1624,10 @@ impl Kernel<'_> {
                 ctx,
                 target,
                 _span: block.span,
+                hole: self.record.goal(),
             };
-            if self.record_tactics {
-                let entry = snapshot(std::slice::from_ref(&initial));
-                self.tactic_states.push(StepState {
-                    span: branch.span,
-                    before: entry.clone(),
-                    after: entry,
-                    parent: Some(node.span),
-                    label: case.clone(),
-                    offset: branch.span.start,
-                });
-            }
-            pending.push((case.clone(), block, initial));
+            self.branch_state(node, branch, &case, &initial);
+            pending.push((case.clone(), block, initial, case_term));
         }
         let missing = variants
             .iter()
@@ -1554,7 +1658,9 @@ impl Kernel<'_> {
                 fixes,
             );
         }
-        for (case, block, initial) in pending {
+        let mut arms = vec![];
+        for (case, block, initial, value) in pending {
+            let (hole, ctx) = (initial.hole, initial.ctx.clone());
             let mut inner = vec![initial];
             self.run_tactics_into(block, &mut inner, current, None)?;
             if !inner.is_empty() {
@@ -1565,8 +1671,149 @@ impl Kernel<'_> {
                     "Close every goal in this branch.",
                 );
             }
+            let case = match &value {
+                Term::Ctor { case, .. } => case.clone(),
+                Term::Nat(n) if n.is_zero() => "Zero".into(),
+                Term::Bool(value) => value.to_string(),
+                _ => case,
+            };
+            arms.push(evidence::Branch {
+                case: Some(case),
+                value,
+                ctx,
+                proof: self.record.finish(hole),
+            });
         }
+        let mut proof = self.split_evidence(&var, &ty, &goal.target, &goal.ctx, strong, arms);
+        if let Some(ctx) = &whole {
+            // The claim was made general, so this goal is one of its cases.
+            let own = generalized_names
+                .iter()
+                .map(|(_, internal, _)| Term::Var(internal.clone()))
+                .collect::<Vec<_>>();
+            proof = self.used(proof, &goal.target, &own, 0, ctx);
+        }
+        self.closed(proof);
         Ok(vec![])
+    }
+
+    fn fact_here(&mut self, fact: &Prop, ctx: &Context) -> certify::Evidence {
+        if ctx.hyps.iter().any(|(_, held)| held == fact) {
+            return self.held(fact, ctx);
+        }
+        self.projected(fact, ctx)
+            .ok_or_else(|| "a side of an assumption the kernel cannot find".to_owned())
+    }
+
+    /// `cases h { Left(hp) => { ... } Right(hq) => { ... } }` for an `or`.
+    fn cases_or(
+        &mut self,
+        node: &Node,
+        branches: &Node,
+        fact: Prop,
+        goal: &TacticGoal,
+        current: &mut Current,
+    ) -> Found<Vec<TacticGoal>> {
+        let normal = self.normal(&fact);
+        let opened = self.unfold_head(&normal);
+        let Prop::Or(left, right) = &opened else {
+            return fail(
+                node.span,
+                "E_PROOF_CASES",
+                format!(
+                    "Only an `or` has branches to prove, and this is `{}`.",
+                    pretty_prop(&fact)
+                ),
+                "Write `let (a, b) := h` for an `and`, an `iff` or an `exists`.",
+            );
+        };
+        let mut pending = vec![];
+        for (case, side) in [("Left", left), ("Right", right)] {
+            let mut found = branches.children.iter().filter(|branch| {
+                let head = branch.children[0].children.first();
+                head.is_some_and(|head| self.text(head) == case)
+            });
+            let (Some(branch), None) = (found.next(), found.next()) else {
+                return fail(
+                    branches.span,
+                    "E_PROOF_CASES",
+                    format!("An `or` needs one {case} branch."),
+                    "Write `cases h { Left(hp) => { ... } Right(hq) => { ... } }`.",
+                );
+            };
+            let [pattern, block] = &branch.children[..] else {
+                return fail(
+                    branch.span,
+                    "E_PROOF_CASES",
+                    "A cases branch does not introduce induction hypotheses.",
+                    "Put the name inside, as in Left(hp).",
+                );
+            };
+            let [_, name] = &pattern.children[..] else {
+                return fail(
+                    pattern.span,
+                    "E_PROOF_CASES",
+                    format!("{case} names the side of the `or` that holds."),
+                    "Write one name, as in Left(hp).",
+                );
+            };
+            let mut ctx = goal.ctx.clone();
+            let mut builds = vec![];
+            let side = side.as_ref().clone();
+            self.name_parts(name, side, &goal.target, &mut ctx, &mut builds, current)?;
+            let start = TacticGoal {
+                ctx,
+                target: goal.target.clone(),
+                _span: block.span,
+                hole: self.record.goal(),
+            };
+            self.branch_state(node, branch, case, &start);
+            pending.push((case, block, start, builds));
+        }
+        if branches.children.len() > 2 {
+            return fail(
+                branches.children[2].span,
+                "E_PROOF_CASES",
+                "An `or` has the two cases Left and Right.",
+                "Remove the other branches.",
+            );
+        }
+        let proof = self.fact_here(&fact, &goal.ctx);
+        let split = self.by_split(&opened, proof, &goal.target, &goal.ctx);
+        let mut sides = vec![];
+        for (case, block, start, builds) in pending {
+            let hole = start.hole;
+            let mut inner = vec![start];
+            self.run_tactics_into(block, &mut inner, current, None)?;
+            if !inner.is_empty() {
+                return fail(
+                    block.span,
+                    "E_PROOF_INCOMPLETE",
+                    format!("The {case} case still has {}.", described(&inner)),
+                    "Close every goal in this branch.",
+                );
+            }
+            let proof = self.record.finish(hole);
+            sides.push(proof.and_then(|proof| in_turn(builds)?(vec![proof])));
+        }
+        let sides = sides.into_iter().collect::<Result<Vec<_>, _>>();
+        self.closed(split.and_then(|split| split(sides?)));
+        Ok(vec![])
+    }
+
+    /// Lets the editor list a branch and the goal it starts with.
+    fn branch_state(&mut self, node: &Node, branch: &Node, label: &str, start: &TacticGoal) {
+        if self.record_tactics {
+            let entry = snapshot(std::slice::from_ref(start));
+            self.tactic_states.push(StepState {
+                span: branch.span,
+                before: entry.clone(),
+                after: entry,
+                parent: Some(node.span),
+                label: label.to_owned(),
+                offset: branch.span.start,
+            });
+        }
     }
 
     fn cases_hypothesis(
@@ -1578,8 +1825,12 @@ impl Kernel<'_> {
         remove_source: bool,
     ) -> Found<Vec<TacticGoal>> {
         // A named predicate is a definition; split its unfolded form.
+        let source = prop.clone();
         let prop = self.normal(&prop);
-        match self.unfold_head(&prop) {
+        let opened = self.unfold_head(&prop);
+        let proof = self.fact_here(&source, &goal.ctx);
+        self.record.build = self.by_split(&opened, proof.clone(), &goal.target, &goal.ctx);
+        match opened {
             Prop::And(a, b) => {
                 let mut ctx = goal.ctx.clone();
                 ctx.hyps.push((format!("{name}l"), *a));
@@ -1629,14 +1880,15 @@ impl Kernel<'_> {
                     alias = format!("{base}{index}");
                 }
                 let witness = self.fresh(&alias);
-                let mut map = BTreeMap::new();
-                map.insert(bound.clone(), Term::Var(witness.clone()));
-                let mut fresh = self.fresh;
-                let body = body.subst_prop(&map, &mut fresh);
-                self.fresh = fresh;
                 let mut ctx = goal.ctx.clone();
-                let ty = self.fixed_type(&ty);
-                ctx.scope.bind(&alias, Term::Var(witness.clone()), ty);
+                let (build, body) = self.name_example(
+                    (&bound, &ty, &body),
+                    (&alias, witness),
+                    proof,
+                    &goal.target,
+                    &mut ctx,
+                );
+                self.record.build = build;
                 ctx.hyps.push((format!("{name}w"), body));
                 Ok(vec![self.tactic_subgoal(
                     &ctx,
@@ -1651,6 +1903,7 @@ impl Kernel<'_> {
             Prop::Eq(left, right) => {
                 let mut map = BTreeMap::new();
                 let mut equations: Vec<(Term, Term)> = vec![];
+                let sides = (left.clone(), right.clone());
                 let mut changed = false;
                 let mut clash = false;
                 self.equality_elimination(
@@ -1662,6 +1915,17 @@ impl Kernel<'_> {
                     &mut clash,
                     node.span,
                 )?;
+                let frame = evidence::TacticFrame {
+                    ctx: &goal.ctx,
+                    target: &goal.target,
+                };
+                self.record.build = self.substitution_evidence(
+                    (&sides.0, &sides.1),
+                    proof,
+                    &map,
+                    &equations,
+                    &frame,
+                );
                 if clash {
                     return Ok(vec![]);
                 }
@@ -1728,6 +1992,163 @@ impl Kernel<'_> {
         }
     }
 
+    /// Brings the value of an `exists` into scope, with what holds for it.
+    fn name_example(
+        &mut self,
+        (bound, ty, body): (&str, &Type, &Prop),
+        (written, witness): (&str, String),
+        proof: certify::Evidence,
+        goal: &Prop,
+        ctx: &mut Context,
+    ) -> (Result<certify::Build, String>, Prop) {
+        let build = self.by_example((bound, ty, body), &witness, proof, goal, ctx);
+        let map = BTreeMap::from([(bound.to_owned(), Term::Var(witness.clone()))]);
+        let body = body.subst_prop(&map, &mut self.fresh);
+        let ty = self.fixed_type(ty);
+        ctx.scope.bind(written, Term::Var(witness), ty);
+        (build, body)
+    }
+
+    /// `let (k, hk) := h`: names the parts of a fact that is known here. An
+    /// `and` or an `iff` has two sides, and an `exists` has a value and what
+    /// holds for it. The last name of a longer tuple takes the parts that are
+    /// left, so `(k, hp, hq)` reads `exists k, P and Q`.
+    pub(super) fn name_parts(
+        &mut self,
+        pattern: &Node,
+        fact: Prop,
+        goal: &Prop,
+        ctx: &mut Context,
+        builds: &mut Vec<Result<certify::Build, String>>,
+        current: &Current,
+    ) -> Found<()> {
+        let mut rest = match pattern.kind {
+            K::PatternWildcard => return Ok(()),
+            K::PatternName => {
+                ctx.hyps.push((self.text(pattern).to_owned(), fact));
+                return Ok(());
+            }
+            K::PatternTuple if pattern.children.len() > 1 => pattern.children.iter(),
+            _ => {
+                return fail(
+                    pattern.span,
+                    "E_PROOF_SHAPE",
+                    "A proof `let` binds one name or a tuple of names.",
+                    "Write `let h := ...` or `let (k, hk) := ...`.",
+                );
+            }
+        };
+        let mut fact = fact;
+        while rest.len() > 1 {
+            let first = rest.next().unwrap();
+            let proof = self.held(&fact, ctx);
+            let normal = self.normal(&fact);
+            let opened = self.unfold_head(&normal);
+            let parts = match &opened {
+                Prop::And(a, b) => Some(((**a).clone(), (**b).clone())),
+                Prop::Iff(a, b) => Some((
+                    Prop::Implies(a.clone(), b.clone()),
+                    Prop::Implies(b.clone(), a.clone()),
+                )),
+                _ => None,
+            };
+            if let Some((left, right)) = parts {
+                builds.push(self.by_split(&opened, proof, goal, ctx));
+                self.name_parts(first, left, goal, ctx, builds, current)?;
+                fact = right;
+                continue;
+            }
+            let Prop::Exists { name, ty, body } = &opened else {
+                return fail(
+                    pattern.span,
+                    "E_PROOF_SHAPE",
+                    format!(
+                        "A tuple names the parts of an `and`, an `iff` or an `exists`, and this is `{}`.",
+                        pretty_prop(&fact)
+                    ),
+                    "Use cases for an `or`, or bind one name.",
+                );
+            };
+            let written = match first.kind {
+                K::PatternName => self.text(first),
+                K::PatternWildcard => "_",
+                _ => {
+                    return fail(
+                        first.span,
+                        "E_PROOF_SHAPE",
+                        "The first part of an `exists` is a value, which takes one name.",
+                        "Write `let (k, hk) := h`.",
+                    );
+                }
+            }
+            .to_owned();
+            let witness = if written == "_" {
+                self.fresh("w")
+            } else {
+                self.new_variable(&written, ctx, goal, current)
+            };
+            let (build, body) =
+                self.name_example((name, ty, body), (&written, witness), proof, goal, ctx);
+            builds.push(build);
+            fact = body;
+        }
+        self.name_parts(rest.next().unwrap(), fact, goal, ctx, builds, current)
+    }
+
+    fn tactic_let(
+        &mut self,
+        node: &Node,
+        args: &[Node],
+        mut goal: TacticGoal,
+        current: &mut Current,
+    ) -> Found<TacticGoal> {
+        let [pattern, proof] = args else {
+            return self.tactic_argument(node, "let needs names and a proof.");
+        };
+        let fact = self.infer(proof, &goal.ctx, current)?;
+        let proof = self.record.took();
+        let mut builds = vec![self.by_fact(&fact, proof, &goal.ctx)];
+        let target = goal.target.clone();
+        self.name_parts(pattern, fact, &target, &mut goal.ctx, &mut builds, current)?;
+        self.record.build = in_turn(builds);
+        Ok(goal)
+    }
+
+    /// `rw [h] at k`: the fact `k` is replaced by what the rules make of it.
+    fn rewrite_facts(
+        &mut self,
+        node: &Node,
+        rules: &Node,
+        place: &Node,
+        mut goal: TacticGoal,
+        current: &mut Current,
+    ) -> Found<TacticGoal> {
+        let mut steps = vec![];
+        for name in &place.children {
+            let written = self.text(name).to_owned();
+            let Some(index) = goal.ctx.hyps.iter().rposition(|(n, _)| *n == written) else {
+                return fail(
+                    name.span,
+                    "E_PROOF_UNKNOWN",
+                    format!("`{written}` is not a hypothesis."),
+                    "Name a fact from requires, intro, have, let or cases.",
+                );
+            };
+            let fact = goal.ctx.hyps[index].1.clone();
+            // A fact is no rule for itself: it would only become `x = x`.
+            let mut others = goal.ctx.clone();
+            others.hyps.remove(index);
+            let rewritten = self.rewrite(rules, &fact, &others, current)?;
+            self.defined_from(&rewritten, &fact, &goal.ctx, node.span)?;
+            let proof = self.held(&fact, &goal.ctx);
+            let proof = self.rewritten_fact(proof);
+            steps.push(self.by_fact(&rewritten, proof, &goal.ctx));
+            goal.ctx.hyps[index].1 = rewritten;
+        }
+        self.record.build = in_turn(steps);
+        Ok(goal)
+    }
+
     /// Constructor injectivity for `cases` on an equality. Names on one side
     /// are substituted; field pairs with no name on either side become new
     /// hypotheses; different constructors close the goal.
@@ -1749,10 +2170,13 @@ impl Kernel<'_> {
         // A folded numeral still stands for a Succ chain, so peel it like one.
         fn numeral_as_ctor(term: Term) -> Term {
             match term {
-                Term::Nat(n) if n > 0 => Term::Ctor {
-                    ty: "Nat".into(),
-                    case: "Succ".into(),
-                    args: vec![Term::Nat(n - 1)],
+                Term::Nat(n) => match n.pred() {
+                    None => Term::Nat(n),
+                    Some(below) => Term::Ctor {
+                        ty: "Nat".into(),
+                        case: "Succ".into(),
+                        args: vec![Term::Nat(below)],
+                    },
                 },
                 other => other,
             }
@@ -1835,6 +2259,7 @@ impl Kernel<'_> {
         }
         // Without a value the condition is neither true nor false.
         self.defined_term(&term, &goal.ctx, value.span)?;
+        self.record.build = self.by_truth(&term, &goal.target, &goal.ctx);
         let mut when_true = goal.clone();
         when_true
             .ctx
@@ -1877,8 +2302,11 @@ impl Kernel<'_> {
         // The theorem's own type variables, and the types this use gives them.
         let mut variables = Holes::new();
         let mut types = Holes::new();
+        let mut proof = Err(String::new());
         let mut rule = if projected {
-            self.infer(rule_node, &goal.ctx, current)?
+            let rule = self.infer(rule_node, &goal.ctx, current)?;
+            proof = self.record.took();
+            rule
         } else if let Some((_, prop)) = goal
             .ctx
             .hyps
@@ -1887,6 +2315,7 @@ impl Kernel<'_> {
             .find(|(n, _)| *n == callee)
             .cloned()
         {
+            proof = self.held(&prop, &goal.ctx);
             prop
         } else if let Some(theorem) = self.theorems.get(&callee).cloned() {
             if theorem.trusted_smt {
@@ -1978,6 +2407,16 @@ impl Kernel<'_> {
                 })
             {
                 self.defined_from(&goal.target, &rule, &goal.ctx, node.span)?;
+                if let Some(theorem) = &cited {
+                    let stated = theorem
+                        .statement
+                        .specialize_types(&variables)
+                        .resolve_types(&self.applied_holes(&variables, &types))
+                        .subst_prop(&supplied, &mut self.fresh);
+                    proof = self.stated(theorem, &supplied, &stated, &goal.ctx);
+                }
+                let proof = self.becomes(proof, &rule, &goal.target, &goal.ctx);
+                self.closed(proof);
                 return Ok(vec![]);
             }
         }
@@ -1994,11 +2433,13 @@ impl Kernel<'_> {
         }
         // A universal statement's binders are holes; peel them first so the
         // remaining conclusion can match the goal as a whole.
+        let mut uses = vec![];
         let mut peeling = rule.clone();
         loop {
             match peeling {
                 Prop::Forall { name, ty, body } => {
                     let (name, body) = self.open_hole(&name, &body);
+                    uses.push(Some(name.clone()));
                     holes.insert(name, ty);
                     peeling = body;
                 }
@@ -2036,14 +2477,17 @@ impl Kernel<'_> {
                 match rule {
                     Prop::Forall { name, ty, body } => {
                         let (name, body) = self.open_hole(&name, &body);
+                        uses.push(Some(name.clone()));
                         holes.insert(name, ty);
                         rule = body;
                     }
                     Prop::Implies(premise, conclusion) => {
+                        uses.push(None);
                         premises.push(*premise);
                         rule = *conclusion;
                     }
                     Prop::Not(inner) => {
+                        uses.push(None);
                         premises.push(*inner);
                         rule = Prop::False;
                     }
@@ -2198,6 +2642,19 @@ impl Kernel<'_> {
             ctx.hyps.push((String::new(), premise.target.clone()));
         }
         self.defined_from(&goal.target, &instance, &ctx, node.span)?;
+        if let Some(theorem) = &cited {
+            let stated = theorem
+                .statement
+                .specialize_types(&variables)
+                .resolve_types(&types)
+                .subst_prop(&binding, &mut self.fresh);
+            proof = self.stated(theorem, &binding, &stated, &goal.ctx);
+        }
+        let mut steps = vec![];
+        for name in uses {
+            steps.push(name.map(|name| (binding[&name].clone(), holes[&name].clone())));
+        }
+        self.record.build = self.by_applying(proof, steps, (&instance, &goal.target), &goal.ctx);
         Ok(goals)
     }
 
@@ -2245,6 +2702,17 @@ impl Kernel<'_> {
         }
         Ok(())
     }
+}
+
+/// One step from several that each leave one goal.
+fn in_turn(steps: Vec<Result<certify::Build, String>>) -> Result<certify::Build, String> {
+    let steps = steps.into_iter().collect::<Result<Vec<_>, _>>()?;
+    Ok(Box::new(move |mut parts| {
+        for step in steps.into_iter().rev() {
+            parts = vec![step(parts)?];
+        }
+        parts.pop().ok_or_else(|| "a step with no goal".into())
+    }))
 }
 
 /// The free variables of a proposition, respecting its own binders.

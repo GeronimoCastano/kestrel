@@ -175,7 +175,7 @@ contain the query, up to 500. A client that cancels a package-wide request with
 Hover inside a `by { ... }` block shows the goal state at the cursor. Each open
 goal lists its variables and hypotheses, then its target after `⊢`. A finished
 proof says `No goals. The proof is complete.` A proof that uses `sorry` says so,
-and so does a proof that relies on a solver result with no checked certificate.
+and so does a proof that relies on Z3 alone or that the proof kernel could not check.
 A name hover keeps its signature and documentation, then shows the goal state.
 
 The `kestrel/goals` request answers the fields of the daemon's `goals` op:

@@ -295,8 +295,8 @@ impl Kernel<'_> {
                 }
                 value
             }
-            Term::Nat(n) => Contract::Nat(*n),
-            Term::Int(n) => Contract::Int(*n),
+            Term::Nat(n) if let Some(n) = n.to_u64() => Contract::Nat(n),
+            Term::Int(n) if let Some(n) = n.to_i64() => Contract::Int(n),
             Term::Bool(b) => Contract::Bool(*b),
             Term::Call { function, args, .. } => Contract::Call(
                 function.clone(),

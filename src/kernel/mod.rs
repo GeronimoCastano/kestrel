@@ -8,8 +8,6 @@
 //! The logic is classical higher-order logic with type variables. It has three
 //! primitive connectives: equality, implication and `forall`. The others are
 //! ordinary definitions in `foundation`. A set is a function to `Prop`.
-// Nothing calls the kernel yet: the tactics still have to build its proofs.
-#![cfg_attr(not(test), expect(dead_code))]
 
 mod check;
 pub(crate) mod foundation;

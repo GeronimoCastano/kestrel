@@ -38,19 +38,6 @@ pub(super) fn cons(value: Term, rest: Term) -> Term {
 
 /// One defining equation, exposed only when its scrutinee has a known shape.
 pub(super) fn step(op: &str, args: &[Term]) -> Option<Term> {
-    if (op.starts_with("$list.") || op.starts_with("$option."))
-        && let Some(Term::If(condition, yes, no)) = args.first()
-    {
-        let mut yes_args = args.to_vec();
-        let mut no_args = args.to_vec();
-        yes_args[0] = *yes.clone();
-        no_args[0] = *no.clone();
-        return Some(Term::If(
-            condition.clone(),
-            Box::new(Term::Op(op.into(), yes_args)),
-            Box::new(Term::Op(op.into(), no_args)),
-        ));
-    }
     let Term::Ctor {
         ty,
         case,
@@ -80,9 +67,9 @@ pub(super) fn step(op: &str, args: &[Term]) -> Option<Term> {
                 Term::Op(op.into(), vec![p[1].clone(), right.clone()]),
             )
         }),
-        ("$list.length", [_]) if empty => Some(Term::Int(0)),
+        ("$list.length", [_]) if empty => Some(Term::int(0)),
         ("$list.length", [_]) => {
-            pair.map(|p| Term::Op("+".into(), vec![Term::Int(1), recurse(op, &p[1])]))
+            pair.map(|p| Term::Op("+".into(), vec![Term::int(1), recurse(op, &p[1])]))
         }
         ("$list.isEmpty", [_]) if empty => Some(Term::Bool(true)),
         ("$list.isEmpty", [_]) if pair.is_some() => Some(Term::Bool(false)),

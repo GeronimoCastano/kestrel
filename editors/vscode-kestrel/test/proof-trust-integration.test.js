@@ -16,7 +16,7 @@ const compiler = path.resolve(__dirname, '../../../target/release/kestrel');
 const daemon = new CheckDaemon(compiler, root);
 (async () => {
   try {
-    const text = 'theorem linear(n:Int):n+1>n by {smt}\ntheorem nonlinear(n:Int):n*n>=0 by {smt}\n';
+    const text = 'theorem linear(n:Int):n+1>n by {smt}\ntheorem nonlinear(n:Int):n*n!=2 requires h : n > 0 by {smt}\n';
     for (const [name, expected] of [['linear', false], ['nonlinear', true]]) {
       const start = text.indexOf(`theorem ${name}`);
       const offset = text.indexOf('smt', start) + 3;

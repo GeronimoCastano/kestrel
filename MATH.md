@@ -339,7 +339,8 @@ Once `addEq` is marked `@simp`, plain `simp` rewrites `add(a, b)` everywhere. A
 rule with assumptions is applied only where those assumptions hold.
 
 In a proof, `Int` is the integers and `Nat` the natural numbers, so neither
-theorem needs an overflow bound. Only a Nat subtraction below `Zero` and a
+theorem needs an overflow bound, and `2 ** 100 > 2 ** 99` is a statement like
+any other. Only a Nat subtraction below `Zero` and a
 division by zero stay undefined and need an assumption. The 64-bit limits come
 back in one place: a function that requires a theorem passes its facts to
 run-time code, so its callers must establish that theorem's assumptions.
@@ -349,6 +350,23 @@ the default rule set, or cite it as `simp [name]` for one proof. Put `←` befor
 a rule to use it from right to left: `rw [← h]` turns `x ∈ A` into `x ∈ s`
 when `h : s = A`, and `simp [← h]` does the same inside the simplifier.
 `testdata/language/rewrite.kes` is the runnable version.
+
+## What checks a proof
+
+Tactics, `simp`, `smt` and Z3 search for a proof. A separate kernel decides: it
+is a small part of the compiler that knows equality, implication and `forall`,
+and each theorem has to give it a complete list of steps. A mistake in a tactic
+can lose a proof. It cannot make a false statement pass.
+
+`kestrel check --trusted FILE` lists each theorem that rests on something else:
+
+| Reason | Meaning |
+|---|---|
+| `axiom`, `sorry` | The proof uses a statement nobody proved. |
+| `smt (unchecked solver result)` | Z3 answered, and the built-in arithmetic did not find a proof of its own. |
+| `not checked by the proof kernel (...)` | The proof uses a form the kernel cannot state yet, such as an enum with no cases. |
+
+A theorem that cites one of these is listed too.
 
 ## Axioms and examples
 
@@ -399,6 +417,8 @@ Lean users expect.
 | `exists w` | Proves `exists x, P` with the witness `w`. |
 | `byCases h : c` | Splits the proof on a Bool condition: `h : c = true` in the first goal, `h : c = false` in the second. The condition must have a value. |
 | `cases h` | Splits an `and`, `or`, `iff` or `exists` hypothesis. The new names come from the split fact: `cases h3` on an `and` adds `h3l` and `h3r`; `or` gives two goals, one with `h3l` and one with `h3r`; `iff` adds `h3mp` and `h3mpr`; `exists` adds `h3w`. `cases h` still gives `hl`, `hr`, `hmp`/`hmpr` and `hw`. |
+| `cases h { Left(hp) => { ... } Right(hq) => { ... } }` | Proves both sides of an `or`, each with its own name for what holds. |
+| `let (a, b) := h` | Names the two sides of an `and` or an `iff`. For an `exists`, `let (k, hk) := h` names a value `k` that works and the fact `hk` about it. Tuples nest, a longer one takes more parts, as in `let (k, hp, hq) := h`, and `_` skips a part. |
 | `cases n { ... }` | Splits a `Nat` or enum into one tactic block per constructor. |
 | `induction n { ... }` | Splits a value and adds one hypothesis per direct recursive field. Write `Succ(k) ih => { ... }` or `Add(a, b) iha ihb => { ... }`. |
 | `induction n generalizing m { ... }` | Lets `ih` hold for every `m`. Each case starts with `intro m`. |
@@ -406,6 +426,7 @@ Lean users expect.
 | `calc a = b := p` | Chains equalities, one line for each step. A later line starts with `_ = c := q`. |
 | `simp` / `simp [rules]` | Rewrites with `@simp` theorems, named theorems, local equalities and `↔` facts, then closes the goal. It handles equality goals and logical goals, and closes by a hypothesis when the rewritten goal matches one. A rule written `← h` is used from right to left. |
 | `rw [rules]` | Rewrites the goal with equalities and `↔` facts, without requiring it to close. A rule written `← h` is used from right to left. |
+| `rw [rules] at k` | Rewrites the assumption `k` instead of the goal. `at k, l` rewrites several. |
 | `have h := p` | Adds a checked local proof and infers its statement from `p`. |
 | `have h : P := p` | Adds a checked local proof with an explicit statement. |
 | `have h : P by { ... }` | Proves `P` in a nested script and adds it as a hypothesis. |
@@ -416,7 +437,7 @@ Lean users expect.
 | `rfl` | Closes an equality or an iff whose sides reduce to the same term. |
 | `decide` | Computes a closed proposition. |
 | `trivial` | Tries reflexivity, `true`, a hypothesis and structural conjunction/disjunction. |
-| `smt` | Discharges a quantifier-free integer arithmetic goal with Z3; the kernel checks supported linear certificates. `kestrel check --trusted FILE` lists remaining solver results and admitted proofs. It rejects a counterexample and a Nat subtraction that may go below zero. Int and Nat have no upper limit in a proof. |
+| `smt` | Proves a goal about whole numbers from the assumptions: `+`, `-`, `*`, `/`, `%`, comparisons, Bool logic and `if`. The proof kernel checks its answer. Z3 is asked only when the built-in arithmetic does not find a proof, and `kestrel check --trusted FILE` lists a result that rests on Z3 alone. It rejects a goal with a counterexample and a Nat subtraction that may go below zero. |
 | `sorry` | Closes the goal with an admitted proof and a warning. |
 | `skip` | Does nothing. |
 | `done` | Fails unless every goal is closed. |
@@ -469,12 +490,13 @@ rule. `rfl` introduces an equality, and `false` has no introduction rule.
 ```kestrel
 theorem fromExists(n : Nat) : (exists m : Nat, m = m) -> n = n by {
     intro h
-    cases h          // hw : w = w for a fresh w
+    let (k, hk) := h     // k : Nat and hk : k = k
     rfl
 }
 ```
 
-`cases` on `exists` introduces a fresh witness. `cases` on `and` names its two
+`let` chooses the names. `cases h` does the same and invents them: on `exists`
+it introduces a fresh witness. `cases` on `and` names its two
 parts after the fact: `cases h` gives `hl` and `hr`, and `cases h3` gives `h3l`
 and `h3r`. `cases` on `or` produces two goals, one with `<name>l` and one with `<name>r`.
 

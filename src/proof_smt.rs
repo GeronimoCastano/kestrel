@@ -50,9 +50,9 @@ fn and(parts: &[String]) -> String {
         _ => format!("(and {})", parts.join(" ")),
     }
 }
-fn number(n: i128) -> String {
-    if n < 0 {
-        format!("(- {})", -n)
+fn number(n: &Integer) -> String {
+    if n.is_negative() {
+        format!("(- {})", n.size())
     } else {
         n.to_string()
     }
@@ -61,6 +61,8 @@ fn number(n: i128) -> String {
 struct Encoder<'a> {
     ctx: &'a Context,
     math: bool,
+    /// It holds a subtraction or a division that has no value for some input.
+    partial: bool,
     vars: BTreeMap<String, (String, Sort)>,
     fuel: usize,
     span: Span,
@@ -217,6 +219,7 @@ impl Encoder<'_> {
             fuel: 4096,
             fresh: 0,
             nesting: 0,
+            bounded: !self.math,
         };
         let reduced = reducer.whnf(original);
         if &reduced != original {
@@ -268,7 +271,7 @@ impl Encoder<'_> {
                 self.vars.insert(name.clone(), (text.clone(), sort));
                 Ok(value(text, sort))
             }
-            Term::Int(n) => Ok(value(number(i128::from(*n)), Sort::Int)),
+            Term::Int(n) => Ok(value(number(n), Sort::Int)),
             Term::Nat(n) => Ok(value(n.to_string(), Sort::Nat)),
             Term::Bool(b) => Ok(value(b.to_string(), Sort::Bool)),
             Term::Ctor { ty, case, args } if ty == "Nat" && case == "Succ" && args.len() == 1 => {
@@ -343,16 +346,16 @@ impl Encoder<'_> {
         // `x ** k` with a small literal k is k multiplications.
         if op == "**"
             && let Term::Int(power) = b
-            && (0..=8).contains(power)
+            && let Some(power) = power.to_i64().filter(|n| (0..=8).contains(n))
         {
             let base = self.term(a, depth)?;
             if base.sort != Sort::Int {
                 return self.unsupported();
             }
-            let text = if *power == 0 {
+            let text = if power == 0 {
                 "1".to_owned()
             } else {
-                format!("(* {})", vec![base.text.clone(); *power as usize].join(" "))
+                format!("(* {})", vec![base.text.clone(); power as usize].join(" "))
             };
             let mut checks = base.checks;
             checks.push(Sort::Int.bounds(&text, self.math));
@@ -371,6 +374,7 @@ impl Encoder<'_> {
         // the dividend, as at run time; SMT-LIB's div and mod round down, so negative operands
         // are mirrored. Nat operands are never negative.
         if matches!(op, "/" | "%") && a.sort != Sort::Bool {
+            self.partial = true;
             let (x, y) = (a.text.clone(), b.text.clone());
             let quotient = if a.sort == Sort::Nat {
                 format!("(div {x} {y})")
@@ -415,6 +419,7 @@ impl Encoder<'_> {
         }
         let text = format!("({operator} {} {})", a.text, b.text);
         let arithmetic = matches!(op, "+" | "-" | "*");
+        self.partial |= op == "-" && a.sort == Sort::Nat;
         if arithmetic {
             a.checks.push(a.sort.bounds(&text, self.math));
         }
@@ -493,7 +498,7 @@ impl Kernel<'_> {
         node: &Node,
         goal: &Prop,
         ctx: &Context,
-    ) -> Found<()> {
+    ) -> Found<certify::Evidence> {
         // Preserve evaluated arithmetic. Unfolding can discard an unused let
         // whose checked operation would trap; this backend does not establish
         // definedness of function bodies.
@@ -503,6 +508,7 @@ impl Kernel<'_> {
         let mut encoder = Encoder {
             ctx,
             math,
+            partial: false,
             vars: BTreeMap::new(),
             fuel: 4096,
             span: node.span,
@@ -525,15 +531,33 @@ impl Kernel<'_> {
             }
         }
         let witness_count = assumptions.len();
-        for hyp in hyps {
-            let hyp = encoder.prop(&hyp, 0)?;
-            defined.extend(hyp.checks);
-            assumptions.push(hyp.text);
+        // A fact that is not arithmetic, such as `p(n)`, cannot help here. Doing
+        // without it is safe: the goal must follow from the others.
+        let mut unread = vec![];
+        for (hyp, (name, _)) in hyps.iter().zip(&ctx.hyps) {
+            if let Ok(hyp) = encoder.prop(hyp, 0) {
+                defined.extend(hyp.checks);
+                assumptions.push(hyp.text);
+            } else {
+                unread.push(format!("`{name}`"));
+                assumptions.push("true".into());
+            }
+        }
+        // The kernel's own arithmetic settles most goals faster than a solver
+        // answers, and nothing has to be trusted. A subtraction or division
+        // that may have no value still goes to the solver, which reports it.
+        let total = math && !encoder.partial;
+        let vars = encoder.vars;
+        if total {
+            let found = self.by_arithmetic(kernel_goal, ctx, false);
+            if found.is_ok() {
+                return Ok(found);
+            }
         }
         let mut query = format!(
             "(set-logic QF_NIA)\n(set-option :produce-unsat-cores true)\n(set-option :timeout {TIMEOUT_MS})\n"
         );
-        for (name, sort) in encoder.vars.values() {
+        for (name, sort) in vars.values() {
             query.push_str(&format!(
                 "(declare-const {name} {})\n(assert (! {} :named bound_{name}))\n",
                 if *sort == Sort::Bool { "Bool" } else { "Int" },
@@ -556,36 +580,59 @@ impl Kernel<'_> {
         let executable = std::env::var_os("KESTREL_Z3")
             .or_else(|| crate::paths::bundled("z3").map(Into::into))
             .unwrap_or_else(|| "z3".into());
+        let hint = |usual: &str| match unread.is_empty() {
+            true => usual.to_owned(),
+            false => format!(
+                "{usual} smt did without {}, which is not arithmetic.",
+                unread.join(", ")
+            ),
+        };
         match solver(
             Path::new(&executable),
             &query,
             Duration::from_millis(TIMEOUT_MS + 1000),
         ) {
+            Ok(true) if math => {
+                let found = self.by_arithmetic(kernel_goal, ctx, true);
+                self.smt_trusted
+                    .set(self.smt_trusted.get() || found.is_err());
+                Ok(found)
+            }
             Ok(true) => {
                 let core = unsat_core(Path::new(&executable), &query);
                 if !linear::checked(kernel_goal, ctx, math, core.as_ref()) {
                     self.smt_trusted.set(true);
                 }
-                Ok(())
+                Ok(Err("it keeps the bounds of a running program".into()))
             }
             Ok(false) if math => fail(
                 node.span,
                 "E_PROOF_SMT_FAILED",
                 "smt found a counterexample, a Nat subtraction that may go below zero, or a division that may divide by zero.",
-                "Add the missing assumption or use an explicit proof.",
+                &hint("Add the missing assumption or use an explicit proof."),
             ),
             Ok(false) => fail(
                 node.span,
                 "E_PROOF_SMT_FAILED",
                 "smt found a counterexample or an arithmetic operation that may overflow or go below zero.",
-                "Add the required bounds or use an explicit proof; arithmetic must remain defined on this path.",
+                &hint(
+                    "Add the required bounds or use an explicit proof; arithmetic must remain defined on this path.",
+                ),
             ),
-            Err(message) => fail(
-                node.span,
-                "E_PROOF_SOLVER",
-                message,
-                "Install Z3 or set KESTREL_Z3 to its executable; use an explicit proof when the solver cannot decide.",
-            ),
+            Err(message) => {
+                if total {
+                    let found = self.by_arithmetic(kernel_goal, ctx, true);
+                    if found.is_ok() {
+                        return Ok(found);
+                    }
+                }
+                fail(
+                    node.span,
+                    "E_PROOF_SOLVER",
+                    message,
+                    "Install Z3 or set KESTREL_Z3 to its executable; use an explicit proof when the solver cannot decide.",
+                )
+            }
         }
     }
 }

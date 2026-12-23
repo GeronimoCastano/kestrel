@@ -1670,6 +1670,10 @@ fn goal_markdown(state: &Value) -> Option<String> {
     let complete = state["complete"].as_bool().unwrap_or_default();
     let admitted = state["admitted"].as_bool().unwrap_or_default();
     let trusted = state["trusted"].as_bool().unwrap_or_default();
+    let unchecked = state["trustReasons"].as_array().is_some_and(|reasons| {
+        let mut reasons = reasons.iter().filter_map(Value::as_str);
+        reasons.any(|reason| reason.starts_with(crate::proof::UNCHECKED))
+    });
     let mut parts = vec![];
     if let Some(error) = state["error"].as_str() {
         parts.push(error.to_owned());
@@ -1698,13 +1702,15 @@ fn goal_markdown(state: &Value) -> Option<String> {
         parts.push(if admitted {
             "No goals, but this proof uses `sorry`. It cannot discharge a function requirement."
                 .to_owned()
+        } else if unchecked {
+            "No goals, but the proof kernel could not check this proof. See `kestrel check --trusted`.".to_owned()
         } else if trusted {
             "No goals. This proof relies on a solver result without an independently checked certificate. See `kestrel check --trusted`.".to_owned()
         } else {
             "No goals. The proof is complete.".to_owned()
         });
     }
-    if trusted && !complete {
+    if trusted && !unchecked && !complete {
         parts.push(
             "This theorem relies on a trusted SMT result. See `kestrel check --trusted`."
                 .to_owned(),

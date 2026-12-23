@@ -74,7 +74,7 @@ public theorem mirrorTwice(t : Tree) : mirror(mirror(t)) = t by {
     .to_owned();
     let with_solver = Command::new("z3").arg("--version").output().is_ok();
     if with_solver {
-        shapes.push_str("public theorem linear(n : Int) : n + 1 > n { smt }\npublic theorem nonlinear(n : Int) : n * n >= 0 { smt }\n");
+        shapes.push_str("public theorem linear(n : Int) : n + 1 > n { smt }\npublic theorem nonlinear(n : Int) : n * n != 2 requires h : n > 0 { smt }\n");
     }
     fs::write(upstream.join("shapes.kes"), shapes).unwrap();
     git(&upstream, &["init", "--quiet"]);

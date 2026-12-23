@@ -1978,6 +1978,32 @@ fn definition_and_references_follow_theorems_and_hypotheses_into_proofs() {
 }
 
 #[test]
+fn definition_follows_the_names_a_proof_gives_to_parts_of_a_fact() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "parts.kes");
+    let text = "theorem parts(p q : Nat -> Prop, h : (exists n : Nat, p(n) and q(n)) or q(0)) : exists n : Nat, q(n) by {\n    cases h {\n        Left(both) => {\n            let (n, _, hq) := both\n            exists n\n            exact hq\n        }\n        Right(hq) => { exists 0; exact hq }\n    }\n}\n\ntheorem place(a b : Nat, h : a = b, k : a = 5) : b = 5 by {\n    rw [h] at k\n    exact k\n}\n";
+    client.open(&uri, text);
+    let mut id = 1;
+    let mut definition = |needle: &str, offset: usize| {
+        id += 1;
+        let response = client.request(
+            id,
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": position(text, needle, offset)}),
+        );
+        start(&response["result"][0])
+    };
+    assert_eq!(definition(":= both", 3), (2, 13));
+    assert_eq!(definition("exists n\n", 7), (3, 17));
+    assert_eq!(definition("exact hq\n", 6), (3, 23));
+    assert_eq!(definition("exact hq }", 6), (7, 14));
+    assert_eq!(definition("at k", 3), (11, 36));
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn definition_goes_to_the_overload_a_call_chose() {
     let directory = root();
     let mut client = Client::start(directory.path());

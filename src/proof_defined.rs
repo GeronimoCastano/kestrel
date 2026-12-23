@@ -39,6 +39,14 @@ impl Range {
             },
         )
     }
+    /// A numeral too large to hold still has a sign.
+    fn integer(n: &Integer) -> Self {
+        match n.to_i128() {
+            Some(n) if n > OPEN_LOW && n < OPEN_HIGH => Self::point(n),
+            _ if n.is_negative() => Self(OPEN_LOW, -1),
+            _ => Self(1, OPEN_HIGH),
+        }
+    }
     /// A bound too large to hold counts as no bound.
     fn add(self, other: Self) -> Self {
         let low = if self.0 == OPEN_LOW || other.0 == OPEN_LOW {
@@ -223,8 +231,8 @@ impl<'a, 'p> Verifier<'a, 'p> {
         }
         let r = |t| self.range(t, depth + 1);
         let base = match term {
-            Term::Int(n) => Some(Range::point((*n).into())),
-            Term::Nat(n) => Some(Range::point((*n).into())),
+            Term::Int(n) => Some(Range::integer(n)),
+            Term::Nat(n) => Some(Range::integer(&n.clone().into())),
             Term::Bool(b) => Some(Range::point(i128::from(*b))),
             Term::Ctor { ty, case, args } if ty == "Nat" && case == "Succ" => {
                 r(&args[0]).map(|range| range.add(Range::point(1)))
@@ -522,12 +530,12 @@ impl<'a, 'p> Verifier<'a, 'p> {
             match self.kernel.term_type(term, &self.ctx) {
                 Type::Named(n, _) if n == "Int" => {
                     if let Ok(n) = i64::try_from(lo) {
-                        return Term::Int(n);
+                        return Term::int(n);
                     }
                 }
                 Type::Named(n, _) if n == "Nat" => {
                     if let Ok(n) = u64::try_from(lo) {
-                        return Term::Nat(n);
+                        return Term::nat(n);
                     }
                 }
                 _ => {}
@@ -551,6 +559,17 @@ impl<'a, 'p> Verifier<'a, 'p> {
             return Ok(());
         }
         match term {
+            // A running program has no number past 64 bits.
+            Term::Int(_) | Term::Nat(_)
+                if self.kernel.runtime_bounds.get()
+                    && match term {
+                        Term::Nat(n) => n.to_u64().is_none(),
+                        Term::Int(n) => n.to_i64().is_none(),
+                        _ => false,
+                    } =>
+            {
+                return self.error(term);
+            }
             Term::Var(_) | Term::Int(_) | Term::Nat(_) | Term::Bool(_) => {}
             Term::Lam(params, body) => {
                 let mut body = body.as_ref().clone();
@@ -908,7 +927,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                     fields.push(self.shape(sub, field, ctx)?);
                 }
                 if id == "Nat" && case == "Zero" {
-                    return Some(Term::Nat(0));
+                    return Some(Term::nat(0));
                 }
                 Some(self.kernel.ctor(id, case, fields))
             }
@@ -974,7 +993,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
     fn not_zero(&self, term: &Term) -> bool {
         let reducer = || self.kernel.reducer();
         let term = reducer().nf(term);
-        let zero = |t: &Term| matches!(reducer().nf(t), Term::Int(0) | Term::Nat(0));
+        let zero = |t: &Term| reducer().nf(t).is_zero();
         let pair = |a: &Term, b: &Term| {
             zero(b) && reducer().nf(a) == term || zero(a) && reducer().nf(b) == term
         };

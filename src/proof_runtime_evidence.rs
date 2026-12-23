@@ -131,6 +131,8 @@ fn check_evidence(
             presupposes: false,
             admitted: false,
             trusted_smt: false,
+            fact: None,
+            unchecked: None,
         },
     };
     kernel.runtime_bounds.set(true);
@@ -249,8 +251,8 @@ impl Kernel<'_> {
 
     fn runtime_term(&mut self, value: &Contract, scope: &Scope) -> Option<(Term, Type)> {
         Some(match value {
-            Contract::Int(n) => (Term::Int(*n), Type::named("Int")),
-            Contract::Nat(n) => (Term::Nat(*n), nat()),
+            Contract::Int(n) => (Term::int(*n), Type::named("Int")),
+            Contract::Nat(n) => (Term::nat(*n), nat()),
             Contract::Bool(b) => (Term::Bool(*b), Type::named("Bool")),
             Contract::Name(name) => {
                 let (_, term, ty) = scope.get(name)?;

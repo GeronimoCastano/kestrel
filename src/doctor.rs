@@ -699,7 +699,7 @@ fn z3_check(environment: &Environment, probe: &dyn Probe) -> Check {
                 return warning(
                     "z3",
                     format!(
-                        "KESTREL_Z3 names {}, which is not a file and not on PATH, so `smt` proofs will fail",
+                        "KESTREL_Z3 names {}, which is not a file and not on PATH, so some `smt` proofs will fail",
                         Path::new(value).display()
                     ),
                     z3_fix(environment),
@@ -713,7 +713,7 @@ fn z3_check(environment: &Environment, probe: &dyn Probe) -> Check {
     } else {
         return warning(
             "z3",
-            "not found, so `smt` proofs will fail".into(),
+            "not found, so some `smt` proofs will fail".into(),
             z3_install(environment),
         );
     };
@@ -1373,7 +1373,7 @@ mod tests {
         let report = diagnose(&environment, &Fake::working());
         assert!(report.healthy());
         assert_eq!(status(&report, "z3"), Status::Warn);
-        assert!(report.render().contains("`smt` proofs will fail"));
+        assert!(report.render().contains("some `smt` proofs will fail"));
     }
 
     #[test]

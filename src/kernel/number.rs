@@ -22,10 +22,30 @@ impl Natural {
         if text.is_empty() {
             return None;
         }
+        Self::in_base(text, 10)
+    }
+
+    pub fn in_base(text: &str, base: u32) -> Option<Self> {
         text.chars().try_fold(Self::default(), |value, c| {
-            let digit = c.to_digit(10)?;
-            Some(value.scale(10, digit))
+            Some(value.scale(base, c.to_digit(base)?))
         })
+    }
+
+    pub fn bits(&self) -> u64 {
+        let top = self.0.last().map_or(0, |digit| 32 - digit.leading_zeros());
+        (self.0.len() as u64).saturating_sub(1) * 32 + u64::from(top)
+    }
+
+    /// The value, when it fits.
+    pub fn to_u128(&self) -> Option<u128> {
+        (self.0.len() <= 4).then(|| {
+            let digits = self.0.iter().rev();
+            digits.fold(0, |value, digit| value << 32 | u128::from(*digit))
+        })
+    }
+
+    pub fn to_u64(&self) -> Option<u64> {
+        self.to_u128().and_then(|n| u64::try_from(n).ok())
     }
 
     /// `self * factor + extra`.

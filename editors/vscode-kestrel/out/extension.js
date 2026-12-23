@@ -1695,11 +1695,13 @@ function proofStateHtml(state, settings) {
   const complete = Boolean(state && state.complete);
   const admitted = Boolean(state && state.admitted);
   const trusted = Boolean(state && state.trusted);
+  const unchecked = Boolean(state && (state.trustReasons || []).some((reason) => reason.startsWith('not checked by the proof kernel')));
   const error = state && state.error;
   const count = goals.length;
   const badge = complete
     ? (admitted
       ? '<span class="badge admitted">sorry</span>'
+      : unchecked ? '<span class="badge admitted">not checked</span>'
       : trusted ? '<span class="badge admitted">trusted SMT</span>' : '<span class="badge complete">proved</span>')
     : `<span class="badge">${count === 1 ? '1 goal' : `${count} goals`}</span>`;
   let body = '';
@@ -1716,7 +1718,7 @@ function proofStateHtml(state, settings) {
   } else {
     if (state && state.stale) body += `<div class="stale-note">Showing the last proof state. The current text has a parse error.</div>`;
     if (error) body += `<div class="error">${escapeHtml(error)}</div>`;
-    if (trusted && !complete) body += `<div class="admitted-note">This theorem relies on a trusted SMT result. See <code>kestrel check --trusted</code>.</div>`;
+    if (trusted && !unchecked && !complete) body += `<div class="admitted-note">This theorem relies on a trusted SMT result. See <code>kestrel check --trusted</code>.</div>`;
     if (cases.length) {
       body += `<div class="cases"><div class="cases-head">Cases</div>${cases.map((branch, index) =>
         `<button class="case${branch.active ? ' active' : ''}" data-line="${branch.line}" data-column="${branch.column}">
@@ -1727,6 +1729,7 @@ function proofStateHtml(state, settings) {
     }
     if (!count) {
       if (complete && admitted) body += `<div class="admitted-note">No goals, but this proof uses <code>sorry</code>. It cannot discharge a function requirement.</div>`;
+      else if (complete && unchecked) body += `<div class="admitted-note">No goals, but the proof kernel could not check this proof. See <code>kestrel check --trusted</code>.</div>`;
       else if (complete && trusted) body += `<div class="admitted-note">No goals. This proof relies on a solver result without an independently checked certificate. See <code>kestrel check --trusted</code>.</div>`;
       else if (complete) body += `<div class="qed">No goals. The proof is complete.</div>`;
     } else {

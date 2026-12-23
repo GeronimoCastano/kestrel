@@ -210,8 +210,8 @@ impl Reader<'_> {
             return None;
         }
         match term {
-            Term::Int(n) => self.literal(Number::Int, i128::from(*n)),
-            Term::Nat(n) => self.literal(Number::Nat, i128::from(*n)),
+            Term::Int(n) => self.literal(Number::Int, n.to_i128()?),
+            Term::Nat(n) => self.literal(Number::Nat, Integer::from(n.clone()).to_i128()?),
             Term::Bool(b) => Some(Expression {
                 value: Value::Boolean(Formula::Constant(*b)),
                 defined: Formula::Constant(true),
@@ -659,19 +659,19 @@ mod tests {
     fn linear_proofs_preserve_natural_underflow_and_boolean_paths() {
         let ctx = context("n", "Nat");
         let n = Term::Var("n".into());
-        let subtraction = op("-", n.clone(), Term::Nat(1));
+        let subtraction = op("-", n.clone(), Term::nat(1));
         let goal = Prop::Eq(subtraction.clone(), subtraction.clone());
         assert!(!checked(&goal, &ctx, true, None));
         let mut bounded = ctx.clone();
         bounded.hyps.push((
             "positive".into(),
-            Prop::Holds(op(">", n.clone(), Term::Nat(0))),
+            Prop::Holds(op(">", n.clone(), Term::nat(0))),
         ));
         assert!(checked(&goal, &bounded, true, None));
         let safe = Prop::Holds(op(
             "||",
-            op("==", n.clone(), Term::Nat(0)),
-            op(">=", subtraction, Term::Nat(0)),
+            op("==", n.clone(), Term::nat(0)),
+            op(">=", subtraction, Term::nat(0)),
         ));
         assert!(checked(&safe, &ctx, true, None));
         let ctx = context("b", "Bool");
@@ -703,13 +703,13 @@ mod tests {
                     Prop::Holds(op(
                         "<=",
                         x.clone(),
-                        op("+", y.clone(), Term::Int(assumption)),
+                        op("+", y.clone(), Term::int(assumption)),
                     )),
                 ));
                 let goal = Prop::Holds(op(
                     "<=",
                     x.clone(),
-                    op("+", y.clone(), Term::Int(conclusion)),
+                    op("+", y.clone(), Term::int(conclusion)),
                 ));
                 assert_eq!(checked(&goal, &ctx, true, None), assumption <= conclusion);
             }

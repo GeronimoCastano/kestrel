@@ -184,6 +184,8 @@ pub enum SyntaxKind {
     TacticScript,
     /// One tactic invocation; its first child is the keyword.
     Tactic,
+    /// The facts that `rw [h] at k` changes.
+    TacticPlace,
     /// A `{ ... }` block of tactics, used by repeat, try and proof branches.
     TacticBlock,
     /// One `pattern => { ... }` branch of a tactic-level cases or induction.

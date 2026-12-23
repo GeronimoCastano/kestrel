@@ -141,6 +141,11 @@ assert(trusted.includes('trusted SMT'));
 assert(trusted.includes('without an independently checked certificate'));
 assert(!trusted.includes('badge complete'));
 
+const unchecked = proofStateHtml({ theorem: 'none', goals: [], complete: true, trusted: true, trustReasons: ['not checked by the proof kernel (`Empty` has no cases)'] });
+assert(unchecked.includes('not checked'));
+assert(!unchecked.includes('trusted SMT'));
+assert(!unchecked.includes('badge complete'));
+
 
 // Math mode draws each proposition as an inline SVG. The printed proposition
 // stays in the drawing's label, and the setting is opt-in, so the default panel

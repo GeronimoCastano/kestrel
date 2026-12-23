@@ -15,6 +15,7 @@ use crate::{
     syntax::{Node, SyntaxKind as K},
     types::Type,
 };
+use number::{Integer, Natural};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -24,10 +25,14 @@ use std::{
 mod admission;
 #[path = "proof_bounds.rs"]
 mod bounds;
+#[path = "proof_certify.rs"]
+mod certify;
 #[path = "proof_class_bindings.rs"]
 mod class_bindings;
 #[path = "proof_defined.rs"]
 mod definedness;
+#[path = "proof_evidence.rs"]
+mod evidence;
 #[path = "proof_types.rs"]
 pub(crate) mod generic;
 #[path = "proof_linear.rs"]
@@ -40,8 +45,16 @@ pub(crate) use runtime_evidence::{check_runtime_evidence, runtime_theorem};
 #[path = "proof_project.rs"]
 mod project_dispatch;
 pub(crate) use project_dispatch::check_project_dispatches;
+#[path = "proof_arith.rs"]
+mod arith;
+#[path = "proof_number.rs"]
+pub(crate) mod number;
 #[path = "proof_requirements.rs"]
 mod requirements;
+#[path = "proof_ring.rs"]
+mod ring;
+#[path = "proof_rules.rs"]
+mod rules;
 #[path = "proof_simp.rs"]
 mod simplification;
 #[path = "proof_smt.rs"]
@@ -84,8 +97,8 @@ const NUMERAL_EXPANSION_LIMIT: u64 = 1024;
 pub(crate) enum Term {
     Var(String),
     /// A Nat numeral; also the normal form of any closed Nat.
-    Nat(u64),
-    Int(i64),
+    Nat(Natural),
+    Int(Integer),
     Bool(bool),
     Ctor {
         ty: String,
@@ -1336,6 +1349,8 @@ pub(crate) struct Definitions {
     functions: Table<Definition>,
     opaque: Table<String>,
     theorems: Table<Exported>,
+    /// What the small kernel has checked, for the modules that import this one.
+    theory: Option<Arc<crate::kernel::Theory>>,
 }
 impl Definitions {
     pub fn extend(&mut self, other: &Self) {
@@ -1344,6 +1359,16 @@ impl Definitions {
         self.functions.extend(&other.functions);
         self.opaque.extend(&other.opaque);
         self.theorems.extend(&other.theorems);
+        let Some(theirs) = &other.theory else { return };
+        match &mut self.theory {
+            None => self.theory = Some(theirs.clone()),
+            Some(ours) if Arc::ptr_eq(ours, theirs) => {}
+            // Each shared name has one meaning, so a clash is a fault in the
+            // certifier. The theorems of that import then count as unchecked.
+            Some(ours) => {
+                let _ = Arc::make_mut(ours).merge(theirs);
+            }
+        }
     }
     pub(crate) fn hide_cycle_files(&mut self, files: &BTreeSet<String>) {
         for id in self
@@ -1375,6 +1400,8 @@ pub(crate) struct Reducer<'a> {
     pub fuel: usize,
     pub fresh: usize,
     nesting: usize,
+    /// Arithmetic keeps the 64 bits of a running program.
+    bounded: bool,
 }
 
 /// One reduction step: a finished term, or the next one to reduce. `unfolded`
@@ -1395,6 +1422,25 @@ fn is_value(t: &Term) -> bool {
             | Term::Lam(..)
             | Term::Prop(..)
     )
+}
+
+impl Term {
+    pub(crate) fn nat(n: u64) -> Self {
+        Self::Nat(n.into())
+    }
+
+    pub(crate) fn int(n: i64) -> Self {
+        Self::Int(n.into())
+    }
+
+    /// Whether this is the numeral zero.
+    pub(crate) fn is_zero(&self) -> bool {
+        match self {
+            Self::Nat(n) => n.is_zero(),
+            Self::Int(n) => n.is_zero(),
+            _ => false,
+        }
+    }
 }
 
 impl Reducer<'_> {
@@ -1512,9 +1558,9 @@ impl Reducer<'_> {
         Step::Done(match t {
             Term::Ctor { ty, case, args } if ty == "Nat" => {
                 match (case.as_str(), args.as_slice()) {
-                    ("Zero", []) => Term::Nat(0),
+                    ("Zero", []) => Term::nat(0),
                     ("Succ", [inner]) => match self.whnf(inner) {
-                        Term::Nat(n) if n < u64::MAX => Term::Nat(n + 1),
+                        Term::Nat(n) => Term::Nat(n.succ()),
                         inner => Term::Ctor {
                             ty: ty.clone(),
                             case: case.clone(),
@@ -1589,7 +1635,7 @@ impl Reducer<'_> {
                 let args = args.iter().map(|a| self.whnf(a)).collect::<Vec<_>>();
                 if let Some(term) = sequences::step(op, &args) {
                     return next(term);
-                } else if let Some(value) = compute(op, &args) {
+                } else if let Some(value) = compute(op, &args, self.bounded) {
                     value
                 } else if let Some(term) = nat_step(op, &args) {
                     // The order rules produce a smaller comparison, so drive the
@@ -1689,20 +1735,23 @@ impl Reducer<'_> {
             } => {
                 let value = self.whnf(value);
                 let number = match &value {
-                    Term::Int(n) => *n,
-                    Term::Nat(n) => i64::try_from(*n).ok()?,
+                    Term::Int(n) => n.clone(),
+                    Term::Nat(n) => n.clone().into(),
                     _ => return None,
                 };
                 Some(
-                    (*low <= number && (number < *high || *inclusive && number == *high))
-                        .then(BTreeMap::new),
+                    (Integer::from(*low) <= number
+                        && (number < (*high).into() || *inclusive && number == (*high).into()))
+                    .then(BTreeMap::new),
                 )
             }
             Pat::Ctor(case, pats) => {
                 let value = self.whnf(value);
                 let (found, args) = match &value {
-                    Term::Nat(0) => ("Zero".to_owned(), vec![]),
-                    Term::Nat(n) => ("Succ".to_owned(), vec![Term::Nat(n - 1)]),
+                    Term::Nat(n) => match n.pred() {
+                        None => ("Zero".to_owned(), vec![]),
+                        Some(below) => ("Succ".to_owned(), vec![Term::Nat(below)]),
+                    },
                     Term::Bool(b) => (b.to_string(), vec![]),
                     Term::Ctor { case, args, .. } => (case.clone(), args.clone()),
                     _ => return None,
@@ -1734,9 +1783,9 @@ impl Reducer<'_> {
                 (Term::Bool(a), Term::Bool(b)) => return Some(*a == b),
                 (Term::Nat(n), Term::Ctor { ty, case, mut args }) if ty == "Nat" => {
                     let Some(inner) = args.pop().filter(|_| case == "Succ") else {
-                        return Some(*n == 0);
+                        return Some(n.is_zero());
                     };
-                    let Some(below) = n.checked_sub(1) else {
+                    let Some(below) = n.pred() else {
                         return Some(false);
                     };
                     literal = Term::Nat(below);
@@ -1883,24 +1932,30 @@ impl Reducer<'_> {
     }
 }
 
-/// Arithmetic and comparisons on literal arguments. Int arithmetic that would
-/// overflow stays unreduced, matching the run-time stop.
-fn compute(op: &str, args: &[Term]) -> Option<Term> {
+/// Arithmetic and comparisons on literal arguments. A division by zero stays
+/// unreduced, and so does a result past 64 bits when `bounded` asks for what a
+/// running program does.
+fn compute(op: &str, args: &[Term], bounded: bool) -> Option<Term> {
+    let int = |n: Integer| (!bounded || n.to_i64().is_some()).then_some(Term::Int(n));
+    let nat = |n: Natural| (!bounded || n.to_u64().is_some()).then_some(Term::Nat(n));
     Some(match (op, args) {
         ("!", [Term::Bool(a)]) => Term::Bool(!a),
-        ("-", [Term::Int(a)]) => Term::Int(a.checked_neg()?),
-        ("+", [Term::Int(a), Term::Int(b)]) => Term::Int(a.checked_add(*b)?),
-        ("-", [Term::Int(a), Term::Int(b)]) => Term::Int(a.checked_sub(*b)?),
-        ("*", [Term::Int(a), Term::Int(b)]) => Term::Int(a.checked_mul(*b)?),
-        // A zero divisor or an overflow leaves the term unreduced, as for `+`.
-        ("/", [Term::Int(a), Term::Int(b)]) => Term::Int(a.checked_div(*b)?),
-        ("%", [Term::Int(a), Term::Int(b)]) => Term::Int(a.checked_rem(*b)?),
-        ("**", [Term::Int(a), Term::Int(b)]) => Term::Int(a.checked_pow(u32::try_from(*b).ok()?)?),
-        ("*", [Term::Nat(a), Term::Nat(b)]) => Term::Nat(a.checked_mul(*b)?),
-        ("/", [Term::Nat(a), Term::Nat(b)]) => Term::Nat(a.checked_div(*b)?),
-        ("%", [Term::Nat(a), Term::Nat(b)]) => Term::Nat(a.checked_rem(*b)?),
-        ("+", [Term::Nat(a), Term::Nat(b)]) => Term::Nat(a.checked_add(*b)?),
-        ("-", [Term::Nat(a), Term::Nat(b)]) => Term::Nat(a.checked_sub(*b)?),
+        ("-", [Term::Int(a)]) => int(a.neg())?,
+        ("+", [Term::Int(a), Term::Int(b)]) => int(a.add(b))?,
+        ("-", [Term::Int(a), Term::Int(b)]) => int(a.sub(b))?,
+        ("*", [Term::Int(a), Term::Int(b)]) => int(a.mul(b))?,
+        ("/", [Term::Int(a), Term::Int(b)]) => int(a.div_rem(b)?.0)?,
+        ("%", [Term::Int(a), Term::Int(b)]) => {
+            let (quotient, rest) = a.div_rem(b)?;
+            int(quotient)?;
+            Term::Int(rest)
+        }
+        ("**", [Term::Int(a), Term::Int(b)]) => int(a.pow(b)?)?,
+        ("*", [Term::Nat(a), Term::Nat(b)]) => nat(a.mul(b))?,
+        ("/", [Term::Nat(a), Term::Nat(b)]) => Term::Nat(a.div_rem(b)?.0),
+        ("%", [Term::Nat(a), Term::Nat(b)]) => Term::Nat(a.div_rem(b)?.1),
+        ("+", [Term::Nat(a), Term::Nat(b)]) => nat(a.add(b))?,
+        ("-", [Term::Nat(a), Term::Nat(b)]) if a >= b => Term::Nat(a.sub(b)),
         ("&&", [Term::Bool(a), Term::Bool(b)]) => Term::Bool(*a && *b),
         ("||", [Term::Bool(a), Term::Bool(b)]) => Term::Bool(*a || *b),
         (op, [a, b]) if matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=") => {
@@ -1950,7 +2005,7 @@ fn nat_step(op: &str, args: &[Term]) -> Option<Term> {
     // an unbounded term; above it the operation stays stuck and `rfl` reports
     // the mismatch instead of hanging the checker.
     let zero = |t: &Term| match t {
-        Term::Nat(0) => true,
+        Term::Nat(n) => n.is_zero(),
         Term::Ctor { ty, case, .. } => ty == "Nat" && case == "Zero",
         _ => false,
     };
@@ -1958,7 +2013,7 @@ fn nat_step(op: &str, args: &[Term]) -> Option<Term> {
         Term::Ctor { ty, case, args } if ty == "Nat" && case == "Succ" && args.len() == 1 => {
             Some(args[0].clone())
         }
-        Term::Nat(n) if *n > 0 && *n <= NUMERAL_EXPANSION_LIMIT => Some(Term::Nat(n - 1)),
+        Term::Nat(n) if *n <= NUMERAL_EXPANSION_LIMIT.into() => n.pred().map(Term::Nat),
         _ => None,
     };
     match (op, args) {
@@ -1968,7 +2023,7 @@ fn nat_step(op: &str, args: &[Term]) -> Option<Term> {
             case: "Succ".into(),
             args: vec![Term::Op("+".into(), vec![inner, b.clone()])],
         }),
-        ("*", [a, _]) if zero(a) => Some(Term::Nat(0)),
+        ("*", [a, _]) if zero(a) => Some(Term::nat(0)),
         ("*", [a, b]) => successor(a).map(|inner| {
             Term::Op(
                 "+".into(),
@@ -2032,8 +2087,10 @@ enum NatShape {
 /// A Nat term seen through its constructors, including the folded numeral.
 fn nat_shape(t: &Term) -> Option<NatShape> {
     match t {
-        Term::Nat(0) => Some(NatShape::Zero),
-        Term::Nat(n) if *n <= NUMERAL_EXPANSION_LIMIT => Some(NatShape::Succ(Term::Nat(n - 1))),
+        Term::Nat(n) if *n <= NUMERAL_EXPANSION_LIMIT.into() => Some(match n.pred() {
+            None => NatShape::Zero,
+            Some(below) => NatShape::Succ(Term::Nat(below)),
+        }),
         Term::Ctor { ty, case, args } if ty == "Nat" && case == "Zero" && args.is_empty() => {
             Some(NatShape::Zero)
         }
@@ -2043,6 +2100,9 @@ fn nat_shape(t: &Term) -> Option<NatShape> {
         _ => None,
     }
 }
+
+/// Starts the reason for a theorem whose proof the small kernel has not seen.
+pub(crate) const UNCHECKED: &str = "not checked by the proof kernel";
 
 /// A checked theorem: what citing it states and what the citation must establish.
 #[derive(Clone, Debug)]
@@ -2063,6 +2123,10 @@ pub(crate) struct Theorem {
     pub admitted: bool,
     /// This proof or a cited lemma relies on an unchecked solver result.
     pub trusted_smt: bool,
+    /// The theorem's name in the small kernel's theory, when it can state it.
+    pub fact: Option<String>,
+    /// Why the small kernel has not checked this proof.
+    pub unchecked: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2696,6 +2760,8 @@ pub(crate) struct Kernel<'a> {
     /// one assumes that it does, as an axiom would.
     assumed_values: BTreeSet<DeclarationId>,
     uses_assumed_value: std::cell::Cell<bool>,
+    /// What the proofs so far leave for the small kernel to check.
+    record: certify::Record,
 }
 
 #[derive(Clone, Debug)]
@@ -2749,6 +2815,14 @@ impl<'a> Kernel<'a> {
             self_containing: admission::self_containing(&checked.environment.definitions),
             assumed_values: BTreeSet::new(),
             uses_assumed_value: std::cell::Cell::new(false),
+            record: certify::Record::new(
+                checked
+                    .environment
+                    .proofs
+                    .theory
+                    .clone()
+                    .unwrap_or_else(rules::base),
+            ),
         };
         for (owner, class) in &checked.environment.definitions {
             for (name, methods) in &class.methods {
@@ -4247,22 +4321,14 @@ impl<'a> Kernel<'a> {
                             "State the theorem about numbers, truth values or enum cases.",
                         )
                     }
-                    _ if expected == Some(&nat()) => match text.parse::<u64>() {
-                        Ok(n) => Ok((Term::Nat(n), nat())),
-                        Err(_) => fail(
+                    _ => match number::numeral(&text) {
+                        Some(n) if expected == Some(&nat()) => Ok((Term::Nat(n), nat())),
+                        Some(n) => Ok((Term::Int(n.into()), Type::named("Int"))),
+                        None => fail(
                             node.span,
                             "E_PROOF_UNSUPPORTED",
-                            "This Nat numeral is too large.",
-                            "Use a numeral below 2^64.",
-                        ),
-                    },
-                    _ => match text.parse::<i64>() {
-                        Ok(n) => Ok((Term::Int(n), Type::named("Int"))),
-                        Err(_) => fail(
-                            node.span,
-                            "E_PROOF_UNSUPPORTED",
-                            "This Int literal is out of range.",
-                            "Use a literal that fits a 64-bit Int.",
+                            "This is not a whole number the kernel can read.",
+                            "Write a decimal, `0x` or `0b` number.",
                         ),
                     },
                 }
@@ -4479,7 +4545,7 @@ impl<'a> Kernel<'a> {
                         .ok()
                         == Some(1_u64 << 63)
                 {
-                    return Ok((Term::Int(i64::MIN), Type::named("Int")));
+                    return Ok((Term::int(i64::MIN), Type::named("Int")));
                 }
                 let (value, ty) = self.term(&node.children[1], expected, scope)?;
                 if op == "-" && ty == Type::named("Int") || op == "!" && ty == Type::named("Bool") {
@@ -4743,8 +4809,8 @@ impl<'a> Kernel<'a> {
         match &term {
             Term::Ctor { ty, case, args } if ty == "Nat" => {
                 match (case.as_str(), args.as_slice()) {
-                    ("Zero", []) => Term::Nat(0),
-                    ("Succ", [Term::Nat(n)]) if *n < u64::MAX => Term::Nat(n + 1),
+                    ("Zero", []) => Term::nat(0),
+                    ("Succ", [Term::Nat(n)]) => Term::Nat(n.succ()),
                     _ => term,
                 }
             }
@@ -5944,7 +6010,8 @@ fn total_functions(functions: &Table<Definition>, math: bool) -> BTreeSet<Declar
                     || math && (matches!(op.as_str(), "+" | "*") || op == "-" && args.len() == 1)
                     || math
                         && matches!(op.as_str(), "/" | "%")
-                        && matches!(args[1], Term::Nat(1..) | Term::Int(..=-1 | 1..)))
+                        && matches!(&args[1], Term::Nat(_) | Term::Int(_))
+                        && !args[1].is_zero())
                     && all(args)
             }
             Term::If(c, a, b) => {
@@ -6162,6 +6229,7 @@ impl Kernel<'_> {
             fuel: FUEL,
             fresh: self.fresh,
             nesting: 0,
+            bounded: self.runtime_bounds.get(),
         }
     }
 
@@ -6359,11 +6427,28 @@ impl Kernel<'_> {
 
     /// `x ∈ A`: a proof-only membership fact about an abstract set.
     fn membership(&mut self, node: &Node, scope: &Scope) -> Found<Prop> {
-        let (value, value_type) = self.term(&node.children[0], None, scope)?;
+        let (element, whole) = (&node.children[0], &node.children[2]);
+        let (value, value_type) = self.term(element, None, scope)?;
         // The universe comes from the element, so `x ∈ ∅` and `x ∈ {a}` are
-        // typed without an annotation on the set.
+        // typed without an annotation on the set. A numeral takes it from the
+        // set instead: `3 ∈ A` is about the Nat 3 when A holds Nat values.
         let set_expected = Type::applied("Set", vec![value_type.clone()]);
-        let (set, set_type) = self.term(&node.children[2], Some(&set_expected), scope)?;
+        let ((value, value_type), (set, set_type)) =
+            match self.term(whole, Some(&set_expected), scope) {
+                Ok(set) => ((value, value_type), set),
+                Err(error) => {
+                    let Ok((set, set_type)) = self.term(whole, None, scope) else {
+                        return Err(error);
+                    };
+                    let Type::Named(_, args) = &set_type else {
+                        return Err(error);
+                    };
+                    let Ok(value) = self.term(element, args.first(), scope) else {
+                        return Err(error);
+                    };
+                    (value, (set, set_type))
+                }
+            };
         let Type::Named(id, args) = &set_type else {
             return fail(
                 node.span,
@@ -7032,6 +7117,8 @@ impl Kernel<'_> {
             presupposes,
             admitted: false,
             trusted_smt: false,
+            fact: None,
+            unchecked: None,
         };
         if let Some(error) = dispatch_override_error(
             &theorem.dispatches,
@@ -7074,6 +7161,11 @@ impl Kernel<'_> {
         }
         if node.kind == K::Axiom {
             theorem.admitted = true;
+            let id = DeclarationId {
+                file: self.parsed.source.name.clone(),
+                span: node.span,
+            };
+            self.certify(&id, &name, &mut theorem, &ctx, Err("it is an axiom".into()));
             self.warnings.push(Diagnostic::warning(
                 "W_PROOF_AXIOM",
                 format!("`{name}` is an axiom: accepted without proof and not trusted for function requirements."),
@@ -7108,11 +7200,21 @@ impl Kernel<'_> {
             candidates: None,
             admitted: false,
         };
-        if body.kind == K::TacticProof {
-            self.tactic_proof(body, &statement, &ctx, &mut current)?;
-        } else {
-            self.prove(body, &statement, &ctx, &mut current)?;
+        self.record.start();
+        self.record.own = None;
+        self.record.shrinking = None;
+        let saved = self.attempt(&current);
+        self.theorem_body(body, &statement, &ctx, &mut current)?;
+        // A theorem that cites itself needs a hypothesis about the parameter
+        // that shrinks, and only the finished proof says which one that is.
+        if let Some(&index) = current.candidates.as_ref().and_then(|c| c.first())
+            && self.recurses(&theorem, index, &ctx).is_ok()
+        {
+            self.undo(saved, &mut current);
+            self.record.start();
+            self.theorem_body(body, &statement, &ctx, &mut current)?;
         }
+        let proof = self.record.took();
         theorem.trusted_smt = self.smt_trusted.get();
         current.admitted |= self.uses_assumed_value.get();
         if current.admitted {
@@ -7141,6 +7243,12 @@ impl Kernel<'_> {
                 "Cite the theorem on a piece that a match took out of the same parameter each time.",
             );
         }
+        let id = DeclarationId {
+            file: self.parsed.source.name.clone(),
+            span: node.span,
+        };
+        self.certify(&id, &name, &mut theorem, &ctx, proof);
+        self.rests_on(&mut theorem);
         if simp && !theorem.admitted {
             self.simp_theorems.push(name.clone());
         }
@@ -7158,6 +7266,38 @@ impl Kernel<'_> {
         );
         self.theorems.insert(name, theorem);
         Ok(())
+    }
+
+    /// A proof that cites an unchecked theorem is no better than that theorem.
+    fn rests_on(&self, theorem: &mut Theorem) {
+        if theorem.unchecked.is_some() || theorem.admitted || theorem.trusted_smt {
+            return;
+        }
+        let fact = theorem
+            .fact
+            .as_ref()
+            .and_then(|name| self.record.theory.fact(name));
+        let Some(first) = fact.and_then(|fact| fact.axioms.iter().next()) else {
+            return;
+        };
+        let name = first.split(['#', '@']).next().unwrap_or(first);
+        theorem.unchecked = Some(format!(
+            "it cites `{name}`, which the kernel has not checked"
+        ));
+    }
+
+    fn theorem_body(
+        &mut self,
+        body: &Node,
+        statement: &Prop,
+        ctx: &Context,
+        current: &mut Current,
+    ) -> Found<()> {
+        if body.kind == K::TacticProof {
+            self.tactic_proof(body, statement, ctx, current)
+        } else {
+            self.prove(body, statement, ctx, current)
+        }
     }
 
     /// A theorem parameter type the kernel can reason about.
@@ -7814,7 +7954,11 @@ impl Kernel<'_> {
             span,
             "E_PROOF_MISMATCH",
             format!("This proves `{found}`, but the goal is `{goal}`."),
-            "Both sides are shown after the kernel unfolds the pure functions it can.",
+            if found.to_string() == goal.to_string() {
+                "They read the same because two different values share a name. Give one of them a new name."
+            } else {
+                "Both sides are shown after the kernel unfolds the pure functions it can."
+            },
         )
     }
 
@@ -7826,9 +7970,11 @@ impl Kernel<'_> {
         ctx: &Context,
         current: &mut Current,
     ) -> Found<()> {
+        let _ = self.record.took();
         match node.kind {
             K::Group => self.prove(&node.children[0], goal, ctx, current),
             K::Block => {
+                let mut names = vec![];
                 let Some((last, lets)) = node.children.split_last() else {
                     return fail(
                         node.span,
@@ -7849,39 +7995,21 @@ impl Kernel<'_> {
                     }
                     let pattern = &statement.children[0];
                     let prop = self.infer(statement.children.last().unwrap(), &ctx, current)?;
-                    match pattern.kind {
-                        K::PatternName => ctx.hyps.push((self.text(pattern).to_owned(), prop)),
-                        K::PatternTuple if pattern.children.len() == 2 => {
-                            let Prop::And(a, b) = self.normal(&prop) else {
-                                return fail(
-                                    statement.span,
-                                    "E_PROOF_SHAPE",
-                                    format!(
-                                        "Only a proof of `P and Q` splits into two names; this proves `{prop}`."
-                                    ),
-                                    "Split an `and` proof, or bind one name.",
-                                );
-                            };
-                            for (child, part) in pattern.children.iter().zip([*a, *b]) {
-                                if child.kind == K::PatternName {
-                                    ctx.hyps.push((self.text(child).to_owned(), part));
-                                }
-                            }
-                        }
-                        _ => {
-                            return fail(
-                                pattern.span,
-                                "E_PROOF_SHAPE",
-                                "A proof `let` binds one name or a pair.",
-                                "Write `let h := ...` or `let (p, q) := ...`.",
-                            );
-                        }
-                    }
+                    let proof = self.record.took();
+                    names.push(self.by_fact(&prop, proof, &ctx));
+                    self.name_parts(pattern, prop, goal, &mut ctx, &mut names, current)?;
                 }
-                self.prove(last, goal, &ctx, current)
+                self.prove(last, goal, &ctx, current)?;
+                let mut proof = self.record.took();
+                for build in names.into_iter().rev() {
+                    proof = proof.and_then(|proof| build?(vec![proof]));
+                }
+                self.record.proof = proof;
+                Ok(())
             }
             K::Name if self.text(node) == "True" => {
                 if matches!(goal, Prop::True) {
+                    self.record.proof = self.closes(goal, ctx);
                     self.defined_prop(goal, ctx, node.span)
                 } else {
                     fail(
@@ -7894,6 +8022,7 @@ impl Kernel<'_> {
             }
             K::Name if self.text(node) == "sorry" => {
                 current.admitted = true;
+                self.record.proof = Err("it uses `sorry`".into());
                 self.warnings.push(Diagnostic::warning(
                     "W_PROOF_SORRY",
                     "This proof uses `sorry`; the theorem is not trusted for function requirements.",
@@ -7902,6 +8031,7 @@ impl Kernel<'_> {
                 Ok(())
             }
             K::Name if self.text(node) == "rfl" => {
+                self.record.proof = self.closes(goal, ctx);
                 if matches!(
                     self.normal(goal),
                     Prop::Holds(Term::Bool(true)) | Prop::True
@@ -7935,7 +8065,10 @@ impl Kernel<'_> {
                 )
             }
             K::Name if self.text(node) == "decide" => match self.decide(goal) {
-                Some(true) => self.defined_prop(goal, ctx, node.span),
+                Some(true) => {
+                    self.record.proof = self.closes(goal, ctx);
+                    self.defined_prop(goal, ctx, node.span)
+                }
                 Some(false) => fail(
                     node.span,
                     "E_PROOF_FALSE",
@@ -7950,7 +8083,10 @@ impl Kernel<'_> {
                 ),
             },
             K::Simp => self.simplify(node, goal, ctx, current),
-            K::Smt => self.solve_arithmetic(node, goal, ctx),
+            K::Smt => {
+                self.record.proof = self.solve_arithmetic(node, goal, ctx)?;
+                Ok(())
+            }
             K::Tuple => self.prove_tuple(&node.children, node.span, goal, ctx, current),
             K::Lambda => {
                 let name = node
@@ -7972,12 +8108,14 @@ impl Kernel<'_> {
                         let mut inner_ctx = ctx.clone();
                         inner_ctx.hyps.push((name, *inner.clone()));
                         self.prove(body, &Prop::False, &inner_ctx, current)?;
+                        self.supposed(inner, goal, ctx);
                         self.defined_prop(goal, ctx, node.span)
                     }
                     Prop::Implies(premise, conclusion) => {
                         let mut inner_ctx = ctx.clone();
                         inner_ctx.hyps.push((name, *premise.clone()));
                         self.prove(body, conclusion, &inner_ctx, current)?;
+                        self.supposed(premise, goal, ctx);
                         self.defined_prop(goal, ctx, node.span)
                     }
                     Prop::Forall {
@@ -7993,11 +8131,13 @@ impl Kernel<'_> {
                             self.fixed_type(ty),
                         );
                         let mut map = BTreeMap::new();
-                        map.insert(bound.clone(), Term::Var(variable));
+                        map.insert(bound.clone(), Term::Var(variable.clone()));
                         let mut fresh = self.fresh;
                         let goal = inner.subst_prop(&map, &mut fresh);
                         self.fresh = fresh;
                         self.prove(body, &goal, &inner_ctx, current)?;
+                        let ty = &self.fixed_type(ty);
+                        self.generalized(&variable, ty);
                         self.defined_prop(
                             &Prop::Forall {
                                 name: bound.clone(),
@@ -8034,6 +8174,7 @@ impl Kernel<'_> {
                         let span = witness.span;
                         let (witness, found) = self.term(witness, Some(ty), &ctx.scope)?;
                         self.usable_value(&witness, ctx, span)?;
+                        let build = self.by_witness(goal, goal, &witness, ctx);
                         let mut map = BTreeMap::new();
                         map.insert(name.clone(), witness);
                         let mut fresh = self.fresh;
@@ -8048,6 +8189,7 @@ impl Kernel<'_> {
                             );
                         }
                         self.prove(proof, &body, ctx, current)?;
+                        self.assembled(build, 1, |this| vec![this.record.took()]);
                         self.defined_prop(goal, ctx, node.span)
                     }
                     ("And", [left, right]) => {
@@ -8061,7 +8203,10 @@ impl Kernel<'_> {
                             );
                         };
                         self.prove(left, a.as_ref(), ctx, current)?;
+                        let first = self.record.took();
                         self.prove(right, b.as_ref(), ctx, current)?;
+                        let build = self.by_parts(&target, goal, ctx);
+                        self.assembled(build, 2, |this| vec![first, this.record.took()]);
                         self.defined_prop(goal, ctx, node.span)
                     }
                     ("OrLeft" | "OrRight" | "Left" | "Right", [arg]) => {
@@ -8080,6 +8225,9 @@ impl Kernel<'_> {
                             b.as_ref()
                         };
                         self.prove(arg, side, ctx, current)?;
+                        let left = callee == "OrLeft" || callee == "Left";
+                        let build = self.by_side(&target, goal, left, ctx);
+                        self.assembled(build, 1, |this| vec![this.record.took()]);
                         self.defined_prop(goal, ctx, node.span)
                     }
                     ("Iff", [forward, backward]) => {
@@ -8093,7 +8241,10 @@ impl Kernel<'_> {
                             );
                         };
                         self.prove(forward, &Prop::Implies(a.clone(), b.clone()), ctx, current)?;
+                        let first = self.record.took();
                         self.prove(backward, &Prop::Implies(b.clone(), a.clone()), ctx, current)?;
+                        let build = self.by_parts(&target, goal, ctx);
+                        self.assembled(build, 2, |this| vec![first, this.record.took()]);
                         self.defined_prop(goal, ctx, node.span)
                     }
                     ("And" | "OrLeft" | "OrRight" | "Iff" | "exists" | "Exists" | "Witness", _) => {
@@ -8112,6 +8263,8 @@ impl Kernel<'_> {
                     }
                     ("absurd", [arg]) => {
                         let found = self.infer(arg, ctx, current)?;
+                        let proof = self.record.took();
+                        self.record.proof = self.follows(goal, &found, proof, ctx);
                         match self.normal(&found) {
                             Prop::False | Prop::Holds(Term::Bool(false)) => {
                                 self.defined_prop(goal, ctx, node.span)
@@ -8140,7 +8293,11 @@ impl Kernel<'_> {
                                 "Use symm for a goal written with `=`.",
                             );
                         };
-                        self.prove(arg, &Prop::Eq(b.clone(), a.clone()), ctx, current)
+                        let swapped = Prop::Eq(b.clone(), a.clone());
+                        self.prove(arg, &swapped, ctx, current)?;
+                        let build = self.by_symmetry(&swapped, ctx);
+                        self.assembled(build, 1, |this| vec![this.record.took()]);
+                        Ok(())
                     }
                     // With the goal known, one side of trans may be rfl or another goal-checked proof.
                     ("trans", [p, q]) if matches!(goal, Prop::Eq(..)) => {
@@ -8156,7 +8313,14 @@ impl Kernel<'_> {
                                     &Prop::Eq(start, middle),
                                 );
                             }
-                            self.prove(q, &Prop::Eq(middle, c.clone()), ctx, current)?;
+                            let first = self.record.took();
+                            let link = Prop::Eq(start.clone(), middle.clone());
+                            let rest = Prop::Eq(middle, c.clone());
+                            self.prove(q, &rest, ctx, current)?;
+                            let second = self.record.took();
+                            let whole = Prop::Eq(start.clone(), c.clone());
+                            let proof = self.chained(vec![(link, first), (rest, second)], ctx);
+                            self.record.proof = self.becomes(proof, &whole, goal, ctx);
                             return self.defined_from(
                                 goal,
                                 &Prop::Eq(start, c.clone()),
@@ -8182,12 +8346,21 @@ impl Kernel<'_> {
                                 &Prop::Eq(middle, end),
                             );
                         }
-                        self.prove(p, &Prop::Eq(a.clone(), middle), ctx, current)?;
+                        let second = self.record.took();
+                        let link = Prop::Eq(a.clone(), middle.clone());
+                        let rest = Prop::Eq(middle, end.clone());
+                        self.prove(p, &link, ctx, current)?;
+                        let first = self.record.took();
+                        let whole = Prop::Eq(a.clone(), end.clone());
+                        let proof = self.chained(vec![(link, first), (rest, second)], ctx);
+                        self.record.proof = self.becomes(proof, &whole, goal, ctx);
                         self.defined_from(goal, &Prop::Eq(a.clone(), end), ctx, node.span)
                     }
                     _ => {
                         let found = self.infer(node, ctx, current)?;
                         if self.same(&found, goal) {
+                            let proof = self.record.took();
+                            self.record.proof = self.becomes(proof, &found, goal, ctx);
                             self.defined_from(goal, &found, ctx, node.span)
                         } else {
                             self.mismatch(node.span, goal, &found)
@@ -8200,6 +8373,8 @@ impl Kernel<'_> {
             _ => {
                 let found = self.infer(node, ctx, current)?;
                 if self.same(&found, goal) {
+                    let proof = self.record.took();
+                    self.record.proof = self.becomes(proof, &found, goal, ctx);
                     self.defined_from(goal, &found, ctx, node.span)
                 } else {
                     self.mismatch(node.span, goal, &found)
@@ -8229,7 +8404,11 @@ impl Kernel<'_> {
                     );
                 };
                 self.prove(first, a, ctx, current)?;
-                self.prove_tuple(rest, span, b, ctx, current)
+                let first = self.record.took();
+                self.prove_tuple(rest, span, b, ctx, current)?;
+                let build = self.by_parts(&target, goal, ctx);
+                self.assembled(build, 2, |this| vec![first, this.record.took()]);
+                Ok(())
             }
             [] => fail(
                 span,
@@ -8242,9 +8421,13 @@ impl Kernel<'_> {
 
     /// Works out what `node` proves.
     fn infer(&mut self, node: &Node, ctx: &Context, current: &mut Current) -> Found<Prop> {
+        let _ = self.record.took();
         match node.kind {
             K::Group => self.infer(&node.children[0], ctx, current),
-            K::Name if self.text(node) == "True" => Ok(Prop::True),
+            K::Name if self.text(node) == "True" => {
+                self.record.proof = self.closes(&Prop::True, ctx);
+                Ok(Prop::True)
+            }
             K::Name => {
                 let name = crate::lexer::path_name(self.text(node));
                 self.fact(&name, node.span, ctx, current)
@@ -8273,6 +8456,11 @@ impl Kernel<'_> {
                         .map(|(_, prop)| prop.clone())
                 };
                 if let Some(mut hypothesis) = projected {
+                    let mut proof = if node.children[0].kind == K::Member {
+                        self.record.took()
+                    } else {
+                        self.held(&hypothesis, ctx)
+                    };
                     for arg in &args {
                         hypothesis = self.unfold_head(&hypothesis);
                         match hypothesis {
@@ -8294,12 +8482,14 @@ impl Kernel<'_> {
                                         && compatible(&ty, &self.term_type(&witness, ctx))
                                         && self.usable_value(&witness, ctx, arg.span).is_ok()
                                     {
+                                        proof = self.placed(proof, &witness, &ty, ctx);
                                         let map = BTreeMap::from([(name, witness)]);
                                         let mut fresh = self.fresh;
                                         let premise = premise.subst_prop(&map, &mut fresh);
                                         hypothesis = conclusion.subst_prop(&map, &mut fresh);
                                         self.fresh = fresh;
                                         self.prove(arg, &premise, ctx, current)?;
+                                        proof = Self::applied(proof, self.record.took());
                                         continue;
                                     }
                                 }
@@ -8315,6 +8505,7 @@ impl Kernel<'_> {
                                     );
                                 }
                                 self.usable_value(&value, ctx, arg.span)?;
+                                proof = self.placed(proof, &value, &ty, ctx);
                                 let mut map = BTreeMap::new();
                                 map.insert(name, value);
                                 let mut fresh = self.fresh;
@@ -8323,10 +8514,12 @@ impl Kernel<'_> {
                             }
                             Prop::Implies(premise, conclusion) => {
                                 self.prove(arg, &premise, ctx, current)?;
+                                proof = Self::applied(proof, self.record.took());
                                 hypothesis = *conclusion;
                             }
                             Prop::Not(inner) => {
                                 self.prove(arg, &inner, ctx, current)?;
+                                proof = Self::applied(proof, self.record.took());
                                 hypothesis = Prop::False;
                             }
                             other => {
@@ -8341,13 +8534,18 @@ impl Kernel<'_> {
                             }
                         }
                     }
+                    self.record.proof = proof;
                     return Ok(hypothesis);
                 }
                 match (callee.as_str(), args.as_slice()) {
                     ("And", [left, right]) => {
                         let a = self.infer(left, ctx, current)?;
+                        let first = self.record.took();
                         let b = self.infer(right, ctx, current)?;
-                        Ok(Prop::And(Box::new(a), Box::new(b)))
+                        let whole = Prop::And(Box::new(a), Box::new(b));
+                        let build = self.by_parts(&whole, &whole, ctx);
+                        self.assembled(build, 2, |this| vec![first, this.record.took()]);
+                        Ok(whole)
                     }
                     ("Iff", [forward, backward]) => {
                         if forward.kind == K::Lambda || backward.kind == K::Lambda {
@@ -8358,10 +8556,11 @@ impl Kernel<'_> {
                                 "Write the statement explicitly, as in have h : P ↔ Q := Iff(f, g).",
                             );
                         }
-                        let (Prop::Implies(a, b), Prop::Implies(c, d)) = (
-                            self.infer(forward, ctx, current)?,
-                            self.infer(backward, ctx, current)?,
-                        ) else {
+                        let there = self.infer(forward, ctx, current)?;
+                        let first = self.record.took();
+                        let back = self.infer(backward, ctx, current)?;
+                        let second = self.record.took();
+                        let (Prop::Implies(a, b), Prop::Implies(c, d)) = (there, back) else {
                             return fail(
                                 node.span,
                                 "E_PROOF_SHAPE",
@@ -8377,7 +8576,10 @@ impl Kernel<'_> {
                                 "Write Iff(P -> Q, Q -> P).",
                             );
                         }
-                        Ok(Prop::Iff(a, b))
+                        let whole = Prop::Iff(a, b);
+                        let build = self.by_parts(&whole, &whole, ctx);
+                        self.assembled(build, 2, |_| vec![first, second]);
+                        Ok(whole)
                     }
                     ("OrLeft" | "OrRight", [_]) => fail(
                         node.span,
@@ -8394,7 +8596,11 @@ impl Kernel<'_> {
                         "Write the statement explicitly, as in have h : exists x : T, P := exists(witness, proof).",
                     ),
                     ("symm", [arg]) => match self.infer(arg, ctx, current)? {
-                        Prop::Eq(a, b) => Ok(Prop::Eq(b, a)),
+                        Prop::Eq(a, b) => {
+                            let build = self.by_symmetry(&Prop::Eq(a.clone(), b.clone()), ctx);
+                            self.assembled(build, 1, |this| vec![this.record.took()]);
+                            Ok(Prop::Eq(b, a))
+                        }
                         other => fail(
                             arg.span,
                             "E_PROOF_SHAPE",
@@ -8403,9 +8609,13 @@ impl Kernel<'_> {
                         ),
                     },
                     ("trans", [p, q]) => {
-                        let (Prop::Eq(a, b), Prop::Eq(c, d)) =
-                            (self.infer(p, ctx, current)?, self.infer(q, ctx, current)?)
-                        else {
+                        let left = self.infer(p, ctx, current)?;
+                        let first = self.record.took();
+                        let right = self.infer(q, ctx, current)?;
+                        let second = self.record.took();
+                        let links = vec![(left.clone(), first), (right.clone(), second)];
+                        self.record.proof = self.chained(links, ctx);
+                        let (Prop::Eq(a, b), Prop::Eq(c, d)) = (left, right) else {
                             return fail(
                                 node.span,
                                 "E_PROOF_SHAPE",
@@ -8438,7 +8648,15 @@ impl Kernel<'_> {
                                 "Pass a proof written with `=`.",
                             );
                         };
+                        let proof = self.record.took();
                         let result = Prop::Eq(self.apply(f, a, ctx)?, self.apply(f, b, ctx)?);
+                        let ty = self.term_type(a, ctx);
+                        let hole = self.fresh("side");
+                        let mut wider = ctx.clone();
+                        wider.scope.bind(&hole, Term::Var(hole.clone()), ty.clone());
+                        let within = self.apply(f, &Term::Var(hole.clone()), &wider)?;
+                        self.record.proof =
+                            self.mapped(proof, &result, (&hole, &ty, &within), &wider);
                         self.transparent(&result, node.span)?;
                         self.defined_from(&result, &premise, ctx, node.span)?;
                         Ok(result)
@@ -8500,6 +8718,7 @@ impl Kernel<'_> {
         else {
             return Ok(None);
         };
+        self.record.proof = self.conditional_evidence(&needs, &statement, ctx);
         for needed in &needs {
             if !self.known_fact(needed, ctx, span) {
                 return fail(
@@ -8525,6 +8744,7 @@ impl Kernel<'_> {
         current: &mut Current,
     ) -> Found<Prop> {
         if let Some((_, prop)) = ctx.hyps.iter().rev().find(|(n, _)| n == name) {
+            self.record.proof = self.held(prop, ctx);
             return Ok(prop.clone());
         }
         if let Some(prop) = self.conditional(name, ctx, span)? {
@@ -8576,6 +8796,8 @@ impl Kernel<'_> {
         let prop = self.unfold_head(&base);
         let member = self.text(&node.children[1]).to_owned();
         let shown = self.text(node).to_owned();
+        let proof = self.record.took();
+        self.record.proof = self.side(&prop, &member, proof, ctx);
         match (member.as_str(), prop) {
             ("left", Prop::And(a, _)) => Ok(*a),
             ("right", Prop::And(_, b)) => Ok(*b),
@@ -9031,6 +9253,11 @@ impl Kernel<'_> {
                 );
             }
         }
+        self.record.proof = if own {
+            self.cited_itself(&theorem, &map, ctx)
+        } else {
+            self.cited(&theorem, &map, &statement, ctx)
+        };
         Ok(statement)
     }
 
@@ -9132,6 +9359,7 @@ impl Kernel<'_> {
             .get(&var)
             .copied()
             .or_else(|| current.theorem.params.iter().position(|(p, _)| *p == var));
+        let mut branches = vec![];
         let mut covered = BTreeSet::new();
         let mut wildcard = false;
         for arm in node.children.iter().skip(1) {
@@ -9236,6 +9464,15 @@ impl Kernel<'_> {
                 }
             }
             self.prove(&arm.children[body_index], &arm_goal, &inner, current)?;
+            branches.push(evidence::Branch {
+                case: match &pat {
+                    Pat::Ctor(case, _) => Some(case.clone()),
+                    _ => None,
+                },
+                value: case_term,
+                ctx: inner,
+                proof: self.record.took(),
+            });
         }
         if !wildcard {
             let missing = variants
@@ -9268,6 +9505,7 @@ impl Kernel<'_> {
                 );
             }
         }
+        self.record.proof = self.split_evidence(&var, &ty, goal, ctx, false, branches);
         Ok(())
     }
 
@@ -9280,6 +9518,7 @@ impl Kernel<'_> {
         current: &mut Current,
     ) -> Found<()> {
         let mut seen = BTreeSet::new();
+        let mut proofs = [const { Err(String::new()) }; 2];
         for arm in node.children.iter().skip(1) {
             let pattern = &arm.children[0];
             let case = pattern
@@ -9307,10 +9546,13 @@ impl Kernel<'_> {
                     "Write Left(p) =>.",
                 );
             };
+            let first = case == "Left";
             seen.insert(case);
             let mut inner = ctx.clone();
             inner.hyps.push((self.text(binder).to_owned(), side));
             self.prove(arm.children.last().unwrap(), goal, &inner, current)?;
+            let proof = self.record.took();
+            proofs[usize::from(!first)] = proof;
         }
         if seen.len() < 2 {
             let missing = ["Left", "Right"]
@@ -9326,6 +9568,10 @@ impl Kernel<'_> {
                 fixes,
             );
         }
+        let whole = Prop::Or(Box::new(sides.0), Box::new(sides.1));
+        let held = self.held(&whole, ctx);
+        let build = self.by_split(&whole, held, goal, ctx);
+        self.assembled(build, 2, |_| proofs.into());
         Ok(())
     }
 
@@ -9334,6 +9580,7 @@ impl Kernel<'_> {
             Pat::Bind(b) => Term::Var(b.clone()),
             Pat::Any => {
                 let name = self.fresh("_");
+                self.record.unnamed.insert(name.clone(), ty.clone());
                 Term::Var(name)
             }
             Pat::Lit(lit) => lit.clone(),
@@ -9428,7 +9675,7 @@ fn values_clash(a: &Term, b: &Term) -> bool {
 
 fn head(t: &Term) -> (String, Option<String>) {
     match t {
-        Term::Nat(0) => ("Nat".into(), Some("Zero".into())),
+        Term::Nat(n) if n.is_zero() => ("Nat".into(), Some("Zero".into())),
         Term::Nat(_) => ("Nat".into(), Some("Succ".into())),
         Term::Ctor { ty, case, .. } => (ty.clone(), Some(case.clone())),
         Term::App(function, _) => head(function),
@@ -9471,16 +9718,18 @@ fn check_module(parsed: &Parsed, checked: &Checked) -> Outcome {
         functions: kernel.functions,
         opaque: kernel.opaque,
         theorems: kernel.exported,
+        theory: Some(kernel.record.theory),
     };
     (errors, requirements, definitions)
 }
 
-/// A theorem whose checked proof still relies on a solver, axiom or admission.
+/// A theorem that rests on a solver, an axiom or an admission, or whose proof
+/// the small kernel has not checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedTheorem {
     pub name: String,
     pub span: Span,
-    pub reasons: Vec<&'static str>,
+    pub reasons: Vec<String>,
 }
 
 pub fn trusted_theorems(parsed: &Parsed, checked: &Checked) -> Vec<TrustedTheorem> {
@@ -9499,14 +9748,20 @@ pub fn trusted_theorems(parsed: &Parsed, checked: &Checked) -> Vec<TrustedTheore
             let theorem = &checked.environment.proofs.theorems.get(&id)?.theorem;
             let mut reasons = vec![];
             if theorem.trusted_smt {
-                reasons.push("smt (unchecked solver result)");
+                reasons.push("smt (unchecked solver result)".to_owned());
             }
             if theorem.admitted {
-                reasons.push(if node.kind == K::Axiom {
+                let why = if node.kind == K::Axiom {
                     "axiom"
                 } else {
                     "sorry or axiom dependency"
-                });
+                };
+                reasons.push(why.to_owned());
+            }
+            if reasons.is_empty()
+                && let Some(why) = &theorem.unchecked
+            {
+                reasons.push(format!("{UNCHECKED} ({why})"));
             }
             if reasons.is_empty() {
                 return None;

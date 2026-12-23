@@ -286,7 +286,9 @@ pub(crate) fn goals_json(module: &ModuleCheck, at: usize) -> Value {
         .find(|theorem| theorem.span.start <= at && at <= theorem.span.end)
         .map(|theorem| theorem.reasons)
         .unwrap_or_default();
-    let trusted = trust.iter().any(|reason| reason.starts_with("smt"));
+    let trusted = trust
+        .iter()
+        .any(|reason| reason.starts_with("smt") || reason.starts_with(crate::proof::UNCHECKED));
     json!({
         "theorem": report.theorem,
         "goals": report.goals.iter().map(|goal| json!({

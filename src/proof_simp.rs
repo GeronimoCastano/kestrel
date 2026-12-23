@@ -1,8 +1,24 @@
 //! Bounded left-to-right rewriting with already checked equations.
+use super::certify::{Frame, Part};
 use super::*;
+use std::rc::Rc;
 
 const REWRITE_LIMIT: usize = 4096;
 const DEPTH_LIMIT: usize = 128;
+
+/// Where a rule comes from: a checked theorem, or a fact here with its proof.
+#[allow(clippy::large_enum_variant)]
+enum Source {
+    Theorem,
+    Fact(Prop, certify::Evidence),
+}
+
+/// A part of a term or proposition, the rest of it, and the names in between.
+struct Piece {
+    part: Part,
+    frame: Frame,
+    binders: Vec<(String, Type)>,
+}
 
 struct Rule {
     theorem: Theorem,
@@ -11,6 +27,8 @@ struct Rule {
     right: Term,
     /// An `↔` rule rewrites propositions instead of terms.
     iff: Option<(Prop, Prop)>,
+    reverse: bool,
+    source: Source,
     /// A theorem holds at every type; a hypothesis only at the types its own
     /// theorem fixed.
     general: bool,
@@ -54,6 +72,8 @@ fn quantified_rule(prop: &Prop, fresh: &mut usize) -> Option<Theorem> {
         presupposes: false,
         admitted: false,
         trusted_smt: false,
+        fact: None,
+        unchecked: None,
     })
 }
 
@@ -65,6 +85,8 @@ impl Kernel<'_> {
         ctx: &Context,
         current: &mut Current,
     ) -> Found<()> {
+        self.record.trace.clear();
+        self.record.frames.clear();
         let ctx = &self.simplified_facts(node, ctx, current)?;
         if !matches!(goal, Prop::Eq(..)) {
             let rules = self.collect_rules(node, ctx, current)?;
@@ -83,6 +105,7 @@ impl Kernel<'_> {
                 || ctx.hyps.iter().any(|(_, fact)| self.same(fact, &rewritten))
                 || matches!(&rewritten, Prop::Eq(a, b) if self.same(&Prop::Eq(a.clone(), a.clone()), &Prop::Eq(a.clone(), b.clone())))
             {
+                self.record.proof = self.simplified(goal, &rewritten, &ctx);
                 return self.defined_prop(goal, &ctx, node.span);
             }
             // Membership of a compound set is kept written in the goal. Unfold
@@ -90,6 +113,7 @@ impl Kernel<'_> {
             // separate tactic.
             for _ in 0..8 {
                 if self.closes_set_simple(&rewritten) {
+                    self.record.proof = self.simplified(goal, &rewritten, &ctx);
                     return self.defined_prop(goal, &ctx, node.span);
                 }
                 let unfolded = self.unfold_head(&rewritten);
@@ -112,8 +136,7 @@ impl Kernel<'_> {
         let rules = self.collect_rules(node, ctx, current)?;
         let mut budget = REWRITE_LIMIT;
         let mut ctx = ctx.clone();
-        let a = self.simp_term(&left, &mut ctx, &rules, &mut budget, 0, node.span)?;
-        let b = self.simp_term(&right, &mut ctx, &rules, &mut budget, 0, node.span)?;
+        let (a, b) = self.simp_sides(&left, &right, &mut ctx, &rules, &mut budget, node.span)?;
         if self.same(
             &Prop::Eq(a.clone(), a.clone()),
             &Prop::Eq(a.clone(), b.clone()),
@@ -122,6 +145,7 @@ impl Kernel<'_> {
             .iter()
             .any(|(_, fact)| self.same(fact, &Prop::Eq(a.clone(), b.clone())))
         {
+            self.record.proof = self.simplified(goal, &Prop::Eq(a, b), &ctx);
             self.defined_prop(goal, &ctx, node.span)
         } else {
             fail(
@@ -166,19 +190,53 @@ impl Kernel<'_> {
             let mut budget = REWRITE_LIMIT;
             let mut scratch = ctx.clone();
             // A fact the rules cannot finish is used as it was written.
-            let (Ok(a), Ok(b)) = (
-                self.simp_term(&a, &mut scratch, &rules, &mut budget, 0, node.span),
-                self.simp_term(&b, &mut scratch, &rules, &mut budget, 0, node.span),
-            ) else {
+            let written = Prop::Eq(a.clone(), b.clone());
+            self.record.trace.clear();
+            let Ok((a, b)) = self.simp_sides(&a, &b, &mut scratch, &rules, &mut budget, node.span)
+            else {
+                self.record.frames.clear();
                 continue;
             };
+            let trace = std::mem::take(&mut self.record.trace);
+            let proof = Self::carried(trace, self.held(&written, &ctx));
             let mut parts = vec![];
             peel_equality(&a, &b, &mut parts, &mut false);
+            self.derive(&Prop::Eq(a, b), proof, &parts, &ctx);
             for (a, b) in parts {
                 ctx.hyps.push((String::new(), Prop::Eq(a, b)));
             }
         }
         Ok(ctx)
+    }
+
+    /// Simplifies both sides of an equation.
+    fn simp_sides(
+        &mut self,
+        left: &Term,
+        right: &Term,
+        ctx: &mut Context,
+        rules: &[Rule],
+        budget: &mut usize,
+        span: Span,
+    ) -> Found<(Term, Term)> {
+        let other = right.clone();
+        let frame = Frame::Claim(Rc::new(move |t| Prop::Eq(t, other.clone())));
+        let a = self.inside(&frame, &[], |kernel| {
+            kernel.simp_term(left, ctx, rules, budget, 0, span)
+        })?;
+        let other = a.clone();
+        let frame = Frame::Claim(Rc::new(move |t| Prop::Eq(other.clone(), t)));
+        let b = self.inside(&frame, &[], |kernel| {
+            kernel.simp_term(right, ctx, rules, budget, 0, span)
+        })?;
+        Ok((a, b))
+    }
+
+    /// The goal, once what `simp` left of it follows from what is known.
+    fn simplified(&mut self, goal: &Prop, left: &Prop, ctx: &Context) -> certify::Evidence {
+        let trace = std::mem::take(&mut self.record.trace);
+        let proof = Self::unwound(trace, self.closes(left, ctx))?;
+        Ok(rules::compute(self.claim(goal, ctx)?, proof))
     }
 
     /// The structural closures that `simp` may use after unfolding a set
@@ -215,7 +273,8 @@ impl Kernel<'_> {
         // flag and overrides the same name in the default simp set. A rule in
         // term position, such as `hAssoc(x, y, z)`, carries its instantiated
         // proposition instead of a name.
-        let mut entries: Vec<(String, bool, Option<Prop>)> = self
+        type Entry = (String, bool, Option<(Prop, certify::Evidence)>);
+        let mut entries: Vec<Entry> = self
             .simp_theorems
             .iter()
             .cloned()
@@ -232,7 +291,8 @@ impl Kernel<'_> {
             };
             if path.kind == super::K::Call {
                 let proposition = self.infer(path, ctx, current)?;
-                entries.push((String::new(), reverse, Some(proposition)));
+                let proof = self.record.took();
+                entries.push((String::new(), reverse, Some((proposition, proof))));
                 continue;
             }
             let name = crate::lexer::path_name(self.text(path));
@@ -246,7 +306,9 @@ impl Kernel<'_> {
         for (name, reverse, inline) in entries {
             let shown = if name.is_empty() { "this rule" } else { &name };
             let mut local_rule = true;
-            let theorem = if let Some(proposition) = inline {
+            let mut source = Source::Theorem;
+            let theorem = if let Some((proposition, proof)) = inline {
+                source = Source::Fact(proposition.clone(), proof);
                 quantified_rule(&proposition, &mut self.fresh).ok_or_else(|| {
                     Diagnostic::new(
                         "E_PROOF_SIMP_RULE",
@@ -267,6 +329,7 @@ impl Kernel<'_> {
                 }
                 theorem.clone()
             } else if let Some((_, prop)) = ctx.hyps.iter().rev().find(|(n, _)| n == &name) {
+                source = Source::Fact(prop.clone(), self.held(prop, ctx));
                 // A local hypothesis may be quantified: `hIdL : forall a, op(e,a)=a`
                 // turns into one rule per instantiation.
                 quantified_rule(prop, &mut self.fresh).ok_or_else(|| {
@@ -280,6 +343,7 @@ impl Kernel<'_> {
                     .with_hint("Choose a theorem written with `=` or `↔`.")
                 })?
             } else if let Some(statement) = self.conditional(&name, ctx, node.span)? {
+                source = Source::Fact(statement.clone(), self.record.took());
                 quantified_rule(&statement, &mut self.fresh).ok_or_else(|| {
                     Diagnostic::new(
                         "E_PROOF_SIMP_RULE",
@@ -321,7 +385,9 @@ impl Kernel<'_> {
                     "Use an earlier checked equality or a named equality assumption.",
                 );
             };
-            rules.push(self.build_rule(node, shown, theorem, reverse, local_rule)?);
+            let mut rule = self.build_rule(node, shown, theorem, reverse, local_rule)?;
+            rule.source = source;
+            rules.push(rule);
         }
         Ok(rules)
     }
@@ -375,6 +441,8 @@ impl Kernel<'_> {
                     left,
                     right,
                     iff: None,
+                    reverse,
+                    source: Source::Theorem,
                     general: !local_rule,
                 })
             }
@@ -402,6 +470,8 @@ impl Kernel<'_> {
                     left: Term::Bool(true),
                     right: Term::Bool(true),
                     iff: Some((pattern, replacement)),
+                    reverse,
+                    source: Source::Theorem,
                     general: !local_rule,
                 })
             }
@@ -422,6 +492,8 @@ impl Kernel<'_> {
         current: &mut Current,
     ) -> Found<Prop> {
         let rules = self.collect_rules(node, ctx, current)?;
+        self.record.trace.clear();
+        self.record.frames.clear();
         // Rewrite one occurrence at a time, and stop as soon as the goal is
         // reflexive. This reads naturally for both `rw [plusZeroR]`, where two
         // nested occurrences must change, and `rw [unionComm]`, where changing
@@ -587,94 +659,282 @@ impl Kernel<'_> {
                 if rule.theorem.trusted_smt {
                     self.smt_trusted.set(true);
                 }
+                self.used_rule(rule, &map, &types, ctx);
                 return Ok(Some(next));
             }
         }
-        let rewritten = match prop {
-            Prop::Eq(a, b) => match self.rewrite_first_term(a, ctx, rules, span)? {
-                Some(a) => Some(Prop::Eq(a, b.clone())),
-                None => self
-                    .rewrite_first_term(b, ctx, rules, span)?
-                    .map(|b| Prop::Eq(a.clone(), b)),
-            },
-            Prop::Holds(t) => self
-                .rewrite_first_term(t, ctx, rules, span)?
-                .map(Prop::Holds),
-            Prop::Mem(a, b) => match self.rewrite_first_term(a, ctx, rules, span)? {
-                Some(a) => Some(Prop::Mem(a, b.clone())),
-                None => self
-                    .rewrite_first_term(b, ctx, rules, span)?
-                    .map(|b| Prop::Mem(a.clone(), b)),
-            },
-            Prop::Subset {
-                left,
-                right,
-                element,
-            } => match self.rewrite_first_term(left, ctx, rules, span)? {
-                Some(left) => Some(Prop::Subset {
+        for index in 0.. {
+            let Some(piece) = self.prop_piece(prop, index, ctx, rules) else {
+                break;
+            };
+            if let Some(Part::Prop(next)) = self.rewrite_first_piece(piece, ctx, rules, span)? {
+                return Ok(Some(next));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The first rewrite inside one piece, put back where the piece was.
+    fn rewrite_first_piece(
+        &mut self,
+        piece: Piece,
+        ctx: &Context,
+        rules: &[Rule],
+        span: Span,
+    ) -> Found<Option<Part>> {
+        let Piece {
+            part,
+            frame,
+            binders,
+        } = piece;
+        let found = self.inside(&frame, &binders, |kernel| {
+            Ok(match &part {
+                Part::Term(t) => kernel
+                    .rewrite_first_term(t, ctx, rules, span)?
+                    .map(Part::Term),
+                Part::Prop(p) => kernel
+                    .rewrite_first_prop(p, ctx, rules, span)?
+                    .map(Part::Prop),
+            })
+        })?;
+        Ok(found.and_then(|part| frame.fill(part)))
+    }
+
+    /// Part `index` of a proposition, and how to put it back.
+    fn prop_piece(
+        &mut self,
+        prop: &Prop,
+        index: usize,
+        ctx: &Context,
+        rules: &[Rule],
+    ) -> Option<Piece> {
+        let term = |t: &Term, build: Rc<dyn Fn(Term) -> Prop>| Piece {
+            part: Part::Term(t.clone()),
+            frame: Frame::Claim(build),
+            binders: vec![],
+        };
+        let part = |p: &Prop, build: Rc<dyn Fn(Prop) -> Prop>| Piece {
+            part: Part::Prop(p.clone()),
+            frame: Frame::Prop(build),
+            binders: vec![],
+        };
+        macro_rules! pair {
+            ($make:expr, $a:expr, $b:expr) => {{
+                let (a, b) = ($a.clone(), $b.clone());
+                match index {
+                    0 => part(&a, Rc::new(move |x| $make(Box::new(x), b.clone()))),
+                    1 => part(&b, Rc::new(move |x| $make(a.clone(), Box::new(x)))),
+                    _ => return None,
+                }
+            }};
+        }
+        Some(match (prop, index) {
+            (Prop::Eq(a, b), 0) => {
+                let b = b.clone();
+                term(a, Rc::new(move |t| Prop::Eq(t, b.clone())))
+            }
+            (Prop::Eq(a, b), 1) => {
+                let a = a.clone();
+                term(b, Rc::new(move |t| Prop::Eq(a.clone(), t)))
+            }
+            (Prop::Mem(a, b), 0) => {
+                let b = b.clone();
+                term(a, Rc::new(move |t| Prop::Mem(t, b.clone())))
+            }
+            (Prop::Mem(a, b), 1) => {
+                let a = a.clone();
+                term(b, Rc::new(move |t| Prop::Mem(a.clone(), t)))
+            }
+            (
+                Prop::Subset {
                     left,
-                    right: right.clone(),
-                    element: element.clone(),
+                    right,
+                    element,
+                },
+                0 | 1,
+            ) => {
+                let (left, right, element) = (left.clone(), right.clone(), element.clone());
+                let own = if index == 0 { &left } else { &right }.clone();
+                term(
+                    &own,
+                    Rc::new(move |t| {
+                        let (left, right) = if index == 0 {
+                            (t, right.clone())
+                        } else {
+                            (left.clone(), t)
+                        };
+                        Prop::Subset {
+                            left,
+                            right,
+                            element: element.clone(),
+                        }
+                    }),
+                )
+            }
+            (Prop::Holds(t), 0) => term(t, Rc::new(Prop::Holds)),
+            // An opaque predicate is a term, so equations about it can rewrite
+            // its arguments even though its truth is not decided.
+            (Prop::Atom(t), 0) => term(t, Rc::new(Prop::Atom)),
+            (Prop::Not(p), 0) => part(p, Rc::new(|p| Prop::Not(Box::new(p)))),
+            (Prop::And(a, b), _) => pair!(Prop::And, a, b),
+            (Prop::Or(a, b), _) => pair!(Prop::Or, a, b),
+            (Prop::Implies(a, b), _) => pair!(Prop::Implies, a, b),
+            (Prop::Iff(a, b), _) => pair!(Prop::Iff, a, b),
+            (Prop::Forall { name, ty, body } | Prop::Exists { name, ty, body }, 0) => {
+                let (name, body) = self.open_binder(name, body, ctx, rules);
+                let forall = matches!(prop, Prop::Forall { .. });
+                let binders = vec![(name.clone(), ty.clone())];
+                let ty = ty.clone();
+                let build = move |p| {
+                    let (name, ty, body) = (name.clone(), ty.clone(), Box::new(p));
+                    if forall {
+                        Prop::Forall { name, ty, body }
+                    } else {
+                        Prop::Exists { name, ty, body }
+                    }
+                };
+                Piece {
+                    part: Part::Prop(body),
+                    frame: Frame::Prop(Rc::new(build)),
+                    binders,
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// Part `index` of a term, and how to put it back. A match keeps its arms:
+    /// they bind names that the proof context does not know.
+    fn term_piece(
+        &mut self,
+        term: &Term,
+        index: usize,
+        ctx: &Context,
+        rules: &[Rule],
+    ) -> Option<Piece> {
+        let whole = term.clone();
+        let one = |t: &Term, build: Rc<dyn Fn(Term) -> Term>| {
+            Some(Piece {
+                part: Part::Term(t.clone()),
+                frame: Frame::Term(build),
+                binders: vec![],
+            })
+        };
+        match term {
+            Term::Ctor { args, .. }
+            | Term::Call { args, .. }
+            | Term::Opaque { args, .. }
+            | Term::Op(_, args)
+            | Term::Finite(args) => one(
+                args.get(index)?,
+                Rc::new(move |t| {
+                    let mut whole = whole.clone();
+                    if let Term::Ctor { args, .. }
+                    | Term::Call { args, .. }
+                    | Term::Opaque { args, .. }
+                    | Term::Op(_, args)
+                    | Term::Finite(args) = &mut whole
+                    {
+                        args[index] = t;
+                    }
+                    whole
                 }),
-                None => self
-                    .rewrite_first_term(right, ctx, rules, span)?
-                    .map(|right| Prop::Subset {
-                        left: left.clone(),
-                        right,
+            ),
+            Term::App(function, args) => {
+                let own = if index == 0 {
+                    function
+                } else {
+                    args.get(index - 1)?
+                };
+                let (function, args) = (function.clone(), args.clone());
+                one(
+                    own,
+                    Rc::new(move |t| {
+                        let (mut function, mut args) = (function.clone(), args.clone());
+                        if index == 0 {
+                            *function = t;
+                        } else {
+                            args[index - 1] = t;
+                        }
+                        Term::App(function, args)
+                    }),
+                )
+            }
+            Term::If(c, a, b) => {
+                let parts = [c.clone(), a.clone(), b.clone()];
+                one(
+                    parts.clone().get(index)?,
+                    Rc::new(move |t| {
+                        let mut parts = parts.clone();
+                        *parts[index] = t;
+                        let [c, a, b] = parts;
+                        Term::If(c, a, b)
+                    }),
+                )
+            }
+            _ if index > 0 => None,
+            Term::Match(value, arms) => {
+                let arms = arms.clone();
+                one(
+                    value,
+                    Rc::new(move |t| Term::Match(Box::new(t), arms.clone())),
+                )
+            }
+            Term::FamilyUnion { set, element } => {
+                let element = element.clone();
+                one(
+                    set,
+                    Rc::new(move |t| Term::FamilyUnion {
+                        set: Box::new(t),
                         element: element.clone(),
                     }),
-            },
-            Prop::And(a, b) => match self.rewrite_first_prop(a, ctx, rules, span)? {
-                Some(a) => Some(Prop::And(Box::new(a), b.clone())),
-                None => self
-                    .rewrite_first_prop(b, ctx, rules, span)?
-                    .map(|b| Prop::And(a.clone(), Box::new(b))),
-            },
-            Prop::Or(a, b) => match self.rewrite_first_prop(a, ctx, rules, span)? {
-                Some(a) => Some(Prop::Or(Box::new(a), b.clone())),
-                None => self
-                    .rewrite_first_prop(b, ctx, rules, span)?
-                    .map(|b| Prop::Or(a.clone(), Box::new(b))),
-            },
-            Prop::Not(p) => self
-                .rewrite_first_prop(p, ctx, rules, span)?
-                .map(|p| Prop::Not(Box::new(p))),
-            Prop::Implies(a, b) => match self.rewrite_first_prop(a, ctx, rules, span)? {
-                Some(a) => Some(Prop::Implies(Box::new(a), b.clone())),
-                None => self
-                    .rewrite_first_prop(b, ctx, rules, span)?
-                    .map(|b| Prop::Implies(a.clone(), Box::new(b))),
-            },
-            Prop::Iff(a, b) => match self.rewrite_first_prop(a, ctx, rules, span)? {
-                Some(a) => Some(Prop::Iff(Box::new(a), b.clone())),
-                None => self
-                    .rewrite_first_prop(b, ctx, rules, span)?
-                    .map(|b| Prop::Iff(a.clone(), Box::new(b))),
-            },
-            Prop::Forall { name, ty, body } => {
-                let (name, body) = self.open_binder(name, body, ctx, rules);
-                self.rewrite_first_prop(&body, ctx, rules, span)?
-                    .map(|body| Prop::Forall {
-                        name,
-                        ty: ty.clone(),
-                        body: Box::new(body),
-                    })
+                )
             }
-            Prop::Exists { name, ty, body } => {
-                let (name, body) = self.open_binder(name, body, ctx, rules);
-                self.rewrite_first_prop(&body, ctx, rules, span)?
-                    .map(|body| Prop::Exists {
-                        name,
-                        ty: ty.clone(),
-                        body: Box::new(body),
-                    })
+            Term::FamilyInter { set, element } => {
+                let element = element.clone();
+                one(
+                    set,
+                    Rc::new(move |t| Term::FamilyInter {
+                        set: Box::new(t),
+                        element: element.clone(),
+                    }),
+                )
             }
-            Prop::Atom(term) => self
-                .rewrite_first_term(term, ctx, rules, span)?
-                .map(Prop::Atom),
-            Prop::True | Prop::False => None,
-        };
-        Ok(rewritten)
+            Term::Lam(params, body) => {
+                let (params, body) = self.open_lambda(params.clone(), body, ctx, rules);
+                let binders = params.clone();
+                Some(Piece {
+                    part: Part::Term(body),
+                    frame: Frame::Term(Rc::new(move |t| Term::Lam(params.clone(), Box::new(t)))),
+                    binders,
+                })
+            }
+            Term::Builder {
+                name,
+                element,
+                body,
+            } => {
+                let (name, body) = self.open_binder(name, body, ctx, rules);
+                let binders = vec![(name.clone(), element.clone())];
+                let element = element.clone();
+                let build = move |p| Term::Builder {
+                    name: name.clone(),
+                    element: element.clone(),
+                    body: Box::new(p),
+                };
+                Some(Piece {
+                    part: Part::Prop(body),
+                    frame: Frame::Value(Rc::new(build)),
+                    binders,
+                })
+            }
+            Term::Prop(inner) => Some(Piece {
+                part: Part::Prop((**inner).clone()),
+                frame: Frame::Value(Rc::new(|p| Term::Prop(Box::new(p)))),
+                binders: vec![],
+            }),
+            _ => None,
+        }
     }
 
     /// The first matching rewrite inside one term, pre-order.
@@ -721,96 +981,19 @@ impl Kernel<'_> {
                 if rule.theorem.trusted_smt {
                     self.smt_trusted.set(true);
                 }
+                self.used_rule(rule, &map, &types, ctx);
                 return Ok(Some(next));
             }
         }
-        let descend = |kernel: &mut Self, args: &[Term]| -> Found<Option<Vec<Term>>> {
-            for (index, arg) in args.iter().enumerate() {
-                if let Some(rewritten) = kernel.rewrite_first_term(arg, ctx, rules, span)? {
-                    let mut args = args.to_vec();
-                    args[index] = rewritten;
-                    return Ok(Some(args));
-                }
+        for index in 0.. {
+            let Some(piece) = self.term_piece(&normal, index, ctx, rules) else {
+                break;
+            };
+            if let Some(Part::Term(next)) = self.rewrite_first_piece(piece, ctx, rules, span)? {
+                return Ok(Some(next));
             }
-            Ok(None)
-        };
-        match normal {
-            Term::Ctor { ty, case, args } => {
-                Ok(descend(self, &args)?.map(|args| Term::Ctor { ty, case, args }))
-            }
-            Term::Call {
-                function,
-                name,
-                args,
-                dispatch,
-            } => Ok(descend(self, &args)?.map(|args| Term::Call {
-                function,
-                name,
-                args,
-                dispatch,
-            })),
-            Term::Opaque { name, args } => {
-                Ok(descend(self, &args)?.map(|args| Term::Opaque { name, args }))
-            }
-            Term::Op(op, args) => Ok(descend(self, &args)?.map(|args| Term::Op(op, args))),
-            Term::App(function, args) => {
-                if let Some(function) = self.rewrite_first_term(&function, ctx, rules, span)? {
-                    return Ok(Some(Term::App(Box::new(function), args)));
-                }
-                Ok(descend(self, &args)?.map(|args| Term::App(function, args)))
-            }
-            Term::Lam(params, body) => {
-                let (params, body) = self.open_lambda(params, &body, ctx, rules);
-                Ok(self
-                    .rewrite_first_term(&body, ctx, rules, span)?
-                    .map(|body| Term::Lam(params, Box::new(body))))
-            }
-            Term::If(c, a, b) => {
-                if let Some(c) = self.rewrite_first_term(&c, ctx, rules, span)? {
-                    return Ok(Some(Term::If(Box::new(c), a, b)));
-                }
-                if let Some(a) = self.rewrite_first_term(&a, ctx, rules, span)? {
-                    return Ok(Some(Term::If(c, Box::new(a), b)));
-                }
-                Ok(self
-                    .rewrite_first_term(&b, ctx, rules, span)?
-                    .map(|b| Term::If(c, a, Box::new(b))))
-            }
-            Term::Match(scrutinee, arms) => Ok(self
-                .rewrite_first_term(&scrutinee, ctx, rules, span)?
-                .map(|s| Term::Match(Box::new(s), arms))),
-            Term::FamilyUnion { set, element } => Ok(self
-                .rewrite_first_term(&set, ctx, rules, span)?
-                .map(|set| Term::FamilyUnion {
-                    set: Box::new(set),
-                    element,
-                })),
-            Term::FamilyInter { set, element } => Ok(self
-                .rewrite_first_term(&set, ctx, rules, span)?
-                .map(|set| Term::FamilyInter {
-                    set: Box::new(set),
-                    element,
-                })),
-            Term::Finite(elements) => Ok(descend(self, &elements)?.map(Term::Finite)),
-            Term::Builder {
-                name,
-                element,
-                body,
-            } => {
-                let (name, body) = self.open_binder(&name, &body, ctx, rules);
-                Ok(self
-                    .rewrite_first_prop(&body, ctx, rules, span)?
-                    .map(|body| Term::Builder {
-                        name,
-                        element,
-                        body: Box::new(body),
-                    }))
-            }
-            Term::Prop(inner) => Ok(self
-                .rewrite_first_prop(&inner, ctx, rules, span)?
-                .map(|inner| Term::Prop(Box::new(inner)))),
-            _ => Ok(None),
         }
+        Ok(None)
     }
 
     fn rewrite_prop(
@@ -874,6 +1057,7 @@ impl Kernel<'_> {
                     if rule.theorem.trusted_smt {
                         self.smt_trusted.set(true);
                     }
+                    self.used_rule(rule, &map, &types, ctx);
                     rewritten = Some(next);
                     break;
                 }
@@ -883,72 +1067,88 @@ impl Kernel<'_> {
                 None => break,
             }
         }
-        Ok(match &prop {
-            Prop::Eq(a, b) => Prop::Eq(
-                self.simp_term(a, ctx, rules, budget, depth + 1, span)?,
-                self.simp_term(b, ctx, rules, budget, depth + 1, span)?,
-            ),
-            Prop::Holds(t) => {
-                Prop::Holds(self.simp_term(t, ctx, rules, budget, depth + 1, span)?)
+        for index in 0.. {
+            let Some(piece) = self.prop_piece(&prop, index, ctx, rules) else {
+                break;
+            };
+            if let Part::Prop(next) = self.simp_piece(piece, ctx, rules, budget, depth, span)? {
+                prop = next;
             }
-            Prop::Mem(a, b) => Prop::Mem(
-                self.simp_term(a, ctx, rules, budget, depth + 1, span)?,
-                self.simp_term(b, ctx, rules, budget, depth + 1, span)?,
-            ),
-            Prop::Subset {
-                left,
-                right,
-                element,
-            } => Prop::Subset {
-                left: self.simp_term(left, ctx, rules, budget, depth + 1, span)?,
-                right: self.simp_term(right, ctx, rules, budget, depth + 1, span)?,
-                element: element.clone(),
-            },
-            Prop::And(a, b) => Prop::And(
-                Box::new(self.rewrite_prop(a, ctx, rules, budget, depth + 1, span)?),
-                Box::new(self.rewrite_prop(b, ctx, rules, budget, depth + 1, span)?),
-            ),
-            Prop::Or(a, b) => Prop::Or(
-                Box::new(self.rewrite_prop(a, ctx, rules, budget, depth + 1, span)?),
-                Box::new(self.rewrite_prop(b, ctx, rules, budget, depth + 1, span)?),
-            ),
-            Prop::Not(p) => Prop::Not(Box::new(self.rewrite_prop(
-                p,
-                ctx,
-                rules,
-                budget,
-                depth + 1,
-                span,
-            )?)),
-            Prop::Implies(a, b) => Prop::Implies(
-                Box::new(self.rewrite_prop(a, ctx, rules, budget, depth + 1, span)?),
-                Box::new(self.rewrite_prop(b, ctx, rules, budget, depth + 1, span)?),
-            ),
-            Prop::Iff(a, b) => Prop::Iff(
-                Box::new(self.rewrite_prop(a, ctx, rules, budget, depth + 1, span)?),
-                Box::new(self.rewrite_prop(b, ctx, rules, budget, depth + 1, span)?),
-            ),
-            Prop::Forall { name, ty, body } | Prop::Exists { name, ty, body } => {
-                let (name, body) = self.open_binder(name, body, ctx, rules);
-                // Facts found inside speak about the bound variable.
-                let facts = ctx.hyps.len();
-                let body = self.rewrite_prop(&body, ctx, rules, budget, depth + 1, span)?;
-                ctx.hyps.truncate(facts);
-                let (ty, body) = (ty.clone(), Box::new(body));
-                if matches!(prop, Prop::Forall { .. }) {
-                    Prop::Forall { name, ty, body }
-                } else {
-                    Prop::Exists { name, ty, body }
+        }
+        Ok(prop)
+    }
+
+    /// Simplifies one piece and puts it back.
+    fn simp_piece(
+        &mut self,
+        piece: Piece,
+        ctx: &mut Context,
+        rules: &[Rule],
+        budget: &mut usize,
+        depth: usize,
+        span: Span,
+    ) -> Found<Part> {
+        let Piece {
+            part,
+            frame,
+            binders,
+        } = piece;
+        let known = ctx.hyps.len();
+        let part = self.inside(&frame, &binders, |kernel| {
+            Ok(match &part {
+                Part::Term(t) => {
+                    Part::Term(kernel.simp_term(t, ctx, rules, budget, depth + 1, span)?)
                 }
+                Part::Prop(p) => {
+                    Part::Prop(kernel.rewrite_prop(p, ctx, rules, budget, depth + 1, span)?)
+                }
+            })
+        })?;
+        // Facts found inside a binder speak about its variable.
+        if !binders.is_empty() {
+            ctx.hyps.truncate(known);
+        }
+        Ok(frame.fill(part).expect("a piece goes back where it was"))
+    }
+
+    /// The proof of a rule at these values, and what it states there.
+    fn rule_proof(
+        &mut self,
+        rule: &Rule,
+        map: &BTreeMap<String, Term>,
+        types: &Holes,
+        ctx: &Context,
+    ) -> (certify::Evidence, Prop) {
+        let stated = rule
+            .theorem
+            .statement
+            .specialize_types(types)
+            .subst_prop(map, &mut self.fresh);
+        let proof = match &rule.source {
+            Source::Theorem => self.cited(&rule.theorem, map, &stated, ctx),
+            Source::Fact(fact, proof) => {
+                let values = rule
+                    .theorem
+                    .params
+                    .iter()
+                    .filter_map(|(name, _)| map.get(name).cloned())
+                    .collect::<Vec<_>>();
+                let premises = rule.theorem.requires.len();
+                self.used(proof.clone(), fact, &values, premises, ctx)
             }
-            Prop::True => Prop::True,
-            Prop::False => Prop::False,
-            // An opaque predicate is a term, so equations about it can rewrite
-            // its arguments even though its truth is not decided.
-            Prop::Atom(term) => {
-                Prop::Atom(self.simp_term(term, ctx, rules, budget, depth + 1, span)?)
-            }
-        })
+        };
+        (proof, stated)
+    }
+
+    fn used_rule(
+        &mut self,
+        rule: &Rule,
+        map: &BTreeMap<String, Term>,
+        types: &Holes,
+        ctx: &Context,
+    ) {
+        let (proof, stated) = self.rule_proof(rule, map, types, ctx);
+        self.rewrote(proof, &stated, rule.reverse, ctx);
     }
 
     fn simp_limit<T>(span: Span) -> Found<T> {
@@ -978,79 +1178,24 @@ impl Kernel<'_> {
                 return Self::simp_limit(span);
             }
             *budget -= 1;
-            term = match term {
-                Term::Ctor { ty, case, args } => Term::Ctor {
-                    ty,
-                    case,
-                    args: self.simp_args(&args, ctx, rules, budget, depth, span)?,
-                },
-                Term::Call {
-                    function,
-                    name,
-                    args,
-                    dispatch,
-                } => Term::Call {
-                    function,
-                    name,
-                    args: self.simp_args(&args, ctx, rules, budget, depth, span)?,
-                    dispatch,
-                },
-                Term::Opaque { name, args } => Term::Opaque {
-                    name,
-                    args: self.simp_args(&args, ctx, rules, budget, depth, span)?,
-                },
-                Term::App(function, args) => Term::App(
-                    Box::new(self.simp_term(&function, ctx, rules, budget, depth + 1, span)?),
-                    self.simp_args(&args, ctx, rules, budget, depth, span)?,
-                ),
-                Term::Lam(params, body) => {
-                    let (opened, inner) = self.open_lambda(params.clone(), &body, ctx, rules);
-                    let facts = ctx.hyps.len();
-                    let next = self.simp_term(&inner, ctx, rules, budget, depth + 1, span)?;
-                    ctx.hyps.truncate(facts);
-                    if next == inner {
-                        Term::Lam(params, body)
-                    } else {
-                        Term::Lam(opened, Box::new(next))
-                    }
+            // A set builder and a proposition stay as they are written.
+            let fixed = matches!(term, Term::Builder { .. } | Term::Prop(_));
+            for index in 0.. {
+                let Some(piece) = (!fixed)
+                    .then(|| self.term_piece(&term, index, ctx, rules))
+                    .flatten()
+                else {
+                    break;
+                };
+                let before = piece.part.clone();
+                let next = self.simp_piece(piece, ctx, rules, budget, depth, span)?;
+                // An unchanged lambda keeps the names it was written with.
+                if let (Part::Term(next), Part::Term(before)) = (next, before)
+                    && !matches!((&term, &next), (Term::Lam(..), Term::Lam(_, b)) if **b == before)
+                {
+                    term = next;
                 }
-                Term::Op(op, args) => {
-                    Term::Op(op, self.simp_args(&args, ctx, rules, budget, depth, span)?)
-                }
-                Term::FamilyUnion { set, element } => Term::FamilyUnion {
-                    set: Box::new(self.simp_term(&set, ctx, rules, budget, depth + 1, span)?),
-                    element,
-                },
-                Term::FamilyInter { set, element } => Term::FamilyInter {
-                    set: Box::new(self.simp_term(&set, ctx, rules, budget, depth + 1, span)?),
-                    element,
-                },
-                Term::Finite(elements) => {
-                    Term::Finite(self.simp_args(&elements, ctx, rules, budget, depth, span)?)
-                }
-                Term::Builder {
-                    name,
-                    element,
-                    body,
-                } => Term::Builder {
-                    name,
-                    element,
-                    body,
-                },
-                Term::If(c, a, b) => Term::If(
-                    Box::new(self.simp_term(&c, ctx, rules, budget, depth + 1, span)?),
-                    Box::new(self.simp_term(&a, ctx, rules, budget, depth + 1, span)?),
-                    Box::new(self.simp_term(&b, ctx, rules, budget, depth + 1, span)?),
-                ),
-                // A stuck arm introduces binders absent from the proof context.
-                // Split the scrutinee before rewriting there; an outer hypothesis
-                // must never rewrite a same-spelled variable bound by the arm.
-                Term::Match(s, arms) => Term::Match(
-                    Box::new(self.simp_term(&s, ctx, rules, budget, depth + 1, span)?),
-                    arms,
-                ),
-                other => other,
-            };
+            }
             let mut reducer = self.reducer();
             let normal = reducer.nf(&term);
             self.fresh = reducer.fresh;
@@ -1099,6 +1244,10 @@ impl Kernel<'_> {
                     if rule.theorem.trusted_smt {
                         self.smt_trusted.set(true);
                     }
+                    let proof = self.rule_proof(rule, &map, &types, ctx).0;
+                    if let (Ok(claim), Ok(proof)) = (self.claim(&fact, ctx), proof) {
+                        self.record.extra.push((claim, proof));
+                    }
                     ctx.hyps.push((String::new(), fact));
                 }
                 let next = specialize_term_types(&rule.right, &types).subst(&map, &mut self.fresh);
@@ -1106,6 +1255,7 @@ impl Kernel<'_> {
                     if rule.theorem.trusted_smt {
                         self.smt_trusted.set(true);
                     }
+                    self.used_rule(rule, &map, &types, ctx);
                     rewritten = Some(next);
                     break;
                 }
@@ -1118,20 +1268,6 @@ impl Kernel<'_> {
                 return Self::simp_limit(span);
             }
         }
-    }
-
-    fn simp_args(
-        &mut self,
-        args: &[Term],
-        ctx: &mut Context,
-        rules: &[Rule],
-        budget: &mut usize,
-        depth: usize,
-        span: Span,
-    ) -> Found<Vec<Term>> {
-        args.iter()
-            .map(|a| self.simp_term(a, ctx, rules, budget, depth + 1, span))
-            .collect()
     }
 
     pub(super) fn simp_match(
@@ -1193,10 +1329,10 @@ impl Kernel<'_> {
                 },
             ) if a == b && c == d => matches(xs, ys, map),
             (Term::Ctor { ty, case, args }, Term::Nat(n)) if ty == "Nat" => {
-                match (case.as_str(), args.as_slice(), n) {
-                    ("Zero", [], 0) => true,
-                    ("Succ", [p], n) if *n > 0 => {
-                        self.simp_match(p, &Term::Nat(n - 1), params, general, ctx, map)
+                match (case.as_str(), args.as_slice(), n.pred()) {
+                    ("Zero", [], None) => true,
+                    ("Succ", [p], Some(below)) => {
+                        self.simp_match(p, &Term::Nat(below), params, general, ctx, map)
                     }
                     _ => false,
                 }

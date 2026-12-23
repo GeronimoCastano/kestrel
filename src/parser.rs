@@ -2967,7 +2967,23 @@ impl<'a> Parser<'a> {
                 }
                 let mut children = vec![keyword_node];
                 children.extend(rules);
+                if keyword == "rw" && !self.newline() && self.at("at") {
+                    let place = self.start();
+                    self.bump();
+                    let mut names = vec![self.name()?];
+                    while !self.newline() && self.eat(",") {
+                        names.push(self.name()?);
+                    }
+                    children.push(self.node(K::TacticPlace, place, names));
+                }
                 Ok(self.node(K::Tactic, start, children))
+            }
+            "let" => {
+                self.bump();
+                let pattern = self.sub_pattern()?;
+                self.expect(":=")?;
+                let proof = self.expr(0, false)?;
+                Ok(self.node(K::Tactic, start, vec![keyword_node, pattern, proof]))
             }
             "have" => {
                 self.bump();
@@ -3598,7 +3614,7 @@ impl<'a> Parser<'a> {
             }
             let mut annotation = None;
             if self.eat(":") {
-                if proof || self.proposition_ahead() {
+                if proof || self.claim_ahead(&params) || self.proposition_ahead() {
                     let previous = self.proposition;
                     self.proposition = true;
                     let claim = self.expr(0, false);
@@ -3645,6 +3661,26 @@ impl<'a> Parser<'a> {
         }
         self.expect(")")?;
         Ok(self.node(K::ParameterList, start, params))
+    }
+
+    /// `h : p(3)` and `h : p` are claims when `p` is an earlier parameter, and
+    /// so is `h : even(n)`: a type that takes a value starts with a capital.
+    fn claim_ahead(&self, params: &[Node]) -> bool {
+        let mut words = self.tokens[self.pos.min(self.tokens.len())..]
+            .iter()
+            .map(|token| (token.kind, &self.text[token.span.range()]))
+            .skip_while(|(_, word)| *word == "(");
+        let Some((TokenKind::Word, first)) = words.next() else {
+            return false;
+        };
+        let named = params
+            .iter()
+            .filter_map(|param| param.child(K::Name))
+            .any(|name| &self.text[name.span.range()] == first);
+        named
+            || (first.starts_with(char::is_lowercase)
+                && !reserved(first)
+                && words.next().is_some_and(|(_, word)| word == "("))
     }
 
     /// Looks ahead to the end of the current parameter for a propositional

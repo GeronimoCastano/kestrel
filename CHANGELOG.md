@@ -6,6 +6,17 @@ bumps the minor number.
 
 ## Unreleased
 
+- A small proof kernel now decides every theorem. Tactics, `simp` and `smt` only suggest
+  steps to it, so a mistake in one of them can no longer make a false statement pass.
+  `kestrel check --trusted` also lists a proof that the kernel could not check.
+- `smt` proves most goals without Z3, including products, `/` and `%`. It leaves out an
+  assumption that is not arithmetic; before, such an assumption made it fail.
+- In a proof, `let (k, hk) := h` names the parts of an `exists`, an `and` or an `iff`,
+  `cases h { Left(hp) => { ... } Right(hq) => { ... } }` names the sides of an `or`, and
+  `rw [h] at k` rewrites an assumption.
+- A theorem parameter can state a fact about an earlier one: `h : p(3)` or `h : even(n)`.
+  Before, it was read as a type.
+- Numbers in proofs have no size limit, so `2 ** 100 > 2 ** 99` has a proof.
 - `process.run(["git", "commit", "-m", message])` runs a program without a shell, so each
   argument arrives unchanged. `process.run(text)` still uses the shell.
 - `process.env(name)` returns `Option[String] or Error`, so write `process.env("HOME")?`.

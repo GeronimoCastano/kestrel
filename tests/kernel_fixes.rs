@@ -127,11 +127,12 @@ fn k1_numerals_reduce_on_the_left_of_plus_and_times() {
 
 #[test]
 fn k1_a_huge_nat_numeral_does_not_hang() {
-    // 2^64 does not fit a Nat; the checker reports it instead of expanding.
+    // Expanding 2^64 into `Succ` steps would never end.
     refuses(
         "theorem big(k : Nat) : 0x10000000000000000 + k = k { rfl }",
-        "E_PROOF_UNSUPPORTED",
+        "E_PROOF_MISMATCH",
     );
+    good("theorem big(k : Nat) : 0x10000000000000000 + k = 0x10000000000000000 + k { rfl }");
 }
 
 #[test]

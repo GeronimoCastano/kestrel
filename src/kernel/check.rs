@@ -208,6 +208,9 @@ pub(super) struct Machine<'a> {
     next: usize,
     /// Off only in tests, which compare the shortcuts with the definitions.
     pub shortcuts: bool,
+    /// Names that stay folded while something outside the kernel reads a term.
+    /// Empty when a proof is checked.
+    keep: Vec<Name>,
 }
 
 impl<'a> Machine<'a> {
@@ -218,6 +221,7 @@ impl<'a> Machine<'a> {
             depth: 0,
             next: 0,
             shortcuts: true,
+            keep: vec![],
         }
     }
 
@@ -334,6 +338,17 @@ impl<'a> Machine<'a> {
             };
             let next = match head {
                 Tm::Lam(_, body) if !args.is_empty() => apply(body.open(&args[0]), &args[1..]),
+                Tm::Const(name, _) if self.keep.contains(name) => {
+                    let keep = std::mem::take(&mut self.keep);
+                    let value = self.whnf(&term, true);
+                    self.keep = keep;
+                    let value = value?;
+                    let whole = matches!(value, Tm::Nat(_))
+                        || self
+                            .case_of(&value)
+                            .is_some_and(|(_, fields)| fields.is_empty());
+                    return Ok(if whole { value } else { term });
+                }
                 Tm::Const(name, types) => {
                     if let Some(value) = self.shortcut(name, &args)? {
                         return Ok(value);
@@ -484,6 +499,55 @@ impl<'a> Machine<'a> {
             }
         }
         Ok(true)
+    }
+}
+
+/// Questions a proof builder asks before it hands a proof over. An answer here
+/// proves nothing: `prove` decides again.
+impl Theory {
+    /// Steps for one question, so a wrong guess costs little.
+    const GUESS: usize = 200_000;
+
+    fn guess(&self) -> Machine<'_> {
+        Machine {
+            steps: Self::GUESS,
+            ..Machine::new(self)
+        }
+    }
+
+    /// Whether two terms seem to compute to the same thing.
+    pub fn converts(&self, a: &Tm, b: &Tm) -> bool {
+        self.guess().same(a, b).unwrap_or(false)
+    }
+
+    /// Computes a term until a constant in `keep`, a case or a stuck form heads
+    /// it. A constant in `keep` stays as written unless it computes to a
+    /// number or a case without fields.
+    pub fn expose(&self, term: &Tm, keep: &[&str]) -> Tm {
+        let mut machine = self.guess();
+        machine.keep = keep.iter().map(|name| (*name).into()).collect();
+        let mut term = term.clone();
+        loop {
+            match machine.whnf(&term, false) {
+                Ok(next) => term = next,
+                Err(_) => return term,
+            }
+            let kept = matches!(term.spine().0, Tm::Const(name, _) if keep.contains(&&**name));
+            if kept || machine.height(&term).is_none() {
+                return term;
+            }
+            match machine.unfold_once(&term) {
+                Ok(next) => term = next,
+                Err(_) => return term,
+            }
+        }
+    }
+
+    /// The case a term computes to and its fields.
+    pub fn case(&self, term: &Tm) -> Option<(usize, Vec<Arc<Tm>>)> {
+        let mut machine = self.guess();
+        let value = machine.whnf(term, true).ok()?;
+        machine.case_of(&value)
     }
 }
 

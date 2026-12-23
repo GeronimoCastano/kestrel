@@ -55,7 +55,11 @@ fn parse_from_standard_input() {
 fn smt_without_the_selected_solver_fails_closed() {
     let dir = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
     let file = dir.path().join("proof.kes");
-    std::fs::write(&file, "theorem t(n : Int) : n = n {smt}").unwrap();
+    std::fs::write(
+        &file,
+        "theorem t(n : Int) : n * n != 2 requires h : n > 0 {smt}",
+    )
+    .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_kestrel"))
         .arg("check")
         .arg("--root")
