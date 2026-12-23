@@ -52,6 +52,8 @@ bumps the minor number.
   `Int or Error`. Before, only a function without an Error in its result matched.
 - A call that cannot fail is no longer reported as a lost error (`E_UNUSED_ERROR`) in an `if`
   at the end of a function that may return one.
+- A call that can fail on the last line of a `scope` is reported as a lost error
+  (`E_UNUSED_ERROR`). Before, its Error disappeared. Write `save()?`.
 - When the system has no more threads, `spawn` of a function that can return an Error gives
   that error through the scope. Before, the program stopped.
 - Two modules can each have a type with the same name, and a program can use lists of both.

@@ -15375,7 +15375,8 @@ impl Checker<'_> {
                         .is_some_and(|r| source.slice(r.span).trim() == "void");
             for (i, child) in node.children.iter().enumerate() {
                 let discards = child.kind == K::Block
-                    && (matches!(node.kind, K::For | K::While)
+                    // A scope gives the first Error of its tasks, never its last line's value.
+                    && (matches!(node.kind, K::For | K::While | K::Scope)
                         || node.kind == K::If && node.children.len() == 2 && i == 1
                         || void_body);
                 visit(child, discards, source, out);
