@@ -14985,6 +14985,127 @@
       "documentation": ""
     },
     {
+      "name": "serve",
+      "signature": "std.http.serve(port : Int, answer : Request -> Response or Error with Effects, live : Live -> void or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int, lives : Int, origins : List[String]) : void or Error with Effects",
+      "parameters": [
+        "port : Int",
+        "answer : Request -> Response or Error with Effects",
+        "live : Live -> void or Error with Effects",
+        "host : String",
+        "processes : Int",
+        "workers : Int",
+        "maxBytes : Int",
+        "timeoutMs : Int",
+        "lives : Int",
+        "origins : List[String]"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "serve",
+      "signature": "std.http.serve(port : Int, answer : Request -> BytesResponse or Error with Effects, live : Live -> void or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int, lives : Int, origins : List[String]) : void or Error with Effects",
+      "parameters": [
+        "port : Int",
+        "answer : Request -> BytesResponse or Error with Effects",
+        "live : Live -> void or Error with Effects",
+        "host : String",
+        "processes : Int",
+        "workers : Int",
+        "maxBytes : Int",
+        "timeoutMs : Int",
+        "lives : Int",
+        "origins : List[String]"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "send",
+      "signature": "Live.send(text : String) : void or Error with Effects",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.http",
+      "receiver": "Live",
+      "documentation": ""
+    },
+    {
+      "name": "send",
+      "signature": "Live.send(data : Bytes) : void or Error with Effects",
+      "parameters": [
+        "data : Bytes"
+      ],
+      "module": "std.http",
+      "receiver": "Live",
+      "documentation": ""
+    },
+    {
+      "name": "receive",
+      "signature": "Live.receive() : Option[String] with Effects",
+      "parameters": [],
+      "module": "std.http",
+      "receiver": "Live",
+      "documentation": ""
+    },
+    {
+      "name": "receiveBytes",
+      "signature": "Live.receiveBytes() : Option[Bytes] with Effects",
+      "parameters": [],
+      "module": "std.http",
+      "receiver": "Live",
+      "documentation": ""
+    },
+    {
+      "name": "close",
+      "signature": "Live.close(reason : String) : void with Effects",
+      "parameters": [
+        "reason : String"
+      ],
+      "module": "std.http",
+      "receiver": "Live",
+      "documentation": ""
+    },
+    {
+      "name": "problem",
+      "signature": "Live.problem() : Option[String] with Effects",
+      "parameters": [],
+      "module": "std.http",
+      "receiver": "Live",
+      "documentation": ""
+    },
+    {
+      "name": "items",
+      "signature": "Live.items() : LiveMessages",
+      "parameters": [],
+      "module": "std.http",
+      "receiver": "Live",
+      "documentation": ""
+    },
+    {
+      "name": "next",
+      "signature": "LiveMessages.next() : Option[String] with Effects",
+      "parameters": [],
+      "module": "std.http",
+      "receiver": "LiveMessages",
+      "documentation": ""
+    },
+    {
+      "name": "connect",
+      "signature": "std.http.connect(url : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Live or Error with Effects",
+      "parameters": [
+        "url : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "Response",
       "type": true,
       "module": "std.http",
@@ -15062,6 +15183,34 @@
           "type": "String"
         }
       ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Live",
+      "type": true,
+      "module": "std.http",
+      "gated": true,
+      "signature": "record Live",
+      "fields": [
+        {
+          "name": "id",
+          "type": "Int"
+        },
+        {
+          "name": "request",
+          "type": "Request"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "LiveMessages",
+      "type": true,
+      "module": "std.http",
+      "gated": true,
+      "signature": "class LiveMessages",
       "parameters": [],
       "documentation": ""
     },
@@ -17008,8 +17157,11 @@
       "path": "std.http",
       "names": [
         "BytesResponse",
+        "Live",
+        "LiveMessages",
         "Request",
         "Response",
+        "connect",
         "get",
         "getBytes",
         "header",

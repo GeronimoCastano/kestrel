@@ -580,6 +580,7 @@ impl Runtime {
             include_str!("regex_runtime.c"),
             include_str!("image_runtime.c"),
             include_str!("http_runtime.c"),
+            include_str!("live_runtime.c"),
             &super::http_parser(),
             include_str!("http_server_runtime.c"),
             include_str!("sql_runtime.c"),

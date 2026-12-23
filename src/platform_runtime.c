@@ -90,6 +90,7 @@ static int k_win_pthread_join(KWinThread thread, void **result) {
     CloseHandle(thread.handle);
     return 0;
 }
+static int k_win_pthread_detach(KWinThread thread) { return CloseHandle(thread.handle) ? 0 : EINVAL; }
 static KWinThread k_win_pthread_self(void) {
     KWinThread self = { NULL, GetCurrentThreadId() };
     return self;
@@ -448,6 +449,8 @@ static KWinLocale k_win_uselocale(KWinLocale locale) { return locale; }
 #define pthread_create k_win_pthread_create
 #undef pthread_join
 #define pthread_join k_win_pthread_join
+#undef pthread_detach
+#define pthread_detach k_win_pthread_detach
 #undef pthread_self
 #define pthread_self k_win_pthread_self
 #undef pthread_equal

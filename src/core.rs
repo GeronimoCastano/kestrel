@@ -15751,12 +15751,17 @@ impl<'a, 'b> Builder<'a, 'b> {
         {
             let actual = self.compiler.source_type(receiver.native);
             let methods = self.compiler.methods(&actual, name);
-            if let Some(method) = methods.into_iter().find(|f| {
-                f.parameters.len() == arguments.len()
-                    && f.parameters.iter().zip(&arguments).all(|(p, a)| {
-                        p.ty == a.ty || matches!(p.ty, Type::Parameter(_) | Type::Rigid(_))
-                    })
-            }) && let Some(callable) = method.callable
+            // The checker's choice stands when this type has it. A value's compiled form can
+            // be wider than its type: Bytes and String share one, so it cannot choose again.
+            let chosen = methods.iter().any(|f| f.callable.as_ref() == Some(&target));
+            if !chosen
+                && let Some(method) = methods.into_iter().find(|f| {
+                    f.parameters.len() == arguments.len()
+                        && f.parameters.iter().zip(&arguments).all(|(p, a)| {
+                            p.ty == a.ty || matches!(p.ty, Type::Parameter(_) | Type::Rigid(_))
+                        })
+                })
+                && let Some(callable) = method.callable
             {
                 target = callable;
             }

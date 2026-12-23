@@ -152,6 +152,25 @@ function answer(q : Request) : Response or Error with Effects {
 assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(handler, kestrel.parseDocument(handler)).map(b => [b.name, b.type])), {
   page: 'Option[String]', text: 'String', path: 'String', reply: 'Response', marked: 'Response'
 });
+// A live connection is a loop over its messages.
+const room = `import std.http
+function room(live : Live) : void or Error with Effects {
+    for (message in live) {
+        let size := message.length()
+        let part := live.receiveBytes()
+    }
+    let who := live.request.cookie("s")
+    let why := live.problem() ?? ""
+}
+let line := http.connect("wss://example.org/a")?
+let reply := line.receive()
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(room, kestrel.parseDocument(room)).map(b => [b.name, b.type])), {
+  message: 'String', size: 'Int', part: 'Option[Bytes]', who: 'Option[String]', why: 'String', line: 'Live', reply: 'Option[String]'
+});
+const typeOfEach = source => infer.inferredBindings(source, kestrel.parseDocument(source)).find(b => b.name === 'each').type;
+assert.strictEqual(typeOfEach('class Down { has Iterator\n    public mut function next() : Option[double] with Effects = None\n}\nclass Range { has Iterable\n    public function items() : Down = Down()\n}\nlet all := Range()\nfor (each in all) { }\n'), 'double');
+assert.strictEqual(typeOfEach('class Plain {\n    public function items() : Int = 1\n}\nlet all := Plain()\nfor (each in all) { }\n'), '');
 // The formatter breaks a long result after its `or`.
 assert.strictEqual(kestrel.parseDocument('function load(a : Int) : List[Int] or\n    Error with Effects {\n    return [a]\n}\n').functions[0].result, 'List[Int] or Error with Effects');
 // Text inside a block or raw string never reads as code, and an unclosed quote ends with its line.

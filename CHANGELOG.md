@@ -33,6 +33,11 @@ bumps the minor number.
   `Response or Error`. It limits the size and time of each request and finishes running ones
   when the program is told to stop. With `processes = 4`, a crash in one process leaves the
   others serving.
+- `http.serve(8080, answer, live = room)` accepts live connections (WebSockets), and
+  `http.connect("wss://...")` opens one. Both give a `Live`: `for (message in live)` reads and
+  `live.send(text)` writes.
+- A class or record with one method for `String` and another for `Bytes` calls the right one.
+  Before, a call with Bytes ran the `String` method.
 - `http.Response` and `http.BytesResponse` have a default for `headers`, and `withHeader` adds
   one safely.
 - `kestrel fmt` keeps the space after `?` in `a? <= b?` and `match a? { ... }`.

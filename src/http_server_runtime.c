@@ -72,7 +72,7 @@ typedef int KSocket;
 #define K_HTTP_IDLE_MS 75000
 #define K_HTTP_LINGER_MS 2000
 
-typedef enum { K_CONN_HEAD, K_CONN_BODY, K_CONN_BUSY, K_CONN_WRITE, K_CONN_LINGER, K_CONN_DEAD } KHttpState;
+typedef enum { K_CONN_HEAD, K_CONN_BODY, K_CONN_BUSY, K_CONN_WRITE, K_CONN_LIVE, K_CONN_LINGER, K_CONN_DEAD } KHttpState;
 
 typedef struct KHttpConn {
     KSocket socket;
@@ -88,6 +88,10 @@ typedef struct KHttpConn {
     size_t method_length, target_length;
     KHttpText headers;
     char address[INET6_ADDRSTRLEN];
+    bool wants_live;
+    char live_key[24];
+    KLive *live;
+    int64_t heard, pinged; /* When a live connection last sent something, and got a ping. */
     struct KHttpConn *next, *previous, *queued;
 } KHttpConn;
 
@@ -105,6 +109,13 @@ typedef struct {
     /* Under `lock`. */
     KHttpConn *ready_head, *ready_tail, *done;
     bool woken, finished;
+    /* Live connections. The first two never change once the server runs. `rooms` counts the ones
+       that wait for a task or have one, and `room_tasks` the tasks that can take them. */
+    int64_t live_limit;
+    char *origins;
+    pthread_cond_t live_ready, live_needed;
+    KLive *live_head, *live_tail, *touched;
+    int64_t rooms, room_tasks;
 } KHttpServer;
 
 /* ---- Sockets ---- */
@@ -404,7 +415,7 @@ static const char *k_http_reason(int64_t status) {
     case 400: return "Bad Request"; case 401: return "Unauthorized"; case 402: return "Payment Required"; case 403: return "Forbidden";
     case 404: return "Not Found"; case 405: return "Method Not Allowed"; case 408: return "Request Timeout"; case 409: return "Conflict";
     case 410: return "Gone"; case 413: return "Content Too Large"; case 415: return "Unsupported Media Type"; case 417: return "Expectation Failed";
-    case 422: return "Unprocessable Content"; case 429: return "Too Many Requests"; case 431: return "Request Header Fields Too Large";
+    case 422: return "Unprocessable Content"; case 426: return "Upgrade Required"; case 429: return "Too Many Requests"; case 431: return "Request Header Fields Too Large";
     case 500: return "Internal Server Error"; case 501: return "Not Implemented"; case 502: return "Bad Gateway"; case 503: return "Service Unavailable";
     case 504: return "Gateway Timeout"; default: return "Status";
     }
@@ -506,7 +517,17 @@ static bool k_http_push(KHttpConn *conn) {
 
 /* ---- The loop ---- */
 
+/* The program can still read what arrived. */
+static void k_http_let_go(KHttpConn *conn, const char *problem) {
+    if (!conn->live) return;
+    conn->live->connection = NULL;
+    k_live_let_go(conn->live, problem);
+    k_live_release(conn->live);
+    conn->live = NULL;
+}
+
 static void k_http_drop(KHttpServer *server, KHttpConn *conn) {
+    k_http_let_go(conn, "the connection was lost");
     k_http_watch(server, conn->socket, conn, &conn->reading, &conn->writing, false, false);
     k_net_close(conn->socket);
     if (conn->previous) conn->previous->next = conn->next; else server->head = conn->next;
@@ -529,14 +550,51 @@ static void k_http_after_write(KHttpServer *server, KHttpConn *conn);
 static void k_http_refuse(KHttpServer *server, KHttpConn *conn, int status) {
     const char *text = k_http_reason(status);
     conn->keep = conn->head_only = false;
-    k_http_build(conn, status, (KString){ "", 0, NULL }, "text/plain; charset=utf-8", (KString){ (char *)text, strlen(text), NULL });
+    const char *headers = status == 426 ? "Sec-WebSocket-Version: 13" : "";
+    k_http_build(conn, status, (KString){ (char *)headers, strlen(headers), NULL }, "text/plain; charset=utf-8", (KString){ (char *)text, strlen(text), NULL });
     conn->deadline = k_http_now_ms() + server->timeout_ms;
     if (k_http_push(conn)) k_http_after_write(server, conn); else k_http_drop(server, conn);
+}
+
+/* Whether a list such as `keep-alive, Upgrade` names `word`. */
+static bool k_http_lists(const char *value, size_t length, const char *word) {
+    for (size_t at = 0; at < length;) {
+        size_t end = at;
+        while (end < length && value[end] != ',') ++end;
+        size_t from = at, to = end;
+        while (from < to && (value[from] == ' ' || value[from] == '\t')) ++from;
+        while (to > from && (value[to - 1] == ' ' || value[to - 1] == '\t')) --to;
+        if (k_http_name_is(value + from, to - from, word)) return true;
+        at = end + 1;
+    }
+    return false;
+}
+
+/* Whether a page from `origin` may open a live connection. A browser sends the visitor's cookies
+   along from any page, so only this site's own pages and the listed ones may. */
+static bool k_http_origin_allowed(KHttpServer *server, const char *origin, size_t length, const char *host, size_t host_length) {
+    for (const char *each = server->origins; each && *each;) {
+        size_t size = strcspn(each, "\n");
+        if (size == length) {
+            size_t i = 0;
+            while (i < size && k_http_lower((unsigned char)each[i]) == k_http_lower((unsigned char)origin[i])) ++i;
+            if (i == size) return true;
+        }
+        each += size + (each[size] == '\n');
+    }
+    size_t scheme = length > 8 && !memcmp(origin, "https://", 8) ? 8 : length > 7 && !memcmp(origin, "http://", 7) ? 7 : 0;
+    if (!scheme || length - scheme != host_length) return false;
+    for (size_t i = 0; i < host_length; ++i)
+        if (k_http_lower((unsigned char)origin[scheme + i]) != k_http_lower((unsigned char)host[i])) return false;
+    return true;
 }
 
 /* Reads the request's framing. Returns 0, or the status that refuses it. */
 static int k_http_frame(KHttpServer *server, KHttpConn *conn, int minor, const struct phr_header *headers, size_t count) {
     bool sized = false, hosted = false, close = false, stay = false, waiting = false;
+    bool upgrade = false, switching = false, version = false;
+    const struct phr_header *key = NULL, *origin = NULL, *host = NULL;
+    conn->wants_live = false;
     k_http_text_reset(&conn->headers);
     conn->chunked = false;
     conn->body_wanted = 0;
@@ -564,9 +622,21 @@ static int k_http_frame(KHttpServer *server, KHttpConn *conn, int minor, const s
         } else if (k_http_name_is(name, name_length, "host")) {
             if (hosted) return 400;
             hosted = true;
+            host = &headers[i];
         } else if (k_http_name_is(name, name_length, "connection")) {
             if (k_http_name_is(value, length, "close")) close = true;
             if (k_http_name_is(value, length, "keep-alive")) stay = true;
+            if (k_http_lists(value, length, "upgrade")) switching = true;
+        } else if (k_http_name_is(name, name_length, "upgrade")) {
+            if (k_http_lists(value, length, "websocket")) upgrade = true;
+        } else if (k_http_name_is(name, name_length, "sec-websocket-version")) {
+            version = length == 2 && !memcmp(value, "13", 2);
+        } else if (k_http_name_is(name, name_length, "sec-websocket-key")) {
+            if (key) return 400;
+            key = &headers[i];
+        } else if (k_http_name_is(name, name_length, "origin")) {
+            if (origin) return 400;
+            origin = &headers[i];
         } else if (k_http_name_is(name, name_length, "expect")) {
             if (!k_http_name_is(value, length, "100-continue")) return 417;
             waiting = minor > 0;
@@ -581,6 +651,18 @@ static int k_http_frame(KHttpServer *server, KHttpConn *conn, int minor, const s
     conn->keep = !close && (minor > 0 || stay);
     conn->old = minor == 0; /* An HTTP/1.0 client has to hear that the connection stays. */
     conn->head_only = conn->method_length == 4 && !memcmp(conn->method, "HEAD", 4);
+    /* Without a handler for live connections, the request goes to the program like any other. */
+    if (server->live_limit && upgrade && switching && minor > 0 && conn->method_length == 3 && !memcmp(conn->method, "GET", 3)) {
+        if (conn->chunked || conn->body_wanted || !key || key->value_len != 24 || key->value[23] != '=') return 400;
+        if (!version) return 426;
+        if (origin && !k_http_origin_allowed(server, origin->value, origin->value_len, host->value, host->value_len)) return 403;
+        pthread_mutex_lock(&server->lock);
+        bool full = server->rooms >= server->live_limit;
+        pthread_mutex_unlock(&server->lock);
+        if (full || server->stopping) return 503;
+        memcpy(conn->live_key, key->value, 24);
+        conn->wants_live = true;
+    }
     if (waiting && conn->in_length == conn->head_length && (conn->chunked || conn->body_wanted)) {
         /* The visitor holds the body back until it hears that the server wants it. */
         const char *go = "HTTP/1.1 100 Continue\r\n\r\n";
@@ -603,6 +685,111 @@ static void k_http_hand_over(KHttpServer *server, KHttpConn *conn) {
     pthread_mutex_unlock(&server->lock);
 }
 
+/* ---- Live connections, seen from the loop ---- */
+
+/* A KLive's `wake`: puts it on the loop's list. Called with the KLive's lock held. */
+static void k_http_touch(KLive *live) {
+    KHttpServer *server = live->owner;
+    pthread_mutex_lock(&server->lock);
+    if (!live->touched) {
+        live->touched = true;
+        live->next_touched = server->touched;
+        server->touched = k_live_keep(live);
+    }
+    bool wake = !server->woken;
+    server->woken = true;
+    if (wake) k_net_signal(server->wake);
+    pthread_mutex_unlock(&server->lock);
+}
+
+/* Sends what the socket takes, and decides what the connection waits for next. */
+static void k_http_live_step(KHttpServer *server, KHttpConn *conn) {
+    KLive *live = conn->live;
+    int64_t now = k_http_now_ms();
+    bool more = true, closing = false;
+    while (more) {
+        pthread_mutex_lock(&live->lock);
+        if (!conn->out && live->out.length) {
+            conn->out = live->out.data;
+            conn->out_length = live->out.length;
+            conn->out_sent = 0;
+            live->out = (KHttpText) { 0 };
+        }
+        bool broken = live->broken;
+        pthread_mutex_unlock(&live->lock);
+        if (broken || (conn->out && !k_http_push(conn))) { k_http_drop(server, conn); return; }
+        pthread_mutex_lock(&live->lock);
+        live->unsent = conn->out_length - conn->out_sent;
+        live->paused = !live->ended && live->waiting > (size_t)live->limit;
+        closing = live->closing;
+        more = !conn->out && live->out.length;
+        pthread_mutex_unlock(&live->lock);
+    }
+    if (closing && !conn->out && live->peer_closed) {
+        k_http_let_go(conn, NULL);
+        conn->keep = false;
+        k_http_after_write(server, conn);
+        return;
+    }
+    if (closing && !conn->deadline) conn->deadline = now + K_LIVE_CLOSE_MS;
+    /* `paused` changes only here, so reading it without the lock is safe. */
+    k_http_watch(server, conn->socket, conn, &conn->reading, &conn->writing, !live->paused, conn->out != NULL);
+}
+
+static void k_http_live_read(KHttpServer *server, KHttpConn *conn) {
+    size_t used = k_live_take(conn->live, conn->in, conn->in_length);
+    conn->in_length -= used;
+    if (!conn->in_length) { free(conn->in); conn->in = NULL; conn->in_capacity = 0; }
+    else if (used) memmove(conn->in, conn->in + used, conn->in_length);
+    k_http_live_step(server, conn);
+}
+
+/* Accepts a live connection and queues it for a task. */
+static void k_http_go_live(KHttpServer *server, KHttpConn *conn) {
+    char accept[29], reply[200];
+    k_live_accept_value(conn->live_key, accept);
+    int length = snprintf(reply, sizeof reply, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept);
+    KLive *live = conn->live = k_live_new(server->max_body, false);
+    live->connection = conn;
+    live->target = k_http_copy_text(conn->target, conn->target_length);
+    live->headers = k_http_copy_text(conn->headers.data ? conn->headers.data : "", conn->headers.length);
+    memcpy(live->address, conn->address, sizeof conn->address);
+    k_http_text_free(&conn->headers);
+    live->owner = server;
+    live->wake = k_http_touch;
+    k_http_add(&live->out, reply, (size_t)length);
+    conn->state = K_CONN_LIVE;
+    conn->heard = conn->pinged = k_http_now_ms();
+    conn->deadline = 0;
+    conn->in_length -= conn->head_length;
+    memmove(conn->in, conn->in + conn->head_length, conn->in_length);
+    pthread_mutex_lock(&server->lock);
+    if (server->live_tail) server->live_tail->next = live; else server->live_head = live;
+    server->live_tail = live;
+    ++server->rooms;
+    pthread_cond_signal(&server->live_ready);
+    pthread_cond_signal(&server->live_needed);
+    pthread_mutex_unlock(&server->lock);
+    k_http_live_read(server, conn);
+}
+
+/* Drops a connection that is silent or does not close, and pings one that says nothing. */
+static void k_http_live_sweep(KHttpServer *server, KHttpConn *conn, int64_t now) {
+    if (conn->deadline && now >= conn->deadline) { k_http_drop(server, conn); return; }
+    if (conn->live->paused) { conn->heard = now; return; }
+    if (now - conn->heard >= K_LIVE_SILENT_MS) {
+        k_http_let_go(conn, "the other side stopped answering");
+        k_http_drop(server, conn);
+        return;
+    }
+    if (now - conn->heard < K_LIVE_PING_MS || now - conn->pinged < K_LIVE_PING_MS) return;
+    conn->pinged = now;
+    pthread_mutex_lock(&conn->live->lock);
+    if (!conn->live->closing) k_live_frame(conn->live, K_LIVE_PING, "", 0);
+    pthread_mutex_unlock(&conn->live->lock);
+    k_http_live_step(server, conn);
+}
+
 /* Moves the connection as far as its bytes allow. */
 static void k_http_advance(KHttpServer *server, KHttpConn *conn) {
     if (conn->state == K_CONN_HEAD) {
@@ -621,6 +808,7 @@ static void k_http_advance(KHttpServer *server, KHttpConn *conn) {
         int status = k_http_frame(server, conn, minor, headers, count);
         if (status < 0) { k_http_drop(server, conn); return; }
         if (status) { k_http_refuse(server, conn, status); return; }
+        if (conn->wants_live) { k_http_go_live(server, conn); return; }
         /* `in` can move while the body grows, so these become offsets. */
         conn->method = (const char *)(uintptr_t)(conn->method - conn->in);
         conn->target = (const char *)(uintptr_t)(conn->target - conn->in);
@@ -684,7 +872,7 @@ static void k_http_readable(KHttpServer *server, KHttpConn *conn) {
         if (got == 0 || (got < 0 && !k_net_again(k_net_error()))) k_http_drop(server, conn);
         return;
     }
-    if (conn->state != K_CONN_HEAD && conn->state != K_CONN_BODY) return;
+    if (conn->state != K_CONN_HEAD && conn->state != K_CONN_BODY && conn->state != K_CONN_LIVE) return;
     if (conn->in_capacity - conn->in_length < 2048) {
         size_t capacity = conn->in_capacity ? conn->in_capacity * 2 : 4096;
         char *grown = realloc(conn->in, capacity);
@@ -695,6 +883,12 @@ static void k_http_readable(KHttpServer *server, KHttpConn *conn) {
     int64_t got = k_net_read(conn->socket, conn->in + conn->in_length, conn->in_capacity - conn->in_length);
     if (got == 0 || (got < 0 && !k_net_again(k_net_error()))) { k_http_drop(server, conn); return; }
     if (got < 0) return;
+    if (conn->state == K_CONN_LIVE) {
+        conn->heard = k_http_now_ms();
+        conn->in_length += (size_t)got;
+        k_http_live_read(server, conn);
+        return;
+    }
     /* One time limit covers the whole request, so slow drops of bytes do not extend it. */
     if (conn->state == K_CONN_HEAD && !conn->in_length) conn->deadline = k_http_now_ms() + server->timeout_ms;
     conn->in_length += (size_t)got;
@@ -770,6 +964,13 @@ static void k_http_begin_stop(KHttpServer *server) {
     for (KHttpConn *each = server->head, *next; each; each = next) {
         next = each->next;
         if (each->state == K_CONN_HEAD && !each->in_length) k_http_drop(server, each);
+        else if (each->state == K_CONN_LIVE) {
+            pthread_mutex_lock(&each->live->lock);
+            k_live_goodbye(each->live, 1001, "", 0);
+            k_live_end(each->live, NULL);
+            pthread_mutex_unlock(&each->live->lock);
+            k_http_live_step(server, each);
+        }
     }
 }
 
@@ -796,12 +997,17 @@ static void k_http_run(int64_t handle) {
                 if (!k_http_push(conn)) { k_http_drop(server, conn); continue; }
                 if (!conn->out) k_http_after_write(server, conn);
                 else if (conn->out_sent != before) conn->deadline = now + server->timeout_ms;
+            } else if (conn->state == K_CONN_LIVE) {
+                if (events[i].writable) k_http_live_step(server, conn);
+                if (events[i].readable && conn->state == K_CONN_LIVE) k_http_readable(server, conn);
             } else if (events[i].readable) k_http_readable(server, conn);
         }
         /* Connections that the tasks have answered. */
         pthread_mutex_lock(&server->lock);
         KHttpConn *done = server->done;
         server->done = NULL;
+        KLive *touched = server->touched;
+        server->touched = NULL;
         server->woken = false;
         pthread_mutex_unlock(&server->lock);
         while (done) {
@@ -810,12 +1016,24 @@ static void k_http_run(int64_t handle) {
             conn->deadline = now + server->timeout_ms;
             if (conn->close_after) k_http_drop(server, conn); else k_http_after_write(server, conn);
         }
+        /* Live connections that a task has sent to, closed or read from. */
+        while (touched) {
+            KLive *live = touched;
+            /* A task that sends from here on puts it on the list again. */
+            pthread_mutex_lock(&server->lock);
+            touched = live->next_touched;
+            live->touched = false;
+            pthread_mutex_unlock(&server->lock);
+            if (live->connection) k_http_live_step(server, live->connection);
+            k_live_release(live);
+        }
         static const int64_t sweep_every = 500;
         static _Thread_local int64_t swept;
         if (now - swept >= sweep_every) {
             swept = now;
             for (KHttpConn *each = server->head, *next; each; each = next) {
                 next = each->next;
+                if (each->state == K_CONN_LIVE) { k_http_live_sweep(server, each, now); continue; }
                 if (each->state == K_CONN_BUSY || now < each->deadline) continue;
                 if ((each->state == K_CONN_HEAD && each->in_length) || each->state == K_CONN_BODY) k_http_refuse(server, each, 408);
                 else k_http_drop(server, each);
@@ -835,10 +1053,68 @@ static void k_http_run(int64_t handle) {
     pthread_mutex_lock(&server->lock);
     server->finished = true;
     pthread_cond_broadcast(&server->ready);
+    pthread_cond_broadcast(&server->live_ready);
+    pthread_cond_broadcast(&server->live_needed);
     pthread_mutex_unlock(&server->lock);
 }
 
 /* ---- What the tasks call ---- */
+
+/* Turns live connections on, at most `limit` at once. `origins` holds one address per line. */
+static void k_http_allow_live(int64_t handle, int64_t limit, KString origins) {
+    KHttpServer *server = (KHttpServer *)(intptr_t)handle;
+    server->live_limit = limit;
+    server->origins = k_http_copy_text(origins.data, origins.length);
+}
+
+/* Waits until a live connection needs one more task. False when the server has stopped. */
+static bool k_http_need_live(int64_t handle) {
+    KHttpServer *server = (KHttpServer *)(intptr_t)handle;
+    pthread_mutex_lock(&server->lock);
+    while (!server->finished && server->rooms <= server->room_tasks) pthread_cond_wait(&server->live_needed, &server->lock);
+    bool needed = !server->finished;
+    if (needed) ++server->room_tasks;
+    pthread_mutex_unlock(&server->lock);
+    return needed;
+}
+
+/* Waits for a live connection. Returns its id, or 0 when this task is not needed any more. */
+static int64_t k_http_next_live(int64_t handle, KString *target, KString *headers, KString *address) {
+    KHttpServer *server = (KHttpServer *)(intptr_t)handle;
+    *target = *headers = *address = k_empty;
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += 10;
+    int waited = 0;
+    pthread_mutex_lock(&server->lock);
+    while (!server->live_head && !server->finished && !waited) waited = pthread_cond_timedwait(&server->live_ready, &server->lock, &until);
+    KLive *live = server->finished ? NULL : server->live_head;
+    if (live) { if (!(server->live_head = live->next)) server->live_tail = NULL; } else --server->room_tasks;
+    pthread_mutex_unlock(&server->lock);
+    if (!live) return 0;
+    *target = k_string_bytes(live->target, strlen(live->target));
+    *headers = k_string_bytes(live->headers, strlen(live->headers));
+    *address = k_string_bytes(live->address, strlen(live->address));
+    return live->id;
+}
+
+/* The handler has returned. The connection closes, and its id means nothing any more. */
+static void k_http_leave(int64_t handle, int64_t id, bool failed) {
+    KHttpServer *server = (KHttpServer *)(intptr_t)handle;
+    KLive *live = k_live_find(id);
+    if (live) {
+        pthread_mutex_lock(&live->lock);
+        if (!live->gone) k_live_goodbye(live, failed ? 1011 : 1000, "", 0);
+        k_live_end(live, NULL);
+        if (live->wake) live->wake(live);
+        pthread_mutex_unlock(&live->lock);
+        k_live_forget(live);
+        k_live_release(live);
+    }
+    pthread_mutex_lock(&server->lock);
+    --server->rooms;
+    pthread_mutex_unlock(&server->lock);
+}
 
 /* Waits for a request. Returns its connection, or 0 when the server has stopped. */
 static int64_t k_http_next(int64_t handle, KString *method, KString *target, KString *headers, KString *body, KString *address) {
@@ -967,6 +1243,8 @@ static bool k_http_listen(KString host, int64_t port, int64_t max_body, int64_t 
     k_http_watch(server, server->listener, &server->listener, &server->accepting, &none, true, false);
     k_pthread_check(pthread_mutex_init(&server->lock, NULL));
     k_pthread_check(pthread_cond_init(&server->ready, NULL));
+    k_pthread_check(pthread_cond_init(&server->live_ready, NULL));
+    k_pthread_check(pthread_cond_init(&server->live_needed, NULL));
     *handle = (int64_t)(intptr_t)server;
     return true;
 }
@@ -975,6 +1253,8 @@ static bool k_http_listen(KString host, int64_t port, int64_t max_body, int64_t 
 static void k_http_close(int64_t handle) {
     KHttpServer *server = (KHttpServer *)(intptr_t)handle;
     while (server->head) k_http_drop(server, server->head);
+    while (server->live_head) { KLive *live = server->live_head; server->live_head = live->next; k_live_forget(live); }
+    while (server->touched) { KLive *live = server->touched; server->touched = live->next_touched; k_live_release(live); }
     while (server->dead) {
         KHttpConn *conn = server->dead;
         server->dead = conn->queued;
@@ -988,6 +1268,9 @@ static void k_http_close(int64_t handle) {
     k_net_close(server->parent);
 #endif
     pthread_cond_destroy(&server->ready);
+    pthread_cond_destroy(&server->live_ready);
+    pthread_cond_destroy(&server->live_needed);
+    free(server->origins);
     pthread_mutex_destroy(&server->lock);
     free(server);
 }

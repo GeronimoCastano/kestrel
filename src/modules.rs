@@ -2246,6 +2246,45 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     string(),
                 ),
             );
+            // Live connections, run by live_runtime.c and the server's loop.
+            let bytes = || Type::named("Bytes");
+            let truth = || Type::named("Bool");
+            let nothing = || Type::named("void");
+            add(
+                "allowLive",
+                effectful(vec![int(), int(), string()], nothing()),
+            );
+            add("needLive", effectful(vec![int()], truth()));
+            add(
+                "nextLive",
+                effectful(
+                    vec![int()],
+                    Type::Tuple(vec![int(), string(), string(), string()]),
+                ),
+            );
+            add("leave", effectful(vec![int(), int(), truth()], nothing()));
+            add("send", effectful(vec![int(), string()], fallible(truth())));
+            add(
+                "sendBytes",
+                effectful(vec![int(), bytes()], fallible(truth())),
+            );
+            add(
+                "receive",
+                effectful(vec![int()], Type::Tuple(vec![truth(), string()])),
+            );
+            add(
+                "receiveBytes",
+                effectful(vec![int()], Type::Tuple(vec![truth(), bytes()])),
+            );
+            add("problem", effectful(vec![int()], string()));
+            add(
+                "closeLive",
+                effectful(vec![int(), int(), string()], nothing()),
+            );
+            add(
+                "connect",
+                effectful(vec![string(), string(), int(), int()], fallible(int())),
+            );
             env.names.insert("Bytes".into(), "Bytes".into());
         }
         // The databases behind std.sql, run by sql_runtime.c. src/sql.kes checks the

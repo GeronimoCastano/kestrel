@@ -13,7 +13,8 @@
 // URL, a host that does not resolve, a refused connection, a TLS failure, a timeout,
 // a body over maxBytes, a cancelled task, or a body that is not UTF-8 text.
 //
-// `http.serve(8080, answer)` is the other side: it answers requests with a function.
+// `http.serve(8080, answer)` is the other side: it answers requests with a function. A `Live`
+// is a connection that stays open, for messages in both directions.
 
 import std.encoding
 import std.http.rt as rt
@@ -307,21 +308,19 @@ public function serve(
     workers : Int = 64,
     maxBytes : Int = 1048576,
     timeoutMs : Int = 30000,
-) : void or Error with Effects {
-    checkServer(port, processes, workers, maxBytes, timeoutMs)?
-    if processes > 1 && !rt.isCopy(port) {
-        rt.supervise(host, port, processes, timeoutMs)?
-        return
-    }
-    let server := rt.listen(host, port, maxBytes, timeoutMs)?
-    scope {
-        for (_ in 0..workers) {
-            spawn work(server, answer)
-        }
-        rt.run(server)
-    }
-    rt.close(server)
-}
+) : void or Error with Effects =
+    run(
+        port,
+        server => work(server, answer),
+        unused,
+        host,
+        processes,
+        workers,
+        maxBytes,
+        timeoutMs,
+        0,
+        [],
+    )
 
 // The same server for a handler whose replies can hold any data, such as images.
 public function serve(
@@ -332,20 +331,126 @@ public function serve(
     workers : Int = 64,
     maxBytes : Int = 1048576,
     timeoutMs : Int = 30000,
+) : void or Error with Effects =
+    run(
+        port,
+        server => workBytes(server, answer),
+        unused,
+        host,
+        processes,
+        workers,
+        maxBytes,
+        timeoutMs,
+        0,
+        [],
+    )
+
+// The same server with live connections. A request that asks for one (a WebSocket) goes to `live`,
+// which has a task of its own for as long as the connection lasts. When `live` returns, the
+// connection closes. Look at `live.request` for the address, the headers and the cookies.
+//
+// At most `lives` connections are open at once, and the next visitor gets a 503. A browser sends
+// a visitor's cookies from any page that opens a connection, so only pages from this server's own
+// address may do so. `origins` names others, as "https://www.example.com".
+public function serve(
+    port : Int,
+    answer : Request -> Response or Error with Effects,
+    live : Live -> void or Error with Effects,
+    host : String = "127.0.0.1",
+    processes : Int = 1,
+    workers : Int = 64,
+    maxBytes : Int = 1048576,
+    timeoutMs : Int = 30000,
+    lives : Int = 1000,
+    origins : List[String] = [],
+) : void or Error with Effects =
+    run(
+        port,
+        server => work(server, answer),
+        live,
+        host,
+        processes,
+        workers,
+        maxBytes,
+        timeoutMs,
+        lives,
+        origins,
+    )
+
+// Live connections, with replies that can hold any data.
+public function serve(
+    port : Int,
+    answer : Request -> BytesResponse or Error with Effects,
+    live : Live -> void or Error with Effects,
+    host : String = "127.0.0.1",
+    processes : Int = 1,
+    workers : Int = 64,
+    maxBytes : Int = 1048576,
+    timeoutMs : Int = 30000,
+    lives : Int = 1000,
+    origins : List[String] = [],
+) : void or Error with Effects =
+    run(
+        port,
+        server => workBytes(server, answer),
+        live,
+        host,
+        processes,
+        workers,
+        maxBytes,
+        timeoutMs,
+        lives,
+        origins,
+    )
+
+function unused(live : Live) : void or Error with Effects {
+    return
+}
+
+// `lives` is 0 for a server without live connections.
+function run(
+    port : Int,
+    work : Int -> void with Effects,
+    live : Live -> void or Error with Effects,
+    host : String,
+    processes : Int,
+    workers : Int,
+    maxBytes : Int,
+    timeoutMs : Int,
+    lives : Int,
+    origins : List[String],
 ) : void or Error with Effects {
     checkServer(port, processes, workers, maxBytes, timeoutMs)?
+    if lives < 0 || lives > 4000 {
+        return Error(f"std.http: lives must be from 1 to 4000, not {lives}")
+    }
+    for (origin in origins) {
+        if !origin.startsWith("http://") && !origin.startsWith("https://") || origin.endsWith("/") {
+            return Error(f"std.http: write an origin as https://www.example.com, not {origin}")
+        }
+    }
     if processes > 1 && !rt.isCopy(port) {
         rt.supervise(host, port, processes, timeoutMs)?
         return
     }
     let server := rt.listen(host, port, maxBytes, timeoutMs)?
+    if lives > 0 {
+        rt.allowLive(server, lives, origins.join("\n"))
+    }
     scope {
         for (_ in 0..workers) {
-            spawn workBytes(server, answer)
+            spawn begin(server, work)
+        }
+        if lives > 0 {
+            spawn welcome(server, live)
         }
         rt.run(server)
     }
     rt.close(server)
+}
+
+function begin(server : Int, work : Int -> void with Effects) : void with Effects {
+    work(server)
 }
 
 function checkServer(
@@ -424,4 +529,136 @@ function report(request : Request, problem : String) : void with Effects {
     if !problem.isEmpty() {
         io.eprint(f"std.http: {request.method} {request.path}: {problem}")
     }
+}
+
+// Starts one task for each live connection, and uses a task again when its visitor has left.
+function welcome(server : Int, live : Live -> void or Error with Effects) : void with Effects {
+    match attempt(server, live) {
+        Error(e) => { io.eprint(f"std.http: {e}") },
+        _ => {},
+    }
+}
+
+function attempt(
+    server : Int,
+    live : Live -> void or Error with Effects,
+) : void or Error with Effects {
+    scope {
+        while rt.needLive(server) {
+            spawn accompany(server, live)
+        }
+    }?
+}
+
+function accompany(
+    server : Int,
+    live : Live -> void or Error with Effects,
+) : void or Error with Effects {
+    while true {
+        let (id, target, headers, address) := rt.nextLive(server)
+        if id == 0 {
+            return
+        }
+        let request := received("GET", target, headers, "".bytes(), address)
+        let problem := match live(Live(id, request)) { Error(e) => f"{e}", _ => "" }
+        rt.leave(server, id, !problem.isEmpty())
+        report(request, problem)
+    }
+}
+
+// A live connection: both sides send messages whenever they like, until one closes it. Chat,
+// games and shared documents need one. `http.serve` gives it to its `live` handler, and
+// `http.connect` opens one to another server.
+//
+//     function room(live : Live) : void or Error with Effects {
+//         for (message in live) {
+//             live.send("you said " + message)?
+//         }
+//     }
+//
+// Every task can use the same value at the same time, so a list of them is a chat room.
+// `request` is the request that opened the connection.
+public record Live(id : Int, request : Request) {
+    has Iterable
+
+    // Queues a text message and returns at once. An Error means that the connection is closed.
+    // It also closes when the other side reads so slowly that 16 MB wait for it (or 16 messages of
+    // `maxBytes`, when that is more).
+    public function send(text : String) : void or Error with Effects {
+        let _ := rt.send(this.id, text)?
+        return
+    }
+
+    // A message with any data.
+    public function send(data : Bytes) : void or Error with Effects {
+        let _ := rt.sendBytes(this.id, data)?
+        return
+    }
+
+    // Waits for the next message. None means that the connection has ended. A message with data
+    // that is not text closes the connection: read those with `receiveBytes`.
+    public function receive() : Option[String] with Effects {
+        let (came, message) := rt.receive(this.id)
+        return if came then Some(message) else None
+    }
+
+    // Waits for the next message of either kind, as bytes.
+    public function receiveBytes() : Option[Bytes] with Effects {
+        let (came, message) := rt.receiveBytes(this.id)
+        return if came then Some(message) else None
+    }
+
+    // Closes the connection. Messages sent before it still leave. A reason tells the other side
+    // that this was not the usual end, as in `live.close("Sign in first")`.
+    public function close(reason : String = "") : void with Effects {
+        rt.closeLive(this.id, if reason.isEmpty() then 1000 else 1008, reason)
+    }
+
+    // Why the connection ended, when it was not closed in the usual way: it was lost, or the
+    // other side gave a reason.
+    public function problem() : Option[String] with Effects {
+        let text := rt.problem(this.id)
+        return if text.isEmpty() then None else Some(text)
+    }
+
+    // The messages, for a `for` loop.
+    public function items() : LiveMessages = LiveMessages(this)
+}
+
+// The text messages of a live connection, one after another.
+public class LiveMessages {
+    has Iterator
+
+    final live : Live
+
+    new(live : Live) {
+        this.live = live
+    }
+
+    public mut function next() : Option[String] with Effects = this.live.receive()
+}
+
+// Opens a live connection to a server, such as `wss://example.org/rooms/7`. `maxBytes` limits
+// one message. Close it when you are done.
+public function connect(
+    url : String,
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 1048576,
+) : Live or Error with Effects {
+    let lower := url.toLower()
+    if !["ws://", "wss://", "http://", "https://"].any(scheme => lower.startsWith(scheme)) {
+        return Error("std.http: the URL of a live connection must start with ws:// or wss://")
+    }
+    checkLimits(timeoutMs, maxBytes)?
+    for (name in headers.keys()) {
+        let lowerName := name.toLower()
+        if lowerName.startsWith("sec-websocket-") ||
+            ["host", "upgrade", "connection"].contains(lowerName) {
+                return Error(f"std.http: connect writes the header {name} itself")
+            }
+    }
+    let block := headerBlock(headers)?
+    let id := rt.connect(url, block, timeoutMs, maxBytes)?
+    return Live(id, Request("GET", url, "", block))
 }

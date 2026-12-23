@@ -1,7 +1,8 @@
 # std.http
 
 HTTP and HTTPS requests, and a server that answers them. The first half of this page is
-about sending requests; [`serve`](#a-server) is about answering them.
+about sending requests; [`serve`](#a-server) is about answering them. A
+[live connection](#live-connections) stays open, for messages in both directions.
 
 Each call returns the status, body and headers of the
 reply, or an Error when no usable reply arrives. libcurl does the transfer on
@@ -268,6 +269,93 @@ http.serve(8080, answer, processes = 4)?
 Each copy runs the program from its first line, so work above `serve` happens once in each
 copy. Copies share no memory: keep sessions and counters in a database. The requests that
 were running in the stopped process get no reply. `processes` above 1 needs macOS or Linux.
+
+### Live connections
+
+A request gets one reply. Chat, games and shared documents need a connection that stays open,
+where each side sends when it has something to say. `serve` accepts them (as WebSockets, which
+every browser and platform speaks) when you give it a second function:
+
+```kestrel
+import std.http
+
+function answer(q : Request) : Response or Error with Effects = Response(200, "ok")
+
+function echo(live : Live) : void or Error with Effects {
+    for (message in live) {
+        live.send("you said " + message)?
+    }
+}
+
+http.serve(8080, answer, live = echo)?
+```
+
+The function gets a task of its own for each connection. The loop ends when the other side
+leaves, and the connection closes when the function returns. If it returns an Error, the
+message goes to standard error.
+
+`live.request` is the request that opened the connection. Use its path to choose a room, and
+its cookies or headers to see who it is. Refuse a visitor with `live.close("Sign in first")`.
+
+Any task can send to any `Live`, so a chat room is a list of them behind a `Mutex`:
+
+```kestrel
+function chat(live : Live, room : Mutex[List[Live]]) : void or Error with Effects {
+    using all := room.lock()? { all.value = all.value + [live] }
+    for (message in live) {
+        using all := room.lock()? {
+            for (each in all.value) { let _ := each.send(message) }
+        }
+    }
+    using all := room.lock()? {
+        all.value = all.value.filter(each => each.id != live.id).toList()
+    }
+}
+
+let room := Mutex[List[Live]]([])
+http.serve(8080, answer, live = live => chat(live, room))?
+```
+
+`let _ :=` ignores the Error for someone who has just left.
+
+| Member | Does |
+|---|---|
+| `live.send(text)`, `live.send(bytes)` | Queues a message and returns at once. An Error means that the connection is closed. |
+| `live.receive()` | Waits for a text message. `None` means that the connection has ended. |
+| `live.receiveBytes()` | Waits for a message of either kind. |
+| `live.close(reason = "")` | Closes the connection after the messages that wait. |
+| `live.problem()` | Why the connection ended, or `None` when it closed in the usual way. |
+
+`serve` takes two more arguments with `live`:
+
+| Argument | Meaning |
+|---|---|
+| `lives` | How many live connections one process holds, 1000 unless you say otherwise and at most 4000. The next visitor gets a 503. |
+| `origins` | Other sites whose pages may connect, as `["https://www.example.com"]`. |
+
+A browser sends a visitor's cookies with a connection from any page, so a page from another
+site gets a 403 unless `origins` names it. Apps send no origin, and they may connect.
+
+`maxBytes` also limits one message. Someone who reads so slowly that 16 MB of messages wait is
+disconnected, so the others in a room never wait for them. The server checks silent connections
+every 30 seconds and drops those that no longer answer.
+
+A room lives in one process. With several processes or servers, send each message through a
+database or Redis so that every copy hears it.
+
+#### From a program
+
+`http.connect` opens a live connection to a server and gives the same `Live`:
+
+```kestrel
+let live := http.connect("wss://example.org/rooms/7", headers = Map("Authorization" => "Bearer " + token))?
+live.send("hello")?
+for (message in live) { print(message) }
+print(live.problem() ?? "closed")
+```
+
+It does not reconnect by itself. After a loss, ask the server for what you missed and connect
+again. Linux and macOS use libcurl and Windows uses WinHTTP, as for requests.
 
 ### On the internet
 

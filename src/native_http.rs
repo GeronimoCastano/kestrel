@@ -50,6 +50,49 @@ impl Emitter<'_> {
                 args.join(", "),
                 operation == "reply"
             )),
+            // connect(url, headers, timeoutMs, maxBytes) : Int or Error
+            "connect" => {
+                let (id, success, failure, _) = self.fallible_cases(result)?;
+                Ok(format!(
+                    "(({{ int64_t live_; KError error_; k_live_connect({}, &live_, &error_) ? k_aggregate_{id}_{success}(live_) : k_aggregate_{id}_{failure}(error_); }}))",
+                    args.join(", ")
+                ))
+            }
+            // send(live, message) : Bool or Error
+            "send" | "sendBytes" => {
+                let (id, success, failure, _) = self.fallible_cases(result)?;
+                Ok(format!(
+                    "(({{ KError error_; k_live_send({}, {}, &error_) ? k_aggregate_{id}_{success}(true) : k_aggregate_{id}_{failure}(error_); }}))",
+                    args.join(", "),
+                    operation == "send"
+                ))
+            }
+            // receive(live) : (whether a message came, the message)
+            "receive" | "receiveBytes" => {
+                let Ty::Record(tuple) = result else {
+                    return Err("A live connection's message needs a tuple result".into());
+                };
+                Ok(format!(
+                    "(({{ KString message_; bool came_ = k_live_receive({}, {}, &message_); k_aggregate_{tuple}_tuple(came_, message_); }}))",
+                    args[0],
+                    operation == "receive"
+                ))
+            }
+            // nextLive(server) : (live, target, headers, address)
+            "nextLive" => {
+                let Ty::Record(tuple) = result else {
+                    return Err("A live connection needs a tuple result".into());
+                };
+                Ok(format!(
+                    "(({{ KString target_, headers_, address_; int64_t live_ = k_http_next_live({}, &target_, &headers_, &address_); k_aggregate_{tuple}_tuple(live_, target_, headers_, address_); }}))",
+                    args[0]
+                ))
+            }
+            "allowLive" => Ok(format!("k_http_allow_live({})", args.join(", "))),
+            "needLive" => Ok(format!("k_http_need_live({})", args[0])),
+            "leave" => Ok(format!("k_http_leave({})", args.join(", "))),
+            "problem" => Ok(format!("k_live_problem({})", args[0])),
+            "closeLive" => Ok(format!("k_live_close({})", args.join(", "))),
             "isCopy" => Ok(format!("k_http_is_copy({})", args[0])),
             "run" => Ok(format!("k_http_run({})", args[0])),
             "close" => Ok(format!("k_http_close({})", args[0])),

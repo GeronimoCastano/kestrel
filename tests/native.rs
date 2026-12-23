@@ -6752,6 +6752,27 @@ main()
 }
 
 // The argument's hint named a type variable of a dropped inference state, which crashed the checker.
+/// Bytes and String share a compiled form, so only the checker can tell these calls apart.
+#[test]
+fn methods_for_text_and_for_bytes_stay_apart() {
+    prints(
+        r#"
+record Wire(id : Int) {
+    public function send(text : String) : String = "text"
+    public function send(data : Bytes) : String = "bytes"
+}
+class Socket {
+    new() {}
+    public function send(data : Bytes) : String = "bytes"
+    public function send(text : String) : String = "text"
+}
+print(Wire(1).send("a".bytes()) + Wire(1).send("a"))
+print(Socket().send("a".bytes()) + Socket().send("a"))
+"#,
+        "bytestext\nbytestext\n",
+    );
+}
+
 #[test]
 fn generic_overloads_may_differ_in_their_number_of_parameters() {
     prints(

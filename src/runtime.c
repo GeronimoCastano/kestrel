@@ -1029,6 +1029,8 @@ typedef struct KTask {
    error of the earliest task that failed, in the order the tasks started. */
 typedef struct { KTask *head, *tail, *swept; KError error; uint64_t started, error_order; } KTaskScope;
 static _Thread_local KTask *k_current_task;
+/* Wakes tasks that wait without a time limit, so they see that they were cancelled. */
+static void (*_Atomic k_task_on_cancel)(void);
 static bool k_task_cancelled(void) {
     for (KTask *task = k_current_task; task; task = task->parent)
         if (atomic_load_explicit(&task->cancelled,memory_order_acquire)) return true;
@@ -1037,6 +1039,8 @@ static bool k_task_cancelled(void) {
 static void k_task_cancel(KTask *task) {
     if (!task || task->awaited) k_fatal("Cannot cancel an awaited task");
     atomic_store_explicit(&task->cancelled,true,memory_order_release);
+    void (*wake)(void) = atomic_load(&k_task_on_cancel);
+    if (wake) wake();
 }
 static void *k_task_entry(void *argument) {
     KTask *task = argument;
@@ -1117,6 +1121,8 @@ static void *k_task_await(KTask *task) {
 static void k_tasks_cancel_all(KTaskScope *scope) {
     for (KTask *task = scope->head; task; task = task->next)
         atomic_store_explicit(&task->cancelled,true,memory_order_release);
+    void (*wake)(void) = atomic_load(&k_task_on_cancel);
+    if (wake && scope->head) wake();
 }
 static KError k_tasks_join(KTaskScope *scope) {
     KTask *task = scope->head;

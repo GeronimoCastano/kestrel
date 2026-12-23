@@ -2760,6 +2760,7 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         // no reference to libcurl or WinHTTP.
         if program.http_runtime {
             output.push_str(include_str!("http_runtime.c"));
+            output.push_str(include_str!("live_runtime.c"));
             output.push_str(&http_parser());
             output.push_str(include_str!("http_server_runtime.c"));
         }

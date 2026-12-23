@@ -905,7 +905,19 @@ fn a_server_handler_completes_its_request_and_shows_its_types() {
         (
             "server-module.kes",
             "import std.http\n\nhttp.".to_owned(),
-            vec!["serve", "Request", "Response"],
+            vec!["serve", "connect", "Request", "Response", "Live"],
+        ),
+        (
+            "server-live.kes",
+            "import std.http\n\nfunction room(live : Live) : void or Error with Effects {\n    for (message in live) {\n        live.\n    }\n}"
+                .to_owned(),
+            vec!["send", "receive", "receiveBytes", "close", "problem", "request"],
+        ),
+        (
+            "server-message.kes",
+            "import std.http\n\nfunction room(live : Live) : void or Error with Effects {\n    for (message in live) {\n        message.\n    }\n}"
+                .to_owned(),
+            vec!["chars", "graphemes"],
         ),
         (
             "server-request.kes",
@@ -960,6 +972,10 @@ fn a_server_handler_completes_its_request_and_shows_its_types() {
     );
     assert!(
         help.contains("(Request) -> BytesResponse or Error"),
+        "{help}"
+    );
+    assert!(
+        help.contains("live : (Live) -> void or Error with Effects"),
         "{help}"
     );
     assert_eq!(client.finish(), 0);
