@@ -6,7 +6,7 @@ import std.fs
 public function fileName(path : String) : String {
     let trimmed := trimEnd(path)
     let at := trimmed.rfind("/")
-    return if at < 0 then trimmed else trimmed.substring(at + 1, trimmed.length())
+    return if at < 0 then trimmed else trimmed.slice(at + 1, trimmed.length())
 }
 
 // Everything before the last part: `parent("a/b.txt")` is "a", and `parent("b.txt")` is "".
@@ -16,21 +16,21 @@ public function parent(path : String) : String {
     if at < 0 {
         return ""
     }
-    return if at == 0 then "/" else trimmed.substring(0, at)
+    return if at == 0 then "/" else trimmed.slice(0, at)
 }
 
 // The part after the last dot of the file name, without the dot: "txt", or "" when there is none.
 public function extension(path : String) : String {
     let name := fileName(path)
     let at := name.rfind(".")
-    return if at <= 0 then "" else name.substring(at + 1, name.length())
+    return if at <= 0 then "" else name.slice(at + 1, name.length())
 }
 
 // The file name without its extension: `stem("a/b.tar.gz")` is "b.tar".
 public function stem(path : String) : String {
     let name := fileName(path)
     let at := name.rfind(".")
-    return if at <= 0 then name else name.substring(0, at)
+    return if at <= 0 then name else name.slice(0, at)
 }
 
 // Joins two paths with one `/`. An absolute second path replaces the first.
@@ -66,8 +66,8 @@ public function walk(root : String) : List[String] or Error with Effects {
 
 function trimEnd(path : String) : String {
     let mut end := path.length()
-    while end > 1 && path.substring(end - 1, end) == "/" {
+    while end > 1 && path.slice(end - 1, end) == "/" {
         end -= 1
     }
-    return path.substring(0, end)
+    return path.slice(0, end)
 }

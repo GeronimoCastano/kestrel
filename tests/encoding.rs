@@ -120,8 +120,8 @@ print(first.length())
 print(first[14])
 print(second[14])
 print("89ab".contains(first[19]))
-print(first.substring(0, 8) + first.substring(9, 13))
-print(second.substring(0, 8) + second.substring(9, 13))
+print(first.slice(0, 8) + first.slice(9, 13))
+print(second.slice(0, 8) + second.slice(9, 13))
 "####,
     );
     assert_eq!(

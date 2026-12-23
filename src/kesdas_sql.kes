@@ -360,7 +360,7 @@ private class Lexer {
             }
         }
         this.at = at
-        return Token(TOK_NUMBER, this.text.substring(start, at), start, whole, real, fraction)
+        return Token(TOK_NUMBER, this.text.slice(start, at), start, whole, real, fraction)
     }
 
     public mut function readWord() : Token {
@@ -371,7 +371,7 @@ private class Lexer {
             at += 1
         }
         this.at = at
-        return Token(TOK_WORD, this.text.substring(start, at), start, 0, 0.0, false)
+        return Token(TOK_WORD, this.text.slice(start, at), start, 0, 0.0, false)
     }
 
     // Operators, brackets and the comma. `!` and `=` alone are mistakes worth naming.

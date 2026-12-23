@@ -1,10 +1,9 @@
-import std.str.{length}
 import testdata.language.cycledefaultb.{base, label}
 
 public class Token {
     public final name : String
     new(name : String = label()) { this.name = name }
-    public function size(extra : Int = base()) : Int = length(this.name) + extra
+    public function size(extra : Int = base()) : Int = this.name.length() + extra
 }
 
 public function value(n : Int = base()) : Int = n + 1

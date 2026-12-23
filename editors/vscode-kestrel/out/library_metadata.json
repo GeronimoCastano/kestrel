@@ -12931,122 +12931,6 @@
       "documentation": ""
     },
     {
-      "name": "abs",
-      "signature": "std.real.abs(x : Real) : Real",
-      "parameters": [
-        "x : Real"
-      ],
-      "module": "std.real",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "sqrt",
-      "signature": "std.real.sqrt(x : Real) : Real",
-      "parameters": [
-        "x : Real"
-      ],
-      "module": "std.real",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "min",
-      "signature": "std.real.min(a : Real, b : Real) : Real",
-      "parameters": [
-        "a : Real",
-        "b : Real"
-      ],
-      "module": "std.real",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "max",
-      "signature": "std.real.max(a : Real, b : Real) : Real",
-      "parameters": [
-        "a : Real",
-        "b : Real"
-      ],
-      "module": "std.real",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "isFinite",
-      "signature": "std.real.isFinite(x : Real) : Bool",
-      "parameters": [
-        "x : Real"
-      ],
-      "module": "std.real",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "isEmpty",
-      "signature": "std.set.isEmpty[T : Equals](s : Set[T]) : Bool",
-      "parameters": [
-        "s : Set[T]"
-      ],
-      "module": "std.set",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "member",
-      "signature": "std.set.member[T : Equals](s : Set[T], value : T) : Bool",
-      "parameters": [
-        "s : Set[T]",
-        "value : T"
-      ],
-      "module": "std.set",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "subset",
-      "signature": "std.set.subset[T : Equals](a : Set[T], b : Set[T]) : Bool",
-      "parameters": [
-        "a : Set[T]",
-        "b : Set[T]"
-      ],
-      "module": "std.set",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "properSubset",
-      "signature": "std.set.properSubset[T : Equals](a : Set[T], b : Set[T]) : Bool",
-      "parameters": [
-        "a : Set[T]",
-        "b : Set[T]"
-      ],
-      "module": "std.set",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "disjoint",
-      "signature": "std.set.disjoint[T : Equals](a : Set[T], b : Set[T]) : Bool",
-      "parameters": [
-        "a : Set[T]",
-        "b : Set[T]"
-      ],
-      "module": "std.set",
-      "gated": true,
-      "documentation": ""
-    },
-    {
-      "name": "cardinality",
-      "signature": "std.set.cardinality[T : Equals](s : Set[T]) : Int",
-      "parameters": [
-        "s : Set[T]"
-      ],
-      "module": "std.set",
-      "gated": true,
-      "documentation": ""
-    },
-    {
       "name": "position",
       "signature": "BinaryReader.position() : Int",
       "parameters": [],
@@ -14920,6 +14804,14 @@
       "documentation": ""
     },
     {
+      "name": "size",
+      "signature": "Queue.size() : Int",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "Queue",
+      "documentation": ""
+    },
+    {
       "name": "first",
       "signature": "Queue.first() : Option[&T]",
       "parameters": [],
@@ -15024,6 +14916,22 @@
     {
       "name": "isEmpty",
       "signature": "Deque.isEmpty() : Bool",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "Deque",
+      "documentation": ""
+    },
+    {
+      "name": "first",
+      "signature": "Deque.first() : Option[&T]",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "Deque",
+      "documentation": ""
+    },
+    {
+      "name": "last",
+      "signature": "Deque.last() : Option[&T]",
       "parameters": [],
       "module": "std.core",
       "receiver": "Deque",
@@ -15253,16 +15161,6 @@
       "documentation": ""
     },
     {
-      "name": "concat",
-      "signature": "List[T].concat[T](ys : List[T]) : List[T]",
-      "parameters": [
-        "ys : List[T]"
-      ],
-      "module": "std.core",
-      "receiver": "List[T]",
-      "documentation": ""
-    },
-    {
       "name": "takeWhile",
       "signature": "List[T].takeWhile[T](test : T -> Bool) : List[T]",
       "parameters": [
@@ -15394,16 +15292,6 @@
       "parameters": [
         "initial : A",
         "f : (A, T) -> A"
-      ],
-      "module": "std.core",
-      "receiver": "List[T]",
-      "documentation": ""
-    },
-    {
-      "name": "sortedBy",
-      "signature": "List[T].sortedBy[T, K : Comparable](key : T -> K) : List[T]",
-      "parameters": [
-        "key : T -> K"
       ],
       "module": "std.core",
       "receiver": "List[T]",
@@ -15566,6 +15454,16 @@
     {
       "name": "isSubset",
       "signature": "Set[T].isSubset[T : Equals + Copy](other : Set[T]) : Bool",
+      "parameters": [
+        "other : Set[T]"
+      ],
+      "module": "std.core",
+      "receiver": "Set[T]",
+      "documentation": ""
+    },
+    {
+      "name": "isProperSubset",
+      "signature": "Set[T].isProperSubset[T : Equals + Copy](other : Set[T]) : Bool",
       "parameters": [
         "other : Set[T]"
       ],
@@ -15887,56 +15785,6 @@
       "documentation": ""
     },
     {
-      "module": "std.bytes",
-      "name": "fromList",
-      "gated": true,
-      "parameters": [
-        "values : List[Int]"
-      ],
-      "signature": "std.bytes.fromList(values : List[Int]) : Bytes or Error",
-      "documentation": ""
-    },
-    {
-      "module": "std.bytes",
-      "name": "fromUtf8",
-      "gated": true,
-      "parameters": [
-        "text : String"
-      ],
-      "signature": "std.bytes.fromUtf8(text : String) : Bytes",
-      "documentation": ""
-    },
-    {
-      "module": "std.bytes",
-      "name": "decodeUtf8",
-      "gated": true,
-      "parameters": [
-        "data : Bytes"
-      ],
-      "signature": "std.bytes.decodeUtf8(data : Bytes) : String or Error",
-      "documentation": ""
-    },
-    {
-      "module": "std.bytes",
-      "name": "toList",
-      "gated": true,
-      "parameters": [
-        "data : Bytes"
-      ],
-      "signature": "std.bytes.toList(data : Bytes) : List[Int]",
-      "documentation": ""
-    },
-    {
-      "module": "std.bytes",
-      "name": "toHex",
-      "gated": true,
-      "parameters": [
-        "data : Bytes"
-      ],
-      "signature": "std.bytes.toHex(data : Bytes) : String",
-      "documentation": ""
-    },
-    {
       "module": "std.test",
       "name": "assertError",
       "gated": true,
@@ -15987,17 +15835,6 @@
         "tolerance : double"
       ],
       "signature": "std.test.assertNear(a : double, b : double, tolerance : double) : void",
-      "documentation": ""
-    },
-    {
-      "receiver": "String",
-      "name": "substring",
-      "parameters": [
-        "start : Int",
-        "end : Int"
-      ],
-      "signature": "String.substring(start : Int, end : Int) : String",
-      "module": "std.core",
       "documentation": ""
     },
     {
@@ -16598,27 +16435,6 @@
       ]
     },
     {
-      "path": "std.real",
-      "names": [
-        "abs",
-        "isFinite",
-        "max",
-        "min",
-        "sqrt"
-      ]
-    },
-    {
-      "path": "std.set",
-      "names": [
-        "cardinality",
-        "disjoint",
-        "isEmpty",
-        "member",
-        "properSubset",
-        "subset"
-      ]
-    },
-    {
       "path": "std.binary",
       "names": [
         "BinaryReader",
@@ -16760,16 +16576,6 @@
         "flush",
         "input",
         "write"
-      ]
-    },
-    {
-      "path": "std.bytes",
-      "names": [
-        "decodeUtf8",
-        "fromList",
-        "fromUtf8",
-        "toHex",
-        "toList"
       ]
     },
     {

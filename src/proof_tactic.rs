@@ -470,7 +470,7 @@ impl Kernel<'_> {
                     );
                 }
             }
-            "exists" | "use" => {
+            "exists" => {
                 let Some(witness) = args.first() else {
                     return self.tactic_argument(node, "exists needs a witness value.");
                 };
@@ -490,7 +490,7 @@ impl Kernel<'_> {
             "strongInduction" => self.tactic_cases(node, args, goal, current, true, true, &[])?,
             "have" => vec![self.tactic_have(node, args, goal, current)?],
             "apply" => self.tactic_apply(node, args, &goal, current)?,
-            "rw" | "rewrite" => {
+            "rw" => {
                 let rule_node = Node::new(K::Simp, node.span, node.children[1..].to_vec());
                 let rewritten = self.rewrite(&rule_node, &goal.target, &goal.ctx, current)?;
                 // Rewriting reduces terms, which can drop one that has no value.
@@ -504,7 +504,13 @@ impl Kernel<'_> {
                     node.span,
                     "E_TACTIC_UNKNOWN",
                     format!("`{keyword}` is not a known tactic."),
-                    "Use intro, exact, apply, cases, induction, simp, rw, constructor, left, right, exists, have, assumption, contradiction, exfalso, symm, trans, rfl, decide, trivial, smt, pushNeg, ext, byContra, skip, done, sorry, repeat or try.",
+                    match keyword.as_str() {
+                        "rewrite" => "Write `rw [h]`.",
+                        "use" => "Write `exists w`.",
+                        _ => {
+                            "Use intro, exact, apply, cases, byCases, induction, strongInduction, calc, simp, rw, constructor, left, right, exists, have, assumption, contradiction, exfalso, symm, trans, rfl, decide, trivial, smt, pushNeg, ext, byContra, skip, done, sorry, repeat or try."
+                        }
+                    },
                 );
             }
         };

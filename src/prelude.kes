@@ -32,27 +32,24 @@ public class Stack[T] {
     }
 }
 
+// First in, first out. A Deque holds the items, so enqueue and dequeue each take
+// amortized O(1) time.
 public class Queue[T] {
-    private var items : Array[T]
+    private var items : Deque[T]
 
     new() {
-        this.items = Array.empty()
+        this.items = Deque()
     }
 
-    public function first() : Option[&T] = this.items.get(0)
+    public function size() : Int = this.items.size()
+
+    public function first() : Option[&T] = this.items.first()
 
     public mut function enqueue(move value : T) : void {
-        this.items.append(value)
+        this.items.pushBack(value)
     }
 
-    // dequeue removes the front item. The items behind it each move one slot forward.
-    public mut function dequeue() : Option[T] {
-        let last := this.items.length() - 1
-        for (i in range(last)) {
-            this.items.swap(i, i + 1)
-        }
-        return this.items.pop()
-    }
+    public mut function dequeue() : Option[T] = this.items.popFront()
 }
 
 public class MinHeap[T : Comparable] {
@@ -177,6 +174,17 @@ public class Deque[T] {
     public function size() : Int = this.front.length() + this.back.length()
 
     public function isEmpty() : Bool = this.size() == 0
+
+    // The front item is the top of the front stack, or the bottom of the back one.
+    public function first() : Option[&T] {
+        let count := this.front.length()
+        return if count > 0 then this.front.get(count - 1) else this.back.get(0)
+    }
+
+    public function last() : Option[&T] {
+        let count := this.back.length()
+        return if count > 0 then this.back.get(count - 1) else this.front.get(0)
+    }
 
     public mut function pushFront(move value : T) : void {
         this.front.append(value)

@@ -467,7 +467,6 @@ const STRING_METHODS: &[&str] = &[
     "rstrip",
     "expandtabs",
     "split",
-    "substring",
     "slice",
     "reversed",
     "ord",
@@ -6980,7 +6979,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     if base == Type::named("String") {
                         return Ok(self.temporary(
                             Ty::String,
-                            Rhs::Builtin("substring".into(), Ty::String, atoms),
+                            Rhs::Builtin("slice".into(), Ty::String, atoms),
                             node,
                         ));
                     }

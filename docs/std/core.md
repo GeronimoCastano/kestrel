@@ -25,14 +25,14 @@ file. `import std.core` only makes the names explicit.
 | Type | Methods | Notes |
 |---|---|---|
 | `Stack[T]` | `push`, `pop`, `peek`, `size` | Last in, first out. |
-| `Queue[T]` | `enqueue`, `dequeue`, `first` | First in, first out. |
-| `Deque[T]` | `pushFront`, `pushBack`, `popFront`, `popBack`, `size`, `isEmpty` | Both ends. |
+| `Queue[T]` | `enqueue`, `dequeue`, `first`, `size` | First in, first out. A `Deque` holds the items, so every operation is fast. |
+| `Deque[T]` | `pushFront`, `pushBack`, `popFront`, `popBack`, `first`, `last`, `size`, `isEmpty` | Both ends. |
 | `MinHeap[T]` | `push`, `pop`, `peek`, `size` | The smallest value comes out first. |
 | `MaxHeap[T]` | `push`, `pop`, `peek`, `size` | The largest first. |
 | `Counter[T]` | `add`, `addAll`, `count`, `distinctCount`, `mostCommon` | Counts occurrences. |
 | `BitSet` | `add`, `remove`, `contains`, `size` | A set of small integers, stored as bits. |
 
-`pop`, `peek` and `first` return `Option`, so an empty container is not a crash.
+`pop`, `peek`, `first` and `last` return `Option`, so an empty container is not a crash.
 
 ## List
 
@@ -40,7 +40,7 @@ file. `import std.core` only makes the names explicit.
 |---|---|
 | `take(n)`, `drop(n)` | A prefix, or the rest. |
 | `takeWhile(pred)`, `dropWhile(pred)` | The same, driven by a predicate. |
-| `concat(other)` | Both lists, in order. |
+| `xs + ys` | Both lists, in order. |
 | `find(pred)`, `findIndex(pred)` | The first match, as `Option`. |
 | `count(pred)` | How many values match. |
 | `partition(pred)` | Two lists: matches and the rest. |
@@ -48,8 +48,8 @@ file. `import std.core` only makes the names explicit.
 | `distinct()` | Remove duplicates, keeping the first occurrence. |
 | `chunks(n)`, `windows(n)` | Groups of `n`, without or with overlap. |
 | `groupBy(key)` | A `Map` from key to the values with that key. |
-| `scan(f, init)` | The running accumulation. |
-| `sorted()`, `sortedBy(key)` | A sorted copy. |
+| `scan(init, f)` | The running accumulation. |
+| `sorted()`, `sorted(key = f)` | A sorted copy, ordered by the values or by `f` of each value. |
 | `binarySearch(value)` | The position in a sorted list. |
 
 ## Tensor conversions
@@ -91,7 +91,8 @@ print(t.toList())    // [1.0, 2.0, 3.0, 4.0]
 | `Map` | `merge(other)` | The pairs of both, the second winning. |
 | `Set` | `add(value)`, `remove(value)` | A new set. |
 | `Set` | `union(other)`, `intersection(other)`, `difference(other)` | Set algebra. |
-| `Set` | `isSubset(other)`, `isDisjoint(other)` | Comparisons. |
+| `Set` | `contains(value)`, `length()` | Membership and size. |
+| `Set` | `isSubset(other)`, `isProperSubset(other)`, `isDisjoint(other)` | Comparisons. A proper subset is smaller than the other set. |
 
 ## String
 
@@ -99,8 +100,9 @@ print(t.toList())    // [1.0, 2.0, 3.0, 4.0]
 |---|---|
 | `length()` | Characters, not bytes. |
 | `byteLength()`, `bytes()` | The UTF-8 bytes. |
-| `substring(start, end)` | By character position. |
-| `slice(start, end)` | The same, with negative positions counted from the end. |
+| `slice(start, end)`, `text[start:end]` | By character position. A negative position counts from the end. |
+| `trim()`, `toUpper()`, `toLower()` | A copy without outer whitespace, or in one case. |
+| `contains(part)`, `replace(old, new)` | Search and replace. |
 | `byteSlice(start, end)`, `byteAt(i)` | By byte position. |
 | `chars()`, `graphemes()` | Characters, or what a reader sees as one character. |
 | `graphemeLength()` | The number of visible characters. |

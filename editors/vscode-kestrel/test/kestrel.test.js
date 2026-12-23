@@ -131,6 +131,7 @@ const tacticNames = new Set(kestrel.TACTICS.map(tactic => tactic.name));
 for (const name of [
   'intro', 'exact', 'apply', 'have', 'cases', 'induction', 'simp', 'rw',
   'constructor', 'left', 'right', 'exists', 'assumption', 'contradiction',
+  'byCases', 'strongInduction', 'calc',
   'exfalso', 'rfl', 'symm', 'trans', 'decide', 'trivial', 'smt', 'pushNeg', 'ext',
   'byContra', 'repeat', 'try', 'skip', 'done', 'sorry'
 ]) {
@@ -142,9 +143,8 @@ for (const tactic of kestrel.TACTICS) {
   assert.strictEqual(kestrel.tactic(tactic.name), tactic);
   for (const alias of tactic.aliases) assert.strictEqual(kestrel.tactic(alias), tactic);
 }
+for (const name of ['rewrite', 'use']) assert(!kestrel.tactic(name), `${name} is not a tactic`);
 assert.strictEqual(kestrel.tactic('intros').name, 'intro');
-assert.strictEqual(kestrel.tactic('use').name, 'exists');
-assert.strictEqual(kestrel.tactic('rewrite').name, 'rw');
 
 // Proof constructors carry the call shape and text the editor shows.
 const constructorNames = new Set(kestrel.CONSTRUCTORS.map(constructor => constructor.name));

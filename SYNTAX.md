@@ -638,6 +638,8 @@ class Counter {
 
   Primary constructor parameters become fields and use ordinary named and default arguments. Owned fields require `move` when ownership transfer is necessary. An initialized field declared with `:=` infers its type and is initialized for each instance, not shared between instances. Explicit constructors remain available.
 - `requires` states a condition the input must meet.
+- `invariant this.balance >= 0.0` in a class body states what holds between calls. The program checks it after the constructor and after each public method that can change the object, and stops when it fails. A record cannot change, so it takes no invariant (`E_INVARIANT_RECORD`).
+- Only the file that declares a `sealed trait` may implement it. Another file gets `E_SEALED_IMPLEMENTATION`.
 - `public`, `private`, `package`, and `static` set who can see a member. `static` also marks static methods and static final fields; see Static fields at the end.
 - A class can name traits in its body with `has`. A trait method may declare a signature or supply a default body. A class may omit a method with a default; replacing it requires `@override`. Distinct defaults for one signature require an explicit class method and otherwise report `E_TRAIT_CONFLICT`. Traits declare methods and associated types, not fields; a property requirement is a method such as `name()`.
 - `public mut function ...` may change `this`; `mut other : Other` may change that borrowed argument. An ordinary parameter borrows read-only.
@@ -860,8 +862,8 @@ theorem addZeroR(n : Nat) : add(n, Zero) = n {
 
 An explicit proof term is still valid. Add `by` before the braces for a tactic
 script. The core tactics are `intro`, `intros`, `exact`, `assumption`, `apply`,
-`constructor`, `left`, `right`, `exists`/`use`, `cases`, `induction`, `simp`,
-`rw`, `have`, `symm`, `trans`, `exfalso`, `contradiction`, `rfl`, `decide`,
+`constructor`, `left`, `right`, `exists`, `cases`, `byCases`, `induction`,
+`strongInduction`, `calc`, `simp`, `rw`, `have`, `symm`, `trans`, `exfalso`, `contradiction`, `rfl`, `decide`,
 `trivial`, `smt`, `pushNeg`, `ext`, `byContra`, `skip`, `done`, `repeat` and `try`;
 a `{ ... }` block is a bullet for
 the current goal. A statement may use `forall n : Nat, P`, `exists n : Nat, P`,
@@ -1123,9 +1125,10 @@ heap.push(1)
 print(heap.pop())
 ```
 
-- Stack, Queue, MinHeap and MaxHeap are available in every program without an import. Each keeps its items in an Array.
+- Stack, Queue, Deque, MinHeap and MaxHeap are available in every program without an import.
 - A Stack offers push, pop, peek and size. Its peek gives a read-only view of the top value.
-- A Queue offers enqueue, which adds at the back, dequeue, which removes and returns the front item, and first, which gives a read-only view of the front item. Nothing else.
+- A Queue offers enqueue, which adds at the back, dequeue, which removes and returns the front item, first, which gives a read-only view of the front item, and size.
+- A Deque works at both ends: pushFront, pushBack, popFront, popBack, first, last, size and isEmpty. A Queue keeps its items in one, so adding and removing stay fast at any length.
 - MinHeap and MaxHeap take a Comparable item type and offer push, pop, peek and size. Pop removes the smallest or largest item.
 - A program cannot declare a class with one of these names.
 
@@ -1294,11 +1297,11 @@ print(read(Counter(7)))
 
 ```kestrel
 import std.math as m
-import std.str
+import std.path
 
 let root := m.sqrt
 print(root(9.0))
-print(str.length("λx"))
+print(path.fileName("docs/index.md"))
 ```
 
 - A whole-module import binds its last path component. import project.geometry binds geometry. An optional as name supplies a different local name.

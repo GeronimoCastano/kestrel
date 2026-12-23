@@ -2353,17 +2353,16 @@ run({},{},{})?
 fn unicode_string_length_trim_full_case_mapping_and_binary_safe_contains() {
     prints(
         r#"
-import std.str.{length, trim, toUpper, toLower, contains}
-print(length("λ😀e\u0301\u0000"))
-print(trim("\u00a0\u2003λ\u2003\u00a0"))
-print(length(trim("\u2003\u202f")))
-print(toUpper("Straße ﬃ λ"))
-print(toLower("İ ΟΣ ΟΣΑ Σ Ο\u0301Σ"))
-print(toLower("ALREADY simple"))
-print(contains("ab\u0000cd", "\u0000c"))
-print(contains("aaaaab", "aaaab"))
-print(contains("λ", ""))
-print(contains("λ", "x"))
+print("λ😀e\u0301\u0000".length())
+print("\u00a0\u2003λ\u2003\u00a0".trim())
+print("\u2003\u202f".trim().length())
+print("Straße ﬃ λ".toUpper())
+print("İ ΟΣ ΟΣΑ Σ Ο\u0301Σ".toLower())
+print("ALREADY simple".toLower())
+print("ab\u0000cd".contains("\u0000c"))
+print("aaaaab".contains("aaaab"))
+print("λ".contains(""))
+print("λ".contains("x"))
 "#,
         "5\nλ\n0\nSTRASSE FFI Λ\ni\u{0307} ος οσα σ ο\u{0301}ς\nalready simple\ntrue\ntrue\ntrue\nfalse\n",
     );
@@ -2410,12 +2409,11 @@ print(view.label)
 fn literal_string_split_preserves_empty_pieces_and_splits_unicode_scalars() {
     prints(
         r#"
-import std.str.{split}
-for (piece in split("a,,",",")) { print(f"<{piece}>") }
-for (piece in split("λ😀", "")) { print(f"<{piece}>") }
-for (piece in split("", "")) { print("unexpected") }
-for (piece in split("", ",")) { print(f"<{piece}>") }
-for (piece in split("aaaaa","aa")) { print(f"<{piece}>") }
+for (piece in "a,,".split(",")) { print(f"<{piece}>") }
+for (piece in "λ😀".split("")) { print(f"<{piece}>") }
+for (piece in "".split("")) { print("unexpected") }
+for (piece in "".split(",")) { print(f"<{piece}>") }
+for (piece in "aaaaa".split("aa")) { print(f"<{piece}>") }
 "#,
         "<a>\n<>\n<>\n<λ>\n<😀>\n<>\n<>\n<>\n<a>\n",
     );
@@ -2504,8 +2502,7 @@ print(match channel.receive() { Some(items) => items, None => [], })
 #[test]
 fn owned_and_borrowed_return_branches_share_one_result_layout() {
     prints(
-        r#"import std.str.{length}
-class Item {public final label : String
+        r#"class Item {public final label : String
 new(label : String) {this.label=label}}
 function choose(item : Item, flag : Bool) : Item {
     if flag { return item }
@@ -2524,7 +2521,7 @@ print(nested(item,true).label + nested(item,false).label)
 let mut total := 0
 for (let i : Int = 0; i < 3; i = i + 1) {
     let chosen := choose(item, i == 1)
-    total = total + length(chosen.label)
+    total = total + chosen.label.length()
 }
 print(total)
 "#,
@@ -3567,8 +3564,7 @@ fn kestrel_functions_cross_into_python_as_callables() {
         return;
     }
     prints(
-        r#"import std.str.{length}
-import python "builtins" as builtins
+        r#"import python "builtins" as builtins
 import python "functools" as functools
 function double(x : Int) : Int = x * 2
 function run() : void or Error with Effects {
@@ -3577,7 +3573,7 @@ function run() : void or Error with Effects {
     let offset := 10
     let shifted : List[Int] = builtins.list(builtins.map(move (x : Int) => x + offset, [1, 2])?)?
     print(shifted)
-    let ordered : List[String] = builtins.sorted(["bb", "a", "ccc"], key = (s : String) => 0 - length(s))?
+    let ordered : List[String] = builtins.sorted(["bb", "a", "ccc"], key = (s : String) => 0 - s.length())?
     print(ordered)
     let total : Int = functools.reduce((a : Int, b : Int) => a + b, [1, 2, 3, 4])?
     print(total)
@@ -4838,17 +4834,17 @@ print(convert(converter))
 fn namespace_standard_functions_constants_types_and_function_values_execute() {
     prints(
         include_str!("../testdata/language/42-namespace-imports.kes"),
-        "3.0\n2\n",
+        "3.0\ntrue\n",
     );
     prints(
         r#"
 import std.math as m
-import std.str
+import std.fs
 import std.collections as c
 import std.memory as mem
 let root := m.sqrt
 print(root(9.0))
-print(str.length("λx"))
+print(fs.isDir("."))
 let values : c.List[Int] = [1,2]
 print(values)
 let arena := mem.Arena[Int]()
@@ -4856,7 +4852,7 @@ let key : mem.ArenaRef[Int] = arena.insert(7)
 print(match arena.get(key) {Some(n) => n, None => 0,})
 print(m.PI > 3.0)
 "#,
-        "3.0\n2\n[1, 2]\n7\ntrue\n",
+        "3.0\ntrue\n[1, 2]\n7\ntrue\n",
     );
 }
 
@@ -5162,7 +5158,6 @@ def result():
     let source = format!(
         r#"boundary
 import std.python.{{PythonValue}}
-import std.str.{{contains}}
 import python "sys" as sys
 import python "driver" as driver
 import python "builtins" as py
@@ -5172,7 +5167,7 @@ function inner(value : PythonValue) : void or Error with Effects {{let text : St
 function spawned(value : PythonValue) : String or Error with Effects {{scope {{spawn inner(value)}}?
 "unexpected"}}
 function classify(value : String or Error) : String = match value {{
-RuntimeError.Python(message) => if contains(message,"busy") then "busy" else message,
+RuntimeError.Python(message) => if message.contains("busy") then "busy" else message,
 text => text,
 _ => "other",
 }}

@@ -145,9 +145,9 @@ None
 fn strings_numbers_and_lists_gain_everyday_methods() {
     let output = stdout(
         r####"let s := "héllo wörld"
-print(s.substring(1, 4))
+print(s.slice(1, 4))
 print(s.slice(-5, 100))
-print(s.substring(4, 2) == "")
+print(s.slice(4, 2) == "")
 print(s.reversed())
 print("A".ord())
 print(233.chr())
@@ -258,8 +258,8 @@ print(xs.scan(0, (a, x) => a + x))
 print(["apple", "avocado", "banana"].groupBy(s => s[0:1]))
 print([1, 3, 5, 7, 9].binarySearch(7))
 print([1, 3, 5, 7, 9].binarySearch(4))
-print(xs.sortedBy(x => -x))
-print(xs.concat([0]))
+print(xs.sorted(key = x => -x))
+print(xs + [0])
 let cs := [C(3), C(1), C(2)]
 print(cs.take(2))
 print(cs.reversed())
@@ -1207,4 +1207,102 @@ fn regex_runs_in_linear_time() {
     );
     assert_eq!(output, "false\n");
     assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_queue_stays_in_order_and_fast_at_any_length() {
+    // Moving every item on each dequeue would take twenty billion steps here.
+    let output = stdout(
+        r#"let mut q := Queue[Int]()
+for (i in 0..200000) { q.enqueue(i) }
+let mut expected := 0
+let mut inOrder := true
+while q.size() > 0 {
+    match q.dequeue() {
+        Some(v) => {
+            if v != expected { inOrder = false }
+            expected += 1
+            if v % 1000 == 0 && v < 1000 { q.enqueue(200000) }
+        },
+        None => {},
+    }
+}
+print(f"{inOrder} {expected} {q.first().isNone()}")
+let mut d := Deque[String]()
+print(f"{d.first().isNone()} {d.last().isNone()}")
+d.pushBack("b")
+d.pushBack("c")
+print(d.first())
+print(d.last())
+d.pushFront("a")
+print(d.first())
+print(d.last())
+print(d.popBack())
+print(d.popBack())
+print(d.first())
+print(d.last())
+"#,
+    );
+    assert_eq!(
+        output,
+        "true 200001 true\ntrue true\nSome(b)\nSome(c)\nSome(a)\nSome(c)\nSome(c)\nSome(b)\nSome(a)\nSome(a)\n"
+    );
+}
+
+#[test]
+fn removed_duplicates_name_what_to_write() {
+    for (source, code, hint) in [
+        (
+            "import std.str",
+            "E_MODULE_NOT_FOUND",
+            "the methods of String",
+        ),
+        (
+            "import std.bytes.{toHex}",
+            "E_MODULE_NOT_FOUND",
+            "the methods of Bytes",
+        ),
+        (
+            "import std.set.{member}",
+            "E_MODULE_NOT_FOUND",
+            "the methods of Set",
+        ),
+        ("import std.real", "E_MODULE_NOT_FOUND", "`std.math`"),
+        (
+            "let a := \"abc\".substring(0, 1)",
+            "E_UNKNOWN_MEMBER",
+            "text.slice(start, end)",
+        ),
+        ("let a := [1].concat([2])", "E_UNKNOWN_MEMBER", "`xs + ys`"),
+        (
+            "let a := [1].sortedBy(x => -x)",
+            "E_UNKNOWN_MEMBER",
+            "xs.sorted(key = f)",
+        ),
+        (
+            "theorem z(n : Nat, h : n = 0) : n = 0 by { rewrite [h] }",
+            "E_TACTIC_UNKNOWN",
+            "Write `rw [h]`.",
+        ),
+        (
+            "theorem a(n : Nat) : exists m : Nat, m = n by { use n }",
+            "E_TACTIC_UNKNOWN",
+            "Write `exists w`.",
+        ),
+    ] {
+        let output = run(source);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{source}");
+        assert!(
+            errors.contains(code) && errors.contains(hint),
+            "{source}\n{errors}"
+        );
+    }
+    // A set is not a proper subset of itself.
+    assert_eq!(
+        stdout(
+            "print(Set().add(1).isProperSubset(Set().add(1).add(2)))\nprint(Set().add(1).isProperSubset(Set().add(1)))\n"
+        ),
+        "true\nfalse\n"
+    );
 }

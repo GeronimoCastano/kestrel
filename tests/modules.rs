@@ -889,7 +889,7 @@ fn module_namespaces_are_not_values_and_functions_stay_qualified() {
             "E_NAMESPACE_TYPE",
         ),
         (
-            "import std.math as m\nimport std.str as m",
+            "import std.math as m\nimport std.path as m",
             "E_DUPLICATE_IMPORT",
         ),
         ("import std.math as this", "E_RESERVED_NAME"),

@@ -173,7 +173,7 @@ public function header(reply : Response, name : String) : Option[String] {
     let wanted := name.toLower() + ":"
     for (line in reply.headers.split("\n")) {
         if line.toLower().startsWith(wanted) {
-            return Some(line.substring(wanted.length(), line.length()).trim())
+            return Some(line.slice(wanted.length(), line.length()).trim())
         }
     }
     return None

@@ -33,6 +33,27 @@ Compiler regression tests live under `testdata/language/` and `tests/`.
 The [language manual](SYNTAX.md) describes the syntax. Standard library
 documentation lives under `docs/std/`.
 
+## Where new code goes
+
+Look for the operation before you add a name. Search `SYNTAX.md`, `docs/std/` and
+`src/*.kes` for what it does, since the existing name may differ from yours. When
+something close exists, extend it.
+
+| You are adding | Put it in |
+|---|---|
+| An operation on one String, List, Map, Set, Option or number | a method in `src/methods.kes`, or in `src/checker.rs` when it needs the runtime |
+| A data structure every program can use | `src/prelude.kes` |
+| A function that belongs to no single type | the module in `src/*.kes` that covers its subject |
+| A tactic | `src/proof_tactic.rs`, with a case in `tests/` that must fail to check |
+
+One operation has one name. To remove a published name, add what to write instead to
+`REMOVED_MODULES` in `src/modules.rs`, or to the `E_UNKNOWN_MEMBER` hints in
+`src/checker.rs`, and list it in the changelog.
+
+A change to the library also updates its page in `docs/std/` and the editor's tables:
+edit `out/builtins.js` and `out/modules.js`, then run
+`node tools/generate_editor_metadata.js` and `node tools/export_builtins_metadata.js`.
+
 ## Reporting bugs
 
 Include the smallest program that reproduces the problem, the output of

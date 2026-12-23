@@ -396,10 +396,14 @@ Lean users expect.
 | `pushNeg` | Pushes negations inward: `not (not P)` becomes `P`, `not (P and Q)` becomes `not P or not Q`, `not (P or Q)` becomes `not P and not Q`, and negations move through `->`, `forall` and `exists`. |
 | `constructor` | Splits `P and Q` into two goals, or `P ↔ Q` into the two implications; closes `true`. |
 | `left` / `right` | Proves one side of `P or Q`. |
-| `exists w` | Proves `exists x, P` with the witness `w`. `use` is the same tactic. |
+| `exists w` | Proves `exists x, P` with the witness `w`. |
+| `byCases h : c` | Splits the proof on a Bool condition: `h : c = true` in the first goal, `h : c = false` in the second. The condition must have a value. |
 | `cases h` | Splits an `and`, `or`, `iff` or `exists` hypothesis. The new names come from the split fact: `cases h3` on an `and` adds `h3l` and `h3r`; `or` gives two goals, one with `h3l` and one with `h3r`; `iff` adds `h3mp` and `h3mpr`; `exists` adds `h3w`. `cases h` still gives `hl`, `hr`, `hmp`/`hmpr` and `hw`. |
 | `cases n { ... }` | Splits a `Nat` or enum into one tactic block per constructor. |
 | `induction n { ... }` | Splits a value and adds one hypothesis per direct recursive field. Write `Succ(k) ih => { ... }` or `Add(a, b) iha ihb => { ... }`. |
+| `induction n generalizing m { ... }` | Lets `ih` hold for every `m`. Each case starts with `intro m`. |
+| `strongInduction n { ... }` | Induction on a Nat whose `ih` holds for every smaller value: `ih(k, p)`, where `p` proves that `k` is smaller. |
+| `calc a = b := p` | Chains equalities, one line for each step. A later line starts with `_ = c := q`. |
 | `simp` / `simp [rules]` | Rewrites with `@simp` theorems, named theorems, local equalities and `↔` facts, then closes the goal. It handles equality goals and logical goals, and closes by a hypothesis when the rewritten goal matches one. A rule written `← h` is used from right to left. |
 | `rw [rules]` | Rewrites the goal with equalities and `↔` facts, without requiring it to close. A rule written `← h` is used from right to left. |
 | `have h := p` | Adds a checked local proof and infers its statement from `p`. |
@@ -574,15 +578,13 @@ sketch. `src/game.rs` holds them, and `src/game.html` is the client.
 | Module | Contents |
 |---|---|
 | `std.nat` | Structural `plus` and `times`, with checked `plusZeroR`, `plusSuccR` and `timesZeroR`. |
-| `std.set` | `isEmpty`, `member`, `subset`, `properSubset`, `disjoint`, `cardinality` over the built-in `Set[T]`. |
 | `std.func` | `identity`, `compose`, `constant`. |
-| `std.real` | `Real = double`, `PI`, `E`, `abs`, `sqrt`, `min`, `max`, `isFinite`. |
 | `std.algebra` | `Group` and `Ring` traits, a `Z2Group` instance, finite `Z/2Z`, and checked associativity, identity, inverse and distributivity laws. |
 | `std.complex` | The existing double-precision complex class. |
 | `std.numeric.linalg` | The existing dot, norms, solves, decompositions and matrix operations over `Tensor`. |
-| `std.math` | The existing scalar functions and constants. |
+| `std.math` | Scalar functions and the constants `PI` and `E`. |
 
-`testdata/language/math.kes` exercises the first five modules together.
+`testdata/language/math.kes` exercises the first three modules together, with the methods of `Set`.
 
 ## Kernel scope
 

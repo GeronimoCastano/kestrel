@@ -116,8 +116,8 @@ public function hexDecode(text : String) : String or Error {
     let mut i := 0
     while i < text.byteLength() {
         let pair := text.byteSlice(i, i + 2)
-        let high := "0123456789abcdef".find(pair.substring(0, 1).lower())
-        let low := "0123456789abcdef".find(pair.substring(1, 2).lower())
+        let high := "0123456789abcdef".find(pair.slice(0, 1).lower())
+        let low := "0123456789abcdef".find(pair.slice(1, 2).lower())
         if high < 0 || low < 0 {
             return Error("Hex text has an invalid digit")
         }

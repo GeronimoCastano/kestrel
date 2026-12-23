@@ -409,50 +409,6 @@ const entries = [
     documentation: 'The larger of two BigInt values.'
   },
 
-  // std.str
-  {
-    name: 'trim',
-    module: 'std.str',
-    signature: 'trim(text : String) : String',
-    parameters: ['text : String'],
-    documentation: 'Removes leading and trailing whitespace.'
-  },
-  {
-    name: 'toUpper',
-    module: 'std.str',
-    signature: 'toUpper(text : String) : String',
-    parameters: ['text : String'],
-    documentation: 'Converts text to uppercase.'
-  },
-  {
-    name: 'toLower',
-    module: 'std.str',
-    signature: 'toLower(text : String) : String',
-    parameters: ['text : String'],
-    documentation: 'Converts text to lowercase.'
-  },
-  {
-    name: 'length',
-    module: 'std.str',
-    signature: 'length(text : String) : Int',
-    parameters: ['text : String'],
-    documentation: 'Counts Unicode scalar values.'
-  },
-  {
-    name: 'contains',
-    module: 'std.str',
-    signature: 'contains(text : String, part : String) : Bool',
-    parameters: ['text : String', 'part : String'],
-    documentation: 'Whether one String contains another.'
-  },
-  {
-    name: 'split',
-    module: 'std.str',
-    signature: 'split(text : String, separator : String) : List[String]',
-    parameters: ['text : String', 'separator : String'],
-    documentation: 'Splits text, preserving empty pieces.'
-  },
-
   // Common collection and protocol methods.
   { name: 'length', receiver: 'List[T]', signature: 'List[T].length() : Int', parameters: [], documentation: 'The stored element count.' },
   { name: 'length', receiver: 'String', signature: 'String.length() : Int', parameters: [], documentation: 'Counts Unicode scalar values.' },
@@ -577,7 +533,8 @@ const entries = [
   { name: 'peek', receiver: 'Stack[T]', signature: 'Stack[T].peek() : Option[&T]', parameters: [], documentation: 'A read-only view of the top value, or None when the stack is empty.' },
   { name: 'size', receiver: 'Stack[T]', signature: 'Stack[T].size() : Int', parameters: [], documentation: 'The number of values in the stack.' },
   { name: 'enqueue', receiver: 'Queue[T]', signature: 'Queue[T].enqueue(move value : T) : void', parameters: ['value : T'], documentation: 'Adds a value at the back. Needs a mutable queue.' },
-  { name: 'dequeue', receiver: 'Queue[T]', signature: 'Queue[T].dequeue() : Option[T]', parameters: [], documentation: 'Removes and returns the front value, or None when the queue is empty. The values behind it move one place forward. Needs a mutable queue.' },
+  { name: 'dequeue', receiver: 'Queue[T]', signature: 'Queue[T].dequeue() : Option[T]', parameters: [], documentation: 'Removes and returns the front value, or None when the queue is empty. Needs a mutable queue.' },
+  { name: 'size', receiver: 'Queue[T]', signature: 'Queue[T].size() : Int', parameters: [], documentation: 'The number of values in the queue.' },
   { name: 'first', receiver: 'Queue[T]', signature: 'Queue[T].first() : Option[&T]', parameters: [], documentation: 'A read-only view of the front value, or None when the queue is empty.' },
   { name: 'push', receiver: 'MinHeap[T]', signature: 'MinHeap[T].push(move value : T) : void', parameters: ['value : T'], documentation: 'Adds a value. Needs a mutable heap.' },
   { name: 'pop', receiver: 'MinHeap[T]', signature: 'MinHeap[T].pop() : Option[T]', parameters: [], documentation: 'Removes and returns the smallest value, or None when the heap is empty.' },

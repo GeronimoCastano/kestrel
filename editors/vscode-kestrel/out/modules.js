@@ -11,8 +11,6 @@ const modules = [
   { path: 'std.complex', names: ['Complex'] },
   { path: 'std.func', names: ['identity', 'compose', 'constant'] },
   { path: 'std.nat', names: ['plus', 'times', 'plusZeroR', 'plusSuccR', 'timesZeroR'] },
-  { path: 'std.real', names: ['Real', 'PI', 'abs', 'sqrt', 'min', 'isFinite'] },
-  { path: 'std.set', names: ['isEmpty', 'member', 'subset', 'properSubset', 'disjoint', 'cardinality'] },
   { path: 'std.kesdas', names: require('./kesdas').names },
   { path: 'std.kesnet', names: require('./kesnet').names },
   { path: 'std.kesnet.optim', names: require('./kesnet_optim').names },
@@ -27,7 +25,6 @@ const modules = [
   { path: 'std.numeric.prob', names: distributions.names },
   { path: 'std.process', names: ['args'] },
   { path: 'std.random', names: ['Rng', 'seed'] },
-  { path: 'std.str', names: ['length', 'trim', 'split', 'contains', 'toUpper', 'toLower'] },
   { path: 'std.test', names: ['assertEq'] }
 ];
 

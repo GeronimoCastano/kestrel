@@ -39,6 +39,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Kestrel UI from its main branch, so a change that spans both projects can land.
+      - name: Get Kestrel UI
+        if: ${{ !inputs.published }}
+        uses: actions/checkout@v4
+        with:
+          repository: GeronimoCastano/kestrel-ui
+          path: dist/ui
+
       - name: Put Homebrew on PATH
         if: runner.os == 'Linux'
         run: echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
@@ -73,9 +81,10 @@ jobs:
           done
           shasum -a 256 kestrel-*.tar.gz > SHA256SUMS
           cd "$GITHUB_WORKSPACE"
+          git -C dist/ui archive --format=tar.gz --prefix=kestrel-ui/ -o "$RUNNER_TEMP/kestrel-ui.tar.gz" HEAD
           brew tap-new --no-git kestrel/local
           tap="$(brew --repository)/Library/Taps/kestrel/homebrew-local"
-          tools/homebrew-formula.sh "$version" "$RUNNER_TEMP/SHA256SUMS" "file://$RUNNER_TEMP" \
+          tools/homebrew-formula.sh "$version" "$RUNNER_TEMP/SHA256SUMS" "file://$RUNNER_TEMP" "$RUNNER_TEMP/kestrel-ui.tar.gz" \
             > "$tap/Formula/kestrel.rb"
           # Trust this formula and not its tap, as naming it in brew install does.
           brew trust --formula kestrel/local/kestrel

@@ -290,7 +290,7 @@ fn string_method_name(name: &str, arity: usize) -> bool {
         | "title" | "swapcase" | "casefold" | "lower" | "upper" | "splitlines" => arity == 1,
         "zfill" | "removeprefix" | "removesuffix" | "find" | "rfind" | "count" | "index"
         | "rindex" | "partition" | "rpartition" => arity == 2,
-        "replace" | "substring" | "slice" => arity == 3,
+        "replace" | "slice" => arity == 3,
         "reversed" | "ord" | "byteLength" | "lines" | "words" => arity == 1,
         "byteAt" => arity == 2,
         "byteSlice" => arity == 3,
@@ -331,7 +331,7 @@ fn string_method(name: &str, args: &[String], ty: Ty, at: &str) -> String {
         ("rjust", 2) => format!("k_string_pad({}, {}, {SPACE}, 1, {at})", arg(0), arg(1)),
         ("rjust", 3) => format!("k_string_pad({}, {}, {}, 1, {at})", arg(0), arg(1), arg(2)),
         ("zfill", 2) => format!("k_string_zfill({}, {})", arg(0), arg(1)),
-        ("substring" | "slice", 3) => {
+        ("slice", 3) => {
             format!("k_string_substring({}, {}, {})", arg(0), arg(1), arg(2))
         }
         ("reversed", 1) => format!("k_string_reversed({})", arg(0)),

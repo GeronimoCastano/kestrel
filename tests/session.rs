@@ -288,8 +288,8 @@ fn an_undefined_proof_is_rejected_before_a_bounded_replacement() {
 #[test]
 fn imported_function_definitions_remain_available_to_session_proofs() {
     shows(
-        "import testdata.language.proofmath as math\ntheorem same(n : Nat) : math.identity(n) = n {rfl}\ntheorem zeroRight(n : Nat) : math.add(n,Zero) = n {induction n {Zero => rfl,Succ(k) ih => congrArg(Succ,ih),}}\nfunction count(n : Nat) : Nat requires zeroRight(n) {math.identity(n)}\ncount(8)\nimport std.str as math\ncount(9)\nmath.length(\"λ\")\n",
-        "8\n9\n1\n",
+        "import testdata.language.proofmath as math\ntheorem same(n : Nat) : math.identity(n) = n {rfl}\ntheorem zeroRight(n : Nat) : math.add(n,Zero) = n {induction n {Zero => rfl,Succ(k) ih => congrArg(Succ,ih),}}\nfunction count(n : Nat) : Nat requires zeroRight(n) {math.identity(n)}\ncount(8)\nimport std.path as math\ncount(9)\nmath.fileName(\"a/λ\")\n",
+        "8\n9\nλ\n",
     );
 }
 #[test]
@@ -413,7 +413,7 @@ fn imports_can_be_added_and_rebound_without_changing_earlier_callers() {
         "public function value() : Int = 2",
     )
     .unwrap();
-    let source = "import one.{value}\nfunction earlier() : Int = value()\nlet saved := value\nimport two.{value}\nvalue()\nearlier()\nsaved()\nimport std.str.{length}\nlength(\"λ\")\nimport std.math.{sqrt}\nsqrt(9.0)\nimport std.str.{length}\nlength(\"abc\")\n";
+    let source = "import one.{value}\nfunction earlier() : Int = value()\nlet saved := value\nimport two.{value}\nvalue()\nearlier()\nsaved()\nimport std.path.{fileName}\nfileName(\"a/λ\")\nimport std.math.{sqrt}\nsqrt(9.0)\nimport std.path.{fileName}\nfileName(\"a/abc\")\n";
     let mut process = Command::new(env!("CARGO_BIN_EXE_kestrel"))
         .args(["session", "--root"])
         .arg(dir.path())
@@ -436,7 +436,7 @@ fn imports_can_be_added_and_rebound_without_changing_earlier_callers() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "2\n1\n1\n1\n3.0\n3\n"
+        "2\n1\n1\nλ\n3.0\nabc\n"
     );
 }
 
@@ -922,8 +922,8 @@ fn associated_types_preserve_slots_and_redefinitions_in_sessions() {
 #[test]
 fn namespace_imports_keep_aliases_types_and_saved_function_values_in_sessions() {
     shows(
-        "import std.math\nmath.sqrt(9.0)\nlet root := math.sqrt\nimport std.str as math\nmath.length(\"λx\")\nroot(16.0)\nimport std.memory as mem\nlet arena := mem.Arena[Int]()\nlet key : mem.ArenaRef[Int] = arena.insert(7)\nmatch arena.get(key) {Some(n) => n, None => 0,}\n",
-        "3.0\n2\n4.0\n7\n",
+        "import std.math\nmath.sqrt(9.0)\nlet root := math.sqrt\nimport std.path as math\nmath.fileName(\"a/λx\")\nroot(16.0)\nimport std.memory as mem\nlet arena := mem.Arena[Int]()\nlet key : mem.ArenaRef[Int] = arena.insert(7)\nmatch arena.get(key) {Some(n) => n, None => 0,}\n",
+        "3.0\nλx\n4.0\n7\n",
     );
 }
 
@@ -958,14 +958,13 @@ def invoke(callback,value):
     )
     .unwrap();
     let source = r#"import std.python.{PythonValue}
-import std.str.{contains}
 import python "builtins" as py
 import python "driver" as driver
 function label(value : PythonValue) : String or Error with Effects = py.str(value)
 function inner(value : PythonValue) : void or Error with Effects {let text : String = py.str(value)?}
 function spawned(value : PythonValue) : String or Error with Effects {scope {spawn inner(value)}?
 "unexpected"}
-function classify(value : String or Error) : String = match value {RuntimeError.Python(message) => if contains(message,"busy") then "busy" else message,text => text,_ => "other",}
+function classify(value : String or Error) : String = match value {RuntimeError.Python(message) => if message.contains("busy") then "busy" else message,text => text,_ => "other",}
 function checkDirect() : void with Effects {let result : String or Error = driver.invoke(label,[1,2,3])
 print(classify(result))}
 checkDirect()

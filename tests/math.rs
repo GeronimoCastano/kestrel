@@ -25,22 +25,13 @@ fn natural_number_lemmas_are_imported_and_checked() {
 #[test]
 fn sets_expose_membership_subsets_and_disjointness() {
     good(
-        "import std.set.{isEmpty, member, subset, properSubset, disjoint, cardinality}\n\
-         let a := Set().add(1).add(2)\n\
+        "let a := Set().add(1).add(2)\n\
          let b := Set().add(1).add(2).add(3)\n\
-         let yes : Bool = member(b, 2)\n\
-         let inside : Bool = subset(a, b)\n\
-         let proper : Bool = properSubset(a, b)\n\
-         let apart : Bool = disjoint(a, Set().add(9))\n\
-         let size : Int = cardinality(b)\n\
-         let emptySet : Set[Int] = Set()
-         let empty : Bool = isEmpty(emptySet)\n",
-    );
-    good(
-        "import std.set.{subset}\n\
-         let a := Set().add(\"x\")\n\
-         let b := Set().add(\"x\").add(\"y\")\n\
-         let inside : Bool = subset(a, b)\n",
+         let yes : Bool = b.contains(2)\n\
+         let inside : Bool = a.isSubset(b)\n\
+         let proper : Bool = a.isProperSubset(b)\n\
+         let apart : Bool = a.isDisjoint(Set().add(9))\n\
+         let size : Int = b.length()\n",
     );
 }
 
@@ -54,18 +45,6 @@ fn functions_compose_without_borrowing_their_arguments() {
          let n : Int = f(3)\n\
          let same : Int = identity(4)\n\
          let fixed : String = constant(\"value\", 0)\n",
-    );
-}
-
-#[test]
-fn real_numbers_use_the_double_precision_alias() {
-    good(
-        "import std.real.{Real, PI, E, abs, sqrt, min, max, isFinite}\n\
-         let x : Real = abs(-PI)\n\
-         let y : Real = sqrt(9.0)\n\
-         let z : Real = min(PI, E)\n\
-         let w : Real = max(PI, E)\n\
-         let finite : Bool = isFinite(x)\n",
     );
 }
 

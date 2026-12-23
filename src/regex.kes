@@ -11,7 +11,7 @@
 
 import std.rx
 
-// One match. `start` and `end` count characters, as substring does; `startByte` and
+// One match. `start` and `end` count characters, as slice does; `startByte` and
 // `endByte` are the same span in bytes, for byteSlice.
 public record Match(
     text : String,
@@ -212,7 +212,7 @@ public function compile(pattern : String) : Regex or Error {
 public function escape(text : String) : String {
     let parts : Array[String] = Array.empty()
     for (i in range(text.length())) {
-        let c := text.substring(i, i + 1)
+        let c := text.slice(i, i + 1)
         if "\\.^$|?*+()[]{}".contains(c) {
             parts.append("\\")
         }

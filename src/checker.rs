@@ -14140,6 +14140,13 @@ impl Checker<'_> {
                 "at" if base_name(&receiver) == Some("List") => {
                     "at copies an item out of a List. Read an item that moves in place with `xs[i]`, or with get for an Option."
                 }
+                "concat" if base_name(&receiver) == Some("List") => {
+                    "Join two lists with `xs + ys`."
+                }
+                "sortedBy" if base_name(&receiver) == Some("List") => "Write `xs.sorted(key = f)`.",
+                "substring" if base_name(&receiver) == Some("String") => {
+                    "Write `text.slice(start, end)` or `text[start:end]`."
+                }
                 _ => "Check the member name and the receiver's declared traits.",
             };
             self.error(
@@ -14637,7 +14644,7 @@ impl Checker<'_> {
                 }
                 "zfill" => return function(vec![Type::named("Int")], Type::named("String")),
                 // Parts of a String by character position, and characters as numbers (REVIEW2 4).
-                "substring" | "slice" => {
+                "slice" => {
                     return function(
                         vec![Type::named("Int"), Type::named("Int")],
                         Type::named("String"),

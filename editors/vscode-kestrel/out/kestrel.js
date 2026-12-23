@@ -10,7 +10,7 @@ const modules = require('./modules');
 const KEYWORDS = [
   'let', 'var', 'mut', 'move', 'function', 'class', 'trait', 'enum', 'alias',
   'const', 'new', 'public', 'private', 'package', 'static', 'final',
-  'sealed', 'abstract', 'with', 'Effects', 'requires', 'ensures', 'has',
+  'sealed', 'invariant', 'abstract', 'with', 'Effects', 'requires', 'ensures', 'has',
   'extends', 'import', 'as', 'depends', 'if', 'then', 'else', 'match', 'for',
   'in', 'while', 'break', 'continue', 'return', 'scope', 'spawn', 'using',
   'unsafe', 'async', 'await', 'cancel', 'taskReady', 'try', 'propagate',
@@ -83,6 +83,33 @@ const TACTICS = [
     example: 'induction n {\n    Zero => { rfl }\n    Succ(k) ih => { simp [ih] }\n}'
   },
   {
+    name: 'strongInduction',
+    aliases: [],
+    signature: 'strongInduction n { ... }',
+    insert: 'strongInduction ${1:n} {\n    Zero => { ${2:rfl} }\n    Succ(${3:k}) ih => { ${4:simp} }\n}',
+    summary: 'Prove by induction over every smaller Nat.',
+    body: '`strongInduction n { ... }` works as `induction` on a `Nat`, and its `ih` holds for every smaller value: `ih(m, p)`, where `p` proves that `m` is smaller.',
+    example: 'strongInduction n {\n    Zero => { rfl }\n    Succ(k) ih => { have hk := ih(k, rfl); rw [hk]; rfl }\n}'
+  },
+  {
+    name: 'byCases',
+    aliases: [],
+    signature: 'byCases h : condition',
+    insert: 'byCases ${1:h} : (${2:condition})',
+    summary: 'Split the proof on a Bool condition.',
+    body: '`byCases h : c` leaves two goals. The first has `h : c = true` and the second has `h : c = false`. The condition must have a value.',
+    example: 'byCases h : (n > 0)'
+  },
+  {
+    name: 'calc',
+    aliases: [],
+    signature: 'calc a = b := proof',
+    insert: 'calc ${1:a} = ${2:b} := ${3:h}\n     _ = ${4:c} := ${5:h2}',
+    summary: 'Chain equalities step by step.',
+    body: '`calc` proves an equality through steps. Each line names the next term and its proof, and a later line starts with `_`.',
+    example: 'calc a = b := h1\n     _ = c := h2'
+  },
+  {
     name: 'simp',
     aliases: [],
     signature: 'simp [rule]',
@@ -93,7 +120,7 @@ const TACTICS = [
   },
   {
     name: 'rw',
-    aliases: ['rewrite'],
+    aliases: [],
     signature: 'rw [rule]',
     insert: 'rw [${1:rule}]',
     summary: 'Rewrite the goal with a cited equality.',
@@ -129,11 +156,11 @@ const TACTICS = [
   },
   {
     name: 'exists',
-    aliases: ['use'],
+    aliases: [],
     signature: 'exists witness',
     insert: 'exists ${1:witness}',
     summary: 'Give a witness for an existential goal.',
-    body: '`exists w` checks `w` against the quantified type, substitutes it into the body, and leaves the body as the goal. `use` is an alias.',
+    body: '`exists w` checks `w` against the quantified type, substitutes it into the body, and leaves the body as the goal.',
     example: 'exists 0'
   },
   {

@@ -8,8 +8,6 @@ extend List {
 
     public function drop[T](xs : List[T], n : Int) : List[T] = xs.slice(n.max(0), xs.length())
 
-    public function concat[T](xs : List[T], ys : List[T]) : List[T] = xs + ys
-
     public function takeWhile[T](xs : List[T], test : T -> Bool) : List[T] {
         let mut count := 0
         for (x in xs) {
@@ -185,9 +183,6 @@ extend List {
         }
         return out.toList()
     }
-
-    public function sortedBy[T, K : Comparable](xs : List[T], key : T -> K) : List[T] =
-        xs.sorted(key = key)
 }
 
 extend Option {
@@ -297,6 +292,9 @@ extend Set {
         }
         return true
     }
+
+    public function isProperSubset[T : Equals + Copy](s : Set[T], other : Set[T]) : Bool =
+        s.length() < other.length() && s.isSubset(other)
 
     public function isDisjoint[T : Equals + Copy](s : Set[T], other : Set[T]) : Bool {
         for (x in s) {

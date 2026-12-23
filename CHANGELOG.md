@@ -6,6 +6,25 @@ bumps the minor number.
 
 ## Unreleased
 
+- Some names repeated a method or module that Kestrel already had, so this release
+  removes them. The error for each old name says what to write:
+
+  | Removed | Write |
+  |---|---|
+  | `std.str` | the methods of String, as in `text.trim()` |
+  | `std.bytes` | `Bytes(values)`, `text.bytes()` and the methods of Bytes |
+  | `std.set` | the methods of Set; `properSubset(s, t)` is `s.isProperSubset(t)` |
+  | `std.real` | `double`, `std.math`, and `x.isFinite()` |
+  | `text.substring(a, b)` | `text.slice(a, b)` or `text[a:b]` |
+  | `xs.sortedBy(f)` | `xs.sorted(key = f)` |
+  | `xs.concat(ys)` on a List | `xs + ys` |
+  | tactics `rewrite` and `use` | `rw` and `exists` |
+
+- `Queue` keeps its items in a `Deque`, so `dequeue` stays fast at any length. Before,
+  it moved every item behind the front one. `Queue` has `size()`, and `Deque` has
+  `first()` and `last()`.
+- The manual covers `byCases`, `strongInduction`, `generalizing`, `calc`, class
+  invariants and sealed traits.
 - The proof checker accepted proofs of some false statements, and most of these led to
   a proof of `false`. It now refuses them:
   - A pattern such as `5` never matched `Succ(k)`, although `k` can be 4.

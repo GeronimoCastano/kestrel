@@ -1267,7 +1267,7 @@ public class RandomForestClassifier {
                     rows,
                     rng,
                 )
-                estimators = estimators.concat([FittedDecisionTreeClassifier(CartTree(layout))])
+                estimators = estimators + [FittedDecisionTreeClassifier(CartTree(layout))]
             }
         }
         return FittedRandomForestClassifier(estimators, labels, featureCount)
@@ -1360,7 +1360,7 @@ public class RandomForestRegressor {
                     rows,
                     rng,
                 )
-                estimators = estimators.concat([CartTree(layout)])
+                estimators = estimators + [CartTree(layout)]
             }
         }
         return FittedRandomForestRegressor(estimators, featureCount)
@@ -1519,7 +1519,7 @@ public function conformalSet(probabilities : List[double], threshold : double) :
     let mut selected : List[Int] = []
     for (let index : Int in range(probabilities.length())) {
         if conformalScore(probabilities.at(index)) <= threshold {
-            selected = selected.concat([index])
+            selected = selected + [index]
         }
     }
     return selected
@@ -1665,11 +1665,11 @@ public class Chains {
                 line = line + centers.at(parameter).text() + ", sd "
                 line = line + deviations.at(parameter).text()
                 line = line + ", 95% interval [" + lower.text() + ", " + upper.text() + "]"
-                lines = lines.concat([line])
+                lines = lines + [line]
             }
         }
         let acceptance := "acceptance " + this.acceptance().text()
-        lines = lines.concat([acceptance + " over " + this.length().text() + " kept steps"])
+        lines = lines + [acceptance + " over " + this.length().text() + " kept steps"]
         return lines
     }
 }

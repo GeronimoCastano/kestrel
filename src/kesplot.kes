@@ -3337,7 +3337,7 @@ function textIndexOf(xs : List[String], value : String) : Int {
 }
 
 // String.find compares in native code; the earlier scalar-by-scalar scan
-// allocated a substring per position, which made one pass over a large SVG
+// allocated a slice per position, which made one pass over a large SVG
 // quadratic in its length.
 function findText(text : String, needle : String) : Int = text.find(needle)
 

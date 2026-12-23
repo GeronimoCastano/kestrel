@@ -2928,12 +2928,14 @@ impl<'a> Parser<'a> {
                 }
                 Ok(self.node(K::Tactic, start, children))
             }
+            // `use` and `rewrite` are Lean spellings of exists and rw. They parse so
+            // that the kernel can name the tactic to write instead.
             "exact" | "apply" | "exists" | "use" | "trans" => {
                 self.bump();
                 let saved = self.pos;
                 let diagnostics = self.diagnostics.len();
                 // An existential witness may be a set literal such as `{a}`.
-                let sets = keyword == "exists" || keyword == "use";
+                let sets = matches!(keyword.as_str(), "exists" | "use");
                 let previous = self.proposition;
                 if sets {
                     self.proposition = true;

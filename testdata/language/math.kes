@@ -4,9 +4,8 @@
 
 import std.algebra.{Z2, Z2Group, z2Distrib, z2Neg, z2Plus, z2PlusAssoc, z2Times}
 import std.func.{compose, constant, identity}
+import std.math.{PI, abs, sqrt}
 import std.nat.{plus, plusZeroR, times, timesZeroR}
-import std.real.{PI, Real, abs, sqrt}
-import std.set.{cardinality, disjoint, member, properSubset, subset}
 
 theorem zeroTwice(n : Nat) : plus(plus(n, Zero), Zero) = n by {
     rw [plusZeroR]
@@ -27,11 +26,11 @@ function main() : void with Effects {
     // Sets: membership, subset, proper subset, disjointness and size.
     let small := Set().add(1).add(2)
     let large := Set().add(1).add(2).add(3)
-    print(member(large, 2))
-    print(subset(small, large))
-    print(properSubset(small, large))
-    print(disjoint(small, Set().add(9)))
-    print(cardinality(large))
+    print(large.contains(2))
+    print(small.isSubset(large))
+    print(small.isProperSubset(large))
+    print(small.isDisjoint(Set().add(9)))
+    print(large.length())
 
     // Natural numbers: structural functions with kernel-checked lemmas.
     print(plus(2, 3))

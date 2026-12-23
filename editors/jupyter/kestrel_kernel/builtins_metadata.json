@@ -55,29 +55,6 @@
       ]
     },
     {
-      "path": "std.real",
-      "names": [
-        "Real",
-        "PI",
-        "abs",
-        "sqrt",
-        "min",
-        "isFinite",
-        "max"
-      ]
-    },
-    {
-      "path": "std.set",
-      "names": [
-        "isEmpty",
-        "member",
-        "subset",
-        "properSubset",
-        "disjoint",
-        "cardinality"
-      ]
-    },
-    {
       "path": "std.kesdas",
       "names": [
         "Column",
@@ -560,17 +537,6 @@
       ]
     },
     {
-      "path": "std.str",
-      "names": [
-        "length",
-        "trim",
-        "split",
-        "contains",
-        "toUpper",
-        "toLower"
-      ]
-    },
-    {
       "path": "std.test",
       "names": [
         "assertEq",
@@ -798,6 +764,16 @@
       ]
     },
     {
+      "path": "std.http",
+      "names": [
+        "Response",
+        "get",
+        "header",
+        "post",
+        "request"
+      ]
+    },
+    {
       "path": "std.fs",
       "names": [
         "appendBytes",
@@ -831,16 +807,6 @@
         "flush",
         "input",
         "write"
-      ]
-    },
-    {
-      "path": "std.bytes",
-      "names": [
-        "decodeUtf8",
-        "fromList",
-        "fromUtf8",
-        "toHex",
-        "toList"
       ]
     }
   ],
@@ -876,6 +842,16 @@
         "text : String"
       ],
       "documentation": "Parses decimal integer text. A bad number is an Error.",
+      "module": "std.core"
+    },
+    {
+      "name": "parseInt",
+      "signature": "parseInt(text : String, radix : Int) : Int or Error",
+      "parameters": [
+        "text : String",
+        "radix : Int"
+      ],
+      "documentation": "Parses integer text in a radix from 2 to 36, with letters in either case. A bad number or radix is an Error.",
       "module": "std.core"
     },
     {
@@ -1144,62 +1120,6 @@
       ],
       "documentation": "The larger of two BigInt values.",
       "module": "std.math"
-    },
-    {
-      "name": "trim",
-      "signature": "trim(text : String) : String",
-      "parameters": [
-        "text : String"
-      ],
-      "documentation": "Removes leading and trailing whitespace.",
-      "module": "std.str"
-    },
-    {
-      "name": "toUpper",
-      "signature": "toUpper(text : String) : String",
-      "parameters": [
-        "text : String"
-      ],
-      "documentation": "Converts text to uppercase.",
-      "module": "std.str"
-    },
-    {
-      "name": "toLower",
-      "signature": "toLower(text : String) : String",
-      "parameters": [
-        "text : String"
-      ],
-      "documentation": "Converts text to lowercase.",
-      "module": "std.str"
-    },
-    {
-      "name": "length",
-      "signature": "length(text : String) : Int",
-      "parameters": [
-        "text : String"
-      ],
-      "documentation": "Counts Unicode scalar values.",
-      "module": "std.str"
-    },
-    {
-      "name": "contains",
-      "signature": "contains(text : String, part : String) : Bool",
-      "parameters": [
-        "text : String",
-        "part : String"
-      ],
-      "documentation": "Whether one String contains another.",
-      "module": "std.str"
-    },
-    {
-      "name": "split",
-      "signature": "split(text : String, separator : String) : List[String]",
-      "parameters": [
-        "text : String",
-        "separator : String"
-      ],
-      "documentation": "Splits text, preserving empty pieces.",
-      "module": "std.str"
     },
     {
       "name": "Stack",
@@ -2973,111 +2893,6 @@
       "module": "std.nat"
     },
     {
-      "name": "abs",
-      "signature": "std.real.abs(x : Real) : Real",
-      "parameters": [
-        "x : Real"
-      ],
-      "documentation": "",
-      "module": "std.real"
-    },
-    {
-      "name": "sqrt",
-      "signature": "std.real.sqrt(x : Real) : Real",
-      "parameters": [
-        "x : Real"
-      ],
-      "documentation": "",
-      "module": "std.real"
-    },
-    {
-      "name": "min",
-      "signature": "std.real.min(a : Real, b : Real) : Real",
-      "parameters": [
-        "a : Real",
-        "b : Real"
-      ],
-      "documentation": "",
-      "module": "std.real"
-    },
-    {
-      "name": "max",
-      "signature": "std.real.max(a : Real, b : Real) : Real",
-      "parameters": [
-        "a : Real",
-        "b : Real"
-      ],
-      "documentation": "",
-      "module": "std.real"
-    },
-    {
-      "name": "isFinite",
-      "signature": "std.real.isFinite(x : Real) : Bool",
-      "parameters": [
-        "x : Real"
-      ],
-      "documentation": "",
-      "module": "std.real"
-    },
-    {
-      "name": "isEmpty",
-      "signature": "std.set.isEmpty[T : Equals](s : Set[T]) : Bool",
-      "parameters": [
-        "s : Set[T]"
-      ],
-      "documentation": "",
-      "module": "std.set"
-    },
-    {
-      "name": "member",
-      "signature": "std.set.member[T : Equals](s : Set[T], value : T) : Bool",
-      "parameters": [
-        "s : Set[T]",
-        "value : T"
-      ],
-      "documentation": "",
-      "module": "std.set"
-    },
-    {
-      "name": "subset",
-      "signature": "std.set.subset[T : Equals](a : Set[T], b : Set[T]) : Bool",
-      "parameters": [
-        "a : Set[T]",
-        "b : Set[T]"
-      ],
-      "documentation": "",
-      "module": "std.set"
-    },
-    {
-      "name": "properSubset",
-      "signature": "std.set.properSubset[T : Equals](a : Set[T], b : Set[T]) : Bool",
-      "parameters": [
-        "a : Set[T]",
-        "b : Set[T]"
-      ],
-      "documentation": "",
-      "module": "std.set"
-    },
-    {
-      "name": "disjoint",
-      "signature": "std.set.disjoint[T : Equals](a : Set[T], b : Set[T]) : Bool",
-      "parameters": [
-        "a : Set[T]",
-        "b : Set[T]"
-      ],
-      "documentation": "",
-      "module": "std.set"
-    },
-    {
-      "name": "cardinality",
-      "signature": "std.set.cardinality[T : Equals](s : Set[T]) : Int",
-      "parameters": [
-        "s : Set[T]"
-      ],
-      "documentation": "",
-      "module": "std.set"
-    },
-    {
       "name": "breadthFirst",
       "signature": "std.graph.breadthFirst[T : Equals + Copy](g : Graph[T], start : T) : List[T]",
       "parameters": [
@@ -3386,6 +3201,56 @@
       "module": "std.kesdas.sql"
     },
     {
+      "name": "request",
+      "signature": "std.http.request(method : String, url : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "method : String",
+        "url : String",
+        "body : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "get",
+      "signature": "std.http.get(url : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "post",
+      "signature": "std.http.post(url : String, body : String, contentType : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "body : String",
+        "contentType : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "header",
+      "signature": "std.http.header(reply : Response, name : String) : Option[String]",
+      "parameters": [
+        "reply : Response",
+        "name : String"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
       "name": "readFile",
       "signature": "std.fs.readFile(path : String) : String or Error with Effects",
       "parameters": [
@@ -3605,51 +3470,6 @@
       ],
       "documentation": "",
       "module": "std.io"
-    },
-    {
-      "name": "fromList",
-      "signature": "std.bytes.fromList(values : List[Int]) : Bytes or Error",
-      "parameters": [
-        "values : List[Int]"
-      ],
-      "documentation": "",
-      "module": "std.bytes"
-    },
-    {
-      "name": "fromUtf8",
-      "signature": "std.bytes.fromUtf8(text : String) : Bytes",
-      "parameters": [
-        "text : String"
-      ],
-      "documentation": "",
-      "module": "std.bytes"
-    },
-    {
-      "name": "decodeUtf8",
-      "signature": "std.bytes.decodeUtf8(data : Bytes) : String or Error",
-      "parameters": [
-        "data : Bytes"
-      ],
-      "documentation": "",
-      "module": "std.bytes"
-    },
-    {
-      "name": "toList",
-      "signature": "std.bytes.toList(data : Bytes) : List[Int]",
-      "parameters": [
-        "data : Bytes"
-      ],
-      "documentation": "",
-      "module": "std.bytes"
-    },
-    {
-      "name": "toHex",
-      "signature": "std.bytes.toHex(data : Bytes) : String",
-      "parameters": [
-        "data : Bytes"
-      ],
-      "documentation": "",
-      "module": "std.bytes"
     },
     {
       "name": "assertError",
@@ -9097,7 +8917,17 @@
         "parameters": [
           "index : Int"
         ],
-        "documentation": "The item at a position, read in constant time without copying the whole List. Only Lists of Int, Nat, double, Bool or String have it, and an index outside the list is a runtime error.",
+        "documentation": "A copy of the item at a position, the same as `xs[index]`. The item type must copy, and an index outside the list stops the program.",
+        "module": ""
+      },
+      {
+        "name": "get",
+        "receiver": "List[T]",
+        "signature": "List[T].get(index : Int) : Option[T]",
+        "parameters": [
+          "index : Int"
+        ],
+        "documentation": "A copy of the item at a position, or None for a negative or too-large index. The item type must copy.",
         "module": ""
       },
       {
@@ -9154,16 +8984,6 @@
         "signature": "List[T].drop[T](n : Int) : List[T]",
         "parameters": [
           "n : Int"
-        ],
-        "documentation": "",
-        "module": "std.core"
-      },
-      {
-        "name": "concat",
-        "receiver": "List[T]",
-        "signature": "List[T].concat[T](ys : List[T]) : List[T]",
-        "parameters": [
-          "ys : List[T]"
         ],
         "documentation": "",
         "module": "std.core"
@@ -9293,16 +9113,6 @@
         "parameters": [
           "initial : A",
           "f : (A, T) -> A"
-        ],
-        "documentation": "",
-        "module": "std.core"
-      },
-      {
-        "name": "sortedBy",
-        "receiver": "List[T]",
-        "signature": "List[T].sortedBy[T, K : Comparable](key : T -> K) : List[T]",
-        "parameters": [
-          "key : T -> K"
         ],
         "documentation": "",
         "module": "std.core"
@@ -9868,17 +9678,6 @@
         "module": "std.core"
       },
       {
-        "name": "substring",
-        "receiver": "String",
-        "signature": "String.substring(start : Int, end : Int) : String",
-        "parameters": [
-          "start : Int",
-          "end : Int"
-        ],
-        "documentation": "",
-        "module": "std.core"
-      },
-      {
         "name": "slice",
         "receiver": "String",
         "signature": "String.slice(start : Int, end : Int) : String",
@@ -10170,6 +9969,16 @@
         "name": "isSubset",
         "receiver": "Set[T]",
         "signature": "Set[T].isSubset[T : Equals + Copy](other : Set[T]) : Bool",
+        "parameters": [
+          "other : Set[T]"
+        ],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "isProperSubset",
+        "receiver": "Set[T]",
+        "signature": "Set[T].isProperSubset[T : Equals + Copy](other : Set[T]) : Bool",
         "parameters": [
           "other : Set[T]"
         ],
@@ -10518,6 +10327,76 @@
         "signature": "Int.isEven() : Bool",
         "parameters": [],
         "documentation": "Whether the number is divisible by two.",
+        "module": ""
+      },
+      {
+        "name": "popCount",
+        "receiver": "Int",
+        "signature": "Int.popCount() : Int",
+        "parameters": [],
+        "documentation": "The number of one bits in the 64-bit value.",
+        "module": ""
+      },
+      {
+        "name": "leadingZeros",
+        "receiver": "Int",
+        "signature": "Int.leadingZeros() : Int",
+        "parameters": [],
+        "documentation": "The number of zero bits above the highest one bit in the 64-bit value. Zero has 64.",
+        "module": ""
+      },
+      {
+        "name": "trailingZeros",
+        "receiver": "Int",
+        "signature": "Int.trailingZeros() : Int",
+        "parameters": [],
+        "documentation": "The number of zero bits below the lowest one bit in the 64-bit value. Zero has 64.",
+        "module": ""
+      },
+      {
+        "name": "hasBit",
+        "receiver": "Int",
+        "signature": "Int.hasBit(index : Int) : Bool",
+        "parameters": [
+          "index : Int"
+        ],
+        "documentation": "Whether the bit at the index is one. Index 0 is the least significant bit and 63 the sign bit; an index outside 0 to 63 stops the program.",
+        "module": ""
+      },
+      {
+        "name": "settingBit",
+        "receiver": "Int",
+        "signature": "Int.settingBit(index : Int) : Int",
+        "parameters": [
+          "index : Int"
+        ],
+        "documentation": "A copy of the number with the bit at the index set to one. The index runs from 0 to 63.",
+        "module": ""
+      },
+      {
+        "name": "clearingBit",
+        "receiver": "Int",
+        "signature": "Int.clearingBit(index : Int) : Int",
+        "parameters": [
+          "index : Int"
+        ],
+        "documentation": "A copy of the number with the bit at the index set to zero. The index runs from 0 to 63.",
+        "module": ""
+      },
+      {
+        "name": "toBin",
+        "receiver": "Int",
+        "signature": "Int.toBin() : String",
+        "parameters": [],
+        "documentation": "The binary digits, with no prefix. A negative number keeps its minus sign.",
+        "module": ""
+      },
+      {
+        "name": "toHex",
+        "receiver": "Int",
+        "signature": "Int.toHex() : String",
+        "parameters": [],
+        "documentation": "The lowercase hexadecimal digits, with no prefix. A negative number keeps its minus sign.",
         "module": ""
       },
       {
@@ -10904,7 +10783,15 @@
         "receiver": "Queue[T]",
         "signature": "Queue[T].dequeue() : Option[T]",
         "parameters": [],
-        "documentation": "Removes and returns the front value, or None when the queue is empty. The values behind it move one place forward. Needs a mutable queue.",
+        "documentation": "Removes and returns the front value, or None when the queue is empty. Needs a mutable queue.",
+        "module": ""
+      },
+      {
+        "name": "size",
+        "receiver": "Queue[T]",
+        "signature": "Queue[T].size() : Int",
+        "parameters": [],
+        "documentation": "The number of values in the queue.",
         "module": ""
       },
       {
@@ -24450,6 +24337,14 @@
     ],
     "Queue": [
       {
+        "name": "size",
+        "receiver": "Queue",
+        "signature": "Queue.size() : Int",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
         "name": "first",
         "receiver": "Queue",
         "signature": "Queue.first() : Option[&T]",
@@ -24561,6 +24456,22 @@
         "name": "isEmpty",
         "receiver": "Deque",
         "signature": "Deque.isEmpty() : Bool",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "first",
+        "receiver": "Deque",
+        "signature": "Deque.first() : Option[&T]",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "last",
+        "receiver": "Deque",
+        "signature": "Deque.last() : Option[&T]",
         "parameters": [],
         "documentation": "",
         "module": "std.core"

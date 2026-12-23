@@ -146,11 +146,11 @@
         },
         {
           "name": "storage.modifier.kestrel",
-          "match": "\\b(public|private|package|static|final|var|mut|move|sealed|abstract|pure|infer|with|Effects|requires|ensures|depends|from|at)\\b"
+          "match": "\\b(public|private|package|static|final|var|mut|move|sealed|invariant|abstract|pure|infer|with|Effects|requires|ensures|depends|from|at)\\b"
         },
         {
           "name": "keyword.control.tactic.kestrel",
-          "match": "\\b(intro|intros|exact|apply|assumption|constructor|left|right|exists|use|cases|induction|simp|rw|rewrite|have|symm|trans|exfalso|contradiction|rfl|decide|trivial|pushNeg|ext|byContra|skip|done|repeat|try|smt|sorry)\\b"
+          "match": "\\b(intro|intros|exact|apply|assumption|constructor|left|right|exists|cases|byCases|induction|strongInduction|generalizing|calc|simp|rw|have|symm|trans|exfalso|contradiction|rfl|decide|trivial|pushNeg|ext|byContra|skip|done|repeat|try|smt|sorry)\\b"
         },
         {
           "name": "keyword.other.kestrel",

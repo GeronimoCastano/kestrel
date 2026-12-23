@@ -17,16 +17,13 @@ arguments, and an example whose output is the one Kestrel prints.
 
 | Module | What it holds | Page |
 |---|---|---|
-| `std.core` | The types every program starts with: `String`, `Array`, `List`, `Option`, `Error`. | [documented](core.md) |
+| `std.core` | The types every program starts with: `String`, `Bytes`, `Array`, `List`, `Map`, `Set`, `Option`, `Error`. | [documented](core.md) |
 | `std.collections` | `List`, `Array`, `Map`, `Set`, and the functions that build them. | [documented](collections.md) |
-| `std.str` | Text: search, split, replace, case, trimming. | [documented](str.md) |
 | `std.memory` | Allocation and the pool behind arrays and strings. | [documented](memory.md) |
 | `std.func` | Function helpers such as `identity`. | [documented](func.md) |
 | `std.algebra` | Traits for algebraic structures: `Group`, `Ring`, order. | [documented](algebra.md) |
-| `std.set` | Set operations: union, intersection, difference, subsets. | [documented](set.md) |
 | `std.graph` | Graphs and digraphs: traversals, shortest paths, components, cycles. | [documented](graph.md) |
 | `std.nat` | Natural numbers as structural functions, for proofs by induction. | [documented](nat.md) |
-| `std.real` | `Real`, an alias for `double`. | [documented](real.md) |
 | `std.test` | Assertions and helpers for `@test`, `@property` and `@bench` functions. | [documented](test.md) |
 
 ## Text and data
@@ -78,6 +75,13 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.http` | HTTP and HTTPS requests with timeouts, redirects and size limits. | [documented](http.md) |
 | `std.python` | Embedding Python and moving values across the boundary. | [documented](python.md) |
 | `std.c` | Calling C functions and passing structs. | [documented](c.md) |
+
+## One place for each job
+
+A function that works on one value of a built-in type is a method of that type:
+`text.trim()`, `xs.sorted(key = f)`, `s.isSubset(t)`. A module holds what does not
+belong to a single type. Before you add a name, look for the operation in
+[`std.core`](core.md) and extend what is there.
 
 ## How a page is written
 

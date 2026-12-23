@@ -133,7 +133,7 @@ for (const name of ['push', 'pop', 'peek', 'size']) {
 const inFunction = labelsAfter('function f(s : String) : Bool {\n    let stack := Stack[String]()\n    stack.');
 assert(inFunction.includes('push'), `a Stack in a function offers push: ${inFunction.slice(0, 8)}`);
 const queue = labelsAfter('let q := Queue[Int]()\nq.');
-assert(queue.includes('enqueue') && queue.includes('dequeue'), `Queue[Int]() offers enqueue and dequeue: ${queue.slice(0, 8)}`);
+assert(queue.includes('enqueue') && queue.includes('dequeue') && queue.includes('size'), `Queue[Int]() offers enqueue, dequeue and size: ${queue.slice(0, 8)}`);
 
 // List and Array offer sorted(), and a mutable Array also offers sort().
 const sortedList = labelsAfter('let xs := [3, 1, 2]\nxs.');
@@ -236,7 +236,7 @@ for (const name of ['shape', 'names', 'select']) {
 assert(labelsAfter('import ').includes('std'));
 assert(labelsAfter('import st').includes('std'));
 const stdModules = labelsAfter('import std.');
-for (const name of ['collections', 'core', 'numeric.linalg', 'math', 'memory', 'numeric.prob', 'process', 'random', 'numeric.stats', 'str', 'test', 'graph', 'binary', 'encoding']) {
+for (const name of ['collections', 'core', 'numeric.linalg', 'math', 'memory', 'numeric.prob', 'process', 'random', 'numeric.stats', 'str.text', 'test', 'graph', 'binary', 'encoding']) {
   assert(stdModules.includes(name), `std. offers ${name}: ${stdModules}`);
 }
 assert(labelsAfter('import std.n').includes('numeric.linalg'));

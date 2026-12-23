@@ -403,7 +403,7 @@ function readScalar(mut r : TomlReader) : Toml or Error {
         return TDateTime(token)
     }
     let unsigned :=
-        if token.startsWith("+") || token.startsWith("-") then token.substring(1, token.length())
+        if token.startsWith("+") || token.startsWith("-") then token.slice(1, token.length())
         else token
     let negative := token.startsWith("-")
     if unsigned == "inf" || unsigned == "nan" {
@@ -412,7 +412,7 @@ function readScalar(mut r : TomlReader) : Toml or Error {
     }
     for ((prefix, base) in [("0x", 16), ("0o", 8), ("0b", 2)]) {
         if token.startsWith(prefix) {
-            return TInt(radixValue(r, token.substring(2, token.length()), base)?)
+            return TInt(radixValue(r, token.slice(2, token.length()), base)?)
         }
     }
     let decimal := unsigned.replace("_", "")

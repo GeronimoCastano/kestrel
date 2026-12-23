@@ -66,7 +66,7 @@ public function format(t : DateTime) : String =
 public function formatDate(t : DateTime) : String = f"{t.year:04d}-{t.month:02d}-{t.day:02d}"
 
 function digits(text : String, start : Int, count : Int) : Int or Error {
-    let part := text.substring(start, start + count)
+    let part := text.slice(start, start + count)
     if part.length() != count || !part.isdigit() {
         return Error(f"Expected {count} digits at position {start} of \"{text}\".")
     }
@@ -76,7 +76,7 @@ function digits(text : String, start : Int, count : Int) : Int or Error {
 // Reads "2026-11-15", "2026-11-15T09:30:00", "...Z" or "...+02:00" and gives the UTC time.
 public function parse(text : String) : DateTime or Error {
     let year := digits(text, 0, 4)?
-    if text.substring(4, 5) != "-" || text.substring(7, 8) != "-" {
+    if text.slice(4, 5) != "-" || text.slice(7, 8) != "-" {
         return Error(f"Expected YYYY-MM-DD in \"{text}\".")
     }
     let month := digits(text, 5, 2)?
@@ -87,24 +87,24 @@ public function parse(text : String) : DateTime or Error {
     if text.length() == 10 {
         return DateTime(year, month, day, 0, 0, 0)
     }
-    let separator := text.substring(10, 11)
+    let separator := text.slice(10, 11)
     if separator != "T" && separator != " " {
         return Error(f"Expected T between the date and the time in \"{text}\".")
     }
     let hour := digits(text, 11, 2)?
     let minute := digits(text, 14, 2)?
     let second := digits(text, 17, 2)?
-    if text.substring(13, 14) != ":" ||
-        text.substring(16, 17) != ":" || hour > 23 || minute > 59 || second > 59 {
+    if text.slice(13, 14) != ":" ||
+        text.slice(16, 17) != ":" || hour > 23 || minute > 59 || second > 59 {
             return Error(f"\"{text}\" has no valid HH:MM:SS time.")
         }
     let local := DateTime(year, month, day, hour, minute, second)
-    let zone := text.substring(19, text.length())
+    let zone := text.slice(19, text.length())
     if zone == "" || zone == "Z" {
         return local
     }
-    let sign := zone.substring(0, 1)
-    if zone.length() != 6 || (sign != "+" && sign != "-") || zone.substring(3, 4) != ":" {
+    let sign := zone.slice(0, 1)
+    if zone.length() != 6 || (sign != "+" && sign != "-") || zone.slice(3, 4) != ":" {
         return Error(f"Expected Z or an offset such as +02:00 in \"{text}\".")
     }
     let offsetHour := digits(zone, 1, 2)?

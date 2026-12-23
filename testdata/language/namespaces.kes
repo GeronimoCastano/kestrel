@@ -1,6 +1,6 @@
 import std.math as m
-import std.str
+import std.path
 
 let root := m.sqrt
 print(root(9.0))
-print(str.length("λx"))
+print(path.fileName("docs/index.md"))

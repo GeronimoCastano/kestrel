@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 32] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 30] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -240,8 +240,6 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 32] = [
         include_str!("dual.kes"),
     ),
     ("std.nat", "kestrel_std_nat.kes", include_str!("nat.kes")),
-    ("std.real", "kestrel_std_real.kes", include_str!("real.kes")),
-    ("std.set", "kestrel_std_set.kes", include_str!("set.kes")),
     (
         "std.binary",
         "kestrel_std_binary.kes",
@@ -295,6 +293,35 @@ const RENAMED_MODULES: [(&str, &str); 3] = [
     ("std.stats", "std.numeric.stats"),
     ("std.prob", "std.numeric.prob"),
 ];
+
+/// Modules whose functions repeated the methods of a built-in type.
+const REMOVED_MODULES: [(&str, &str); 4] = [
+    (
+        "std.str",
+        "`std.str` was removed. Call the methods of String, as in `text.trim()` and `text.split(\",\")`.",
+    ),
+    (
+        "std.bytes",
+        "`std.bytes` was removed. Write `Bytes(values)` and `text.bytes()`, and call the methods of Bytes.",
+    ),
+    (
+        "std.set",
+        "`std.set` was removed. Call the methods of Set, as in `s.contains(x)`, `s.isSubset(t)` and `s.length()`.",
+    ),
+    (
+        "std.real",
+        "`std.real` was removed. Write `double`, and import `PI`, `sqrt` and the rest from `std.math`.",
+    ),
+];
+
+/// What to write instead of a removed module, also when the import omitted `std.`.
+fn removed_module(name: &str) -> Option<&'static str> {
+    let short = name.strip_prefix("std.").unwrap_or(name);
+    REMOVED_MODULES
+        .iter()
+        .find(|(old, _)| old.strip_prefix("std.") == Some(short))
+        .map(|(_, hint)| *hint)
+}
 
 /// The replacement for an old module name, also when the import omitted `std.`.
 fn renamed_module(name: &str) -> Option<&'static str> {
@@ -1281,7 +1308,9 @@ impl Loader {
                         Some(replacement) => {
                             format!("`{name}` was replaced by `{replacement}`.")
                         }
-                        None => "Check the module path, or import the standard module by its full `std.` name.".into(),
+                        None => removed_module(&name)
+                            .unwrap_or("Check the module path, or import the standard module by its full `std.` name.")
+                            .into(),
                     };
                     diagnostics.push(diag(
                         node,
@@ -1951,7 +1980,6 @@ fn effectful(parameters: Vec<Type>, result: Type) -> Type {
 /// whose names are hidden from import completion (an implementation module such
 /// as `std.image.rt`) stays out of this list and is still importable by hand.
 const NATIVE_MODULES: &[&str] = &[
-    "std.bytes",
     "std.c",
     "std.collections",
     "std.core",
@@ -1962,7 +1990,6 @@ const NATIVE_MODULES: &[&str] = &[
     "std.process",
     "std.python",
     "std.rx",
-    "std.str",
     "std.test",
     "std.time",
 ];
@@ -2137,29 +2164,6 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                 ),
             );
         }
-        "std.bytes" => {
-            let bytes = || Type::named("Bytes");
-            let text = || Type::named("String");
-            let int = || Type::named("Int");
-            add(
-                "fromList",
-                Type::function(
-                    vec![Type::applied("List", vec![int()])],
-                    Type::union(bytes(), Type::named("Error")),
-                ),
-            );
-            add("fromUtf8", Type::function(vec![text()], bytes()));
-            add(
-                "decodeUtf8",
-                Type::function(vec![bytes()], Type::union(text(), Type::named("Error"))),
-            );
-            add(
-                "toList",
-                Type::function(vec![bytes()], Type::applied("List", vec![int()])),
-            );
-            add("toHex", Type::function(vec![bytes()], text()));
-            env.names.insert("Bytes".into(), "Bytes".into());
-        }
         // The HTTP transfer behind std.http: one request, run by http_runtime.c. Each call
         // needs `with Effects`. src/http.kes checks the arguments and builds the reply.
         "std.http.rt" => {
@@ -2321,29 +2325,6 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     .collect();
                 add(name, Type::Overloaded(functions));
             }
-        }
-        "std.str" => {
-            for name in ["trim", "toUpper", "toLower"] {
-                add(
-                    name,
-                    Type::function(vec![Type::named("String")], Type::named("String")),
-                );
-            }
-            add(
-                "length",
-                Type::function(vec![Type::named("String")], Type::named("Int")),
-            );
-            add(
-                "contains",
-                Type::function(vec![Type::named("String"); 2], Type::named("Bool")),
-            );
-            add(
-                "split",
-                Type::function(
-                    vec![Type::named("String"); 2],
-                    Type::applied("List", vec![Type::named("String")]),
-                ),
-            );
         }
         _ => return None,
     }
