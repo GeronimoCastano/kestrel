@@ -7,6 +7,10 @@
    k_win_ or KWin name, and macros map the POSIX names onto them only after every system
    header the runtime uses has been included. */
 #ifdef _WIN32
+/* stdlib.h declares rand_s, the system's secure random source, only with this name set. */
+#ifndef _CRT_RAND_S
+#define _CRT_RAND_S
+#endif
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif

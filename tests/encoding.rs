@@ -179,3 +179,38 @@ print(match hexDecodeBytes("0g") { Error(_) => "refused", _ => "read" })
         )
     );
 }
+
+#[test]
+fn secure_bytes_and_uuids_differ_on_each_call() {
+    assert_eq!(
+        stdout(
+            r####"import std.encoding
+import std.random
+print(random.secureBytes(0).length())
+print(random.secureBytes(1000).length())
+print(random.secureBytes(32) == random.secureBytes(32))
+print(encoding.uuidV4() == encoding.uuidV4())
+print(encoding.uuidV4()[14:15])
+print(encoding.uuidV7(1700000000000)[0:15])
+"####
+        ),
+        "0\n1000\nfalse\nfalse\n4\n018bcfe5-6800-7\n"
+    );
+}
+
+#[test]
+fn same_secret_compares_text_and_bytes() {
+    assert_eq!(
+        stdout(
+            r####"import std.encoding
+print(encoding.sameSecret("token", "token"))
+print(encoding.sameSecret("token", "tokem"))
+print(encoding.sameSecret("token", "toke"))
+print(encoding.sameSecret("", ""))
+print(encoding.sameSecret(Bytes([1, 255])?, Bytes([1, 255])?))
+print(encoding.sameSecret(Bytes([1, 255])?, Bytes([0, 255])?))
+"####
+        ),
+        "true\nfalse\nfalse\ntrue\ntrue\nfalse\n"
+    );
+}

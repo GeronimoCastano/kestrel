@@ -183,6 +183,9 @@ impl Emitter<'_> {
         if operation == "random.seed" {
             return Ok(format!("(k_rng_seed_default({}), (void)0)", args[0]));
         }
+        if operation == "random.secureBytes" {
+            return Ok(format!("k_random_secure_bytes({}, {at})", args[0]));
+        }
         if operation == "random.Rng.seeded" {
             return aggregate(&[format!("k_rng_seed({})", args[0])]);
         }

@@ -19,6 +19,15 @@ bumps the minor number.
   `hexDecodeBytes` return Bytes, and `urlSafe = true` selects the URL form of Base64.
 - `http.getBytes` reads a reply that is not text, such as an image. An `async` call can
   return Bytes.
+- `random.secureBytes(count)` gives random bytes from the system's secure source, for tokens
+  and session ids. `encoding.uuidV4()` and `encoding.uuidV7(millis)` use it when no `Rng` is
+  given.
+- `encoding.sameSecret(a, b)` compares two secrets in a time that does not show where they
+  differ.
+- A `scope` frees each spawned task soon after it finishes. Before, it kept all of them until
+  the scope ended, so a long-running program used more and more memory.
+- When the system has no more threads, `spawn` of a function that can return an Error gives
+  that error through the scope. Before, the program stopped.
 - `json.decode` and `json.encode` work with fields of type `json.Json`.
 
 ## 0.11.0 - 2026-12-23

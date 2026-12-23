@@ -2454,6 +2454,38 @@ print(done.load())
     );
 }
 
+/// A server spawns a task for each request in a scope that never ends, so finished
+/// tasks must give their memory back while the scope runs. Each one used to keep a
+/// thread, and a system allows only a few thousand.
+#[test]
+fn a_scope_frees_finished_tasks_and_keeps_the_first_error() {
+    prints(
+        r#"
+function work(n : Atomic[Int]) : void or Error with Effects { let _ := n.fetchAdd(1)? }
+function many(n : Atomic[Int]) : void or Error with Effects {
+    scope { for (i in range(20000)) { spawn work(n) } }?
+}
+function late(c : Channel[Int]) : void or Error with Effects {
+    c.receive()
+    RuntimeError.Parse("first")
+}
+function fail() : void or Error with Effects = RuntimeError.Parse("second")
+function mixed(c : Channel[Int]) : void or Error with Effects {
+    scope {
+        spawn late(c)
+        for (i in range(300)) { spawn fail() }
+        c.send(1)?
+    }?
+}
+let n := Atomic(0)
+print(match many(n) { value => "joined", _ => "error", })
+print(n.load())
+print(match mixed(Channel[Int]()) { RuntimeError.Parse(text) => text, _ => "other", })
+"#,
+        "joined\n20000\nfirst\n",
+    );
+}
+
 #[test]
 fn generic_comparison_and_atomic_double_comparison_keep_the_confirmed_ordering() {
     prints(

@@ -3029,7 +3029,7 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 )
                 .unwrap();
             }
-            writeln!(output,"}} KTaskEnv_{id};\nstatic KError k_task_run_{id}(void *payload) {{\n    KTaskEnv_{id} *environment = payload;").unwrap();
+            writeln!(output,"}} KTaskEnv_{id};\nstatic KError k_task_run_{id}(void *payload, bool refused) {{\n    KTaskEnv_{id} *environment = payload;").unwrap();
             if program.trace {
                 writeln!(
                     output,
@@ -3079,6 +3079,13 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 writeln!(output, "    void *completion = environment->result;").unwrap();
             }
             writeln!(output, "    free(environment);").unwrap();
+            let owned = function
+                .locals
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.owned)
+                .map(|(id, _)| Slot { id, global: false })
+                .collect::<Vec<_>>();
             let call = match call {
                 Rhs::Call(target, args) => Rhs::Call(
                     *target,
@@ -3120,6 +3127,28 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 sites: String::new(),
                 site_count: 0,
             };
+            // A task with a handle has a result that somebody awaits, so the runtime stops
+            // instead of refusing it.
+            if handle.is_none() {
+                writeln!(output, "    if (refused) {{").unwrap();
+                emitter.drop_slots(&owned, 2);
+                output.push_str(&std::mem::take(&mut emitter.output));
+                if !program.python_sites.is_empty() {
+                    writeln!(output, "        k_python_set_depth(previous_callback);").unwrap();
+                }
+                // A task that returns no Error has nobody to tell, and skipping its work without
+                // a word would be worse than stopping.
+                writeln!(
+                    output,
+                    "        {}\n    }}",
+                    if *result == Ty::Unit {
+                        "k_fatal(\"Cannot start a task: the system allows no more threads\");"
+                    } else {
+                        "return k_runtime_error(3,K_TEXT(\"Cannot start a task: the system allows no more threads\"));"
+                    }
+                )
+                .unwrap();
+            }
             let expression = emitter.rhs(&call, *result, location)?;
             if *result == Ty::Unit {
                 writeln!(output, "    {expression};").unwrap();
@@ -3160,13 +3189,6 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 }
                 writeln!(output, "    k_record_{layout}_drop(&result);").unwrap();
             }
-            let owned = function
-                .locals
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| l.owned)
-                .map(|(id, _)| Slot { id, global: false })
-                .collect::<Vec<_>>();
             emitter.drop_slots(&owned, 1);
             output.push_str(&emitter.output);
             if !program.python_sites.is_empty() {

@@ -457,6 +457,28 @@
       "documentation": ""
     },
     {
+      "name": "sameSecret",
+      "signature": "std.encoding.sameSecret(a : Bytes, b : Bytes) : Bool",
+      "parameters": [
+        "a : Bytes",
+        "b : Bytes"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "sameSecret",
+      "signature": "std.encoding.sameSecret(a : String, b : String) : Bool",
+      "parameters": [
+        "a : String",
+        "b : String"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "uuidV4",
       "signature": "std.encoding.uuidV4(rng : Rng) : String",
       "parameters": [
@@ -467,11 +489,29 @@
       "documentation": ""
     },
     {
+      "name": "uuidV4",
+      "signature": "std.encoding.uuidV4() : String with Effects",
+      "parameters": [],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "uuidV7",
       "signature": "std.encoding.uuidV7(unixMillis : Int, rng : Rng) : String",
       "parameters": [
         "unixMillis : Int",
         "rng : Rng"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "uuidV7",
+      "signature": "std.encoding.uuidV7(unixMillis : Int) : String with Effects",
+      "parameters": [
+        "unixMillis : Int"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -16231,6 +16271,7 @@
         "hmacSha256",
         "percentDecode",
         "percentEncode",
+        "sameSecret",
         "sha256",
         "uuidV4",
         "uuidV7"

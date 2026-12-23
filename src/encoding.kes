@@ -1,7 +1,7 @@
 // std.encoding: Base64, hex, percent escapes, CRC-32, SHA-256, HMAC-SHA256 and
 // UUIDs. A String stands for its UTF-8 bytes; Bytes hold any data.
 
-import std.random.{Rng}
+import std.random.{Rng, secureBytes}
 
 const ALPHABET : String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -380,6 +380,21 @@ function randomBytes(mut rng : Rng) : Array[Int] {
     return bytes
 }
 
+// Whether two secrets are equal, in a time that does not depend on where they differ. With `==`,
+// an attacker could measure how much of a guess is right. Lengths are not hidden.
+public function sameSecret(a : Bytes, b : Bytes) : Bool {
+    if a.length() != b.length() {
+        return false
+    }
+    let mut difference := 0
+    for ((x, y) in a.toList().zip(b.toList())) {
+        difference = difference | (x ^ y)
+    }
+    return difference == 0
+}
+
+public function sameSecret(a : String, b : String) : Bool = sameSecret(a.bytes(), b.bytes())
+
 function uuidText(bytes : Array[Int]) : String {
     let parts : Array[String] = Array.empty()
     for (i in range(16)) {
@@ -393,8 +408,12 @@ function uuidText(bytes : Array[Int]) : String {
 
 // A random version 4 UUID: 122 random bits, with version 4 and the RFC 4122
 // variant bits set.
-public function uuidV4(mut rng : Rng) : String {
-    let bytes := randomBytes(rng)
+public function uuidV4(mut rng : Rng) : String = version4(randomBytes(rng))
+
+// A version 4 UUID from the system's secure random source, which nobody can guess.
+public function uuidV4() : String with Effects = version4(secureBytes(16).toList().toArray())
+
+function version4(move bytes : Array[Int]) : String {
     bytes[6] = (bytes[6] & 15) | 64
     bytes[8] = (bytes[8] & 63) | 128
     return uuidText(bytes)
@@ -402,8 +421,13 @@ public function uuidV4(mut rng : Rng) : String {
 
 // A version 7 UUID: a 48-bit big-endian Unix millisecond timestamp followed by
 // random bits, so values with increasing timestamps sort in text order.
-public function uuidV7(unixMillis : Int, mut rng : Rng) : String {
-    let bytes := randomBytes(rng)
+public function uuidV7(unixMillis : Int, mut rng : Rng) : String =
+    version7(unixMillis, randomBytes(rng))
+
+public function uuidV7(unixMillis : Int) : String with Effects =
+    version7(unixMillis, secureBytes(16).toList().toArray())
+
+function version7(unixMillis : Int, move bytes : Array[Int]) : String {
     for (k in range(6)) {
         bytes[k] = (unixMillis >> (40 - 8 * k)) & 255
     }

@@ -533,6 +533,7 @@
       "path": "std.random",
       "names": [
         "Rng",
+        "secureBytes",
         "seed"
       ]
     },
@@ -588,6 +589,7 @@
         "hmacSha256",
         "percentDecode",
         "percentEncode",
+        "sameSecret",
         "sha256",
         "uuidV4",
         "uuidV7"
@@ -1829,6 +1831,15 @@
       "module": "std.random"
     },
     {
+      "name": "secureBytes",
+      "signature": "secureBytes(count : Int) : Bytes with Effects",
+      "parameters": [
+        "count : Int"
+      ],
+      "documentation": "Random bytes from the operating system's secure source, for tokens, session ids and keys.",
+      "module": "std.random"
+    },
+    {
       "name": "meanSquaredError",
       "signature": "meanSquaredError(actual : DynTensor[double], predicted : DynTensor[double]) : double",
       "parameters": [
@@ -2265,6 +2276,26 @@
       "module": "std.encoding"
     },
     {
+      "name": "sameSecret",
+      "signature": "std.encoding.sameSecret(a : Bytes, b : Bytes) : Bool",
+      "parameters": [
+        "a : Bytes",
+        "b : Bytes"
+      ],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
+      "name": "sameSecret",
+      "signature": "std.encoding.sameSecret(a : String, b : String) : Bool",
+      "parameters": [
+        "a : String",
+        "b : String"
+      ],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
       "name": "uuidV4",
       "signature": "std.encoding.uuidV4(rng : Rng) : String",
       "parameters": [
@@ -2274,11 +2305,27 @@
       "module": "std.encoding"
     },
     {
+      "name": "uuidV4",
+      "signature": "std.encoding.uuidV4() : String with Effects",
+      "parameters": [],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
       "name": "uuidV7",
       "signature": "std.encoding.uuidV7(unixMillis : Int, rng : Rng) : String",
       "parameters": [
         "unixMillis : Int",
         "rng : Rng"
+      ],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
+      "name": "uuidV7",
+      "signature": "std.encoding.uuidV7(unixMillis : Int) : String with Effects",
+      "parameters": [
+        "unixMillis : Int"
       ],
       "documentation": "",
       "module": "std.encoding"
