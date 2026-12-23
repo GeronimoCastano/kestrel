@@ -36,7 +36,7 @@ print(energy(result))
     assert(markdown.includes('.svg)'),'math image in real hover');
     assert(markdown.includes('**Markdown**'),'ordinary Markdown retained');
     const signatures = await vscode.commands.executeCommand('vscode.executeSignatureHelpProvider',doc.uri,doc.positionAt(text.lastIndexOf('energy(')+7),'(');
-    assert(signatures.signatures.some(signature=>signature.documentation?.value?.includes('.svg)')),'math signature docs');
+    assert(signatures.signatures.some(signature=>/<img src="file:[^"]+\.svg"/.test(signature.documentation?.value)),'math signature docs');
     const comment = await vscode.commands.executeCommand('vscode.executeHoverProvider',doc.uri,doc.positionAt(text.indexOf('frac')));
     assert(comment.some(hover=>hover.contents.some(content=>content.value?.includes('.svg)'))),'math directly over ///');
     const profiles = [
