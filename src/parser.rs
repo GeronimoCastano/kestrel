@@ -45,6 +45,8 @@ struct Parser<'a> {
     proposition: bool,
     /// Inside a theorem's proof, where `induction` and `simp` start tactics.
     proving: bool,
+    /// Inside the braces of a tactic proof.
+    scripted: bool,
     /// In a declaration's return type, a trailing `with Effects` marks the declaration.
     declaration_return: bool,
     value_names: ValueNames,
@@ -100,6 +102,7 @@ impl<'a> Parser<'a> {
             depth,
             proposition: false,
             proving: false,
+            scripted: false,
             declaration_return: false,
             value_names: Default::default(),
             case_names: Default::default(),
@@ -419,7 +422,9 @@ impl<'a> Parser<'a> {
                     }
                     break;
                 }
-                if self.pos > before && declaration_start(self.word()) {
+                if self.pos > before
+                    && (declaration_start(self.word()) || self.at("quotient") && self.at_quotient())
+                {
                     break;
                 }
             }
@@ -1965,7 +1970,7 @@ impl<'a> Parser<'a> {
                 let _ = op_span;
                 continue;
             }
-            let Some((left_bp, right_bp)) = infix(self.word(), self.proposition) else {
+            let Some((left_bp, right_bp)) = infix(self.word(), self.claims()) else {
                 break;
             };
             if left_bp < min_bp {
@@ -1988,6 +1993,23 @@ impl<'a> Parser<'a> {
             );
         }
         Ok(lhs)
+    }
+
+    /// Whether a claim may stand here. A term in a proof script may hold one, as
+    /// in `least(x => exists n : Nat, p(n, x))`.
+    fn claims(&self) -> bool {
+        self.proposition || self.scripted
+    }
+
+    /// `exists(w, proof)`, which proves a claim and does not state one.
+    fn witness_ahead(&self) -> bool {
+        self.at("exists")
+            && self.peek_word(1) == "("
+            && !matches!(self.peek_word(3), ":" | "(")
+            && self
+                .tokens
+                .get(self.pos + 3)
+                .is_none_or(|token| token.kind != TokenKind::Word)
     }
 
     fn prefix(&mut self, records: bool) -> PResult {
@@ -2069,6 +2091,10 @@ impl<'a> Parser<'a> {
                 }
                 Ok(self.node(K::Unary, start, vec![op, value]))
             }
+            // A premise can have its proof in place, as in `h(by { arith })`.
+            "by" if (self.proving || self.scripted) && self.peek_word(1) == "{" => {
+                self.tactic_proof()
+            }
             "induction" if self.proving => self.induction(),
             "smt" if self.proving => {
                 self.bump();
@@ -2093,7 +2119,7 @@ impl<'a> Parser<'a> {
                 Ok(self.node(K::Simp, start, rules))
             }
             "choose" if self.peek_word(2) == ":" => self.quantifier(),
-            "not" | "¬" | "\\not" | "\\neg" if self.proposition => {
+            "not" | "¬" | "\\not" | "\\neg" if self.claims() => {
                 let op = Node::leaf(K::Operator, self.bump().span);
                 let value = self.expr(12, records)?;
                 Ok(self.node(K::Unary, start, vec![op, value]))
@@ -2118,7 +2144,9 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(self.node(K::SetLiteral, start, vec![]))
             }
-            "forall" | "exists" | "∀" | "∃" | "\\forall" | "\\exists" if self.proposition => {
+            "forall" | "exists" | "∀" | "∃" | "\\forall" | "\\exists"
+                if self.claims() && !self.witness_ahead() =>
+            {
                 self.quantifier()
             }
             "_" => Ok(Node::leaf(K::Hole, self.bump().span)),
@@ -2805,35 +2833,33 @@ impl<'a> Parser<'a> {
         };
         self.bump();
         let mut binders = vec![];
-        let binder_start = self.start();
-        if self.eat("(") {
-            let mut names = vec![];
-            while !self.eof() && !self.at(":") {
-                names.push(self.name()?);
+        if kind == K::Exists && self.at("unique") && self.peek_word(1) != ":" {
+            binders.push(Node::leaf(K::Modifier, self.bump().span));
+        }
+        let grouped = self.eat("(");
+        let mut names = vec![self.name()?];
+        while !self.eof() && !matches!(self.word(), ":" | "∈" | "\\in" | "in") {
+            names.push(self.name()?);
+            if grouped {
                 self.soft();
             }
-            self.expect(":")?;
-            let ty = self.ty()?;
+        }
+        let ty = if self.at(":") {
+            self.bump();
+            self.ty()?
+        } else {
+            let start = self.start();
+            self.bump();
+            let set = self.expr(8, false)?;
+            self.node(K::Membership, start, vec![set])
+        };
+        if grouped {
             self.soft();
             self.expect(")")?;
-            for name in names {
-                let span = Span::new(name.span.start, ty.span.end);
-                binders.push(Node::new(K::Parameter, span, vec![name, ty.clone()]));
-            }
-        } else {
-            let name = self.name()?;
-            self.expect(":")?;
-            let ty = self.ty()?;
-            let span = Span::new(name.span.start, ty.span.end);
-            binders.push(Node::new(K::Parameter, span, vec![name, ty]));
         }
-        if binders.is_empty() {
-            self.err(
-                "E_QUANTIFIER_BINDER",
-                "This quantifier has no variable.",
-                "Write forall n : Nat, ... or exists n : Nat, ...",
-            );
-            return Err(());
+        for name in names {
+            let span = Span::new(name.span.start, ty.span.end);
+            binders.push(Node::new(K::Parameter, span, vec![name, ty.clone()]));
         }
         self.expect(",")?;
         let saved_values = self.value_names.mark();
@@ -2851,7 +2877,6 @@ impl<'a> Parser<'a> {
         let body = body?;
         let mut children = binders;
         children.push(body);
-        let _ = binder_start;
         Ok(self.node(kind, start, children))
     }
 
@@ -2865,6 +2890,13 @@ impl<'a> Parser<'a> {
     }
 
     fn tactic_script(&mut self) -> PResult {
+        let outer = std::mem::replace(&mut self.scripted, true);
+        let script = self.tactic_lines();
+        self.scripted = outer;
+        script
+    }
+
+    fn tactic_lines(&mut self) -> PResult {
         self.nested(|p| {
             let start = p.start();
             p.expect("{")?;
@@ -3010,6 +3042,7 @@ impl<'a> Parser<'a> {
                 let mut rules = vec![];
                 if self.at("[") {
                     self.bump();
+                    self.soft();
                     while !self.eof() && !self.at("]") {
                         rules.push(self.rewrite_rule()?);
                         if !self.eat(",") {
@@ -3113,7 +3146,7 @@ impl<'a> Parser<'a> {
                 let name = self.name()?;
                 self.expect(":")?;
                 let previous = self.proposition;
-                self.proposition = false;
+                self.proposition = true;
                 let value = self.expr(0, false);
                 self.proposition = previous;
                 let value = value?;
@@ -3124,18 +3157,10 @@ impl<'a> Parser<'a> {
                 let mut lines = vec![];
                 loop {
                     let line_start = self.start();
-                    let left = if self.at("_") {
-                        let hole_start = self.start();
-                        self.bump();
-                        self.node(K::Hole, hole_start, vec![])
-                    } else {
-                        self.expr(0, false)?
-                    };
-                    self.expect("=")?;
-                    let right = self.expr(0, false)?;
+                    let claim = self.expr(0, false)?;
                     self.expect(":=")?;
                     let proof = self.expr(0, false)?;
-                    lines.push(self.node(K::Group, line_start, vec![left, right, proof]));
+                    lines.push(self.node(K::Group, line_start, vec![claim, proof]));
                     self.separators();
                     if self.at("_") {
                         continue;
@@ -3777,13 +3802,15 @@ impl<'a> Parser<'a> {
                     depth -= 1;
                 }
                 "," if depth == 0 => return false,
+                // No type has one of these words, in parentheses or not.
+                "forall" | "exists" | "∀" | "∃" | "\\forall" | "\\exists" | "not" | "¬"
+                | "\\not" | "\\neg" | "and" | "or" | "∧" | "∨" | "\\land" | "\\lor" | "↔"
+                | "\\iff" | "iff" => return true,
                 "∈" | "∉" | "⊆" | "\\in" | "\\notin" | "\\subseteq" | "=" | "<" | "<=" | ">"
-                | ">=" | "==" | "!=" | "&&" | "||" | "and" | "or" | "not" | "forall" | "exists"
-                | "∀" | "∃" | "→" | "↔" | "∧" | "∨" | "¬" | "∪" | "∩" | "ᶜ" | "\\forall"
-                | "\\exists" | "\\to" | "\\iff" | "\\land" | "\\lor" | "\\not" | "\\neg"
-                | "\\cup" | "\\cap" | "\\compl" | "≤" | "\\le" | "≥" | "\\ge" | "≠" | "\\ne"
-                | "⋃₀" | "⋂₀" | "\\union0" | "\\inter0" | "∅" | "\\emptyset" | "\\empty"
-                | "true" | "false"
+                | ">=" | "==" | "!=" | "&&" | "||" | "→" | "∪" | "∩" | "ᶜ" | "\\to" | "\\cup"
+                | "\\cap" | "\\compl" | "≤" | "\\le" | "≥" | "\\ge" | "≠" | "\\ne" | "⋃₀"
+                | "⋂₀" | "\\union0" | "\\inter0" | "∅" | "\\emptyset" | "\\empty" | "true"
+                | "false"
                     if depth == 0 =>
                 {
                     return true;
@@ -4082,7 +4109,7 @@ fn infix(op: &str, proposition: bool) -> Option<(u8, u8)> {
     if matches!(op, "->" | "→" | "\\to") && proposition {
         return Some((1, 1));
     }
-    if matches!(op, "↔" | "\\iff") && proposition {
+    if matches!(op, "iff" | "↔" | "\\iff") && proposition {
         return Some((0, 1));
     }
     if op == "??" && !proposition {
@@ -4121,7 +4148,6 @@ fn declaration_start(word: &str) -> bool {
         "function"
             | "class"
             | "trait"
-            | "quotient"
             | "enum"
             | "alias"
             | "infixl"

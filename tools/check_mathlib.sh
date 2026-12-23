@@ -7,7 +7,7 @@ status=0
 "$K" check --root mathlib mathlib/*.kes || status=1
 
 # Admitted proofs. --trusted always exits 0, so read its output.
-listing=$("$K" check --trusted --root mathlib mathlib/showcase.kes 2>/dev/null || true)
+listing=$("$K" check --trusted --root mathlib mathlib/*.kes 2>/dev/null || true)
 if grep -q ': trusted ' <<<"$listing"; then
   echo "admitted proof in the library" >&2
   status=1

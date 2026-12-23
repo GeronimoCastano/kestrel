@@ -379,6 +379,8 @@ fn class_section(parsed: &Parsed, node: &Node) -> Section {
         "trait"
     } else if is_record {
         "record"
+    } else if node.child(K::Quotient).is_some() {
+        "quotient"
     } else {
         "class"
     };
@@ -388,6 +390,10 @@ fn class_section(parsed: &Parsed, node: &Node) -> Section {
     header.push_str(&name);
     if let Some(parameters) = node.child(K::TypeParameters) {
         header.push_str(&one_line(parsed.source.slice(parameters.span)));
+    }
+    if let Some(quotient) = node.child(K::Quotient) {
+        header.push_str(" = ");
+        header.push_str(&one_line(parsed.source.slice(quotient.span)));
     }
     if let Some(parent) = node.children.iter().find(|child| is_type(child.kind)) {
         header.push_str(" extends ");

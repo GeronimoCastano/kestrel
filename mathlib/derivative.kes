@@ -1,0 +1,429 @@
+// Derivatives. `slopeAt(f, m, x)` says that the line of slope m through
+// (x, f(x)) follows f so closely that the gap is small beside the step.
+
+import continuity.{continuous, continuousAt, limitAt}
+import limits.{absTimes}
+import std.real.{Real}
+
+public function slopeAt(f : Real -> Real, m x : Real) : Prop =
+    forall e : Real, 0 < e ->
+        exists d : Real, 0 < d and forall y : Real, (y - x).abs() < d ->
+        (f(y) - f(x) - m * (y - x)).abs() <= e * (y - x).abs()
+
+/// `g` gives the slope of `f` everywhere.
+public function derivative(f g : Real -> Real) : Prop = forall x : Real, slopeAt(f, g(x), x)
+
+/// The smallest of two positive distances.
+theorem nearer(d r : Real, h : 0 < d, i : 0 < r) : exists s : Real, 0 < s and s <= d and s <= r by {
+    byCases less : d <= r
+    { exists d; arith }
+    { exists r; arith }
+}
+
+theorem timesUnder(k a b : Real, h : 0 <= k, i : a <= b) : k * a <= k * b by {
+    have p : 0 <= k * (b - a) by { arith }
+    arith
+}
+
+/// The slope is the limit of `(f(x + h) - f(x)) / h`.
+public theorem slopeIsLimit(
+    f : Real -> Real,
+    m x : Real,
+) : slopeAt(f, m, x) iff limitAt(h => (f(x + h) - f(x)) / h, m, 0) by {
+    constructor
+    {
+        intro slope e pos
+        let (d, (up, hd)) := slope(e / 2)(
+            by { arith },
+        )
+        exists d
+        constructor
+        exact up
+        intro h other near
+        have p := hd(x + h)(
+            by { arith },
+        )
+        have shift : x + h - x = h by { algebra }
+        rw [shift] at p
+        have part : ((f(x + h) - f(x)) / h - m) * h = f(x + h) - f(x) - m * h by { arith }
+        have sizes := absTimes((f(x + h) - f(x)) / h - m, h)
+        rw [part] at sizes
+        have far : 0 < h.abs() by { arith }
+        byContra no
+        have more : 0 <= (((f(x + h) - f(x)) / h - m).abs() - e) * h.abs() by { arith }
+        have less : 0 < e * h.abs() by { arith }
+        arith
+    }
+    intro limit e pos
+    let (d, (up, hd)) := limit(e)(pos)
+    exists d
+    constructor
+    exact up
+    intro y near
+    byCases same : y = x
+    { rw [same]; arith }
+    have other : y - x != 0 by { arith }
+    have p := hd(y - x)(
+        other,
+        by { arith },
+    )
+    have shift : x + (y - x) = y by { algebra }
+    rw [shift] at p
+    have part : ((f(y) - f(x)) / (y - x) - m) * (y - x) = f(y) - f(x) - m * (y - x) by { arith }
+    have sizes := absTimes((f(y) - f(x)) / (y - x) - m, y - x)
+    rw [part] at sizes
+    have less : 0 <= (e - ((f(y) - f(x)) / (y - x) - m).abs()) * (y - x).abs() by { arith }
+    arith
+}
+
+/// Where f has a slope, it is continuous.
+public theorem slopeContinuous(
+    f : Real -> Real,
+    m x : Real,
+    h : slopeAt(f, m, x),
+) : continuousAt(f, x) by {
+    intro e pos
+    let (d, (up, hd)) := h(1)(
+        by { arith },
+    )
+    have big : 0 < m.abs() + 2 by { arith }
+    let (s, ((ps, sd), se)) := nearer(d, e / (m.abs() + 2))(
+        up,
+        by { arith },
+    )
+    exists s
+    constructor
+    exact ps
+    intro y near
+    have p := hd(y)(
+        by { arith },
+    )
+    have q := absTimes(m, y - x)
+    have r : (f(y) - f(x)).abs() <= (m.abs() + 1) * (y - x).abs() by { arith }
+    have t : (m.abs() + 2) * (e / (m.abs() + 2)) = e by { arith }
+    have u := timesUnder(m.abs() + 2, (y - x).abs(), s)(
+        by { arith },
+        by { arith },
+    )
+    have v := timesUnder(m.abs() + 2, s, e / (m.abs() + 2))(
+        by { arith },
+        se,
+    )
+    have w : 0 < (m.abs() + 2) * (s - (y - x).abs()) by { arith }
+    arith
+}
+
+public theorem constantSlope(k x : Real) : slopeAt(y => k, 0, x) by {
+    intro e pos
+    exists 1
+    constructor
+    arith
+    intro y near
+    have p : 0 <= e * (y - x).abs() by { arith }
+    arith
+}
+
+public theorem identitySlope(x : Real) : slopeAt(y => y, 1, x) by {
+    intro e pos
+    exists 1
+    constructor
+    arith
+    intro y near
+    have p : 0 <= e * (y - x).abs() by { arith }
+    arith
+}
+
+public theorem sumSlope(
+    f g : Real -> Real,
+    m n x : Real,
+    h : slopeAt(f, m, x),
+    i : slopeAt(g, n, x),
+) : slopeAt(y => f(y) + g(y), m + n, x) by {
+    intro e pos
+    let (d, (up, hd)) := h(e / 2)(
+        by { arith },
+    )
+    let (r, (vp, hr)) := i(e / 2)(
+        by { arith },
+    )
+    let (s, ((ps, sd), sr)) := nearer(d, r)(up, vp)
+    exists s
+    constructor
+    exact ps
+    intro y near
+    have p := hd(y)(
+        by { arith },
+    )
+    have q := hr(y)(
+        by { arith },
+    )
+    arith
+}
+
+/// The gap of a product, from the gaps of its factors.
+theorem productGap(
+    a b fx gx m n t : Real,
+) : (a * b - fx * gx - (m * gx + fx * n) * t).abs() <=
+    (b * (a - fx - m * t)).abs() + (fx * (b - gx - n * t)).abs() + (m * t * (b - gx)).abs() by {
+        have p : a * b - fx * gx - (m * gx + fx * n) * t =
+            b * (a - fx - m * t) + fx * (b - gx - n * t) + m * t * (b - gx) by { algebra }
+        rw [p]
+        arith
+    }
+
+/// `|a * b| <= e * t / 3` where `|a| <= k` and `|b| <= e / (3 * k) * t`.
+theorem thirdPart(
+    a b k t e : Real,
+    h : 0 < k,
+    i : a.abs() <= k,
+    j : 0 <= t,
+    l : b.abs() <= e / (3 * k) * t,
+) : (a * b).abs() <= e / 3 * t by {
+    rw [absTimes(a, b)]
+    have p : 0 <= (k - a.abs()) * b.abs() by { arith }
+    have q := timesUnder(k, b.abs(), e / (3 * k) * t)(
+        by { arith },
+        l,
+    )
+    have r : k * (e / (3 * k)) = e / 3 by { arith }
+    have s : k * (e / (3 * k) * t) = k * (e / (3 * k)) * t by { algebra }
+    rw [s, r] at q
+    arith
+}
+
+theorem thirdTimes(
+    m t b e : Real,
+    h : 0 < e,
+    l : b.abs() < e / (3 * (m.abs() + 1)),
+) : (m * t * b).abs() <= e / 3 * t.abs() by {
+    rw [absTimes(m * t, b), absTimes(m, t)]
+    have k : 0 < m.abs() + 1 by { arith }
+    have p := timesUnder(m.abs() + 1, b.abs(), e / (3 * (m.abs() + 1)))(
+        by { arith },
+        by { arith },
+    )
+    have r : (m.abs() + 1) * (e / (3 * (m.abs() + 1))) = e / 3 by { arith }
+    rw [r] at p
+    have q : m.abs() * b.abs() <= e / 3 by { arith }
+    have s := timesUnder(t.abs(), m.abs() * b.abs(), e / 3)(
+        by { arith },
+        q,
+    )
+    arith
+}
+
+public theorem productSlope(
+    f g : Real -> Real,
+    m n x : Real,
+    h : slopeAt(f, m, x),
+    i : slopeAt(g, n, x),
+) : slopeAt(y => f(y) * g(y), m * g(x) + f(x) * n, x) by {
+    intro e pos
+    have cg := slopeContinuous(g, n, x)(i)
+    let (c, (cp, hc)) := cg(1)(
+        by { arith },
+    )
+    have k1 : 0 < g(x).abs() + 1 by { arith }
+    have k2 : 0 < f(x).abs() + 1 by { arith }
+    have k3 : 0 < m.abs() + 1 by { arith }
+    let (d, (up, hd)) := h(e / (3 * (g(x).abs() + 1)))(
+        by { arith },
+    )
+    let (r, (vp, hr)) := i(e / (3 * (f(x).abs() + 1)))(
+        by { arith },
+    )
+    let (q, (qp, hq)) := cg(e / (3 * (m.abs() + 1)))(
+        by { arith },
+    )
+    let (s, ((ps, sc), sd)) := nearer(c, d)(cp, up)
+    let (t, ((pt, tr), tq)) := nearer(r, q)(vp, qp)
+    let (u, ((pu, us), ut)) := nearer(s, t)(ps, pt)
+    exists u
+    constructor
+    exact pu
+    intro y near
+    have a1 := hc(y)(
+        by { arith },
+    )
+    have a2 := hd(y)(
+        by { arith },
+    )
+    have a3 := hr(y)(
+        by { arith },
+    )
+    have a4 := hq(y)(
+        by { arith },
+    )
+    have whole := productGap(f(y), g(y), f(x), g(x), m, n, y - x)
+    have b1 := thirdPart(g(y), f(y) - f(x) - m * (y - x), g(x).abs() + 1, (y - x).abs(), e)(
+        by { arith },
+        by { arith },
+        by { arith },
+        a2,
+    )
+    have b2 := thirdPart(f(x), g(y) - g(x) - n * (y - x), f(x).abs() + 1, (y - x).abs(), e)(
+        by { arith },
+        by { arith },
+        by { arith },
+        a3,
+    )
+    have b3 := thirdTimes(m, y - x, g(y) - g(x), e)(
+        by { arith },
+        a4,
+    )
+    arith
+}
+
+public theorem scaleSlope(
+    f : Real -> Real,
+    m k x : Real,
+    h : slopeAt(f, m, x),
+) : slopeAt(y => k * f(y), k * m, x) by {
+    have p := productSlope(y => k, f, 0, m, x)(constantSlope(k, x), h)
+    have same : 0 * f(x) + k * m = k * m by { algebra }
+    rw [same] at p
+    exact p
+}
+
+theorem halfPart(
+    a k w t e : Real,
+    h : 0 < k,
+    pos : 0 < e,
+    i : a.abs() <= e / (2 * k) * w,
+    j : w <= k * t,
+) : a.abs() <= e / 2 * t by {
+    have small : 0 < e / (2 * k) by { arith }
+    have p := timesUnder(e / (2 * k), w, k * t)(
+        by { arith },
+        j,
+    )
+    have q : e / (2 * k) * (k * t) = e / 2 * t by { arith }
+    arith
+}
+
+theorem halfTimes(
+    m b t e : Real,
+    pos : 0 < e,
+    h : 0 <= t,
+    i : b.abs() <= e / (2 * (m.abs() + 1)) * t,
+) : (m * b).abs() <= e / 2 * t by {
+    rw [absTimes(m, b)]
+    have k : 0 < m.abs() + 1 by { arith }
+    have p := timesUnder(m.abs() + 1, b.abs(), e / (2 * (m.abs() + 1)) * t)(
+        by { arith },
+        i,
+    )
+    have q : (m.abs() + 1) * (e / (2 * (m.abs() + 1)) * t) = e / 2 * t by { arith }
+    arith
+}
+
+/// The chain rule.
+public theorem chainSlope(
+    f g : Real -> Real,
+    m n x : Real,
+    h : slopeAt(f, m, g(x)),
+    i : slopeAt(g, n, x),
+) : slopeAt(y => f(g(y)), m * n, x) by {
+    intro e pos
+    have k1 : 0 < n.abs() + 1 by { arith }
+    have k2 : 0 < m.abs() + 1 by { arith }
+    let (d, (up, hd)) := h(e / (2 * (n.abs() + 1)))(
+        by { arith },
+    )
+    let (r, (vp, hr)) := i(e / (2 * (m.abs() + 1)))(
+        by { arith },
+    )
+    let (one, (op, ho)) := i(1)(
+        by { arith },
+    )
+    let (c, (cp, hc)) := slopeContinuous(g, n, x)(i)(d)(up)
+    let (s, ((ps, sr), so)) := nearer(r, one)(vp, op)
+    let (u, ((pu, us), uc)) := nearer(s, c)(ps, cp)
+    exists u
+    constructor
+    exact pu
+    intro y near
+    have a1 := hd(g(y))(
+        hc(y)(
+            by { arith },
+        ),
+    )
+    have a2 := hr(y)(
+        by { arith },
+    )
+    have a3 := ho(y)(
+        by { arith },
+    )
+    have a4 := absTimes(n, y - x)
+    have grow : (g(y) - g(x)).abs() <= (n.abs() + 1) * (y - x).abs() by { arith }
+    have b1 :=
+        halfPart(
+            f(g(y)) - f(g(x)) - m * (g(y) - g(x)),
+            n.abs() + 1,
+            (g(y) - g(x)).abs(),
+            (y - x).abs(),
+            e,
+        )(k1, pos, a1, grow)
+    have b2 := halfTimes(m, g(y) - g(x) - n * (y - x), (y - x).abs(), e)(
+        pos,
+        by { arith },
+        a2,
+    )
+    have split : f(g(y)) - f(g(x)) - m * n * (y - x) =
+        f(g(y)) - f(g(x)) - m * (g(y) - g(x)) + m * (g(y) - g(x) - n * (y - x)) by { algebra }
+    rw [split]
+    arith
+}
+
+public theorem sameSlope(
+    f g : Real -> Real,
+    m x : Real,
+    h : slopeAt(f, m, x),
+    i : forall y : Real, g(y) = f(y),
+) : slopeAt(g, m, x) by {
+    intro e pos
+    let (d, (up, hd)) := h(e)(pos)
+    exists d
+    constructor
+    exact up
+    intro y near
+    rw [i(y), i(x)]
+    exact hd(y)(near)
+}
+
+/// The slope of `x ** n` is `n * x ** (n - 1)`.
+public theorem powerSlope(
+    n : Nat,
+    x : Real,
+) : slopeAt(y => y ** (n + 1), Real.fromInt(n + 1) * x ** n, x) by {
+    induction n {
+        Zero => {
+            have p := identitySlope(x)
+            have same : Real.fromInt(0 + 1) * x ** 0 = 1 by { algebra }
+            rw [same]
+            apply sameSlope(y => y, y => y ** (0 + 1), 1, x)
+            exact p
+            intro y
+            algebra
+        }
+        Succ(k) ih => {
+            have p :=
+                productSlope(y => y, y => y ** (k + 1), 1, Real.fromInt(k + 1) * x ** k, x)(
+                    identitySlope(x),
+                    ih,
+                )
+            have same : 1 * x ** (k + 1) + x * (Real.fromInt(k + 1) * x ** k) =
+                Real.fromInt(Succ(k) + 1) * x ** Succ(k) by { algebra }
+            rw [same] at p
+            apply sameSlope(
+                y => y * y ** (k + 1),
+                y => y ** (Succ(k) + 1),
+                Real.fromInt(Succ(k) + 1) * x ** Succ(k),
+                x,
+            )
+            exact p
+            intro y
+            algebra
+        }
+    }
+}

@@ -88,6 +88,9 @@ impl Kernel<'_> {
         if !ready {
             return Ok(());
         }
+        if self.reading && self.known_quotient(&owner) {
+            return Ok(());
+        }
         if let Err(reason) = self.declare_quotient(&owner, &id) {
             return fail(
                 node.span,
@@ -97,6 +100,32 @@ impl Kernel<'_> {
             );
         }
         Ok(())
+    }
+
+    fn quotient_class(&self, owner: &str) -> Option<Span> {
+        let mut classes = self.parsed.root.children.iter();
+        let class = classes.find(|n| {
+            n.child(K::Quotient).is_some()
+                && n.child(K::Name).is_some_and(|n| self.text(n) == owner)
+        });
+        class.map(|class| class.span)
+    }
+
+    /// Takes the four facts from the check that built the quotient.
+    fn known_quotient(&mut self, owner: &str) -> bool {
+        let Some(class) = self.quotient_class(owner) else {
+            return false;
+        };
+        let file = self.parsed.source.name.as_str();
+        let facts = QUOTIENT_FACTS.iter().enumerate().map(|(index, fact)| {
+            let known = self.exported.get(&quotient_part(file, class, index + 2))?;
+            Some((format!("{owner}.{fact}"), known.theorem.clone()))
+        });
+        let Some(facts) = facts.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        self.theorems.extend(facts);
+        true
     }
 
     fn declare_quotient(&mut self, owner: &str, id: &str) -> Result<(), String> {
@@ -160,11 +189,9 @@ impl Kernel<'_> {
         let of = |value: Term| call("of", value);
         let raw = |value: Term| call("raw", value);
         let base = &quotient.base;
-        let class = self.parsed.root.children.iter().find(|n| {
-            n.child(K::Quotient).is_some()
-                && n.child(K::Name).is_some_and(|n| self.text(n) == owner)
-        });
-        let class = class.ok_or("its declaration was lost")?.span;
+        let class = self
+            .quotient_class(owner)
+            .ok_or("its declaration was lost")?;
         let two = relates(var("a"), var("b"));
         let itself = relates(var("a"), var("a"));
         type Stated<'a> = (Vec<(&'a str, &'a Type)>, Option<Prop>, Prop);

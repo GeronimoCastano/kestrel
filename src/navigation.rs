@@ -317,6 +317,7 @@ impl Snapshot {
     ) {
         let source = &self.module.parsed.source;
         match term.kind {
+            K::TacticProof => self.resolve_script(term, scope, found),
             K::Name if term.children.is_empty() => {
                 let written = source.slice(term.span);
                 let target = scope
@@ -383,6 +384,28 @@ impl Snapshot {
                     .filter_map(declared_name_node)
                     .chain(hypotheses);
                 for name in binders {
+                    let target = Target {
+                        file: self.path.clone(),
+                        span: name.span,
+                    };
+                    found.entry(name.span).or_insert_with(|| target.clone());
+                    scope.push((source.slice(name.span), target));
+                }
+                self.resolve_names(body, scope, found);
+                scope.truncate(outer);
+            }
+            // `forall n : Nat, P`, `exists x ∈ s, P` and `choose k : Int, P` name values for P.
+            K::Forall | K::Exists | K::Choose => {
+                let outer = scope.len();
+                let Some((body, binders)) = term.children.split_last() else {
+                    return;
+                };
+                for binder in binders {
+                    if let Some(set) = binder.child(K::Membership) {
+                        self.resolve_names(set, scope, found);
+                    }
+                }
+                for name in binders.iter().filter_map(|binder| binder.child(K::Name)) {
                     let target = Target {
                         file: self.path.clone(),
                         span: name.span,
@@ -735,6 +758,20 @@ impl Snapshot {
                 let written = source.slice(node.span);
                 let span = last_segment(written, node.span);
                 add(span, self.type_target(written));
+            }
+            // The relation in `quotient Week = Int by near`.
+            K::Quotient => {
+                let owner = parent.and_then(|class| class.child(K::Name));
+                let relation = owner
+                    .and_then(|name| {
+                        let environment = &checked.environment;
+                        let id = environment.names.get(source.slice(name.span))?;
+                        environment.definitions.get(id)?.quotient.as_ref()
+                    })
+                    .and_then(|quotient| self.target_of(&quotient.relation.1));
+                if let Some(name) = node.children.last() {
+                    add(name.span, relation);
+                }
             }
             K::Theorem => {
                 if let Some(name) = declared_name_node(node) {

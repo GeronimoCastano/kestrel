@@ -80,6 +80,17 @@ impl Equation {
         (f == g && (a, b) == (y, x) && variables([a, b])).then_some(f)
     }
 
+    /// Whether the sides differ only in the order of their operands.
+    fn reorders(&self) -> bool {
+        let sorted = |term| {
+            let mut names = vec![];
+            reading(term, &mut names);
+            names.sort_unstable();
+            names
+        };
+        size(&self.left) == size(&self.right) && sorted(&self.left) == sorted(&self.right)
+    }
+
     /// Whether the right side multiplies the left side out.
     fn distributes(&self) -> bool {
         let Some((f, [a, b])) = operation(&self.left) else {
@@ -180,7 +191,9 @@ impl Kernel<'_> {
             let own = Type::Parameter(owner.clone());
             for (id, _) in self.all_traits(&bounds) {
                 let theorems = self.checked.environment.definitions[&id].theorems.clone();
-                for (law, declared) in theorems {
+                // The steps of polynomial arithmetic grow a term on purpose.
+                let steps = |law: &String| law.starts_with("poly");
+                for (law, declared) in theorems.into_iter().filter(|(law, _)| !steps(law)) {
                     let name = format!("{owner}.{law}");
                     let assumed = ctx.hyps.iter().find(|(known, _)| *known == name);
                     if let Some((_, fact)) = assumed.cloned() {
@@ -386,6 +399,9 @@ impl Kernel<'_> {
                 let order = Order(f, names[0].to_owned(), names[1].to_owned());
                 let order = Some(order);
                 orders.push(Equation { order, ..law });
+            } else if law.reorders() {
+                // Both directions apply again and again, and the rules that sort
+                // operands already cover it.
             } else if law.distributes() {
                 others.push(law);
             } else if flipped.distributes() || size(&flipped.left) > size(&flipped.right) {

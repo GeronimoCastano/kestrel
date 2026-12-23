@@ -103,7 +103,7 @@ fn a_quotient_gives_no_false_theorem() {
         ),
         (
             "theorem t() : Week.of(8) != Week.of(1) by { decide }",
-            "E_PROOF_UNSUPPORTED",
+            "E_PROOF_SHAPE",
         ),
         (
             "theorem t(x : Week) : Week.raw(x) = 3 by { smt }",

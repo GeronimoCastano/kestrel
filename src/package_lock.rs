@@ -697,7 +697,7 @@ fn validate_git_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn cache_root() -> Result<PathBuf, String> {
+pub(crate) fn cache_root() -> Result<PathBuf, String> {
     let xdg = env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
     let home = env::var_os("HOME").map(PathBuf::from);
     let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);

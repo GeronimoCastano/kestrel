@@ -173,3 +173,367 @@ public theorem z2Distrib(
         }
     }
 }
+
+/// A type whose sums and products obey the laws of a commutative ring. A type
+/// that proves them can use `algebra`, and `2 * x` there means `T.fromInt(2) * x`.
+public trait CommutativeRing {
+    function add(other : Self) : Self
+    function subtract(other : Self) : Self
+    function multiply(other : Self) : Self
+    function negate() : Self
+    static function fromInt(n : Int) : Self
+    function power(exponent : Nat) : Self
+    theorem addAssoc(a b c : Self) : a + b + c = a + (b + c)
+    theorem addComm(a b : Self) : a + b = b + a
+    theorem zeroAdd(a : Self) : Self.fromInt(0) + a = a
+    theorem addNegate(a : Self) : a + -a = Self.fromInt(0)
+    theorem subtractIs(a b : Self) : a - b = a + -b
+    theorem timesAssoc(a b c : Self) : a * b * c = a * (b * c)
+    theorem timesComm(a b : Self) : a * b = b * a
+    theorem oneTimes(a : Self) : Self.fromInt(1) * a = a
+    theorem distribute(a b c : Self) : (a + b) * c = a * c + b * c
+    theorem distributeLeft(a b c : Self) : a * (b + c) = a * b + a * c by {
+        rw [
+            Self.timesComm(a, b + c),
+            Self.distribute(b, c, a),
+            Self.timesComm(b, a),
+            Self.timesComm(c, a),
+        ]
+        rfl
+    }
+    theorem fromAdd(a b : Int) : Self.fromInt(a + b) = Self.fromInt(a) + Self.fromInt(b)
+    theorem fromTimes(a b : Int) : Self.fromInt(a * b) = Self.fromInt(a) * Self.fromInt(b)
+    theorem powerZero(a : Self) : a ** 0 = 1
+    theorem powerNext(a : Self, n : Nat) : a ** Succ(n) = a * a ** n
+    theorem addLeft(a b c : Self) : a + (b + c) = b + (a + c) by { algebra }
+    theorem timesLeft(a b c : Self) : a * (b * c) = b * (a * c) by { algebra }
+    theorem addZero(a : Self) : a + Self.fromInt(0) = a by {
+        have p := Self.addComm(a, Self.fromInt(0)); rw [p]; exact Self.zeroAdd(a)
+    }
+    theorem addCancel(a b c : Self, h : a + c = b + c) : a = b by {
+        have p : a + c + -c = b + c + -c by { rw [h]; rfl }
+        rw [Self.addAssoc, Self.addNegate, CommutativeRing.addZero] at p
+        exact p
+    }
+    theorem zeroTimes(a : Self) : Self.fromInt(0) * a = Self.fromInt(0) by {
+        apply CommutativeRing.addCancel(Self.fromInt(0) * a, Self.fromInt(0), a)
+        have p : Self.fromInt(0) * a + Self.fromInt(1) * a =
+            (Self.fromInt(0) + Self.fromInt(1)) * a by {
+                symm; exact Self.distribute(Self.fromInt(0), Self.fromInt(1), a)
+            }
+        rw [Self.zeroAdd, Self.oneTimes] at p
+        rw [Self.zeroAdd]
+        exact p
+    }
+    theorem powerSum(a : Self, m n : Nat) : a ** (m + n) = a ** m * a ** n by {
+        induction m {
+            Zero => {
+                rw [Self.powerZero, Self.oneTimes]
+                rfl
+            }
+            Succ(k) ih => {
+                have p : a ** (Succ(k) + n) = a * a ** (k + n) by { exact Self.powerNext(a, k + n) }
+                rw [p, ih, Self.powerNext(a, k), Self.timesAssoc]
+                rfl
+            }
+        }
+    }
+    theorem powerTimes(a b : Self, n : Nat) : (a * b) ** n = a ** n * b ** n by {
+        induction n {
+            Zero => {
+                rw [Self.powerZero, Self.powerZero, Self.powerZero, Self.oneTimes]
+                rfl
+            }
+            Succ(k) ih => {
+                rw [Self.powerNext(a * b, k), Self.powerNext(a, k), Self.powerNext(b, k), ih]
+                algebra
+            }
+        }
+    }
+    theorem polySame(
+        c d : Int,
+        m r : Self,
+    ) : Self.fromInt(c) * m + (Self.fromInt(d) * m + r) = Self.fromInt(c + d) * m + r by {
+        rw [
+            Self.fromAdd(c, d),
+            Self.distribute(Self.fromInt(c), Self.fromInt(d), m),
+            Self.addAssoc(Self.fromInt(c) * m, Self.fromInt(d) * m, r),
+        ]
+        rfl
+    }
+    theorem polyGone(m r : Self) : Self.fromInt(0) * m + r = r by {
+        rw [CommutativeRing.zeroTimes, Self.zeroAdd]; rfl
+    }
+    theorem polyConst(
+        c : Int,
+        m : Self,
+        d : Int,
+    ) : Self.fromInt(c) * m * Self.fromInt(d) = Self.fromInt(c * d) * m + Self.fromInt(0) by {
+        rw [Self.fromTimes]; algebra
+    }
+    theorem polyTerm(
+        c : Int,
+        m : Self,
+        d : Int,
+        k r : Self,
+    ) : Self.fromInt(c) * m * (Self.fromInt(d) * k + r) =
+        Self.fromInt(c * d) * (m * k) + Self.fromInt(c) * m * r by {
+            rw [
+                Self.fromTimes(c, d),
+                CommutativeRing.distributeLeft(Self.fromInt(c) * m, Self.fromInt(d) * k, r),
+            ]
+            have p : Self.fromInt(c) * m * (Self.fromInt(d) * k) =
+                Self.fromInt(c) * Self.fromInt(d) * (m * k) by { algebra }
+            rw [p]
+            rfl
+        }
+    theorem polyScale(
+        c d : Int,
+        k r : Self,
+    ) : Self.fromInt(c) * (Self.fromInt(d) * k + r) =
+        Self.fromInt(c * d) * k + Self.fromInt(c) * r by {
+            rw [
+                Self.fromTimes(c, d),
+                CommutativeRing.distributeLeft(Self.fromInt(c), Self.fromInt(d) * k, r),
+                Self.timesAssoc(Self.fromInt(c), Self.fromInt(d), k),
+            ]
+            rfl
+        }
+    theorem polyAtom(m : Self) : m = Self.fromInt(1) * m + Self.fromInt(0) by {
+        rw [Self.oneTimes, CommutativeRing.addZero]; rfl
+    }
+    theorem negateIs(m : Self) : -m = Self.fromInt(-1) * m by {
+        apply CommutativeRing.addCancel(-m, Self.fromInt(-1) * m, m)
+        have p : Self.fromInt(-1) * m + Self.fromInt(1) * m = Self.fromInt(-1 + 1) * m by {
+            symm; rw [Self.fromAdd(-1, 1)]; exact Self.distribute(
+                Self.fromInt(-1),
+                Self.fromInt(1),
+                m,
+            )
+        }
+        rw [Self.oneTimes, CommutativeRing.zeroTimes] at p
+        rw [p, Self.addComm(-m, m), Self.addNegate]
+        rfl
+    }
+}
+
+/// A commutative ring with division and an order that fits it, such as `Real`.
+/// A type that proves these laws can use `arith`. `a <= b` stands for
+/// `a.atMost(b)`, and `a < b` for `not b.atMost(a)`.
+public trait OrderedField {
+    has CommutativeRing
+    function atMost(other : Self) : Prop
+    function divide(other : Self) : Self
+    function inverse() : Self
+    function abs() : Self
+    theorem atMostTrans(a b c : Self, h : a <= b, i : b <= c) : a <= c
+    theorem atMostTotal(a b : Self) : a <= b or b <= a
+    theorem atMostBoth(a b : Self, h : a <= b, i : b <= a) : a = b
+    theorem addAtMost(a b c : Self, h : a <= b) : a + c <= b + c
+    theorem timesNonnegative(a b : Self, h : 0 <= a, i : 0 <= b) : 0 <= a * b
+    theorem divideIs(a b : Self) : a / b = a * b.inverse()
+    theorem timesInverse(a : Self, h : a != 0) : a * a.inverse() = 1
+    theorem fromAtMost(a b : Int, h : a <= b) : Self.fromInt(a) <= Self.fromInt(b)
+    theorem fromLess(a b : Int, h : a < b) : Self.fromInt(a) < Self.fromInt(b)
+    theorem absSame(a : Self, h : 0 <= a) : a.abs() = a
+    theorem absNegate(a : Self, h : a <= 0) : a.abs() = -a
+    theorem gapNonnegative(a b : Self, h : a <= b) : 0 <= b - a by {
+        have p := Self.addAtMost(a, b, -a)(h)
+        rw [Self.addNegate(a)] at p
+        rw [Self.subtractIs(b, a)]
+        exact p
+    }
+    theorem atMostSelf(a : Self) : a <= a by {
+        have t := Self.atMostTotal(a, a)
+        cases t {
+            Left(x) => { exact x },
+            Right(x) => { exact x },
+        }
+    }
+    theorem gapZero(a b : Self, h : a = b) : b - a = 0 by {
+        rw [h, Self.subtractIs(b, b), Self.addNegate(b)]
+        rfl
+    }
+    theorem addBack(a b : Self) : b - a + a = b by {
+        rw [
+            Self.subtractIs(b, a),
+            Self.addAssoc(b, -a, a),
+            Self.addComm(-a, a),
+            Self.addNegate(a),
+            CommutativeRing.addZero(b),
+        ]
+        rfl
+    }
+    theorem absEither(a : Self) : a.abs() = a or a.abs() = -a by {
+        have t := Self.atMostTotal(0, a)
+        cases t {
+            Left(p) => { left; exact Self.absSame(a)(p) }
+            Right(p) => { right; exact Self.absNegate(a)(p) }
+        }
+    }
+    theorem negateGap(a : Self, h : a <= 0) : 0 <= -a by {
+        have p := Self.addAtMost(a, 0, -a)(h)
+        rw [Self.addNegate(a), Self.zeroAdd(-a)] at p
+        exact p
+    }
+    theorem negateLess(a : Self, h : 0 <= a) : -a <= 0 by {
+        have p := Self.addAtMost(0, a, -a)(h)
+        rw [Self.addNegate(a), Self.zeroAdd(-a)] at p
+        exact p
+    }
+    theorem absAbove(a : Self) : a <= a.abs() by {
+        have t := Self.atMostTotal(0, a)
+        cases t {
+            Left(p) => { rw [Self.absSame(a)(p)]; exact OrderedField.atMostSelf(a) }
+            Right(p) => {
+                rw [Self.absNegate(a)(p)]
+                exact Self.atMostTrans(a, 0, -a)(p, OrderedField.negateGap(a)(p))
+            }
+        }
+    }
+    theorem absBelow(a : Self) : -a <= a.abs() by {
+        have t := Self.atMostTotal(0, a)
+        cases t {
+            Left(p) => {
+                rw [Self.absSame(a)(p)]
+                exact Self.atMostTrans(-a, 0, a)(OrderedField.negateLess(a)(p), p)
+            }
+            Right(p) => { rw [Self.absNegate(a)(p)]; exact OrderedField.atMostSelf(-a) }
+        }
+    }
+    theorem gapBack(a b : Self, h : 0 <= b - a) : a <= b by {
+        have p := Self.addAtMost(0, b - a, a)(h)
+        rw [Self.zeroAdd(a), OrderedField.addBack(a, b)] at p
+        exact p
+    }
+    theorem gapStrict(a b : Self, h : a < b) : 0 < b - a by {
+        intro no
+        apply h
+        have p := Self.addAtMost(b - a, 0, a)(no)
+        rw [Self.zeroAdd(a), OrderedField.addBack(a, b)] at p
+        exact p
+    }
+    theorem weaken(a b : Self, h : a < b) : a <= b by {
+        have t1 := Self.atMostTotal(a, b)
+        cases t1 {
+            Left(p) => { exact p }
+            Right(p) => { exfalso; exact h(p) }
+        }
+    }
+    theorem apart(a b : Self, h : a != b) : a < b or b < a by {
+        byCases p : b <= a
+        {
+            right
+            intro q
+            apply h
+            exact Self.atMostBoth(a, b)(q, p)
+        }
+        left
+        exact p
+    }
+    theorem addNonnegative(a b : Self, h : 0 <= a, i : 0 <= b) : 0 <= a + b by {
+        have p := Self.addAtMost(0, a, b)(h)
+        rw [Self.zeroAdd(b)] at p
+        exact Self.atMostTrans(0, b, a + b)(i, p)
+    }
+    theorem addPositive(a b : Self, h : 0 < a, i : 0 <= b) : 0 < a + b by {
+        intro no
+        apply h
+        have p := Self.addAtMost(0, b, a)(i)
+        rw [Self.zeroAdd(a), Self.addComm(b, a)] at p
+        exact Self.atMostTrans(a, a + b, 0)(p, no)
+    }
+    theorem timesPositive(a b : Self, h : 0 < a, i : 0 < b) : 0 < a * b by {
+        have p :=
+            Self.timesNonnegative(a, b)(OrderedField.weaken(0, a)(h), OrderedField.weaken(0, b)(i))
+        intro no
+        have z := Self.atMostBoth(a * b, 0)(no, p)
+        have an : a != 0 by {
+            intro e; rw [e] at h; apply h; exact OrderedField.atMostSelf(Self.fromInt(0))
+        }
+        apply i
+        have q : b = 0 by {
+            have c : a.inverse() * (a * b) = b by {
+                rw [
+                    ← Self.timesAssoc(a.inverse(), a, b),
+                    Self.timesComm(a.inverse(), a),
+                    Self.timesInverse(a)(an),
+                    Self.oneTimes(b),
+                ]; rfl
+            }
+            rw [z, Self.timesComm(a.inverse(), 0), CommutativeRing.zeroTimes(a.inverse())] at c
+            symm
+            exact c
+        }
+        rw [q]
+        exact OrderedField.atMostSelf(Self.fromInt(0))
+    }
+    theorem negateTwice(a : Self) : -a * -a = a * a by {
+        rw [CommutativeRing.negateIs(a)]
+        have p : Self.fromInt(-1) * a * (Self.fromInt(-1) * a) =
+            Self.fromInt(-1) * Self.fromInt(-1) * (a * a) by {
+                rw [
+                    Self.timesAssoc(Self.fromInt(-1), a, Self.fromInt(-1) * a),
+                    CommutativeRing.timesLeft(a, Self.fromInt(-1), a),
+                    Self.timesAssoc(Self.fromInt(-1), Self.fromInt(-1), a * a),
+                ]
+                rfl
+            }
+        rw [p]
+        have q : Self.fromInt(-1) * Self.fromInt(-1) = 1 by { symm; exact Self.fromTimes(-1, -1) }
+        rw [q, Self.oneTimes(a * a)]
+        rfl
+    }
+    theorem square(a : Self) : 0 <= a * a by {
+        have t2 := Self.atMostTotal(0, a)
+        cases t2 {
+            Left(p) => { exact Self.timesNonnegative(a, a)(p, p) }
+            Right(p) => {
+                have q := Self.addAtMost(a, 0, -a)(p)
+                rw [Self.addNegate(a), Self.zeroAdd(-a)] at q
+                have r := Self.timesNonnegative(-a, -a)(q, q)
+                rw [OrderedField.negateTwice(a)] at r
+                exact r
+            }
+        }
+    }
+    theorem inversePositive(a : Self, h : 0 < a) : 0 < a.inverse() by {
+        have an : a != 0 by {
+            intro e; rw [e] at h; apply h; exact OrderedField.atMostSelf(Self.fromInt(0))
+        }
+        have one := Self.timesInverse(a)(an)
+        intro no
+        have q := Self.addAtMost(a.inverse(), 0, -a.inverse())(no)
+        rw [Self.addNegate(a.inverse()), Self.zeroAdd(-a.inverse())] at q
+        have r := Self.timesNonnegative(a, -a.inverse())(OrderedField.weaken(0, a)(h), q)
+        have e : a * -a.inverse() = Self.fromInt(-1) by {
+            rw [CommutativeRing.negateIs(a.inverse())]
+            have s : a * (Self.fromInt(-1) * a.inverse()) = Self.fromInt(-1) * (a * a.inverse()) by {
+                exact CommutativeRing.timesLeft(a, Self.fromInt(-1), a.inverse())
+            }
+            rw [s, one, Self.timesComm(Self.fromInt(-1), 1), Self.oneTimes(Self.fromInt(-1))]
+            rfl
+        }
+        rw [e] at r
+        have w : Self.fromInt(-1) < Self.fromInt(0) by { apply Self.fromLess(-1, 0); decide }
+        exact w(r)
+    }
+    theorem moreNonzero(a : Self, h : 0 < a) : a != 0 by {
+        intro e
+        rw [e] at h
+        exact h(OrderedField.atMostSelf(Self.fromInt(0)))
+    }
+    theorem lessNonzero(a : Self, h : a < 0) : a != 0 by {
+        intro e
+        rw [e] at h
+        exact h(OrderedField.atMostSelf(Self.fromInt(0)))
+    }
+    theorem timesZero(a z : Self, h : z = 0) : a * z = 0 by {
+        rw [h, Self.timesComm(a, 0), CommutativeRing.zeroTimes(a)]
+        rfl
+    }
+    theorem zeroRow(a z : Self, h : z = 0) : 0 <= a * z by {
+        rw [OrderedField.timesZero(a, z)(h)]
+        exact OrderedField.atMostSelf(Self.fromInt(0))
+    }
+}

@@ -1,0 +1,1774 @@
+// The real numbers, for proofs. A real is a map from Int to Int that adds up to
+// a bounded error, such as `n => 3 * n` or `n => n / 2`: its value at a large n is
+// close to n times the real. Two maps that stay a bounded distance apart are one
+// real. Nothing here is assumed; every law is a theorem.
+
+import std.algebra.{CommutativeRing, OrderedField}
+
+theorem timesLess(k a b : Int, h : 0 <= k, i : a <= b) : k * a <= k * b by { smt }
+
+// A map that adds up to a bounded error: f(n) stays near n * x for one real x.
+function additive(f : Int -> Int) : Prop =
+    exists c : Int, forall (m n : Int), -c <= f(m + n) - f(m) - f(n) and f(m + n) - f(m) - f(n) <= c
+
+function close(f g : Int -> Int) : Prop =
+    exists c : Int, forall n : Int, -c <= f(n) - g(n) and f(n) - g(n) <= c
+
+function near(f g : Int -> Int) : Prop = additive(f) and additive(g) and close(f, g)
+
+theorem closeSelf(f : Int -> Int) : close(f, f) by {
+    exists 0
+    intro n
+    constructor; arith; arith
+}
+
+theorem closeSymm(f g : Int -> Int, h : close(f, g)) : close(g, f) by {
+    let (c, hc) := h
+    exists c
+    intro n
+    have i := hc(n)
+    constructor; arith; arith
+}
+
+theorem closeTrans(f g k : Int -> Int, h : close(f, g), i : close(g, k)) : close(f, k) by {
+    let (c, hc) := h
+    let (d, hd) := i
+    exists c + d
+    intro n
+    have p := hc(n)
+    have q := hd(n)
+    constructor; arith; arith
+}
+
+theorem additiveMap(a : Int) : additive(n => a * n) by {
+    exists 0
+    intro m n
+    constructor; arith; arith
+}
+
+theorem additiveSum(
+    f g : Int -> Int,
+    h : additive(f),
+    i : additive(g),
+) : additive(n => f(n) + g(n)) by {
+    let (c, hc) := h
+    let (d, hd) := i
+    exists c + d
+    intro m n
+    have p := hc(m, n)
+    have q := hd(m, n)
+    constructor; arith; arith
+}
+
+theorem additiveNegate(f : Int -> Int, h : additive(f)) : additive(n => -f(n)) by {
+    let (c, hc) := h
+    exists c
+    intro m n
+    have p := hc(m, n)
+    constructor; arith; arith
+}
+
+theorem fromNat(
+    p : Int -> Prop,
+    up : forall k : Nat, p(k),
+    down : forall k : Nat, p(-k),
+) : forall n : Int, p(n) by {
+    intro n
+    have s : exists k : Nat, n = k or n = -k by { exists n.abs(); arith }
+    let (k, hk) := s
+    cases hk {
+        Left(h) => { rw [h]; exact up(k) }
+        Right(h) => { rw [h]; exact down(k) }
+    }
+}
+
+// f(k) and k * f(1) drift apart by at most c at each step.
+theorem growthUp(
+    f : Int -> Int,
+    c : Int,
+    h : forall (m n : Int), -c <= f(m + n) - f(m) - f(n) and f(m + n) - f(m) - f(n) <= c,
+) : forall k : Nat, -(c * k + c) <= f(k) - k * f(1) and f(k) - k * f(1) <= c * k + c by {
+    intro k
+    induction k {
+        Zero => {
+            have z := h(0, 0)
+            constructor; arith; arith
+        }
+        Succ(j) ih => {
+            have s := h(j, 1)
+            constructor; arith; arith
+        }
+    }
+}
+
+theorem growthDown(
+    f : Int -> Int,
+    c : Int,
+    h : forall (m n : Int), -c <= f(m + n) - f(m) - f(n) and f(m + n) - f(m) - f(n) <= c,
+) : forall k : Nat, -(c * k + 3 * c) <= f(-k) + k * f(1) and f(-k) + k * f(1) <= c * k + 3 * c by {
+    intro k
+    have up := growthUp(f, c)(h)(k)
+    have z := h(0, 0)
+    have s := h(k, -k)
+    have e : k.toInt() + -k = 0 by { algebra }
+    rw [e] at s
+    constructor; arith; arith
+}
+
+theorem sizeTimes(a b : Int) : a * b <= a.abs() * b.abs() and -(a.abs() * b.abs()) <= a * b by {
+    have p : a.abs() = a or a.abs() = -a by { arith }
+    have q : b.abs() = b or b.abs() = -b by { arith }
+    have r : 0 <= a.abs() * b.abs() by { arith }
+    cases p {
+        Left(h) => {
+            cases q {
+                Left(i) => { rw [h, i] at r; rw [h, i]; constructor; arith; arith } Right(i) => {
+                    rw [h, i] at r; rw [h, i]; constructor; arith; arith
+                }
+            }
+        }
+        Right(h) => {
+            cases q {
+                Left(i) => { rw [h, i] at r; rw [h, i]; constructor; arith; arith } Right(i) => {
+                    rw [h, i] at r; rw [h, i]; constructor; arith; arith
+                }
+            }
+        }
+    }
+}
+
+// Near a multiple: the drift grows with m, and not with n.
+theorem multipleUp(
+    f : Int -> Int,
+    c : Int,
+    h : forall (m n : Int), -c <= f(m + n) - f(m) - f(n) and f(m + n) - f(m) - f(n) <= c,
+    n : Int,
+) : forall k : Nat, -(c * k + c) <= f(k * n) - k * f(n) and f(k * n) - k * f(n) <= c * k + c by {
+    intro k
+    induction k {
+        Zero => {
+            have z := h(0, 0)
+            have e : 0 * n = 0 by { algebra }
+            rw [e]
+            constructor; arith; arith
+        }
+        Succ(j) ih => {
+            have s := h(j * n, n)
+            have e : j.toInt() * n + n = (j.toInt() + 1) * n by { algebra }
+            rw [e] at s
+            constructor; arith; arith
+        }
+    }
+}
+
+// One bound for f at every n: f(n) stays within l * |n| + l.
+theorem growth(
+    f : Int -> Int,
+    h : additive(f),
+) : exists l : Int, 0 <= l and
+    forall n : Int, -(l * n.abs() + l) <= f(n) and f(n) <= l * n.abs() + l by {
+        let (c, hc) := h
+        have z := hc(0, 0)
+        exists 3 * c + f(1).abs()
+        constructor
+        { arith }
+        intro n
+        have p := sizeTimes(n, f(1))
+        have q := sizeTimes(c, n)
+        have r : exists k : Nat, n = k or n = -k by { exists n.abs(); arith }
+        let (k, hk) := r
+        cases hk {
+            Left(e) => {
+                have u := growthUp(f, c)(hc)(k)
+                have s : k.toInt().abs() = k by { arith }
+                rw [e] at p
+                rw [s] at p
+                rw [e, s]
+                constructor; arith; arith
+            }
+            Right(e) => {
+                have u := growthDown(f, c)(hc)(k)
+                have s : (-k.toInt()).abs() = k by { arith }
+                rw [e] at p
+                rw [s] at p
+                rw [e, s]
+                constructor; arith; arith
+            }
+        }
+    }
+
+theorem closeLeft(f g k : Int -> Int, h : close(f, g)) : close(n => f(k(n)), n => g(k(n))) by {
+    let (c, hc) := h
+    exists c
+    intro n
+    exact hc(k(n))
+}
+
+// f moves little when its argument moves little.
+theorem steady(
+    f : Int -> Int,
+    d : Int,
+    h : additive(f),
+) : exists b : Int, forall (m e : Int), -d <= e ->
+    e <= d -> -b <= f(m + e) - f(m) and f(m + e) - f(m) <= b by {
+        let (l, hl) := growth(f)(h)
+        let (c, hc) := h
+        exists c + l * d + l
+        intro m e low high
+        have s := hc(m, e)
+        have g := hl.right(e)
+        have w : e.abs() <= d by { arith }
+        have v : l * e.abs() <= l * d by { smt }
+        constructor; arith; arith
+    }
+
+theorem closeRight(
+    f g k : Int -> Int,
+    h : additive(f),
+    i : close(g, k),
+) : close(n => f(g(n)), n => f(k(n))) by {
+    let (d, hd) := i
+    let (b, hb) := steady(f, d)(h)
+    exists b
+    intro n
+    have s := hd(n)
+    have t := hb(k(n), g(n) - k(n))(s.left)(s.right)
+    have e : k(n) + (g(n) - k(n)) = g(n) by { algebra }
+    rw [e] at t
+    exact t
+}
+
+theorem additiveCompose(
+    f g : Int -> Int,
+    h : additive(f),
+    i : additive(g),
+) : additive(n => f(g(n))) by {
+    let (d, hd) := i
+    let (b, hb) := steady(f, d)(h)
+    let (c, hc) := h
+    exists b + c
+    intro m n
+    have s := hd(m, n)
+    have t := hb(g(m) + g(n), g(m + n) - g(m) - g(n))(s.left)(s.right)
+    have e : g(m) + g(n) + (g(m + n) - g(m) - g(n)) = g(m + n) by { algebra }
+    rw [e] at t
+    have u := hc(g(m), g(n))
+    constructor; arith; arith
+}
+
+theorem multiple(
+    f : Int -> Int,
+    h : additive(f),
+) : exists c : Int, 0 <= c and
+    forall (m n : Int), -(c * m.abs() + 3 * c) <= f(m * n) - m * f(n) and
+    f(m * n) - m * f(n) <= c * m.abs() + 3 * c by {
+        let (c, hc) := h
+        have z := hc(0, 0)
+        exists c
+        constructor
+        { arith }
+        intro m n
+        have r : exists k : Nat, m = k or m = -k by { exists m.abs(); arith }
+        let (k, hk) := r
+        have u := multipleUp(f, c, n)(hc)(k)
+        cases hk {
+            Left(e) => {
+                have s : k.toInt().abs() = k by { arith }
+                rw [e, s]
+                constructor; arith; arith
+            }
+            Right(e) => {
+                have s : (-k.toInt()).abs() = k by { arith }
+                have v := hc(k * n, -k * n)
+                have w : k.toInt() * n + -k * n = 0 by { algebra }
+                rw [w] at v
+                rw [e, s]
+                constructor; arith; arith
+            }
+        }
+    }
+
+// a * x stays under k * a + l only when x stays under k + l.
+theorem divided(a x k l : Int, h : 1 <= a, i : 0 <= l, j : a * x <= k * a + l) : x <= k + l by {
+    byCases b : x <= k + l
+    { arith }
+    {
+        have big : k + l + 1 <= x by { arith }
+        have t : a * (k + l + 1) <= a * x by { smt }
+        have u : l * 1 <= l * a by { smt }
+        arith
+    }
+}
+
+theorem dividedBoth(
+    a x k l : Int,
+    h : 1 <= a.abs(),
+    i : 0 <= l,
+    j : a * x <= k * a.abs() + l,
+    m : -(k * a.abs() + l) <= a * x,
+) : -(k + l) <= x and x <= k + l by {
+    have p : a.abs() = a or a.abs() = -a by { arith }
+    cases p {
+        Left(e) => {
+            rw [e] at h, j, m
+            have s := divided(a, x, k, l)(h, i, j)
+            have q : a * -x <= k * a + l by { arith }
+            have t := divided(a, -x, k, l)(h, i, q)
+            constructor; arith; arith
+        }
+        Right(e) => {
+            rw [e] at h, j, m
+            have q : -a * -x <= k * -a + l by { arith }
+            have r : -a * x <= k * -a + l by { arith }
+            have s := divided(-a, x, k, l)(h, i, r)
+            have t := divided(-a, -x, k, l)(h, i, q)
+            constructor; arith; arith
+        }
+    }
+}
+
+theorem closeCommute(
+    f g : Int -> Int,
+    h : additive(f),
+    i : additive(g),
+) : close(n => f(g(n)), n => g(f(n))) by {
+    let (c, hc) := multiple(f)(h)
+    let (d, hd) := multiple(g)(i)
+    let (a, ha) := growth(f)(h)
+    let (b, hb) := growth(g)(i)
+    have a0 := ha.left
+    have b0 := hb.left
+    have c0 := hc.left
+    have d0 := hd.left
+    have ca : 0 <= c * b by { arith }
+    have da : 0 <= d * a by { arith }
+    exists c + c * b + d + d * a + (6 * c + c * b + 6 * d + d * a) + (f(g(0)) - g(f(0))).abs()
+    intro n
+    byCases zero : n == 0
+    {
+        have e : n = 0 by { arith }
+        rw [e]
+        constructor; arith; arith
+    }
+    have one : 1 <= n.abs() by { arith }
+    have p := hc.right(n, g(n))
+    have q := hc.right(g(n), n)
+    have r := hd.right(n, f(n))
+    have s := hd.right(f(n), n)
+    have e1 : g(n) * n = n * g(n) by { algebra }
+    have e2 : f(n) * n = n * f(n) by { algebra }
+    rw [e1] at q
+    rw [e2] at s
+    have gg := hb.right(n)
+    have ff := ha.right(n)
+    have g1 : g(n).abs() <= b * n.abs() + b by { arith }
+    have f1 : f(n).abs() <= a * n.abs() + a by { arith }
+    have g2 : c * g(n).abs() <= c * (b * n.abs() + b) by { smt }
+    have f2 : d * f(n).abs() <= d * (a * n.abs() + a) by { smt }
+    have l0 : 0 <= 6 * c + c * b + 6 * d + d * a by { arith }
+    have up : n * (f(g(n)) - g(f(n))) <=
+        (c + c * b + d + d * a) * n.abs() + (6 * c + c * b + 6 * d + d * a) by { arith }
+    have down : -((c + c * b + d + d * a) * n.abs() + (6 * c + c * b + 6 * d + d * a)) <=
+        n * (f(g(n)) - g(f(n))) by { arith }
+    have t :=
+        dividedBoth(n, f(g(n)) - g(f(n)), c + c * b + d + d * a, 6 * c + c * b + 6 * d + d * a)(
+            one,
+            l0,
+            up,
+            down,
+        )
+    constructor; arith; arith
+}
+
+// f is at most g, up to a bounded error, once n is not negative.
+function below(f g : Int -> Int) : Prop = exists c : Int, forall n : Int, 0 <= n -> f(n) <= g(n) + c
+
+theorem belowTrans(f g k : Int -> Int, h : below(f, g), i : below(g, k)) : below(f, k) by {
+    let (c, hc) := h
+    let (d, hd) := i
+    exists c + d
+    intro n pos
+    have p := hc(n)(pos)
+    have q := hd(n)(pos)
+    arith
+}
+
+theorem belowClose(f g : Int -> Int, h : close(f, g)) : below(f, g) by {
+    let (c, hc) := h
+    exists c
+    intro n pos
+    have p := hc(n)
+    arith
+}
+
+theorem oddUpToBound(
+    f : Int -> Int,
+    h : additive(f),
+) : exists c : Int, forall n : Int, -c <= f(-n) + f(n) and f(-n) + f(n) <= c by {
+    let (c, hc) := h
+    exists 2 * c
+    intro n
+    have p := hc(-n, n)
+    have q := hc(0, 0)
+    have e : -n + n = 0 by { algebra }
+    rw [e] at p
+    constructor; arith; arith
+}
+
+theorem belowBoth(
+    f g : Int -> Int,
+    hf : additive(f),
+    hg : additive(g),
+    h : below(f, g),
+    i : below(g, f),
+) : close(f, g) by {
+    let (c, hc) := h
+    let (d, hd) := i
+    let (a, ha) := oddUpToBound(f)(hf)
+    let (b, hb) := oddUpToBound(g)(hg)
+    exists c.abs() + d.abs() + a.abs() + b.abs()
+    intro n
+    byCases pos : 0 <= n
+    {
+        have p := hc(n)(pos)
+        have q := hd(n)(pos)
+        constructor; arith; arith
+    }
+    have neg : 0 <= -n by { arith }
+    have p := hc(-n)(neg)
+    have q := hd(-n)(neg)
+    have r := ha(n)
+    have s := hb(n)
+    constructor; arith; arith
+}
+
+// One value over the error at some a > 0 keeps the whole map over a bound.
+theorem oneValue(
+    f : Int -> Int,
+    h : additive(f),
+) : exists c : Int, forall a : Int, 1 <= a -> c <= f(a) -> forall n : Int, 0 <= n -> -c <= f(n) by {
+    let (c, hc) := multiple(f)(h)
+    exists 7 * c + 1
+    intro a one big n pos
+    have p := hc.right(n, a)
+    have q := hc.right(a, n)
+    have e : n * a = a * n by { algebra }
+    rw [e] at p
+    have c0 := hc.left
+    have r : n * (7 * c + 1) <= n * f(a) by { smt }
+    have s1 : n.abs() = n by { arith }
+    have s2 : a.abs() = a by { arith }
+    rw [s1] at p
+    rw [s2] at q
+    have t0 : 0 <= c * n by { arith }
+    have t : a * -f(n) <= c * a + 6 * c by { arith }
+    have l : 0 <= 6 * c by { arith }
+    have u := divided(a, -f(n), c, 6 * c)(one, l, t)
+    arith
+}
+
+theorem additiveMinus(
+    f g : Int -> Int,
+    h : additive(f),
+    i : additive(g),
+) : additive(n => f(n) - g(n)) by {
+    let (c, hc) := h
+    let (d, hd) := i
+    exists c + d
+    intro m n
+    have p := hc(m, n)
+    have q := hd(m, n)
+    constructor; arith; arith
+}
+
+theorem belowTotal(
+    f g : Int -> Int,
+    h : additive(f),
+    i : additive(g),
+) : below(f, g) or below(g, f) by {
+    byContra no
+    have nf : not below(f, g) by { intro x; apply no; left; exact x }
+    have ng : not below(g, f) by { intro x; apply no; right; exact x }
+    have m := additiveMinus(f, g)(h, i)
+    let (c, hc) := oneValue(n => f(n) - g(n))(m)
+    apply nf
+    exists c.abs() + (f(0) - g(0)).abs()
+    intro n pos
+    byContra far
+    apply ng
+    exists c
+    intro k kpos
+    have nz : 1 <= n by {
+        byCases z : n == 0
+        {
+            have e : n = 0 by { arith }; rw [e] at far; exfalso; apply far; arith
+        }
+        arith
+    }
+    have big : c <= f(n) - g(n) by { arith }
+    have r := hc(n)(nz)(big)(k)(kpos)
+    arith
+}
+
+theorem sizeOfProduct(a b : Int) : a.abs() * b.abs() = (a * b).abs() by {
+    have p : a.abs() = a or a.abs() = -a by { arith }
+    have q : b.abs() = b or b.abs() = -b by { arith }
+    have r : 0 <= a.abs() * b.abs() by { arith }
+    cases p {
+        Left(h) => {
+            cases q {
+                Left(i) => { rw [h, i] at r; rw [h, i]; arith } Right(i) => {
+                    rw [h, i] at r; rw [h, i]; arith
+                }
+            }
+        }
+        Right(h) => {
+            cases q {
+                Left(i) => { rw [h, i] at r; rw [h, i]; arith } Right(i) => {
+                    rw [h, i] at r; rw [h, i]; arith
+                }
+            }
+        }
+    }
+}
+
+theorem timesPositive(
+    f g : Int -> Int,
+    h : additive(f),
+    i : additive(g),
+    p : below(n => 0, f),
+    q : below(n => 0, g),
+) : below(n => 0, n => f(g(n))) by {
+    let (c, hc) := p
+    let (d, hd) := q
+    let (l, hl) := growth(f)(h)
+    have l0 := hl.left
+    exists c.abs() + l * d.abs() + l
+    intro n pos
+    have s := hd(n)(pos)
+    have z : 0 <= l * d.abs() by { arith }
+    byCases up : 0 <= g(n)
+    {
+        have t := hc(g(n))(up)
+        arith
+    }
+    have t := hl.right(g(n))
+    have small : g(n).abs() <= d.abs() by { arith }
+    have w : l * g(n).abs() <= l * d.abs() by { smt }
+    arith
+}
+
+theorem reaches(
+    f : Int -> Int,
+    h : additive(f),
+    far : not close(f, n => 0),
+    b : Int,
+) : exists a : Int, b <= f(a).abs() by {
+    byContra none
+    apply far
+    exists b
+    intro n
+    byContra out
+    apply none
+    exists n
+    arith
+}
+
+// The arithmetic of the next theorem: s = |a|, u = |n|, v = |f(n)|, w = |f(a)|.
+theorem smallStep(
+    c s u v w : Int,
+    c0 : 0 <= c,
+    s0 : 0 <= s,
+    u0 : 0 <= u,
+    v0 : 0 <= v,
+    big : c + 1 <= w,
+    h : u * w <= s * v + c * s + c * u + 6 * c,
+) : u <= (s + c * s + 6 * c) * v + (s + c * s + 6 * c) by {
+    have p := timesLess(u, c + 1, w)(u0, big)
+    have q : 0 <= c * s by { smt }
+    have k0 : 0 <= c * s + 6 * c by { arith }
+    have r := timesLess(v, 0, c * s + 6 * c)(v0, k0)
+    have e : (s + c * s + 6 * c) * v + (s + c * s + 6 * c) =
+        s * v + c * s + 6 * c + v * (c * s + 6 * c) + s by { algebra }
+    have g : u * (c + 1) = c * u + u by { algebra }
+    rw [e]
+    rw [g] at p
+    arith
+}
+
+// Where f is small, its argument is too.
+theorem smallArgument(
+    f : Int -> Int,
+    h : additive(f),
+    far : not close(f, n => 0),
+) : exists k : Int, 0 <= k and forall n : Int, n.abs() <= k * f(n).abs() + k by {
+    let (c, hc) := multiple(f)(h)
+    have c0 := hc.left
+    let (a, ha) := reaches(f, c + 1)(h, far)
+    have s0 : 0 <= a.abs() by { arith }
+    have ca := timesLess(c, 0, a.abs())(c0, s0)
+    exists a.abs() + c * a.abs() + 6 * c
+    constructor
+    { arith }
+    intro n
+    have p := hc.right(a, n)
+    have q := hc.right(n, a)
+    have e : n * a = a * n by { algebra }
+    rw [e] at q
+    have s := sizeTimes(a, f(n))
+    have u := sizeOfProduct(n, f(a))
+    have v : (n * f(a)).abs() <= a.abs() * f(n).abs() + c * a.abs() + c * n.abs() + 6 * c by {
+        arith
+    }
+    rw [← u] at v
+    have n0 : 0 <= n.abs() by { arith }
+    have f0 : 0 <= f(n).abs() by { arith }
+    exact smallStep(c, a.abs(), n.abs(), f(n).abs(), f(a).abs())(c0, s0, n0, f0, ha, v)
+}
+
+theorem nearlyOnto(
+    f : Int -> Int,
+    h : additive(f),
+    far : not close(f, n => 0),
+) : exists s : Int, 0 <= s and forall m : Int, exists n : Int, -s <= m - f(n) and m - f(n) <= s by {
+    let (c, hc) := h
+    have z := hc(0, 0)
+    let (a, ha) := reaches(f, 2 * c + 1)(h, far)
+    exists f(a).abs() + 2 * c
+    constructor
+    { arith }
+    intro m
+    have all : forall k : Nat, forall n : Int, (m - f(n)).abs() <= k ->
+        exists i : Int, -(f(a).abs() + 2 * c) <= m - f(i) and m - f(i) <= f(a).abs() + 2 * c by {
+            intro k
+            induction k {
+                Zero => {
+                    intro n small
+                    exists n
+                    constructor; arith; arith
+                }
+                Succ(j) ih => {
+                    intro n small
+                    byCases done : (m - f(n)).abs() <= f(a).abs() + 2 * c
+                    { exists n; constructor; arith; arith }
+                    have p := hc(n, a)
+                    have q := hc(n - a, a)
+                    have e : n - a + a = n by { algebra }
+                    rw [e] at q
+                    byCases right : (m - f(n + a)).abs() <= j
+                    { exact ih(n + a)(right) }
+                    have left : (m - f(n - a)).abs() <= j by { arith }
+                    exact ih(n - a)(left)
+                }
+            }
+        }
+    have start : (m - f(0)).abs() <= (m - f(0)).abs() by { arith }
+    exact all((m - f(0)).abs())(0)(start)
+}
+
+theorem bounded(
+    f : Int -> Int,
+    h : additive(f),
+    s : Int,
+    small : forall n : Int, f(n).abs() <= s,
+) : close(f, n => 0) by {
+    exists s
+    intro n
+    have p := small(n)
+    constructor; arith; arith
+}
+
+// How far the values of f stay from a number that they skip.
+function skip(f : Int -> Int) : Int =
+    choose s : Int, forall m : Int, exists n : Int, -s <= m - f(n) and m - f(n) <= s
+
+function turned(f : Int -> Int, m : Int) : Int =
+    choose n : Int, -skip(f) <= m - f(n) and m - f(n) <= skip(f)
+
+theorem turnedNear(
+    f : Int -> Int,
+    h : additive(f),
+    far : not close(f, n => 0),
+) : forall m : Int, -skip(f) <= m - f(turned(f, m)) and m - f(turned(f, m)) <= skip(f) by {
+    have all : exists s : Int, forall m : Int, exists n : Int, -s <= m - f(n) and m - f(n) <= s by {
+        let (s, hs) := nearlyOnto(f)(h, far)
+        exists s
+        exact hs.right
+    }
+    have p : forall m : Int, exists n : Int, -skip(f) <= m - f(n) and m - f(n) <= skip(f) by {
+        exact chosen(all)
+    }
+    intro m
+    exact chosen(p(m))
+}
+
+theorem turnedInverse(
+    f : Int -> Int,
+    h : additive(f),
+    far : not close(f, n => 0),
+) : close(n => f(turned(f, n)), n => 1 * n) by {
+    exists skip(f)
+    intro n
+    have p := turnedNear(f)(h, far)(n)
+    constructor; arith; arith
+}
+
+theorem turnedAdditive(
+    f : Int -> Int,
+    h : additive(f),
+    far : not close(f, n => 0),
+) : additive(n => turned(f, n)) by {
+    have near := turnedNear(f)(h, far)
+    let (k, hk) := smallArgument(f)(h, far)
+    let (c, hc) := h
+    exists k * (3 * skip(f) + 2 * c) + k
+    intro m n
+    have p := near(m + n)
+    have q := near(m)
+    have r := near(n)
+    have s := hc(turned(f, m + n) - turned(f, m) - turned(f, n), turned(f, m) + turned(f, n))
+    have t := hc(turned(f, m), turned(f, n))
+    have e : turned(f, m + n) - turned(f, m) - turned(f, n) + (turned(f, m) + turned(f, n)) =
+        turned(f, m + n) by { algebra }
+    rw [e] at s
+    have b : f(turned(f, m + n) - turned(f, m) - turned(f, n)).abs() <= 3 * skip(f) + 2 * c by {
+        arith
+    }
+    have w :=
+        timesLess(k, f(turned(f, m + n) - turned(f, m) - turned(f, n)).abs(), 3 * skip(f) + 2 * c)(
+            hk.left,
+            b,
+        )
+    have z := hk.right(turned(f, m + n) - turned(f, m) - turned(f, n))
+    constructor; arith; arith
+}
+
+public quotient Real = (Int -> Int) by near {
+    theorem symmetric(a b : Int -> Int, h : near(a, b)) : near(b, a) by {
+        constructor
+        { constructor; exact h.left.right; exact h.left.left }
+        exact closeSymm(a, b)(h.right)
+    }
+    theorem transitive(a b c : Int -> Int, h : near(a, b), i : near(b, c)) : near(a, c) by {
+        constructor
+        { constructor; exact h.left.left; exact i.left.right }
+        exact closeTrans(a, b, c)(h.right, i.right)
+    }
+    theorem inhabited() : exists a : Int -> Int, near(a, a) by {
+        exists n => 0 * n
+        constructor
+        { constructor; exact additiveMap(0); exact additiveMap(0) }
+        exact closeSelf(n => 0 * n)
+    }
+    has OrderedField
+    public function add(other : Real) : Real = Real.of(n => Real.raw(this)(n) + Real.raw(other)(n))
+    public function negate() : Real = Real.of(n => -Real.raw(this)(n))
+    public function subtract(other : Real) : Real = this + -other
+    public function multiply(other : Real) : Real = Real.of(n => Real.raw(this)(Real.raw(other)(n)))
+    /// The real number of a whole one.
+    public static function fromInt(n : Int) : Real = Real.of(m => n * m)
+    /// `this ** exponent`.
+    public function power(exponent : Nat) : Real =
+        match exponent { Zero => Real.fromInt(1), Succ(k) => this * this.power(k) }
+    /// The number that gives 1 when multiplied by this one. Nothing is known about the inverse of 0.
+    public function inverse() : Real = choose y : Real, this * y = Real.fromInt(1)
+    public function divide(other : Real) : Real = this * other.inverse()
+    /// The size of this number, without its sign.
+    public function abs() : Real =
+        choose y : Real, (Real.fromInt(0) <= this -> y = this) and
+            (this <= Real.fromInt(0) -> y = -this)
+    /// What `this <= other` means.
+    public function atMost(other : Real) : Prop = below(Real.raw(this), Real.raw(other))
+
+    theorem rawAdditive(x : Real) : additive(Real.raw(x)) by { exact Real.related(x).left.left }
+
+    theorem sameReal(
+        f g : Int -> Int,
+        h : additive(f),
+        i : additive(g),
+        j : close(f, g),
+    ) : Real.of(f) = Real.of(g) by {
+        apply Real.same
+        constructor
+        { constructor; exact h; exact i }
+        exact j
+    }
+
+    theorem rawClose(f : Int -> Int, h : additive(f)) : close(Real.raw(Real.of(f)), f) by {
+        have s : near(f, f) by {
+            constructor
+            { constructor; exact h; exact h }
+            exact closeSelf(f)
+        }
+        exact Real.back(f)(s).right
+    }
+
+    theorem addOf(
+        f g : Int -> Int,
+        h : additive(f),
+        i : additive(g),
+    ) : Real.of(f) + Real.of(g) = Real.of(n => f(n) + g(n)) by {
+        let (c, hc) := Real.rawClose(f)(h)
+        let (d, hd) := Real.rawClose(g)(i)
+        apply Real.sameReal(
+            n => Real.raw(Real.of(f))(n) + Real.raw(Real.of(g))(n),
+            n => f(n) + g(n),
+        )
+        exact additiveSum(Real.raw(Real.of(f)), Real.raw(Real.of(g)))(
+            Real.rawAdditive(Real.of(f)),
+            Real.rawAdditive(Real.of(g)),
+        )
+        exact additiveSum(f, g)(h, i)
+        exists c + d
+        intro n
+        have p := hc(n)
+        have q := hd(n)
+        constructor; arith; arith
+    }
+
+    theorem negateOf(f : Int -> Int, h : additive(f)) : -Real.of(f) = Real.of(n => -f(n)) by {
+        let (c, hc) := Real.rawClose(f)(h)
+        apply Real.sameReal(n => -Real.raw(Real.of(f))(n), n => -f(n))
+        exact additiveNegate(Real.raw(Real.of(f)))(Real.rawAdditive(Real.of(f)))
+        exact additiveNegate(f)(h)
+        exists c
+        intro n
+        have p := hc(n)
+        constructor; arith; arith
+    }
+
+    theorem timesOf(
+        f g : Int -> Int,
+        h : additive(f),
+        i : additive(g),
+    ) : Real.of(f) * Real.of(g) = Real.of(n => f(g(n))) by {
+        have p := Real.rawClose(f)(h)
+        have q := Real.rawClose(g)(i)
+        have rf := Real.rawAdditive(Real.of(f))
+        have rg := Real.rawAdditive(Real.of(g))
+        apply Real.sameReal(n => Real.raw(Real.of(f))(Real.raw(Real.of(g))(n)), n => f(g(n)))
+        exact additiveCompose(Real.raw(Real.of(f)), Real.raw(Real.of(g)))(rf, rg)
+        exact additiveCompose(f, g)(h, i)
+        apply closeTrans(
+            n => Real.raw(Real.of(f))(Real.raw(Real.of(g))(n)),
+            n => f(Real.raw(Real.of(g))(n)),
+            n => f(g(n)),
+        )
+        exact closeLeft(Real.raw(Real.of(f)), f, Real.raw(Real.of(g)))(p)
+        exact closeRight(f, Real.raw(Real.of(g)), g)(h, q)
+    }
+
+    theorem wholeIs(a : Int) : Real.fromInt(a) = Real.of(n => a * n) by { rfl }
+
+    // Each real is the class of a map that adds up to a bounded error.
+
+    theorem shape(x : Real) : exists f : Int -> Int, additive(f) and x = Real.of(f) by {
+        exists Real.raw(x)
+        constructor
+        { exact Real.rawAdditive(x) }
+        symm
+        exact Real.made(x)
+    }
+
+    theorem addComm(x y : Real) : x + y = y + x by {
+        let (f, hf) := Real.shape(x)
+        let (g, hg) := Real.shape(y)
+        rw [
+            hf.right,
+            hg.right,
+            Real.addOf(f, g)(hf.left, hg.left),
+            Real.addOf(g, f)(hg.left, hf.left),
+        ]
+        apply Real.sameReal(n => f(n) + g(n), n => g(n) + f(n))
+        exact additiveSum(f, g)(hf.left, hg.left)
+        exact additiveSum(g, f)(hg.left, hf.left)
+        exists 0
+        intro n
+        constructor; arith; arith
+    }
+
+    theorem timesComm(x y : Real) : x * y = y * x by {
+        let (f, hf) := Real.shape(x)
+        let (g, hg) := Real.shape(y)
+        rw [
+            hf.right,
+            hg.right,
+            Real.timesOf(f, g)(hf.left, hg.left),
+            Real.timesOf(g, f)(hg.left, hf.left),
+        ]
+        apply Real.sameReal(n => f(g(n)), n => g(f(n)))
+        exact additiveCompose(f, g)(hf.left, hg.left)
+        exact additiveCompose(g, f)(hg.left, hf.left)
+        exact closeCommute(f, g)(hf.left, hg.left)
+    }
+
+    theorem addAssoc(x y z : Real) : x + y + z = x + (y + z) by {
+        let (f, hf) := Real.shape(x)
+        let (g, hg) := Real.shape(y)
+        let (k, hk) := Real.shape(z)
+        have fg := additiveSum(f, g)(hf.left, hg.left)
+        have gk := additiveSum(g, k)(hg.left, hk.left)
+        rw [
+            hf.right,
+            hg.right,
+            hk.right,
+            Real.addOf(f, g)(hf.left, hg.left),
+            Real.addOf(g, k)(hg.left, hk.left),
+        ]
+        rw [
+            Real.addOf(n => f(n) + g(n), k)(fg, hk.left),
+            Real.addOf(f, n => g(n) + k(n))(hf.left, gk),
+        ]
+        apply Real.sameReal(n => f(n) + g(n) + k(n), n => f(n) + (g(n) + k(n)))
+        exact additiveSum(n => f(n) + g(n), k)(fg, hk.left)
+        exact additiveSum(f, n => g(n) + k(n))(hf.left, gk)
+        exists 0
+        intro n
+        constructor; arith; arith
+    }
+
+    theorem timesAssoc(x y z : Real) : x * y * z = x * (y * z) by {
+        let (f, hf) := Real.shape(x)
+        let (g, hg) := Real.shape(y)
+        let (k, hk) := Real.shape(z)
+        have fg := additiveCompose(f, g)(hf.left, hg.left)
+        have gk := additiveCompose(g, k)(hg.left, hk.left)
+        rw [
+            hf.right,
+            hg.right,
+            hk.right,
+            Real.timesOf(f, g)(hf.left, hg.left),
+            Real.timesOf(g, k)(hg.left, hk.left),
+        ]
+        rw [Real.timesOf(n => f(g(n)), k)(fg, hk.left), Real.timesOf(f, n => g(k(n)))(hf.left, gk)]
+        rfl
+    }
+
+    theorem zeroAdd(x : Real) : Real.fromInt(0) + x = x by {
+        let (f, hf) := Real.shape(x)
+        rw [hf.right]
+        have e : Real.fromInt(0) + Real.of(f) = Real.of(n => 0 * n + f(n)) by {
+            exact Real.addOf(n => 0 * n, f)(additiveMap(0), hf.left)
+        }
+        rw [e]
+        apply Real.sameReal(n => 0 * n + f(n), f)
+        exact additiveSum(n => 0 * n, f)(additiveMap(0), hf.left)
+        exact hf.left
+        exists 0
+        intro n
+        constructor; arith; arith
+    }
+
+    theorem addNegate(x : Real) : x + -x = Real.fromInt(0) by {
+        let (f, hf) := Real.shape(x)
+        have nf := additiveNegate(f)(hf.left)
+        rw [hf.right, Real.negateOf(f)(hf.left), Real.addOf(f, n => -f(n))(hf.left, nf)]
+        rw [Real.wholeIs(0)]
+        apply Real.sameReal(n => f(n) + -f(n), n => 0 * n)
+        exact additiveSum(f, n => -f(n))(hf.left, nf)
+        exact additiveMap(0)
+        exists 0
+        intro n
+        constructor; arith; arith
+    }
+
+    theorem oneTimes(x : Real) : Real.fromInt(1) * x = x by {
+        let (f, hf) := Real.shape(x)
+        rw [hf.right]
+        have e : Real.fromInt(1) * Real.of(f) = Real.of(n => 1 * f(n)) by {
+            exact Real.timesOf(n => 1 * n, f)(additiveMap(1), hf.left)
+        }
+        rw [e]
+        apply Real.sameReal(n => 1 * f(n), f)
+        exact additiveCompose(n => 1 * n, f)(additiveMap(1), hf.left)
+        exact hf.left
+        exists 0
+        intro n
+        constructor; arith; arith
+    }
+
+    theorem distribute(x y z : Real) : (x + y) * z = x * z + y * z by {
+        let (f, hf) := Real.shape(x)
+        let (g, hg) := Real.shape(y)
+        let (k, hk) := Real.shape(z)
+        have fg := additiveSum(f, g)(hf.left, hg.left)
+        have fk := additiveCompose(f, k)(hf.left, hk.left)
+        have gk := additiveCompose(g, k)(hg.left, hk.left)
+        rw [
+            hf.right,
+            hg.right,
+            hk.right,
+            Real.addOf(f, g)(hf.left, hg.left),
+            Real.timesOf(f, k)(hf.left, hk.left),
+            Real.timesOf(g, k)(hg.left, hk.left),
+        ]
+        rw [
+            Real.timesOf(n => f(n) + g(n), k)(fg, hk.left),
+            Real.addOf(n => f(k(n)), n => g(k(n)))(fk, gk),
+        ]
+        rfl
+    }
+
+    theorem atMostOf(
+        f g : Int -> Int,
+        h : additive(f),
+        i : additive(g),
+        j : below(f, g),
+    ) : Real.of(f) <= Real.of(g) by {
+        have p := belowClose(Real.raw(Real.of(f)), f)(Real.rawClose(f)(h))
+        have q :=
+            belowClose(g, Real.raw(Real.of(g)))(
+                closeSymm(Real.raw(Real.of(g)), g)(Real.rawClose(g)(i)),
+            )
+        have r := belowTrans(Real.raw(Real.of(f)), f, g)(p, j)
+        exact belowTrans(Real.raw(Real.of(f)), g, Real.raw(Real.of(g)))(r, q)
+    }
+
+    theorem belowOf(
+        f g : Int -> Int,
+        h : additive(f),
+        i : additive(g),
+        j : Real.of(f) <= Real.of(g),
+    ) : below(f, g) by {
+        have p :=
+            belowClose(f, Real.raw(Real.of(f)))(
+                closeSymm(Real.raw(Real.of(f)), f)(Real.rawClose(f)(h)),
+            )
+        have q := belowClose(Real.raw(Real.of(g)), g)(Real.rawClose(g)(i))
+        have r := belowTrans(f, Real.raw(Real.of(f)), Real.raw(Real.of(g)))(p, j)
+        exact belowTrans(f, Real.raw(Real.of(g)), g)(r, q)
+    }
+
+    theorem atMostTrans(x y z : Real, h : x <= y, i : y <= z) : x <= z by {
+        exact belowTrans(Real.raw(x), Real.raw(y), Real.raw(z))(h, i)
+    }
+
+    theorem atMostTotal(x y : Real) : x <= y or y <= x by {
+        exact belowTotal(Real.raw(x), Real.raw(y))(Real.rawAdditive(x), Real.rawAdditive(y))
+    }
+
+    theorem atMostBoth(x y : Real, h : x <= y, i : y <= x) : x = y by {
+        have c :=
+            belowBoth(Real.raw(x), Real.raw(y))(Real.rawAdditive(x), Real.rawAdditive(y), h, i)
+        have e :=
+            Real.sameReal(Real.raw(x), Real.raw(y))(Real.rawAdditive(x), Real.rawAdditive(y), c)
+        rw [Real.made(x), Real.made(y)] at e
+        exact e
+    }
+
+    theorem belowAdd(f g k : Int -> Int, h : below(f, g)) : below(
+        n => f(n) + k(n),
+        n => g(n) + k(n),
+    ) by {
+        let (c, hc) := h
+        exists c
+        intro n pos
+        have p := hc(n)(pos)
+        arith
+    }
+
+    theorem addAtMost(x y z : Real, h : x <= y) : x + z <= y + z by {
+        apply Real.atMostOf(
+            n => Real.raw(x)(n) + Real.raw(z)(n),
+            n => Real.raw(y)(n) + Real.raw(z)(n),
+        )
+        exact additiveSum(Real.raw(x), Real.raw(z))(Real.rawAdditive(x), Real.rawAdditive(z))
+        exact additiveSum(Real.raw(y), Real.raw(z))(Real.rawAdditive(y), Real.rawAdditive(z))
+        exact Real.belowAdd(Real.raw(x), Real.raw(y), Real.raw(z))(h)
+    }
+
+    theorem belowZeroMap(f : Int -> Int, h : below(n => 0 * n, f)) : below(n => 0, f) by {
+        let (c, hc) := h
+        exists c
+        intro n pos
+        have p := hc(n)(pos)
+        arith
+    }
+
+    theorem zeroMapBelow(f : Int -> Int, h : below(n => 0, f)) : below(n => 0 * n, f) by {
+        let (c, hc) := h
+        exists c
+        intro n pos
+        have p := hc(n)(pos)
+        arith
+    }
+
+    theorem timesNonnegative(
+        x y : Real,
+        h : Real.fromInt(0) <= x,
+        i : Real.fromInt(0) <= y,
+    ) : Real.fromInt(0) <= x * y by {
+        let (f, hf) := Real.shape(x)
+        let (g, hg) := Real.shape(y)
+        rw [hf.right] at h
+        rw [hg.right] at i
+        rw [hf.right, hg.right, Real.timesOf(f, g)(hf.left, hg.left)]
+        have p := Real.belowZeroMap(f)(Real.belowOf(n => 0 * n, f)(additiveMap(0), hf.left, h))
+        have q := Real.belowZeroMap(g)(Real.belowOf(n => 0 * n, g)(additiveMap(0), hg.left, i))
+        have r := Real.zeroMapBelow(n => f(g(n)))(timesPositive(f, g)(hf.left, hg.left, p, q))
+        exact Real.atMostOf(n => 0 * n, n => f(g(n)))(
+            additiveMap(0),
+            additiveCompose(f, g)(hf.left, hg.left),
+            r,
+        )
+    }
+
+    theorem hasInverse(x : Real, h : x != Real.fromInt(0)) : exists y : Real, x * y =
+        Real.fromInt(1) by {
+            let (f, hf) := Real.shape(x)
+            have far : not close(f, n => 0) by {
+                intro c
+                apply h
+                rw [hf.right]
+                apply Real.sameReal(f, n => 0 * n)
+                exact hf.left
+                exact additiveMap(0)
+                let (b, hb) := c
+                exists b
+                intro n
+                have p := hb(n)
+                constructor; arith; arith
+            }
+            have t := turnedAdditive(f)(hf.left, far)
+            exists Real.of(n => turned(f, n))
+            rw [hf.right, Real.timesOf(f, n => turned(f, n))(hf.left, t)]
+            apply Real.sameReal(n => f(turned(f, n)), n => 1 * n)
+            exact additiveCompose(f, n => turned(f, n))(hf.left, t)
+            exact additiveMap(1)
+            exact turnedInverse(f)(hf.left, far)
+        }
+
+    theorem wholeAdd(a b : Int) : Real.fromInt(a) + Real.fromInt(b) = Real.fromInt(a + b) by {
+        have e : Real.fromInt(a) + Real.fromInt(b) = Real.of(n => a * n + b * n) by {
+            exact Real.addOf(n => a * n, n => b * n)(additiveMap(a), additiveMap(b))
+        }
+        rw [e]
+        apply Real.sameReal(n => a * n + b * n, n => (a + b) * n)
+        exact additiveSum(n => a * n, n => b * n)(additiveMap(a), additiveMap(b))
+        exact additiveMap(a + b)
+        exists 0
+        intro n
+        constructor; arith; arith
+    }
+
+    theorem wholeTimes(a b : Int) : Real.fromInt(a) * Real.fromInt(b) = Real.fromInt(a * b) by {
+        have e : Real.fromInt(a) * Real.fromInt(b) = Real.of(n => a * (b * n)) by {
+            exact Real.timesOf(n => a * n, n => b * n)(additiveMap(a), additiveMap(b))
+        }
+        rw [e]
+        apply Real.sameReal(n => a * (b * n), n => a * b * n)
+        exact additiveCompose(n => a * n, n => b * n)(additiveMap(a), additiveMap(b))
+        exact additiveMap(a * b)
+        exists 0
+        intro n
+        constructor; arith; arith
+    }
+
+    theorem wholeNegate(a : Int) : -Real.fromInt(a) = Real.fromInt(-a) by {
+        have e : -Real.fromInt(a) = Real.of(n => -(a * n)) by {
+            exact Real.negateOf(n => a * n)(additiveMap(a))
+        }
+        rw [e]
+        apply Real.sameReal(n => -(a * n), n => -a * n)
+        exact additiveNegate(n => a * n)(additiveMap(a))
+        exact additiveMap(-a)
+        exists 0
+        intro n
+        constructor; arith; arith
+    }
+
+    theorem fromAtMost(a b : Int, h : a <= b) : Real.fromInt(a) <= Real.fromInt(b) by {
+        apply Real.atMostOf(n => a * n, n => b * n)
+        exact additiveMap(a)
+        exact additiveMap(b)
+        exists 0
+        intro n pos
+        have p := timesLess(n, a, b)(pos, h)
+        arith
+    }
+
+    theorem fromAtMostBack(a b : Int, h : Real.fromInt(a) <= Real.fromInt(b)) : a <= b by {
+        let (c, hc) := Real.belowOf(n => a * n, n => b * n)(additiveMap(a), additiveMap(b), h)
+        byContra no
+        have q : b + 1 <= a by { arith }
+        have n0 : 0 <= c.abs() + 1 by { arith }
+        have p := hc(c.abs() + 1)(n0)
+        have r := timesLess(c.abs() + 1, b + 1, a)(n0, q)
+        arith
+    }
+
+    theorem subtractIs(a b : Real) : a - b = a + -b by { rfl }
+
+    theorem divideIs(a b : Real) : a / b = a * b.inverse() by { rfl }
+
+    theorem timesInverse(a : Real, h : a != 0) : a * a.inverse() = 1 by {
+        exact chosen(Real.hasInverse(a)(h))
+    }
+
+    theorem powerZero(a : Real) : a ** 0 = 1 by { rfl }
+
+    theorem powerNext(a : Real, n : Nat) : a ** Succ(n) = a * a ** n by { rfl }
+
+    theorem fromAdd(a b : Int) : Real.fromInt(a + b) = Real.fromInt(a) + Real.fromInt(b) by {
+        symm; exact Real.wholeAdd(a, b)
+    }
+
+    theorem fromTimes(a b : Int) : Real.fromInt(a * b) = Real.fromInt(a) * Real.fromInt(b) by {
+        symm; exact Real.wholeTimes(a, b)
+    }
+
+    theorem fromLess(a b : Int, h : a < b) : Real.fromInt(a) < Real.fromInt(b) by {
+        intro no
+        have p := Real.fromAtMostBack(b, a)(no)
+        arith
+    }
+
+    theorem absExists(x : Real) : exists y : Real, (0 <= x -> y = x) and (x <= 0 -> y = -x) by {
+        byCases h : 0 <= x
+        {
+            exists x
+            constructor
+            { intro p; rfl }
+            intro p
+            have z := Real.atMostBoth(x, 0)(p, h)
+            rw [z]
+            algebra
+        }
+        {
+            exists -x
+            constructor
+            { intro p; exfalso; exact h(p) }
+            intro p
+            rfl
+        }
+    }
+
+    theorem absSame(a : Real, h : 0 <= a) : a.abs() = a by {
+        exact chosen(Real.absExists(a)).left(h)
+    }
+
+    theorem absNegate(a : Real, h : a <= 0) : a.abs() = -a by {
+        exact chosen(Real.absExists(a)).right(h)
+    }
+
+    // The value of a map at n is n times its real, up to a constant.
+    theorem nearby(
+        f : Int -> Int,
+        h : additive(f),
+    ) : exists c : Int, forall n : Int, Real.fromInt(n) * Real.of(f) <= Real.fromInt(f(n) + c) and
+        Real.fromInt(f(n) - c) <= Real.fromInt(n) * Real.of(f) by {
+            let (c, hc) := multiple(f)(h)
+            exists c
+            intro n
+            have e : Real.fromInt(n) * Real.of(f) = Real.of(m => n * f(m)) by {
+                rw [Real.wholeIs(n), Real.timesOf(m => n * m, f)(additiveMap(n), h)]
+                rfl
+            }
+            have a : additive(m => n * f(m)) by {
+                exact additiveCompose(m => n * m, f)(additiveMap(n), h)
+            }
+            rw [e, Real.wholeIs(f(n) + c), Real.wholeIs(f(n) - c)]
+            constructor
+            {
+                apply Real.atMostOf(m => n * f(m), m => (f(n) + c) * m)
+                exact a
+                exact additiveMap(f(n) + c)
+                exists c * n.abs() + 6 * c
+                intro m pos
+                have p := hc.right(m, n)
+                have q := hc.right(n, m)
+                have r : n * m = m * n by { algebra }
+                have s : m.abs() = m by { arith }
+                rw [r] at q
+                rw [s] at p
+                arith
+            }
+            {
+                apply Real.atMostOf(m => (f(n) - c) * m, m => n * f(m))
+                exact additiveMap(f(n) - c)
+                exact a
+                exists c * n.abs() + 6 * c
+                intro m pos
+                have p := hc.right(m, n)
+                have q := hc.right(n, m)
+                have r : n * m = m * n by { algebra }
+                have s : m.abs() = m by { arith }
+                rw [r] at q
+                rw [s] at p
+                arith
+            }
+        }
+
+    /// Every real number is at most some integer.
+    public theorem archimedes(x : Real) : exists n : Int, x <= Real.fromInt(n) by {
+        let (f, hf) := Real.shape(x)
+        let (c, hc) := Real.nearby(f)(hf.left)
+        exists f(1) + c
+        have p := hc(1).left
+        rw [hf.right]
+        rw [Real.oneTimes(Real.of(f))] at p
+        exact p
+    }
+}
+
+// An integer property that holds somewhere and stops holds at a greatest integer.
+theorem greatestUp(
+    p : Int -> Prop,
+    d : Nat,
+) : forall low : Int, p(low) ->
+    (forall k : Int, p(k) -> k <= low + d) ->
+    exists k : Int, p(k) and forall j : Int, p(j) -> j <= k by {
+        induction d {
+            Zero => {
+                intro low a b
+                exists low
+                constructor
+                { exact a }
+                intro j hj
+                have q := b(j)(hj)
+                arith
+            }
+            Succ(e) ih => {
+                intro low a b
+                byCases more : exists j : Int, p(j) and low + 1 <= j
+                {
+                    let (j, hj) := more
+                    have c : forall k : Int, p(k) -> k <= j + e by {
+                        intro k hk
+                        have q := b(k)(hk)
+                        have r := hj.right
+                        arith
+                    }
+                    exact ih(j)(hj.left, c)
+                }
+                {
+                    exists low
+                    constructor
+                    { exact a }
+                    intro j hj
+                    byContra no
+                    apply more
+                    exists j
+                    constructor
+                    { exact hj }
+                    arith
+                }
+            }
+        }
+    }
+
+theorem greatest(
+    p : Int -> Prop,
+    low high : Int,
+    a : p(low),
+    b : forall k : Int, p(k) -> k <= high,
+) : exists k : Int, p(k) and forall j : Int, p(j) -> j <= k by {
+    have first := b(low)(a)
+    have s : exists d : Nat, high = low + d by { exists (high - low).abs(); arith }
+    let (d, hd) := s
+    have c : forall k : Int, p(k) -> k <= low + d by {
+        intro k hk
+        have q := b(k)(hk)
+        arith
+    }
+    have t := greatestUp(p, d)
+    exact t(low)(a, c)
+}
+
+/// Every real number lies between an integer and the next one.
+public theorem floorExists(
+    x : Real,
+) : exists k : Int, Real.fromInt(k) <= x and x < Real.fromInt(k + 1) by {
+    let (n, hn) := Real.archimedes(x)
+    let (m, hm) := Real.archimedes(-x)
+    have low : Real.fromInt(-m) <= x by { arith }
+    have high : forall k : Int, Real.fromInt(k) <= x -> k <= n by {
+        intro k hk
+        exact Real.fromAtMostBack(k, n)(
+            Real.atMostTrans(Real.fromInt(k), x, Real.fromInt(n))(hk, hn),
+        )
+    }
+    let (k, hk) := greatest(j => Real.fromInt(j) <= x, -m, n)(low, high)
+    exists k
+    constructor
+    { exact hk.left }
+    intro next
+    have q := hk.right(k + 1)(next)
+    arith
+}
+
+/// A number whose multiples all stay under one bound is not positive.
+public theorem boundedMultiples(
+    u : Real,
+    c : Int,
+    h : forall n : Int, 1 <= n -> Real.fromInt(n) * u <= Real.fromInt(c),
+) : u <= 0 by {
+    byContra no
+    have pos : 0 < u by { arith }
+    let (n, hn) := Real.archimedes(1 / u)
+    have one : 1 <= Real.fromInt(n) * u by {
+        have a : 0 <= (Real.fromInt(n) - 1 / u) * u by { arith }
+        have b : 1 / u * u = 1 by { arith }
+        arith
+    }
+    have n1 : 1 <= n by {
+        byContra small
+        have a : n <= 0 by { arith }
+        have b := Real.fromAtMost(n, 0)(a)
+        have c : 0 <= -Real.fromInt(n) * u by { arith }
+        arith
+    }
+    have size : 1 <= n * (c.abs() + 1) by { smt }
+    have big := h(n * (c.abs() + 1))(size)
+    rw [Real.fromTimes(n, c.abs() + 1)] at big
+    have positive : 0 <= c.abs() + 1 by { arith }
+    have wide := Real.fromAtMost(0, c.abs() + 1)(positive)
+    have grow : 0 <= Real.fromInt(c.abs() + 1) * (Real.fromInt(n) * u - 1) by { arith }
+    have over : c < c.abs() + 1 by { arith }
+    have last := Real.fromLess(c, c.abs() + 1)(over)
+    arith
+}
+
+// Whether k is at most n times some member of the set.
+function reached(s : Real -> Prop, n k : Int) : Prop =
+    exists x : Real, s(x) and Real.fromInt(k) <= Real.fromInt(n) * x
+
+// The greatest such k, for n from 1 up.
+function top(s : Real -> Prop, n : Int) : Int =
+    choose k : Int, reached(s, n, k) and forall j : Int, reached(s, n, j) -> j <= k
+
+theorem topExists(
+    s : Real -> Prop,
+    a b : Real,
+    member : s(a),
+    bound : forall x : Real, s(x) -> x <= b,
+    n : Int,
+    h : 1 <= n,
+) : exists k : Int, reached(s, n, k) and forall j : Int, reached(s, n, j) -> j <= k by {
+    let (low, hl) := floorExists(Real.fromInt(n) * a)
+    let (high, hh) := Real.archimedes(Real.fromInt(n) * b)
+    have some : reached(s, n, low) by {
+        exists a
+        constructor
+        { exact member }
+        exact hl.left
+    }
+    have n1 := Real.fromAtMost(1, n)(h)
+    have under : forall k : Int, reached(s, n, k) -> k <= high by {
+        intro k hk
+        let (x, hx) := hk
+        have q := bound(x)(hx.left)
+        have r : 0 <= Real.fromInt(n) * (b - x) by { arith }
+        have t := hx.right
+        have u : Real.fromInt(k) <= Real.fromInt(high) by { arith }
+        exact Real.fromAtMostBack(k, high)(u)
+    }
+    exact greatest(k => reached(s, n, k), low, high)(some, under)
+}
+
+theorem topIs(
+    s : Real -> Prop,
+    a b : Real,
+    member : s(a),
+    bound : forall x : Real, s(x) -> x <= b,
+    n : Int,
+    h : 1 <= n,
+) : reached(s, n, top(s, n)) and forall j : Int, reached(s, n, j) -> j <= top(s, n) by {
+    exact chosen(topExists(s, a, b, n)(member, bound, h))
+}
+
+// Every multiple of a member is less than the next integer after the top.
+theorem underTop(
+    s : Real -> Prop,
+    a b x : Real,
+    member : s(a),
+    bound : forall x : Real, s(x) -> x <= b,
+    own : s(x),
+    n : Int,
+    h : 1 <= n,
+) : Real.fromInt(n) * x < Real.fromInt(top(s, n) + 1) by {
+    let (k, hk) := floorExists(Real.fromInt(n) * x)
+    have r : reached(s, n, k) by {
+        exists x
+        constructor
+        { exact own }
+        exact hk.left
+    }
+    have t := topIs(s, a, b, n)(member, bound, h)
+    have u := t.right(k)(r)
+    have v : k + 1 <= top(s, n) + 1 by { arith }
+    have w := Real.fromAtMost(k + 1, top(s, n) + 1)(v)
+    have z := hk.right
+    arith
+}
+
+theorem topAdds(
+    s : Real -> Prop,
+    a b : Real,
+    member : s(a),
+    bound : forall x : Real, s(x) -> x <= b,
+    m n : Int,
+    hm : 1 <= m,
+    hn : 1 <= n,
+) : top(s, m) + top(s, n) <= top(s, m + n) and top(s, m + n) <= top(s, m) + top(s, n) + 1 by {
+    have both : 1 <= m + n by { arith }
+    have tm := topIs(s, a, b, m)(member, bound, hm)
+    have tn := topIs(s, a, b, n)(member, bound, hn)
+    have t := topIs(s, a, b, m + n)(member, bound, both)
+    have m1 := Real.fromAtMost(1, m)(hm)
+    have n1 := Real.fromAtMost(1, n)(hn)
+    constructor
+    {
+        let (x, hx) := tm.left
+        let (y, hy) := tn.left
+        have p := hx.right
+        have q := hy.right
+        have r : reached(s, m + n, top(s, m) + top(s, n)) by {
+            have total := Real.atMostTotal(x, y)
+            cases total {
+                Left(e) => {
+                    exists y
+                    constructor
+                    { exact hy.left }
+                    have g : 0 <= Real.fromInt(m) * (y - x) by { arith }
+                    rw [Real.fromAdd(m, n), Real.fromAdd(top(s, m), top(s, n))]
+                    arith
+                }
+                Right(e) => {
+                    exists x
+                    constructor
+                    { exact hx.left }
+                    have g : 0 <= Real.fromInt(n) * (x - y) by { arith }
+                    rw [Real.fromAdd(m, n), Real.fromAdd(top(s, m), top(s, n))]
+                    arith
+                }
+            }
+        }
+        exact t.right(top(s, m) + top(s, n))(r)
+    }
+    {
+        let (z, hz) := t.left
+        have p := hz.right
+        have q := underTop(s, a, b, z, m)(member, bound, hz.left, hm)
+        have r := underTop(s, a, b, z, n)(member, bound, hz.left, hn)
+        rw [Real.fromAdd(m, n)] at p
+        byContra no
+        have over : top(s, m) + 1 + (top(s, n) + 1) <= top(s, m + n) by { arith }
+        have u := Real.fromAtMost(top(s, m) + 1 + (top(s, n) + 1), top(s, m + n))(over)
+        rw [Real.fromAdd(top(s, m) + 1, top(s, n) + 1)] at u
+        arith
+    }
+}
+
+// The same map on every integer: odd, and zero at zero.
+function mirrored(f : Int -> Int, n : Int) : Int =
+    if 1 <= n then f(n) else if n <= -1 then -f(-n) else 0
+
+theorem mirroredUp(f : Int -> Int, n : Int, h : 1 <= n) : mirrored(f, n) = f(n) by {
+    have p : (1 <= n) = true by { arith }
+    rw [mirrored, p]
+    rfl
+}
+
+theorem mirroredOdd(f : Int -> Int, n : Int) : mirrored(f, -n) = -mirrored(f, n) by {
+    rw [mirrored]
+    byCases p : 1 <= n
+    {
+        have q : (1 <= -n) = false by { arith }
+        have r : (-n <= -1) = true by { arith }
+        have s : - -n = n by { arith }
+        rw [p, q, r, s]
+        rfl
+    }
+    byCases t : n <= -1
+    {
+        have q : (1 <= -n) = true by { arith }
+        rw [p, q, t]
+        arith
+    }
+    have q : (1 <= -n) = false by { arith }
+    have r : (-n <= -1) = false by { arith }
+    rw [p, q, r, t]
+    rfl
+}
+
+theorem mirroredAdds(
+    f : Int -> Int,
+    c : Int,
+    h : forall (m n : Int), 1 <= m ->
+        1 <= n -> -c <= f(m + n) - f(m) - f(n) and f(m + n) - f(m) - f(n) <= c,
+) : forall (m n : Int), 1 <= m ->
+    1 <= n ->
+    -c <= mirrored(f, m + n) - mirrored(f, m) - mirrored(f, n) and
+        mirrored(f, m + n) - mirrored(f, m) - mirrored(f, n) <= c by {
+            intro m n hm hn
+            have both : 1 <= m + n by { arith }
+            rw [mirroredUp(f, m)(hm), mirroredUp(f, n)(hn), mirroredUp(f, m + n)(both)]
+            exact h(m, n)(hm, hn)
+        }
+
+// An odd map that adds up on positive integers adds up on all of them.
+theorem oddAdds(
+    g : Int -> Int,
+    c : Int,
+    odd : forall n : Int, g(-n) = -g(n),
+    h : forall (m n : Int), 1 <= m ->
+        1 <= n -> -c <= g(m + n) - g(m) - g(n) and g(m + n) - g(m) - g(n) <= c,
+) : additive(g) by {
+    exists c
+    intro m n
+    have start := h(1, 1)(rfl, rfl)
+    have c0 : 0 <= c by { arith }
+    have zero := odd(0)
+    have om := odd(m)
+    have on := odd(n)
+    have ob := odd(m + n)
+    byCases a : 1 <= m
+    {
+        byCases b : 1 <= n
+        { exact h(m, n)(a, b) }
+        byCases b0 : n == 0
+        {
+            have e : n = 0 by { arith }; have z : m + 0 = m by { arith }; rw [e, z]; constructor; arith; arith
+        }
+        have b1 : 1 <= -n by { arith }
+        byCases s : 1 <= m + n
+        {
+            have t := h(m + n, -n)(s, b1)
+            have e : m + n + -n = m by { arith }
+            rw [e] at t
+            constructor; arith; arith
+        }
+        byCases s0 : m + n == 0
+        {
+            have e : n = -m by { arith }
+            have z : m + -m = 0 by { arith }
+            rw [e, z]
+            constructor; arith; arith
+        }
+        have s1 : 1 <= -(m + n) by { arith }
+        have t := h(m, -(m + n))(a, s1)
+        have e : m + -(m + n) = -n by { arith }
+        rw [e] at t
+        constructor; arith; arith
+    }
+    byCases a0 : m == 0
+    {
+        have e : m = 0 by { arith }; have z : 0 + n = n by { arith }; rw [e, z]; constructor; arith; arith
+    }
+    have a1 : 1 <= -m by { arith }
+    byCases b : 1 <= n
+    {
+        byCases s : 1 <= m + n
+        {
+            have t := h(m + n, -m)(s, a1)
+            have e : m + n + -m = n by { arith }
+            rw [e] at t
+            constructor; arith; arith
+        }
+        byCases s0 : m + n == 0
+        {
+            have e : n = -m by { arith }
+            have z : m + -m = 0 by { arith }
+            rw [e, z]
+            constructor; arith; arith
+        }
+        have s1 : 1 <= -(m + n) by { arith }
+        have t := h(n, -(m + n))(b, s1)
+        have e : n + -(m + n) = -m by { arith }
+        rw [e] at t
+        constructor; arith; arith
+    }
+    byCases b0 : n == 0
+    {
+        have e : n = 0 by { arith }; have z : m + 0 = m by { arith }; rw [e, z]; constructor; arith; arith
+    }
+    have b1 : 1 <= -n by { arith }
+    have t := h(-m, -n)(a1, b1)
+    have e : -m + -n = -(m + n) by { arith }
+    rw [e] at t
+    constructor; arith; arith
+}
+
+theorem mirroredTop(
+    s : Real -> Prop,
+    a b : Real,
+    member : s(a),
+    bound : forall x : Real, s(x) -> x <= b,
+) : additive(n => mirrored(k => top(s, k), n)) by {
+    have adds : forall (m n : Int), 1 <= m ->
+        1 <= n ->
+        -1 <= top(s, m + n) - top(s, m) - top(s, n) and
+            top(s, m + n) - top(s, m) - top(s, n) <= 1 by {
+                intro m n hm hn
+                have t := topAdds(s, a, b, m, n)(member, bound, hm, hn)
+                constructor; arith; arith
+            }
+    have odd : forall n : Int, mirrored(k => top(s, k), -n) = -mirrored(k => top(s, k), n) by {
+        intro n
+        exact mirroredOdd(k => top(s, k), n)
+    }
+    exact oddAdds(n => mirrored(k => top(s, k), n), 1)(odd, mirroredAdds(k => top(s, k), 1)(adds))
+}
+
+/// Whether b is at least every member of the set.
+public function boundsAbove(s : Real -> Prop, b : Real) : Prop = forall x : Real, s(x) -> x <= b
+
+/// Whether b is the least number that is at least every member of the set.
+public function leastBound(s : Real -> Prop, b : Real) : Prop =
+    boundsAbove(s, b) and forall c : Real, boundsAbove(s, c) -> b <= c
+
+/// The real numbers are complete: a set with a member and an upper bound has a
+/// least upper bound.
+public theorem complete(
+    s : Real -> Prop,
+    some : exists a : Real, s(a),
+    above : exists b : Real, boundsAbove(s, b),
+) : exists b : Real, leastBound(s, b) by {
+    let (a, member) := some
+    let (b, bound) := above
+    rw [boundsAbove] at bound
+    have adds := mirroredTop(s, a, b)(member, bound)
+    let (c, hc) := Real.nearby(n => mirrored(k => top(s, k), n))(adds)
+    exists Real.of(n => mirrored(k => top(s, k), n))
+    rw [leastBound]
+    constructor
+    {
+        rw [boundsAbove]
+        intro x own
+        have small : forall n : Int, 1 <= n ->
+            Real.fromInt(n) * (x - Real.of(n => mirrored(k => top(s, k), n))) <=
+                Real.fromInt(c + 1) by {
+                    intro n hn
+                    have u := underTop(s, a, b, x, n)(member, bound, own, hn)
+                    have v := hc(n).right
+                    rw [mirroredUp(k => top(s, k), n)(hn)] at v
+                    rw [Real.fromAdd(top(s, n), 1)] at u
+                    have w : Real.fromInt(top(s, n) - c) =
+                        Real.fromInt(top(s, n)) - Real.fromInt(c) by { arith }
+                    rw [Real.fromAdd(c, 1)]
+                    arith
+                }
+        have t := boundedMultiples(x - Real.of(n => mirrored(k => top(s, k), n)), c + 1)(small)
+        arith
+    }
+    {
+        intro d upper
+        rw [boundsAbove] at upper
+        have small : forall n : Int, 1 <= n ->
+            Real.fromInt(n) * (Real.of(n => mirrored(k => top(s, k), n)) - d) <= Real.fromInt(c) by {
+                intro n hn
+                have t := topIs(s, a, b, n)(member, bound, hn)
+                let (x, hx) := t.left
+                have p := upper(x)(hx.left)
+                have n1 := Real.fromAtMost(1, n)(hn)
+                have g : 0 <= Real.fromInt(n) * (d - x) by { arith }
+                have q := hx.right
+                have v := hc(n).left
+                rw [mirroredUp(k => top(s, k), n)(hn), Real.fromAdd(top(s, n), c)] at v
+                arith
+            }
+        have t := boundedMultiples(Real.of(n => mirrored(k => top(s, k), n)) - d, c)(small)
+        arith
+    }
+}

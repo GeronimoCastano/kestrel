@@ -989,7 +989,7 @@ impl Prover<'_> {
 }
 
 impl Kernel<'_> {
-    fn theory(&mut self) -> &mut Theory {
+    pub(super) fn theory(&mut self) -> &mut Theory {
         Arc::make_mut(&mut self.record.theory)
     }
 
@@ -2584,6 +2584,25 @@ impl Kernel<'_> {
             }
         }
         theorem.fact = Some(fact);
+    }
+
+    /// Records a theorem of the library without its proof.
+    pub(super) fn carry(
+        &mut self,
+        id: &DeclarationId,
+        name: &str,
+        theorem: &mut Theorem,
+        ctx: &Context,
+    ) {
+        let fact = constant_name(id, name);
+        let recorded = self.theorem_claim(theorem, ctx).and_then(|whole| {
+            let (params, claim, ..) = whole;
+            self.theory().carry(&fact, params, claim)
+        });
+        match recorded {
+            Ok(()) => theorem.fact = Some(fact),
+            Err(why) => theorem.unchecked = Some(why),
+        }
     }
 
     #[allow(clippy::type_complexity)]

@@ -33,6 +33,36 @@ print(z2Plus(Z2.Zero, Z2.One))  // One
 | `times(a, b) : Element` | Multiplication. |
 | `negate(a) : Element` | The additive inverse. |
 
+### `CommutativeRing`
+
+A type that proves the laws of `+`, `-` and `*` can use the tactic `algebra`.
+
+| Member | Meaning |
+|---|---|
+| `add`, `subtract`, `multiply`, `negate` | The operators `+`, `-`, `*` and the sign. |
+| `fromInt(n) : Self` | The value of a whole number. `2 * x` in a proof means `T.fromInt(2) * x`. |
+| `power(n) : Self` | `x ** n` for a `Nat` exponent. |
+
+The trait asks for these laws: `addAssoc`, `addComm`, `zeroAdd`, `addNegate`,
+`subtractIs`, `timesAssoc`, `timesComm`, `oneTimes`, `distribute`, `fromAdd`,
+`fromTimes`, `powerZero` and `powerNext`. It proves others from them, such as
+`addCancel`, `zeroTimes`, `powerSum` and `powerTimes`.
+
+### `OrderedField`
+
+A `CommutativeRing` with division and an order. A type that proves its laws can
+use the tactic `arith`. `Real` in [std.real](real.md) is one.
+
+| Member | Meaning |
+|---|---|
+| `atMost(other) : Prop` | `a <= b`. `a < b` means `not b <= a`. |
+| `divide(other)`, `inverse()` | `a / b` is `a * b.inverse()`. |
+| `abs()` | The size of the number. |
+
+Its laws are `atMostTrans`, `atMostTotal`, `atMostBoth`, `addAtMost`,
+`timesNonnegative`, `divideIs`, `timesInverse`, `fromAtMost`, `fromLess`,
+`absSame` and `absNegate`.
+
 ## The example: integers modulo two
 
 | Name | Meaning |

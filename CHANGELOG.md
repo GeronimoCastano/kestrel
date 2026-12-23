@@ -37,6 +37,24 @@ bumps the minor number.
 - Proofs read a list with a spread, such as `[y, ..rest]`.
 - A theorem parameter can state a fact about an earlier one: `h : p(3)` or `h : even(n)`.
   Before, it was read as a type.
+- `std.real` holds the exact real numbers for proofs, built without an axiom: their laws,
+  the archimedean property and least upper bounds. The `std.real` that 0.11.0 removed was
+  a module over `double`; this one cannot run.
+- `CommutativeRing` and `OrderedField` in `std.algebra` list the laws of numbers. A type
+  that proves them can use `algebra` and `arith`, with literals, `/`, `**` and `abs()`.
+- `quotient Name = Base by relation { ... }` makes a type whose equality is a relation that
+  you prove to be symmetric and transitive. `choose x : T, P(x)` names a value with a
+  property, and `chosen(h)` proves the property. Both exist in proofs only.
+- A statement can say `forall x ∈ s, P`, `exists x ∈ s, P`, `forall m n : Int, P` and
+  `exists unique x : T, P`. `iff` works beside `↔`.
+- `calc` chains `<`, `<=` and `iff` as well as `=`.
+- `t(a, b)(h)` cites a theorem with proofs of its premises, `by { ... }` can stand where a
+  proof is expected, and `byCases h : P` splits on a proposition.
+- A `Nat` stands where a proof or a function that returns `Prop` expects an `Int`.
+- Mathlib has limits, sequences, continuity and derivatives over `Real`, up to
+  Bolzano-Weierstrass, Cauchy's criterion, the intermediate value theorem and the chain rule.
+- Imported files whose proofs all checked are not proved again until they, their imports or
+  the compiler change. `--trusted` proves everything.
 - Numbers in proofs have no size limit, so `2 ** 100 > 2 ** 99` has a proof.
 - `process.run(["git", "commit", "-m", message])` runs a program without a shell, so each
   argument arrives unchanged. `process.run(text)` still uses the shell.

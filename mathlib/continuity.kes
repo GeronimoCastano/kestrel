@@ -1,0 +1,379 @@
+// Limits of functions, continuity and the intermediate value theorem.
+
+import limits.{absTimes, converges, reciprocalLimit}
+import std.real.{Real, boundsAbove, complete, leastBound}
+
+/// `f(x)` comes as close to `l` as asked when x comes close to `c` but is not `c`.
+public function limitAt(f : Real -> Real, l c : Real) : Prop =
+    forall e : Real, 0 < e ->
+        exists d : Real, 0 < d and forall x : Real, x != c ->
+        (x - c).abs() < d -> (f(x) - l).abs() < e
+
+public function continuousAt(f : Real -> Real, c : Real) : Prop =
+    forall e : Real, 0 < e ->
+        exists d : Real, 0 < d and forall x : Real, (x - c).abs() < d -> (f(x) - f(c)).abs() < e
+
+public function continuous(f : Real -> Real) : Prop = forall c : Real, continuousAt(f, c)
+
+/// The smaller of two positive distances.
+theorem bothNear(d r : Real, h : 0 < d, i : 0 < r) : exists s : Real, 0 < s and s <= d and s <= r by {
+    byCases less : d <= r
+    { exists d; arith }
+    { exists r; arith }
+}
+
+public theorem continuousAtLimit(
+    f : Real -> Real,
+    c : Real,
+) : continuousAt(f, c) iff limitAt(f, f(c), c) by {
+    constructor
+    {
+        intro h e pos
+        let (d, (up, hd)) := h(e)(pos)
+        exists d
+        constructor
+        exact up
+        intro x other near
+        exact hd(x)(near)
+    }
+    intro h e pos
+    let (d, (up, hd)) := h(e)(pos)
+    exists d
+    constructor
+    exact up
+    intro x near
+    byCases same : x = c
+    { rw [same]; arith }
+    { exact hd(x)(same, near) }
+}
+
+public theorem constantContinuous(k : Real) : continuous(x => k) by {
+    intro c e pos
+    exists 1
+    constructor
+    arith
+    intro x near
+    arith
+}
+
+public theorem identityContinuous() : continuous(x => x) by {
+    intro c e pos
+    exists e
+    constructor
+    exact pos
+    intro x near
+    exact near
+}
+
+public theorem sumLimitAt(
+    f g : Real -> Real,
+    l m c : Real,
+    h : limitAt(f, l, c),
+    i : limitAt(g, m, c),
+) : limitAt(x => f(x) + g(x), l + m, c) by {
+    intro e pos
+    let (d, (up, hd)) := h(e / 2)(
+        by { arith },
+    )
+    let (r, (vp, hr)) := i(e / 2)(
+        by { arith },
+    )
+    let (s, ((ps, sd), sr)) := bothNear(d, r)(up, vp)
+    exists s
+    constructor
+    exact ps
+    intro x other near
+    have p := hd(x)(
+        other,
+        by { arith },
+    )
+    have q := hr(x)(
+        other,
+        by { arith },
+    )
+    arith
+}
+
+theorem scaled(k x e : Real, h : 0 < k, i : x < e / (2 * k)) : k * x < e / 2 by {
+    have p : 0 < k * (e / (2 * k) - x) by { arith }
+    have q : k * (e / (2 * k)) = e / 2 by { arith }
+    arith
+}
+
+theorem productClose(
+    a b l m e : Real,
+    pos : 0 < e,
+    h : (a - l).abs() < 1,
+    i : (a - l).abs() < e / (2 * (m.abs() + 1)),
+    j : (b - m).abs() < e / (2 * (l.abs() + 1)),
+) : (a * b - l * m).abs() < e by {
+    have first : (a * b - l * m).abs() <= (a * (b - m)).abs() + (m * (a - l)).abs() by { arith }
+    have p : (a * (b - m)).abs() = a.abs() * (b - m).abs() by { exact absTimes(a, b - m) }
+    have q : (m * (a - l)).abs() = m.abs() * (a - l).abs() by { exact absTimes(m, a - l) }
+    have small : a.abs() < l.abs() + 1 by { arith }
+    have r : a.abs() * (b - m).abs() <= (l.abs() + 1) * (b - m).abs() by {
+        have t : 0 <= (l.abs() + 1 - a.abs()) * (b - m).abs() by { arith }
+        arith
+    }
+    have s : (l.abs() + 1) * (b - m).abs() < e / 2 by {
+        exact scaled(l.abs() + 1, (b - m).abs(), e)(
+            by { arith },
+            j,
+        )
+    }
+    have t : (m.abs() + 1) * (a - l).abs() < e / 2 by {
+        exact scaled(m.abs() + 1, (a - l).abs(), e)(
+            by { arith },
+            i,
+        )
+    }
+    have u : m.abs() * (a - l).abs() <= (m.abs() + 1) * (a - l).abs() by { arith }
+    rw [p, q] at first
+    arith
+}
+
+public theorem productLimitAt(
+    f g : Real -> Real,
+    l m c : Real,
+    h : limitAt(f, l, c),
+    i : limitAt(g, m, c),
+) : limitAt(x => f(x) * g(x), l * m, c) by {
+    intro e pos
+    let (d, (up, hd)) := h(1)(
+        by { arith },
+    )
+    let (r, (vp, hr)) := h(e / (2 * (m.abs() + 1)))(
+        by { arith },
+    )
+    let (t, (wp, ht)) := i(e / (2 * (l.abs() + 1)))(
+        by { arith },
+    )
+    let (s, ((ps, sd), sr)) := bothNear(d, r)(up, vp)
+    let (u, ((pu, us), ut)) := bothNear(s, t)(ps, wp)
+    exists u
+    constructor
+    exact pu
+    intro x other near
+    apply productClose(f(x), g(x), l, m, e)
+    exact pos
+    exact hd(x)(
+        other,
+        by { arith },
+    )
+    exact hr(x)(
+        other,
+        by { arith },
+    )
+    exact ht(x)(
+        other,
+        by { arith },
+    )
+}
+
+public theorem scaleLimitAt(
+    f : Real -> Real,
+    l c k : Real,
+    h : limitAt(f, l, c),
+) : limitAt(x => k * f(x), k * l, c) by {
+    have fixed : limitAt(x => k, k, c) by {
+        intro e pos; exists 1; constructor; arith; intro x other near; arith
+    }
+    exact productLimitAt(x => k, f, k, l, c)(fixed, h)
+}
+
+public theorem sumContinuous(
+    f g : Real -> Real,
+    h : continuous(f),
+    i : continuous(g),
+) : continuous(x => f(x) + g(x)) by {
+    intro c
+    let (there, back) := continuousAtLimit(x => f(x) + g(x), c)
+    let (first, no) := continuousAtLimit(f, c)
+    let (second, non) := continuousAtLimit(g, c)
+    apply back
+    exact sumLimitAt(f, g, f(c), g(c), c)(first(h(c)), second(i(c)))
+}
+
+public theorem productContinuous(
+    f g : Real -> Real,
+    h : continuous(f),
+    i : continuous(g),
+) : continuous(x => f(x) * g(x)) by {
+    intro c
+    let (there, back) := continuousAtLimit(x => f(x) * g(x), c)
+    let (first, no) := continuousAtLimit(f, c)
+    let (second, non) := continuousAtLimit(g, c)
+    apply back
+    exact productLimitAt(f, g, f(c), g(c), c)(first(h(c)), second(i(c)))
+}
+
+public theorem composeContinuous(
+    f g : Real -> Real,
+    h : continuous(f),
+    i : continuous(g),
+) : continuous(x => f(g(x))) by {
+    intro c e pos
+    let (d, (up, hd)) := h(g(c))(e)(pos)
+    let (r, (vp, hr)) := i(c)(d)(up)
+    exists r
+    constructor
+    exact vp
+    intro x near
+    exact hd(g(x))(hr(x)(near))
+}
+
+/// The powers `x ** n`, by multiplication.
+public theorem powerContinuous(n : Nat) : continuous(x => x ** n) by {
+    induction n {
+        Zero => { exact constantContinuous(1) }
+        Succ(k) ih => {
+            exact productContinuous(x => x, x => x ** k)(identityContinuous(), ih)
+        }
+    }
+}
+
+/// A limit along every sequence that goes to `c` without reaching it.
+public theorem limitAtSequence(
+    f : Real -> Real,
+    l c : Real,
+    x : Nat -> Real,
+    h : limitAt(f, l, c),
+    i : forall n : Nat, x(n) != c,
+    j : converges(x, c),
+) : converges(n => f(x(n)), l) by {
+    intro e pos
+    let (d, (up, hd)) := h(e)(pos)
+    let (n, hn) := j(d)(up)
+    exists n
+    intro k hk
+    exact hd(x(k))(i(k), hn(k)(hk))
+}
+
+/// A point near `c` where f stays away from `l`.
+function farPoint(f : Real -> Real, l c e : Real, n : Nat) : Real =
+    choose x : Real, x != c and (x - c).abs() < 1 / Real.fromInt(n + 1) and e <= (f(x) - l).abs()
+
+public theorem limitAtFromSequences(
+    f : Real -> Real,
+    l c : Real,
+    h : forall x : Nat ->
+        Real, (forall n : Nat, x(n) != c) -> converges(x, c) -> converges(n => f(x(n)), l),
+) : limitAt(f, l, c) by {
+    intro e pos
+    byContra none
+    have some : forall n : Nat, exists x : Real, x != c and
+        (x - c).abs() < 1 / Real.fromInt(n + 1) and e <= (f(x) - l).abs() by {
+            intro n
+            byContra no
+            apply none
+            exists 1 / Real.fromInt(n + 1)
+            constructor
+            {
+                have up : 0 < Real.fromInt(n + 1) by { arith }; arith
+            }
+            intro x other near
+            byContra far
+            apply no
+            exists x
+            constructor
+            constructor
+            exact other
+            exact near
+            arith
+        }
+    have points : forall n : Nat, farPoint(f, l, c, e, n) != c and
+        (farPoint(f, l, c, e, n) - c).abs() < 1 / Real.fromInt(n + 1) and
+        e <= (f(farPoint(f, l, c, e, n)) - l).abs() by {
+            intro n
+            exact chosen(some(n))
+        }
+    have goes : converges(n => farPoint(f, l, c, e, n), c) by {
+        intro r up
+        let (n, hn) := reciprocalLimit()(r)(up)
+        exists n
+        intro k hk
+        have p := hn(k)(hk)
+        have q := points(k)
+        arith
+    }
+    have other : forall n : Nat, farPoint(f, l, c, e, n) != c by {
+        intro n; have q := points(n); exact q.left.left
+    }
+    let (n, hn) := h(n => farPoint(f, l, c, e, n))(other, goes)(e)(pos)
+    have p := hn(n)(
+        by { arith },
+    )
+    have q := points(n)
+    arith
+}
+
+/// The intermediate value theorem.
+public theorem intermediateValue(
+    f : Real -> Real,
+    a b : Real,
+    h : continuous(f),
+    i : a < b,
+    j : f(a) < 0,
+    k : 0 < f(b),
+) : exists c : Real, a < c and c < b and f(c) = 0 by {
+    have full : exists x : Real, a <= x and x <= b and f(x) < 0 by {
+        exists a; constructor; arith; exact j
+    }
+    have upper : exists c : Real, boundsAbove(x => a <= x and x <= b and f(x) < 0, c) by {
+        exists b
+        intro x hx
+        arith
+    }
+    let (c, (above, least)) := complete(x => a <= x and x <= b and f(x) < 0)(full, upper)
+    have low : a <= c by { apply above(a); constructor; arith; exact j }
+    have high : c <= b by { apply least(b); intro x hx; arith }
+    have zero : f(c) = 0 by {
+        byContra no
+        byCases down : f(c) < 0
+        {
+            let (d, (up, hd)) := h(c)(-f(c))(
+                by { arith },
+            )
+            have under : c < b by {
+                byContra far; have same : c = b by { arith }; rw [same] at down; arith
+            }
+            let (s, ((ps, sd), sb)) := bothNear(d, b - c)(
+                up,
+                by { arith },
+            )
+            have p := hd(c + s / 2)(
+                by { arith },
+            )
+            have q := above(c + s / 2)(
+                by { constructor; arith; arith },
+            )
+            arith
+        }
+        {
+            let (d, (up, hd)) := h(c)(f(c))(
+                by { arith },
+            )
+            have bound : boundsAbove(x => a <= x and x <= b and f(x) < 0, c - d / 2) by {
+                intro x hx
+                byContra far
+                have p := above(x)(hx)
+                have q := hd(x)(
+                    by { arith },
+                )
+                arith
+            }
+            have p := least(c - d / 2)(bound)
+            arith
+        }
+    }
+    exists c
+    constructor
+    constructor
+    {
+        byContra far; have same : c = a by { arith }; rw [same] at zero; arith
+    }
+    {
+        byContra far; have same : c = b by { arith }; rw [same] at zero; arith
+    }
+    exact zero
+}

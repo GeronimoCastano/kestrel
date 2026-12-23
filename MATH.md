@@ -408,14 +408,14 @@ Lean users expect.
 | `intros` | Repeats `intro` with generated names until the goal is not a quantifier or implication. |
 | `exact p` | Closes the goal with the proof term `p`, checked by the kernel. `p` may be a projection such as `h.left`. |
 | `assumption` | Closes the goal with a hypothesis of the same proposition. |
-| `apply thm` / `apply h` | Matches a theorem's conclusion against the goal and makes its premises new goals. Arguments may be explicit: `apply addZeroR(n)`. |
+| `apply thm` / `apply h` | Matches a theorem's conclusion against the goal and makes its premises new goals. Arguments may be explicit: `apply addZeroR(n)`. The premises become goals in the order in which the theorem lists them. |
 | `ext` | Proves a set equality `A = B` through the two subset goals `A ⊆ B` and `B ⊆ A`. |
 | `byContra h` | Classical proof by contradiction: assumes `h : not P` and changes the goal `P` to `false`. |
 | `pushNeg` | Pushes negations inward: `not (not P)` becomes `P`, `not (P and Q)` becomes `not P or not Q`, `not (P or Q)` becomes `not P and not Q`, and negations move through `->`, `forall` and `exists`. |
 | `constructor` | Splits `P and Q` into two goals, or `P ↔ Q` into the two implications; closes `true`. |
 | `left` / `right` | Proves one side of `P or Q`. |
 | `exists w` | Proves `exists x, P` with the witness `w`. |
-| `byCases h : c` | Splits the proof on a Bool condition: `h : c = true` in the first goal, `h : c = false` in the second. The condition must have a value. |
+| `byCases h : c` | Splits the proof on a Bool condition: `h : c = true` in the first goal, `h : c = false` in the second. The condition must have a value. With a proposition, as in `byCases h : a <= b` over `Real`, the cases are `h : P` and `h : not P`. |
 | `cases h` | Splits an `and`, `or`, `iff` or `exists` hypothesis. The new names come from the split fact: `cases h3` on an `and` adds `h3l` and `h3r`; `or` gives two goals, one with `h3l` and one with `h3r`; `iff` adds `h3mp` and `h3mpr`; `exists` adds `h3w`. `cases h` still gives `hl`, `hr`, `hmp`/`hmpr` and `hw`. |
 | `cases h { Left(hp) => { ... } Right(hq) => { ... } }` | Proves both sides of an `or`, each with its own name for what holds. |
 | `let (a, b) := h` | Names the two sides of an `and` or an `iff`. For an `exists`, `let (k, hk) := h` names a value `k` that works and the fact `hk` about it. Tuples nest, a longer one takes more parts, as in `let (k, hp, hq) := h`, and `_` skips a part. |
@@ -423,7 +423,7 @@ Lean users expect.
 | `induction n { ... }` | Splits a value and adds one hypothesis per direct recursive field. Write `Succ(k) ih => { ... }` or `Add(a, b) iha ihb => { ... }`. |
 | `induction n generalizing m { ... }` | Lets `ih` hold for every `m`. Each case starts with `intro m`. |
 | `strongInduction n { ... }` | Induction on a Nat whose `ih` holds for every smaller value: `ih(k, p)`, where `p` proves that `k` is smaller. |
-| `calc a = b := p` | Chains equalities, one line for each step. A later line starts with `_ = c := q`. |
+| `calc a = b := p` | Chains steps, one line for each. A later line starts with `_`, as in `_ <= c := q`. Steps may mix `=`, `<` and `<=` (or `>` and `>=`), and the goal must follow from the whole chain. A chain of `iff` steps proves an `iff`. |
 | `simp` / `simp [rules]` | Rewrites with `@simp` theorems, named theorems, local equalities and `↔` facts, then closes the goal. It handles equality goals and logical goals, and closes by a hypothesis when the rewritten goal matches one. A rule written `← h` is used from right to left. |
 | `rw [rules]` | Rewrites the goal with equalities and `↔` facts, without requiring it to close. A rule written `← h` is used from right to left. |
 | `rw [rules] at k` | Rewrites the assumption `k` instead of the goal. `at k, l` rewrites several. |
@@ -438,7 +438,7 @@ Lean users expect.
 | `decide` | Computes a closed proposition. |
 | `trivial` | Tries reflexivity, `true`, a hypothesis and structural conjunction/disjunction. |
 | `algebra` / `algebra [h]` | Proves an equation that follows from the laws of `+`, `-` and `*`, such as `(a + b) * (a + b) = a * a + 2 * a * b + b * b`. It uses an assumption only when you name it. |
-| `arith` / `arith [h]` | Proves `=`, `<`, `<=`, `>`, `>=` and `false` about Nat and Int from the assumptions. |
+| `arith` / `arith [h]` | Proves `=`, `<`, `<=`, `>`, `>=` and `false` about Nat and Int from the assumptions. It also proves them for a type that proves the laws of `OrderedField`, such as `Real`, with `/` and `abs()`. |
 | `auto` / `auto [thm]` | Looks for a short proof: it opens the goal and the facts, applies assumptions and the theorems you name, and tries `arith` and `simp`. `auto?` prints the steps it found, and the editor can write them in place. |
 | `smt` | Proves a goal about whole numbers from the assumptions: `+`, `-`, `*`, `/`, `%`, comparisons, Bool logic and `if`. The proof kernel checks its answer. Z3 is asked only when the built-in arithmetic does not find a proof, and `kestrel check --trusted FILE` lists a result that rests on Z3 alone. It rejects a goal with a counterexample and a Nat subtraction that may go below zero. |
 | `sorry` | Closes the goal with an admitted proof and a warning. |
@@ -605,11 +605,45 @@ sketch. `src/game.rs` holds them, and `src/game.html` is the client.
 | `std.nat` | Structural `plus` and `times`, with checked `plusZeroR`, `plusSuccR` and `timesZeroR`. |
 | `std.func` | `identity`, `compose`, `constant`. |
 | `std.algebra` | `Group` and `Ring` traits, a `Z2Group` instance, finite `Z/2Z`, and checked associativity, identity, inverse and distributivity laws. |
+| `std.real` | The exact real numbers with their laws, the archimedean property and completeness. Proofs only. |
 | `std.complex` | The existing double-precision complex class. |
 | `std.numeric.linalg` | The existing dot, norms, solves, decompositions and matrix operations over `Tensor`. |
 | `std.math` | Scalar functions and the constants `PI` and `E`. |
 
 `testdata/language/math.kes` exercises the first three modules together, with the methods of `Set`.
+
+## Real numbers
+
+`std.real` builds the real numbers from maps `Int -> Int`, with no axiom. `algebra`
+and `arith` work on them, and a whole number in a proof is a `Real` where one is
+expected.
+
+```kestrel
+import std.real.{Real}
+
+theorem twice(x : Real) : 2 * x = x + x by { algebra }
+
+theorem middle(a b : Real, h : a < b) : exists m : Real, a < m and m < b by {
+    exists (a + b) / 2
+    constructor
+    arith
+    arith
+}
+
+theorem triangle(a b : Real) : (a + b).abs() <= a.abs() + b.abs() by { arith }
+```
+
+[mathlib](mathlib/README.md) has limits, continuity and derivatives over `Real`.
+[std.real](docs/std/real.md) lists the theorems that the module exports.
+
+## Checked files
+
+`kestrel check`, `run`, `test` and `build` remember a file whose proofs all
+checked. The next command that imports it skips those proofs while the file, its
+imports and the compiler stay the same. The file you name on the command line is
+always proved again, and so is every file under `kestrel check --trusted`.
+The compiler takes the theorems of `std` as checked, because its own tests prove
+them.
 
 ## Kernel scope
 
@@ -621,8 +655,8 @@ proof objects with `∈`, `⊆`, `∪`, `∩` and `ᶜ`; the runtime hash set's
 `contains` is a separate computation. Functions, tensors, matrices and complex numbers remain values,
 not proof objects yet.
 
-`Real` is IEEE-754 `double`. It is not an exact real number. The game and the
-examples say so instead of pretending otherwise.
+`double` rounds, so it has no laws and proofs do not compute with it. The exact
+real numbers are `Real` in `std.real`. Programs cannot run a `Real`.
 
 A trait can state laws: a `theorem` without a proof, which each class with the
 trait proves. `Laws in traits` in SYNTAX.md has the rules. `Group` and `Ring` in

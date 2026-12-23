@@ -1,0 +1,127 @@
+//! An imported file whose proofs checked is not proved again until something it
+//! depends on changes. A stale or false proof must never pass because of it.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("kestrel-{name}-{}", std::process::id()));
+        fs::create_dir_all(root.join("cache")).unwrap();
+        let project = Self(root);
+        project.write("base.kes", "public function twice(n : Int) : Int = n + n\n");
+        project.write(
+            "facts.kes",
+            "import base.{twice}\npublic theorem doubled(n : Int) : twice(n) = 2 * n by { rw [twice]; arith }\n",
+        );
+        project.write(
+            "main.kes",
+            "import base.{twice}\nimport facts.{doubled}\ntheorem four() : twice(2) = 2 * 2 by { exact doubled(2) }\n",
+        );
+        project
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.0.join(name), text).unwrap();
+    }
+
+    fn check(&self, options: &[&str]) -> (bool, String) {
+        let cache = self.0.join("cache");
+        let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .arg("check")
+            .args(options)
+            .arg("main.kes")
+            .current_dir(&self.0)
+            .env("XDG_CACHE_HOME", &cache)
+            .env("HOME", &cache)
+            .env("LOCALAPPDATA", &cache)
+            .output()
+            .unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&text).into_owned(),
+        )
+    }
+
+    fn marks(&self) -> usize {
+        fn files(folder: &Path) -> usize {
+            let entries = fs::read_dir(folder).unwrap().flatten();
+            entries
+                .map(|entry| match entry.path() {
+                    path if path.is_dir() => files(&path),
+                    _ => 1,
+                })
+                .sum()
+        }
+        files(&self.0.join("cache"))
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_checked_import_leaves_a_mark_and_checks_again_after_an_edit() {
+    let project = Project::new("proof-cache");
+    let first = project.check(&[]);
+    assert!(first.0, "{}", first.1);
+    let marks = project.marks();
+    assert!(marks > 0, "no file was remembered");
+    assert_eq!(project.check(&[]), first);
+    assert_eq!(project.marks(), marks);
+
+    // The proof of `doubled` rests on a file that says something else now.
+    project.write(
+        "base.kes",
+        "public function twice(n : Int) : Int = n + n + 1\n",
+    );
+    let (passed, text) = project.check(&[]);
+    assert!(!passed && text.contains("facts.kes"), "{text}");
+    // A failure is not remembered.
+    let (passed, text) = project.check(&[]);
+    assert!(!passed && text.contains("facts.kes"), "{text}");
+}
+
+#[test]
+fn a_false_theorem_in_an_import_fails_each_time() {
+    let project = Project::new("proof-cache-false");
+    assert!(project.check(&[]).0);
+    project.write(
+        "facts.kes",
+        "import base.{twice}\npublic theorem doubled(n : Int) : twice(n) = 3 * n by { rw [twice]; arith }\n",
+    );
+    for _ in 0..2 {
+        let (passed, text) = project.check(&[]);
+        assert!(!passed && text.contains("facts.kes"), "{text}");
+    }
+}
+
+#[test]
+fn an_admitted_proof_in_an_import_is_reported_each_time() {
+    let project = Project::new("proof-cache-sorry");
+    project.write(
+        "facts.kes",
+        "import base.{twice}\npublic theorem doubled(n : Int) : twice(n) = 2 * n by { sorry }\n",
+    );
+    let first = project.check(&[]);
+    assert_eq!(project.check(&[]), first);
+    let (_, text) = project.check(&["--trusted"]);
+    assert!(text.contains("doubled") && text.contains("four"), "{text}");
+}
+
+#[test]
+fn a_trusted_check_reads_no_mark() {
+    let project = Project::new("proof-cache-trusted");
+    let (passed, text) = project.check(&["--trusted"]);
+    assert!(passed, "{text}");
+    assert_eq!(project.marks(), 0);
+}

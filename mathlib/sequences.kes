@@ -1,0 +1,350 @@
+// Cauchy sequences, monotone convergence and the Bolzano-Weierstrass theorem.
+
+import limits.{
+    absLimit,
+    bounded,
+    boundedStart,
+    cauchy,
+    constantLimit,
+    converges,
+    falling,
+    growing,
+    limitAtLeast,
+    limitAtMost,
+    limitUnique,
+    negateLimit,
+    pickedLater,
+    picks,
+    sameLimit,
+    scaleLimit,
+    squeeze,
+    subsequenceLimit,
+    sumLimit,
+}
+import std.real.{Real, boundsAbove, complete, leastBound}
+
+public theorem convergentCauchy(a : Nat -> Real, l : Real, h : converges(a, l)) : cauchy(a) by {
+    intro e pos
+    let (n, hn) := h(e / 2)(
+        by { arith },
+    )
+    exists n
+    intro j k hj hk
+    have p := hn(j)(hj)
+    have q := hn(k)(hk)
+    arith
+}
+
+/// A growing sequence under a bound converges, to the least of its bounds.
+public theorem growingConverges(
+    a : Nat -> Real,
+    b : Real,
+    h : growing(a),
+    i : forall n : Nat, a(n) <= b,
+) : exists l : Real, converges(a, l) and forall n : Nat, a(n) <= l by {
+    have full : exists x : Real, exists n : Nat, a(n) = x by { exists a(0); exists 0; rfl }
+    have upper : exists c : Real, boundsAbove(x => exists n : Nat, a(n) = x, c) by {
+        exists b
+        intro x hx
+        let (n, hn) := hx
+        rw [← hn]
+        exact i(n)
+    }
+    have top := complete(x => exists n : Nat, a(n) = x)(full, upper)
+    let (l, (above, least)) := top
+    have over : forall n : Nat, a(n) <= l by {
+        intro n
+        apply above(a(n))
+        exists n
+        rfl
+    }
+    exists l
+    constructor
+    {
+        intro e pos
+        have some : exists n : Nat, l - e < a(n) by {
+            byContra none
+            have less : boundsAbove(x => exists n : Nat, a(n) = x, l - e) by {
+                intro x hx
+                let (n, hn) := hx
+                rw [← hn]
+                byContra far
+                apply none
+                exists n
+                arith
+            }
+            have p := least(l - e)(less)
+            arith
+        }
+        let (n, hn) := some
+        exists n
+        intro k hk
+        have p := h(n, k)(hk)
+        have q := over(k)
+        arith
+    }
+    exact over
+}
+
+public theorem fallingConverges(
+    a : Nat -> Real,
+    b : Real,
+    h : falling(a),
+    i : forall n : Nat, b <= a(n),
+) : exists l : Real, converges(a, l) and forall n : Nat, l <= a(n) by {
+    have up : growing(n => -a(n)) by { intro m n hm; have p := h(m, n)(hm); arith }
+    have under : forall n : Nat, -a(n) <= -b by { intro n; have p := i(n); arith }
+    let (l, (hl, over)) := growingConverges(n => -a(n), -b)(up, under)
+    exists - l
+    constructor
+    {
+        intro e pos
+        let (n, hn) := hl(e)(pos)
+        exists n
+        intro k hk
+        have p := hn(k)(hk)
+        arith
+    }
+    intro n
+    have p := over(n)
+    arith
+}
+
+/// `s` applied n times to x.
+public function iterate(s : Nat -> Nat, n x : Nat) : Nat =
+    match n { Zero => x, Succ(k) => s(iterate(s, k, x)) }
+
+/// A sequence of indices that grows at each step picks a subsequence.
+public theorem stepsPick(s : Nat -> Nat, h : forall n : Nat, s(n) < s(Succ(n))) : picks(s) by {
+    intro m n
+    induction n {
+        Zero => { intro less; arith }
+        Succ(k) ih => {
+            intro less
+            have p := h(k)
+            byCases last : m = k
+            { rw [last]; exact p }
+            {
+                have q := ih(
+                    by { arith },
+                ); arith
+            }
+        }
+    }
+}
+
+public theorem iteratePicks(
+    s : Nat -> Nat,
+    x : Nat,
+    h : forall n : Nat, n < s(n),
+) : picks(n => iterate(s, n, x)) by {
+    apply stepsPick(n => iterate(s, n, x))
+    intro n
+    exact h(iterate(s, n, x))
+}
+
+/// The first index from `n` on that has the property, found by `choose`.
+function after(p : Nat -> Prop, n : Nat) : Nat = choose k : Nat, n < k and p(k)
+
+public function often(p : Nat -> Prop) : Prop = forall n : Nat, exists k : Nat, n < k and p(k)
+
+/// A property that holds again and again holds along a subsequence.
+public theorem oftenPicks(
+    p : Nat -> Prop,
+    h : often(p),
+) : exists s : Nat -> Nat, picks(s) and forall n : Nat, p(s(n)) by {
+    have next : forall n : Nat, n < after(p, n) and p(after(p, n)) by {
+        intro n; exact chosen(h(n))
+    }
+    exists n => iterate(m => after(p, m), n, after(p, 0))
+    constructor
+    {
+        apply iteratePicks(m => after(p, m), after(p, 0))
+        intro n
+        have q := next(n)
+        exact q.left
+    }
+    intro n
+    cases n {
+        Zero => { have q := next(0); exact q.right }
+        Succ(k) => { have q := next(iterate(m => after(p, m), k, after(p, 0))); exact q.right }
+    }
+}
+
+/// Every later term is smaller.
+function peak(a : Nat -> Real, n : Nat) : Prop = forall k : Nat, n < k -> a(k) < a(n)
+
+/// A later index with a term that is not smaller, if there is one.
+function rise(a : Nat -> Real, n : Nat) : Nat = choose k : Nat, n < k and a(n) <= a(k)
+
+/// A sequence that grows at each step grows.
+public theorem stepsGrow(a : Nat -> Real, h : forall n : Nat, a(n) <= a(Succ(n))) : growing(a) by {
+    intro m n
+    induction n {
+        Zero => {
+            intro less; have same : m = 0 by { arith }; rw [same]; arith
+        }
+        Succ(k) ih => {
+            intro less
+            have p := h(k)
+            byCases last : m = Succ(k)
+            { rw [last]; arith }
+            {
+                have q := ih(
+                    by { arith },
+                ); arith
+            }
+        }
+    }
+}
+
+/// Every sequence has a subsequence that grows or one that falls.
+public theorem monotonePart(
+    a : Nat -> Real,
+) : exists s : Nat -> Nat, picks(s) and (growing(n => a(s(n))) or falling(n => a(s(n)))) by {
+    byCases many : often(n => peak(a, n))
+    {
+        let (s, (hs, ps)) := oftenPicks(n => peak(a, n))(many)
+        exists s
+        constructor
+        exact hs
+        right
+        intro m n hm
+        byCases same : m = n
+        { rw [same]; arith }
+        {
+            have p := ps(m)
+            have q := p(s(n))(
+                hs(m, n)(
+                    by { arith },
+                ),
+            )
+            arith
+        }
+    }
+    have few : exists n : Nat, forall k : Nat, n < k -> not peak(a, k) by {
+        byContra none
+        apply many
+        intro n
+        byContra no
+        apply none
+        exists n
+        intro k hk top
+        apply no
+        exists k
+        constructor
+        exact hk
+        exact top
+    }
+    let (b, hb) := few
+    have next : forall n : Nat, b < n -> exists k : Nat, n < k and a(n) <= a(k) by {
+        intro n hn
+        byContra no
+        apply hb(n)(hn)
+        intro k hk
+        byContra far
+        apply no
+        exists k
+        constructor
+        exact hk
+        arith
+    }
+    exists n => iterate(m => rise(a, m), n, b + 1)
+    have late : forall n : Nat, b < iterate(m => rise(a, m), n, b + 1) by {
+        intro n
+        induction n {
+            Zero => { arith }
+            Succ(k) ih => {
+                have p := chosen(next(iterate(m => rise(a, m), k, b + 1))(ih))
+                have q : iterate(m => rise(a, m), k, b + 1) <
+                    rise(a, iterate(m => rise(a, m), k, b + 1)) by { exact p.left }
+                arith
+            }
+        }
+    }
+    have step : forall n : Nat, iterate(m => rise(a, m), n, b + 1) <
+            iterate(m => rise(a, m), Succ(n), b + 1) and
+        a(iterate(m => rise(a, m), n, b + 1)) <= a(iterate(m => rise(a, m), Succ(n), b + 1)) by {
+            intro n
+            exact chosen(next(iterate(m => rise(a, m), n, b + 1))(late(n)))
+        }
+    constructor
+    {
+        apply stepsPick(n => iterate(m => rise(a, m), n, b + 1))
+        intro n
+        have p := step(n)
+        exact p.left
+    }
+    left
+    apply stepsGrow(n => a(iterate(m => rise(a, m), n, b + 1)))
+    intro n
+    have p := step(n)
+    exact p.right
+}
+
+public theorem cauchyBounded(a : Nat -> Real, h : cauchy(a)) : bounded(a) by {
+    let (n, hn) := h(1)(
+        by { arith },
+    )
+    let (b, hb) := boundedStart(a, n)
+    exists b.abs() + a(n).abs() + 1
+    intro k
+    byCases early : k < n
+    { have p := hb(k)(early); arith }
+    {
+        have p := hn(n, k)(
+            by { arith },
+            by { arith },
+        ); arith
+    }
+}
+
+/// The Bolzano-Weierstrass theorem.
+public theorem boundedPart(
+    a : Nat -> Real,
+    h : bounded(a),
+) : exists s : Nat -> Nat, picks(s) and exists l : Real, converges(n => a(s(n)), l) by {
+    let (b, hb) := h
+    let (s, (hs, way)) := monotonePart(a)
+    exists s
+    constructor
+    exact hs
+    cases way {
+        Left(up) => {
+            have under : forall n : Nat, a(s(n)) <= b by { intro n; have p := hb(s(n)); arith }
+            let (l, (hl, over)) := growingConverges(n => a(s(n)), b)(up, under)
+            exists l
+            exact hl
+        }
+        Right(down) => {
+            have above : forall n : Nat, -b <= a(s(n)) by { intro n; have p := hb(s(n)); arith }
+            let (l, (hl, over)) := fallingConverges(n => a(s(n)), -b)(down, above)
+            exists l
+            exact hl
+        }
+    }
+}
+
+/// Every Cauchy sequence converges.
+public theorem cauchyConverges(a : Nat -> Real, h : cauchy(a)) : exists l : Real, converges(a, l) by {
+    let (s, (hs, (l, hl))) := boundedPart(a)(cauchyBounded(a)(h))
+    exists l
+    intro e pos
+    let (n, hn) := h(e / 2)(
+        by { arith },
+    )
+    let (m, hm) := hl(e / 2)(
+        by { arith },
+    )
+    exists n
+    intro k hk
+    have late := pickedLater(s, n + m)(hs)
+    have p := hm(n + m)(
+        by { arith },
+    )
+    have q := hn(k, s(n + m))(
+        hk,
+        by { arith },
+    )
+    arith
+}

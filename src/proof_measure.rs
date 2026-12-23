@@ -789,7 +789,7 @@ fn integer_rules(theory: &mut Theory) -> Result<(), String> {
             ];
             let value = |t: &Tm| theory.expose(&whole(t.clone()), &[]);
             let goal = less(value(&x), value(&y));
-            let proof = arith::arith(theory, &goal, &facts, false)?;
+            let proof = arith::arith(theory, &goal, &facts, &[], false)?;
             let proof = compute(less(whole(x.clone()), whole(y.clone())), proof);
             inner.push(take(
                 "n",
@@ -830,7 +830,7 @@ fn integer_rules(theory: &mut Theory) -> Result<(), String> {
     } else {
         more
     };
-    let some = arith::arith(theory, &sign(more), &facts, false)?;
+    let some = arith::arith(theory, &sign(more), &facts, &[], false)?;
     let some = assume(
         "ih",
         sign(length(v("xs"))),
@@ -1229,8 +1229,8 @@ impl Agree<'_> {
                 facts.push((claim, proof));
             }
         }
-        let mut proof = arith::arith_in(self.theory, &goal, &facts, false)
-            .or_else(|_| arith::arith_in(self.theory, &goal, &facts, true))?;
+        let mut proof = arith::arith_in(self.theory, &goal, &facts, &[], false)
+            .or_else(|_| arith::arith_in(self.theory, &goal, &facts, &[], true))?;
         for (ty, within, there) in back.into_iter().rev() {
             proof = Pf::Replace {
                 equation: Box::new(there),

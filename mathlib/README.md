@@ -2,7 +2,8 @@
 
 A checked library of basic mathematics for Kestrel, in the spirit of Mathlib for
 Lean. The kernel checks every theorem; nothing here uses `sorry`, `axiom`,
-`opaque` or `smt`.
+`opaque` or `smt`. The files about limits, series, continuity and derivatives use the exact
+real numbers of [std.real](../docs/std/real.md).
 
 The library also tests the kernel. Each file targets the fragment the kernel can
 check, so a lemma that resists shows exactly where the checker still falls short.
@@ -21,9 +22,14 @@ check, so a lemma that resists shows exactly where the checker still falls short
 | `divisibility.kes` | the named predicate `dvd`, its bounds and order laws, and `prime` | 12 |
 | `instances.kes` | audit instances: `Nat` addition and multiplication monoids, the set lattice | 3 |
 | `z2.kes` | the two-element field Z2: definitions, fourteen ring laws and their conjunction | 15 |
+| `limits.kes` | limits of real sequences: uniqueness, sums, products, inverses, order, squeezing, subsequences | 22 |
+| `sequences.kes` | monotone convergence, Bolzano-Weierstrass, Cauchy sequences | 11 |
+| `series.kes` | partial sums, comparison, absolute convergence, geometric series | 19 |
+| `continuity.kes` | limits of functions, continuity, sums, products, composition, powers, sequences, the intermediate value theorem | 16 |
+| `derivative.kes` | slopes of real functions: sums, products, the chain rule, powers | 17 |
 | `showcase.kes` | acceptance examples that cite the library | examples |
 
-195 theorems and 23 functions. The checker reads the whole library in under three seconds.
+280 theorems and 42 functions.
 
 ## Build and check
 

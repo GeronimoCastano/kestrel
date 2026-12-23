@@ -14,8 +14,8 @@ const KEYWORDS = [
   'extends', 'import', 'as', 'depends', 'if', 'then', 'else', 'match', 'for',
   'in', 'while', 'break', 'continue', 'return', 'scope', 'spawn', 'using',
   'unsafe', 'async', 'await', 'cancel', 'taskReady', 'try', 'propagate',
-  'finally', 'theorem', 'proof', 'by', 'forall', 'exists', 'true', 'false',
-  'this', 'super', 'extend'
+  'finally', 'theorem', 'proof', 'by', 'forall', 'exists', 'iff', 'choose', 'quotient',
+  'true', 'false', 'this', 'super', 'extend'
 ];
 
 const TYPES = [
@@ -52,7 +52,7 @@ const TACTICS = [
     signature: 'apply rule',
     insert: 'apply ${1:theorem}',
     summary: 'Apply a theorem or hypothesis to the goal.',
-    body: '`apply rule` matches the conclusion of `rule` against the goal and leaves its premises as new goals. `rule` may be a hypothesis, a projection such as `h.left`, or a theorem. Pass theorem parameters in order when matching cannot infer them, as in `apply subsetRefl(A)`.',
+    body: '`apply rule` matches the conclusion of `rule` against the goal and leaves its premises as new goals. `rule` may be a hypothesis, a projection such as `h.left`, or a theorem. Premises become goals in the order of the theorem. Pass theorem parameters in order when matching cannot infer them, as in `apply subsetRefl(A)`.',
     example: 'apply subsetRefl'
   },
   {
@@ -106,7 +106,7 @@ const TACTICS = [
     signature: 'byCases h : condition',
     insert: 'byCases ${1:h} : (${2:condition})',
     summary: 'Split the proof on a Bool condition.',
-    body: '`byCases h : c` leaves two goals. The first has `h : c = true` and the second has `h : c = false`. The condition must have a value.',
+    body: '`byCases h : c` leaves two goals. For a Bool `c` that has a value, the first has `h : c = true` and the second `h : c = false`. For a proposition `P` they have `h : P` and `h : not P`.',
     example: 'byCases h : (n > 0)'
   },
   {
@@ -115,8 +115,8 @@ const TACTICS = [
     signature: 'calc a = b := proof',
     insert: 'calc ${1:a} = ${2:b} := ${3:h}\n     _ = ${4:c} := ${5:h2}',
     summary: 'Chain equalities step by step.',
-    body: '`calc` proves an equality through steps. Each line names the next term and its proof, and a later line starts with `_`.',
-    example: 'calc a = b := h1\n     _ = c := h2'
+    body: '`calc` proves a goal through steps. Each line gives the next term and its proof, and a later line starts with `_`. Steps can mix `=`, `<` and `<=`, or all be `iff`.',
+    example: 'calc a < b := h\n    _ <= c := i'
   },
   {
     name: 'simp',
@@ -277,7 +277,7 @@ const TACTICS = [
     signature: 'arith [facts]',
     insert: 'arith',
     summary: 'Prove a comparison between numbers.',
-    body: 'Proves `=`, `<`, `<=`, `>`, `>=` or `false` about Nat and Int from the hypotheses. `arith [h]` uses one more fact.',
+    body: 'Proves `=`, `<`, `<=`, `>`, `>=` or `false` about Nat, Int, Real and any type with the laws of `OrderedField`, from the hypotheses. `arith [h]` uses one more fact.',
     example: 'arith'
   },
   {
@@ -558,7 +558,7 @@ function proofScriptAt(text, offset) {
       // A class or a trait may contain theorems. A law has no proof, so the next
       // declaration ends its header.
       if (word === 'theorem' || word === 'example') header = stack.length === 0 || (stack.length === 1 && container);
-      else if (['class', 'trait', 'record', 'enum', 'extend'].includes(word) && stack.length === 0) {
+      else if (['class', 'trait', 'record', 'enum', 'extend', 'quotient'].includes(word) && stack.length === 0) {
         container = true;
         header = false;
       } else if (word === 'function' || word === 'new') {
@@ -1000,7 +1000,7 @@ function parseDocument(text) {
   const docs = documentationIndex(text);
   const docAt = offset => documentationAt(docs, offset);
   const classes = [];
-  const classPattern = /\b(class|trait|enum|record)\s+([A-Z][A-Za-z0-9_]*)(?:\s*\[[^\]]*\])?(?:\s+extends\s+([A-Z][A-Za-z0-9_]*))?/g;
+  const classPattern = /\b(class|trait|enum|record|quotient)\s+([A-Z][A-Za-z0-9_]*)(?:\s*\[[^\]]*\])?(?:\s+extends\s+([A-Z][A-Za-z0-9_]*))?/g;
   let match;
   while ((match = classPattern.exec(clean)) !== null) {
     const kind = match[1];

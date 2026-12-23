@@ -2,9 +2,10 @@
 //! and equations between polynomials. The search is not trusted. It hands the
 //! kernel a proof made of the laws in `proof_ring.rs`.
 use super::certify::{Evidence, Fields, View, adapt, fields_of, pushed, view};
+use super::field::{Facts, same_number};
 use super::ring::{
-    Blocked, Known, Polynomial, Product, Ring, answer, holds, minus, negated, number, of, opened,
-    plus, positive, settle, times,
+    Blocked, Known, Numbers, Polynomial, Product, Ring, answer, holds, minus, negated, number, of,
+    opened, plus, positive, settle, times,
 };
 use super::rules::{apply, assume, at, call, compute, given, int, rule, symm, take, trans, truth};
 use crate::kernel::{
@@ -20,28 +21,30 @@ const SPLITS: usize = 200;
 
 /// `0 <= term`, with its proof.
 #[derive(Clone)]
-struct Row {
-    term: Tm,
+pub(super) struct Row {
+    pub term: Tm,
     value: Polynomial,
-    proof: Pf,
+    pub proof: Pf,
 }
 
 /// `term = 0`, kept to multiply by other terms.
 #[derive(Clone)]
-struct Zero {
-    term: Tm,
+pub(super) struct Zero {
+    pub term: Tm,
     value: Polynomial,
-    proof: Pf,
+    pub proof: Pf,
 }
 
 #[derive(Clone, Default)]
-struct State {
+pub(super) struct State {
     todo: Vec<(Tm, Pf)>,
     /// Claims that open into cases, or that wait for a test.
-    later: Vec<Later>,
-    known: Known,
-    rows: Vec<Row>,
-    zeros: Vec<Zero>,
+    pub later: Vec<Later>,
+    pub known: Known,
+    pub rows: Vec<Row>,
+    pub zeros: Vec<Zero>,
+    /// What is known about each other type of numbers.
+    pub numbers: BTreeMap<usize, Facts>,
     /// Claims arithmetic cannot read, for a direct contradiction.
     others: Vec<(Tm, Pf)>,
     atoms: Vec<Tm>,
@@ -52,7 +55,7 @@ struct State {
 }
 
 #[derive(Clone)]
-enum Later {
+pub(super) enum Later {
     /// `or a b`.
     Either(Tm, Tm, Pf),
     /// An implication, which gives its conclusion once its premise is shown.
@@ -61,9 +64,13 @@ enum Later {
     Test(Tm, Option<(Tm, Pf)>),
 }
 
-struct Search<'t> {
-    theory: &'t Theory,
-    splits: usize,
+pub(super) struct Search<'t> {
+    pub theory: &'t Theory,
+    /// The types of numbers that the program defines.
+    pub numbers: &'t [Numbers],
+    /// A denominator is being looked at.
+    pub inside: bool,
+    pub splits: usize,
     next: usize,
     nonlinear: bool,
     /// A law about division was missing.
@@ -71,9 +78,17 @@ struct Search<'t> {
 }
 
 /// Proves a goal about numbers from these facts.
-pub(super) fn arith(theory: &Theory, goal: &Tm, facts: &[(Tm, Pf)], nonlinear: bool) -> Evidence {
+pub(super) fn arith(
+    theory: &Theory,
+    goal: &Tm,
+    facts: &[(Tm, Pf)],
+    numbers: &[Numbers],
+    nonlinear: bool,
+) -> Evidence {
     let mut search = Search {
         theory,
+        numbers,
+        inside: false,
         splits: SPLITS,
         next: 0,
         nonlinear,
@@ -88,10 +103,13 @@ pub(super) fn arith_in(
     theory: &mut Arc<Theory>,
     goal: &Tm,
     facts: &[(Tm, Pf)],
+    numbers: &[Numbers],
     nonlinear: bool,
 ) -> Evidence {
     let mut search = Search {
         theory,
+        numbers,
+        inside: false,
         splits: SPLITS,
         next: 0,
         nonlinear,
@@ -102,7 +120,7 @@ pub(super) fn arith_in(
         return found;
     }
     super::ring::with_divisions(Arc::make_mut(theory))?;
-    arith(theory, goal, facts, nonlinear)
+    arith(theory, goal, facts, numbers, nonlinear)
 }
 
 fn test(term: Tm, value: bool) -> Tm {
@@ -110,14 +128,24 @@ fn test(term: Tm, value: bool) -> Tm {
 }
 
 impl Search<'_> {
-    fn name(&mut self, what: &str) -> String {
+    pub fn name(&mut self, what: &str) -> String {
         self.next += 1;
         format!("{what}%{}", self.next)
     }
 
-    fn goal(&mut self, goal: &Tm, facts: Vec<(Tm, Pf)>) -> Evidence {
+    pub fn goal(&mut self, goal: &Tm, facts: Vec<(Tm, Pf)>) -> Evidence {
         let mut facts = facts;
-        match view(self.theory, goal) {
+        let shape = match self.is_order(goal) {
+            true => View::Other,
+            false => view(self.theory, goal),
+        };
+        if let View::Eq(ty, a, b) = &shape
+            && let Some(index) = self.numbers_of(ty)
+            && let Some(proof) = same_number(self.theory, &self.numbers[index], a, b)
+        {
+            return Ok(compute(goal.clone(), proof));
+        }
+        match shape {
             View::All(ty, body) => {
                 let name = self.name("each");
                 let inner = self.goal(&body.open(&Tm::free(&name)), facts)?;
@@ -169,6 +197,9 @@ impl Search<'_> {
         if let Some(done) = self.linear(&state, &state.rows, &state.zeros) {
             return Ok(done);
         }
+        if let Some(done) = self.numbers_clash(&mut state, false) {
+            return Ok(done);
+        }
         for (claim, proof) in &state.others {
             if let View::Not(inner) = view(self.theory, claim)
                 && let Some((_, holds)) = state
@@ -191,6 +222,17 @@ impl Search<'_> {
                 .checked_sub(1)
                 .ok_or("the arithmetic has too many cases")?;
             return self.split(state, position);
+        }
+        if !self.numbers.is_empty() && self.split_size(&mut state, false) {
+            return self.refute(state);
+        }
+        if self.nonlinear && !self.numbers.is_empty() {
+            if let Some(done) = self.numbers_clash(&mut state, true) {
+                return Ok(done);
+            }
+            if self.split_size(&mut state, true) || self.split_sign(&mut state) {
+                return self.refute(state);
+            }
         }
         if self.nonlinear && nonlinear(&state).next().is_some() {
             if let Some(done) = self.products(&mut state) {
@@ -272,6 +314,9 @@ impl Search<'_> {
 
     /// Adds what a claim says. A proof of `false` ends the search.
     fn read(&mut self, state: &mut State, claim: Tm, proof: Pf) -> Result<Option<Pf>, String> {
+        if self.read_order(state, &claim, &proof) {
+            return Ok(None);
+        }
         match view(self.theory, &claim) {
             View::False => return Ok(Some(compute(constant("false"), proof))),
             View::True => {}
@@ -310,6 +355,11 @@ impl Search<'_> {
                 if ty == int() {
                     return self.equation(state, a, b, proof);
                 }
+                if let Some(index) = self.numbers_of(&ty) {
+                    self.add_equal(state, index, (a, b), proof.clone());
+                    state.others.push((claim, proof));
+                    return Ok(None);
+                }
                 let mut fields = Fields {
                     equations: vec![],
                     clash: None,
@@ -336,6 +386,11 @@ impl Search<'_> {
         inner: Tm,
         proof: Pf,
     ) -> Result<Option<Pf>, String> {
+        // `not a < b` is `b <= a` twice denied.
+        if let Some((inner, proof)) = self.twice_denied(&inner, &proof) {
+            state.todo.push((inner, proof));
+            return Ok(None);
+        }
         let View::Eq(ty, a, b) = view(self.theory, &inner) else {
             let (found, equation) = pushed(self.theory, &claim, &mut self.next);
             if found == claim || matches!(view(self.theory, &found), View::Not(_)) {
@@ -350,6 +405,17 @@ impl Search<'_> {
             }
             return Ok(None);
         };
+        if let Some(index) = self.numbers_of(&ty)
+            && self.add_unequal(
+                state,
+                index,
+                (a.clone(), b.clone()),
+                claim.clone(),
+                proof.clone(),
+            )
+        {
+            return Ok(None);
+        }
         if ty == bool_type() {
             // Either side decides the other.
             let (on, other) = if self.theory.case(&a).is_some() {
@@ -448,6 +514,22 @@ impl Search<'_> {
         }
         state.others.push((claim, proof));
         Ok(None)
+    }
+
+    /// `a <= b` from `not not a <= b`.
+    fn twice_denied(&mut self, inner: &Tm, proof: &Pf) -> Option<(Tm, Pf)> {
+        let (head, args) = inner.spine();
+        if !matches!(head, Tm::Const(name, _) if &**name == "not") || !self.is_order(inner) {
+            return None;
+        }
+        let claim = (*args[0]).clone();
+        let name = self.name("twice");
+        let denied = assume(
+            &name,
+            not(claim.clone()),
+            apply(proof.clone(), [given(&name)]),
+        );
+        Some((claim.clone(), rule("contra", vec![], [claim], [denied])))
     }
 
     /// A claim between truth values.
@@ -594,6 +676,7 @@ impl Search<'_> {
     ) -> Result<(Polynomial, super::ring::Equation), Blocked> {
         let mut ring = Ring {
             theory: self.theory,
+            of: Numbers::int(),
             atoms: std::mem::take(&mut state.atoms),
             known: state.known.clone(),
         };
@@ -761,6 +844,7 @@ impl Search<'_> {
     fn normalised(&self, state: &State, sum: &Tm, proof: Pf) -> Option<(Polynomial, Pf)> {
         let mut ring = Ring {
             theory: self.theory,
+            of: Numbers::int(),
             atoms: state.atoms.clone(),
             known: state.known.clone(),
         };
@@ -831,6 +915,7 @@ impl Search<'_> {
         let whole = self.total(sources, plan, zeros, from)?;
         let ring = Ring {
             theory: self.theory,
+            of: Numbers::int(),
             atoms: state.atoms.clone(),
             known: vec![],
         };
@@ -889,6 +974,7 @@ impl Search<'_> {
             for factor in factors.iter().take(60) {
                 let ring = Ring {
                     theory: self.theory,
+                    of: Numbers::int(),
                     atoms: state.atoms.clone(),
                     known: vec![],
                 };

@@ -2254,3 +2254,52 @@ theorem shifts(a b c : Shift) : (a * b) * c = a * (b * c) by { exact Shift.assoc
     assert!(value.contains("A law of `Monoid`."), "{value}");
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn a_quotient_has_definitions_completion_and_hovers() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "week.kes");
+    let text = "function near(a b : Int) : Prop = exists k : Int, a - b = 7 * k
+quotient Week = Int by near {
+    theorem symmetric(a b : Int, h : near(a, b)) : near(b, a) by { let (k, hk) := h; exists -k; arith }
+    theorem transitive(a b c : Int, h : near(a, b), i : near(b, c)) : near(a, c) by { let (k, hk) := h; let (m, hm) := i; exists k + m; arith }
+    theorem inhabited() : exists a : Int, near(a, a) by { exists 0; exists 0; rfl }
+}
+theorem wrap() : Week.of(8) = Week.of(1) by { apply Week.same; exists 1; rfl }
+function half(n : Int) : Int = choose k : Int, n = 2 * k
+theorem small(s : Set[Int], h : forall x ∈ s, x < 3, m : 2 ∈ s) : exists x ∈ s, x < 3 by { exists 2; constructor; exact m; exact h(2)(m) }
+";
+    client.open(&uri, text);
+    let mut ask = |id: u64, method: &str, at: Value| {
+        let params = json!({"textDocument": {"uri": uri}, "position": at});
+        client.request(id, method, params)
+    };
+    let found = ask(2, "textDocument/completion", position(text, "Week.same", 5));
+    let found = labels(&found);
+    for name in ["of", "raw", "same", "made", "back", "related"] {
+        assert!(found.iter().any(|label| label == name), "{name}: {found:?}");
+    }
+    for (id, needle, offset, place) in [
+        (3, "by near", 3, (0, 9)),
+        (4, "Week.of(8)", 0, (1, 9)),
+        (5, "n = 2 * k\n", 8, (7, 38)),
+        (6, "x < 3, m", 0, (8, 39)),
+    ] {
+        let found = ask(
+            id,
+            "textDocument/definition",
+            position(text, needle, offset),
+        );
+        assert_eq!(start(&found["result"][0]), place, "{needle}: {found}");
+    }
+    let hover = ask(7, "textDocument/hover", position(text, "Week.of(8)", 5));
+    let value = hover["result"]["contents"]["value"].as_str().unwrap();
+    // The goal, with no complaint about `Week.same` in the proof below it.
+    assert_eq!(value, "```kestrel\n\u{22a2} Week.of(8) = Week.of(1)\n```");
+    let hover = ask(8, "textDocument/hover", position(text, "quotient Week", 10));
+    let value = hover["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("quotient Week = Int by near"), "{value}");
+    assert_eq!(client.finish(), 0);
+}

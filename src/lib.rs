@@ -26,6 +26,7 @@ pub mod parser;
 pub mod paths;
 mod probability;
 pub mod proof;
+pub mod proof_cache;
 pub mod resolution;
 pub mod resources;
 pub mod scaffold;

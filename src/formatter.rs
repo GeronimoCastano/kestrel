@@ -388,6 +388,10 @@ fn declaration_start(elements: &[Element]) -> bool {
             at += 1;
             continue;
         }
+        if atom.text == "quotient" {
+            // `quotient` is a name everywhere else, as in `quotient - 1`.
+            return matches!(elements.get(at + 1), Some(Element::Atom(name)) if name.text.starts_with(|c: char| c.is_ascii_uppercase()));
+        }
         return matches!(
             atom.text.as_str(),
             "function"
@@ -401,7 +405,6 @@ fn declaration_start(elements: &[Element]) -> bool {
                 | "example"
                 | "axiom"
                 | "opaque"
-                | "quotient"
                 | "infixl"
                 | "infixr"
                 | "infix"
@@ -1281,6 +1284,10 @@ fn value_end(previous: Option<&Prev>) -> bool {
 }
 
 fn is_prefix(value: &str, previous: Option<&Prev>, at_start: bool) -> bool {
+    // The tactic `exists -x` takes a value; no program subtracts from `exists`.
+    if value == "-" && previous.is_some_and(|p| p.text == "exists") {
+        return true;
+    }
     if !matches!(value, "-" | "+" | "!" | "¬" | "&" | "@" | "~") {
         return false;
     }
@@ -1381,6 +1388,7 @@ fn merges(left: &str, right: &str) -> bool {
 fn break_precedence(value: &str) -> Option<u8> {
     Some(match value {
         "=" | ":=" | "=>" | "|>" => 0,
+        "iff" | "↔" => 1,
         "->" | "→" => 2,
         "||" | "??" | "or" | "∨" => 3,
         "&&" | "and" | "∧" => 4,
@@ -1432,7 +1440,6 @@ fn is_space_keyword(value: &str) -> bool {
             | "example"
             | "axiom"
             | "opaque"
-            | "quotient"
             | "import"
             | "public"
             | "private"
@@ -1593,7 +1600,64 @@ fn only_newlines(elements: &[Element]) -> bool {
         .all(|element| matches!(element, Element::Newline))
 }
 
+/// Words that start a tactic.
+const TACTICS: [&str; 36] = [
+    "cases",
+    "induction",
+    "strongInduction",
+    "simp",
+    "rw",
+    "repeat",
+    "try",
+    "skip",
+    "have",
+    "calc",
+    "intro",
+    "intros",
+    "apply",
+    "exact",
+    "constructor",
+    "left",
+    "right",
+    "exists",
+    "trans",
+    "symm",
+    "contradiction",
+    "assumption",
+    "decide",
+    "smt",
+    "arith",
+    "algebra",
+    "auto",
+    "rfl",
+    "byCases",
+    "ext",
+    "byContra",
+    "pushNeg",
+    "exfalso",
+    "trivial",
+    "sorry",
+    "done",
+];
+
+/// Whether these lines start with a tactic, and not with a pattern such as
+/// `left => 1`.
+fn starts_with_tactic(elements: &[Element]) -> bool {
+    let mut rest = elements
+        .iter()
+        .filter(|element| !matches!(element, Element::Newline));
+    match rest.next() {
+        Some(Element::Atom(atom)) if TACTICS.contains(&atom.text.as_str()) => {
+            !matches!(rest.next(), Some(Element::Atom(next)) if next.text == "=>")
+        }
+        _ => false,
+    }
+}
+
 fn is_match_like(group: &Group) -> bool {
+    if starts_with_tactic(&group.children) {
+        return false;
+    }
     let mut arrow = false;
     let mut comma = false;
     for element in &group.children {
@@ -1669,80 +1733,43 @@ fn follows_block_header(previous: Option<&Prev>) -> bool {
 /// on one line, so `Zero => { cases ... }` never breaks between `=>` and `{`.
 fn is_statement_block(group: &Group) -> bool {
     group.children.iter().any(|element| match element {
-        Element::Atom(atom) => matches!(
-            atom.text.as_str(),
-            "let"
-                | "return"
-                | "if"
-                | "when"
-                | "for"
-                | "while"
-                | "match"
-                | "break"
-                | "continue"
-                | "function"
-                | "class"
-                | "trait"
-                | "enum"
-                | "record"
-                | "alias"
-                | "const"
-                | "theorem"
-                | "example"
-                | "axiom"
-                | "public"
-                | "private"
-                | "package"
-                | "static"
-                | "override"
-                | "sealed"
-                | "var"
-                | "final"
-                | "new"
-                | "has"
-                | "invariant"
-                | "type"
-                | "import"
-                | "cases"
-                | "induction"
-                | "strongInduction"
-                | "simp"
-                | "rw"
-                | "repeat"
-                | "try"
-                | "skip"
-                | "have"
-                | "calc"
-                | "intro"
-                | "intros"
-                | "apply"
-                | "exact"
-                | "constructor"
-                | "left"
-                | "right"
-                | "exists"
-                | "trans"
-                | "symm"
-                | "contradiction"
-                | "assumption"
-                | "decide"
-                | "smt"
-                | "arith"
-                | "algebra"
-                | "auto"
-                | "rfl"
-                | "unfold"
-                | "subst"
-                | "clear"
-                | "revert"
-                | "generalize"
-                | "specialize"
-                | "congrArg"
-                | "chosen"
-                | "choose"
-                | "byCases"
-                | "ext"
-        ),
+        Element::Atom(atom) => {
+            matches!(
+                atom.text.as_str(),
+                "let"
+                    | "return"
+                    | "if"
+                    | "when"
+                    | "for"
+                    | "while"
+                    | "match"
+                    | "break"
+                    | "continue"
+                    | "function"
+                    | "class"
+                    | "trait"
+                    | "enum"
+                    | "record"
+                    | "alias"
+                    | "const"
+                    | "theorem"
+                    | "example"
+                    | "axiom"
+                    | "public"
+                    | "private"
+                    | "package"
+                    | "static"
+                    | "override"
+                    | "sealed"
+                    | "var"
+                    | "final"
+                    | "new"
+                    | "has"
+                    | "invariant"
+                    | "type"
+                    | "import"
+            ) || TACTICS.contains(&atom.text.as_str())
+        }
         Element::Group(_) | Element::Newline => false,
     })
 }
@@ -2115,6 +2142,30 @@ mod construct_tests {
             "theorem t(n:Nat) : n = n by {\ninduction n {\nZero => rfl\nSucc(k) ih => rfl\n}\n}\n",
             "theorem t(n : Nat) : n = n by {\n    induction n {\n        Zero => rfl\n        Succ(k) ih => rfl\n    }\n}\n",
         );
+    }
+
+    #[test]
+    fn a_script_with_a_lambda_and_a_comma_keeps_its_lines() {
+        same(
+            "theorem a(p : Nat -> Prop) : p(0) by {\n    have q : forall n : Nat, p(n) by { arith }\n    exists n => n\n    constructor\n}\n",
+            "theorem a(p : Nat -> Prop) : p(0) by {\n    have q : forall n : Nat, p(n) by { arith }\n    exists n => n\n    constructor\n}\n",
+        );
+        same(
+            "function f(n : Int) = match n { left => 1, right => 2 }\n",
+            "function f(n : Int) = match n { left => 1, right => 2 }\n",
+        );
+    }
+
+    #[test]
+    fn a_witness_keeps_its_sign() {
+        let source = "theorem a() : exists k : Int, k < 0 by {\n    exists -1\n    arith\n}\n";
+        same(source, source);
+    }
+
+    #[test]
+    fn quotient_is_a_name_outside_its_declaration() {
+        let source = "function floor(quotient : Int) : Int = if quotient < 0 { quotient - 1 } else { quotient }\n\nquotient Week = Int by near {}\n";
+        same(source, source);
     }
 
     #[test]

@@ -1267,7 +1267,6 @@ fn removed_duplicates_name_what_to_write() {
             "E_MODULE_NOT_FOUND",
             "the methods of Set",
         ),
-        ("import std.real", "E_MODULE_NOT_FOUND", "`std.math`"),
         (
             "let a := \"abc\".substring(0, 1)",
             "E_UNKNOWN_MEMBER",

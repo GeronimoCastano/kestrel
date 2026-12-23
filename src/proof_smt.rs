@@ -224,6 +224,7 @@ impl Encoder<'_> {
             fresh: 0,
             nesting: 0,
             bounded: !self.math,
+            opening: false,
         };
         let reduced = reducer.whnf(original);
         if &reduced != original {

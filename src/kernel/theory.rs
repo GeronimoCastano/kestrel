@@ -587,6 +587,13 @@ impl Theory {
         self.add_fact(name, params, claim, BTreeSet::from([name.into()]))
     }
 
+    /// Accepts a claim of the library inside this compiler. The compiler's own
+    /// tests check the proof of each one, so an import does not do it again.
+    pub fn carry(&mut self, name: &str, params: Vec<Name>, claim: Tm) -> Result<(), Fault> {
+        check::valid_claim(self, &params, &claim)?;
+        self.add_fact(name, params, claim, BTreeSet::new())
+    }
+
     /// Accepts a claim that is part of the logic itself. Private: only the
     /// foundation uses it.
     pub(super) fn postulate(

@@ -139,5 +139,16 @@
       "    cubicBezier(0.32, 0.72, 0.0, 1.0))"
     ],
     "description": "A Kestrel UI eased transition"
+  },
+  "Quotient": {
+    "prefix": "quotient",
+    "body": [
+      "quotient ${1:Name} = ${2:Int} by ${3:relation} {",
+      "    theorem symmetric(a b : ${2:Int}, h : ${3:relation}(a, b)) : ${3:relation}(b, a) by { ${4:sorry} }",
+      "    theorem transitive(a b c : ${2:Int}, h : ${3:relation}(a, b), i : ${3:relation}(b, c)) : ${3:relation}(a, c) by { ${5:sorry} }",
+      "    theorem inhabited() : exists a : ${2:Int}, ${3:relation}(a, a) by { ${0:sorry} }",
+      "}"
+    ],
+    "description": "A type whose equality is a relation"
   }
 }

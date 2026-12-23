@@ -5,7 +5,7 @@ use super::certify::{
     Build, Evidence, Fields, Frame, Part, Prover, Rewrite, Session, adapt, case_types, equal,
     fields_of, known, pushed, suppose, using,
 };
-use super::rules::{apply, at, compute, rule, symm, take, trans};
+use super::rules::{apply, assume, at, compute, given, rule, symm, take, trans};
 use super::*;
 use crate::kernel::{
     Pf,
@@ -211,16 +211,23 @@ impl Kernel<'_> {
     }
 
     /// The induction hypothesis `ctx.conditional` holds under this name, once
-    /// its conditions follow from what is known.
+    /// its conditions follow from what is known. `given` proves the first ones.
     pub(super) fn conditional_evidence(
         &mut self,
+        given: Vec<Evidence>,
         needs: &[Prop],
         statement: &Prop,
         ctx: &Context,
     ) -> Evidence {
         let mut proof = self.held(&conditional_claim(needs, statement), ctx)?;
-        for need in needs {
-            proof = apply(proof, [self.closes(need, ctx)?]);
+        let rest = &needs[given.len()..];
+        for shown in given {
+            proof = apply(proof, [shown?]);
+        }
+        for need in rest {
+            let shown = self.closes(need, ctx);
+            let shown = shown.or_else(|_| self.by_arithmetic(need, ctx, false));
+            proof = apply(proof, [shown?]);
         }
         Ok(proof)
     }
@@ -605,16 +612,41 @@ impl Kernel<'_> {
     ) -> Evidence {
         let target = self.claim(goal, ctx)?;
         let mut facts = vec![];
-        for (_, fact) in &ctx.hyps {
+        // The laws of a type variable have names such as `M.addComm`.
+        for (_, fact) in ctx.hyps.iter().filter(|(name, _)| !name.contains('.')) {
             // An assumption the kernel cannot write is one it does without.
             if let Ok(claim) = self.claim(fact, ctx) {
                 facts.push((claim.clone(), known(&claim)));
             }
         }
+        let mut claims = vec![&target];
+        claims.extend(facts.iter().map(|(claim, _)| claim));
+        let numbers = self.numbers(&claims, ctx);
+        if !numbers.is_empty() {
+            let (of, types): (Vec<_>, Vec<_>) = numbers.into_iter().unzip();
+            let found = self.search_arithmetic(&target, &facts, &of, nonlinear);
+            let numbers = of.into_iter().zip(types).collect::<Vec<_>>();
+            let found = found.and_then(|proof| self.with_laws(&numbers, proof, ctx));
+            if found.is_ok() {
+                return found;
+            }
+        }
+        // A type that is still proving its laws has none to use, and the
+        // integers may be enough.
+        self.search_arithmetic(&target, &facts, &[], nonlinear)
+    }
+
+    fn search_arithmetic(
+        &mut self,
+        target: &Tm,
+        facts: &[(Tm, Pf)],
+        numbers: &[super::ring::Numbers],
+        nonlinear: bool,
+    ) -> Evidence {
         let theory = &mut self.record.theory;
-        super::arith::arith_in(theory, &target, &facts, nonlinear).or_else(|why| {
+        super::arith::arith_in(theory, target, facts, numbers, nonlinear).or_else(|why| {
             // Two objects are equal when their fields are.
-            let certify::View::Eq(ty, a, b) = certify::view(theory, &target) else {
+            let certify::View::Eq(ty, a, b) = certify::view(theory, target) else {
                 return Err(why);
             };
             let mut parts = vec![];
@@ -625,7 +657,7 @@ impl Kernel<'_> {
             let mut equations = vec![];
             for (ty, a, b) in parts {
                 let claim = Tm::eq(ty.clone(), a.clone(), b.clone());
-                let proof = super::arith::arith_in(theory, &claim, &facts, nonlinear)?;
+                let proof = super::arith::arith_in(theory, &claim, facts, numbers, nonlinear)?;
                 equations.push((ty, a, b, proof));
             }
             let proof = certify::equal(theory, &ty, &a, &b, &equations, 0).ok_or(why)?;
@@ -640,7 +672,8 @@ impl Kernel<'_> {
         }
         let mut ctx = ctx.clone();
         // Only the facts that `algebra [h]` cites have no name.
-        ctx.hyps.retain(|(name, _)| name.is_empty());
+        ctx.hyps
+            .retain(|(name, _)| name.is_empty() || name.contains('.'));
         self.by_arithmetic(goal, &ctx, given)
     }
 
@@ -662,8 +695,11 @@ impl Kernel<'_> {
         }))
     }
 
-    /// One equation from a chain of them.
+    /// One equation from a chain of them, or one `iff`.
     pub(super) fn chained(&mut self, links: Vec<(Prop, Evidence)>, ctx: &Context) -> Evidence {
+        if matches!(links.first(), Some((Prop::Iff(..), _))) {
+            return self.chained_iff(links, ctx);
+        }
         let mut whole: Option<(Ty, Tm, Pf)> = None;
         for (claim, proof) in links {
             let Tm::Eq(ty, a, _) = self.claim(&claim, ctx)? else {
@@ -675,6 +711,39 @@ impl Kernel<'_> {
                 Some((ty, a, first)) => {
                     let proof = trans(&ty, &a, first, proof);
                     (ty, a, proof)
+                }
+            });
+        }
+        whole
+            .map(|(_, _, proof)| proof)
+            .ok_or_else(|| "a chain with no lines".into())
+    }
+
+    fn chained_iff(&mut self, links: Vec<(Prop, Evidence)>, ctx: &Context) -> Evidence {
+        let mut whole: Option<(Tm, Tm, Pf)> = None;
+        for (claim, proof) in links {
+            let Prop::Iff(a, b) = &claim else {
+                return Err("an iff that is not one".into());
+            };
+            let (b, c) = (self.claim(a, ctx)?, self.claim(b, ctx)?);
+            let proof = proof?;
+            whole = Some(match whole {
+                None => (b, c, proof),
+                Some((a, _, first)) => {
+                    let ends = |x: &Tm, y: &Tm| [x.clone(), y.clone()];
+                    let side = |name: &str, ends: [Tm; 2], proof: &Pf, from: Pf| {
+                        apply(rule(name, vec![], ends, [proof.clone()]), [from])
+                    };
+                    let there = side("iff.mp", ends(&a, &b), &first, given("one%"));
+                    let there = side("iff.mp", ends(&b, &c), &proof, there);
+                    let back = side("iff.mpr", ends(&b, &c), &proof, given("one%"));
+                    let back = side("iff.mpr", ends(&a, &b), &first, back);
+                    let sides = [
+                        assume("one%", a.clone(), there),
+                        assume("one%", c.clone(), back),
+                    ];
+                    let proof = rule("iff.intro", vec![], ends(&a, &c), sides);
+                    (a, c, proof)
                 }
             });
         }
@@ -880,6 +949,24 @@ impl Kernel<'_> {
             let [yes, no] = both(parts)?;
             let parts = [suppose(&sides[0], yes), suppose(&sides[1], no)];
             Ok(rule("bool.cases", vec![], [value, goal], parts))
+        }))
+    }
+
+    /// `byCases h : P` for a claim that no program computes.
+    pub(super) fn by_either(
+        &mut self,
+        claim: &Prop,
+        goal: &Prop,
+        ctx: &Context,
+    ) -> Result<Build, String> {
+        let yes = self.claim(claim, ctx)?;
+        let no = self.claim(&Prop::Not(Box::new(claim.clone())), ctx)?;
+        let goal = self.claim(goal, ctx)?;
+        Ok(Box::new(move |parts| {
+            let [first, second] = both(parts)?;
+            let either = rule("classical", vec![], [yes.clone()], []);
+            let parts = [either, suppose(&yes, first), suppose(&no, second)];
+            Ok(rule("or.elim", vec![], [yes, no, goal], parts))
         }))
     }
 

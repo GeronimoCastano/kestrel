@@ -517,3 +517,19 @@ assert.ok(law.end < lawText.indexOf('theorem oneTimes'));
 assert.strictEqual(kestrel.proofScriptAt(lawText, lawText.indexOf('rfl')), true);
 assert.strictEqual(kestrel.proofScriptAt(lawText, lawText.indexOf('this.n = n')), false);
 assert.strictEqual(kestrel.proofScriptAt(lawText, lawText.indexOf('let both')), false);
+
+// A quotient is a type with methods, and its laws are proofs.
+const weekText = `quotient Week = Int by near {
+    theorem symmetric(a b : Int, h : near(a, b)) : near(b, a) by { rfl }
+    public function next() : Week = Week.of(Week.raw(this) + 1)
+    public static function first() : Week = Week.of(0)
+}
+let monday := Week.first()
+let tuesday := monday.next()
+let quotient := 7
+let less := quotient - 1
+`;
+const weekModel = kestrel.parseDocument(weekText);
+const weekTypes = Object.fromEntries(infer.inferredBindings(weekText, weekModel).map(item => [item.name, item.type]));
+assert.deepStrictEqual(weekTypes, { monday: 'Week', tuesday: 'Week', quotient: 'Int', less: 'Int' });
+assert.strictEqual(kestrel.proofScriptAt(weekText, weekText.indexOf('rfl')), true);

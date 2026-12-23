@@ -85,6 +85,8 @@ pub struct SourceFile {
     pub(crate) buffer_folder: Option<std::path::PathBuf>,
     pub text: String,
     line_starts: Vec<usize>,
+    /// Whether an earlier run checked these proofs, with the same imports.
+    pub(crate) proved: std::sync::OnceLock<()>,
 }
 
 impl SourceFile {
@@ -112,6 +114,7 @@ impl SourceFile {
             buffer_folder: None,
             text,
             line_starts,
+            proved: Default::default(),
         }
     }
 

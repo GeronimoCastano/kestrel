@@ -537,3 +537,321 @@ fn smt_reads_the_value_of_an_unknown_function_as_a_number() {
         "E_PROOF_SMT_UNSUPPORTED",
     );
 }
+
+#[test]
+fn by_cases_splits_on_any_statement() {
+    good("theorem t(p : Int -> Prop, q : Prop, h : (exists n : Int, p(n)) -> q, i : (forall n : Int, not p(n)) -> q) : q by {
+    byCases some : exists n : Int, p(n)
+    { exact h(some) }
+    { apply i; intro n own; apply some; exists n; exact own }
+}");
+    refuses(
+        "theorem t(p : Int -> Prop) : exists n : Int, p(n) by { byCases some : exists n : Int, p(n); exact some; exact some }",
+        "E_PROOF_MISMATCH",
+    );
+}
+
+#[test]
+fn a_function_name_is_a_value_in_a_claim() {
+    good(
+        "function twice(n : Int) : Int = 2 * n
+function even(n : Int) : Prop = exists k : Int, n = 2 * k
+function decided(p : Int -> Prop) : Prop = forall n : Int, p(n) or not p(n)
+function start(f : Int -> Int) : Int = f(0)
+theorem a() : start(twice) = 0 by { rfl }
+theorem b() : decided(even) by { intro n; auto }",
+    );
+    refuses(
+        "function twice(n : Int) : Int = 2 * n
+function start(f : Int -> Int) : Int = f(1)
+theorem a() : start(twice) = 1 by { rfl }",
+        "E_PROOF_MISMATCH",
+    );
+}
+
+#[test]
+fn auto_proves_the_second_side_where_the_first_fails() {
+    good("theorem t(p q : Prop, h : not p -> q) : p or q by { auto }");
+    refuses("theorem t(p q : Prop) : p or q by { auto }", "E_PROOF_AUTO");
+    refuses(
+        "theorem t(p q : Prop) : (p -> q) or q by { auto }",
+        "E_PROOF_AUTO",
+    );
+}
+
+#[test]
+fn a_rewrite_list_may_start_on_its_own_line() {
+    good(
+        "theorem t(a b c : Int, h : b = a, i : b = c) : a = c by {
+    rw [
+        ← h,
+        i,
+    ]
+    rfl
+}",
+    );
+}
+
+#[test]
+fn a_premise_can_have_its_proof_in_place() {
+    good(
+        "theorem a(p : Int -> Prop, h : forall n : Int, 0 <= n -> p(n), k : Int, i : 3 <= k) : p(k) by {
+    exact h(k)(by { arith })
+}
+theorem b(n : Int, h : 0 < n) : 0 <= n by { arith }
+theorem c(k : Int, i : 3 <= k) : 0 <= k - 1 by {
+    have q := b(k - 1)(by {
+        have r : 2 <= k by { arith }
+        arith
+    })
+    exact q
+}
+theorem d(k : Int, i : 3 <= k) : 0 <= k - 1 { b(k - 1)(by { arith }) }",
+    );
+    let header = "theorem b(n : Int, h : 0 < n) : 0 <= n by { arith }\n";
+    for (line, code) in [
+        ("exact b(k)(by { arith })", "E_PROOF_ARITH"),
+        ("exact b(k)(by { skip })", "E_PROOF_INCOMPLETE"),
+        ("have p := b(k)(by { arith })\n exact p", "E_PROOF_ARITH"),
+    ] {
+        refuses(
+            &format!("{header}theorem t(k : Int) : 0 <= k by {{ {line} }}"),
+            code,
+        );
+    }
+}
+
+#[test]
+fn the_parts_of_a_fact_stay_as_they_are_written() {
+    good(
+        "function size(n : Int) : Int = n * n
+theorem t(a b : Int, p : Prop, h : p iff not (size(a) = b), i : p) : not (size(a) = b) by {
+    let (there, back) := h
+    apply there
+    exact i
+}",
+    );
+}
+
+#[test]
+fn a_premise_may_start_with_a_quantifier_in_parentheses() {
+    good(
+        "theorem t(p : Int -> Prop, q : Prop, h : (forall n : Int, p(n)) -> q, i : forall n : Int, p(n)) : q by { exact h(i) }",
+    );
+}
+
+#[test]
+fn a_quantifier_takes_several_names_a_set_or_exactly_one_value() {
+    good(
+        "theorem a(h : forall m n : Int, m <= n -> 2 * m <= 2 * n) : 2 * 3 <= 2 * 4 by { exact h(3, 4)(by { decide }) }
+theorem b(s : Set[Int], p : Int -> Prop, h : forall x ∈ s, p(x), y : Int, i : y ∈ s) : p(y) by { exact h(y)(i) }
+theorem c(s : Set[Int], p : Int -> Prop, y : Int, i : y ∈ s, j : p(y)) : exists x ∈ s, p(x) by { exists y; constructor; exact i; exact j }
+theorem d() : exists unique x : Int, x + 1 = 3 by {
+    exists 2
+    constructor
+    { decide }
+    intro y h
+    arith
+}
+theorem e(p q : Prop, h : p iff q, i : q) : p by { let (there, back) := h; exact back(i) }
+theorem f(unique : Int) : exists unique : Int, unique = unique by { exists 0; rfl }",
+    );
+    for (source, code) in [
+        (
+            "theorem t(s : Set[Int], p : Int -> Prop, h : forall x ∈ s, p(x)) : p(0) by { exact h(0) }",
+            "E_PROOF_MISMATCH",
+        ),
+        (
+            "theorem t() : exists unique x : Int, 0 <= x by { exists 0; constructor; decide; intro y h; arith }",
+            "E_PROOF_ARITH",
+        ),
+        (
+            "theorem t(s : Int) : forall x ∈ s, x = x by { intro x h; rfl }",
+            "E_PROOF_TYPE",
+        ),
+    ] {
+        refuses(source, code);
+    }
+}
+
+#[test]
+fn arith_matches_a_call_at_equal_numbers() {
+    good(
+        "theorem a(s : Nat -> Int, k : Nat) : s(k + 1) = s(Succ(k)) by { algebra }
+theorem b(s : Nat -> Int, k j : Nat) : s(j + k) = s(k + j) by { arith }
+theorem c(s : Nat -> Int -> Int, k j : Nat, i : Int, h : s(j + k + 1)(2 * i) = 3) : s(1 + (k + j))(i + i) = 3 by { arith }",
+    );
+    refuses(
+        "theorem t(s : Nat -> Int, k j : Nat) : s(j + k) = s(k + j + 1) by { arith }",
+        "E_PROOF_ARITH",
+    );
+    refuses(
+        "theorem t(s : Nat -> Int -> Int, k j : Nat) : s(j)(k) = s(k)(j) by { arith }",
+        "E_PROOF_ARITH",
+    );
+}
+
+#[test]
+fn arith_uses_an_induction_hypothesis_with_its_own_assumption() {
+    good(
+        "function picks(s : Nat -> Nat) : Prop = forall m n : Nat, m < n -> s(m) < s(n)
+theorem a(s : Nat -> Nat, h : picks(s), n : Nat) : n <= s(n) by {
+    induction n {
+        Zero => { arith }
+        Succ(k) ih => { have p := h(k, Succ(k))(by { arith }); arith }
+    }
+}
+theorem b(n : Nat, h : n <= 5) : 2 * n <= n + 5 by {
+    induction n {
+        Zero => { arith }
+        Succ(k) ih => { arith }
+    }
+}",
+    );
+    // The hypothesis holds only where its own assumption does.
+    refuses(
+        "theorem t(f : Nat -> Int, n : Nat, h : n <= 5, i : f(0) = 0) : f(n) = 0 by {
+    induction n {
+        Zero => { exact i }
+        Succ(k) ih => { arith }
+    }
+}",
+        "E_PROOF_ARITH",
+    );
+}
+
+#[test]
+fn apply_stops_at_a_conclusion_that_starts_with_a_quantifier() {
+    good(
+        "function low(f : Int -> Int) : Prop = forall n : Int, 0 <= n -> f(n) <= n
+theorem a(f g : Int -> Int, h : low(f), i : forall n : Int, g(n) = f(n)) : low(g) by {
+    intro n pos
+    rw [i(n)]
+    exact h(n)(pos)
+}
+theorem b(f : Int -> Int, h : low(n => f(n) + 0)) : low(n => 0 + f(n)) by {
+    apply a(n => f(n) + 0, n => 0 + f(n))
+    exact h
+    intro n
+    algebra
+}",
+    );
+}
+
+#[test]
+fn calc_chains_comparisons_and_equivalences() {
+    good(
+        "theorem a(x y z : Int, h : x = y, i : y < z, j : z <= 5) : x < 6 by {
+    calc x = y := h
+    _ < z := i
+    _ <= 5 := j
+    _ < 6 := by { arith }
+}
+theorem b(x y z : Int, h : x > y, i : y >= z) : x >= z by {
+    calc x > y := h
+    _ >= z := i
+}
+theorem c(p q r s : Prop, h : p iff q, i : q iff r, j : r iff s) : p iff s by {
+    calc p iff q := h
+    _ ↔ r := i
+    _ ↔ s := j
+}",
+    );
+    for (goal, lines) in [
+        ("x < z", "x = y := h\n    _ <= z := i"),
+        ("x >= z", "x >= y := by { arith }\n    _ <= z := i"),
+        ("x <= y", "x = y := h\n    _ <= z := i"),
+        ("x <= z", "_ = y := h\n    _ <= z := i"),
+    ] {
+        refuses(
+            &format!(
+                "theorem t(x y z : Int, h : x = y, i : y <= z) : {goal} by {{\n    calc {lines}\n}}"
+            ),
+            "E_PROOF_SHAPE",
+        );
+    }
+    refuses(
+        "theorem t(p q r : Prop, h : p iff q, i : q iff r) : p iff q by {
+    calc p iff q := h
+    _ iff r := i
+}",
+        "E_PROOF_SHAPE",
+    );
+}
+
+#[test]
+fn a_term_in_a_proof_may_hold_a_claim() {
+    good(
+        "theorem least(p : Int -> Prop, h : exists x : Int, p(x)) : exists x : Int, p(x) by { exact h }
+theorem a(f : Int -> Int) : exists x : Int, exists n : Int, f(n) = x by {
+    exact least(x => exists n : Int, f(n) = x)(by { exists f(0); exists 0; rfl })
+}",
+    );
+}
+
+#[test]
+fn a_claim_that_a_function_returns_opens_where_it_is_used() {
+    good(
+        "function top(f : Int -> Int, n : Int) : Prop = forall k : Int, n < k -> f(k) < f(n)
+theorem first(p : Int -> Prop, h : forall n : Int, p(n)) : p(0) by { exact h(0) }
+theorem a(f : Int -> Int, h : forall n : Int, top(f, n)) : f(1) < f(0) by {
+    have p := first(m => top(f, m))(h)
+    exact p(1)(by { arith })
+}
+theorem b(f : Int -> Int, h : forall n : Int, 0 < n -> not top(f, n), i : top(f, 1)) : false by {
+    apply h(1)(by { arith })
+    exact i
+}",
+    );
+}
+
+#[test]
+fn apply_matches_a_named_claim_before_its_body() {
+    let steps = "function growing(f : Nat -> Int) : Prop = forall m n : Nat, m <= n -> f(m) <= f(n)
+theorem steps(f : Nat -> Int, h : forall n : Nat, f(n) <= f(n + 1)) : growing(f) by {
+    intro m n order
+    induction n {
+        Zero => { have p : m = 0 by { arith }; rw [p]; arith }
+        Succ(k) ih => {
+            byCases same : m = Succ(k)
+            { rw [same]; arith }
+            have p := ih(by { arith })
+            have q := h(k)
+            arith
+        }
+    }
+}
+";
+    good(&format!(
+        "{steps}theorem twice() : growing(n => 2 * n) by {{ apply steps; intro n; arith }}\n"
+    ));
+    refuses(
+        &format!(
+            "{steps}theorem back() : growing(n => 0 - n) by {{ apply steps; intro n; arith }}\n"
+        ),
+        "E_PROOF_ARITH",
+    );
+}
+
+#[test]
+fn an_induction_hypothesis_takes_a_proof_of_its_assumption() {
+    let gap = |given: &str| {
+        format!(
+            "theorem gap(m n : Nat, h : m <= n) : exists k : Nat, n = m + k by {{
+    induction n {{
+        Zero => {{ exists 0; arith }}
+        Succ(j) ih => {{
+            byCases last : m = Succ(j)
+            {{ exists 0; arith }}
+            let (k, hk) := ih({given})
+            exists k + 1
+            arith
+        }}
+    }}
+}}
+"
+        )
+    };
+    good(&gap("by { arith }"));
+    refuses(&gap("h"), "E_PROOF_MISMATCH");
+}

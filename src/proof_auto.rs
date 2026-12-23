@@ -55,6 +55,14 @@ impl Kernel<'_> {
         self.defined_prop(goal, ctx, node.span)?;
         let mut ctx = ctx.clone();
         let mut given = vec![];
+        // An induction hypothesis with its own assumptions counts where they hold.
+        for (name, ..) in ctx.conditional.clone() {
+            if let Ok(Some(fact)) = self.conditional(&name, &ctx, node.span) {
+                let proof = self.record.took();
+                given.push(self.by_fact(&fact, proof, &ctx));
+                ctx.hyps.push((String::new(), fact));
+            }
+        }
         for rule in rules {
             let fact = self.infer(rule, &ctx, current)?;
             let proof = self.record.took();
@@ -233,6 +241,13 @@ impl Kernel<'_> {
                     if found.is_some() {
                         return found;
                     }
+                }
+                // Where the first side fails, the second one may use that.
+                let found = self.tried(current, |kernel, current| {
+                    kernel.either(search, &opened, goal, (a, b), ctx, current, choices)
+                });
+                if found.is_some() {
+                    return found;
                 }
             }
             Prop::Exists { name, ty, body } => {
@@ -494,6 +509,37 @@ impl Kernel<'_> {
             }
         }
         None
+    }
+
+    /// Proves `a or b` by proving b where a does not hold.
+    #[allow(clippy::too_many_arguments)]
+    fn either(
+        &mut self,
+        search: &mut Search,
+        opened: &Prop,
+        goal: &Prop,
+        (a, b): (&Prop, &Prop),
+        ctx: &Context,
+        current: &mut Current,
+        choices: usize,
+    ) -> Option<Answer> {
+        let name = self.free_name("h", ctx, goal);
+        let build = self.by_either(a, goal, ctx);
+        let mut yes = ctx.clone();
+        yes.hyps.push((name.clone(), a.clone()));
+        let first = self.by_side(opened, goal, true, &yes);
+        let first = first.and_then(|side| side(vec![self.held(a, &yes)?]));
+        let mut no = ctx.clone();
+        no.hyps.push((name.clone(), Prop::Not(Box::new(a.clone()))));
+        let side = self.by_side(opened, goal, false, &no);
+        let second = self.one(search, side, "right", b, &no, current, choices)?;
+        let mut script = vec![format!("byCases {name} : {a}")];
+        script.extend(braces("", vec!["left".into(), format!("exact {name}")]));
+        script.extend(braces("", second.script));
+        Some(Answer {
+            proof: build.and_then(|build| build(vec![first?, second.proof?])),
+            script,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]

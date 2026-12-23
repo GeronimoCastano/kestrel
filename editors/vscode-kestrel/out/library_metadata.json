@@ -12276,6 +12276,122 @@
       "documentation": ""
     },
     {
+      "name": "add",
+      "signature": "Real.add(other : Real) : Real",
+      "parameters": [
+        "other : Real"
+      ],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "negate",
+      "signature": "Real.negate() : Real",
+      "parameters": [],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "subtract",
+      "signature": "Real.subtract(other : Real) : Real",
+      "parameters": [
+        "other : Real"
+      ],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "multiply",
+      "signature": "Real.multiply(other : Real) : Real",
+      "parameters": [
+        "other : Real"
+      ],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "fromInt",
+      "signature": "Real.fromInt(n : Int) : Real",
+      "parameters": [
+        "n : Int"
+      ],
+      "module": "std.real",
+      "static": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "power",
+      "signature": "Real.power(exponent : Nat) : Real",
+      "parameters": [
+        "exponent : Nat"
+      ],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "inverse",
+      "signature": "Real.inverse() : Real",
+      "parameters": [],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "divide",
+      "signature": "Real.divide(other : Real) : Real",
+      "parameters": [
+        "other : Real"
+      ],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "abs",
+      "signature": "Real.abs() : Real",
+      "parameters": [],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "atMost",
+      "signature": "Real.atMost(other : Real) : Prop",
+      "parameters": [
+        "other : Real"
+      ],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "boundsAbove",
+      "signature": "std.real.boundsAbove(s : Real -> Prop, b : Real) : Prop",
+      "parameters": [
+        "s : Real -> Prop",
+        "b : Real"
+      ],
+      "module": "std.real",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "leastBound",
+      "signature": "std.real.leastBound(s : Real -> Prop, b : Real) : Prop",
+      "parameters": [
+        "s : Real -> Prop",
+        "b : Real"
+      ],
+      "module": "std.real",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "z2Plus",
       "signature": "std.algebra.z2Plus(a : Z2, b : Z2) : Z2",
       "parameters": [
@@ -12369,6 +12485,24 @@
       "module": "std.algebra",
       "gated": true,
       "signature": "class Z2Group",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "CommutativeRing",
+      "type": true,
+      "module": "std.algebra",
+      "gated": true,
+      "signature": "trait CommutativeRing",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "OrderedField",
+      "type": true,
+      "module": "std.algebra",
+      "gated": true,
+      "signature": "trait OrderedField",
       "parameters": [],
       "documentation": ""
     },
@@ -16505,9 +16639,18 @@
       ]
     },
     {
+      "path": "std.real",
+      "names": [
+        "boundsAbove",
+        "leastBound"
+      ]
+    },
+    {
       "path": "std.algebra",
       "names": [
+        "CommutativeRing",
         "Group",
+        "OrderedField",
         "Ring",
         "Z2",
         "Z2Group",

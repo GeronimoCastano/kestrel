@@ -862,6 +862,10 @@ fn type_summary(name: &str, definition: &Definition) -> String {
     if let Some(alias) = &definition.alias {
         return format!("{word} {name} = {alias}");
     }
+    if let Some(quotient) = &definition.quotient {
+        let (base, relation) = (&quotient.base, &quotient.relation.0);
+        return format!("{word} {name} = {base} by {relation}");
+    }
     let mut lines = definition
         .variants
         .iter()

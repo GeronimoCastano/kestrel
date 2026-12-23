@@ -397,5 +397,5 @@ fn mathlib_checks_and_uses_no_trusted_construct() {
         assert!(result.is_ok(), "{}", result.render_diagnostics());
         checked += 1;
     }
-    assert_eq!(checked, 11, "the library has eleven checked files");
+    assert!(checked >= 13, "the library has {checked} checked files");
 }

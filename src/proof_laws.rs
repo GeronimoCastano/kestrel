@@ -299,7 +299,12 @@ impl Kernel<'_> {
     }
 
     /// An operation at the type that a use of the theorem gives its variable.
-    fn operation_at(&self, operation: &Operation, ty: &Type, scope: &Scope) -> Option<Term> {
+    pub(super) fn operation_at(
+        &self,
+        operation: &Operation,
+        ty: &Type,
+        scope: &Scope,
+    ) -> Option<Term> {
         if let Type::Parameter(owner) | Type::Rigid(owner) = ty {
             let name = format!("{owner}.{}", operation.method);
             return scope.get(&name).map(|(_, term, _)| term.clone());

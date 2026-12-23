@@ -21,7 +21,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.collections` | `List`, `Array`, `Map`, `Set`, and the functions that build them. | [documented](collections.md) |
 | `std.memory` | Allocation and the pool behind arrays and strings. | [documented](memory.md) |
 | `std.func` | Function helpers such as `identity`. | [documented](func.md) |
-| `std.algebra` | Traits for algebraic structures: `Group`, `Ring`, order. | [documented](algebra.md) |
+| `std.algebra` | Traits for algebraic structures: `Group`, `Ring`, `CommutativeRing`, `OrderedField`. | [documented](algebra.md) |
 | `std.graph` | Graphs and digraphs: traversals, shortest paths, components, cycles. | [documented](graph.md) |
 | `std.nat` | Natural numbers as structural functions, for proofs by induction. | [documented](nat.md) |
 | `std.test` | Assertions and helpers for `@test`, `@property` and `@bench` functions. | [documented](test.md) |
@@ -56,6 +56,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.math.dual` | Dual numbers, forward-mode derivatives, gradients and Jacobians. | [documented](dual.md) |
 | `std.numeric.ode` | Ordinary differential equations: fixed-step and adaptive solvers, systems, and event stops. | [documented](numeric-ode.md) |
 | `std.random` | Random numbers and seeded generators. | [documented](random.md) |
+| `std.real` | The exact real numbers, for proofs. | [documented](real.md) |
 | `std.complex` | Double-precision complex numbers. | [documented](complex.md) |
 | `std.kesnet` | Autograd, layers, training, convolution. | [documented](kesnet.md) |
 | `std.ml` | Classical models: regression, classification, scaling. | [documented](ml.md) |

@@ -853,7 +853,7 @@ theorem addZeroR(n : Nat) : add(n, Zero) = n {
 - Every proof must establish that its checked arithmetic can succeed. Bounds come before assumptions that evaluate arithmetic; unfolding preserves the work of unused let bindings. The checker reports E_PROOF_UNDEFINED when it cannot establish safety.
 - Proofs may use visible imported pure functions through selective or namespace imports. Private helpers can unfold through those functions. Effects, `mut` parameters, trait-bounded generic functions and unsupported bodies remain opaque. A call to a function with a run-time `requires` needs the condition established, and stands for its success value. A function whose only preconditions are theorem requirements unfolds where the theorems' assumptions hold. Calls in proofs supply every argument positionally.
 - A `public` theorem can be imported and cited: `import facts.{addZeroR}`, or `import facts as f` and `f.addZeroR(n)`. `simp [f.addZeroR]` names an imported rule.
-- `induction n` works while other facts mention `n`, whether they came from a parameter, `intro` or `have`; each use of `ih` must establish those facts at the smaller value. If no branch uses the facts, `ih` holds without them. An assumption also says its own arithmetic succeeds, and each citation must establish that.
+- `induction n` works while other facts mention `n`, whether they came from a parameter, `intro` or `have`; each use of `ih` must establish those facts at the smaller value. Prove them before the use, or pass a proof: `ih(by { arith })`. If no branch uses the facts, `ih` holds without them. An assumption also says its own arithmetic succeeds, and each citation must establish that.
 - A proof cannot use a type that holds a set of itself or a function that takes itself, such as `enum P { Mk(Set[P]) }`, because such a type would prove `false`. The checker reports `E_PROOF_SELF_CONTAINING`. Programs may still use the type.
 - `decide` settles equality only between plain data: numbers, truth values and enum cases built from them. It gives no verdict on two functions, propositions or sets.
 - Theorems use implicit type variables like functions: `theorem appendEnd(xs : Chain[T]) : append(xs, End) = xs { ... }` holds for every `T`, and `appendEnd(nats)` cites it at `Chain[Nat]`.
@@ -876,6 +876,13 @@ each direct recursive field of an `induction` case takes a hypothesis name after
 `let (hp, hq) := h` for an `and` or an `iff`, and
 `cases h { Left(hp) => { ... } Right(hq) => { ... } }` for an `or`.
 `rw [h] at k` rewrites the assumption `k`.
+A citation takes the premises of a theorem in a second list, as in
+`order(a, b)(h)`. A quantifier can name several variables (`forall m n : Int, P`)
+or run over a set (`forall x ∈ s, P`, and `in` works for `∈`), and
+`exists unique x : T, P` says that one value has the property and no other does.
+`byCases h : P` takes a proposition as well as a Bool. `calc` chains `=`, `<` and
+`<=`, or steps that are all `iff`. A `Nat` stands where a proof or a function that
+returns `Prop` expects an `Int`.
 Five words look for a proof themselves: `algebra` proves an equation from the
 laws of `+` and `*`, `arith` proves `=`, `<` and `<=` between numbers from the
 facts around the goal, `decide` computes a goal without variables, `simp`
@@ -940,6 +947,49 @@ theorem atLeastOne(n : Nat) : digits(n) >= 1 by {
 - `decreases` states the number when the compiler finds none, or for the reader. It is a Nat or an Int over the parameters, and it follows `requires` and `ensures`. The kernel checks it, and `E_DECREASES` reports a clause that it cannot confirm.
 - The clause has no effect on the running program. A function that no proof uses needs none.
 - `rw [f]` replaces the first call of `f` in the goal by the body of `f`. `simp [f]` does so for each call whose tests the facts decide. A call on known values computes by itself.
+
+## Types equal by a relation
+
+`quotient` makes a type from another one and a relation. Two values are equal in
+the new type when the relation holds between them.
+
+```kestrel
+function near(a b : Int) : Prop = exists k : Int, a - b = 7 * k
+
+quotient Week = Int by near {
+    theorem symmetric(a b : Int, h : near(a, b)) : near(b, a) by {
+        let (k, hk) := h
+        exists -k
+        arith
+    }
+    theorem transitive(a b c : Int, h : near(a, b), i : near(b, c)) : near(a, c) by {
+        let (k, hk) := h
+        let (m, hm) := i
+        exists k + m
+        arith
+    }
+    theorem inhabited() : exists a : Int, near(a, a) by { exists 0; exists 0; rfl }
+}
+
+theorem wrap() : Week.of(8) = Week.of(1) by { apply Week.same; exists 1; rfl }
+```
+
+- The block proves that the relation is symmetric and transitive, and that it holds somewhere. `E_QUOTIENT_LAW` reports a block that leaves one out.
+- `Week.of(a)` is the value that `a` stands for, and `Week.raw(w)` is an `Int` that stands for `w`.
+- Four theorems come with the type: `Week.related` and `Week.back` go from the new type to the relation, `Week.same` proves that two values are equal, and `Week.made(w)` says that `Week.of(Week.raw(w)) = w`.
+- The relation must be a function with a name. The block can hold methods, operators, traits and more theorems.
+- A quotient exists in proofs only, so a program that runs one does not compile.
+
+`choose x : T, P(x)` names a value with a property, and `chosen(h)` proves the
+property from a proof that some value has it.
+
+```kestrel
+function half(n : Int) : Int = choose k : Int, n = 2 * k
+
+theorem halfWorks(n : Int, h : exists k : Int, n = 2 * k) : n = 2 * half(n) by { exact chosen(h) }
+```
+
+- `choose` runs nowhere. Without a proof for `chosen`, nothing is known about the value.
 
 ## Lists with a known length
 

@@ -1,0 +1,438 @@
+// Limits of sequences of real numbers. A sequence is a function from Nat.
+
+import std.real.{Real, boundsAbove, complete, leastBound}
+
+/// The terms of `a` come as close to `limit` as asked, from some index on.
+public function converges(a : Nat -> Real, limit : Real) : Prop =
+    forall e : Real, 0 < e -> exists n : Nat, forall k : Nat, n <= k -> (a(k) - limit).abs() < e
+
+/// The terms of `a` come as close to each other as asked, from some index on.
+public function cauchy(a : Nat -> Real) : Prop =
+    forall e : Real, 0 < e ->
+        exists n : Nat, forall j k : Nat, n <= j -> n <= k -> (a(j) - a(k)).abs() < e
+
+/// Every term lies between `-b` and `b`, for one `b`.
+public function bounded(a : Nat -> Real) : Prop = exists b : Real, forall n : Nat, a(n).abs() <= b
+
+/// Later terms are not smaller.
+public function growing(a : Nat -> Real) : Prop = forall m n : Nat, m <= n -> a(m) <= a(n)
+
+/// Later terms are not larger.
+public function falling(a : Nat -> Real) : Prop = forall m n : Nat, m <= n -> a(n) <= a(m)
+
+/// `s` picks later and later indices, so `n => a(s(n))` is a subsequence of `a`.
+public function picks(s : Nat -> Nat) : Prop = forall m n : Nat, m < n -> s(m) < s(n)
+
+public theorem constantLimit(
+    a : Nat -> Real,
+    c : Real,
+    h : forall n : Nat, a(n) = c,
+) : converges(a, c) by {
+    intro e pos
+    exists 0
+    intro k hk
+    rw [h(k)]
+    arith
+}
+
+public theorem sameLimit(
+    a b : Nat -> Real,
+    l : Real,
+    h : converges(a, l),
+    i : forall n : Nat, b(n) = a(n),
+) : converges(b, l) by {
+    intro e pos
+    let (n, hn) := h(e)(pos)
+    exists n
+    intro k hk
+    rw [i(k)]
+    exact hn(k)(hk)
+}
+
+public theorem sumLimit(
+    a b : Nat -> Real,
+    l m : Real,
+    h : converges(a, l),
+    i : converges(b, m),
+) : converges(n => a(n) + b(n), l + m) by {
+    intro e pos
+    let (n, hn) := h(e / 2)(
+        by { arith },
+    )
+    let (k, hk) := i(e / 2)(
+        by { arith },
+    )
+    exists n + k
+    intro j hj
+    have p := hn(j)(
+        by { arith },
+    )
+    have q := hk(j)(
+        by { arith },
+    )
+    arith
+}
+
+public theorem scaleLimit(
+    a : Nat -> Real,
+    l c : Real,
+    h : converges(a, l),
+) : converges(n => c * a(n), c * l) by {
+    intro e pos
+    have size : 0 < c.abs() + 1 by { arith }
+    have small : 0 < e / (c.abs() + 1) by { arith }
+    let (n, hn) := h(e / (c.abs() + 1))(small)
+    exists n
+    intro k hk
+    have p := hn(k)(hk)
+    have q : (c * a(k) - c * l).abs() = c.abs() * (a(k) - l).abs() by {
+        have r : c * a(k) - c * l = c * (a(k) - l) by { algebra }
+        rw [r]
+        arith
+    }
+    rw [q]
+    have r : (c.abs() + 1) * (a(k) - l).abs() < e by {
+        have s : (c.abs() + 1) * (e / (c.abs() + 1)) = e by { arith }
+        have t : 0 < (c.abs() + 1) * (e / (c.abs() + 1) - (a(k) - l).abs()) by { arith }
+        arith
+    }
+    arith
+}
+
+public theorem negateLimit(
+    a : Nat -> Real,
+    l : Real,
+    h : converges(a, l),
+) : converges(n => -a(n), -l) by {
+    intro e pos
+    let (n, hn) := h(e)(pos)
+    exists n
+    intro k hk
+    have p := hn(k)(hk)
+    arith
+}
+
+public theorem absLimit(
+    a : Nat -> Real,
+    l : Real,
+    h : converges(a, l),
+) : converges(n => a(n).abs(), l.abs()) by {
+    intro e pos
+    let (n, hn) := h(e)(pos)
+    exists n
+    intro k hk
+    have p := hn(k)(hk)
+    arith
+}
+
+public theorem limitUnique(
+    a : Nat -> Real,
+    l m : Real,
+    h : converges(a, l),
+    i : converges(a, m),
+) : l = m by {
+    byContra apart
+    have pos : 0 < (l - m).abs() by { arith }
+    let (n, hn) := h((l - m).abs() / 2)(
+        by { arith },
+    )
+    let (k, hk) := i((l - m).abs() / 2)(
+        by { arith },
+    )
+    have p := hn(n + k)(
+        by { arith },
+    )
+    have q := hk(n + k)(
+        by { arith },
+    )
+    arith
+}
+
+public theorem limitAtMost(
+    a : Nat -> Real,
+    l c : Real,
+    h : converges(a, l),
+    i : forall n : Nat, a(n) <= c,
+) : l <= c by {
+    byContra no
+    let (n, hn) := h(l - c)(
+        by { arith },
+    )
+    have p := hn(n)(
+        by { arith },
+    )
+    have q := i(n)
+    arith
+}
+
+public theorem limitAtLeast(
+    a : Nat -> Real,
+    l c : Real,
+    h : converges(a, l),
+    i : forall n : Nat, c <= a(n),
+) : c <= l by {
+    byContra no
+    let (n, hn) := h(c - l)(
+        by { arith },
+    )
+    have p := hn(n)(
+        by { arith },
+    )
+    have q := i(n)
+    arith
+}
+
+public theorem squeeze(
+    a b c : Nat -> Real,
+    l : Real,
+    h : converges(a, l),
+    i : converges(c, l),
+    low : forall n : Nat, a(n) <= b(n),
+    high : forall n : Nat, b(n) <= c(n),
+) : converges(b, l) by {
+    intro e pos
+    let (n, hn) := h(e)(pos)
+    let (k, hk) := i(e)(pos)
+    exists n + k
+    intro j hj
+    have p := hn(j)(
+        by { arith },
+    )
+    have q := hk(j)(
+        by { arith },
+    )
+    have r := low(j)
+    have s := high(j)
+    arith
+}
+
+/// A picked index is at least its position.
+public theorem pickedLater(s : Nat -> Nat, h : picks(s), n : Nat) : n <= s(n) by {
+    induction n {
+        Zero => { arith }
+        Succ(k) ih => {
+            have p := h(k, Succ(k))(
+                by { arith },
+            )
+            arith
+        }
+    }
+}
+
+public theorem subsequenceLimit(
+    a : Nat -> Real,
+    l : Real,
+    s : Nat -> Nat,
+    h : converges(a, l),
+    i : picks(s),
+) : converges(n => a(s(n)), l) by {
+    intro e pos
+    let (n, hn) := h(e)(pos)
+    exists n
+    intro k hk
+    have p := pickedLater(s, k)(i)
+    exact hn(s(k))(
+        by { arith },
+    )
+}
+
+public theorem absTimes(x y : Real) : (x * y).abs() = x.abs() * y.abs() by { arith }
+
+/// Some natural number is above any real one.
+public theorem natAbove(x : Real) : exists n : Nat, x < Real.fromInt(n) by {
+    let (k, hk) := Real.archimedes(x)
+    exists k.abs() + 1
+    have p := Real.fromAtMost(k, k.abs())(
+        by { arith },
+    )
+    arith
+}
+
+/// `1 / (n + 1)` comes as close to 0 as asked.
+public theorem reciprocalLimit() : converges(n => 1 / Real.fromInt(n + 1), 0) by {
+    intro e pos
+    let (n, hn) := natAbove(1 / e)
+    exists n
+    intro k hk
+    have big : 1 / e < Real.fromInt(k + 1) by { arith }
+    have up : 0 < Real.fromInt(k + 1) by { arith }
+    have q : 1 < e * Real.fromInt(k + 1) by {
+        have r : e * (1 / e) = 1 by { arith }
+        have t : 0 < e * (Real.fromInt(k + 1) - 1 / e) by { arith }
+        arith
+    }
+    have s : 0 < 1 / Real.fromInt(k + 1) by { arith }
+    have u : 1 / Real.fromInt(k + 1) < e by {
+        have v : Real.fromInt(k + 1) * (1 / Real.fromInt(k + 1)) = 1 by { arith }
+        have w : 0 < 1 / Real.fromInt(k + 1) * (e * Real.fromInt(k + 1) - 1) by { arith }
+        arith
+    }
+    arith
+}
+
+/// Finitely many terms have a bound.
+public theorem boundedStart(
+    a : Nat -> Real,
+    n : Nat,
+) : exists b : Real, forall k : Nat, k < n -> a(k).abs() <= b by {
+    induction n {
+        Zero => { exists 0; intro k hk; exfalso; arith }
+        Succ(m) ih => {
+            let (b, hb) := ih
+            exists b.abs() + a(m).abs()
+            intro k hk
+            byCases last : k = m
+            { rw [last]; arith }
+            {
+                have p := hb(k)(
+                    by { arith },
+                ); arith
+            }
+        }
+    }
+}
+
+/// A sequence that converges is bounded.
+public theorem convergentBounded(a : Nat -> Real, l : Real, h : converges(a, l)) : bounded(a) by {
+    let (n, hn) := h(1)(
+        by { arith },
+    )
+    have start : exists b : Real, forall k : Nat, k < n -> a(k).abs() <= b by {
+        exact boundedStart(a, n)
+    }
+    let (b, hb) := start
+    exists b.abs() + l.abs() + 1
+    intro k
+    byCases early : k < n
+    { have p := hb(k)(early); arith }
+    {
+        have p := hn(k)(
+            by { arith },
+        ); arith
+    }
+}
+
+/// A sequence that goes to 0, times a bounded one, goes to 0.
+public theorem smallTimesBounded(
+    a b : Nat -> Real,
+    h : converges(a, 0),
+    i : bounded(b),
+) : converges(n => a(n) * b(n), 0) by {
+    intro e pos
+    let (c, hc) := i
+    have size : 0 < c.abs() + 1 by { arith }
+    let (n, hn) := h(e / (c.abs() + 1))(
+        by { arith },
+    )
+    exists n
+    intro k hk
+    have p := hn(k)(hk)
+    have q := hc(k)
+    have r : a(k).abs() < e / (c.abs() + 1) by { arith }
+    have s : (a(k) * b(k)).abs() = a(k).abs() * b(k).abs() by { arith }
+    have t : (c.abs() + 1) * (e / (c.abs() + 1)) = e by { arith }
+    have u : a(k).abs() * b(k).abs() <= a(k).abs() * (c.abs() + 1) by {
+        have v : 0 <= a(k).abs() * (c.abs() + 1 - b(k).abs()) by { arith }
+        arith
+    }
+    have w : 0 < (c.abs() + 1) * (e / (c.abs() + 1) - a(k).abs()) by { arith }
+    have x : (a(k) * b(k)).abs() < e by { rw [s]; arith }
+    arith
+}
+
+public theorem productLimit(
+    a b : Nat -> Real,
+    l m : Real,
+    h : converges(a, l),
+    i : converges(b, m),
+) : converges(n => a(n) * b(n), l * m) by {
+    have near : converges(n => a(n) - l, 0) by {
+        intro e pos
+        let (n, hn) := h(e)(pos)
+        exists n
+        intro k hk
+        have p := hn(k)(hk)
+        arith
+    }
+    have first := smallTimesBounded(n => a(n) - l, b)(near, convergentBounded(b, m)(i))
+    have second := scaleLimit(b, m, l)(i)
+    have both := sumLimit(n => (a(n) - l) * b(n), n => l * b(n), 0, l * m)(first, second)
+    have same : 0 + l * m = l * m by { algebra }
+    rw [same] at both
+    apply sameLimit(n => (a(n) - l) * b(n) + l * b(n), n => a(n) * b(n), l * m)
+    exact both
+    intro n
+    algebra
+}
+
+/// From some index on, the terms are at least half as large as the limit.
+public theorem awayFromZero(
+    a : Nat -> Real,
+    l : Real,
+    h : converges(a, l),
+    i : l != 0,
+) : exists n : Nat, forall k : Nat, n <= k -> l.abs() / 2 < a(k).abs() by {
+    have pos : 0 < l.abs() by { arith }
+    let (n, hn) := h(l.abs() / 2)(
+        by { arith },
+    )
+    exists n
+    intro k hk
+    have p := hn(k)(hk)
+    arith
+}
+
+theorem inverseClose(
+    x l e : Real,
+    h : x != 0,
+    i : l != 0,
+    pos : 0 < e,
+    far : l.abs() / 2 < x.abs(),
+    close : (x - l).abs() < e * (l.abs() * l.abs() / 2),
+) : (1 / x - 1 / l).abs() < e by {
+    have up : 0 < l.abs() by { arith }
+    have side : 0 < x.abs() by { arith }
+    have whole : 0 < x.abs() * l.abs() by { arith }
+    have same : (1 / x - 1 / l) * (x * l) = l - x by { arith }
+    have sizes : (1 / x - 1 / l).abs() * (x.abs() * l.abs()) = (x - l).abs() by {
+        have p : ((1 / x - 1 / l) * (x * l)).abs() = (1 / x - 1 / l).abs() * (x * l).abs() by {
+            exact absTimes(1 / x - 1 / l, x * l)
+        }
+        have q : (x * l).abs() = x.abs() * l.abs() by { exact absTimes(x, l) }
+        rw [same, q] at p
+        rw [← p]
+        arith
+    }
+    byContra no
+    have more : 0 <= ((1 / x - 1 / l).abs() - e) * (x.abs() * l.abs()) by { arith }
+    have less : 0 < e * ((x.abs() - l.abs() / 2) * l.abs()) by {
+        have r : 0 < (x.abs() - l.abs() / 2) * l.abs() by { arith }
+        arith
+    }
+    arith
+}
+
+public theorem inverseLimit(
+    a : Nat -> Real,
+    l : Real,
+    h : converges(a, l),
+    i : l != 0,
+) : converges(n => 1 / a(n), 1 / l) by {
+    intro e pos
+    have up : 0 < l.abs() by { arith }
+    have room : 0 < e * (l.abs() * l.abs() / 2) by {
+        have r : 0 < l.abs() * l.abs() by { arith }; arith
+    }
+    let (n, hn) := awayFromZero(a, l)(h, i)
+    let (m, hm) := h(e * (l.abs() * l.abs() / 2))(room)
+    exists n + m
+    intro k hk
+    have far := hn(k)(
+        by { arith },
+    )
+    have close := hm(k)(
+        by { arith },
+    )
+    have some : a(k) != 0 by { arith }
+    exact inverseClose(a(k), l, e)(some, i, pos, far, close)
+}

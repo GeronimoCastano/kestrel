@@ -76,3 +76,16 @@ function f(n : Nat) : Int = 2
 theorem t(n : Nat) : f(n) = 2 by { rfl }",
     );
 }
+
+#[test]
+fn a_function_that_states_a_claim_takes_a_nat_for_an_int() {
+    proves(
+        "function steps(f : Int -> Int, n : Nat) : Prop = f(n + 1) = f(n) + 1
+theorem a(f : Int -> Int, n : Nat, h : steps(f, n)) : f(n + 1) = f(n) + 1 by { exact h }",
+    );
+    // A program keeps its two types of whole numbers apart.
+    refuses(
+        "function next(f : Int -> Int, n : Nat) : Int = f(n + 1)",
+        "E_CALL_ARGUMENTS",
+    );
+}

@@ -114,6 +114,10 @@ fn run() -> Result<bool, String> {
             "Unknown command `{command}`. Use `kestrel --help`."
         ));
     }
+    // --trusted asks what a proof rests on, so it reads every proof itself.
+    if !args.as_slice().iter().any(|arg| arg == "--trusted") {
+        kestrel::proof_cache::enable();
+    }
     let mut project = false;
     let mut tree = false;
     let mut notebook = false;

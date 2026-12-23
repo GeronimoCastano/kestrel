@@ -32,8 +32,18 @@ assert(interpolation.endCaptures);
 
 // Reserved words that read as keywords, including the logical ones used in `Int or Error`.
 const control = new RegExp(grammar.repository.keywords.patterns[0].match);
-for (const word of ['otherwise', 'or', 'and', 'not', 'while']) {
+for (const word of ['otherwise', 'or', 'and', 'not', 'iff', 'while']) {
   assert(control.test(word), `${word} is a control keyword`);
+}
+
+// `quotient`, `choose` and `unique` are words only where their forms begin.
+const declared = grammar.repository.declarations.patterns.map(pattern => new RegExp(pattern.match));
+const declares = text => declared.some(expression => expression.test(text));
+for (const text of ['quotient Week = Int by near {', 'choose k : Int, n = 2 * k', 'exists unique x : Int, x = 1']) {
+  assert(declares(text), `${text} is a declaration`);
+}
+for (const text of ['quotient := 7', 'choose(a, b)', 'unique(xs)']) {
+  assert(!declares(text), `${text} uses an ordinary name`);
 }
 
 // Task and error words are keywords only where they start an expression, so `taskReady` stays a valid name.

@@ -2789,7 +2789,65 @@ impl<'a> Checker<'a> {
         (values.len() == 1).then(|| values[0].clone())
     }
 
+    /// Whether a type has an order that is a claim, with `atMost`, as `Real` has.
+    fn ordered_by_claim(&self, ty: &Type) -> bool {
+        let methods = self.methods(ty, "atMost", &mut BTreeSet::new());
+        methods
+            .iter()
+            .any(|f| f.parameters.len() == 1 && *f.result == Type::named("Prop"))
+    }
+
+    /// Whether the function here returns a claim or a number that no program
+    /// holds, so it never runs. A Nat becomes the same Int there, as in a theorem.
+    fn only_in_proofs(&self) -> bool {
+        self.return_type
+            .as_ref()
+            .is_some_and(|ty| *ty == Type::named("Prop") || self.holds_whole_numbers(ty))
+    }
+
+    /// Whether proofs read a whole number as a value of this type. That is so
+    /// for a quotient that is a ring, and no program can run one.
+    fn holds_whole_numbers(&self, ty: &Type) -> bool {
+        let Type::Named(name, _) = ty else {
+            return false;
+        };
+        self.environment
+            .definitions
+            .get(name)
+            .is_some_and(|definition| {
+                definition.quotient.is_some()
+                    && self.expanded_traits(&definition.traits).iter().any(|has| {
+                        matches!(has, Type::Named(id, _)
+                            if id.rsplit('.').next() == Some("CommutativeRing"))
+                    })
+            })
+    }
+
+    /// The type of an operator between numbers that exist only in proofs, or
+    /// between one of them and a whole number.
+    fn proof_number_binary(&self, operator: &str, left: &Type, right: &Type) -> Option<Type> {
+        let whole = |ty: &Type| *ty == Type::named("Int") || *ty == Type::named("Nat");
+        let ty = if whole(left) { right } else { left };
+        if left != right && !(whole(left) || whole(right)) {
+            return None;
+        }
+        match operator {
+            "<" | "<=" | ">" | ">=" if self.ordered_by_claim(ty) => Some(Type::named("Prop")),
+            "==" | "!=" if self.holds_whole_numbers(ty) => Some(Type::named("Prop")),
+            "+" | "-" | "*" | "/" if left != right && self.holds_whole_numbers(ty) => {
+                Some(ty.clone())
+            }
+            _ => None,
+        }
+    }
+
     fn require(&mut self, node: &Node, expected: &Type, found: &Type) {
+        let whole = self.inference.resolve(found);
+        if (whole == Type::named("Int") || whole == Type::named("Nat"))
+            && self.holds_whole_numbers(&self.inference.resolve(expected))
+        {
+            return;
+        }
         if self.widens(expected, found) {
             self.widened.insert(node.span, Type::named("BigInt"));
             return;
@@ -2867,6 +2925,9 @@ impl<'a> Checker<'a> {
     ) -> bool {
         let expected = self.inference.resolve(expected);
         let found = self.inference.resolve(found);
+        if expected == Type::named("Int") && found == Type::named("Nat") && self.only_in_proofs() {
+            return true;
+        }
         if matches!(&expected, Type::Named(name, args) if name == "DynTensor" && args == &[Type::named("double")])
             && crate::types::is_tensor(&found)
         {
@@ -8811,6 +8872,26 @@ impl Checker<'_> {
     /// Type-checks a function body that returns `Prop`. The kernel rechecks it
     /// when a theorem unfolds the predicate; this pass catches mistakes in a
     /// predicate that no theorem cites yet.
+    /// The type of the members of the set in `forall x ∈ S, P`.
+    fn element_of(&mut self, set: &Node) -> Type {
+        let found = self.infer(set, None);
+        match self.inference.resolve(&found) {
+            Type::Named(id, args) if id == "Set" && args.len() == 1 => args[0].clone(),
+            Type::Invalid => Type::Invalid,
+            other => {
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        "E_TYPE",
+                        format!("A quantifier ranges over a set here, and this is {other}."),
+                        set.span,
+                    )
+                    .with_hint("Write forall x ∈ S, P where S has type Set[T]."),
+                );
+                Type::Invalid
+            }
+        }
+    }
+
     fn check_prop_value(&mut self, node: &Node) {
         match node.kind {
             K::Proposition | K::Group => {
@@ -8832,7 +8913,10 @@ impl Checker<'_> {
                     let Some(ty_node) = binder.children.last() else {
                         continue;
                     };
-                    let ty = self.annotation(ty_node, false);
+                    let ty = match ty_node.kind {
+                        K::Membership => self.element_of(&ty_node.children[0]),
+                        _ => self.annotation(ty_node, false),
+                    };
                     self.bind(name_node, &name, ty, false, false);
                 }
                 self.check_prop_value(body);
@@ -8850,8 +8934,8 @@ impl Checker<'_> {
                 let operator = self.text(&node.children[1]).to_owned();
                 let (left, right) = (&node.children[0], &node.children[2]);
                 match operator.as_str() {
-                    "and" | "∧" | "\\land" | "or" | "∨" | "\\lor" | "->" | "→" | "\\to" | "↔"
-                    | "\\iff" => {
+                    "and" | "∧" | "\\land" | "or" | "∨" | "\\lor" | "->" | "→" | "\\to" | "iff"
+                    | "↔" | "\\iff" => {
                         self.check_prop_value(left);
                         self.check_prop_value(right);
                     }
@@ -8862,7 +8946,12 @@ impl Checker<'_> {
                             return;
                         }
                         let right_ty = self.infer(right, Some(&left_ty));
-                        self.require(right, &left_ty, &right_ty);
+                        // In `0 = x` the first side is the number.
+                        if self.holds_whole_numbers(&self.inference.resolve(&right_ty)) {
+                            self.require(left, &right_ty, &left_ty);
+                        } else {
+                            self.require(right, &left_ty, &right_ty);
+                        }
                     }
                     "∈" | "\\in" | "∉" | "\\notin" => {
                         let element = self.infer(left, None);
@@ -8883,7 +8972,9 @@ impl Checker<'_> {
                     }
                     "==" | "!=" | "<" | "<=" | ">" | ">=" => {
                         let found = self.infer(node, Some(&Type::named("Bool")));
-                        self.require(node, &Type::named("Bool"), &found);
+                        if found != Type::named("Prop") {
+                            self.require(node, &Type::named("Bool"), &found);
+                        }
                     }
                     _ => {
                         let found = self.infer(node, Some(&Type::named("Prop")));
@@ -11461,6 +11552,13 @@ impl Checker<'_> {
             {
                 left = self.infer(&node.children[0], Some(&double));
             }
+        }
+        let (l, r) = (
+            self.inference.resolve(&left),
+            self.inference.resolve(&right),
+        );
+        if let Some(ty) = self.proof_number_binary(&operator, &l, &r) {
+            return ty;
         }
         if crate::types::is_variable(&self.inference.resolve(&left))
             || crate::types::is_variable(&self.inference.resolve(&right))

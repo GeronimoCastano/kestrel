@@ -1,0 +1,384 @@
+// Series: partial sums of real sequences and the tests for their limits.
+
+import limits.{
+    absTimes,
+    bounded,
+    cauchy,
+    converges,
+    falling,
+    growing,
+    limitAtLeast,
+    limitAtMost,
+    limitUnique,
+    negateLimit,
+    picks,
+    reciprocalLimit,
+    sameLimit,
+    scaleLimit,
+    subsequenceLimit,
+    sumLimit,
+}
+import sequences.{cauchyConverges, convergentCauchy, fallingConverges, growingConverges, stepsGrow}
+import std.real.{Real}
+
+/// `a(0) + a(1) + ... + a(n - 1)`.
+public function partial(a : Nat -> Real, n : Nat) : Real =
+    match n { Zero => Real.fromInt(0), Succ(k) => partial(a, k) + a(k) }
+
+/// The partial sums of `a` have the limit `s`.
+public function sums(a : Nat -> Real, s : Real) : Prop = converges(n => partial(a, n), s)
+
+public theorem partialNext(a : Nat -> Real, n : Nat) : partial(a, Succ(n)) = partial(a, n) + a(n) by {
+    rfl
+}
+
+public theorem partialSum(
+    a b : Nat -> Real,
+    n : Nat,
+) : partial(k => a(k) + b(k), n) = partial(a, n) + partial(b, n) by {
+    induction n {
+        Zero => { rw [partial]; algebra }
+        Succ(k) ih => {
+            rw [partialNext(k => a(k) + b(k), k), partialNext(a, k), partialNext(b, k), ih]
+            algebra
+        }
+    }
+}
+
+public theorem partialScale(
+    a : Nat -> Real,
+    c : Real,
+    n : Nat,
+) : partial(k => c * a(k), n) = c * partial(a, n) by {
+    induction n {
+        Zero => { rw [partial]; algebra }
+        Succ(k) ih => {
+            rw [partialNext(k => c * a(k), k), partialNext(a, k), ih]
+            algebra
+        }
+    }
+}
+
+/// `a(m) + ... + a(m + n - 1)` is a difference of partial sums.
+public theorem partialSplit(
+    a : Nat -> Real,
+    m n : Nat,
+) : partial(a, m + n) = partial(a, m) + partial(k => a(m + k), n) by {
+    induction n {
+        Zero => {
+            have p : partial(k => a(m + k), 0) = 0 by { rfl }; rw [p]; algebra
+        }
+        Succ(k) ih => {
+            have p : partial(a, m + Succ(k)) = partial(a, m + k) + a(m + k) by {
+                have q : m + Succ(k) = Succ(m + k) by { arith }; rw [q]; exact partialNext(a, m + k)
+            }
+            rw [p, ih, partialNext(k => a(m + k), k)]
+            algebra
+        }
+    }
+}
+
+public theorem partialAtMost(
+    a b : Nat -> Real,
+    n : Nat,
+    h : forall k : Nat, a(k) <= b(k),
+) : partial(a, n) <= partial(b, n) by {
+    induction n {
+        Zero => { rw [partial]; arith }
+        Succ(k) ih => {
+            rw [partialNext(a, k), partialNext(b, k)]
+            have p := h(k)
+            arith
+        }
+    }
+}
+
+public theorem partialPositive(
+    a : Nat -> Real,
+    n : Nat,
+    h : forall k : Nat, 0 <= a(k),
+) : 0 <= partial(a, n) by {
+    induction n {
+        Zero => { rw [partial]; arith }
+        Succ(k) ih => {
+            rw [partialNext(a, k)]
+            have p := h(k)
+            arith
+        }
+    }
+}
+
+public theorem partialAbs(
+    a : Nat -> Real,
+    n : Nat,
+) : partial(a, n).abs() <= partial(k => a(k).abs(), n) by {
+    induction n {
+        Zero => { rw [partial]; arith }
+        Succ(k) ih => {
+            rw [partialNext(a, k), partialNext(k => a(k).abs(), k)]
+            arith
+        }
+    }
+}
+
+public theorem sumsUnique(a : Nat -> Real, s t : Real, h : sums(a, s), i : sums(a, t)) : s = t by {
+    exact limitUnique(n => partial(a, n), s, t)(h, i)
+}
+
+public theorem sumsAdd(
+    a b : Nat -> Real,
+    s t : Real,
+    h : sums(a, s),
+    i : sums(b, t),
+) : sums(n => a(n) + b(n), s + t) by {
+    apply sameLimit(n => partial(a, n) + partial(b, n), n => partial(k => a(k) + b(k), n), s + t)
+    exact sumLimit(n => partial(a, n), n => partial(b, n), s, t)(h, i)
+    intro n
+    exact partialSum(a, b, n)
+}
+
+public theorem sumsScale(
+    a : Nat -> Real,
+    c s : Real,
+    h : sums(a, s),
+) : sums(n => c * a(n), c * s) by {
+    apply sameLimit(n => c * partial(a, n), n => partial(k => c * a(k), n), c * s)
+    exact scaleLimit(n => partial(a, n), s, c)(h)
+    intro n
+    exact partialScale(a, c, n)
+}
+
+/// The terms of a convergent series tend to 0.
+public theorem termsVanish(a : Nat -> Real, s : Real, h : sums(a, s)) : converges(a, 0) by {
+    have c := convergentCauchy(n => partial(a, n), s)(h)
+    intro e pos
+    let (n, hn) := c(e)(pos)
+    exists n
+    intro k later
+    have p := hn(Succ(k), k)(
+        by { arith },
+        later,
+    )
+    rw [partialNext(a, k)] at p
+    arith
+}
+
+/// A series whose terms stay below those of a convergent one converges.
+public theorem comparison(
+    a b : Nat -> Real,
+    s : Real,
+    h : forall n : Nat, 0 <= a(n),
+    i : forall n : Nat, a(n) <= b(n),
+    j : sums(b, s),
+) : exists t : Real, sums(a, t) and t <= s by {
+    have up : growing(n => partial(b, n)) by {
+        apply stepsGrow
+        intro n
+        rw [partialNext(b, n)]
+        have p := h(n)
+        have q := i(n)
+        arith
+    }
+    have top : forall n : Nat, partial(b, n) <= s by {
+        intro n
+        apply limitAtLeast(k => partial(b, n + k), s, partial(b, n))
+        {
+            exact subsequenceLimit(k => partial(b, k), s, k => n + k)(
+                j,
+                by { intro x y less; arith },
+            )
+        }
+        intro k
+        exact up(n, n + k)(
+            by { arith },
+        )
+    }
+    have low : forall n : Nat, partial(a, n) <= s by {
+        intro n
+        have p := partialAtMost(a, b, n)(i)
+        have q := top(n)
+        arith
+    }
+    have grows : growing(n => partial(a, n)) by {
+        apply stepsGrow
+        intro n
+        rw [partialNext(a, n)]
+        have p := h(n)
+        arith
+    }
+    let (t, (ht, _)) := growingConverges(n => partial(a, n), s)(grows, low)
+    exists t
+    constructor
+    exact ht
+    exact limitAtMost(n => partial(a, n), t, s)(ht, low)
+}
+
+theorem gap(m n : Nat, h : m <= n) : exists k : Nat, n = m + k by {
+    induction n {
+        Zero => { exists 0; arith }
+        Succ(j) ih => {
+            byCases last : m = Succ(j)
+            { exists 0; arith }
+            let (k, hk) := ih(
+                by { arith },
+            )
+            exists k + 1
+            arith
+        }
+    }
+}
+
+/// An absolutely convergent series converges.
+public theorem absoluteSums(
+    a : Nat -> Real,
+    s : Real,
+    h : sums(n => a(n).abs(), s),
+) : exists t : Real, sums(a, t) by {
+    have c := convergentCauchy(n => partial(k => a(k).abs(), n), s)(h)
+    apply cauchyConverges(n => partial(a, n))
+    intro e pos
+    let (n, hn) := c(e)(pos)
+    exists n
+    have near : forall m k : Nat, n <= m -> (partial(a, m + k) - partial(a, m)).abs() < e by {
+        intro m k later
+        have p := hn(m + k, m)(
+            by { arith },
+            later,
+        )
+        rw [partialSplit(k => a(k).abs(), m, k)] at p
+        rw [partialSplit(a, m, k)]
+        have q := partialAbs(j => a(m + j), k)
+        have r := partialPositive(j => a(m + j).abs(), k)(
+            by { intro j; arith },
+        )
+        arith
+    }
+    intro x y hx hy
+    byCases order : x <= y
+    {
+        let (k, hk) := gap(x, y)(order)
+        have p := near(x, k)(hx)
+        rw [← hk] at p
+        arith
+    }
+    {
+        let (k, hk) := gap(y, x)(
+            by { arith },
+        )
+        have p := near(y, k)(hy)
+        rw [← hk] at p
+        exact p
+    }
+}
+
+/// `(1 - r) * (1 + r + ... + r ** (n - 1)) = 1 - r ** n`.
+public theorem geometricPartial(
+    r : Real,
+    n : Nat,
+) : (1 - r) * partial(k => r ** k, n) = 1 - r ** n by {
+    induction n {
+        Zero => { rw [partial]; algebra }
+        Succ(k) ih => {
+            rw [partialNext(k => r ** k, k)]
+            have p : (1 - r) * (partial(k => r ** k, k) + r ** k) =
+                (1 - r) * partial(k => r ** k, k) + (1 - r) * r ** k by { algebra }
+            rw [p, ih]
+            algebra
+        }
+    }
+}
+
+public theorem powerAbs(r : Real, n : Nat) : (r ** n).abs() = r.abs() ** n by {
+    induction n {
+        Zero => {
+            have p : r ** 0 = 1 by { algebra }; have q : r.abs() ** 0 = 1 by { algebra }; rw [p, q]; arith
+        }
+        Succ(k) ih => {
+            have p : r ** Succ(k) = r * r ** k by { algebra }
+            have q : r.abs() ** Succ(k) = r.abs() * r.abs() ** k by { algebra }
+            rw [p, q, absTimes(r, r ** k), ih]
+            rfl
+        }
+    }
+}
+
+/// Powers of a number between -1 and 1 tend to 0.
+public theorem powersVanish(r : Real, h : r.abs() < 1) : converges(n => r ** n, 0) by {
+    have pos : forall n : Nat, 0 <= r.abs() ** n by {
+        intro n
+        rw [← powerAbs(r, n)]
+        arith
+    }
+    have less : falling(n => r.abs() ** n) by {
+        have p : growing(n => -(r.abs() ** n)) by {
+            apply stepsGrow
+            intro n
+            have a := pos(n)
+            have b : r.abs() ** Succ(n) = r.abs() * r.abs() ** n by { algebra }
+            rw [b]
+            have c : 0 <= (1 - r.abs()) * r.abs() ** n by { arith }
+            arith
+        }
+        intro m n order
+        have q := p(m, n)(order)
+        arith
+    }
+    let (l, (hl, _)) := fallingConverges(n => r.abs() ** n, 0)(less, pos)
+    have shifted := subsequenceLimit(n => r.abs() ** n, l, n => n + 1)(
+        hl,
+        by { intro x y order; arith },
+    )
+    have scaled := scaleLimit(n => r.abs() ** n, l, r.abs())(hl)
+    have same : converges(n => r.abs() * r.abs() ** n, l) by {
+        apply sameLimit(n => r.abs() ** (n + 1), n => r.abs() * r.abs() ** n, l)
+        exact shifted
+        intro n
+        algebra
+    }
+    have fixed := limitUnique(n => r.abs() * r.abs() ** n, l, r.abs() * l)(same, scaled)
+    have zero : l = 0 by {
+        byContra no
+        have a : (1 - r.abs()) * l = 0 by { arith }
+        have b : 1 - r.abs() != 0 by { arith }
+        arith
+    }
+    intro e small
+    let (n, hn) := hl(e)(small)
+    exists n
+    intro k later
+    have p := hn(k)(later)
+    rw [zero] at p
+    have q := powerAbs(r, k)
+    have s := pos(k)
+    arith
+}
+
+theorem constantStays(c : Real) : converges(n => c, c) by {
+    intro e pos
+    exists 0
+    intro n later
+    arith
+}
+
+/// `1 + r + r ** 2 + ... = 1 / (1 - r)` when `r.abs() < 1`.
+public theorem geometric(r : Real, h : r.abs() < 1) : sums(n => r ** n, 1 / (1 - r)) by {
+    have other : 1 - r != 0 by { arith }
+    have p := scaleLimit(n => r ** n, 0, -(1 / (1 - r)))(powersVanish(r)(h))
+    have q :=
+        sumLimit(n => 1 / (1 - r), n => -(1 / (1 - r)) * r ** n, 1 / (1 - r), -(1 / (1 - r)) * 0)(
+            constantStays(1 / (1 - r)),
+            p,
+        )
+    have zero : 1 / (1 - r) + -(1 / (1 - r)) * 0 = 1 / (1 - r) by { algebra }
+    rw [zero] at q
+    apply sameLimit(
+        n => 1 / (1 - r) + -(1 / (1 - r)) * r ** n,
+        n => partial(k => r ** k, n),
+        1 / (1 - r),
+    )
+    exact q
+    intro n
+    have g := geometricPartial(r, n)
+    have one : (1 - r) * (1 / (1 - r)) = 1 by { arith }
+    arith
+}

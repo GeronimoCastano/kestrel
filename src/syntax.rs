@@ -185,6 +185,8 @@ pub enum SyntaxKind {
     Smt,
     /// `arith`, `algebra` or `auto` inside a proof, with the facts to use.
     Automation,
+    /// The set in `forall x ∈ S, P`, in place of a type.
+    Membership,
     /// The `by { ... }` block of a theorem, whose child is a TacticScript.
     TacticProof,
     /// A newline-separated sequence of tactics.

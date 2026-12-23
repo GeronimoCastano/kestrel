@@ -35,6 +35,8 @@ mod class_bindings;
 mod definedness;
 #[path = "proof_evidence.rs"]
 mod evidence;
+#[path = "proof_field.rs"]
+mod field;
 #[path = "proof_types.rs"]
 pub(crate) mod generic;
 #[path = "proof_linear.rs"]
@@ -513,6 +515,19 @@ impl fmt::Display for Term {
             }
             Term::Ctor { case, args, .. } if args.is_empty() => write!(f, "{case}"),
             Term::Ctor { case, args, .. } => write!(f, "{case}({})", list(args)),
+            Term::Call { name, args, .. } if name == EMBED && args.len() == 1 => {
+                write!(f, "{}", args[0])
+            }
+            Term::Call {
+                name,
+                args,
+                dispatch: Some(_),
+                ..
+            } => match (method_symbol(name, args.len()), args.as_slice()) {
+                (Some(symbol), [a, b]) => write!(f, "({a} {symbol} {b})"),
+                (Some(symbol), [a]) => write!(f, "{symbol}{a}"),
+                _ => write!(f, "{name}({})", list(args)),
+            },
             Term::Call { name, args, .. } => write!(f, "{name}({})", list(args)),
             // `T.of`, without the module that declares T.
             Term::Opaque { name, args } => {
@@ -549,7 +564,10 @@ impl fmt::Display for Term {
             Term::App(function, args) => match (&**function, args.as_slice()) {
                 (Term::Var(name), [first, rest @ ..]) if name.contains('.') => {
                     let method = name.rsplit('.').next().unwrap_or(name);
-                    match (crate::checker::method_operator(method, rest.len()), rest) {
+                    if method == EMBED && rest.is_empty() {
+                        return write!(f, "{first}");
+                    }
+                    match (method_symbol(method, args.len()), rest) {
                         (Some(operator), [second]) => write!(f, "({first} {operator} {second})"),
                         (Some(operator), []) => write!(f, "{operator}{first}"),
                         _ => write!(f, "{first}.{method}({})", list(rest)),
@@ -1174,15 +1192,11 @@ impl Prop {
             Prop::Atom(term) => Prop::Atom(term.subst(map, fresh)),
         }
     }
+    /// Whether the variable is free here. A quantifier may bind the same name.
     fn mentions(&self, name: &str) -> bool {
-        let mut found = false;
-        self.map(&mut |t| {
-            let mut free = BTreeSet::new();
-            t.free(&mut free);
-            found |= free.contains(name);
-            t.clone()
-        });
-        found
+        let mut free = BTreeSet::new();
+        self.free(&mut free);
+        free.contains(name)
     }
 }
 
@@ -1304,6 +1318,9 @@ pub(crate) struct Definition {
     pub recursion: measure::Recursion,
     /// The number that the function says its calls make smaller.
     pub decreases: Option<Term>,
+    /// The body chooses a value or looks inside a quotient, so a goal keeps the
+    /// call. `rw [f]` and `rfl` still open it.
+    pub folded: bool,
 }
 
 fn small_term(term: &Term) -> bool {
@@ -1462,6 +1479,8 @@ pub(crate) struct Reducer<'a> {
     nesting: usize,
     /// Arithmetic keeps the 64 bits of a running program.
     bounded: bool,
+    /// Calls that a goal keeps folded open too.
+    pub opening: bool,
 }
 
 /// One reduction step: a finished term, or the next one to reduce. `unfolded`
@@ -1678,6 +1697,9 @@ impl Reducer<'_> {
                 let Some(definition) = self.functions.get(function) else {
                     return Step::Done(t.clone());
                 };
+                if definition.folded && !self.opening {
+                    return Step::Done(t.clone());
+                }
                 if definition.recursion != Recursion::Structural {
                     return self.measured_step(t, function, args);
                 }
@@ -2042,6 +2064,35 @@ impl Reducer<'_> {
             Prop::Atom(_) => None,
         }
     }
+}
+
+/// The order in which to read a theorem's arguments. A number such as `0` can
+/// have several types, so the other arguments say first which one it has.
+fn written_numbers_last(args: &[&Node]) -> Vec<usize> {
+    fn number(node: &Node) -> bool {
+        match node.kind {
+            K::Literal => true,
+            K::Unary | K::Group => node.children.last().is_some_and(number),
+            _ => false,
+        }
+    }
+    let mut order = (0..args.len()).collect::<Vec<_>>();
+    order.sort_by_key(|index| number(args[*index]));
+    order
+}
+
+/// The static method that puts an Int in a type of numbers, as in
+/// `Real.fromInt(2)`. A proof writes `2`.
+const EMBED: &str = "fromInt";
+/// The method that `a <= b` stands for where the order is a proposition.
+const AT_MOST: &str = "atMost";
+
+/// The operator that a method with this many values, `this` included, defines.
+fn method_symbol(method: &str, values: usize) -> Option<&'static str> {
+    if method == AT_MOST && values == 2 {
+        return Some("<=");
+    }
+    crate::checker::method_operator(method, values.checked_sub(1)?)
 }
 
 fn as_int(term: Term) -> Term {
@@ -2892,6 +2943,8 @@ pub(crate) struct Kernel<'a> {
     unknown_types: std::cell::Cell<usize>,
     warnings: Vec<Diagnostic>,
     /// Goal snapshots while an editor asks for the live proof state.
+    /// The file checked before, and this kernel only reads its proof states.
+    reading: bool,
     tactic_states: Vec<crate::proof::tactics::StepState>,
     record_tactics: bool,
     smt_trusted: std::cell::Cell<bool>,
@@ -2904,6 +2957,10 @@ pub(crate) struct Kernel<'a> {
     /// carries no overflow conditions (REVIEW 2.8). Facts that reach run-time
     /// code, such as a function's theorem requirement, keep the 64-bit bounds.
     pub(crate) runtime_bounds: std::cell::Cell<bool>,
+    /// A comparison opens the calls that a goal keeps folded.
+    opening: bool,
+    /// The module is part of the compiler, whose tests checked its proofs.
+    carried: bool,
     /// Declared types that hold a set of themselves, or a function that takes
     /// them. Programs may use these; proofs refuse them.
     self_containing: BTreeSet<String>,
@@ -2963,12 +3020,15 @@ impl<'a> Kernel<'a> {
             grown: vec![],
             unknown_types: std::cell::Cell::new(0),
             warnings: vec![],
+            reading: false,
             tactic_states: vec![],
             record_tactics: false,
             smt_trusted: std::cell::Cell::new(false),
             law_admitted: std::cell::Cell::new(false),
             access_owner: None,
             runtime_bounds: std::cell::Cell::new(false),
+            opening: false,
+            carried: crate::modules::carried(&parsed.source),
             self_containing: admission::self_containing(&checked.environment.definitions),
             assumed_values: BTreeSet::new(),
             uses_assumed_value: std::cell::Cell::new(false),
@@ -3353,8 +3413,8 @@ impl<'a> Kernel<'a> {
         kernel.reject_mutual_recursion();
         kernel.reject_opaque_dependencies();
         kernel.settle_recursions();
-        kernel.total = total_functions(&kernel.functions, false);
-        kernel.total_math = total_functions(&kernel.functions, true);
+        kernel.total = total_functions(&kernel.functions, None);
+        kernel.total_math = total_functions(&kernel.functions, Some(&kernel.declared_opaque_names));
         kernel.check_whole_bodies();
         kernel
     }
@@ -3634,9 +3694,11 @@ impl<'a> Kernel<'a> {
                     Ok(()) => Recursion::Structural,
                     Err(_) => Recursion::Pending,
                 };
+                let folded = self.folds(&body);
                 self.functions.insert(
                     span,
                     Definition {
+                        folded,
                         params: definition_params,
                         body,
                         requires,
@@ -3989,9 +4051,11 @@ impl<'a> Kernel<'a> {
         }
         match structural(&span, &definition_params, &body) {
             Ok(()) => {
+                let folded = self.folds(&body);
                 self.functions.insert(
                     span,
                     Definition {
+                        folded,
                         params: definition_params,
                         body,
                         requires: vec![],
@@ -4494,7 +4558,158 @@ impl<'a> Kernel<'a> {
                 return Ok((self.term(left, Some(&whole), scope)?, second));
             }
         }
+        // `n + x` with a whole number n and a real x is a sum of reals.
+        if (first.1 == nat() || first.1 == Type::named("Int"))
+            && second.is_err()
+            && let Ok(second) = self.term(right, None, scope)
+            && self.embeds(&second.1, scope)
+        {
+            return Ok((self.term(left, Some(&second.1), scope)?, second));
+        }
         Ok((first, second?))
+    }
+
+    /// A function by its name alone, where a value of a function type goes:
+    /// `f` there means `x => f(x)`.
+    fn function_value(
+        &mut self,
+        name: &str,
+        expected: Option<&Type>,
+        scope: &Scope,
+    ) -> Option<(Term, Type)> {
+        let Some(wanted @ Type::Function(_)) = expected else {
+            return None;
+        };
+        for id in self.visible_functions(name) {
+            let (_, params, result) = self.signatures.get(&id).cloned()?;
+            let ty = Type::function(params.iter().map(|(_, ty)| ty.clone()).collect(), result);
+            if !unify(wanted, &ty, &mut Holes::new()) {
+                continue;
+            }
+            let params = params
+                .into_iter()
+                .map(|(name, ty)| (self.fresh(&name), ty))
+                .collect::<Vec<_>>();
+            let args = params.iter().map(|(name, _)| Term::Var(name.clone()));
+            let args = args.collect::<Vec<_>>();
+            let visible = params.iter().zip(&args);
+            let visible = visible.map(|((name, ty), arg)| (name.clone(), ty.clone(), arg.clone()));
+            let visible = visible.collect::<Vec<_>>();
+            if !self.hidden_arguments(&id, &visible, scope).is_empty()
+                || self.declared_opaque.contains(&id)
+            {
+                continue;
+            }
+            let call = Term::Call {
+                function: id,
+                name: name.into(),
+                args,
+                dispatch: None,
+            };
+            return Some((Term::Lam(params, Box::new(call)), ty));
+        }
+        None
+    }
+
+    /// Whether a type takes whole numbers, with a static `fromInt`.
+    fn embeds(&self, ty: &Type, scope: &Scope) -> bool {
+        self.embedded(Term::int(0), ty, scope).is_some()
+    }
+
+    /// An Int as a value of a type of numbers.
+    fn embedded(&self, number: Term, ty: &Type, scope: &Scope) -> Option<Term> {
+        if let Type::Parameter(owner) | Type::Rigid(owner) = ty {
+            let (_, embed, _) = scope.get(&format!("{owner}.{EMBED}"))?;
+            return Some(Term::App(Box::new(embed.clone()), vec![number]));
+        }
+        let (function, _) = self.own_method(ty, EMBED, 1)?;
+        Some(Term::Call {
+            function,
+            name: EMBED.into(),
+            args: vec![number],
+            dispatch: None,
+        })
+    }
+
+    /// `a + b` and the like for two numbers of one type.
+    fn number_operation(
+        &self,
+        method: &str,
+        a: &Term,
+        b: &Term,
+        ty: &Type,
+        scope: &Scope,
+    ) -> Option<Term> {
+        let args = vec![a.clone(), b.clone()];
+        if let Type::Parameter(owner) | Type::Rigid(owner) = ty {
+            let (_, operation, _) = scope.get(&format!("{owner}.{method}"))?;
+            return Some(Term::App(Box::new(operation.clone()), args));
+        }
+        let (function, false) = self.own_method(ty, method, 1)? else {
+            return None;
+        };
+        self.quotient_of(ty)?;
+        Some(Term::Call {
+            function,
+            name: method.into(),
+            args,
+            dispatch: Some(Box::new(ty.clone())),
+        })
+    }
+
+    /// A method that a class declares in one form, and whether it is static.
+    fn own_method(&self, ty: &Type, method: &str, takes: usize) -> Option<(DeclarationId, bool)> {
+        let candidates = self.proof_method_candidates(ty, method);
+        let [signature] = candidates.as_slice() else {
+            return None;
+        };
+        let Some(Callable::Declaration { id, kind, .. }) = &signature.callable else {
+            return None;
+        };
+        let is_static = *kind == DeclarationKind::StaticMethod;
+        (signature.parameters.len() == takes).then(|| (id.clone(), is_static))
+    }
+
+    /// A comparison that no program computes: `x != y` in a quotient, and the
+    /// order of a type whose `atMost` is a proposition.
+    fn comparison(
+        &self,
+        op: &str,
+        (a, b): (&Term, &Term),
+        ty: &Type,
+        scope: &Scope,
+    ) -> Option<Prop> {
+        let not = |p: Prop| Prop::Not(Box::new(p));
+        let order = |a: &Term, b: &Term| self.ordered(a.clone(), b.clone(), ty, scope);
+        match op {
+            "<=" => order(a, b),
+            ">=" => order(b, a),
+            "<" => order(b, a).map(not),
+            ">" => order(a, b).map(not),
+            "!=" | "==" => {
+                let known = self.quotient_of(ty).is_some() || order(a, b).is_some();
+                let equal = Prop::Eq(a.clone(), b.clone());
+                known.then(|| if op == "==" { equal } else { not(equal) })
+            }
+            _ => None,
+        }
+    }
+
+    /// `a <= b` where the order is a proposition.
+    fn ordered(&self, a: Term, b: Term, ty: &Type, scope: &Scope) -> Option<Prop> {
+        if let Type::Parameter(owner) | Type::Rigid(owner) = ty {
+            let (_, order, _) = scope.get(&format!("{owner}.{AT_MOST}"))?;
+            return Some(Prop::Atom(Term::App(Box::new(order.clone()), vec![a, b])));
+        }
+        let (function, false) = self.own_method(ty, AT_MOST, 1)? else {
+            return None;
+        };
+        Some(Prop::Atom(Term::Call {
+            function,
+            name: AT_MOST.into(),
+            args: vec![a, b],
+            dispatch: Some(Box::new(ty.clone())),
+        }))
     }
 
     /// Elaborates an expression into a term and its type. A Nat becomes the same
@@ -4534,6 +4749,16 @@ impl<'a> Kernel<'a> {
         {
             if ty == nat() && *expected == Type::named("Int") {
                 return Ok((as_int(term), Type::named("Int")));
+            }
+            let number = if ty == nat() {
+                as_int(term.clone())
+            } else {
+                term.clone()
+            };
+            if (ty == nat() || ty == Type::named("Int"))
+                && let Some(number) = self.embedded(number, expected, scope)
+            {
+                return Ok((number, expected.clone()));
             }
             return fail(
                 node.span,
@@ -4593,6 +4818,9 @@ impl<'a> Kernel<'a> {
                     && fields.is_empty()
                 {
                     return Ok((self.ctor(&ty, name, vec![]), result));
+                }
+                if let Some(found) = self.function_value(name, expected, scope) {
+                    return Ok(found);
                 }
                 fail(
                     node.span,
@@ -4874,9 +5102,20 @@ impl<'a> Kernel<'a> {
                     expected.filter(|_| matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "**"));
                 let sides = (&node.children[0], &node.children[2]);
                 let ((left, lt), (right, rt)) = self.two_sides(sides, operand_type, scope)?;
+                if let Some(claim) = self.comparison(&op, (&left, &right), &lt, scope) {
+                    return Ok((Term::Prop(Box::new(claim)), Type::named("Prop")));
+                }
                 let method = crate::checker::OPERATOR_TRAITS
                     .iter()
                     .find_map(|(symbol, _, method, _, _)| (*symbol == op).then_some(*method));
+                // In `2 * x` the first number has the type of the second.
+                if let Some(method) = method.filter(|method| *method != "power")
+                    && rt == lt
+                    && self.embeds(&lt, scope)
+                    && let Some(found) = self.number_operation(method, &left, &right, &lt, scope)
+                {
+                    return Ok((found, lt));
+                }
                 let own = matches!(lt, Type::Parameter(_) | Type::Rigid(_))
                     || self.quotient_of(&lt).is_some()
                     || self.plain_class(&lt).is_ok();
@@ -6312,22 +6551,34 @@ impl<'a> Kernel<'a> {
 /// only to such functions or, structurally, to themselves. Unfoldable functions
 /// never call each other in a cycle, so removing failures until nothing changes
 /// leaves exactly these.
-fn total_functions(functions: &Table<Definition>, math: bool) -> BTreeSet<DeclarationId> {
-    fn safe(t: &Term, me: &DeclarationId, total: &BTreeSet<DeclarationId>, math: bool) -> bool {
-        let all = |ts: &[Term]| ts.iter().all(|t| safe(t, me, total, math));
+fn total_functions(
+    functions: &Table<Definition>,
+    // In a proof, the names of declared functions that have a value everywhere.
+    math: Option<&BTreeSet<String>>,
+) -> BTreeSet<DeclarationId> {
+    fn safe(
+        t: &Term,
+        me: &DeclarationId,
+        total: &BTreeSet<DeclarationId>,
+        whole: Option<&BTreeSet<String>>,
+    ) -> bool {
+        let math = whole.is_some();
+        let all = |ts: &[Term]| ts.iter().all(|t| safe(t, me, total, whole));
         match t {
             Term::Var(_) | Term::Nat(_) | Term::Int(_) | Term::Bool(_) => true,
-            Term::Lam(_, body) => safe(body, me, total, math),
+            Term::Lam(_, body) => safe(body, me, total, whole),
             Term::Prop(prop) => {
                 let mut all_safe = true;
                 prop.map(&mut |term| {
-                    all_safe &= safe(term, me, total, math);
+                    all_safe &= safe(term, me, total, whole);
                     term.clone()
                 });
                 all_safe
             }
-            Term::App(function, args) => safe(function, me, total, math) && all(args),
-            Term::Opaque { .. } => false,
+            Term::App(function, args) => safe(function, me, total, whole) && all(args),
+            Term::Opaque { name, args } => {
+                whole.is_some_and(|names| names.contains(name)) && all(args)
+            }
             Term::Ctor { ty, case, args } => {
                 (math || !(ty == "Nat" && case == "Succ")) && all(args)
             }
@@ -6340,7 +6591,9 @@ fn total_functions(functions: &Table<Definition>, math: bool) -> BTreeSet<Declar
                     "<" | "<=" | ">" | ">=" | "==" | "!=" | "&&" | "||" | "!" | "seq"
                 ) || op.starts_with("$list.")
                     || op.starts_with("$option.")
-                    || math && (matches!(op.as_str(), "+" | "*") || op == "-" && args.len() == 1)
+                    || math
+                        && (matches!(op.as_str(), "+" | "*" | CHOOSE)
+                            || op == "-" && args.len() == 1)
                     || math
                         && matches!(op.as_str(), "/" | "%")
                         && matches!(&args[1], Term::Nat(_) | Term::Int(_))
@@ -6348,11 +6601,11 @@ fn total_functions(functions: &Table<Definition>, math: bool) -> BTreeSet<Declar
                     && all(args)
             }
             Term::If(c, a, b) => {
-                safe(c, me, total, math) && safe(a, me, total, math) && safe(b, me, total, math)
+                safe(c, me, total, whole) && safe(a, me, total, whole) && safe(b, me, total, whole)
             }
             Term::Match(value, arms) => {
-                safe(value, me, total, math)
-                    && arms.iter().all(|(_, body)| safe(body, me, total, math))
+                safe(value, me, total, whole)
+                    && arms.iter().all(|(_, body)| safe(body, me, total, whole))
             }
             // Proof-only set forms have no run-time evaluation, so they never
             // make a function total.
@@ -6563,7 +6816,46 @@ fn peel_equality(left: &Term, right: &Term, out: &mut Vec<(Term, Term)>, changed
     }
 }
 
+/// A premise that a citation passes to a theorem.
+enum Premise<'n> {
+    /// What its proof shows.
+    Known(Box<Prop>),
+    /// A proof of whatever the theorem asks for, such as `by { arith }`.
+    Stated(&'n Node),
+}
+
+/// Whether a proof does not say what it proves, so it needs a goal first.
+fn proves_a_stated_goal(node: &Node) -> bool {
+    match node.kind {
+        K::Group => proves_a_stated_goal(&node.children[0]),
+        K::TacticProof | K::Lambda | K::Smt | K::Simp | K::Automation => true,
+        _ => false,
+    }
+}
+
 impl Kernel<'_> {
+    /// Whether a body chooses a value or looks inside a quotient.
+    fn folds(&self, body: &Term) -> bool {
+        let mut found = match body {
+            Term::Opaque { name, .. } => self.names_quotient(name),
+            Term::Op(op, _) => op == CHOOSE,
+            _ => false,
+        };
+        body.each_child(&mut |child| found = found || self.folds(child));
+        found
+    }
+
+    /// Whether a claim has a call that a goal keeps folded.
+    fn keeps_folded(&self, claim: &Prop) -> bool {
+        fn within(kernel: &Kernel<'_>, term: &Term) -> bool {
+            let mut found = matches!(term, Term::Call { function, .. }
+                if kernel.functions.get(function).is_some_and(|d| d.folded));
+            term.each_child(&mut |child| found = found || within(kernel, child));
+            found
+        }
+        within(self, &Term::Prop(Box::new(claim.clone())))
+    }
+
     fn reducer(&self) -> Reducer<'_> {
         Reducer {
             functions: &self.functions,
@@ -6572,6 +6864,7 @@ impl Kernel<'_> {
             fresh: self.fresh,
             nesting: 0,
             bounded: self.runtime_bounds.get(),
+            opening: self.opening,
         }
     }
 
@@ -6598,6 +6891,14 @@ impl Kernel<'_> {
         let b = holding(self.normal(b));
         if a == b || a.alpha_normalize() == b.alpha_normalize() {
             return true;
+        }
+        if !self.opening && (self.keeps_folded(&a) || self.keeps_folded(&b)) {
+            self.opening = true;
+            let same = self.same(&a, &b);
+            self.opening = false;
+            if same {
+                return true;
+            }
         }
         // A constructor is injective: `Succ(a) = Succ(b)` is the same claim as
         // `a = b`, and an enum case is the conjunction of its field equations.
@@ -6654,6 +6955,8 @@ impl Kernel<'_> {
                 }
             }
             Prop::Mem(value, set) => set_membership_head(value.clone(), set.clone()),
+            // A claim that a function returned.
+            Prop::Atom(Term::Prop(inner)) => self.unfold_head(inner),
             _ => prop.clone(),
         }
     }
@@ -6702,7 +7005,7 @@ impl Kernel<'_> {
                         Box::new(self.prop(&node.children[0], scope)?),
                         Box::new(self.prop(&node.children[2], scope)?),
                     )),
-                    "↔" | "\\iff" => Ok(Prop::Iff(
+                    "iff" | "↔" | "\\iff" => Ok(Prop::Iff(
                         Box::new(self.prop(&node.children[0], scope)?),
                         Box::new(self.prop(&node.children[2], scope)?),
                     )),
@@ -7098,52 +7401,95 @@ impl Kernel<'_> {
         })?;
         let mut inner = scope.clone();
         let mut bound = vec![];
+        let mut unique = false;
         for binder in binders {
-            let name = binder
-                .child(K::Name)
-                .map(|n| self.text(n).to_owned())
-                .ok_or_else(|| {
-                    Diagnostic::new(
-                        "E_PROOF_STATEMENT",
-                        "A quantifier needs a name.",
-                        binder.span,
-                    )
-                })?;
-            let ty_node = binder
-                .children
-                .iter()
-                .find(|n| n.kind != K::Name)
-                .ok_or_else(|| {
-                    Diagnostic::new(
-                        "E_PROOF_STATEMENT",
-                        "A quantifier needs a type.",
-                        binder.span,
-                    )
-                })?;
-            let ty = self.quantified_type(ty_node, scope)?;
+            if binder.kind == K::Modifier {
+                unique = true;
+                continue;
+            }
+            let [name, range] = &binder.children[..] else {
+                return fail(
+                    binder.span,
+                    "E_PROOF_STATEMENT",
+                    "A quantifier needs a name and a type.",
+                    "Write forall n : Nat, ... or forall x ∈ S, ...",
+                );
+            };
+            let name = self.text(name).to_owned();
+            let (ty, set) = if range.kind == K::Membership {
+                let (set, ty) = self.term(&range.children[0], None, scope)?;
+                let Type::Named(id, args) = &ty else {
+                    return Err(self.not_a_set(range, &ty));
+                };
+                if id != "Set" || args.len() != 1 {
+                    return Err(self.not_a_set(range, &ty));
+                }
+                (args[0].clone(), Some(set))
+            } else {
+                (self.quantified_type(range, scope)?, None)
+            };
             // Keep projections as operations on the binder itself. This lets
             // substitution at a theorem citation replace the whole class value
             // (and its fields together) without leaving free `x.field` names.
             inner.bind(&name, Term::Var(name.clone()), ty.clone());
-            bound.push((name, ty));
+            bound.push((name, ty, set));
         }
         let mut result = self.prop(body, &inner)?;
-        for (name, ty) in bound.into_iter().rev() {
+        if unique {
+            let [(name, ty, set)] = &bound[..] else {
+                return fail(
+                    node.span,
+                    "E_PROOF_STATEMENT",
+                    "`exists unique` takes one variable.",
+                    "Write exists unique x : T, P.",
+                );
+            };
+            if let Some(set) = set {
+                let member = Prop::Mem(Term::Var(name.clone()), set.clone());
+                result = Prop::And(Box::new(member), Box::new(result));
+            }
+            let other = self.fresh(name);
+            let map = BTreeMap::from([(name.clone(), Term::Var(other.clone()))]);
+            let same = Prop::Eq(Term::Var(other.clone()), Term::Var(name.clone()));
+            let again = result.subst_prop(&map, &mut self.fresh);
+            let only = Prop::Forall {
+                name: other,
+                ty: ty.clone(),
+                body: Box::new(Prop::Implies(Box::new(again), Box::new(same))),
+            };
+            return Ok(Prop::Exists {
+                name: name.clone(),
+                ty: ty.clone(),
+                body: Box::new(Prop::And(Box::new(result), Box::new(only))),
+            });
+        }
+        for (name, ty, set) in bound.into_iter().rev() {
+            let member = set.map(|set| Box::new(Prop::Mem(Term::Var(name.clone()), set)));
+            let body = Box::new(result);
             result = if forall {
-                Prop::Forall {
-                    name,
-                    ty,
-                    body: Box::new(result),
-                }
+                let body = match member {
+                    Some(member) => Box::new(Prop::Implies(member, body)),
+                    None => body,
+                };
+                Prop::Forall { name, ty, body }
             } else {
-                Prop::Exists {
-                    name,
-                    ty,
-                    body: Box::new(result),
-                }
+                let body = match member {
+                    Some(member) => Box::new(Prop::And(member, body)),
+                    None => body,
+                };
+                Prop::Exists { name, ty, body }
             };
         }
         Ok(result)
+    }
+
+    fn not_a_set(&self, node: &Node, ty: &Type) -> Diagnostic {
+        Diagnostic::new(
+            "E_PROOF_TYPE",
+            format!("A quantifier ranges over a set here, and this is {ty}."),
+            node.span,
+        )
+        .with_hint("Write forall x ∈ S, P where S has type Set[U].")
     }
 
     fn holds(&mut self, node: &Node, scope: &Scope) -> Found<Prop> {
@@ -7566,6 +7912,24 @@ impl Kernel<'_> {
                 "This theorem has no proof.",
                 "Write the proof in braces after the statement.",
             );
+        }
+        if self.carried && body.is_some() {
+            let id = DeclarationId {
+                file: self.parsed.source.name.clone(),
+                span: node.span,
+            };
+            self.carry(&id, &name, &mut theorem, &ctx);
+            if simp {
+                self.simp_theorems.push(name.clone());
+            }
+            let exported = Exported {
+                theorem: theorem.clone(),
+                simp,
+                law: false,
+            };
+            self.exported.insert(id, exported);
+            self.theorems.insert(name, theorem);
+            return Ok(());
         }
         self.law_admitted.set(false);
         self.smt_trusted.set(false);
@@ -8368,6 +8732,10 @@ impl Kernel<'_> {
         let _ = self.record.took();
         match node.kind {
             K::Group => self.prove(&node.children[0], goal, ctx, current),
+            K::TacticProof => {
+                let initial = tactics::TacticGoal::new(ctx.clone(), goal.clone(), node.span);
+                self.run_script(&node.children[0], initial, current, &mut vec![])
+            }
             K::Block => {
                 let mut names = vec![];
                 let Some((last, lets)) = node.children.split_last() else {
@@ -9108,6 +9476,26 @@ impl Kernel<'_> {
                             )
                         }
                     }
+                    _ if let Some((_, needs, statement)) = ctx
+                        .conditional
+                        .iter()
+                        .rev()
+                        .find(|(n, needs, _)| *n == callee && args.len() <= needs.len())
+                        .cloned() =>
+                    {
+                        // `ih(p)` hands over what the hypothesis waits for.
+                        let mut proofs = vec![];
+                        for (arg, needed) in args.iter().zip(&needs) {
+                            self.prove(arg, needed, ctx, current)?;
+                            proofs.push(self.record.took());
+                        }
+                        for needed in &needs[args.len()..] {
+                            self.waits_for(&callee, needed, ctx, node.span)?;
+                        }
+                        self.record.proof =
+                            self.conditional_evidence(proofs, &needs, &statement, ctx);
+                        Ok(statement)
+                    }
                     _ => fail(
                         node.span,
                         "E_PROOF_UNKNOWN",
@@ -9143,20 +9531,26 @@ impl Kernel<'_> {
         else {
             return Ok(None);
         };
-        self.record.proof = self.conditional_evidence(&needs, &statement, ctx);
+        self.record.proof = self.conditional_evidence(vec![], &needs, &statement, ctx);
         for needed in &needs {
-            if !self.known_fact(needed, ctx, span) {
-                return fail(
-                    span,
-                    "E_PROOF_ASSUMPTION",
-                    format!(
-                        "Using `{name}` needs `{needed}`, the assumption at the smaller value, and nothing here establishes it."
-                    ),
-                    "Add an assumption or split cases so the smaller value satisfies it.",
-                );
-            }
+            self.waits_for(name, needed, ctx, span)?;
         }
         Ok(Some(statement))
+    }
+
+    /// Fails unless the facts here show `needed`, which `name` waits for.
+    fn waits_for(&mut self, name: &str, needed: &Prop, ctx: &Context, span: Span) -> Found<()> {
+        if self.known_fact(needed, ctx, span) {
+            return Ok(());
+        }
+        fail(
+            span,
+            "E_PROOF_ASSUMPTION",
+            format!(
+                "Using `{name}` needs `{needed}`, the assumption at the smaller value, and nothing here establishes it."
+            ),
+            &format!("Pass a proof of it, as in `{name}(p)`, or split cases so that it holds."),
+        )
     }
 
     /// The proposition a bare proof name stands for: an assumption, a
@@ -9597,17 +9991,21 @@ impl Kernel<'_> {
         }
         let mut wider = ctx.clone();
         let mut given = vec![];
+        let mut claims = vec![];
         for premise in premises {
+            if proves_a_stated_goal(premise) {
+                claims.push(Premise::Stated(premise));
+                continue;
+            }
             let claim = self.infer(premise, ctx, current)?;
             given.push((claim.clone(), self.record.took()));
+            claims.push(Premise::Known(Box::new(claim.clone())));
             wider.hyps.push((String::new(), claim));
         }
         let args = match cited.kind {
             K::Call => self.arguments(cited),
             _ => vec![],
         };
-        let claims = given.iter().map(|(claim, _)| claim.clone());
-        let claims = claims.collect::<Vec<_>>();
         let result = self.cite(&name, &args, &claims, cited.span, &wider, current)?;
         let mut proof = self.record.took();
         for (claim, premise) in given.into_iter().rev() {
@@ -9624,7 +10022,7 @@ impl Kernel<'_> {
         &mut self,
         name: &str,
         args: &[&Node],
-        given: &[Prop],
+        given: &[Premise],
         span: Span,
         ctx: &Context,
         current: &mut Current,
@@ -9662,7 +10060,8 @@ impl Kernel<'_> {
             self.holes_for(&types)
         };
         let mut holes = Holes::new();
-        for (arg, (pname, ty)) in args.iter().zip(&theorem.params) {
+        for index in written_numbers_last(args) {
+            let (arg, (pname, ty)) = (args[index], &theorem.params[index]);
             let ty = &generic::resolve(&instantiate(ty, &variables), &holes);
             let (term, found) = self.term(arg, Some(ty), &ctx.scope)?;
             self.defined_term(&term, ctx, arg.span)?;
@@ -9675,8 +10074,9 @@ impl Kernel<'_> {
                 );
             }
             map.insert(pname.clone(), term.clone());
-            terms.push(term);
+            terms.push((index, term));
         }
+        terms.sort_by_key(|(index, _)| *index);
         self.check_bounds(&constraints, &variables, &holes, &ctx.scope, span)?;
         let root_arguments = theorem
             .params
@@ -9697,9 +10097,8 @@ impl Kernel<'_> {
         if own {
             let here = terms
                 .iter()
-                .enumerate()
                 .filter(|(i, t)| matches!(t, Term::Var(v) if ctx.smaller.get(v) == Some(i)))
-                .map(|(i, _)| i)
+                .map(|(i, _)| *i)
                 .collect::<BTreeSet<_>>();
             current.candidates = Some(match current.candidates.take() {
                 Some(previous) => previous.intersection(&here).copied().collect(),
@@ -9736,8 +10135,16 @@ impl Kernel<'_> {
             .collect::<Vec<_>>();
         let statement = substitute(&theorem.statement);
         self.fresh = fresh;
+        let mut wider = ctx.clone();
+        let mut proofs = vec![];
         for (index, (hname, needed)) in requires.into_iter().enumerate() {
-            if let Some(claim) = given.get(index)
+            if let Some(Premise::Stated(node)) = given.get(index) {
+                self.prove(node, &needed, ctx, current)?;
+                proofs.push((needed.clone(), self.record.took()));
+                wider.hyps.push((String::new(), needed));
+                continue;
+            }
+            if let Some(Premise::Known(claim)) = given.get(index)
                 && !self.same(claim, &needed)
             {
                 return fail(
@@ -9747,7 +10154,7 @@ impl Kernel<'_> {
                     "Pass the proofs in the order of the theorem's assumptions.",
                 );
             }
-            if !self.holds_here(&needed, ctx, span) {
+            if !self.holds_here(&needed, &wider, span) {
                 return fail(
                     span,
                     "E_PROOF_ASSUMPTION",
@@ -9758,11 +10165,17 @@ impl Kernel<'_> {
                 );
             }
         }
-        self.record.proof = if own {
-            self.cited_itself(&theorem, &map, ctx)
+        let mut proof = if own {
+            self.cited_itself(&theorem, &map, &wider)
         } else {
-            self.cited(&theorem, &map, &statement, ctx)
+            self.cited(&theorem, &map, &statement, &wider)
         };
+        for (claim, premise) in proofs.into_iter().rev() {
+            proof = self
+                .claim(&claim, ctx)
+                .and_then(|claim| Ok(certify::using(&claim, premise?, proof?)));
+        }
+        self.record.proof = proof;
         Ok(statement)
     }
 

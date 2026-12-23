@@ -1395,7 +1395,7 @@ fn divisions(b: &mut Builder) -> Result<(), String> {
             &["Int.div", "Int.mod", "Int.abs"]
         };
         let open = unfolded(t, goal, names);
-        super::arith::arith(t, &open, facts, name == "Int.mod.down")
+        super::arith::arith(t, &open, facts, &[], name == "Int.mod.down")
             .map_err(|why| format!("{name}: {why}"))
     };
     let split = |a: Tm| {
@@ -1527,17 +1527,130 @@ fn divisions(b: &mut Builder) -> Result<(), String> {
     Ok(())
 }
 
-/// A proved equation between integers.
+/// A type of numbers: its operations, and why it obeys the laws of a ring.
+pub(super) struct Numbers {
+    pub ty: Ty,
+    pub add: Tm,
+    pub sub: Tm,
+    pub mul: Tm,
+    pub neg: Tm,
+    pub power: Option<Tm>,
+    /// Puts an Int in the type. The integers need none.
+    pub from: Option<Tm>,
+    /// `a <= b`, `a / b`, `1 / a` and `a.abs()`, in an ordered field.
+    pub order: Option<[Tm; 4]>,
+    /// The laws that a proof used, by their names in the trait.
+    pub used: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// Pairs of terms already found to compute to different things.
+    pub apart: std::sync::Mutex<std::collections::HashSet<(Tm, Tm)>>,
+    /// What the type is called where a proof names its laws.
+    pub tag: String,
+    /// Definitions that a term keeps while its operations are read.
+    pub keep: Vec<String>,
+}
+
+impl Numbers {
+    pub fn int() -> &'static Numbers {
+        static INT: std::sync::OnceLock<Numbers> = std::sync::OnceLock::new();
+        let own = |name: &str| call(name, []);
+        INT.get_or_init(|| Numbers {
+            ty: int(),
+            add: own("Int.add"),
+            sub: own("Int.sub"),
+            mul: own("Int.mul"),
+            neg: own("Int.neg"),
+            power: None,
+            from: None,
+            order: None,
+            used: Default::default(),
+            apart: Default::default(),
+            tag: String::new(),
+            keep: vec![],
+        })
+    }
+
+    /// Whether two terms compute to the same thing. A search asks this again in
+    /// each case it splits into, so a type of its own remembers what differs.
+    fn converts(&self, theory: &Theory, a: &Tm, b: &Tm) -> bool {
+        if self.from.is_none() {
+            return theory.converts(a, b);
+        }
+        let pair = (a.clone(), b.clone());
+        if self.apart.lock().is_ok_and(|apart| apart.contains(&pair)) {
+            return false;
+        }
+        let same = theory.converts(a, b);
+        if !same && let Ok(mut apart) = self.apart.lock() {
+            apart.insert(pair);
+        }
+        same
+    }
+
+    fn kept(&self) -> Vec<&str> {
+        self.keep.iter().map(String::as_str).collect()
+    }
+
+    pub fn plus(&self, a: Tm, b: Tm) -> Tm {
+        Tm::app(self.add.clone(), [a, b])
+    }
+    pub fn times(&self, a: Tm, b: Tm) -> Tm {
+        Tm::app(self.mul.clone(), [a, b])
+    }
+    pub fn embed(&self, a: Tm) -> Tm {
+        match &self.from {
+            Some(from) => Tm::app(from.clone(), [a]),
+            None => a,
+        }
+    }
+    pub fn number(&self, value: i128) -> Tm {
+        self.embed(number(value))
+    }
+
+    /// The law of a ring that the integers have under this name.
+    pub fn law(&self, name: &str) -> Pf {
+        if self.from.is_none() {
+            return Pf::Fact(name.into(), vec![]);
+        }
+        let own = match name {
+            "ring.same" => "polySame",
+            "ring.gone" => "polyGone",
+            "ring.const" => "polyConst",
+            "ring.term" => "polyTerm",
+            "ring.scale" => "polyScale",
+            "ring.atom" => "polyAtom",
+            "ring.sum" => "distribute",
+            "ring.neg" => "negateIs",
+            "Int.add.left" => "addLeft",
+            "Int.add.assoc" => "addAssoc",
+            "Int.mul.assoc" => "timesAssoc",
+            "Int.mul.left" => "timesLeft",
+            "Int.mul.comm" => "timesComm",
+            other => other,
+        };
+        let mut used = self.used.lock().expect("no proof holds this lock");
+        used.insert(own.into());
+        given(&self.named(own))
+    }
+
+    /// The name that a proof gives a law while it is searched for.
+    pub fn named(&self, law: &str) -> String {
+        format!("{}#{law}", self.tag)
+    }
+}
+
+/// A proved equation between numbers.
 #[derive(Clone)]
 pub(super) struct Equation {
+    pub ty: Ty,
     pub left: Tm,
     pub right: Tm,
     pub proof: Pf,
 }
 
 impl Equation {
-    fn same(term: Tm) -> Self {
+    fn same(ty: &Ty, term: Tm) -> Self {
         Self {
+            ty: ty.clone(),
             left: term.clone(),
             right: term.clone(),
             proof: Pf::Same(term),
@@ -1545,21 +1658,18 @@ impl Equation {
     }
     /// The same equation with each side written another way.
     fn read(self, left: Tm, right: Tm) -> Self {
-        let proof = compute(Tm::eq(int(), left.clone(), right.clone()), self.proof);
-        Self { left, right, proof }
-    }
-    fn law(name: &str, values: Vec<Tm>, left: Tm, right: Tm) -> Self {
-        let proof = rule(name, vec![], values, []);
+        let claim = Tm::eq(self.ty.clone(), left.clone(), right.clone());
         Self {
-            left: left.clone(),
-            right: right.clone(),
-            proof,
+            ty: self.ty,
+            left,
+            right,
+            proof: compute(claim, self.proof),
         }
-        .read(left, right)
     }
     fn then(self, next: Self) -> Self {
         Self {
-            proof: trans(&int(), &self.left, self.proof, next.proof),
+            proof: trans(&self.ty, &self.left, self.proof, next.proof),
+            ty: self.ty,
             left: self.left,
             right: next.right,
         }
@@ -1567,7 +1677,8 @@ impl Equation {
     /// The equation inside a larger term.
     fn inside(self, around: &dyn Fn(Tm) -> Tm) -> Self {
         let left = around(self.left.clone());
-        let within = Tm::lam("z%", int(), &Tm::eq(int(), left.clone(), around(v("z%"))));
+        let claim = Tm::eq(self.ty.clone(), left.clone(), around(v("z%")));
+        let within = Tm::lam("z%", self.ty.clone(), &claim);
         Self {
             right: around(self.right),
             proof: Pf::Replace {
@@ -1575,6 +1686,7 @@ impl Equation {
                 within,
                 proof: Box::new(Pf::Same(left.clone())),
             },
+            ty: self.ty,
             left,
         }
     }
@@ -1692,6 +1804,7 @@ pub(super) fn settle(theory: &Theory, known: &Known, term: &Tm) -> Result<(bool,
 /// The atoms seen so far, and the tests whose answers are known.
 pub(super) struct Ring<'t> {
     pub theory: &'t Theory,
+    pub of: &'t Numbers,
     pub atoms: Vec<Tm>,
     pub known: Known,
 }
@@ -1724,13 +1837,13 @@ pub(super) const KEPT: [&str; 21] = [
 ];
 
 impl Ring<'_> {
-    fn product(&self, atoms: &[usize]) -> Tm {
+    pub fn product(&self, atoms: &[usize]) -> Tm {
         let (last, first) = atoms.split_last().expect("a product has an atom");
         first
             .iter()
             .rev()
             .fold(self.atoms[*last].clone(), |rest, atom| {
-                times(self.atoms[*atom].clone(), rest)
+                self.of.times(self.atoms[*atom].clone(), rest)
             })
     }
 
@@ -1746,16 +1859,28 @@ impl Ring<'_> {
     }
 
     fn sum(&self, terms: &[(&Product, i128)], constant: i128) -> Tm {
-        terms.iter().rev().fold(number(constant), |rest, (m, c)| {
-            plus(times(number(*c), self.product(m)), rest)
-        })
+        terms
+            .iter()
+            .rev()
+            .fold(self.of.number(constant), |rest, (m, c)| {
+                self.of
+                    .plus(self.of.times(self.of.number(*c), self.product(m)), rest)
+            })
     }
 
     fn atom(&mut self, term: &Tm) -> (Polynomial, Equation) {
-        let found = self
-            .atoms
-            .iter()
-            .position(|a| a == term || self.theory.converts(a, term));
+        let found = self.atoms.iter().position(|a| a == term).or_else(|| {
+            let mut atoms = self.atoms.iter();
+            atoms.position(|a| self.of.converts(self.theory, a, term))
+        });
+        let mut first = None;
+        let found = found.or_else(|| {
+            let mut each = self.atoms.iter().enumerate();
+            let ty = &self.of.ty;
+            let (index, same) = each.find_map(|(i, a)| Some((i, self.alike(ty, term, a)?)))?;
+            first = Some(same);
+            Some(index)
+        });
         let index = found.unwrap_or_else(|| {
             self.atoms.push(term.clone());
             self.atoms.len() - 1
@@ -1764,28 +1889,105 @@ impl Ring<'_> {
         let mut p = Polynomial::default();
         p.terms.insert(vec![index], 1);
         let to = self.written(&p);
-        (p, Equation::law("ring.atom", vec![own], term.clone(), to))
+        let from = first.as_ref().map_or(term, |same| &same.right);
+        let last = self.law("ring.atom", vec![own], from.clone(), to);
+        match first {
+            Some(first) => (p, first.then(last)),
+            None => (p, last),
+        }
+    }
+
+    /// `f(a + b) = f(b + a)`: one function at numbers with one normal form.
+    fn alike(&self, ty: &Ty, term: &Tm, other: &Tm) -> Option<Equation> {
+        let ((head, xs), (same, ys)) = (term.spine(), other.spine());
+        if head != same || xs.len() != ys.len() {
+            return None;
+        }
+        // A cast stays only around what is no sum.
+        let cast = matches!(head, Tm::Const(name, _) if &**name == "Int.ofNat");
+        let mut args = xs.iter().map(|x| (**x).clone()).collect::<Vec<_>>();
+        let mut whole = Equation::same(ty, term.clone());
+        for (i, y) in ys.iter().enumerate() {
+            if args[i] == **y || self.theory.converts(&args[i], y) {
+                continue;
+            }
+            let (own, proof) = match cast {
+                true => (nat(), self.alike(&nat(), &args[i], y)?.proof),
+                false => self.same_index(&args[i], y)?,
+            };
+            let around = |z: Tm| {
+                let mut args = args.clone();
+                args[i] = z;
+                Tm::app(head.clone(), args)
+            };
+            let left = around(args[i].clone());
+            let claim = Tm::eq(ty.clone(), left.clone(), around(v("z%")));
+            let step = Equation {
+                ty: ty.clone(),
+                right: around((**y).clone()),
+                proof: Pf::Replace {
+                    equation: Box::new(proof),
+                    within: Tm::lam("z%", own, &claim),
+                    proof: Box::new(Pf::Same(left.clone())),
+                },
+                left,
+            };
+            args[i] = (**y).clone();
+            whole = whole.then(step);
+        }
+        Some(whole)
+    }
+
+    /// Why two natural numbers or integers are equal, when their sums say so.
+    fn same_index(&self, x: &Tm, y: &Tm) -> Option<(Ty, Pf)> {
+        let kind = |term: &Tm| match term.spine().0 {
+            Tm::Const(name, _) if name.starts_with("Nat.") => Some(nat()),
+            Tm::Const(name, _) if name.starts_with("Int.") => Some(int()),
+            _ => None,
+        };
+        let ty = kind(x).or_else(|| kind(y))?;
+        let shown = |term: &Tm| match ty == nat() {
+            true => of(term.clone()),
+            false => term.clone(),
+        };
+        let mut ring = Ring {
+            theory: self.theory,
+            of: Numbers::int(),
+            atoms: vec![],
+            known: self.known.clone(),
+        };
+        let (p, left) = ring.normal(&shown(x)).ok()?;
+        let (q, right) = ring.normal(&shown(y)).ok()?;
+        if p != q {
+            return None;
+        }
+        let back = symm(&int(), &right.left, right.proof);
+        let proof = trans(&int(), &left.left, left.proof, back);
+        let from = Tm::eq(int(), shown(x), shown(y));
+        let to = Tm::eq(ty.clone(), x.clone(), y.clone());
+        let proof = super::certify::adapt(self.theory, compute(from.clone(), proof), &from, &to);
+        Some((ty, proof.ok()?))
     }
 
     /// `c * m + p`, put in order.
     fn insert(&self, m: &Product, c: i128, p: &Polynomial) -> Normal {
-        let head = || times(number(c), self.product(m));
-        let before = plus(head(), self.written(p));
+        let head = || self.of.times(self.of.number(c), self.product(m));
+        let before = self.of.plus(head(), self.written(p));
         let mut out = p.clone();
         let Some((next, &d)) = p.terms.iter().next().map(|(m, d)| (m.clone(), d)) else {
             if c == 0 {
                 return Ok((
                     out,
-                    Equation::law(
+                    self.law(
                         "ring.gone",
-                        vec![self.product(m), number(p.constant)],
+                        vec![self.product(m), self.of.number(p.constant)],
                         before,
-                        number(p.constant),
+                        self.of.number(p.constant),
                     ),
                 ));
             }
             out.terms.insert(m.clone(), c);
-            return Ok((out, Equation::same(before)));
+            return Ok((out, self.same(before)));
         };
         let mut rest = p.clone();
         rest.terms.remove(&next);
@@ -1794,7 +1996,7 @@ impl Ring<'_> {
                 let after = self.written(p);
                 Ok((
                     out,
-                    Equation::law(
+                    self.law(
                         "ring.gone",
                         vec![self.product(m), after.clone()],
                         before,
@@ -1804,20 +2006,23 @@ impl Ring<'_> {
             }
             Ordering::Less => {
                 out.terms.insert(m.clone(), c);
-                Ok((out, Equation::same(before)))
+                Ok((out, self.same(before)))
             }
             Ordering::Equal => {
                 let total = c.checked_add(d).ok_or(Blocked::Large)?;
                 let tail = self.written(&rest);
-                let joined = plus(times(number(total), self.product(m)), tail.clone());
-                let first = Equation::law(
+                let joined = self.of.plus(
+                    self.of.times(self.of.number(total), self.product(m)),
+                    tail.clone(),
+                );
+                let first = self.law(
                     "ring.same",
                     vec![number(c), number(d), self.product(m), tail.clone()],
                     before,
                     joined.clone(),
                 );
                 if total == 0 {
-                    let gone = Equation::law(
+                    let gone = self.law(
                         "ring.gone",
                         vec![self.product(m), tail.clone()],
                         joined,
@@ -1829,10 +2034,12 @@ impl Ring<'_> {
                 Ok((out, first))
             }
             Ordering::Greater => {
-                let other = times(number(d), self.product(&next));
+                let other = self.of.times(self.of.number(d), self.product(&next));
                 let tail = self.written(&rest);
-                let swapped = plus(other.clone(), plus(head(), tail.clone()));
-                let first = Equation::law(
+                let swapped = self
+                    .of
+                    .plus(other.clone(), self.of.plus(head(), tail.clone()));
+                let first = self.law(
                     "Int.add.left",
                     vec![head(), other.clone(), tail],
                     before,
@@ -1841,20 +2048,25 @@ impl Ring<'_> {
                 let (inner, done) = self.insert(m, c, &rest)?;
                 let mut out = inner;
                 out.terms.insert(next, d);
-                Ok((out, first.then(done.inside(&|x| plus(other.clone(), x)))))
+                Ok((
+                    out,
+                    first.then(done.inside(&|x| self.of.plus(other.clone(), x))),
+                ))
             }
         }
     }
 
     fn add(&self, p: &Polynomial, q: &Polynomial) -> Normal {
-        let before = plus(self.written(p), self.written(q));
+        let before = self.of.plus(self.written(p), self.written(q));
         if let Some((m, &c)) = p.terms.iter().next() {
             let mut rest = p.clone();
             rest.terms.remove(m);
-            let head = times(number(c), self.product(m));
+            let head = self.of.times(self.of.number(c), self.product(m));
             let (tail, right) = (self.written(&rest), self.written(q));
-            let moved = plus(head.clone(), plus(tail.clone(), right.clone()));
-            let first = Equation::law(
+            let moved = self
+                .of
+                .plus(head.clone(), self.of.plus(tail.clone(), right.clone()));
+            let first = self.law(
                 "Int.add.assoc",
                 vec![head.clone(), tail, right],
                 before,
@@ -1865,25 +2077,31 @@ impl Ring<'_> {
             return Ok((
                 out,
                 first
-                    .then(inner.inside(&|x| plus(head.clone(), x)))
+                    .then(inner.inside(&|x| self.of.plus(head.clone(), x)))
                     .then(last),
             ));
         }
         if let Some((m, &d)) = q.terms.iter().next() {
             let mut rest = q.clone();
             rest.terms.remove(m);
-            let head = times(number(d), self.product(m));
+            let head = self.of.times(self.of.number(d), self.product(m));
             let tail = self.written(&rest);
-            let moved = plus(head.clone(), plus(number(p.constant), tail.clone()));
-            let first = Equation::law(
+            let moved = self.of.plus(
+                head.clone(),
+                self.of.plus(self.of.number(p.constant), tail.clone()),
+            );
+            let first = self.law(
                 "Int.add.left",
-                vec![number(p.constant), head.clone(), tail],
+                vec![self.of.number(p.constant), head.clone(), tail],
                 before,
                 moved,
             );
             let (mut out, inner) = self.add(p, &rest)?;
             out.terms.insert(m.clone(), d);
-            return Ok((out, first.then(inner.inside(&|x| plus(head.clone(), x)))));
+            return Ok((
+                out,
+                first.then(inner.inside(&|x| self.of.plus(head.clone(), x))),
+            ));
         }
         let total = p.constant.checked_add(q.constant).ok_or(Blocked::Large)?;
         let out = Polynomial {
@@ -1892,23 +2110,25 @@ impl Ring<'_> {
         };
         Ok((
             out,
-            Equation::same(before.clone()).read(before, number(total)),
+            self.total("fromAdd", p.constant, q.constant, before, total),
         ))
     }
 
     /// The product of two ordered products of atoms.
     fn merge(&self, xs: &[usize], ys: &[usize]) -> (Product, Equation) {
         let (left, right) = (self.product(xs), self.product(ys));
-        let before = times(left.clone(), right.clone());
+        let before = self.of.times(left.clone(), right.clone());
         if xs[0] <= ys[0] {
             let [x, rest @ ..] = xs else { unreachable!() };
             let own = self.atoms[*x].clone();
             if rest.is_empty() {
-                return ([xs, ys].concat(), Equation::same(before));
+                return ([xs, ys].concat(), self.same(before));
             }
             let tail = self.product(rest);
-            let moved = times(own.clone(), times(tail.clone(), right.clone()));
-            let first = Equation::law(
+            let moved = self
+                .of
+                .times(own.clone(), self.of.times(tail.clone(), right.clone()));
+            let first = self.law(
                 "Int.mul.assoc",
                 vec![own.clone(), tail, right],
                 before,
@@ -1917,36 +2137,41 @@ impl Ring<'_> {
             let (out, inner) = self.merge(rest, ys);
             return (
                 [&[*x][..], &out].concat(),
-                first.then(inner.inside(&|z| times(own.clone(), z))),
+                first.then(inner.inside(&|z| self.of.times(own.clone(), z))),
             );
         }
         let [y, rest @ ..] = ys else { unreachable!() };
         let own = self.atoms[*y].clone();
         if rest.is_empty() {
-            let moved = times(right.clone(), left.clone());
+            let moved = self.of.times(right.clone(), left.clone());
             return (
                 [ys, xs].concat(),
-                Equation::law("Int.mul.comm", vec![left, right], before, moved),
+                self.law("Int.mul.comm", vec![left, right], before, moved),
             );
         }
         let tail = self.product(rest);
-        let moved = times(own.clone(), times(left.clone(), tail.clone()));
-        let first = Equation::law("Int.mul.left", vec![left, own.clone(), tail], before, moved);
+        let moved = self
+            .of
+            .times(own.clone(), self.of.times(left.clone(), tail.clone()));
+        let first = self.law("Int.mul.left", vec![left, own.clone(), tail], before, moved);
         let (out, inner) = self.merge(xs, rest);
         (
             [&[*y][..], &out].concat(),
-            first.then(inner.inside(&|z| times(own.clone(), z))),
+            first.then(inner.inside(&|z| self.of.times(own.clone(), z))),
         )
     }
 
     /// `(c * m) * q`.
     fn spread(&self, m: &Product, c: i128, q: &Polynomial) -> Normal {
-        let head = times(number(c), self.product(m));
-        let before = times(head.clone(), self.written(q));
+        let head = self.of.times(self.of.number(c), self.product(m));
+        let before = self.of.times(head.clone(), self.written(q));
         let Some((k, &d)) = q.terms.iter().next() else {
             let scaled = c.checked_mul(q.constant).ok_or(Blocked::Large)?;
-            let after = plus(times(number(scaled), self.product(m)), number(0));
-            let first = Equation::law(
+            let after = self.of.plus(
+                self.of.times(self.of.number(scaled), self.product(m)),
+                self.of.number(0),
+            );
+            let first = self.law(
                 "ring.const",
                 vec![number(c), self.product(m), number(q.constant)],
                 before,
@@ -1959,13 +2184,19 @@ impl Ring<'_> {
         rest.terms.remove(k);
         let scaled = c.checked_mul(d).ok_or(Blocked::Large)?;
         let tail = self.written(&rest);
-        let after = |both: Tm, rest: Tm| plus(times(number(scaled), both), rest);
-        let left = times(head.clone(), tail.clone());
-        let first = Equation::law(
+        let after = |both: Tm, rest: Tm| {
+            self.of
+                .plus(self.of.times(self.of.number(scaled), both), rest)
+        };
+        let left = self.of.times(head.clone(), tail.clone());
+        let first = self.law(
             "ring.term",
             vec![number(c), self.product(m), number(d), self.product(k), tail],
             before,
-            after(times(self.product(m), self.product(k)), left.clone()),
+            after(
+                self.of.times(self.product(m), self.product(k)),
+                left.clone(),
+            ),
         );
         let (joined, merged) = self.merge(m, k);
         let (sum, inner) = self.spread(m, c, &rest)?;
@@ -1985,21 +2216,21 @@ impl Ring<'_> {
             return Err(Blocked::Large);
         }
         let right = self.written(q);
-        let before = times(self.written(p), right.clone());
+        let before = self.of.times(self.written(p), right.clone());
         if let Some((m, &c)) = p.terms.iter().next() {
             let mut rest = p.clone();
             rest.terms.remove(m);
-            let head = times(number(c), self.product(m));
+            let head = self.of.times(self.of.number(c), self.product(m));
             let tail = self.written(&rest);
             let (one, two) = (
-                times(head.clone(), right.clone()),
-                times(tail.clone(), right.clone()),
+                self.of.times(head.clone(), right.clone()),
+                self.of.times(tail.clone(), right.clone()),
             );
-            let first = Equation::law(
+            let first = self.law(
                 "ring.sum",
                 vec![head, tail, right],
                 before,
-                plus(one, two.clone()),
+                self.of.plus(one, two.clone()),
             );
             let (a, left) = self.spread(m, c, q)?;
             let (b, other) = self.mul(&rest, q)?;
@@ -2008,8 +2239,8 @@ impl Ring<'_> {
             return Ok((
                 out,
                 first
-                    .then(left.inside(&|z| plus(z, two.clone())))
-                    .then(other.inside(&|z| plus(done.clone(), z)))
+                    .then(left.inside(&|z| self.of.plus(z, two.clone())))
+                    .then(other.inside(&|z| self.of.plus(done.clone(), z)))
                     .then(last),
             ));
         }
@@ -2020,18 +2251,17 @@ impl Ring<'_> {
                 constant: total,
                 ..Polynomial::default()
             };
-            return Ok((
-                out,
-                Equation::same(before.clone()).read(before, number(total)),
-            ));
+            return Ok((out, self.total("fromTimes", c, q.constant, before, total)));
         };
         let mut rest = q.clone();
         rest.terms.remove(k);
         let scaled = c.checked_mul(d).ok_or(Blocked::Large)?;
         let tail = self.written(&rest);
-        let head = times(number(scaled), self.product(k));
-        let after = plus(head.clone(), times(number(c), tail.clone()));
-        let first = Equation::law(
+        let head = self.of.times(self.of.number(scaled), self.product(k));
+        let after = self
+            .of
+            .plus(head.clone(), self.of.times(self.of.number(c), tail.clone()));
+        let first = self.law(
             "ring.scale",
             vec![number(c), number(d), self.product(k), tail],
             before,
@@ -2042,9 +2272,39 @@ impl Ring<'_> {
         Ok((
             out,
             first
-                .then(inner.inside(&|z| plus(head.clone(), z)))
+                .then(inner.inside(&|z| self.of.plus(head.clone(), z)))
                 .then(last),
         ))
+    }
+
+    fn same(&self, term: Tm) -> Equation {
+        Equation::same(&self.of.ty, term)
+    }
+
+    fn law(&self, name: &str, values: Vec<Tm>, left: Tm, right: Tm) -> Equation {
+        Equation {
+            ty: self.of.ty.clone(),
+            left: left.clone(),
+            right: right.clone(),
+            proof: at(self.of.law(name), values),
+        }
+        .read(left, right)
+    }
+
+    /// Two written numbers, added or multiplied into one.
+    fn total(&self, name: &str, c: i128, d: i128, before: Tm, total: i128) -> Equation {
+        let to = self.of.number(total);
+        if self.of.from.is_none() {
+            return self.same(before.clone()).read(before, to);
+        }
+        let law = at(self.of.law(name), [number(c), number(d)]);
+        Equation {
+            ty: self.of.ty.clone(),
+            left: before.clone(),
+            right: to.clone(),
+            proof: symm(&self.of.ty, &to, law),
+        }
+        .read(before, to)
     }
 
     fn literal(&self, term: &Tm) -> Option<i128> {
@@ -2067,9 +2327,26 @@ impl Ring<'_> {
     }
 
     fn pair(&mut self, a: &Tm, b: &Tm, whole: &Tm, add: bool) -> Normal {
-        let (p, x) = self.normal(a)?;
-        let (q, y) = self.normal(b)?;
-        let join = |a: Tm, b: Tm| if add { plus(a, b) } else { times(a, b) };
+        let (x, y) = (self.normal(a)?, self.normal(b)?);
+        self.joined(x, y, b, whole, add)
+    }
+
+    /// The sum or the product of two numbers whose normal forms are known.
+    fn joined(
+        &mut self,
+        (p, x): (Polynomial, Equation),
+        (q, y): (Polynomial, Equation),
+        b: &Tm,
+        whole: &Tm,
+        add: bool,
+    ) -> Normal {
+        let join = |a: Tm, b: Tm| {
+            if add {
+                self.of.plus(a, b)
+            } else {
+                self.of.times(a, b)
+            }
+        };
         let (out, last) = if add {
             self.add(&p, &q)?
         } else {
@@ -2086,6 +2363,9 @@ impl Ring<'_> {
 
     /// A term as a polynomial, with the proof that the two are equal.
     pub fn normal(&mut self, term: &Tm) -> Normal {
+        if self.of.from.is_some() {
+            return self.normal_number(term);
+        }
         let shown = self.theory.expose(term, &KEPT);
         let (head, args) = shown.spine();
         let Tm::Const(name, _) = head else {
@@ -2099,7 +2379,7 @@ impl Ring<'_> {
             };
             return Ok((
                 out,
-                Equation::same(term.clone()).read(term.clone(), number(value)),
+                self.same(term.clone()).read(term.clone(), number(value)),
             ));
         }
         match (&**name, args.len()) {
@@ -2108,7 +2388,7 @@ impl Ring<'_> {
             ("Int.mul", 2) => self.pair(&arg(0), &arg(1), term, false),
             ("Int.neg", 1) => {
                 let to = times(number(-1), arg(0));
-                let first = Equation::law("ring.neg", vec![arg(0)], term.clone(), to.clone());
+                let first = self.law("ring.neg", vec![arg(0)], term.clone(), to.clone());
                 let (out, last) = self.pair(&number(-1), &arg(0), &to, false)?;
                 Ok((out, first.then(last)))
             }
@@ -2123,6 +2403,145 @@ impl Ring<'_> {
             ("Bool#split", 3) => self.choice(&arg(0), &shown, term, &|t| t),
             _ => Ok(self.atom(term)),
         }
+    }
+
+    /// The same for a type of numbers with its own operations.
+    fn normal_number(&mut self, term: &Tm) -> Normal {
+        let of = self.of;
+        let shown = self.theory.expose(term, &of.kept());
+        let (head, args) = shown.spine();
+        let arg = |i: usize| (*args[i]).clone();
+        let negative = |a: Tm| of.times(of.number(-1), a);
+        let is = |operation: &Tm| head == operation;
+        match args.len() {
+            2 if is(&of.add) => self.pair(&arg(0), &arg(1), term, true),
+            2 if is(&of.mul) => self.pair(&arg(0), &arg(1), term, false),
+            2 if is(&of.sub) => {
+                let minus = Tm::app(of.neg.clone(), [arg(1)]);
+                let to = of.plus(arg(0), minus.clone());
+                let first = self.law("subtractIs", vec![arg(0), arg(1)], term.clone(), to.clone());
+                let (out, last) = self.pair(&arg(0), &minus, &to, true)?;
+                Ok((out, first.then(last)))
+            }
+            1 if is(&of.neg) => {
+                let to = negative(arg(0));
+                let first = self.law("ring.neg", vec![arg(0)], term.clone(), to.clone());
+                let (out, last) = self.pair(&of.number(-1), &arg(0), &to, false)?;
+                Ok((out, first.then(last)))
+            }
+            1 if of.from.as_ref().is_some_and(is) => self.embedded(&arg(0), term),
+            2 if of.order.as_ref().is_some_and(|[_, divide, ..]| is(divide)) => {
+                let [_, _, inverse, _] = of.order.as_ref().expect("a field divides");
+                let inverse = Tm::app(inverse.clone(), [arg(1)]);
+                let to = of.times(arg(0), inverse.clone());
+                let first = self.law("divideIs", vec![arg(0), arg(1)], term.clone(), to.clone());
+                let (out, last) = self.pair(&arg(0), &inverse, &to, false)?;
+                Ok((out, first.then(last)))
+            }
+            2 if of.power.as_ref().is_some_and(is) => match self.theory.case(&arg(1)) {
+                Some((0, _)) => {
+                    let one = of.number(1);
+                    let first = self.law("powerZero", vec![arg(0)], term.clone(), one.clone());
+                    let (out, last) = self.normal(&one)?;
+                    Ok((out, first.then(last)))
+                }
+                Some((_, before)) => {
+                    let before = (*before[0]).clone();
+                    let lower = Tm::app(head.clone(), [arg(0), before.clone()]);
+                    let to = of.times(arg(0), lower.clone());
+                    let values = vec![arg(0), before];
+                    let first = self.law("powerNext", values, term.clone(), to.clone());
+                    let (out, last) = self.pair(&arg(0), &lower, &to, false)?;
+                    Ok((out, first.then(last)))
+                }
+                None => self.power(head, &arg(0), &arg(1), term),
+            },
+            _ => Ok(self.atom(term)),
+        }
+    }
+
+    /// An Int seen as a number of this type.
+    /// `a ** (m + n)` is `a ** m * a ** n`, and `(a * b) ** n` is `a ** n * b ** n`.
+    fn power(&mut self, head: &Tm, base: &Tm, exponent: &Tm, term: &Tm) -> Normal {
+        let of = self.of;
+        let to = |a: &Tm, n: &Tm| Tm::app(head.clone(), [a.clone(), n.clone()]);
+        let shown = self.theory.expose(exponent, &KEPT);
+        let (law, values, left, right) = match shown.spine() {
+            (Tm::Const(name, _), parts) if &**name == "Nat.add" && parts.len() == 2 => {
+                let (m, n) = (&*parts[0], &*parts[1]);
+                let values = vec![base.clone(), m.clone(), n.clone()];
+                ("powerSum", values, to(base, m), to(base, n))
+            }
+            _ => match self.theory.expose(base, &of.kept()).spine() {
+                (times, parts) if *times == of.mul && parts.len() == 2 => {
+                    let (a, b) = (&*parts[0], &*parts[1]);
+                    let values = vec![a.clone(), b.clone(), exponent.clone()];
+                    ("powerTimes", values, to(a, exponent), to(b, exponent))
+                }
+                _ => return Ok(self.atom(term)),
+            },
+        };
+        let product = of.times(left.clone(), right.clone());
+        let first = self.law(law, values, term.clone(), product.clone());
+        let (out, last) = self.pair(&left, &right, &product, false)?;
+        Ok((out, first.then(last)))
+    }
+
+    fn embedded(&mut self, inner: &Tm, term: &Tm) -> Normal {
+        let mut ring = Ring {
+            theory: self.theory,
+            of: Numbers::int(),
+            atoms: vec![],
+            known: self.known.clone(),
+        };
+        let (_, found) = ring.normal(inner)?;
+        let ty = self.of.ty.clone();
+        let start = self.of.embed(inner.clone());
+        let claim = Tm::eq(ty.clone(), start.clone(), self.of.embed(v("z%")));
+        let right = found.right;
+        let first = Equation {
+            ty,
+            left: start.clone(),
+            right: self.of.embed(right.clone()),
+            proof: Pf::Replace {
+                equation: Box::new(found.proof),
+                within: Tm::lam("z%", int(), &claim),
+                proof: Box::new(Pf::Same(start)),
+            },
+        };
+        let (out, last) = self.spread_out(&right)?;
+        let to = last.right.clone();
+        Ok((out, first.then(last).read(term.clone(), to)))
+    }
+
+    /// A written Int polynomial, with its operations moved to this type.
+    fn spread_out(&mut self, inner: &Tm) -> Normal {
+        let whole = self.of.embed(inner.clone());
+        if let Some(value) = self.literal(inner) {
+            let out = Polynomial {
+                constant: value,
+                ..Polynomial::default()
+            };
+            let same = self.same(whole.clone());
+            return Ok((out, same.read(whole, self.of.number(value))));
+        }
+        let (head, args) = inner.spine();
+        let (add, law) = match head {
+            Tm::Const(name, _) if &**name == "Int.add" && args.len() == 2 => (true, "fromAdd"),
+            Tm::Const(name, _) if &**name == "Int.mul" && args.len() == 2 => (false, "fromTimes"),
+            _ => return Ok(self.atom(&whole)),
+        };
+        let (a, b) = ((*args[0]).clone(), (*args[1]).clone());
+        let sides = (self.of.embed(a.clone()), self.of.embed(b.clone()));
+        let to = if add {
+            self.of.plus(sides.0, sides.1.clone())
+        } else {
+            self.of.times(sides.0, sides.1.clone())
+        };
+        let first = self.law(law, vec![a.clone(), b.clone()], whole, to.clone());
+        let (x, y) = (self.spread_out(&a)?, self.spread_out(&b)?);
+        let (out, last) = self.joined(x, y, &sides.1, &to, add)?;
+        Ok((out, first.then(last)))
     }
 
     /// A choice whose test is known, or the test it waits for.
@@ -2142,6 +2561,7 @@ impl Ring<'_> {
             rest[1].clone()
         });
         let first = Equation {
+            ty: int(),
             left: term.clone(),
             right: to.clone(),
             proof: compute(
@@ -2199,6 +2619,7 @@ impl Ring<'_> {
                 };
                 let first = compute(Tm::eq(int(), term.clone(), to.clone()), first);
                 let first = Equation {
+                    ty: int(),
                     left: term.clone(),
                     right: to.clone(),
                     proof: first,

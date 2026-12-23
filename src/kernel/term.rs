@@ -94,19 +94,27 @@ impl Tm {
         Tm::All(ty, Arc::new(body.close(name)))
     }
 
-    /// Rebuilds a term, passing each leaf the number of binders around it.
-    fn rebuild(&self, depth: u32, leaf: &dyn Fn(&Tm, u32) -> Option<Tm>) -> Tm {
+    /// Rebuilds a term, passing each part the number of binders around it.
+    /// `None` when nothing changes, so that parts stay shared.
+    fn rebuild(&self, depth: u32, leaf: &dyn Fn(&Tm, u32) -> Option<Tm>) -> Option<Tm> {
         if let Some(found) = leaf(self, depth) {
-            return found;
+            return Some(found);
         }
-        let at = |t: &Arc<Tm>, depth| Arc::new(t.rebuild(depth, leaf));
+        let at = |t: &Arc<Tm>, depth| t.rebuild(depth, leaf).map(Arc::new);
+        let both = |a: &Arc<Tm>, b: &Arc<Tm>| match (at(a, depth), at(b, depth)) {
+            (None, None) => None,
+            (x, y) => Some((
+                x.unwrap_or_else(|| a.clone()),
+                y.unwrap_or_else(|| b.clone()),
+            )),
+        };
         match self {
-            Tm::App(f, a) => Tm::App(at(f, depth), at(a, depth)),
-            Tm::Lam(ty, body) => Tm::Lam(ty.clone(), at(body, depth + 1)),
-            Tm::Eq(ty, a, b) => Tm::Eq(ty.clone(), at(a, depth), at(b, depth)),
-            Tm::Imp(a, b) => Tm::Imp(at(a, depth), at(b, depth)),
-            Tm::All(ty, body) => Tm::All(ty.clone(), at(body, depth + 1)),
-            Tm::Bound(_) | Tm::Free(_) | Tm::Const(..) | Tm::Nat(_) => self.clone(),
+            Tm::App(f, a) => both(f, a).map(|(f, a)| Tm::App(f, a)),
+            Tm::Lam(ty, body) => at(body, depth + 1).map(|body| Tm::Lam(ty.clone(), body)),
+            Tm::Eq(ty, a, b) => both(a, b).map(|(a, b)| Tm::Eq(ty.clone(), a, b)),
+            Tm::Imp(a, b) => both(a, b).map(|(a, b)| Tm::Imp(a, b)),
+            Tm::All(ty, body) => at(body, depth + 1).map(|body| Tm::All(ty.clone(), body)),
+            Tm::Bound(_) | Tm::Free(_) | Tm::Const(..) | Tm::Nat(_) => None,
         }
     }
 
@@ -117,6 +125,7 @@ impl Tm {
             Tm::Bound(index) if *index == depth => Some(value.clone()),
             _ => None,
         })
+        .unwrap_or_else(|| self.clone())
     }
 
     /// The inverse of `open` at a name.
@@ -125,6 +134,7 @@ impl Tm {
             Tm::Free(found) if &**found == name => Some(Tm::Bound(depth)),
             _ => None,
         })
+        .unwrap_or_else(|| self.clone())
     }
 
     pub fn subst_types(&self, map: &dyn Fn(&str) -> Option<Ty>) -> Tm {

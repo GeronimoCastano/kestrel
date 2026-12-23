@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 30] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -219,6 +219,7 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 30] = [
         "kestrel_std_kesplot.kes",
         include_str!("kesplot.kes"),
     ),
+    ("std.real", "kestrel_std_real.kes", include_str!("real.kes")),
     (
         "std.algebra",
         "kestrel_std_algebra.kes",
@@ -281,6 +282,16 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 30] = [
 /// Checked results of the standard modules, kept for the life of the process.
 static VIRTUAL_CHECKS: Mutex<BTreeMap<String, Checked>> = Mutex::new(BTreeMap::new());
 
+/// Whether a source is a standard module as this compiler carries it. An import
+/// takes its proofs as they are: `tests/library_proofs.rs` checks each of them
+/// from the files in `src/`, which have other names.
+pub(crate) fn carried(source: &crate::source::SourceFile) -> bool {
+    source.proved.get().is_some()
+        || VIRTUAL_MODULES
+            .iter()
+            .any(|(module, _, text)| source.name.as_str() == *module && source.text == *text)
+}
+
 /// The virtual file that holds a standard module. It is never read from disk.
 fn virtual_path(root: &Path, file: &str) -> PathBuf {
     root.join(file)
@@ -295,7 +306,7 @@ const RENAMED_MODULES: [(&str, &str); 3] = [
 ];
 
 /// Modules whose functions repeated the methods of a built-in type.
-const REMOVED_MODULES: [(&str, &str); 4] = [
+const REMOVED_MODULES: [(&str, &str); 3] = [
     (
         "std.str",
         "`std.str` was removed. Call the methods of String, as in `text.trim()` and `text.split(\",\")`.",
@@ -307,10 +318,6 @@ const REMOVED_MODULES: [(&str, &str); 4] = [
     (
         "std.set",
         "`std.set` was removed. Call the methods of Set, as in `s.contains(x)`, `s.isSubset(t)` and `s.length()`.",
-    ),
-    (
-        "std.real",
-        "`std.real` was removed. Write `double`, and import `PI`, `sqrt` and the rest from `std.math`.",
     ),
 ];
 
@@ -1067,6 +1074,14 @@ impl Loader {
         } else {
             None
         };
+        let mark = match entry || cached.is_some() {
+            true => None,
+            false => self.proof_mark(path, &parsed),
+        };
+        if mark.as_ref().is_some_and(|mark| mark.is_file()) {
+            // A file loaded once keeps its first answer.
+            let _ = parsed.source.proved.set(());
+        }
         let mut checked = match cached {
             Some(checked) => checked,
             None => {
@@ -1090,6 +1105,13 @@ impl Loader {
                 diagnostics.push(found);
             }
         }
+        if let Some(mark) = mark
+            && parsed.source.proved.get().is_none()
+            && checked.diagnostics.is_empty()
+            && crate::proof::trusted_theorems(&parsed, &checked).is_empty()
+        {
+            crate::proof_cache::remember(&mark);
+        }
         checked.diagnostics.splice(0..0, diagnostics);
         checked.environment.proofs.hide_cycle_files(&self.cyclic);
         let index = self.modules.len();
@@ -1097,6 +1119,36 @@ impl Loader {
         self.visiting.remove(path);
         self.loaded.insert(path.to_owned(), index);
         Ok(index)
+    }
+
+    /// What says that the proofs of an imported file checked before. `None` for
+    /// a file with no proofs, and when the cache is off.
+    fn proof_mark(&self, path: &Path, parsed: &Parsed) -> Option<PathBuf> {
+        let proves = |node: &Node| matches!(node.kind, K::Theorem | K::Example);
+        if !parsed.root.children.iter().any(proves) {
+            return None;
+        }
+        let mut texts = BTreeMap::new();
+        let mut open = self.graph.get(path)?.iter().collect::<Vec<_>>();
+        while let Some(import) = open.pop() {
+            if texts.contains_key(import) || import == path {
+                continue;
+            }
+            // The compiler carries its own modules, and each build has its marks.
+            if virtual_module(&self.module_name(import)).is_some() {
+                continue;
+            }
+            let source = match (self.loaded.get(import), self.pending.get(import)) {
+                (Some(index), _) => &self.modules[*index].parsed.source,
+                (None, Some(parsed)) => &parsed.source,
+                _ => return None,
+            };
+            texts.insert(import, (self.module_name(import), &source.text));
+            open.extend(self.graph.get(import)?);
+        }
+        let own = (self.module_name(path), &parsed.source.text);
+        let all = std::iter::once(&own).chain(texts.values());
+        crate::proof_cache::mark(all.map(|(name, text)| (name.as_str(), text.as_str())))
     }
 
     /// Builds the header interfaces of a certified import cycle before any

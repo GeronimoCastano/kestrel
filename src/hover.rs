@@ -649,6 +649,8 @@ pub(crate) fn definition_word(definition: &Definition) -> &'static str {
         "enum"
     } else if definition.kind == K::Alias {
         "alias"
+    } else if definition.quotient.is_some() {
+        "quotient"
     } else {
         "class"
     }
