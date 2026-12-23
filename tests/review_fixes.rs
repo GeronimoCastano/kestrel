@@ -81,6 +81,9 @@ fn an_ignored_error_result_is_refused() {
         "let _ := save()\n",
         "match save() { _ => print(\"handled\") }\n",
         "function main() : void or Error with Effects {\n    save()?\n    save()\n}\n",
+        // `quiet` cannot fail, whatever the function around it may return.
+        "function quiet() : void with Effects { print(1) }\nfunction main() : void or Error with Effects {\n    if true { quiet() }\n}\n",
+        "function quiet() : void with Effects { print(1) }\nlet work : () -> void or Error with Effects := () => { if true { quiet() } }\nwork()?\n",
     ] {
         let found = diagnostics(&format!("{save}{body}"));
         assert!(!found.contains("error["), "{body}\n{found}");

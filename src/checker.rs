@@ -9807,7 +9807,12 @@ impl Checker<'_> {
                 self.require(&node.children[0], &Type::named("Bool"), &condition);
                 let before = self.initializing_fields.clone();
                 let narrowed = self.equality_narrowing(&node.children[0], true);
-                let left = self.infer_narrowed(&node.children[1], expected, narrowed);
+                // Without an else, nothing takes the block's value. A call that gives void there must
+                // not take on the `void or Error` of the function around it, which reads as a lost Error.
+                let taken = expected.filter(|ty| {
+                    node.children.len() > 2 || !returns_void(&self.inference.resolve(ty))
+                });
+                let left = self.infer_narrowed(&node.children[1], taken, narrowed);
                 let after_left = self.initializing_fields.clone();
                 self.initializing_fields = before.clone();
                 if node.children.len() == 2 {
@@ -17476,6 +17481,15 @@ include!("checker_numerical.rs");
 include!("checker_args.rs");
 
 /// Whether an integer literal fits a C boundary integer type.
+/// `void`, alone or with the errors that a function may return.
+fn returns_void(ty: &Type) -> bool {
+    match ty {
+        Type::Union(parts) => parts.iter().any(returns_void),
+        Type::Named(name, _) => name == "void",
+        _ => false,
+    }
+}
+
 fn c_literal_fits(name: &str, text: &str) -> bool {
     let digits: String = text.chars().filter(|c| *c != '_').collect();
     let value = if let Some((radix, based)) = crate::lexer::based_digits(&digits) {
