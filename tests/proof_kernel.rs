@@ -173,6 +173,24 @@ fn a_parameter_can_state_a_fact_about_an_earlier_one() {
 }
 
 #[test]
+fn decide_has_a_proof_for_each_connective() {
+    for claim in [
+        "not (1 <= 1 and 1 <= 0)",
+        "not (1 <= 0 or 2 <= 1)",
+        "not ((1 <= 0 or 2 <= 1) and 1 = 1)",
+        "not (1 = 1 and (2 = 2 and (3 = 4 or 5 = 6)))",
+        "not (not (1 = 1 and 2 = 2))",
+        "not (1 = 1 -> 1 = 2)",
+        "not (1 = 1 ↔ 1 = 2)",
+    ] {
+        certified(&format!("theorem t() : {claim} by {{ decide }}"));
+        let opposite = claim.strip_prefix("not ").unwrap();
+        let refused = codes(&format!("theorem t() : {opposite} by {{ decide }}"));
+        assert_eq!(refused, ["E_PROOF_FALSE"], "{opposite}");
+    }
+}
+
+#[test]
 fn let_names_the_parts_of_a_fact() {
     certified(
         "theorem t(p q : Nat -> Prop, h : exists n : Nat, p(n) and q(n)) : exists n : Nat, q(n) by { let (n, _, hq) := h; exists n; exact hq }",

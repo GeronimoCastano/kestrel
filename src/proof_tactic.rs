@@ -3074,6 +3074,46 @@ pub(super) fn unify_prop(
                 left: c, right: d, ..
             },
         ) => unify_term(a, c, holes, binding) && unify_term(b, d, holes, binding),
+        (
+            Prop::Exists { name, ty, body },
+            Prop::Exists {
+                name: other_name,
+                ty: other_ty,
+                body: other_body,
+            },
+        )
+        | (
+            Prop::Forall { name, ty, body },
+            Prop::Forall {
+                name: other_name,
+                ty: other_ty,
+                body: other_body,
+            },
+        ) => {
+            if !compatible(ty, other_ty) {
+                return false;
+            }
+            // Both bodies speak of one new name, which no hole may take.
+            let mut used = free_prop(body);
+            used.extend(free_prop(other_body));
+            used.extend(holes.iter().cloned());
+            let mut bound = format!("{name}'");
+            while used.contains(&bound) {
+                bound.push('\'');
+            }
+            let opened = |name: &String, body: &Prop| {
+                let map = BTreeMap::from([(name.clone(), Term::Var(bound.clone()))]);
+                body.subst_prop(&map, &mut 0)
+            };
+            let body = opened(name, body);
+            let other_body = opened(other_name, other_body);
+            unify_prop(&body, &other_body, holes, binding)
+                && binding.values().all(|value| {
+                    let mut free = BTreeSet::new();
+                    value.free(&mut free);
+                    !free.contains(&bound)
+                })
+        }
         (Prop::True, Prop::True) | (Prop::False, Prop::False) => true,
         (Prop::Atom(a), Prop::Atom(b)) => unify_term(a, b, holes, binding),
         _ => false,

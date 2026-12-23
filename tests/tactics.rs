@@ -151,6 +151,36 @@ fn apply_does_not_instantiate_a_free_hypothesis_variable() {
 }
 
 #[test]
+fn apply_finds_its_arguments_under_a_quantifier() {
+    let divides = |rest: &str| {
+        format!(
+            "function divides(a b : Int) : Prop = exists k : Int, b = a * k
+theorem right(a b : Int) : divides(a, a * b) by {{ exists b; rfl }}
+theorem fixed(a : Int) : exists b : Int, forall x : Int, x * b = a * b by {{ exists 0; intro x; algebra }}
+theorem itself(c : Int) : exists k : Int, k = c by {{ exists c; rfl }}
+{rest}"
+        )
+    };
+    good(&divides(
+        "theorem t(k q : Int) : divides(k, k * q) by { apply right }",
+    ));
+    good(&divides(
+        "theorem t(k : Int) : exists b : Int, forall z : Int, z * b = k * b by { apply fixed }",
+    ));
+    // An argument cannot depend on the name that a quantifier binds.
+    for (goal, name) in [
+        ("exists k : Int, k = k + 1", "itself"),
+        ("exists b : Int, forall x : Int, x * b = x * b + 1", "fixed"),
+        ("divides(2, 3)", "right"),
+    ] {
+        refuses(
+            &divides(&format!("theorem t() : {goal} by {{ apply {name} }}")),
+            "E_PROOF_MISMATCH",
+        );
+    }
+}
+
+#[test]
 fn conjunction_projection_reaches_one_side() {
     good(
         "theorem left(n : Nat) : n = n by { have h : n = n and n = n := (rfl, rfl); exact(h.left) }",

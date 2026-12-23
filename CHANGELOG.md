@@ -32,6 +32,8 @@ bumps the minor number.
   `M.one()` calls a static method of a type parameter's trait.
 - A generic function whose bound is an operator trait, such as `[T : Negatable(Output = T)]`,
   compiles for classes. Before, the program type-checked and then failed to build.
+- `apply` finds the arguments of a theorem about a defined proposition, such as
+  `function divides(a b : Int) : Prop = exists k : Int, b = a * k`.
 - Proofs read a list with a spread, such as `[y, ..rest]`.
 - A theorem parameter can state a fact about an earlier one: `h : p(3)` or `h : even(n)`.
   Before, it was read as a type.

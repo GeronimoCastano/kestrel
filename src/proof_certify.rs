@@ -830,6 +830,16 @@ fn write_term(t: &Tm, depth: u32) -> String {
     }
 }
 
+/// Whether a claim names no variable.
+fn closed(claim: &Tm) -> bool {
+    match claim {
+        Tm::Free(_) => false,
+        Tm::Bound(_) | Tm::Const(..) | Tm::Nat(_) => true,
+        Tm::Lam(_, body) | Tm::All(_, body) => closed(body),
+        Tm::App(f, x) | Tm::Imp(f, x) | Tm::Eq(_, f, x) => closed(f) && closed(x),
+    }
+}
+
 /// Finds the short proofs that close a goal: an assumption, a computation, a
 /// contradiction, or these under the connectives.
 pub(super) struct Prover<'t> {
@@ -925,12 +935,53 @@ impl Prover<'_> {
                 fields_of(self.theory, &ty, &a, &b, proof, out);
                 out.clash.take()
             }
+            View::And(p, q) => {
+                for (side, part) in [(&p, "and.left"), (&q, "and.right")] {
+                    let held = rule(part, vec![], [p.clone(), q.clone()], [proof.clone()]);
+                    if let Some(found) = self.refuted(side, held, out) {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            View::Or(p, q) => {
+                // Each side has its own facts, so neither may add to the others.
+                let mut sides = vec![];
+                for side in [&p, &q] {
+                    let mut own = Fields {
+                        equations: vec![],
+                        clash: None,
+                    };
+                    let found = self.refuted(side, known(side), &mut own)?;
+                    sides.push(suppose(side, found));
+                }
+                let mut parts = vec![proof];
+                parts.append(&mut sides);
+                Some(rule("or.elim", vec![], [p, q, constant("false")], parts))
+            }
             View::Not(inner) => {
-                let View::Eq(ty, a, b) = view(self.theory, &inner) else {
-                    return None;
+                let same = match view(self.theory, &inner) {
+                    View::Eq(ty, a, b) => compute(inner, equal(self.theory, &ty, &a, &b, &[], 0)?),
+                    // Only a claim about fixed values, which computing decides.
+                    _ if closed(&inner) => self.show(&inner, &[], 0).ok()?,
+                    _ => return None,
                 };
-                let same = equal(self.theory, &ty, &a, &b, &[], 0)?;
-                Some(apply(proof, [compute(inner, same)]))
+                Some(apply(proof, [same]))
+            }
+            View::Iff(p, q) if closed(claim) => {
+                for (from, to, part) in [(&p, &q, "iff.mp"), (&q, &p, "iff.mpr")] {
+                    let step = rule(part, vec![], [p.clone(), q.clone()], [proof.clone()]);
+                    let way = Tm::imp(from.clone(), to.clone());
+                    if let Some(found) = self.refuted(&way, step, out) {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            View::Imp(p, q) if closed(claim) => {
+                let held = self.show(&p, &[], 0).ok()?;
+                let proof = apply(compute(Tm::imp(p, q.clone()), proof), [held]);
+                self.refuted(&q, proof, out)
             }
             _ => None,
         }
