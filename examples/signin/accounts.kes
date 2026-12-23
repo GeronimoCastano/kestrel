@@ -1,7 +1,7 @@
 // Accounts and sessions. An app opens /signin/COMPANY in the browser, the browser comes back
 // to the app with a code, and the app trades the code at /signin/finish for a session.
 
-import company.{Company, Person, challenge, person, query, signInPage}
+import company.{Company, Person, person, query, signInPage}
 import std.encoding
 import std.http
 import std.io
@@ -40,7 +40,7 @@ public function answer(accounts : Accounts, q : Request) : Response or Error wit
             comeBack(accounts, q.form("state"), q.form("code"), q.form("error"), q.form("user")),
         ("POST", "/signin/finish") => finish(accounts.db, q),
         ("GET", "/me") =>
-            match who(accounts.db, q)?{
+            match who(accounts.db, q)? {
                 Some(account) => asJson(json.encode(account)),
                 None => Response(401, "Sign in first"),
             },
@@ -104,7 +104,7 @@ function begin(accounts : Accounts, name : String, q : Request) : Response or Er
     let back := q.param("return") ?? ""
     let lock := q.param("challenge") ?? ""
     let appState := q.param("state") ?? ""
-    if !mayReturn(accounts, back) || lock.byteLength() != 43 || appState == "" {
+    if !mayReturn(accounts, back) || lock.byteLength() != 64 || appState == "" {
         return Response(400, "This sign-in link is not from the app")
     }
     let db := accounts.db
@@ -117,7 +117,7 @@ function begin(accounts : Accounts, name : String, q : Request) : Response or Er
             let values := [state, name, nonce, verifier, lock, appState, back]
             db.execute(
                 "INSERT INTO attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [..[SqlValue.Text(value) for value in values], Integer(now()?+ 600)],
+                [..[SqlValue.Text(value) for value in values], Integer(now()? + 600)],
             )?
             return go(signInPage(company, f"{accounts.home}/signin/back", state, nonce, verifier)?)
         }
@@ -150,13 +150,13 @@ function comeBack(
     let key := [SqlValue.Text(state ?? "")]
     let found := db.query("SELECT * FROM attempts WHERE state = ?", key)?
     // The DELETE counts one row for one visitor only, so an attempt works once.
-    if found.length() != 1 || db.execute("DELETE FROM attempts WHERE state = ?", key)?!= 1 {
+    if found.length() != 1 || db.execute("DELETE FROM attempts WHERE state = ?", key)? != 1 {
         return Response(400, "This sign-in has ended. Start again in the app.")
     }
     let attempt := found[0]
     let back := attempt.text("back")?
     let appState := attempt.text("app_state")?
-    if attempt.int("expires")?<= now()?|| code == None {
+    if attempt.int("expires")? <= now()? || code == None {
         let cancelled := ["access_denied", "user_cancelled_authorize"].contains(problem ?? "")
         let word := if cancelled then "cancelled" else "failed"
         return go(f"{back}?{query([("error", word), ("state", appState)])}")
@@ -186,7 +186,7 @@ function comeBack(
                             SqlValue.Text(stored(once)),
                             SqlValue.Text(id),
                             SqlValue.Text(attempt.text("challenge")?),
-                            Integer(now()?+ 60),
+                            Integer(now()? + 60),
                         ],
                     )?
                     return go(f"{back}?{query([("code", once), ("state", appState)])}")
@@ -229,11 +229,11 @@ function finish(db : Database, q : Request) : Response or Error with Effects {
             "SELECT person, challenge, codes.expires, name, email FROM codes JOIN people ON people.id = person WHERE code = ?",
             key,
         )?
-    if found.length() != 1 || db.execute("DELETE FROM codes WHERE code = ?", key)?!= 1 {
+    if found.length() != 1 || db.execute("DELETE FROM codes WHERE code = ?", key)? != 1 {
         return Response(400, "This code was used or has ended")
     }
     let row := found[0]
-    if row.int("expires")?<= now()?|| challenge(sent.verifier)?!= row.text("challenge")?{
+    if row.int("expires")? <= now()? || encoding.sha256(sent.verifier) != row.text("challenge")? {
         return Response(400, "This code was used or has ended")
     }
     let session := fresh()
@@ -242,7 +242,7 @@ function finish(db : Database, q : Request) : Response or Error with Effects {
         [
             SqlValue.Text(stored(session)),
             SqlValue.Text(row.text("person")?),
-            Integer(now()?+ 90 * 86400),
+            Integer(now()? + 90 * 86400),
         ],
     )?
     return asJson(json.encode(Session(session, row.text("name")?, row.text("email")?)))
@@ -255,7 +255,7 @@ function signOut(db : Database, q : Request) : Response or Error with Effects {
 
 // Apple's store asks every app with accounts to offer this inside the app.
 function remove(db : Database, q : Request) : Response or Error with Effects {
-    let account := match who(db, q)?{
+    let account := match who(db, q)? {
         Some(account) => account,
         None => return Response(401, "Sign in first"),
     }

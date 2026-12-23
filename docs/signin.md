@@ -39,7 +39,8 @@ submit.
 - **The code goes back to your app only.** The server accepts the app's link scheme and a port
   of the same computer, and refuses any other address.
 - **A caught code is useless.** Another app could receive the link. The app that started the
-  sign-in has a second text, the verifier, and `/signin/finish` asks for it.
+  sign-in has a second text, the verifier, and `/signin/finish` asks for it. The browser sees
+  only the SHA-256 of the verifier.
 - **Each link works once.**
 - **The identity token is checked**: who made it, for which app, for which visit, and until
   when. The server gets it straight from the company over HTTPS, so

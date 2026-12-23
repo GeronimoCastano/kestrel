@@ -762,7 +762,7 @@ function case51() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.assign("z", df.col("v")?* 2))
+    print(df.assign("z", df.col("v")? * 2))
 }
 
 function case52() : void or Error with Effects {

@@ -120,7 +120,7 @@ public function query(fields : List[(String, String)]) : String =
 
 // The form in which a secret text can be shown: whoever has the text can compute it, and
 // nobody can go back.
-public function challenge(verifier : String) : String or Error {
+function challenge(verifier : String) : String or Error {
     let bytes := encoding.hexDecodeBytes(encoding.sha256(verifier))?
     return encoding.base64Encode(bytes, urlSafe = true).split("=")[0]
 }

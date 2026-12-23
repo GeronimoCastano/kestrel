@@ -61,7 +61,7 @@ public record Row(columns : List[String], cells : List[Option[String]], start : 
 
     // The readers below return an Error for NULL. Use `get` for a column that may be NULL.
     public function text(name : String) : String or Error =
-        match this.get(name)?{
+        match this.get(name)? {
             Some(value) => value,
             None => Error(f"std.sql: column {name} is NULL"),
         }
@@ -80,7 +80,7 @@ public record Row(columns : List[String], cells : List[Option[String]], start : 
 
     // PostgreSQL writes t and f. SQLite has no boolean type and keeps 1 and 0.
     public function bool(name : String) : Bool or Error =
-        match this.text(name)?{
+        match this.text(name)? {
             "t" | "1" | "true" => true,
             "f" | "0" | "false" => false,
             _ => Error(f"std.sql: column {name} is not a boolean"),

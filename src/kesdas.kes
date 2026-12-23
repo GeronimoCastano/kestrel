@@ -4826,7 +4826,7 @@ public class DataFrame {
         separator : String = ",",
         includeIndex : Bool = false,
     ) : void or Error with Effects {
-        using w := create(path)?{
+        using w := create(path)? {
             w.writeLine(this.toCsv(separator = separator, includeIndex = includeIndex).trim())?
         }
     }
@@ -4980,7 +4980,7 @@ function readCsvSlow(
     nRows : Int,
 ) : DataFrame or Error with Effects {
     let mut lines : Array[String] = Array.empty()
-    using f := open(path)?{
+    using f := open(path)? {
         let mut reading := true
         while reading {
             match f.readLine() {

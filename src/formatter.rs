@@ -1312,7 +1312,9 @@ fn needs_space(
     ) {
         return false;
     }
-    if previous.postfix {
+    // `f?(x)` and `xs?[0]` go on with the same value. An operator, a word or `{` after `a?` keeps
+    // its space, as after any other value.
+    if previous.postfix && matches!(value, "(" | "[") {
         return false;
     }
     if previous.prefix {
@@ -2065,6 +2067,12 @@ mod construct_tests {
             "let r := 1..9\nlet p := 0 ..= n - 1\nlet q := 0 .. n\n",
             "let r := 1..9\nlet p := 0..=n - 1\nlet q := 0..n\n",
         );
+    }
+
+    #[test]
+    fn an_operator_after_a_question_mark_keeps_its_space() {
+        let text = "let a := x? <= y? || x? == 1\nlet b := match x? { 1 => 2, _ => z? }\nlet c := f(x?)?(1)?[0]? .y\n";
+        same(text, text);
     }
 
     #[test]

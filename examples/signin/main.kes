@@ -12,7 +12,7 @@ function setting(name : String, fallback : String = "") : String or Error with E
 
 function companies() : List[Company] or Error with Effects {
     let mut found : List[Company] := []
-    if setting("APPLE_ID")?!= "" {
+    if setting("APPLE_ID")? != "" {
         found =
             found +
                 [
@@ -23,7 +23,7 @@ function companies() : List[Company] or Error with Effects {
                     )?
                 ]
     }
-    if setting("GOOGLE_ID")?!= "" {
+    if setting("GOOGLE_ID")? != "" {
         found =
             found +
                 [
@@ -34,7 +34,7 @@ function companies() : List[Company] or Error with Effects {
                     )?
                 ]
     }
-    if setting("GITHUB_ID")?!= "" {
+    if setting("GITHUB_ID")? != "" {
         found =
             found +
                 [
@@ -47,7 +47,7 @@ function companies() : List[Company] or Error with Effects {
                 ]
     }
     // Any other company that follows OpenID Connect, such as Microsoft or your school.
-    if setting("OPENID_ISSUER")?!= "" {
+    if setting("OPENID_ISSUER")? != "" {
         found =
             found +
                 [

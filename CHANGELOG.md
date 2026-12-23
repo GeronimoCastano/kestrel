@@ -35,6 +35,7 @@ bumps the minor number.
   others serving.
 - `http.Response` and `http.BytesResponse` have a default for `headers`, and `withHeader` adds
   one safely.
+- `kestrel fmt` keeps the space after `?` in `a? <= b?` and `match a? { ... }`.
 - `examples/shop` is a shop server that takes payments with Stripe and PayPal. The new guide
   Payments explains it.
 - `examples/signin` is a server that signs people in with Apple, Google, GitHub or any company

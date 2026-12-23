@@ -8,7 +8,7 @@ import std.process
 import std.sql
 
 function setting(name : String) : String or Error with Effects =
-    match process.env(name)?{ Some(value) => value, None => Error(f"Set {name} first") }
+    match process.env(name)? { Some(value) => value, None => Error(f"Set {name} first") }
 
 let shop :=
     Shop(

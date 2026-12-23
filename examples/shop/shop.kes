@@ -40,7 +40,7 @@ public function answer(shop : Shop, q : Request) : Response or Error with Effect
         ("GET", "/done") => done(shop, q.param("order") ?? ""),
         ("GET", path) => match path.split("/") {
             ["", "orders", id] =>
-                match find(shop.db, id)?{
+                match find(shop.db, id)? {
                     Some(found) =>
                         Response(
                             200,
@@ -130,24 +130,24 @@ function stripeSays(shop : Shop, q : Request) : Response or Error with Effects {
     ) {
         return Response(400, "Not signed by Stripe")
     }
-    match paidWithStripe(q.text()?)?{ Some((id, cents)) => paid(shop.db, id, cents)?, None => {} }
+    match paidWithStripe(q.text()?)? { Some((id, cents)) => paid(shop.db, id, cents)?, None => {} }
     return Response(200, "")
 }
 
 // Where the browser goes after the payment page. Reaching this page proves nothing, since
 // anyone can open it. A PayPal order is taken here; a Stripe order waits for the message.
 function done(shop : Shop, id : String) : Response or Error with Effects {
-    let order := match find(shop.db, id)?{
+    let order := match find(shop.db, id)? {
         Some(order) => order,
         None => return Response(404, "No such order"),
     }
     if order.state == "waiting" && !order.payment.startsWith("cs_") {
-        match capturePayPal(shop.paypal, order)?{
+        match capturePayPal(shop.paypal, order)? {
             Some(cents) => paid(shop.db, id, cents)?,
             None => {},
         }
     }
-    let state := match find(shop.db, id)?{ Some(now) => now.state, None => "gone" }
+    let state := match find(shop.db, id)? { Some(now) => now.state, None => "gone" }
     return Response(
         200,
         if state == "paid" then "Thank you. You can go back to the app."

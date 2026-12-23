@@ -353,7 +353,7 @@ public class Tokenizer {
                 f"std.tokenizer: format {format} is not supported; this build reads format {FORMAT_VERSION}.",
             )
         }
-        let tokenValues := match required(fields, "tokens")?{
+        let tokenValues := match required(fields, "tokens")? {
             JArray(items) => items,
             _ => return Error("std.tokenizer: `tokens` must be an array."),
         }
@@ -379,7 +379,7 @@ public class Tokenizer {
         if pieces[END_OF_WORD] != [] {
             return Error("std.tokenizer: the end-of-word token must be empty.")
         }
-        let mergeValues := match required(fields, "merges")?{
+        let mergeValues := match required(fields, "merges")? {
             JArray(items) => items,
             _ => return Error("std.tokenizer: `merges` must be an array."),
         }
@@ -507,7 +507,7 @@ function jsonIntList(value : Json, what : String) : List[Int] or Error {
 function readText(path : String) : String or Error with Effects {
     let mut out := ""
     let mut first := true
-    using reader := open(path)?{
+    using reader := open(path)? {
         while true {
             match reader.readLine() {
                 line => {
@@ -525,7 +525,7 @@ function readText(path : String) : String or Error with Effects {
 }
 
 function writeText(path : String, text : String) : void or Error with Effects {
-    using writer := create(path)?{
+    using writer := create(path)? {
         writer.writeLine(text)?
     }
 }

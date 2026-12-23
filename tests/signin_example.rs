@@ -34,6 +34,14 @@ fn challenge(verifier: &str) -> String {
     base64(&Sha256::digest(verifier))
 }
 
+/// What the app shows the browser: the SHA-256 of its verifier.
+fn lock() -> String {
+    Sha256::digest(VERIFIER)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 fn seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -132,7 +140,7 @@ impl Browser<'_> {
     fn open(&self, company: &str) -> (String, HashMap<String, String>) {
         let path = format!(
             "/signin/{company}?state=app-state&challenge={}&return={BACK}",
-            challenge(VERIFIER)
+            lock()
         );
         let (status, head, body) = self.server.send("GET", &path, "", "");
         assert_eq!(status, 303, "{body}");
@@ -217,15 +225,12 @@ fn the_signin_example_signs_people_in_and_refuses_the_rest() {
         "http://127.0.0.1:099/",
         "com.example.shopping://signin",
     ] {
-        let path = format!(
-            "/signin/google?state=a&challenge={}&return={back}",
-            challenge(VERIFIER)
-        );
+        let path = format!("/signin/google?state=a&challenge={}&return={back}", lock());
         assert_eq!(server.send("GET", &path, "", "").0, 400, "{back}");
     }
     let phone = format!(
         "/signin/google?state=a&challenge={}&return=com.example.shop://signin",
-        challenge(VERIFIER)
+        lock()
     );
     assert_eq!(server.send("GET", &phone, "", "").0, 303);
 
