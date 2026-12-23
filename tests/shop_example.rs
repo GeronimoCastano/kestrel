@@ -1,12 +1,12 @@
 //! examples/shop from end to end, against a pretend Stripe and PayPal on this computer.
 #![cfg(unix)]
+mod example_server;
+use example_server::{Server, build, pretend};
 use sha2::{Digest, Sha256};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::io::Read;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const SECRET: &str = "whsec_test";
 type Seen = Arc<Mutex<Vec<String>>>;
@@ -26,129 +26,46 @@ fn hmac(key: &[u8], message: &[u8]) -> String {
     outer.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn read_message(stream: &TcpStream) -> (String, String) {
-    let mut reader = BufReader::new(stream);
-    let (mut head, mut length) = (String::new(), 0);
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-            break;
-        }
-        if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
-            length = value.trim().parse().unwrap();
-        }
-        head.push_str(&line);
-    }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).unwrap();
-    (head, String::from_utf8(body).unwrap())
-}
-
 /// Answers as Stripe and PayPal do for the calls that the shop makes, and keeps each request.
-fn payment_companies(seen: Seen, approved: Arc<Mutex<bool>>) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let (head, body) = read_message(&stream);
-            let path = head.split(' ').nth(1).unwrap_or("").to_owned();
-            seen.lock().unwrap().push(format!("{head}\n{body}"));
-            let (status, reply) = match path.as_str() {
-                "/v1/checkout/sessions" => (
-                    200,
-                    r#"{"id":"cs_test_1","object":"checkout.session","url":"https://checkout.stripe.com/c/pay/cs_test_1","metadata":{}}"#,
-                ),
-                "/v1/oauth2/token" => (200, r#"{"access_token":"A21","token_type":"Bearer"}"#),
-                "/v2/checkout/orders" => (
-                    201,
-                    r#"{"id":"5O19","status":"PAYER_ACTION_REQUIRED","links":[{"rel":"self","href":"x"},{"rel":"payer-action","href":"https://www.sandbox.paypal.com/checkoutnow?token=5O19"}]}"#,
-                ),
-                "/v2/checkout/orders/5O19/capture" if *approved.lock().unwrap() => (
-                    201,
-                    r#"{"id":"5O19","status":"COMPLETED","purchase_units":[{"payments":{"captures":[{"status":"COMPLETED","amount":{"currency_code":"EUR","value":"8.50"}}]}}]}"#,
-                ),
-                _ => (422, r#"{"name":"UNPROCESSABLE_ENTITY"}"#),
-            };
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-                reply.len()
-            );
-        }
-    });
-    port
+fn payment_companies(seen: Seen, approved: Arc<Mutex<bool>>) -> String {
+    pretend(move |path, head, body| {
+        seen.lock().unwrap().push(format!("{head}\n{body}"));
+        let (status, reply) = match path {
+            "/v1/checkout/sessions" => (
+                200,
+                r#"{"id":"cs_test_1","object":"checkout.session","url":"https://checkout.stripe.com/c/pay/cs_test_1","metadata":{}}"#,
+            ),
+            "/v1/oauth2/token" => (200, r#"{"access_token":"A21","token_type":"Bearer"}"#),
+            "/v2/checkout/orders" => (
+                201,
+                r#"{"id":"5O19","status":"PAYER_ACTION_REQUIRED","links":[{"rel":"self","href":"x"},{"rel":"payer-action","href":"https://www.sandbox.paypal.com/checkoutnow?token=5O19"}]}"#,
+            ),
+            "/v2/checkout/orders/5O19/capture" if *approved.lock().unwrap() => (
+                201,
+                r#"{"id":"5O19","status":"COMPLETED","purchase_units":[{"payments":{"captures":[{"status":"COMPLETED","amount":{"currency_code":"EUR","value":"8.50"}}]}}]}"#,
+            ),
+            _ => (422, r#"{"name":"UNPROCESSABLE_ENTITY"}"#),
+        };
+        (status, reply.to_owned())
+    })
+    .unwrap()
 }
 
-struct Shop {
-    port: u16,
-    child: Child,
+fn state(shop: &Server, order: &str) -> String {
+    let (status, _, body) = shop.send("GET", &format!("/orders/{order}"), "", "");
+    assert_eq!(status, 200, "{body}");
+    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    value["state"].as_str().unwrap().to_owned()
 }
 
-impl Drop for Shop {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Shop {
-    fn start(program: &Path, database: &Path, companies: u16) -> Shop {
-        // Below the range for outgoing connections, and apart from tests/http_server.rs.
-        let port = (30_000 + std::process::id() % 2_000) as u16;
-        let api = format!("http://127.0.0.1:{companies}");
-        let child = Command::new(program)
-            .env("PORT", port.to_string())
-            .env("DATABASE_URL", format!("sqlite:{}", database.display()))
-            .env("SHOP_HOME", "https://shop.example")
-            .env("STRIPE_KEY", "sk_test_shop")
-            .env("STRIPE_WEBHOOK_SECRET", SECRET)
-            .env("STRIPE_API", &api)
-            .env("PAYPAL_ID", "client")
-            .env("PAYPAL_SECRET", "secret")
-            .env("PAYPAL_API", &api)
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let shop = Shop { port, child };
-        let started = Instant::now();
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
-            assert!(started.elapsed() < Duration::from_secs(20), "no server");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        shop
-    }
-
-    fn send(&self, method: &str, path: &str, headers: &str, body: &str) -> (u16, String) {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        write!(
-            stream,
-            "{method} {path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n{body}",
-            body.len()
-        )
-        .unwrap();
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).unwrap();
-        let status = reply.split(' ').nth(1).unwrap().parse().unwrap();
-        (status, reply.split_once("\r\n\r\n").unwrap().1.to_owned())
-    }
-
-    fn state(&self, order: &str) -> String {
-        let (status, body) = self.send("GET", &format!("/orders/{order}"), "", "");
-        assert_eq!(status, 200, "{body}");
-        let value: serde_json::Value = serde_json::from_str(&body).unwrap();
-        value["state"].as_str().unwrap().to_owned()
-    }
-
-    /// Sends a message as Stripe does, signed `age` seconds ago with `secret`.
-    fn stripe(&self, body: &str, secret: &str, age: u64) -> u16 {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let time = now.as_secs() - age;
-        let signature = hmac(secret.as_bytes(), format!("{time}.{body}").as_bytes());
-        let old = hmac(b"whsec_replaced", format!("{time}.{body}").as_bytes());
-        let header = format!("Stripe-Signature: t={time},v1={old},v1={signature},v0=ignored\r\n");
-        self.send("POST", "/stripe", &header, body).0
-    }
+/// Sends a message as Stripe does, signed `age` seconds ago with `secret`.
+fn stripe(shop: &Server, body: &str, secret: &str, age: u64) -> u16 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let time = now.as_secs() - age;
+    let signature = hmac(secret.as_bytes(), format!("{time}.{body}").as_bytes());
+    let old = hmac(b"whsec_replaced", format!("{time}.{body}").as_bytes());
+    let header = format!("Stripe-Signature: t={time},v1={old},v1={signature},v0=ignored\r\n");
+    shop.send("POST", "/stripe", &header, body).0
 }
 
 fn event(kind: &str, order: &str, status: &str, cents: u32) -> String {
@@ -159,28 +76,27 @@ fn event(kind: &str, order: &str, status: &str, cents: u32) -> String {
 
 #[test]
 fn the_shop_example_takes_payments_and_refuses_forgeries() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/shop");
     let folder = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
-    let program = folder.path().join("shop");
-    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
-        .args(["build", "--root"])
-        .arg(&root)
-        .arg(root.join("main.kes"))
-        .arg("-o")
-        .arg(&program)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let program = build("shop", folder.path());
     let seen: Seen = Arc::default();
     let approved = Arc::new(Mutex::new(false));
     let companies = payment_companies(seen.clone(), approved.clone());
-    let mut shop = Shop::start(&program, &folder.path().join("shop.db"), companies);
+    let database = format!("sqlite:{}", folder.path().join("shop.db").display());
+    let mut shop = Server::start(
+        &program,
+        &[
+            ("DATABASE_URL", &database),
+            ("SHOP_HOME", "https://shop.example"),
+            ("STRIPE_KEY", "sk_test_shop"),
+            ("STRIPE_WEBHOOK_SECRET", SECRET),
+            ("STRIPE_API", &companies),
+            ("PAYPAL_ID", "client"),
+            ("PAYPAL_SECRET", "secret"),
+            ("PAYPAL_API", &companies),
+        ],
+    );
     let order = |body: &str| -> (u16, String, String) {
-        let (status, reply) = shop.send("POST", "/orders", "", body);
+        let (status, _, reply) = shop.send("POST", "/orders", "", body);
         let value: serde_json::Value = serde_json::from_str(&reply).unwrap_or_default();
         let text = |name: &str| value[name].as_str().unwrap_or("").to_owned();
         (status, text("order"), text("pay"))
@@ -220,26 +136,31 @@ fn the_shop_example_takes_payments_and_refuses_forgeries() {
         shop.send("GET", &format!("/done?order={mug}"), "", "").0,
         200
     );
-    assert_eq!(shop.stripe(&paid, "whsec_guess", 0), 400);
-    assert_eq!(shop.stripe(&paid, SECRET, 400), 400);
+    assert_eq!(stripe(&shop, &paid, "whsec_guess", 0), 400);
+    assert_eq!(stripe(&shop, &paid, SECRET, 400), 400);
     assert_eq!(shop.send("POST", "/stripe", "", &paid).0, 400);
     let cheap = event("checkout.session.completed", &mug, "paid", 1);
-    assert_eq!(shop.stripe(&cheap, SECRET, 0), 200);
+    assert_eq!(stripe(&shop, &cheap, SECRET, 0), 200);
     let early = event("checkout.session.completed", &mug, "unpaid", 2400);
-    assert_eq!(shop.stripe(&early, SECRET, 0), 200);
+    assert_eq!(stripe(&shop, &early, SECRET, 0), 200);
     assert_eq!(
-        shop.stripe(r#"{"id":"evt_2","type":"customer.created"}"#, SECRET, 0),
+        stripe(
+            &shop,
+            r#"{"id":"evt_2","type":"customer.created"}"#,
+            SECRET,
+            0
+        ),
         200
     );
-    assert_eq!(shop.state(&mug), "waiting");
+    assert_eq!(state(&shop, &mug), "waiting");
 
     // The real message counts once, however often it arrives.
     std::thread::scope(|scope| {
         for _ in 0..8 {
-            scope.spawn(|| assert_eq!(shop.stripe(&paid, SECRET, 0), 200));
+            scope.spawn(|| assert_eq!(stripe(&shop, &paid, SECRET, 0), 200));
         }
     });
-    assert_eq!(shop.state(&mug), "paid");
+    assert_eq!(state(&shop, &mug), "paid");
 
     // PayPal: no money moves until the payer has approved.
     let (status, poster, page) = order(r#"{"item":"poster","count":1,"payWith":"paypal"}"#);
@@ -254,12 +175,12 @@ fn the_shop_example_takes_payments_and_refuses_forgeries() {
         "{request}"
     );
     let done = format!("/done?order={poster}");
-    assert!(shop.send("GET", &done, "", "").1.contains("not complete"));
-    assert_eq!(shop.state(&poster), "waiting");
+    assert!(shop.send("GET", &done, "", "").2.contains("not complete"));
+    assert_eq!(state(&shop, &poster), "waiting");
     *approved.lock().unwrap() = true;
-    assert!(shop.send("GET", &done, "", "").1.contains("Thank you"));
-    assert!(shop.send("GET", &done, "", "").1.contains("Thank you"));
-    assert_eq!(shop.state(&poster), "paid");
+    assert!(shop.send("GET", &done, "", "").2.contains("Thank you"));
+    assert!(shop.send("GET", &done, "", "").2.contains("Thank you"));
+    assert_eq!(state(&shop, &poster), "paid");
 
     Command::new("kill")
         .args(["-TERM", &shop.child.id().to_string()])

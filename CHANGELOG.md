@@ -37,6 +37,8 @@ bumps the minor number.
   one safely.
 - `examples/shop` is a shop server that takes payments with Stripe and PayPal. The new guide
   Payments explains it.
+- `examples/signin` is a server that signs people in with Apple, Google, GitHub or any company
+  that follows OpenID Connect. The new guide Sign-in explains it.
 - A function parameter such as `work : Int -> T or Error` accepts a function that returns
   `Int or Error`. Before, only a function without an Error in its result matched.
 - When the system has no more threads, `spawn` of a function that can return an Error gives

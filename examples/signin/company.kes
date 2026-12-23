@@ -1,0 +1,255 @@
+// Companies that say who a person is. Apple, Google and most others follow one standard,
+// OpenID Connect, so `openId` covers them. GitHub has its own form.
+
+import std.encoding
+import std.http
+import std.json
+import std.time
+
+public record Company(
+    name : String,
+    clientId : String,
+    secret : String,
+    // Where the browser goes, and where this server trades the code that comes back.
+    page : String,
+    tokens : String,
+    // What the company is asked for.
+    asks : String,
+    // Who signs the identity token, or "" for GitHub, which has none.
+    issuer : String = "",
+    // GitHub's address for "who is this?".
+    people : String = "",
+    pkce : Bool = true,
+    // Apple sends the browser back with a POST when an app asks for a name.
+    posts : Bool = false,
+)
+
+public record Person(company : String, id : String, name : String, email : String)
+
+// A company that follows OpenID Connect. It publishes its addresses under `issuer`.
+public function openId(
+    name : String,
+    issuer : String,
+    clientId : String,
+    secret : String,
+    asks : String = "openid email profile",
+    posts : Bool = false,
+) : Company or Error with Effects {
+    let reply := http.get(f"{issuer}/.well-known/openid-configuration")?
+    if reply.status != 200 {
+        return Error(f"{issuer} answered {reply.status}")
+    }
+    let about := json.parse(reply.body)?
+    // An address from another issuer would send the secret to a stranger.
+    if textAt(about, "issuer") != issuer {
+        return Error(f"{issuer} names another issuer")
+    }
+    return Company(
+        name,
+        clientId,
+        secret,
+        textAt(about, "authorization_endpoint"),
+        textAt(about, "token_endpoint"),
+        asks,
+        issuer = issuer,
+        pkce = texts(at(about, "code_challenge_methods_supported")).contains("S256"),
+        posts = posts,
+    )
+}
+
+public function google(
+    clientId : String,
+    secret : String,
+    issuer : String = "https://accounts.google.com",
+) : Company or Error with Effects = openId("google", issuer, clientId, secret)
+
+// `secret` is the text that apple_secret.kes prints. It works for up to six months.
+public function apple(
+    clientId : String,
+    secret : String,
+    issuer : String = "https://appleid.apple.com",
+) : Company or Error with Effects =
+    openId("apple", issuer, clientId, secret, asks = "openid name email", posts = true)
+
+public function github(
+    clientId : String,
+    secret : String,
+    site : String = "https://github.com",
+    api : String = "https://api.github.com",
+) : Company =
+    Company(
+        "github",
+        clientId,
+        secret,
+        f"{site}/login/oauth/authorize",
+        f"{site}/login/oauth/access_token",
+        "read:user",
+        people = f"{api}/user",
+    )
+
+// The value of `name` in an object, or null.
+function at(value : Json, name : String) : Json {
+    match value {
+        JObject(fields) => {
+            for ((key, item) in fields) {
+                if key == name {
+                    return item
+                }
+            }
+        },
+        _ => {},
+    }
+    return JNull
+}
+
+function textAt(value : Json, name : String) : String =
+    match at(value, name) { JString(text) => text, _ => "" }
+
+// One text, or a list of them.
+function texts(value : Json) : List[String] =
+    match value {
+        JString(text) => [text],
+        JArray(items) => [match item { JString(text) => text, _ => "" } for item in items],
+        _ => [],
+    }
+
+public function query(fields : List[(String, String)]) : String =
+    [encoding.percentEncode(name) + "=" + encoding.percentEncode(value) for (name, value) in fields].join(
+        "&",
+    )
+
+// The form in which a secret text can be shown: whoever has the text can compute it, and
+// nobody can go back.
+public function challenge(verifier : String) : String or Error {
+    let bytes := encoding.hexDecodeBytes(encoding.sha256(verifier))?
+    return encoding.base64Encode(bytes, urlSafe = true).split("=")[0]
+}
+
+// The company's sign-in page. The company repeats `state` in the address it sends the browser
+// back to, and `nonce` inside the identity token.
+public function signInPage(
+    company : Company,
+    back : String,
+    state : String,
+    nonce : String,
+    verifier : String,
+) : String or Error {
+    let fields := [
+        ("response_type", "code"),
+        ("client_id", company.clientId),
+        ("redirect_uri", back),
+        ("scope", company.asks),
+        ("state", state),
+        if company.issuer != "" { ("nonce", nonce) },
+        if company.posts { ("response_mode", "form_post") },
+        if company.pkce { ("code_challenge_method", "S256") },
+        if company.pkce { ("code_challenge", challenge(verifier)?) },
+    ]
+    return f"{company.page}?{query(fields)}"
+}
+
+// Trades the code for the person. The request goes from this server to the company, so the
+// secret never reaches the browser or the app.
+public function person(
+    company : Company,
+    back : String,
+    code : String,
+    nonce : String,
+    verifier : String,
+) : Person or Error with Effects {
+    let fields := [
+        ("grant_type", "authorization_code"),
+        ("client_id", company.clientId),
+        ("client_secret", company.secret),
+        ("redirect_uri", back),
+        ("code", code),
+        if company.pkce { ("code_verifier", verifier) },
+    ]
+    let reply :=
+        http.post(
+            company.tokens,
+            query(fields),
+            contentType = "application/x-www-form-urlencoded",
+            headers = Map("Accept" => "application/json"),
+        )?
+    if reply.status != 200 {
+        return Error(f"{company.name} refused the code ({reply.status})")
+    }
+    let tokens := json.parse(reply.body)?
+    if company.issuer == "" {
+        return githubPerson(company, textAt(tokens, "access_token"))
+    }
+    return identity(company, textAt(tokens, "id_token"), nonce, time.now())
+}
+
+// Reads an identity token. It came straight from the company over HTTPS, and OpenID Connect
+// lets that connection stand in for the token's signature. A token that arrives any other way,
+// such as from an app, needs its signature checked, which this function does not do.
+public function identity(
+    company : Company,
+    token : String,
+    nonce : String,
+    now : double,
+) : Person or Error {
+    let claims := match token.split(".") {
+        [_, middle, _] => json.parse(encoding.base64Decode(middle, urlSafe = true)?)?,
+        _ => return Error(f"{company.name} sent no identity token"),
+    }
+    let expires := match at(claims, "exp") { JNumber(at) => at, _ => 0.0 }
+    if textAt(claims, "iss") != company.issuer {
+        return Error("The identity token is from another company")
+    }
+    if !texts(at(claims, "aud")).contains(company.clientId) {
+        return Error("The identity token is for another app")
+    }
+    if expires <= now {
+        return Error("The identity token is too old")
+    }
+    if textAt(claims, "nonce") != nonce {
+        return Error("The identity token is from another sign-in")
+    }
+    if textAt(claims, "sub") == "" {
+        return Error("The identity token names nobody")
+    }
+    // An address that nobody checked could belong to someone else.
+    let checked :=
+        match at(claims, "email_verified") {
+            JBool(yes) => yes,
+            JString(text) => text == "true",
+            _ => false,
+        }
+    return Person(
+        company.name,
+        textAt(claims, "sub"),
+        textAt(claims, "name"),
+        if checked then textAt(claims, "email") else "",
+    )
+}
+
+function githubPerson(company : Company, token : String) : Person or Error with Effects {
+    // GitHub reports a refused code with status 200 and no token.
+    if token == "" {
+        return Error("github refused the code")
+    }
+    let reply :=
+        http.get(
+            company.people,
+            headers =
+                Map(
+                    "Authorization" => f"Bearer {token}",
+                    "Accept" => "application/vnd.github+json",
+                    "User-Agent" => "kestrel-signin",
+                ),
+        )?
+    if reply.status != 200 {
+        return Error(f"github answered {reply.status} about the person")
+    }
+    let about := json.parse(reply.body)?
+    // The number stays when someone changes the name of the account.
+    let id := match at(about, "id") {
+        JNumber(number) => f"{number.checkedToInt()?}",
+        _ => return Error("github named nobody"),
+    }
+    let name := textAt(about, "name")
+    return Person("github", id, if name == "" then textAt(about, "login") else name, "")
+}

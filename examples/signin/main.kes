@@ -1,0 +1,73 @@
+// A server that signs people in with Apple, Google, GitHub or another company.
+// docs/signin.md explains it. Set the id and the secret of each company you want.
+
+import accounts.{Accounts, TABLES, answer}
+import company.{Company, apple, github, google, openId}
+import std.http
+import std.process
+import std.sql
+
+function setting(name : String, fallback : String = "") : String or Error with Effects =
+    process.env(name)? ?? fallback
+
+function companies() : List[Company] or Error with Effects {
+    let mut found : List[Company] := []
+    if setting("APPLE_ID")?!= "" {
+        found =
+            found +
+                [
+                    apple(
+                        setting("APPLE_ID")?,
+                        setting("APPLE_SECRET")?,
+                        setting("APPLE_ISSUER", "https://appleid.apple.com")?,
+                    )?
+                ]
+    }
+    if setting("GOOGLE_ID")?!= "" {
+        found =
+            found +
+                [
+                    google(
+                        setting("GOOGLE_ID")?,
+                        setting("GOOGLE_SECRET")?,
+                        setting("GOOGLE_ISSUER", "https://accounts.google.com")?,
+                    )?
+                ]
+    }
+    if setting("GITHUB_ID")?!= "" {
+        found =
+            found +
+                [
+                    github(
+                        setting("GITHUB_ID")?,
+                        setting("GITHUB_SECRET")?,
+                        setting("GITHUB_SITE", "https://github.com")?,
+                        setting("GITHUB_API", "https://api.github.com")?,
+                    ),
+                ]
+    }
+    // Any other company that follows OpenID Connect, such as Microsoft or your school.
+    if setting("OPENID_ISSUER")?!= "" {
+        found =
+            found +
+                [
+                    openId(
+                        setting("OPENID_NAME", "openid")?,
+                        setting("OPENID_ISSUER")?,
+                        setting("OPENID_ID")?,
+                        setting("OPENID_SECRET")?,
+                    )?
+                ]
+    }
+    return found
+}
+
+let accounts :=
+    Accounts(
+        sql.connect(setting("DATABASE_URL", "sqlite:accounts.db")?)?,
+        setting("SIGNIN_HOME", "http://localhost:8080")?,
+        companies()?,
+        setting("APP_SCHEME", "com.example.shop")?,
+    )
+accounts.db.migrate(TABLES)?
+http.serve(parseInt(setting("PORT", "8080")?)?, q => answer(accounts, q))?
