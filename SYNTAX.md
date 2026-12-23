@@ -65,6 +65,51 @@ f"total is {total}"
 - A script gets its command-line arguments with `import std.process.{args}`.
 - In a session, typing a function's name shows its signature and source.
 
+## Command-line records
+
+`args.read()` reads a script's command-line words into a record. Each field
+decides how its words are read:
+
+- A field with no default, other than an Option, Bool or List, is a required
+  word. Required words fill the fields in order.
+- A field with a default, an Option, or a Bool is an option. Its name is the
+  field name in kebab-case, so `outDir` gives `--out-dir`. `--port 9000` and
+  `--port=9000` both set `port`.
+- `--verbose` sets a Bool option, and `--no-verbose` clears it.
+- A List with a default is an option that may repeat. A List with no default
+  takes all the remaining words, so it must be the last required field.
+
+```kestrel
+import std.args
+
+enum Format { Text, Json }
+
+record Options(
+    /// The file to read.
+    input : String,
+    /// The port to listen on.
+    port : Int = 8080,
+    verbose : Bool = false,
+    format : Format = Format.Text,
+    tag : List[String] = [],
+    outDir : String?,
+)
+
+let o : Options := args.read()?
+let out := o.outDir.unwrapOr("none")
+print(f"{o.input} port={o.port} verbose={o.verbose} format={o.format} tags={o.tag} out={out}")
+```
+
+Run `kestrel run tool.kes -- notes.txt --port 9000 --verbose --out-dir=build`.
+It prints `notes.txt port=9000 verbose=true format=Text tags=[] out=build`.
+
+- `--help` and `-h` print the help and exit with status 0. `args.help(value)`
+  returns the help text for a record.
+- A bad command line gives an `Error` with one line, for example
+  ``--port needs a whole number, not `abc` ``. The `?` stops the script with it.
+- `args.decode(words)` reads a list of words instead of the program's words, so
+  tests can call it.
+
 ## Printing
 
 ```kestrel
@@ -146,7 +191,7 @@ let quotient := 7.checkedDivide(0)     // Int or Error
 ```
 
 - `Int` is 64-bit and fast. `BigInt` holds numbers of any size.
-- Overflow and division by zero stop the program. The `checked` versions return `Int or Error`.
+- Overflow and division by zero stop the program. The `checked` versions return `Int or Error`. The stop prints the calls that led to it; see Failures.
 
 ### Bases
 
@@ -643,6 +688,8 @@ function totalOrZero(a : String) : Int = match parse(a) {
 - The claim of a proof parameter must follow from the facts on the caller's path. A `while` loop's condition is a fact in its body until a call changes the stack, so a second `pop(h)` in the same body is refused.
 - `match` handles both cases. A name pattern catches the value case.
 - Enum cases are written bare when the type is clear from context. The type name is added only when two enums share a case name.
+- A runtime stop prints its message and expression, then one `called from FILE:LINE:COL NAME` line for each call that led to it, innermost first. `run` and `test` print these by default, and so does `build --hot`. `build --trace` turns them on for a plain build, and `--no-trace` turns them off.
+- A trace shows the 12 innermost and 4 outermost calls. `... N more calls` stands for the calls between them, and calls from one place collapse into `(N times)`. A task ends with `in a task started at FILE:LINE:COL`. A stack overflow ends the program without a trace.
 
 ### Error-handling regions
 
@@ -695,6 +742,32 @@ function describe(s : Shape) : String = match s {
 
 - `match` checks a value against each pattern in order, and runs the first one that fits.
 - The compiler checks that every case is covered.
+
+A record matches by its fields:
+
+```kestrel
+record Point(x : Int, y : Int)
+
+function describe(p : Point) : String = match p {
+    Point(0, 0) => "origin",
+    Point(0, y) => "on the y axis",
+    Point(x = a, y = 0) if a > 0 => "on the positive x axis",
+    Point(..) => "somewhere else",
+}
+
+let Point(x, y) := Point(3, 4)
+print(describe(Point(0, 0)))   // prints: origin
+print(describe(Point(0, 5)))   // prints: on the y axis
+print(describe(Point(2, 0)))   // prints: on the positive x axis
+print(describe(Point(-1, 2)))  // prints: somewhere else
+print(x + y)                   // prints: 7
+```
+
+- `Point(0, 0)` gives one sub-pattern for each field, in the order the record declares them.
+- `Point(x = a, y = 0)` names fields. The names may come in any order.
+- `..` leaves out the fields you do not name. It comes last. `Point(..)` matches any `Point`.
+- A `let` names every field, or ends with `..`. A pattern that can fail, such as `let Point(0, y) := p`, needs an `otherwise` block.
+- Enum cases name every payload, so `..` does not apply to them.
 
 ## Recursive types
 

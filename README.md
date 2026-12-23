@@ -436,7 +436,10 @@ a buffer you have not saved. `build --emit-c PATH` writes
 the generated C and stops; add `-o` to link the program too. `run --emit-c PATH`
 keeps the C of the program it runs. `--manifest FILE` writes the JSON list of files declared with
 [`fs.resource`](docs/std/fs.md), which a packager copies beside the executable.
-`build --hot` makes a development build that
+When a program stops with a
+runtime error, `run` and `test` print the calls that led to it; `--no-trace` turns
+that off, and `build --trace` adds it to a saved executable. `build --hot` makes a
+development build that
 keeps the state of a Kestrel UI app from one build to the next, which `make dev`
 in Kestrel UI uses. `kestrel fmt --check FILE...` reports files that need formatting and
 exits 1; see [the formatter page](docs/formatter.md).
@@ -526,9 +529,10 @@ From a checkout, `./editors/install-vscode-extension.sh` builds and installs it.
 [docs/editors/vscode.md](docs/editors/vscode.md) covers the compiler path, Code
 Runner, tasks, the settings that matter and troubleshooting.
 
-`kestrel lsp` is a language server over stdio: diagnostics,
-formatting, an outline, hover and completion for any LSP client. The
-[docs page](docs/editors/lsp.md) lists what it answers and has a Neovim setup.
+`kestrel lsp` is a language server over stdio for any LSP client: diagnostics,
+formatting, an outline, hover, completion, go to definition, references, rename,
+quick fixes, type hints and proof goals. The [docs page](docs/editors/lsp.md)
+lists what it answers and has setups for Neovim, Helix and Zed.
 
 `kestrel notebook` backs a Jupyter kernel. Each cell is one session entry, only
 the last expression displays, and completion knows about `DataFrame`, `Series`

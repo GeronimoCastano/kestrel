@@ -10455,3 +10455,40 @@ fn a_program_needs_a_c_library_only_when_it_calls_c() {
     assert!(!lower(&format!("{header}print(1)")).calls_c);
     assert!(lower(&format!("{header}print(unsafe {{ abs(1) }})")).calls_c);
 }
+
+#[test]
+fn call_traces_keep_successful_programs_clean() {
+    let mut program = lower(
+        r#"function fib(n : Int) : Int {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+class Scale {
+    new() {}
+    public function by(x : Int) : Int = 100 / x
+}
+
+function apply(f : Int -> Int, x : Int) : Int = f(x)
+
+async function half(x : Int) : Int {
+    100 / x
+}
+
+let scale := Scale()
+print(fib(15))
+print(scale.by(4))
+print(apply(x => 100 / x, 5))
+scope {
+    let work := half(2)
+    print(await work)
+}
+"#,
+    );
+    program.trace = true;
+    let output = execute_program(&program);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "610\n25\n20\n50\n"
+    );
+}

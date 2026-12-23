@@ -25,12 +25,16 @@ use crate::{
     hover,
     lexer::{TokenKind, lex},
     modules::{CheckCache, ModuleCheck, check_source},
+    navigation::{self, Target},
     parse_file,
     paths::CanonicalPath,
+    server,
     source::{SourceFile, Span},
     syntax::{Node, SyntaxKind as K},
     types::{FunctionType, Type},
 };
+mod scan;
+
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -38,6 +42,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
+        atomic::AtomicBool,
         mpsc::{self, Sender},
     },
     thread,
@@ -48,6 +53,10 @@ const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const SERVER_NOT_INITIALIZED: i64 = -32002;
+/// The LSP codes for a request the server refuses or cancels.
+const LSP_INVALID_PARAMS: i64 = -32602;
+const LSP_CANCELLED: i64 = -32800;
+const LSP_REQUEST_FAILED: i64 = -32803;
 
 /// LSP `SymbolKind` values, which are fixed numbers rather than names.
 const SYMBOL_CLASS: u64 = 5;
@@ -149,9 +158,11 @@ pub fn run(root: PathBuf) -> Result<bool, String> {
         .canonical()
         .map_err(|error| format!("Cannot open {}: {error}", root.display()))?;
     let (events, inbox) = mpsc::channel();
-    let jobs = start_checker(root, events.clone())?;
+    let jobs = start_checker(root.clone(), events.clone())?;
+    let scan_jobs = start_scanner(events.clone())?;
     let mut server = Server {
         documents: BTreeMap::new(),
+        overlays: Arc::new(BTreeMap::new()),
         snapshots: BTreeMap::new(),
         parsed: BTreeMap::new(),
         unpublished: BTreeSet::new(),
@@ -161,6 +172,9 @@ pub fn run(root: PathBuf) -> Result<bool, String> {
         started: false,
         shutdown: false,
         hierarchical: false,
+        root: root.clone(),
+        scans: BTreeMap::new(),
+        scan_jobs,
     };
     // A reader thread lets an edit that arrives during a check replace it.
     thread::spawn(move || {
@@ -195,6 +209,7 @@ pub fn run(root: PathBuf) -> Result<bool, String> {
                 break;
             }
             Event::Checked(result) => server.receive(*result, &mut output)?,
+            Event::Answered(answer) => server.finish(*answer, &mut output)?,
             Event::Client(Incoming::Malformed(reason)) => {
                 send(&mut output, &error(Value::Null, PARSE_ERROR, &reason))?
             }
@@ -215,6 +230,8 @@ type CheckedCall = (Arc<Snapshot>, Vec<FunctionType>);
 enum Event {
     Client(Incoming),
     Checked(Box<Finished>),
+    /// A package scan finished, with the answer to its request.
+    Answered(Box<scan::Answer>),
     Closed(Result<(), String>),
 }
 
@@ -223,6 +240,8 @@ enum Event {
 struct Job {
     uri: String,
     text: String,
+    /// The unsaved text of every open file, by path. Imports read these.
+    overlays: Arc<BTreeMap<PathBuf, String>>,
     probe: bool,
     /// The text a file opened with. It usually parses, and the first edit usually
     /// does not, so it is checked even when an edit already replaced it.
@@ -282,6 +301,18 @@ fn start_checker(root: PathBuf, events: Sender<Event>) -> Result<Sender<Job>, St
     Ok(jobs)
 }
 
+/// Starts the thread that answers package scans. Its answers come back on the
+/// same event channel as the checker's results.
+fn start_scanner(events: Sender<Event>) -> Result<Sender<scan::Job>, String> {
+    let (jobs, inbox) = mpsc::channel::<scan::Job>();
+    thread::Builder::new()
+        .name("scanner".into())
+        .stack_size(64 << 20)
+        .spawn(move || scan::run(inbox, events))
+        .map_err(|error| format!("Cannot start the package scan: {error}"))?;
+    Ok(jobs)
+}
+
 /// Checks one buffer. The checker is a large body of code answering a new
 /// question, so a panic on one odd buffer costs that buffer its diagnostics and
 /// nothing else.
@@ -291,7 +322,11 @@ fn check(checks: &mut CheckCache, root: &Path, job: &Job) -> Option<Snapshot> {
         // `untitled:`, is still worth checking: only the imports that need a
         // folder to resolve from go missing.
         uri_to_path(&job.uri)
-            .and_then(|path| checks.check_text(&path, root, job.text.clone()).ok())
+            .and_then(|path| {
+                checks
+                    .check_text_with(&path, root, job.text.clone(), &job.overlays)
+                    .ok()
+            })
             .unwrap_or_else(|| check_source("-", &job.text))
     }))
     .ok()?;
@@ -299,7 +334,18 @@ fn check(checks: &mut CheckCache, root: &Path, job: &Job) -> Option<Snapshot> {
         text: job.text.clone(),
         module,
         library: checks.library(),
+        path: file_key(&job.uri),
     })
+}
+
+/// The name a buffer's declarations are known by: its file's path, or its URI
+/// when it has no path. The checker names the buffer `-`, so the server keeps
+/// this name and gives it to the navigation.
+fn file_key(uri: &str) -> String {
+    match uri_to_path(uri) {
+        Some(path) => canonical_path(path).display().to_string(),
+        None => uri.to_owned(),
+    }
 }
 
 /// One framed message, or the reason it could not be read.
@@ -311,6 +357,8 @@ enum Incoming {
 struct Server {
     /// The open buffers, keyed by the client's document URI.
     documents: BTreeMap<String, String>,
+    /// The open buffers by file path, as the checker reads imports.
+    overlays: Arc<BTreeMap<PathBuf, String>>,
     /// The last finished check of each buffer. It can be older than the buffer.
     snapshots: BTreeMap<String, Arc<Snapshot>>,
     /// The last check of each buffer that parsed. The checker records no types
@@ -326,6 +374,10 @@ struct Server {
     shutdown: bool,
     /// Whether the client can take a nested `DocumentSymbol` tree.
     hierarchical: bool,
+    root: PathBuf,
+    /// The package scans not yet answered, by request id, with the flag that cancels each.
+    scans: BTreeMap<String, Arc<AtomicBool>>,
+    scan_jobs: Sender<scan::Job>,
 }
 
 impl Server {
@@ -415,6 +467,9 @@ impl Server {
                     return Ok(());
                 };
                 self.documents.remove(uri);
+                if let Some(path) = uri_to_path(uri).map(canonical_path) {
+                    Arc::make_mut(&mut self.overlays).remove(&path);
+                }
                 self.snapshots.remove(uri);
                 self.parsed.remove(uri);
                 self.unpublished.remove(uri);
@@ -428,8 +483,14 @@ impl Server {
                     }),
                 )?;
             }
-            // `initialized`, `$/cancelRequest`, `workspace/didChangeConfiguration`
-            // and anything newer: nothing to do, and nothing to complain about.
+            "$/cancelRequest" => {
+                let id = message.get("params").and_then(|params| params.get("id"));
+                if let Some(flag) = id.and_then(|id| self.scans.get(&id.to_string())) {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            // `initialized`, `workspace/didChangeConfiguration` and anything newer:
+            // nothing to do, and nothing to complain about.
             _ => {}
         }
         Ok(())
@@ -463,6 +524,13 @@ impl Server {
             );
         }
         let params = message.get("params");
+        match method {
+            "textDocument/references" => return self.references(id, params, output),
+            "textDocument/rename" => return self.rename(id, params, output),
+            "textDocument/prepareRename" => return self.prepare_rename(id, params, output),
+            "workspace/symbol" => return self.workspace_symbols(id, params, output),
+            _ => {}
+        }
         let result = match method {
             "initialize" => {
                 self.started = true;
@@ -476,6 +544,11 @@ impl Server {
             "completionItem/resolve" => self.resolve_completion(params),
             "kestrel/argumentNames" => self.argument_names(params, output)?,
             "textDocument/documentSymbol" => self.document_symbols(params),
+            "textDocument/definition" => self.definition(params, output)?,
+            "kestrel/goals" => self.goals_request(params, output)?,
+            "textDocument/codeAction" => self.code_actions(params, output)?,
+            "textDocument/inlayHint" => self.inlay_hints(params, output)?,
+            "textDocument/documentHighlight" => self.highlight(params, output)?,
             "textDocument/hover" => self.hover(params, output)?,
             "textDocument/completion" => self.completion(params, output)?,
             "textDocument/signatureHelp" => self.signature_help(params, output)?,
@@ -511,6 +584,14 @@ impl Server {
                 "documentFormattingProvider": true,
                 "documentSymbolProvider": true,
                 "hoverProvider": true,
+                "definitionProvider": true,
+                "referencesProvider": true,
+                "documentHighlightProvider": true,
+                "renameProvider": {"prepareProvider": true},
+                "workspaceSymbolProvider": true,
+                "codeActionProvider": {"codeActionKinds": ["quickfix"]},
+                "inlayHintProvider": true,
+                "experimental": {"kestrel/goals": true},
                 // A dot opens a member list, a brace a selective import's
                 // names and a quote a string literal. Typing a name triggers
                 // the editor's own suggestions, so no other character is worth
@@ -526,9 +607,13 @@ impl Server {
     fn edit(&mut self, uri: String, text: String) {
         self.unpublished.insert(uri.clone());
         let opened = self.documents.insert(uri.clone(), text.clone()).is_none();
+        if let Some(path) = uri_to_path(&uri).map(canonical_path) {
+            Arc::make_mut(&mut self.overlays).insert(path, text.clone());
+        }
         let _ = self.jobs.send(Job {
             uri,
             text,
+            overlays: Arc::clone(&self.overlays),
             probe: false,
             opened,
         });
@@ -644,6 +729,7 @@ impl Server {
         let sent = self.jobs.send(Job {
             uri: uri.to_owned(),
             text: text.clone(),
+            overlays: Arc::clone(&self.overlays),
             probe: true,
             opened: false,
         });
@@ -722,6 +808,262 @@ impl Server {
         json!(symbols)
     }
 
+    /// The declaration of the name under the cursor, as a location or a list of
+    /// them. The last good check answers, so a definition does not wait for the
+    /// checker; the cursor is mapped through the edits since that check.
+    fn definition(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some((uri, text, offset)) = self.position(params) else {
+            return Ok(Value::Null);
+        };
+        let Some(snapshot) = self.recent(&uri, output)? else {
+            return Ok(Value::Null);
+        };
+        let Some(at) = describe::mapped_offset(&snapshot.text, &text, offset) else {
+            return Ok(Value::Null);
+        };
+        let occurrences = snapshot.occurrences();
+        let Some(target) = navigation::occurrences_at(&occurrences, at)
+            .first()
+            .map(|occurrence| occurrence.target.clone())
+        else {
+            return Ok(Value::Null);
+        };
+        Ok(
+            snapshot_location(&snapshot, &text, &uri, &target, &self.overlays)
+                .map_or(Value::Null, |location| json!([location])),
+        )
+    }
+
+    /// Every use of the name under the cursor, across the package, with the
+    /// declaration when the client asks for it. The package scan answers.
+    fn references(
+        &mut self,
+        id: &Value,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<(), String> {
+        let include = params
+            .and_then(|params| params.get("context")?.get("includeDeclaration")?.as_bool())
+            .unwrap_or(true);
+        match self.target_under_cursor(params, output)? {
+            Ok(Some((targets, _))) => self.scan(
+                id,
+                scan::Ask::References {
+                    targets,
+                    include_declaration: include,
+                },
+                output,
+            ),
+            Ok(None) => send(output, &json!({"jsonrpc": "2.0", "id": id, "result": []})),
+            Err(message) => send(output, &error(id.clone(), LSP_REQUEST_FAILED, &message)),
+        }
+    }
+
+    /// The range and text of the name a rename would change, or `null` when
+    /// the cursor is not on a name that can change.
+    fn prepare_rename(
+        &mut self,
+        id: &Value,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<(), String> {
+        let result = match self.target_under_cursor(params, output)? {
+            Ok(Some((_, span))) => {
+                let Some((_, text, _)) = self.position(params) else {
+                    return send(output, &json!({"jsonrpc": "2.0", "id": id, "result": null}));
+                };
+                let source = SourceFile::new("-", &text);
+                json!({
+                    "range": lsp_range(&source, span),
+                    "placeholder": text.get(span.range()).unwrap_or_default(),
+                })
+            }
+            Ok(None) => Value::Null,
+            Err(message) => return send(output, &error(id.clone(), LSP_REQUEST_FAILED, &message)),
+        };
+        send(
+            output,
+            &json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        )
+    }
+
+    /// Renames the declaration under the cursor and every use of it in the
+    /// package. The name must be an identifier that is not a keyword.
+    fn rename(
+        &mut self,
+        id: &Value,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<(), String> {
+        let name = params
+            .and_then(|params| params.get("newName"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if let Err(message) = valid_name(&name) {
+            return send(output, &error(id.clone(), LSP_INVALID_PARAMS, &message));
+        }
+        match self.target_under_cursor(params, output)? {
+            Ok(Some((targets, _))) => self.scan(id, scan::Ask::Rename { targets, name }, output),
+            Ok(None) => send(
+                output,
+                &error(
+                    id.clone(),
+                    LSP_INVALID_PARAMS,
+                    "Put the cursor on a name to rename.",
+                ),
+            ),
+            Err(message) => send(output, &error(id.clone(), LSP_REQUEST_FAILED, &message)),
+        }
+    }
+
+    /// The declaration under the cursor and the span of the name written there.
+    /// `Ok(None)` when no name is there. A refusal is a message for the client:
+    /// the file does not parse, or the name belongs to the standard library or
+    /// to a package outside this folder.
+    fn target_under_cursor(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Under, String> {
+        let Some((uri, text, offset)) = self.position(params) else {
+            return Ok(Ok(None));
+        };
+        let Some(snapshot) = self.current(&uri, output)? else {
+            return Ok(Ok(None));
+        };
+        if snapshot.text != text {
+            return Ok(Err(
+                "The file changed while it was checked. Try again.".into()
+            ));
+        }
+        if !snapshot.module.parsed.is_ok() {
+            return Ok(Err(
+                "This file does not parse. Fix its syntax before renaming.".into(),
+            ));
+        }
+        let occurrences = snapshot.occurrences();
+        let Some(found) = navigation::occurrences_at(&occurrences, offset)
+            .first()
+            .cloned()
+        else {
+            return Ok(Ok(None));
+        };
+        let target = &found.target;
+        if target.file != snapshot.path {
+            let path = Path::new(&target.file);
+            // An open file counts as a file even before it is saved.
+            if !path.is_file() && !self.overlays.contains_key(path) {
+                return Ok(Err(
+                    "This name is in the standard library. Its source is not a file to edit."
+                        .into(),
+                ));
+            }
+            if !path.starts_with(&self.root) {
+                return Ok(Err(format!(
+                    "This name is declared in another package, {}. Rename it there.",
+                    target.file
+                )));
+            }
+        }
+        Ok(Ok(Some((snapshot.overload_group(target), found.span))))
+    }
+
+    /// Starts a package scan for a request. Its answer follows on the event
+    /// channel, so the server keeps reading messages meanwhile.
+    fn scan(&mut self, id: &Value, ask: scan::Ask, output: &mut impl Write) -> Result<(), String> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.scans.insert(id.to_string(), Arc::clone(&cancelled));
+        let uris = self
+            .documents
+            .keys()
+            .filter_map(|uri| {
+                let path = uri_to_path(uri)?;
+                Some((canonical_path(path), uri.clone()))
+            })
+            .collect();
+        let job = scan::Job {
+            id: id.clone(),
+            root: self.root.clone(),
+            overlays: Arc::clone(&self.overlays),
+            uris: Arc::new(uris),
+            ask,
+            cancelled,
+        };
+        if self.scan_jobs.send(job).is_err() {
+            self.scans.remove(&id.to_string());
+            return send(
+                output,
+                &error(id.clone(), LSP_REQUEST_FAILED, "The package check stopped."),
+            );
+        }
+        Ok(())
+    }
+
+    /// Sends the answer of a package scan, unless the request was already
+    /// answered or was never asked.
+    fn finish(&mut self, answer: scan::Answer, output: &mut impl Write) -> Result<(), String> {
+        if self.scans.remove(&answer.id.to_string()).is_none() {
+            return Ok(());
+        }
+        let response = match answer.result {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": answer.id, "result": result}),
+            Err((code, message)) => error(answer.id, code, &message),
+        };
+        send(output, &response)
+    }
+
+    /// Every package-wide symbol whose name contains the query.
+    fn workspace_symbols(
+        &mut self,
+        id: &Value,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<(), String> {
+        let query = params
+            .and_then(|params| params.get("query"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        self.scan(id, scan::Ask::Symbols { query }, output)
+    }
+
+    /// The uses of the name under the cursor in this file, for the editor's
+    /// highlight. Every one is a text highlight.
+    fn highlight(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some((uri, text, offset)) = self.position(params) else {
+            return Ok(json!([]));
+        };
+        let Some(snapshot) = self.current(&uri, output)? else {
+            return Ok(json!([]));
+        };
+        if snapshot.text != text {
+            return Ok(json!([]));
+        }
+        let occurrences = snapshot.occurrences();
+        let Some(target) = navigation::occurrences_at(&occurrences, offset)
+            .first()
+            .map(|occurrence| occurrence.target.clone())
+        else {
+            return Ok(json!([]));
+        };
+        let source = SourceFile::new(&uri, &text);
+        let highlights = occurrences
+            .iter()
+            .filter(|occurrence| occurrence.target == target && target.file == snapshot.path)
+            .map(|occurrence| json!({"range": lsp_range(&source, occurrence.span), "kind": 1}))
+            .collect::<Vec<_>>();
+        Ok(json!(highlights))
+    }
+
     /// The buffer, offset and URI a position request is about.
     fn position(&self, params: Option<&Value>) -> Option<(String, String, usize)> {
         let uri = document_uri(params)?;
@@ -756,15 +1098,185 @@ impl Server {
                 .current(&uri, output)?
                 .and_then(|snapshot| described(&snapshot)),
         };
-        Ok(found.map_or(Value::Null, |(found, span)| {
+        // Inside a proof the goal state at the cursor follows the name's own hover.
+        let goal = self
+            .checked_at(&uri, &text, offset, output)?
+            .and_then(|(snapshot, at)| goal_markdown(&server::goals_json(&snapshot.module, at)));
+        let mut parts = vec![];
+        let mut hover = json!({});
+        if let Some((found, span)) = found {
             let source = SourceFile::new(&uri, &text);
-            json!({
-                "contents": {"kind": "markdown", "value": hover_markdown(&found)},
+            parts.push(hover_markdown(&found));
+            hover = json!({
                 "range": lsp_range(&source, span),
                 // Where the documentation comes from, for an editor that links to it.
                 "kestrel": {"name": found.name, "file": found.file, "builtin": found.builtin},
-            })
+            });
+        }
+        parts.extend(goal);
+        if parts.is_empty() {
+            return Ok(Value::Null);
+        }
+        hover["contents"] = json!({"kind": "markdown", "value": parts.join("\n\n---\n\n")});
+        Ok(hover)
+    }
+
+    /// The checked snapshot a position maps into, with the offset of the position
+    /// in that snapshot. The last good check answers when the edit since then is
+    /// somewhere else, so a half-typed file keeps its goals.
+    fn checked_at(
+        &mut self,
+        uri: &str,
+        text: &str,
+        offset: usize,
+        output: &mut impl Write,
+    ) -> Result<Option<(Arc<Snapshot>, usize)>, String> {
+        if let Some(snapshot) = self.recent(uri, output)?
+            && let Some(at) = describe::mapped_offset(&snapshot.text, text, offset)
+        {
+            return Ok(Some((snapshot, at)));
+        }
+        Ok(self.current(uri, output)?.and_then(|snapshot| {
+            let at = describe::mapped_offset(&snapshot.text, text, offset)?;
+            Some((snapshot, at))
         }))
+    }
+
+    /// The proof state at the cursor, in the same fields as the daemon's `goals` op.
+    fn goals_request(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some((uri, text, offset)) = self.position(params) else {
+            return Ok(Value::Null);
+        };
+        Ok(match self.checked_at(&uri, &text, offset, output)? {
+            Some((snapshot, at)) => server::goals_json(&snapshot.module, at),
+            None => Value::Null,
+        })
+    }
+
+    /// The quick fixes of the diagnostics a range overlaps, as one workspace edit
+    /// each. A fix is tied to the diagnostics the client sent for its span.
+    fn code_actions(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some(uri) = document_uri(params) else {
+            return Ok(json!([]));
+        };
+        let Some(text) = self.text(uri) else {
+            return Ok(json!([]));
+        };
+        let source = SourceFile::new(uri, &text);
+        let Some(range) = params.and_then(|params| params.get("range")) else {
+            return Ok(json!([]));
+        };
+        let start = position_to_offset(&source, &range["start"]);
+        let end = position_to_offset(&source, &range["end"]);
+        let Some(snapshot) = self.current(uri, output)? else {
+            return Ok(json!([]));
+        };
+        if snapshot.text != text {
+            return Ok(json!([]));
+        }
+        let sent = params
+            .and_then(|params| params.get("context")?.get("diagnostics")?.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let actions = server::quick_fixes(&snapshot.module, start, end)
+            .into_iter()
+            .map(|fix| {
+                let span = lsp_range(&source, fix.span);
+                let tied = sent
+                    .iter()
+                    .filter(|diagnostic| {
+                        diagnostic["code"].as_str() == Some(fix.code.as_str())
+                            && diagnostic["range"] == span
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let edits = fix
+                    .edits
+                    .iter()
+                    .map(|(edit, new_text)| {
+                        json!({"range": lsp_range(&source, *edit), "newText": new_text})
+                    })
+                    .collect::<Vec<_>>();
+                json!({
+                    "title": fix.title,
+                    "kind": "quickfix",
+                    "diagnostics": tied,
+                    "edit": {"changes": {uri: edits}},
+                })
+            })
+            .collect::<Vec<_>>();
+        Ok(json!(actions))
+    }
+
+    /// The inferred type of each `let` binding in a range, placed after its name.
+    /// An annotated binding, and one whose value shows its type, has no hint.
+    fn inlay_hints(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some(uri) = document_uri(params) else {
+            return Ok(json!([]));
+        };
+        let Some(text) = self.text(uri) else {
+            return Ok(json!([]));
+        };
+        let source = SourceFile::new(uri, &text);
+        let Some(range) = params.and_then(|params| params.get("range")) else {
+            return Ok(json!([]));
+        };
+        let start = position_to_offset(&source, &range["start"]);
+        let end = position_to_offset(&source, &range["end"]);
+        let Some(snapshot) = self.current(uri, output)? else {
+            return Ok(json!([]));
+        };
+        if snapshot.text != text {
+            return Ok(json!([]));
+        }
+        let parsed = &snapshot.module.parsed;
+        let types = &snapshot.module.checked.binding_types;
+        let mut hints = vec![];
+        for node in parsed.root.descendants() {
+            if node.kind != K::Binding || node.child(K::TypeName).is_some() {
+                continue;
+            }
+            let Some(name) = navigation::declared_name_node(node) else {
+                continue;
+            };
+            if name.span.end < start || name.span.end > end {
+                continue;
+            }
+            let pattern = node.child(K::PatternName).map(|pattern| pattern.span);
+            let Some(ty) = [Some(node.span), Some(name.span), pattern]
+                .into_iter()
+                .flatten()
+                .find_map(|span| types.get(&span))
+            else {
+                continue;
+            };
+            if node
+                .children
+                .last()
+                .is_some_and(|value| shows_type(value, &parsed.source))
+            {
+                continue;
+            }
+            hints.push(json!({
+                "position": lsp_position(&source, name.span.end),
+                "label": format!(": {ty}"),
+                "kind": 1,
+                "paddingLeft": true,
+            }));
+        }
+        Ok(json!(hints))
     }
 
     /// The signatures the call at the cursor can take, with the parameter the
@@ -1129,6 +1641,95 @@ impl Server {
     }
 }
 
+/// Whether `name` can name a declaration: an identifier that is not a keyword.
+fn valid_name(name: &str) -> Result<(), String> {
+    let mut characters = name.chars();
+    let starts = characters
+        .next()
+        .is_some_and(|character| character.is_alphabetic() || character == '_');
+    if !starts || !characters.all(|character| character.is_alphanumeric() || character == '_') {
+        return Err(format!(
+            "`{name}` is not a name. A name starts with a letter or _ and continues with letters, digits or _."
+        ));
+    }
+    if crate::parser::reserved(name) {
+        return Err(format!(
+            "`{name}` is a keyword, so it cannot name a declaration."
+        ));
+    }
+    Ok(())
+}
+
+/// The goal state of a proof as markdown: each open goal in a fenced block, then
+/// the note that says why no goal is open. `None` outside a proof.
+fn goal_markdown(state: &Value) -> Option<String> {
+    if state["theorem"].as_str().unwrap_or_default().is_empty() {
+        return None;
+    }
+    let goals = state["goals"].as_array()?;
+    let complete = state["complete"].as_bool().unwrap_or_default();
+    let admitted = state["admitted"].as_bool().unwrap_or_default();
+    let trusted = state["trusted"].as_bool().unwrap_or_default();
+    let mut parts = vec![];
+    if let Some(error) = state["error"].as_str() {
+        parts.push(error.to_owned());
+    }
+    for (index, goal) in goals.iter().enumerate() {
+        let mut block = String::new();
+        for key in ["variables", "hypotheses"] {
+            for entry in goal[key].as_array().into_iter().flatten() {
+                let name = entry[0].as_str().unwrap_or_default();
+                let ty = entry[1].as_str().unwrap_or_default();
+                block.push_str(&format!("{name} : {ty}\n"));
+            }
+        }
+        block.push_str(&format!(
+            "⊢ {}",
+            goal["target"].as_str().unwrap_or_default()
+        ));
+        let heading = if goals.len() > 1 {
+            format!("**Goal {} of {}**\n\n", index + 1, goals.len())
+        } else {
+            String::new()
+        };
+        parts.push(format!("{heading}```kestrel\n{block}\n```"));
+    }
+    if goals.is_empty() && complete {
+        parts.push(if admitted {
+            "No goals, but this proof uses `sorry`. It cannot discharge a function requirement."
+                .to_owned()
+        } else if trusted {
+            "No goals. This proof relies on a solver result without an independently checked certificate. See `kestrel check --trusted`.".to_owned()
+        } else {
+            "No goals. The proof is complete.".to_owned()
+        });
+    }
+    if trusted && !complete {
+        parts.push(
+            "This theorem relies on a trusted SMT result. See `kestrel check --trusted`."
+                .to_owned(),
+        );
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// Whether a binding's value shows its type: a literal, or a constructor call.
+fn shows_type(value: &Node, source: &SourceFile) -> bool {
+    match value.kind {
+        K::Literal => true,
+        K::Call => value
+            .children
+            .first()
+            .and_then(|callee| match callee.kind {
+                K::Name => Some(callee),
+                K::Member | K::OptionalMember => callee.children.first(),
+                _ => None,
+            })
+            .is_some_and(|head| source.slice(head.span).starts_with(char::is_uppercase)),
+        _ => false,
+    }
+}
+
 fn hover_markdown(found: &Description) -> String {
     let mut markdown = format!("```kestrel\n{}\n```", found.code);
     if !found.documentation.is_empty() {
@@ -1471,6 +2072,78 @@ fn document_text(document: &Value) -> Option<(String, String)> {
     let text = document.get("text")?.as_str()?.to_owned();
     Some((uri, text))
 }
+
+/// The location of a declaration: a place in the checked buffer, or a place in
+/// the file that declares it. A standard module has no file, so it has none.
+fn snapshot_location(
+    snapshot: &Snapshot,
+    text: &str,
+    uri: &str,
+    target: &Target,
+    open: &BTreeMap<PathBuf, String>,
+) -> Option<Value> {
+    if target.file == snapshot.path {
+        let span = current_span(text, &snapshot.text, target.span)?;
+        let source = SourceFile::new(uri, text);
+        return Some(json!({"uri": uri, "range": lsp_range(&source, span)}));
+    }
+    // A file on disk, or one the editor holds unsaved. A standard module is neither,
+    // even though the checker keeps its source, so it has no location.
+    let path = Path::new(&target.file);
+    if !open.contains_key(path) && !path.is_file() {
+        return None;
+    }
+    let source = match snapshot.library.get(&target.file) {
+        Some(parsed) => parsed.source.clone(),
+        None => SourceFile::new(&target.file, std::fs::read_to_string(path).ok()?),
+    };
+    Some(json!({"uri": path_uri(&target.file), "range": lsp_range(&source, target.span)}))
+}
+
+/// The span in the current text of a span in the checked text, when the edits
+/// since that check left it in place.
+fn current_span(text: &str, checked: &str, span: Span) -> Option<Span> {
+    if text == checked {
+        return Some(span);
+    }
+    let start = describe::mapped_offset(text, checked, span.start)?;
+    let end = describe::mapped_offset(text, checked, span.end)?;
+    Some(Span::new(start, end))
+}
+
+/// The `file:` URI of a path. Characters a URI cannot hold are escaped, which
+/// is the inverse of [`uri_to_path`].
+fn path_uri(path: &str) -> String {
+    let mut uri = String::from("file://");
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~' | b':') {
+            uri.push(char::from(byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
+/// The key a file has in the checker's overlays: its canonical path. A file the
+/// editor holds but has not saved has no path to canonicalise, so its folder
+/// is canonicalised and its name joined to it.
+fn canonical_path(path: PathBuf) -> PathBuf {
+    if let Ok(canonical) = path.canonical() {
+        return canonical;
+    }
+    match (
+        path.parent().and_then(|parent| parent.canonical().ok()),
+        path.file_name(),
+    ) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => path,
+    }
+}
+
+/// What a request asks about the name under the cursor: the declarations it
+/// names with the span written there, nothing there, or a refusal to say.
+type Under = Result<Option<(Vec<Target>, Span)>, String>;
 
 /// The text a hover or a completion is asked about. `None` when the message does
 /// not carry one, which the protocol allows a server to answer with nothing.

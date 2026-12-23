@@ -363,7 +363,9 @@ pub enum Statement {
     Break(usize, Vec<Cleanup>),
     Continue(usize, Vec<Cleanup>),
     Return(Atom, Vec<Cleanup>),
-    TailCall(usize, Vec<(Atom, Passing)>),
+    /// A call in return position, with the call's location. The location is for a
+    /// call trace when the callee cannot take the frame, as with a different signature.
+    TailCall(usize, Vec<(Atom, Passing)>, Location),
     Drop(Vec<Slot>),
     Spawn {
         id: usize,
@@ -391,12 +393,25 @@ pub struct Local {
     pub parameter: bool,
     pub owned: bool,
 }
+/// The name a call trace shows for a function, as the program wrote it: `Class.method`,
+/// `lambda in NAME`, `module.name` for a standard function, and `main` for top-level code.
+#[derive(Clone, Debug)]
+pub struct TraceName {
+    pub name: String,
+    /// A standard-library function. A trace shows it by name but counts it apart from the
+    /// program's own calls, so a deep recursion through the library keeps the program's lines.
+    pub standard: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Function {
     pub name: String,
     /// Where the declaration sits, so a compiler message about the generated C
     /// names the Kestrel function instead of `k_fn_<index>`.
     pub origin: Option<Location>,
+    /// How a call trace shows this function. `None` for compiler-generated helpers,
+    /// which stay out of traces.
+    pub trace: Option<TraceName>,
     pub parameters: Vec<(Slot, Ty, Passing)>,
     pub result: Ty,
     pub locals: Vec<Local>,
@@ -503,6 +518,9 @@ pub struct Program {
     /// The program imports std.http, so its C includes the HTTP transfer. A program
     /// without the import carries no HTTP code and no reference to libcurl or WinHTTP.
     pub http_runtime: bool,
+    /// Emit the call trace that a runtime stop prints after its message. Off by default,
+    /// so a plain build's C carries no trace code.
+    pub trace: bool,
 }
 
 /// A C function that takes text: its wrapper copies each String with a final NUL.
@@ -922,6 +940,11 @@ fn lower_inner(
         Ty::Unit,
         true,
     );
+    // Top-level code shows in a call trace as `main`, the way a script's caller does.
+    builder.trace = Some(TraceName {
+        name: "main".into(),
+        standard: false,
+    });
     if let Some(state) = session.as_ref() {
         builder.scopes[0].names = state.names.clone();
         builder.scopes[0].owned = state.owned.clone();
@@ -1100,6 +1123,7 @@ fn lower_inner(
         globals: compiler.globals,
         tail_groups: vec![],
         tests: false,
+        trace: false,
         http_runtime: project
             .modules
             .iter()
@@ -2821,6 +2845,25 @@ impl<'a> Compiler<'a> {
             next_task: 0,
         }
     }
+    /// How a call trace shows a declared function. A standard function carries its
+    /// module, as in `list.map`; a program's own function shows its name alone.
+    fn trace_name(&self, module: usize, name: &str) -> TraceName {
+        match self.project.modules[module]
+            .parsed
+            .source
+            .name
+            .strip_prefix("std.")
+        {
+            Some(short) => TraceName {
+                name: format!("{short}.{name}"),
+                standard: true,
+            },
+            None => TraceName {
+                name: name.to_owned(),
+                standard: false,
+            },
+        }
+    }
     fn build_function(&mut self, pending: &Pending) -> Result<Function> {
         let definition = &pending.definition;
         let declared = definition
@@ -2839,6 +2882,7 @@ impl<'a> Compiler<'a> {
             Some((owner, _)) => format!("{owner}.{declared}"),
             None => declared,
         };
+        let trace = self.trace_name(definition.module, &name);
         let result = pending.native_result;
         let invariants = if pending.skip_invariants {
             vec![]
@@ -2855,6 +2899,7 @@ impl<'a> Compiler<'a> {
         );
         let origin = builder.location(&definition.node);
         builder.origin = Some(origin);
+        builder.trace = Some(trace);
         let constructor = definition.node.kind == K::Constructor;
         builder.constructor = constructor;
         builder.invariants = invariants;
@@ -3211,6 +3256,8 @@ struct Scope {
 }
 struct Builder<'a, 'b> {
     compiler: &'b mut Compiler<'a>,
+    /// How a call trace shows the function being built; see `Function::trace`.
+    trace: Option<TraceName>,
     /// Set while rendering a debug view, so Strings inside containers show quoted.
     debug_render: bool,
     /// Set while print shows a value: a large tensor is shortened there, while text() stays exact.
@@ -3339,7 +3386,7 @@ fn mixed_view(a: Ty, b: Ty) -> Option<usize> {
         _ => None,
     }
 }
-fn ends_with_return(code: &[Statement]) -> bool {
+pub(crate) fn ends_with_return(code: &[Statement]) -> bool {
     match code.iter().rev().find(|s| !matches!(s, Statement::Drop(_))) {
         Some(Statement::Return(..) | Statement::TailCall(..)) => true,
         Some(Statement::If(_, a, b)) => ends_with_return(a) && ends_with_return(b),
@@ -3359,6 +3406,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     ) -> Self {
         Self {
             compiler,
+            trace: None,
             module,
             mono,
             name,
@@ -3407,6 +3455,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             Function {
                 name: self.name,
                 origin: self.origin,
+                trace: self.trace,
                 parameters: self.parameters,
                 result: self.result,
                 locals: self.locals,
@@ -3418,6 +3467,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         Function {
             name: self.name,
             origin: self.origin,
+            trace: self.trace,
             parameters: self.parameters,
             result: self.result,
             locals: self.locals,
@@ -4631,6 +4681,17 @@ impl<'a, 'b> Builder<'a, 'b> {
                         result,
                         false,
                     );
+                    // A lambda inside a lambda names the declaration around both.
+                    let outer = self.trace.as_ref();
+                    let standard = outer.is_some_and(|trace| trace.standard);
+                    let name = match outer {
+                        Some(trace) => format!(
+                            "lambda in {}",
+                            trace.name.strip_prefix("lambda in ").unwrap_or(&trace.name)
+                        ),
+                        None => "lambda".into(),
+                    };
+                    builder.trace = Some(TraceName { name, standard });
                     let env_slot = builder.local(Ty::Ref(env), true, false);
                     builder
                         .parameters
@@ -9038,7 +9099,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                     K::PatternName => !self.compiler.is_error_type(part),
                     K::PatternConstructor => {
                         let name = self.text(&pattern.children[0]).to_owned();
+                        let record = self
+                            .checked()
+                            .record_patterns
+                            .get(&pattern.span)
+                            .map(|record| record.record.clone());
                         part == &Type::named("Error") && (name == "Error" || self.compiler.error_case(&name).is_some())
+                            || record.is_some_and(|record| matches!(part, Type::Named(id, _) if *id == record))
                             || cases[case].fields.first().is_some_and(|native| matches!(native, Ty::Record(id) | Ty::Ref(id) if self.compiler.layouts[*id].kind.cases().is_some_and(|variants| variants.iter().any(|v| v.name == name.rsplit('.').next().unwrap()))))
                     }
                     K::PatternTuple => matches!(part, Type::Tuple(_)),
@@ -9315,6 +9382,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
                 Ok(test)
             }
+            K::PatternConstructor if self.checked().record_patterns.contains_key(&pattern.span) => {
+                self.record_pattern(pattern, value, bindings)
+            }
             K::PatternConstructor if value.native == Ty::Nat => {
                 let name = self.text(&pattern.children[0]).rsplit('.').next().unwrap();
                 let zero = Test::Equal(Ty::Nat, value.atom.clone(), Atom::Nat(0));
@@ -9400,6 +9470,78 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             _ => self.unsupported(pattern, "this pattern"),
         }
+    }
+
+    /// A record pattern reads the record's fields by name. Its payloads, positional or named,
+    /// name header fields, and a `..` reads none, so each one reads the layout field of its name.
+    fn record_pattern(
+        &mut self,
+        pattern: &Node,
+        value: Value,
+        bindings: &mut Vec<Statement>,
+    ) -> Result<Test> {
+        let Some(record) = self.checked().record_patterns.get(&pattern.span).cloned() else {
+            return self.unsupported(pattern, "this record pattern");
+        };
+        let id = match value.native {
+            Ty::Record(id) | Ty::Ref(id) => id,
+            _ => return self.unsupported(pattern, "this record pattern"),
+        };
+        let layout = self.compiler.layouts[id].fields.clone();
+        let mut arguments: Vec<Option<&Node>> = vec![None; record.fields.len()];
+        let mut positional = 0;
+        for child in pattern.children.iter().skip(1) {
+            match child.kind {
+                K::PatternRest => {}
+                K::NamedPattern => {
+                    let label = child.children.first().map(|n| self.text(n));
+                    let slot = record
+                        .fields
+                        .iter()
+                        .position(|field| Some(field.as_str()) == label);
+                    if let (Some(slot), Some(value)) = (slot, child.children.last()) {
+                        arguments[slot] = Some(value);
+                    }
+                }
+                _ => {
+                    if positional < arguments.len() {
+                        arguments[positional] = Some(child);
+                        positional += 1;
+                    }
+                }
+            }
+        }
+        let mut test = Test::Yes;
+        for (slot, argument) in arguments.into_iter().enumerate() {
+            let Some(argument) = argument else {
+                continue;
+            };
+            let Some(index) = layout
+                .iter()
+                .position(|field| field.name == record.fields[slot])
+            else {
+                return self.unsupported(pattern, "this record field");
+            };
+            let native = layout[index].ty;
+            let child = Value {
+                keepalive: BTreeSet::new(),
+                atom: Atom::Field(Box::new(value.atom.clone()), index, native),
+                native,
+                ty: self.compiler.source_type(native),
+                temporary: false,
+                callable: None,
+            };
+            let child = if matches!(value.native, Ty::Ref(_)) {
+                self.borrow_value(child)
+            } else {
+                child
+            };
+            test = Test::And(
+                Box::new(test),
+                Box::new(self.pattern_bind_into(argument, child, bindings)?),
+            );
+        }
+        Ok(test)
     }
     /// The arms' common layout, and whether owned arms must box beside borrowed ones.
     fn match_native(&mut self, node: &Node, value: &Value) -> Result<(Ty, bool)> {
@@ -10531,7 +10673,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                 .find(|n| {
                     matches!(
                         n.kind,
-                        K::PatternName | K::PatternTuple | K::PatternWildcard
+                        K::PatternName
+                            | K::PatternTuple
+                            | K::PatternList
+                            | K::PatternConstructor
+                            | K::PatternWildcard
                     )
                 })
                 .unwrap();
@@ -11200,6 +11346,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                 Some(value) => Ok(value),
                 None => self.unsupported(node, "this default argument"),
             };
+        }
+        // An omitted `program` in args.help is empty, which names the running program.
+        if let Callable::Builtin(name) = &selected.target
+            && name == "std.args.help"
+        {
+            return Ok(self.temporary(Ty::String, Rhs::Copy(Atom::Text(String::new())), node));
         }
         // An omitted `ignoreUnknown` in json.decode is false.
         if let Callable::Builtin(name) = &selected.target
@@ -13406,6 +13558,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             if name == "std.json.encode" || name == "std.json.decode" {
                 return self.json_call(name == "std.json.encode", values, result_type, node);
+            }
+            if let Some(kind) = name.strip_prefix("std.args.") {
+                return self.args_call(kind, values, node);
             }
             if name == crate::hot::RESTORE_BUILTIN {
                 return self.json_restore_call(values, node);
@@ -16316,7 +16471,7 @@ fn prepare_tail_calls(
                             let safe = safe(signatures, current, *target, args, derived, escaping);
                             edges.push((*target, loc.clone(), identical, safe));
                             if safe {
-                                let tail = Statement::TailCall(*target, args.clone());
+                                let tail = Statement::TailCall(*target, args.clone(), loc.clone());
                                 code.splice(j..=i, [tail]);
                                 i = j;
                             }
@@ -16329,7 +16484,10 @@ fn prepare_tail_calls(
                             let safe = safe(signatures, current, *target, args, derived, escaping);
                             edges.push((*target, loc.clone(), identical, safe));
                             if safe {
-                                code.splice(j..=i, [Statement::TailCall(*target, args.clone())]);
+                                code.splice(
+                                    j..=i,
+                                    [Statement::TailCall(*target, args.clone(), loc.clone())],
+                                );
                                 i = j;
                             }
                             break;
@@ -16633,4 +16791,5 @@ fn trait_name_and_args(ty: &Type) -> Option<(String, Vec<Type>, BTreeMap<String,
 include!("core_variable.rs");
 include!("core_numerical.rs");
 include!("core_json.rs");
+include!("core_args.rs");
 include!("core_hot.rs");

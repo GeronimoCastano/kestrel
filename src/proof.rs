@@ -5780,6 +5780,24 @@ impl<'a> Kernel<'a> {
                 let qualified = crate::lexer::path_name(self.text(&node.children[0]));
                 let case = qualified.rsplit('.').next().unwrap_or("").to_owned();
                 let Some((_, fields, result)) = self.case_owner(&qualified, Some(ty)) else {
+                    // A record matches by its fields, which the kernel does not read yet.
+                    if let Type::Named(id, _) = ty
+                        && self
+                            .checked
+                            .environment
+                            .definitions
+                            .get(id)
+                            .is_some_and(|definition| definition.record)
+                    {
+                        return fail(
+                            node.span,
+                            "E_PROOF_UNSUPPORTED",
+                            format!(
+                                "The kernel does not read record patterns yet, so `{case}` cannot be matched here."
+                            ),
+                            "Refer to the fields directly, such as `p.x`, instead of matching the record.",
+                        );
+                    }
                     return fail(
                         node.span,
                         "E_PROOF_UNKNOWN",

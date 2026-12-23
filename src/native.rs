@@ -17,6 +17,8 @@ mod python;
 mod resources;
 #[path = "native_session.rs"]
 pub mod session;
+#[path = "native_trace.rs"]
+mod trace;
 use std::{
     fmt::Write as _,
     fs, io,
@@ -400,6 +402,47 @@ fn string_method(name: &str, args: &[String], ty: Ty, at: &str) -> String {
     }
 }
 
+/// The type of a slot in `function`.
+fn slot_ty(program: &Program, function: &Function, slot: Slot) -> Ty {
+    if slot.global {
+        program.globals[slot.id]
+    } else {
+        function.locals[slot.id].ty
+    }
+}
+/// The type of an atom in `function`, as the emitter reads it.
+fn atom_ty(program: &Program, function: &Function, atom: &Atom) -> Ty {
+    match atom {
+        Atom::Nat(_) | Atom::NatPred(_) => Ty::Nat,
+        Atom::Slot(slot) => slot_ty(program, function, *slot),
+        Atom::Field(_, _, ty)
+        | Atom::Payload(_, _, _, ty)
+        | Atom::ResourceValue(_, ty)
+        | Atom::ListItem(_, _, ty)
+        | Atom::ArrayItem(_, _, ty)
+        | Atom::SetItem(_, _, ty, _)
+        | Atom::EnvField(_, _, ty, _) => *ty,
+        Atom::Tag(_)
+        | Atom::ErrorType(_)
+        | Atom::CollectionLength(_)
+        | Atom::LengthLess(..)
+        | Atom::ArrayLength(_)
+        | Atom::MapCapacity(_) => Ty::Int,
+        Atom::ErrorPayload(_, id) => Ty::Ref(*id),
+        Atom::Address(_, id) => Ty::Ref(*id),
+        Atom::Int(_) => Ty::Int,
+        Atom::Double(_) => Ty::Double,
+        Atom::Bool(_) => Ty::Bool,
+        Atom::Text(_) => Ty::String,
+        Atom::MapOccupied(..) => Ty::Bool,
+        Atom::MapItem(_, _, id) => Ty::Ref(*id),
+        Atom::StepOwner(_) => Ty::Owner,
+        Atom::OwnerValue(_, _, view) => *view,
+        Atom::Callback(_) => Ty::Pointer(false),
+        Atom::As(ty, _, _) => *ty,
+        Atom::Unit => Ty::Unit,
+    }
+}
 fn location(loc: &Location) -> String {
     format!(
         "(KLocation) {{ {}, {}, {}, {} }}",
@@ -417,13 +460,52 @@ struct Emitter<'a> {
     /// Temporaries a new value takes over instead of copying.
     consumable: std::collections::BTreeSet<Slot>,
     output: String,
+    /// The call trace of a traced program; `None` leaves every function as it is.
+    trace: Option<&'a trace::Analysis>,
+    /// Call-site definitions for the function being emitted, written before its statements.
+    sites: String,
+    site_count: usize,
 }
 impl Emitter<'_> {
     fn ty(&self, slot: Slot) -> Ty {
-        if slot.global {
-            self.program.globals[slot.id]
-        } else {
-            self.function.locals[slot.id].ty
+        slot_ty(self.program, self.function, slot)
+    }
+    /// Whether the function keeps a call trace frame.
+    fn framed(&self) -> bool {
+        self.trace
+            .is_some_and(|analysis| analysis.framed(self.index))
+    }
+    /// Records a call that may stop in the frame, while the call runs. Returns whether it did,
+    /// so the caller clears the site after the statement.
+    fn trace_site(&mut self, rhs: &Rhs, loc: &Location, depth: usize) -> bool {
+        let call = self.trace.is_some_and(|analysis| {
+            trace::call_site(self.program, self.function, analysis.stops(), rhs)
+        });
+        self.trace_call(call, loc, depth)
+    }
+    fn trace_call(&mut self, call: bool, loc: &Location, depth: usize) -> bool {
+        if !call || !self.framed() {
+            return false;
+        }
+        let id = self.site_count;
+        self.site_count += 1;
+        let caller = self.function.trace.as_ref();
+        writeln!(
+            self.sites,
+            "    static const KTraceSite k_site_{id} = {{{}, {}, {}, {}, {}}};",
+            quoted(&loc.file),
+            loc.line,
+            loc.column,
+            quoted(caller.map_or("", |name| name.name.as_str())),
+            caller.is_some_and(|name| name.standard)
+        )
+        .unwrap();
+        self.line(depth, &format!("k_frame.site = &k_site_{id};"));
+        true
+    }
+    fn trace_end(&mut self, traced: bool, depth: usize) {
+        if traced {
+            self.line(depth, "k_frame.site = NULL;");
         }
     }
     fn slot(&self, slot: Slot) -> String {
@@ -442,36 +524,7 @@ impl Emitter<'_> {
         }
     }
     fn atom_type(&self, atom: &Atom) -> Ty {
-        match atom {
-            Atom::Nat(_) | Atom::NatPred(_) => Ty::Nat,
-            Atom::Slot(slot) => self.ty(*slot),
-            Atom::Field(_, _, ty)
-            | Atom::Payload(_, _, _, ty)
-            | Atom::ResourceValue(_, ty)
-            | Atom::ListItem(_, _, ty)
-            | Atom::ArrayItem(_, _, ty)
-            | Atom::SetItem(_, _, ty, _)
-            | Atom::EnvField(_, _, ty, _) => *ty,
-            Atom::Tag(_)
-            | Atom::ErrorType(_)
-            | Atom::CollectionLength(_)
-            | Atom::LengthLess(..)
-            | Atom::ArrayLength(_)
-            | Atom::MapCapacity(_) => Ty::Int,
-            Atom::ErrorPayload(_, id) => Ty::Ref(*id),
-            Atom::Address(_, id) => Ty::Ref(*id),
-            Atom::Int(_) => Ty::Int,
-            Atom::Double(_) => Ty::Double,
-            Atom::Bool(_) => Ty::Bool,
-            Atom::Text(_) => Ty::String,
-            Atom::MapOccupied(..) => Ty::Bool,
-            Atom::MapItem(_, _, id) => Ty::Ref(*id),
-            Atom::StepOwner(_) => Ty::Owner,
-            Atom::OwnerValue(_, _, view) => *view,
-            Atom::Callback(_) => Ty::Pointer(false),
-            Atom::As(ty, _, _) => *ty,
-            Atom::Unit => Ty::Unit,
-        }
+        atom_ty(self.program, self.function, atom)
     }
     /// The C expression of a callback binding: the adapter itself when its C
     /// signature already matches the header's, otherwise its wrapper.
@@ -969,8 +1022,17 @@ impl Emitter<'_> {
             "time.now" => "k_time_now()".into(),
             "time.monotonic" => "k_time_monotonic()".into(),
             "time.sleep" => format!("k_time_sleep({})", arg(0)),
-            "process.exit" => format!("k_os_exit({})", arg(0)),
+            "process.exit" => format!(
+                "{}({})",
+                if self.program.trace {
+                    "k_trace_os_exit"
+                } else {
+                    "k_os_exit"
+                },
+                arg(0)
+            ),
             "process.cwd" => "k_os_cwd()".into(),
+            "process.program" => "k_os_program()".into(),
             "process.env" => {
                 let Ty::Record(option) = ty else {
                     return Err("env needs an Option result".into());
@@ -2266,6 +2328,7 @@ impl Emitter<'_> {
         for statement in code {
             match statement {
                 Statement::Set(slot, rhs, loc) => {
+                    let traced = self.trace_site(rhs, loc, depth);
                     let ty = self.ty(*slot);
                     let value = self.rhs(rhs, ty, loc)?;
                     if ty.owns() {
@@ -2278,8 +2341,10 @@ impl Emitter<'_> {
                     } else {
                         self.line(depth, &format!("{} = {value};", self.slot(*slot)));
                     }
+                    self.trace_end(traced, depth);
                 }
                 Statement::Store(atom, ty, rhs, loc) => {
+                    let traced = self.trace_site(rhs, loc, depth);
                     let value = self.rhs(rhs, *ty, loc)?;
                     if ty.owns() {
                         self.line(
@@ -2289,9 +2354,12 @@ impl Emitter<'_> {
                     } else {
                         self.line(depth, &format!("{} = {value};", self.atom(atom)));
                     }
+                    self.trace_end(traced, depth);
                 }
                 Statement::Evaluate(rhs, loc) => {
+                    let traced = self.trace_site(rhs, loc, depth);
                     self.line(depth, &format!("{};", self.rhs(rhs, Ty::Unit, loc)?));
+                    self.trace_end(traced, depth);
                 }
                 Statement::Print(ty, atom) => {
                     self.line(
@@ -2437,6 +2505,9 @@ impl Emitter<'_> {
                         self.line(depth + 1, &format!("{} k_result = {value};", c_type(ty)));
                     }
                     self.cleanups(cleanups, depth + 1, true)?;
+                    if self.framed() {
+                        self.line(depth + 1, "k_trace_leave(&k_frame);");
+                    }
                     self.line(
                         depth + 1,
                         if ty == Ty::Unit {
@@ -2447,7 +2518,7 @@ impl Emitter<'_> {
                     );
                     self.line(depth, "}");
                 }
-                Statement::TailCall(target, args) => {
+                Statement::TailCall(target, args, loc) => {
                     self.line(depth, "{");
                     let parameters = &self.program.functions[*target].parameters;
                     for (i, ((atom, mode), (_, ty, passing))) in
@@ -2481,12 +2552,17 @@ impl Emitter<'_> {
                         .map(|i| format!("k_arg_{i}"))
                         .collect::<Vec<_>>();
                     let group = tail_group(self.program, self.index);
+                    let framed = self.framed();
                     if group.is_some() && group == tail_group(self.program, *target) {
                         for (i, argument) in arguments.iter().enumerate() {
                             self.line(
                                 depth + 1,
                                 &format!("k_state->u.f{target}.a{i} = {argument};"),
                             );
+                        }
+                        // A musttail call replaces this frame, so its frame leaves the list first.
+                        if framed {
+                            self.line(depth + 1, "k_trace_leave(&k_frame);");
                         }
                         self.line(
                             depth + 1,
@@ -2497,6 +2573,9 @@ impl Emitter<'_> {
                             == tail_signature(&self.program.functions[*target])
                         && register_arguments(&self.program.functions[*target])
                     {
+                        if framed {
+                            self.line(depth + 1, "k_trace_leave(&k_frame);");
+                        }
                         self.line(
                             depth + 1,
                             &format!(
@@ -2504,6 +2583,26 @@ impl Emitter<'_> {
                                 arguments.join(", ")
                             ),
                         );
+                    } else if framed {
+                        // A call that returns normally keeps its frame until it returns.
+                        let stops = self.trace.is_some_and(|analysis| analysis.stops()[*target]);
+                        self.trace_call(stops, loc, depth + 1);
+                        let call = format!("k_fn_{target}({})", arguments.join(", "));
+                        if self.function.result == Ty::Unit {
+                            self.line(depth + 1, &format!("{call};"));
+                            self.line(depth + 1, "k_trace_leave(&k_frame);");
+                            self.line(depth + 1, "return;");
+                        } else {
+                            self.line(
+                                depth + 1,
+                                &format!(
+                                    "{} k_tail_result = {call};",
+                                    c_type(self.function.result)
+                                ),
+                            );
+                            self.line(depth + 1, "k_trace_leave(&k_frame);");
+                            self.line(depth + 1, "return k_tail_result;");
+                        }
                     } else {
                         // Outside any cycle, a call with another signature returns normally.
                         self.line(
@@ -2582,6 +2681,7 @@ pub fn emit_c(program: &Program) -> Result<String, String> {
 }
 
 fn emit(program: &Program, session: bool) -> Result<String, String> {
+    let trace = (program.trace && !session).then(|| trace::Analysis::new(program));
     let python = !program.python_sites.is_empty();
     // Python.h must come before the standard headers.
     let mut output = if python {
@@ -2612,6 +2712,13 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         output.push_str(include_str!("grapheme_runtime.c"));
         output.push_str(include_str!("sort_runtime.c"));
         output.push_str(include_str!("system_runtime.c"));
+        if let Some(analysis) = &trace {
+            // A threaded program keeps one frame list per thread.
+            if analysis.threads {
+                output.push_str("#define K_TRACE_THREADS\n");
+            }
+            output.push_str(include_str!("trace_runtime.c"));
+        }
         output.push_str(include_str!("regex_runtime.c"));
         output.push_str(include_str!("image_runtime.c"));
         // Only a program that imports std.http carries the transfer, so the others have
@@ -2767,8 +2874,18 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
             index,
             consumable: moves::consumable(program, function),
             output: String::new(),
+            trace: trace.as_ref(),
+            sites: String::new(),
+            site_count: 0,
         };
         emitter.statements(&function.body, 1)?;
+        if emitter.framed() {
+            if !crate::core::ends_with_return(&function.body) {
+                emitter.line(1, "k_trace_leave(&k_frame);");
+            }
+            output.push_str("    KTraceFrame k_frame;\n    k_trace_enter(&k_frame);\n");
+        }
+        output.push_str(&emitter.sites);
         output.push_str(&emitter.output);
         output.push_str("}\n");
     }
@@ -2776,8 +2893,12 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         session::entry_points(program, &mut output);
         return Ok(output);
     }
+    output.push_str("int main(int argc,char **argv) {\n");
+    if trace.is_some() {
+        output.push_str("    k_trace_start();\n");
+    }
     output.push_str(
-        "int main(int argc,char **argv) {\n    k_platform_start();\n    k_overflow_guard();\n",
+        "    k_platform_start();\n    k_overflow_guard();\n    k_program_path = argc > 0 ? argv[0] : \"\";\n",
     );
     // A test program's first argument selects the test; script arguments follow it.
     let first_argument = if program.tests {
@@ -2849,6 +2970,9 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
             index: usize::MAX,
             consumable: Default::default(),
             output: String::new(),
+            trace: None,
+            sites: String::new(),
+            site_count: 0,
         };
         let mut tasks = vec![];
         collect(&parent.body, &mut tasks);
@@ -2888,12 +3012,23 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 .unwrap();
             }
             writeln!(output,"}} KTaskEnv_{id};\nstatic KError k_task_run_{id}(void *payload) {{\n    KTaskEnv_{id} *environment = payload;").unwrap();
+            if program.trace {
+                writeln!(
+                    output,
+                    "    static const KTraceSite k_task_site = {{{}, {}, {}, NULL, false}};\n    k_trace_origin = &k_task_site;",
+                    quoted(&location.file),
+                    location.line,
+                    location.column
+                )
+                .unwrap();
+            }
             if !program.python_sites.is_empty() {
                 writeln!(output, "    size_t previous_callback = k_python_depth();\n    k_python_set_depth(environment->python_callback ? 1 : 0);").unwrap();
             }
             let mut function = Function {
                 name: format!("task_{id}"),
                 origin: None,
+                trace: None,
                 parameters: vec![],
                 result: *result,
                 locals: vec![],
@@ -2963,6 +3098,9 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 index: usize::MAX,
                 consumable: Default::default(),
                 output: String::new(),
+                trace: None,
+                sites: String::new(),
+                site_count: 0,
             };
             let expression = emitter.rhs(&call, *result, location)?;
             if *result == Ty::Unit {

@@ -83,6 +83,7 @@ fn add(env: &mut Environment, module: &str, name: &str, inputs: &[(&str, Type)],
             access: None,
             origin: None,
             reference: Some(Reference::Builtin(target)),
+            declared: None,
         },
     );
 }
@@ -141,6 +142,7 @@ fn class(
             initialized_fields: fields.iter().map(|(n, _)| (*n).into()).collect(),
             invariants: vec![],
             field_defaults: BTreeMap::new(),
+            record_fields: vec![],
             methods: BTreeMap::new(),
             default_methods: BTreeSet::new(),
             self_results: BTreeSet::new(),
@@ -481,6 +483,7 @@ pub(crate) fn environment(module: &str) -> Option<Environment> {
                     access: None,
                     origin: None,
                     reference: Some(Reference::Builtin("std.random.seed".into())),
+                    declared: None,
                 },
             );
         }

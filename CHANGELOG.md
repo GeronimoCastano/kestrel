@@ -4,8 +4,32 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
-## 0.10.0 - 2026-12-22
+## 0.10.0 - 2026-12-23
 
+- A record matches by its fields: `Point(0, y)`, `Point(y = 0, ..)` or `Point(..)`
+  in `match`, `let`, `if let`, `for` and comprehensions. The compiler checks that
+  the cases cover every value.
+- A `for` loop or comprehension refuses a pattern that can fail, such as
+  `for ((a, 1) in pairs)`, with `E_REFUTABLE_LOOP`. Before, the body ran for the
+  items it should have skipped.
+- A bare case of an imported enum inside a pattern, such as `Some(Red)`, is an error
+  that says to write `Some(Color.Red)`. Before, `Red` was a new name there and matched
+  every color.
+- `let options : Options := args.read()?` fills a record from the command line.
+  A field with a default becomes an option such as `--port 9000`, and a field with
+  none becomes a required word. `--help` prints a page made from the record and its
+  comments. `args.decode` reads a list of words, and `args.help` returns the page.
+- A runtime stop, such as a division by zero, prints the calls that led to it, one
+  `called from FILE:LINE:COL NAME` line for each. `kestrel run`, `kestrel test` and
+  `kestrel build --hot` do this, and `kestrel build --trace` adds it to a plain
+  build. `--no-trace` turns it off. A program that spends its time on tiny recursive
+  calls runs slower with traces on.
+- `kestrel lsp` goes to a definition, finds references, highlights and renames a name
+  across the package, and searches its symbols. A rename checks the whole package
+  first and refuses an edit that would break it or change what a name refers to.
+- Hover in a proof shows the goals at the cursor, and an editor can ask for them with
+  `kestrel/goals`. The server also offers quick fixes and shows the types of `let`
+  bindings. `docs/editors/lsp.md` has setups for Neovim, Helix and Zed.
 - `std.http` sends HTTP and HTTPS requests: `request`, `get`, `post`, `header`
   and a `Response` with a status, headers and a body. It uses libcurl on macOS
   and Linux and WinHTTP on Windows. A request takes a timeout and a body limit.

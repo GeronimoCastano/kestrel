@@ -53,6 +53,8 @@ pub struct Options {
     pub libraries: Vec<String>,
     /// An optional execution limit for each isolated test; building is separate.
     pub timeout: Option<Duration>,
+    /// Whether each test program keeps the call trace that a runtime stop prints.
+    pub trace: bool,
 }
 
 struct Case {
@@ -571,6 +573,7 @@ pub fn run_with(
                     Ok(mut program) => {
                         program.c_libraries =
                             native::link_libraries(&project, &program, options.libraries.clone());
+                        program.trace = options.trace;
                         builds.push((program, binary, first..cases.len()));
                     }
                     Err(errors) => {
@@ -780,6 +783,7 @@ pub fn run_with(
             Ok(mut program) => {
                 program.c_libraries =
                     native::link_libraries(&generated_project, &program, options.libraries.clone());
+                program.trace = options.trace;
                 builds.push((program, binary, first..cases.len()));
             }
             Err(errors) => {
@@ -855,6 +859,7 @@ pub fn run_with(
                 Ok(mut program) => {
                     program.c_libraries =
                         native::link_libraries(&project, &program, options.libraries.clone());
+                    program.trace = options.trace;
                     let binary = temp.path().join(format!("doctest{number}"));
                     let first = cases.len();
                     cases.push(Case {

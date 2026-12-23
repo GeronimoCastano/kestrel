@@ -50,6 +50,9 @@ struct Parser<'a> {
     value_names: ValueNames,
     case_names: std::rc::Rc<std::collections::BTreeSet<String>>,
     binding_pattern: bool,
+    /// Set while a binding pattern (`let`, `for`) is parsed. Such a pattern takes no `|` at any
+    /// depth. The checker refuses a range or literal that can fail.
+    irrefutable: bool,
     /// The `=>` that ends the guard being parsed, so a bare name there is not
     /// read as a lambda parameter.
     guard_arrow: Option<usize>,
@@ -98,6 +101,7 @@ impl<'a> Parser<'a> {
             value_names: Default::default(),
             case_names: Default::default(),
             binding_pattern: false,
+            irrefutable: false,
             guard_arrow: None,
             custom_operators: Default::default(),
             boundary: false,
@@ -1575,6 +1579,17 @@ impl<'a> Parser<'a> {
     }
 
     fn value_pattern(&mut self) -> PResult {
+        let previous = std::mem::replace(&mut self.binding_pattern, true);
+        let previous_irrefutable = std::mem::replace(&mut self.irrefutable, true);
+        let result = self.pattern();
+        self.binding_pattern = previous;
+        self.irrefutable = previous_irrefutable;
+        result
+    }
+
+    /// An item of a tuple, list or payload. It keeps the refutability of the pattern around it,
+    /// so a match arm can use `|` or a range inside it.
+    fn sub_pattern(&mut self) -> PResult {
         let previous = std::mem::replace(&mut self.binding_pattern, true);
         let result = self.pattern();
         self.binding_pattern = previous;
@@ -3198,7 +3213,7 @@ impl<'a> Parser<'a> {
     fn pattern(&mut self) -> PResult {
         let mut alternatives = vec![self.nested(|p| p.pattern_inner())?];
         // A binding pattern cannot be refuted, so it takes no alternatives.
-        if !self.binding_pattern {
+        if !self.irrefutable {
             while self.at("|") {
                 self.bump();
                 self.soft();
@@ -3242,7 +3257,7 @@ impl<'a> Parser<'a> {
             let mut children = vec![];
             self.soft();
             while !self.eof() && !self.at(close) {
-                children.push(self.value_pattern()?);
+                children.push(self.sub_pattern()?);
                 self.soft();
                 if !self.eat(",") {
                     break;
@@ -3267,7 +3282,7 @@ impl<'a> Parser<'a> {
         {
             let integer = self.token().kind == TokenKind::Integer;
             let literal = Node::leaf(K::PatternLiteral, self.bump().span);
-            if integer && !self.binding_pattern && self.at_range_operator() {
+            if integer && self.at_range_operator() {
                 return self.range_pattern(start, literal);
             }
             return Ok(literal);
@@ -3284,7 +3299,7 @@ impl<'a> Parser<'a> {
             let integer = self.token().kind == TokenKind::Integer;
             self.bump();
             let literal = self.node(K::PatternLiteral, start, vec![]);
-            if integer && !self.binding_pattern && self.at_range_operator() {
+            if integer && self.at_range_operator() {
                 return self.range_pattern(start, literal);
             }
             return Ok(literal);
@@ -3312,17 +3327,19 @@ impl<'a> Parser<'a> {
                     named = true;
                     let label = self.name()?;
                     self.expect("=")?;
-                    let value = self.value_pattern()?;
+                    let value = self.sub_pattern()?;
                     children.push(self.node(K::NamedPattern, payload_start, vec![label, value]));
                 } else {
-                    if named {
+                    // `..` may follow named payloads: it stands for the fields the
+                    // pattern leaves out, and the checker places it last.
+                    if named && !self.at("..") {
                         self.err(
                             "E_ARGUMENT_ORDER",
                             "A positional payload follows a named one.",
                             "Put positional payloads first, or name this payload.",
                         );
                     }
-                    children.push(self.value_pattern()?);
+                    children.push(self.sub_pattern()?);
                 }
                 self.soft();
                 if !self.eat(",") {
