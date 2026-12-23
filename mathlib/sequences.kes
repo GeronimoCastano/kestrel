@@ -95,7 +95,7 @@ public theorem fallingConverges(
     have up : growing(n => -a(n)) by { intro m n hm; have p := h(m, n)(hm); arith }
     have under : forall n : Nat, -a(n) <= -b by { intro n; have p := i(n); arith }
     let (l, (hl, over)) := growingConverges(n => -a(n), -b)(up, under)
-    exists - l
+    exists -l
     constructor
     {
         intro e pos

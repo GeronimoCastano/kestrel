@@ -1,0 +1,253 @@
+// Series whose terms change sign, and series that telescope.
+
+import limits.{
+    constantLimit,
+    converges,
+    falling,
+    growing,
+    limitAtMost,
+    negateLimit,
+    picks,
+    reciprocalLimit,
+    sameLimit,
+    subsequenceLimit,
+    sumLimit,
+}
+import sequences.{growingConverges, stepsGrow}
+import series.{comparison, partial, partialNext, sums}
+import std.real.{Real}
+
+theorem evenOrOdd(n : Nat) : exists k : Nat, n = 2 * k or n = 2 * k + 1 by {
+    induction n {
+        Zero => { exists 0; left; rfl }
+        Succ(m) ih => {
+            let (k, h) := ih
+            cases h {
+                Left(p) => { exists k; right; arith }
+                Right(p) => { exists k + 1; left; arith }
+            }
+        }
+    }
+}
+
+/// A sequence has a limit when its even and its odd places share it.
+public theorem evenOddLimit(
+    a : Nat -> Real,
+    l : Real,
+    h : converges(n => a(2 * n), l),
+    i : converges(n => a(2 * n + 1), l),
+) : converges(a, l) by {
+    intro e pos
+    let (m, hm) := h(e)(pos)
+    let (n, hn) := i(e)(pos)
+    exists 2 * m + 2 * n + 1
+    intro j later
+    let (k, split) := evenOrOdd(j)
+    cases split {
+        Left(p) => {
+            rw [p]; exact hm(k)(
+                by { arith },
+            )
+        }
+        Right(p) => {
+            rw [p]; exact hn(k)(
+                by { arith },
+            )
+        }
+    }
+}
+
+public theorem evenSign(k : Nat) : Real.fromInt(-1) ** (2 * k) = 1 by {
+    induction k {
+        Zero => { algebra }
+        Succ(j) ih => {
+            have n : 2 * Succ(j) = Succ(Succ(2 * j)) by { arith }
+            have p : Real.fromInt(-1) ** (2 * Succ(j)) = Real.fromInt(-1) ** (2 * j) by {
+                rw [n]; algebra
+            }
+            rw [p]
+            exact ih
+        }
+    }
+}
+
+/// The terms of an alternating series: `a(0)`, `-a(1)`, `a(2)` and so on.
+public function signed(a : Nat -> Real, n : Nat) : Real = Real.fromInt(-1) ** n * a(n)
+
+theorem signedEven(a : Nat -> Real, k : Nat) : signed(a, 2 * k) = a(2 * k) by {
+    rw [signed, evenSign(k)]
+    algebra
+}
+
+theorem signedOdd(a : Nat -> Real, k : Nat) : signed(a, 2 * k + 1) = -a(2 * k + 1) by {
+    have p : Real.fromInt(-1) ** (2 * k + 1) = Real.fromInt(-1) * Real.fromInt(-1) ** (2 * k) by {
+        algebra
+    }
+    rw [signed, p, evenSign(k)]
+    algebra
+}
+
+/// `partialNext` for a place that is written another way, such as `2 * k + 1`.
+theorem partialAfter(
+    a : Nat -> Real,
+    m n : Nat,
+    h : n = Succ(m),
+) : partial(a, n) = partial(a, m) + a(m) by {
+    rw [h]
+    exact partialNext(a, m)
+}
+
+theorem twoMore(
+    a : Nat -> Real,
+    k : Nat,
+) : partial(n => signed(a, n), 2 * Succ(k)) =
+    partial(n => signed(a, n), 2 * k) + a(2 * k) - a(2 * k + 1) by {
+        have s := partialAfter(n => signed(a, n), 2 * k, 2 * k + 1)(
+            by { arith },
+        )
+        have t := partialAfter(n => signed(a, n), 2 * k + 1, 2 * Succ(k))(
+            by { arith },
+        )
+        rw [t, s, signedEven(a, k), signedOdd(a, k)]
+        algebra
+    }
+
+/// A falling sequence stays at least at its limit.
+theorem limitAtMostEach(
+    a : Nat -> Real,
+    l : Real,
+    h : falling(a),
+    i : converges(a, l),
+) : forall n : Nat, l <= a(n) by {
+    intro n
+    apply limitAtMost(k => a(n + k), l, a(n))
+    {
+        exact subsequenceLimit(a, l, k => n + k)(
+            i,
+            by { intro x y less; arith },
+        )
+    }
+    intro k
+    exact h(n, n + k)(
+        by { arith },
+    )
+}
+
+/// If `a` falls to 0, then `a(0) - a(1) + a(2) - ...` converges.
+public theorem alternating(
+    a : Nat -> Real,
+    h : falling(a),
+    i : converges(a, 0),
+) : exists s : Real, sums(n => signed(a, n), s) by {
+    have up : growing(k => partial(n => signed(a, n), 2 * k)) by {
+        apply stepsGrow
+        intro k
+        have p := twoMore(a, k)
+        have q := h(2 * k, 2 * k + 1)(
+            by { arith },
+        )
+        arith
+    }
+    have room : forall k : Nat, partial(n => signed(a, n), 2 * k) + a(2 * k) <= a(0) by {
+        intro k
+        induction k {
+            Zero => {
+                have p : partial(n => signed(a, n), 2 * 0) = 0 by { rfl }; rw [p]; arith
+            }
+            Succ(j) ih => {
+                have p := twoMore(a, j)
+                have q := h(2 * j + 1, 2 * Succ(j))(
+                    by { arith },
+                )
+                arith
+            }
+        }
+    }
+    have top : forall k : Nat, partial(n => signed(a, n), 2 * k) <= a(0) by {
+        intro k
+        have p := room(k)
+        have q := limitAtMostEach(a, 0)(h, i)(2 * k)
+        arith
+    }
+    let (s, (hs, _)) := growingConverges(k => partial(n => signed(a, n), 2 * k), a(0))(up, top)
+    exists s
+    apply evenOddLimit(n => partial(j => signed(a, j), n), s)
+    exact hs
+    have evens := subsequenceLimit(a, 0, k => 2 * k)(
+        i,
+        by { intro x y less; arith },
+    )
+    have both := sumLimit(k => partial(n => signed(a, n), 2 * k), k => a(2 * k), s, 0)(hs, evens)
+    have zero : s + 0 = s by { algebra }
+    rw [zero] at both
+    apply sameLimit(
+        k => partial(n => signed(a, n), 2 * k) + a(2 * k),
+        k => partial(j => signed(a, j), 2 * k + 1),
+        s,
+    )
+    exact both
+    intro k
+    have p : partial(j => signed(a, j), 2 * k + 1) =
+        partial(j => signed(a, j), 2 * k) + signed(a, 2 * k) by {
+            apply partialAfter(j => signed(a, j), 2 * k, 2 * k + 1)
+            arith
+        }
+    rw [p, signedEven(a, k)]
+    rfl
+}
+
+/// `1 / (1 * 2) + 1 / (2 * 3) + ... = 1 - 1 / (n + 1)`.
+public theorem telescope(
+    n : Nat,
+) : partial(k => 1 / (Real.fromInt(k + 1) * Real.fromInt(k + 2)), n) =
+    1 - 1 / Real.fromInt(n + 1) by {
+        induction n {
+            Zero => {
+                have p : partial(k => 1 / (Real.fromInt(k + 1) * Real.fromInt(k + 2)), 0) = 0 by {
+                    rfl
+                }; rw [p]; arith
+            }
+            Succ(k) ih => {
+                rw [partialNext(k => 1 / (Real.fromInt(k + 1) * Real.fromInt(k + 2)), k), ih]
+                have x : 0 < Real.fromInt(k) + 1 by { arith }
+                arith
+            }
+        }
+    }
+
+public theorem telescopeSums() : sums(k => 1 / (Real.fromInt(k + 1) * Real.fromInt(k + 2)), 1) by {
+    have one : converges(n => 1, 1) by { apply constantLimit(n => 1, 1); intro n; rfl }
+    have p :=
+        sumLimit(n => 1, n => -(1 / Real.fromInt(n + 1)), 1, -Real.fromInt(0))(
+            one,
+            negateLimit(n => 1 / Real.fromInt(n + 1), 0)(reciprocalLimit()),
+        )
+    have q : 1 + -Real.fromInt(0) = 1 by { algebra }
+    rw [q] at p
+    apply sameLimit(
+        n => 1 + -(1 / Real.fromInt(n + 1)),
+        n => partial(k => 1 / (Real.fromInt(k + 1) * Real.fromInt(k + 2)), n),
+        1,
+    )
+    exact p
+    intro n
+    rw [telescope(n)]
+    algebra
+}
+
+/// `1 / 4 + 1 / 9 + 1 / 16 + ...` converges.
+public theorem squaresSum() : exists s : Real, sums(k => 1 / Real.fromInt(k + 2) ** 2, s) and
+    s <= 1 by {
+        apply comparison(
+            k => 1 / Real.fromInt(k + 2) ** 2,
+            k => 1 / (Real.fromInt(k + 1) * Real.fromInt(k + 2)),
+            1,
+        )
+        {
+            intro n; have x : 0 < Real.fromInt(n) + 2 by { arith }; arith
+        }
+        {
+            intro n; have x : 0 < Real.fromInt(n) + 1 by { arith }; arith
+        }
+        exact telescopeSums()
+    }

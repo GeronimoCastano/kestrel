@@ -1,0 +1,468 @@
+// The integral of a function on an interval, as the limit of sums of thin rectangles.
+
+import limits.{absTimes, cauchy, converges, limitUnique, natAbove, scaleLimit, sumLimit}
+import sequences.{cauchyConverges}
+import series.{partial, partialNext, partialScale, partialSplit, partialSum}
+import std.real.{Real}
+import uniform.{interval, uniformLimit, uniformlyContinuous}
+
+/// How high `f` is at the right side of rectangle number `i`.
+public function height(f : Real -> Real, a w : Real, i : Nat) : Real =
+    f(a + Real.fromInt(i + 1) * w)
+
+/// `n` rectangles of width `w` that start at `a`, each as high as `f` at its right side.
+public function rectangles(f : Real -> Real, a w : Real, n : Nat) : Real =
+    w * partial(i => height(f, a, w, i), n)
+
+/// The width of one of `n` equal parts of `d`.
+public function share(d : Real, n : Nat) : Real = d / Real.fromInt(n)
+
+/// The sum of `n` rectangles of the same width between `a` and `b`.
+public function riemann(f : Real -> Real, a b : Real, n : Nat) : Real =
+    rectangles(f, a, share(b - a, n), n)
+
+public function integral(f : Real -> Real, a b s : Real) : Prop =
+    converges(n => riemann(f, a, b, n), s)
+
+/// Sums are close when their terms are.
+public theorem closeSums(
+    p q : Nat -> Real,
+    e : Real,
+    n : Nat,
+    h : forall i : Nat, i < n -> (p(i) - q(i)).abs() <= e,
+) : (partial(p, n) - partial(q, n)).abs() <= Real.fromInt(n) * e by {
+    induction n {
+        Zero => {
+            have a : partial(p, 0) = 0 by { rfl }; have b : partial(q, 0) = 0 by { rfl }; rw [a, b]; arith
+        }
+        Succ(k) ih => {
+            have r := ih(
+                by {
+                    intro i less; exact h(i)(
+                        by { arith },
+                    )
+                },
+            )
+            have s := h(k)(
+                by { arith },
+            )
+            rw [partialNext(p, k), partialNext(q, k)]
+            arith
+        }
+    }
+}
+
+theorem timesAtMost(t x y : Real, h : 0 <= t, i : x <= y) : t * x <= t * y by { arith }
+
+theorem takeOut(t k x y : Real) : t * x - k * t * y = t * (x - k * y) by { algebra }
+
+theorem sameTerms(c : Real, n : Nat) : partial(i => c, n) = Real.fromInt(n) * c by {
+    induction n {
+        Zero => {
+            have a : partial(i => c, 0) = 0 by { rfl }; rw [a]; algebra
+        }
+        Succ(k) ih => { rw [partialNext(i => c, k), ih]; algebra }
+    }
+}
+
+/// A sum of `n * k` terms as `n` sums of `k` terms.
+theorem blocks(
+    p : Nat -> Real,
+    n k : Nat,
+) : partial(p, n * k) = partial(i => partial(j => p(i * k + j), k), n) by {
+    induction n {
+        Zero => { rfl }
+        Succ(m) ih => {
+            have size : Succ(m) * k = m * k + k by { algebra }
+            rw [
+                size,
+                partialSplit(p, m * k, k),
+                ih,
+                partialNext(i => partial(j => p(i * k + j), k), m),
+            ]
+            rfl
+        }
+    }
+}
+
+theorem restOf(m n : Nat, h : m < n) : exists r : Nat, n = m + 1 + r by {
+    induction n {
+        Zero => { arith }
+        Succ(k) ih => {
+            byCases p : m < k
+            { let (r, hr) := ih(p); exists r + 1; arith }
+            { exists 0; arith }
+        }
+    }
+}
+
+/// One wide rectangle against the `k` thin ones in the same place.
+theorem blockClose(
+    f : Real -> Real,
+    a t e : Real,
+    n k i : Nat,
+    small : 0 <= t,
+    place : i < n,
+    close : forall x y : Real, a <= x and x <= a + Real.fromInt(n) * (Real.fromInt(k) * t) ->
+        a <= y and y <= a + Real.fromInt(n) * (Real.fromInt(k) * t) ->
+        (y - x).abs() <= Real.fromInt(k) * t -> (f(y) - f(x)).abs() <= e,
+) : (
+    partial(j => height(f, a, t, i * k + j), k) -
+        Real.fromInt(k) * height(f, a, Real.fromInt(k) * t, i)
+).abs() <=
+    Real.fromInt(k) * e by {
+        rw [← sameTerms(height(f, a, Real.fromInt(k) * t, i), k)]
+        apply closeSums(
+            j => height(f, a, t, i * k + j),
+            j => height(f, a, Real.fromInt(k) * t, i),
+            e,
+            k,
+        )
+        intro j inside
+        let (r, hr) := restOf(j, k)(inside)
+        let (s, hs) := restOf(i, n)(place)
+        have rt : 0 <= Real.fromInt(r) * t by { arith }
+        have jt : 0 <= Real.fromInt(j) * t by { arith }
+        have kt : 0 <= Real.fromInt(k) * t by { arith }
+        have it : 0 <= Real.fromInt(i) * (Real.fromInt(k) * t) by { arith }
+        have st : 0 <= Real.fromInt(s) * (Real.fromInt(k) * t) by { arith }
+        have wide : Real.fromInt(k) * t = Real.fromInt(j) * t + t + Real.fromInt(r) * t by {
+            rw [hr]; algebra
+        }
+        have all : Real.fromInt(n) * (Real.fromInt(k) * t) =
+            Real.fromInt(i) * (Real.fromInt(k) * t) +
+                Real.fromInt(k) * t + Real.fromInt(s) * (Real.fromInt(k) * t) by {
+                    rw [hs]; algebra
+                }
+        rw [height, height]
+        have x : Real.fromInt((i * k + j).toInt() + 1) * t =
+            Real.fromInt(i) * (Real.fromInt(k) * t) + Real.fromInt(j) * t + t by { algebra }
+        have y : Real.fromInt(i + 1) * (Real.fromInt(k) * t) =
+            Real.fromInt(i) * (Real.fromInt(k) * t) + Real.fromInt(k) * t by { algebra }
+        apply close
+        { rw [y]; constructor; arith; arith }
+        { rw [x]; constructor; arith; arith }
+        rw [x, y]
+        arith
+    }
+
+/// Thinner rectangles change the sum little when `f` changes little over one wide rectangle.
+public theorem thinner(
+    f : Real -> Real,
+    a t e : Real,
+    n k : Nat,
+    small : 0 <= t,
+    close : forall x y : Real, a <= x and x <= a + Real.fromInt(n) * (Real.fromInt(k) * t) ->
+        a <= y and y <= a + Real.fromInt(n) * (Real.fromInt(k) * t) ->
+        (y - x).abs() <= Real.fromInt(k) * t -> (f(y) - f(x)).abs() <= e,
+) : (rectangles(f, a, t, n * k) - rectangles(f, a, Real.fromInt(k) * t, n)).abs() <=
+    Real.fromInt(n) * (Real.fromInt(k) * t) * e by {
+        have each : forall i : Nat, i < n ->
+            (
+                partial(j => height(f, a, t, i * k + j), k) -
+                    Real.fromInt(k) * height(f, a, Real.fromInt(k) * t, i)
+            ).abs() <=
+                Real.fromInt(k) * e by {
+                    intro i place
+                    exact blockClose(f, a, t, e, n, k, i)(small, place, close)
+                }
+        have all :=
+            closeSums(
+                i => partial(j => height(f, a, t, i * k + j), k),
+                i => Real.fromInt(k) * height(f, a, Real.fromInt(k) * t, i),
+                Real.fromInt(k) * e,
+                n,
+            )(each)
+        have cut := blocks(m => height(f, a, t, m), n, k)
+        have out := partialScale(i => height(f, a, Real.fromInt(k) * t, i), Real.fromInt(k), n)
+        rw [out] at all
+        have same : rectangles(f, a, t, n * k) - rectangles(f, a, Real.fromInt(k) * t, n) =
+            t *
+                (
+                    partial(i => partial(j => height(f, a, t, i * k + j), k), n) -
+                        Real.fromInt(k) * partial(i => height(f, a, Real.fromInt(k) * t, i), n)
+                ) by {
+                    rw [rectangles, rectangles, cut]
+                    exact takeOut(
+                        t,
+                        Real.fromInt(k),
+                        partial(i => partial(j => height(f, a, t, i * k + j), k), n),
+                        partial(i => height(f, a, Real.fromInt(k) * t, i), n),
+                    )
+                }
+        rw [same, absTimes]
+        have size : t.abs() = t by { arith }
+        rw [size]
+        have up :=
+            timesAtMost(
+                t,
+                (
+                    partial(i => partial(j => height(f, a, t, i * k + j), k), n) -
+                        Real.fromInt(k) * partial(i => height(f, a, Real.fromInt(k) * t, i), n)
+                ).abs(),
+                Real.fromInt(n) * (Real.fromInt(k) * e),
+            )(small, all)
+        have order : t * (Real.fromInt(n) * (Real.fromInt(k) * e)) =
+            Real.fromInt(n) * (Real.fromInt(k) * t) * e by { algebra }
+        rw [order] at up
+        exact up
+    }
+
+theorem widths(
+    d : Real,
+    n k : Nat,
+    h : 0 < n,
+    i : 0 < k,
+) : Real.fromInt(k) * share(d, n * k) = share(d, n) and Real.fromInt(n) * share(d, n) = d by {
+    have hn : 0 < Real.fromInt(n) by { arith }
+    have hk : 0 < Real.fromInt(k) by { arith }
+    have product : Real.fromInt(n * k) = Real.fromInt(n) * Real.fromInt(k) by { algebra }
+    rw [share, share, product]
+    constructor
+    arith
+    arith
+}
+
+/// Cutting each of `n` rectangles into `k` changes the sum by at most `(b - a) * e`.
+public theorem riemannThinner(
+    f : Real -> Real,
+    a b e : Real,
+    n k : Nat,
+    order : a <= b,
+    some : 0 < n,
+    parts : 0 < k,
+    close : forall x y : Real, x ∈ interval(a, b) ->
+        y ∈ interval(a, b) -> (y - x).abs() <= share(b - a, n) -> (f(y) - f(x)).abs() <= e,
+) : (riemann(f, a, b, n * k) - riemann(f, a, b, n)).abs() <= (b - a) * e by {
+    let (one, two) := widths(b - a, n, k)(some, parts)
+    have hn : 0 < Real.fromInt(n * k) by {
+        have p : 0 < n * k by { arith }; arith
+    }
+    have small : 0 <= share(b - a, n * k) by { rw [share]; arith }
+    have p := thinner(f, a, share(b - a, n * k), e, n, k)(
+        small,
+        by {
+            intro x y xs ys near
+            rw [one, two] at xs, ys
+            rw [one] at near
+            exact close(x, y)(
+                by { constructor; exact xs.left; have q := xs.right; arith },
+                by { constructor; exact ys.left; have q := ys.right; arith },
+                near,
+            )
+        },
+    )
+    rw [one, two] at p
+    exact p
+}
+
+theorem someWidth(
+    d w : Real,
+    h : 0 < w,
+) : exists n : Nat, 0 < n and forall k : Nat, n <= k -> 0 < k and share(d, k) < w by {
+    let (n, big) := natAbove(d / w)
+    exists n + 1
+    constructor
+    arith
+    intro k later
+    constructor
+    arith
+    have q : d / w < Real.fromInt(k) by { arith }
+    have up : 0 < Real.fromInt(k) by { arith }
+    rw [share]
+    arith
+}
+
+/// A function that is uniformly continuous on an interval has an integral there.
+public theorem integralExists(
+    f : Real -> Real,
+    a b : Real,
+    order : a <= b,
+    h : uniformlyContinuous(f, interval(a, b)),
+) : exists s : Real, integral(f, a, b, s) by {
+    apply cauchyConverges
+    intro e pos
+    have room : 0 < b - a + 1 by { arith }
+    have part : 0 < e / (4 * (b - a + 1)) by { arith }
+    let (d, (up, hd)) := h(e / (4 * (b - a + 1)))(part)
+    let (n, (_, hn)) := someWidth(b - a, d)(up)
+    have near : forall k : Nat, n <= k ->
+        forall x y : Real, x ∈ interval(a, b) ->
+        y ∈ interval(a, b) ->
+        (y - x).abs() <= share(b - a, k) -> (f(y) - f(x)).abs() <= e / (4 * (b - a + 1)) by {
+            intro k later x y xs ys close
+            have thin := hn(k)(later).right
+            have q := hd(x, y)(
+                xs,
+                ys,
+                by { arith },
+            )
+            arith
+        }
+    exists n
+    intro j k jl kl
+    have jp := hn(j)(jl).left
+    have kp := hn(k)(kl).left
+    have one := riemannThinner(f, a, b, e / (4 * (b - a + 1)), j, k)(order, jp, kp, near(j)(jl))
+    have two := riemannThinner(f, a, b, e / (4 * (b - a + 1)), k, j)(order, kp, jp, near(k)(kl))
+    have swap : k * j = j * k by { algebra }
+    rw [swap] at two
+    have size : (b - a) * (e / (4 * (b - a + 1))) < e / 4 by { arith }
+    arith
+}
+
+theorem heightsClose(
+    f g : Real -> Real,
+    a w e : Real,
+    n : Nat,
+    small : 0 <= w,
+    h : forall x : Real, (f(x) - g(x)).abs() <= e,
+) : (rectangles(f, a, w, n) - rectangles(g, a, w, n)).abs() <= Real.fromInt(n) * w * e by {
+    have all := closeSums(i => height(f, a, w, i), i => height(g, a, w, i), e, n)(
+        by { intro i less; rw [height, height]; exact h(a + Real.fromInt(i + 1) * w) },
+    )
+    have same :=
+        takeOut(w, 1, partial(i => height(f, a, w, i), n), partial(i => height(g, a, w, i), n))
+    have pull : rectangles(f, a, w, n) - rectangles(g, a, w, n) =
+        w * (partial(i => height(f, a, w, i), n) - partial(i => height(g, a, w, i), n)) by {
+            rw [rectangles, rectangles]
+            algebra
+        }
+    rw [pull, absTimes]
+    have size : w.abs() = w by { arith }
+    rw [size]
+    have up :=
+        timesAtMost(
+            w,
+            (partial(i => height(f, a, w, i), n) - partial(i => height(g, a, w, i), n)).abs(),
+            Real.fromInt(n) * e,
+        )(small, all)
+    have order : w * (Real.fromInt(n) * e) = Real.fromInt(n) * w * e by { algebra }
+    rw [order] at up
+    exact up
+}
+
+/// Functions that differ by at most `e` have sums that differ by at most `(b - a) * e`.
+public theorem riemannClose(
+    f g : Real -> Real,
+    a b e : Real,
+    n : Nat,
+    order : a <= b,
+    some : 0 < n,
+    h : forall x : Real, (f(x) - g(x)).abs() <= e,
+) : (riemann(f, a, b, n) - riemann(g, a, b, n)).abs() <= (b - a) * e by {
+    have hn : 0 < Real.fromInt(n) by { arith }
+    have small : 0 <= share(b - a, n) by { rw [share]; arith }
+    have all : Real.fromInt(n) * share(b - a, n) = b - a by { rw [share]; arith }
+    have p := heightsClose(f, g, a, share(b - a, n), e, n)(small, h)
+    rw [all] at p
+    exact p
+}
+
+public theorem integralUnique(
+    f : Real -> Real,
+    a b s t : Real,
+    h : integral(f, a, b, s),
+    i : integral(f, a, b, t),
+) : s = t by {
+    exact limitUnique(n => riemann(f, a, b, n), s, t)(h, i)
+}
+
+theorem integralsClose(
+    f g : Real -> Real,
+    a b e s t : Real,
+    order : a <= b,
+    h : integral(f, a, b, s),
+    i : integral(g, a, b, t),
+    close : forall x : Real, (f(x) - g(x)).abs() <= e,
+) : (s - t).abs() <= (b - a) * e by {
+    byCases far : (s - t).abs() <= (b - a) * e
+    { exact far }
+    have pos : 0 < ((s - t).abs() - (b - a) * e) / 3 by { arith }
+    let (m, hm) := h(((s - t).abs() - (b - a) * e) / 3)(pos)
+    let (n, hn) := i(((s - t).abs() - (b - a) * e) / 3)(pos)
+    have p := hm(m + n + 1)(
+        by { arith },
+    )
+    have q := hn(m + n + 1)(
+        by { arith },
+    )
+    have r := riemannClose(f, g, a, b, e, m + n + 1)(
+        order,
+        by { arith },
+        close,
+    )
+    arith
+}
+
+/// A uniform limit of functions with integrals has an integral, and it is the limit of theirs.
+public theorem integralOfLimit(
+    f : Nat -> Real -> Real,
+    g : Real -> Real,
+    a b : Real,
+    l : Nat -> Real,
+    order : a <= b,
+    h : forall n : Nat, integral(f(n), a, b, l(n)),
+    i : uniformLimit(f, g),
+) : exists s : Real, converges(l, s) and integral(g, a, b, s) by {
+    have room : 0 < b - a + 1 by { arith }
+    have within : forall e : Real, 0 < e ->
+        exists n : Nat, forall k : Nat, n <= k ->
+        forall x : Real, (f(k)(x) - g(x)).abs() <= e / (4 * (b - a + 1)) by {
+            intro e pos
+            have part : 0 < e / (4 * (b - a + 1)) by { arith }
+            let (n, hn) := i(e / (4 * (b - a + 1)))(part)
+            exists n
+            intro k later x
+            have p := hn(k)(later)(x)
+            arith
+        }
+    have settle : cauchy(l) by {
+        intro e pos
+        let (n, hn) := within(e)(pos)
+        exists n
+        intro j k jl kl
+        have p := integralsClose(f(j), f(k), a, b, 2 * (e / (4 * (b - a + 1))), l(j), l(k))(
+            order,
+            h(j),
+            h(k),
+            by {
+                intro x
+                have q := hn(j)(jl)(x)
+                have r := hn(k)(kl)(x)
+                arith
+            },
+        )
+        have size : (b - a) * (2 * (e / (4 * (b - a + 1)))) < e by { arith }
+        arith
+    }
+    let (s, hs) := cauchyConverges(l)(settle)
+    exists s
+    constructor
+    exact hs
+    intro e pos
+    let (n, hn) := within(e)(pos)
+    let (m, hm) := hs(e / 4)(
+        by { arith },
+    )
+    let (k, hk) := h(n + m)(e / 4)(
+        by { arith },
+    )
+    exists k + 1
+    intro j later
+    have p := hk(j)(
+        by { arith },
+    )
+    have q := hm(n + m)(
+        by { arith },
+    )
+    have r := riemannClose(f(n + m), g, a, b, e / (4 * (b - a + 1)), j)(
+        order,
+        by { arith },
+        hn(n + m)(
+            by { arith },
+        ),
+    )
+    have size : (b - a) * (e / (4 * (b - a + 1))) < e / 4 by { arith }
+    arith
+}

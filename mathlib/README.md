@@ -27,9 +27,13 @@ check, so a lemma that resists shows exactly where the checker still falls short
 | `series.kes` | partial sums, comparison, absolute convergence, geometric series | 19 |
 | `continuity.kes` | limits of functions, continuity, sums, products, composition, powers, sequences, the intermediate value theorem | 16 |
 | `derivative.kes` | slopes of real functions: sums, products, the chain rule, powers | 17 |
+| `alternating.kes` | series whose signs alternate, telescoping sums, sums of inverse squares | 12 |
+| `rearrange.kes` | an absolutely convergent series added in any order | 18 |
+| `uniform.kes` | uniform limits, uniform continuity, compact and closed sets | 11 |
+| `integral.kes` | the Riemann integral: existence for continuous functions, uniqueness, uniform limits | 17 |
 | `showcase.kes` | acceptance examples that cite the library | examples |
 
-280 theorems and 42 functions.
+338 theorems and 56 functions.
 
 ## Build and check
 

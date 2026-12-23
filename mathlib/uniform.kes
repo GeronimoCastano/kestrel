@@ -1,0 +1,313 @@
+// Uniform limits, uniform continuity and compact sets of real numbers.
+
+import continuity.{continuous, continuousAt}
+import limits.{
+    bounded,
+    convergentBounded,
+    converges,
+    limitAtLeast,
+    limitAtMost,
+    limitUnique,
+    natAbove,
+    pickedLater,
+    picks,
+    subsequenceLimit,
+}
+import sequences.{boundedPart}
+import std.real.{Real}
+
+public function interval(a b : Real) : Set[Real] = { x : Real | a <= x and x <= b }
+
+public function uniformLimit(f : Nat -> Real -> Real, g : Real -> Real) : Prop =
+    forall e : Real, 0 < e ->
+        exists n : Nat, forall k : Nat, n <= k -> forall x : Real, (f(k)(x) - g(x)).abs() < e
+
+public function uniformlyContinuous(f : Real -> Real, s : Set[Real]) : Prop =
+    forall e : Real, 0 < e ->
+        exists d : Real, 0 < d and forall x y : Real, x ∈ s ->
+        y ∈ s -> (y - x).abs() < d -> (f(y) - f(x)).abs() < e
+
+/// Each sequence in the set has a part with a limit in the set.
+public function compact(s : Set[Real]) : Prop =
+    forall a : Nat ->
+        Real, (forall n : Nat, a(n) ∈ s) ->
+        exists p : Nat -> Nat, picks(p) and exists l : Real, l ∈ s and converges(n => a(p(n)), l)
+
+/// The set holds the limits of its sequences.
+public function closed(s : Set[Real]) : Prop =
+    forall (a : Nat -> Real), forall l : Real, (forall n : Nat, a(n) ∈ s) ->
+        converges(a, l) -> l ∈ s
+
+public theorem uniformContinuousLimit(
+    f : Nat -> Real -> Real,
+    g : Real -> Real,
+    h : forall n : Nat, continuous(f(n)),
+    i : uniformLimit(f, g),
+) : continuous(g) by {
+    intro c e pos
+    let (n, hn) := i(e / 3)(
+        by { arith },
+    )
+    let (d, (up, hd)) := h(n)(c)(e / 3)(
+        by { arith },
+    )
+    exists d
+    constructor
+    exact up
+    intro x near
+    have p := hd(x)(near)
+    have q := hn(n)(
+        by { arith },
+    )(x)
+    have r := hn(n)(
+        by { arith },
+    )(c)
+    arith
+}
+
+public theorem intervalCompact(a b : Real) : compact(interval(a, b)) by {
+    intro s inside
+    have size : bounded(s) by {
+        exists a.abs() + b.abs()
+        intro n
+        have p := inside(n)
+        rw [interval] at p
+        let (low, high) := p
+        arith
+    }
+    let (p, (picked, (l, hl))) := boundedPart(s)(size)
+    exists p
+    constructor
+    exact picked
+    exists l
+    constructor
+    {
+        rw [interval]
+        constructor
+        { apply limitAtLeast(n => s(p(n)), l, a); exact hl; intro n; exact inside(p(n)).left }
+        { apply limitAtMost(n => s(p(n)), l, b); exact hl; intro n; exact inside(p(n)).right }
+    }
+    exact hl
+}
+
+public theorem closedPartCompact(
+    s t : Set[Real],
+    h : s ⊆ t,
+    i : compact(t),
+    j : closed(s),
+) : compact(s) by {
+    intro a inside
+    let (p, (picked, (l, (_, hl)))) := i(a)(
+        by { intro n; exact h(a(n))(inside(n)) },
+    )
+    exists p
+    constructor
+    exact picked
+    exists l
+    constructor
+    {
+        exact j(n => a(p(n)), l)(
+            by { intro n; exact inside(p(n)) },
+            hl,
+        )
+    }
+    exact hl
+}
+
+/// Uniform convergence gives a limit at each point.
+public theorem uniformPointwise(
+    f : Nat -> Real -> Real,
+    g : Real -> Real,
+    h : uniformLimit(f, g),
+    x : Real,
+) : converges(n => f(n)(x), g(x)) by {
+    intro e pos
+    let (n, hn) := h(e)(pos)
+    exists n
+    intro k later
+    exact hn(k)(later)(x)
+}
+
+public theorem lipschitzUniform(
+    f : Real -> Real,
+    k : Real,
+    s : Set[Real],
+    h : forall x y : Real, (f(y) - f(x)).abs() <= k * (y - x).abs(),
+    pos : 0 < k,
+) : uniformlyContinuous(f, s) by {
+    intro e up
+    exists e / k
+    constructor
+    arith
+    intro x y xs ys near
+    have p := h(x, y)
+    have q : k * (y - x).abs() < e by { arith }
+    arith
+}
+
+/// A compact set is closed.
+public theorem compactClosed(s : Set[Real], h : compact(s)) : closed(s) by {
+    intro a l inside limit
+    let (p, (picked, (m, (hm, there)))) := h(a)(inside)
+    have same := limitUnique(n => a(p(n)), l, m)(subsequenceLimit(a, l, p)(limit, picked), there)
+    rw [same]
+    exact hm
+}
+
+theorem chooseEach(
+    s : Set[Real],
+    h : forall n : Nat, exists x : Real, x ∈ s and Real.fromInt(n) <= x.abs(),
+) : exists a : Nat -> Real, forall n : Nat, a(n) ∈ s and Real.fromInt(n) <= a(n).abs() by {
+    exists n => choose x : Real, x ∈ s and Real.fromInt(n) <= x.abs()
+    intro n
+    exact chosen(h(n))
+}
+
+/// A compact set lies in one interval around 0.
+public theorem compactBounded(
+    s : Set[Real],
+    h : compact(s),
+) : exists b : Real, forall x : Real, x ∈ s -> x.abs() < b by {
+    byContra no
+    have far : forall n : Nat, exists x : Real, x ∈ s and Real.fromInt(n) <= x.abs() by {
+        intro n
+        byContra none
+        apply no
+        exists Real.fromInt(n)
+        intro x xs
+        byContra big
+        apply none
+        exists x
+        constructor
+        exact xs
+        arith
+    }
+    let (a, ha) := chooseEach(s)(far)
+    let (p, (picked, (l, (_, there)))) := h(a)(
+        by { intro n; exact ha(n).left },
+    )
+    let (b, hb) := convergentBounded(n => a(p(n)), l)(there)
+    let (n, big) := natAbove(b)
+    have one := hb(n)
+    have two := ha(p(n)).right
+    have late := pickedLater(p, n)(picked)
+    arith
+}
+
+theorem farPairs(
+    f : Real -> Real,
+    s : Set[Real],
+    e : Real,
+    h : forall n : Nat, exists x : Real, x ∈ s and
+        exists y : Real, y ∈ s and
+        (y - x).abs() < 1 / Real.fromInt(n + 1) and e <= (f(y) - f(x)).abs(),
+) : exists a : Nat ->
+    Real, exists b : Nat ->
+    Real, forall n : Nat, a(n) ∈ s and
+        b(n) ∈ s and
+        (b(n) - a(n)).abs() < 1 / Real.fromInt(n + 1) and e <= (f(b(n)) - f(a(n))).abs() by {
+            exists n =>
+                choose x : Real, x ∈ s and
+                    exists y : Real, y ∈ s and
+                    (y - x).abs() < 1 / Real.fromInt(n + 1) and e <= (f(y) - f(x)).abs()
+            exists n =>
+                choose y : Real, y ∈ s and
+                    (
+                        y -
+                            (
+                                choose x : Real, x ∈ s and
+                                    exists y : Real, y ∈ s and
+                                    (y - x).abs() < 1 / Real.fromInt(n + 1) and
+                                    e <= (f(y) - f(x)).abs()
+                            )
+                    ).abs() <
+                        1 / Real.fromInt(n + 1) and
+                    e <=
+                        (
+                            f(y) -
+                                f(
+                                    choose x : Real, x ∈ s and
+                                        exists y : Real, y ∈ s and
+                                        (y - x).abs() < 1 / Real.fromInt(n + 1) and
+                                        e <= (f(y) - f(x)).abs(),
+                                )
+                        ).abs()
+            intro n
+            let (xs, some) := chosen(h(n))
+            let ((ys, near), far) := chosen(some)
+            constructor
+            constructor
+            constructor
+            exact xs
+            exact ys
+            exact near
+            exact far
+        }
+
+theorem overLess(d w : Real, h : 0 < d, i : 0 < w, j : 2 / d < w) : 1 / w < d / 2 by {
+    have p : 2 < d * w by { arith }
+    arith
+}
+
+/// A continuous function on a compact set is uniformly continuous there.
+public theorem compactUniform(
+    f : Real -> Real,
+    s : Set[Real],
+    h : continuous(f),
+    i : compact(s),
+) : uniformlyContinuous(f, s) by {
+    intro e pos
+    byContra none
+    have pairs : forall n : Nat, exists x : Real, x ∈ s and
+        exists y : Real, y ∈ s and
+        (y - x).abs() < 1 / Real.fromInt(n + 1) and e <= (f(y) - f(x)).abs() by {
+            intro n
+            byContra no
+            apply none
+            exists 1 / Real.fromInt(n + 1)
+            constructor
+            arith
+            intro x y xs ys near
+            byContra big
+            apply no
+            exists x
+            constructor
+            exact xs
+            exists y
+            constructor
+            constructor
+            exact ys
+            exact near
+            arith
+        }
+    let (a, (b, all)) := farPairs(f, s, e)(pairs)
+    let (p, (picked, (l, (_, there)))) := i(a)(
+        by { intro n; exact all(n).left.left.left },
+    )
+    let (d, (up, hd)) := h(l)(e / 2)(
+        by { arith },
+    )
+    let (n, hn) := there(d / 2)(
+        by { arith },
+    )
+    let (m, hm) := natAbove(2 / d)
+    have x := hn(n + m)(
+        by { arith },
+    )
+    have late := pickedLater(p, n + m)(picked)
+    have gap := all(p(n + m)).left.right
+    have far := all(p(n + m)).right
+    have big : 2 / d < Real.fromInt(p(n + m)) + 1 by { arith }
+    have thin := overLess(d, Real.fromInt(p(n + m)) + 1)(
+        up,
+        by { arith },
+        big,
+    )
+    have q := hd(a(p(n + m)))(
+        by { arith },
+    )
+    have r := hd(b(p(n + m)))(
+        by { arith },
+    )
+    arith
+}

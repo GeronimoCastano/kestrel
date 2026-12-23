@@ -1,0 +1,419 @@
+// The terms of an absolutely convergent series can be added in any order.
+
+import series.{partial, partialAbs, partialNext, partialSplit, partialSum, sums}
+import std.real.{Real}
+
+/// Whether `s` lists each natural number once.
+public function rearrangement(s : Nat -> Nat) : Prop =
+    (forall i j : Nat, s(i) = s(j) -> i = j) and forall k : Nat, exists n : Nat, s(n) = k
+
+function hit(i k : Nat) : Real = if i == k { Real.fromInt(1) } else { Real.fromInt(0) }
+
+/// How many of `s(0)`, ..., `s(n - 1)` are `k`.
+function count(s : Nat -> Nat, n k : Nat) : Real = partial(i => hit(s(i), k), n)
+
+theorem hitSame(k : Nat) : hit(k, k) = 1 by { rw [hit]; arith }
+
+theorem hitOther(i k : Nat, h : i != k) : hit(i, k) = 0 by {
+    rw [hit]
+    byCases p : i == k
+    { arith }
+    { rw [p]; rfl }
+}
+
+theorem zeroSum(
+    p : Nat -> Real,
+    n : Nat,
+    h : forall k : Nat, k < n -> p(k) = 0,
+) : partial(p, n) = 0 by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => {
+            have q := ih(
+                by {
+                    intro j less; exact h(j)(
+                        by { arith },
+                    )
+                },
+            )
+            have r := h(k)(
+                by { arith },
+            )
+            rw [partialNext(p, k), q, r]
+            algebra
+        }
+    }
+}
+
+/// One term, picked out of a sum.
+theorem pick(c : Nat -> Real, m n : Nat, h : m < n) : partial(k => hit(m, k) * c(k), n) = c(m) by {
+    induction n {
+        Zero => { arith }
+        Succ(k) ih => {
+            rw [partialNext(k => hit(m, k) * c(k), k)]
+            byCases last : m = k
+            {
+                have rest : partial(k => hit(m, k) * c(k), k) = 0 by {
+                    apply zeroSum
+                    intro j less
+                    rw [
+                        hitOther(m, j)(
+                            by { arith },
+                        )
+                    ]
+                    algebra
+                }
+                rw [rest, ← last, hitSame(m)]
+                algebra
+            }
+            {
+                rw [
+                    ih(
+                        by { arith },
+                    ),
+                    hitOther(m, k)(
+                        by { arith },
+                    ),
+                ]
+                algebra
+            }
+        }
+    }
+}
+
+theorem countNext(
+    s : Nat -> Nat,
+    n k : Nat,
+) : count(s, Succ(n), k) = count(s, n, k) + hit(s(n), k) by { rfl }
+
+theorem sameSum(
+    p q : Nat -> Real,
+    n : Nat,
+    h : forall k : Nat, p(k) = q(k),
+) : partial(p, n) = partial(q, n) by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => { rw [partialNext(p, k), partialNext(q, k), ih, h(k)]; rfl }
+    }
+}
+
+theorem firstTerms(
+    a w : Nat -> Real,
+    n : Nat,
+    h : forall k : Nat, k < n -> w(k) = 1,
+) : partial(k => w(k) * a(k), n) = partial(a, n) by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => {
+            have p := ih(
+                by {
+                    intro j less; exact h(j)(
+                        by { arith },
+                    )
+                },
+            )
+            rw [
+                partialNext(k => w(k) * a(k), k),
+                partialNext(a, k),
+                p,
+                h(k)(
+                    by { arith },
+                ),
+            ]
+            algebra
+        }
+    }
+}
+
+/// A sum along `s`, term by term of the original series.
+theorem counted(
+    c : Nat -> Real,
+    s : Nat -> Nat,
+    n top : Nat,
+    h : forall i : Nat, i < n -> s(i) < top,
+) : partial(i => c(s(i)), n) = partial(k => count(s, n, k) * c(k), top) by {
+    induction n {
+        Zero => {
+            have p : partial(k => count(s, 0, k) * c(k), top) = 0 by {
+                apply zeroSum
+                intro k less
+                have q : count(s, 0, k) = 0 by { rfl }
+                rw [q]
+                algebra
+            }
+            rw [p]
+            rfl
+        }
+        Succ(m) ih => {
+            have p := ih(
+                by {
+                    intro i less; exact h(i)(
+                        by { arith },
+                    )
+                },
+            )
+            have q := pick(c, s(m), top)(
+                h(m)(
+                    by { arith },
+                ),
+            )
+            have r := partialSum(k => count(s, m, k) * c(k), k => hit(s(m), k) * c(k), top)
+            have same : partial(k => count(s, Succ(m), k) * c(k), top) =
+                partial(k => count(s, m, k) * c(k) + hit(s(m), k) * c(k), top) by {
+                    apply sameSum
+                    intro k
+                    rw [countNext(s, m, k)]
+                    algebra
+                }
+            rw [partialNext(i => c(s(i)), m), p, same, r, q]
+            rfl
+        }
+    }
+}
+
+theorem countNone(
+    s : Nat -> Nat,
+    n k : Nat,
+    h : forall i : Nat, i < n -> s(i) != k,
+) : count(s, n, k) = 0 by {
+    rw [count]
+    apply zeroSum
+    intro i less
+    exact hitOther(s(i), k)(h(i)(less))
+}
+
+theorem countOnce(
+    s : Nat -> Nat,
+    n k : Nat,
+    once : forall i j : Nat, s(i) = s(j) -> i = j,
+) : count(s, n, k) = 0 or count(s, n, k) = 1 by {
+    induction n {
+        Zero => { left; rfl }
+        Succ(m) ih => {
+            rw [countNext(s, m, k)]
+            byCases now : s(m) = k
+            {
+                have before : count(s, m, k) = 0 by {
+                    apply countNone
+                    intro i less
+                    byContra same
+                    have p := once(i, m)(
+                        by { arith },
+                    )
+                    arith
+                }
+                right
+                rw [before, now, hitSame(k)]
+                algebra
+            }
+            {
+                rw [
+                    hitOther(s(m), k)(
+                        by { arith },
+                    )
+                ]
+                cases ih {
+                    Left(p) => { left; rw [p]; algebra }
+                    Right(p) => { right; rw [p]; algebra }
+                }
+            }
+        }
+    }
+}
+
+theorem hitPositive(i k : Nat) : 0 <= hit(i, k) by {
+    byCases same : i = k
+    { rw [same, hitSame(k)]; arith }
+    {
+        rw [
+            hitOther(i, k)(
+                by { arith },
+            )
+        ]; arith
+    }
+}
+
+theorem countPositive(s : Nat -> Nat, n k : Nat) : 0 <= count(s, n, k) by {
+    induction n {
+        Zero => {
+            have p : count(s, 0, k) = 0 by { rfl }; rw [p]; arith
+        }
+        Succ(m) ih => { rw [countNext(s, m, k)]; have p := hitPositive(s(m), k); arith }
+    }
+}
+
+theorem countFound(s : Nat -> Nat, n k i : Nat, h : i < n, j : s(i) = k) : 1 <= count(s, n, k) by {
+    induction n {
+        Zero => { arith }
+        Succ(m) ih => {
+            rw [countNext(s, m, k)]
+            have p := hitPositive(s(m), k)
+            byCases last : i = m
+            {
+                rw [← last, j, hitSame(k)]
+                have q := countPositive(s, i, k)
+                arith
+            }
+            {
+                have q := ih(
+                    by { arith },
+                ); arith
+            }
+        }
+    }
+}
+
+theorem allBelow(s : Nat -> Nat, n : Nat) : exists top : Nat, forall i : Nat, i < n -> s(i) < top by {
+    induction n {
+        Zero => { exists 0; intro i less; arith }
+        Succ(m) ih => {
+            let (top, h) := ih
+            exists top + s(m) + 1
+            intro i less
+            byCases last : i = m
+            { rw [last]; arith }
+            {
+                have p := h(i)(
+                    by { arith },
+                ); arith
+            }
+        }
+    }
+}
+
+theorem allFound(
+    s : Nat -> Nat,
+    n : Nat,
+    all : forall k : Nat, exists i : Nat, s(i) = k,
+) : exists m : Nat, forall k : Nat, k < n -> exists i : Nat, i < m and s(i) = k by {
+    induction n {
+        Zero => { exists 0; intro k less; arith }
+        Succ(j) ih => {
+            let (m, h) := ih
+            let (i, hi) := all(j)
+            exists m + i + 1
+            intro k less
+            byCases last : k = j
+            { exists i; constructor; arith; arith }
+            {
+                let (r, (small, hr)) := h(k)(
+                    by { arith },
+                )
+                exists r
+                constructor
+                arith
+                exact hr
+            }
+        }
+    }
+}
+
+theorem sumLess(
+    p q : Nat -> Real,
+    n : Nat,
+    h : forall k : Nat, k < n -> p(k) <= q(k),
+) : partial(p, n) <= partial(q, n) by {
+    induction n {
+        Zero => {
+            have a : partial(p, 0) = 0 by { rfl }; have b : partial(q, 0) = 0 by { rfl }; rw [a, b]; arith
+        }
+        Succ(k) ih => {
+            have r := ih(
+                by {
+                    intro j less; exact h(j)(
+                        by { arith },
+                    )
+                },
+            )
+            have t := h(k)(
+                by { arith },
+            )
+            rw [partialNext(p, k), partialNext(q, k)]
+            arith
+        }
+    }
+}
+
+/// A sum along `s` that has met the first `m` terms differs from their sum by later terms only.
+theorem afterFirst(
+    a : Nat -> Real,
+    s : Nat -> Nat,
+    n m r : Nat,
+    once : forall i j : Nat, s(i) = s(j) -> i = j,
+    inside : forall i : Nat, i < n -> s(i) < m + r,
+    met : forall k : Nat, k < m -> exists i : Nat, i < n and s(i) = k,
+) : (partial(i => a(s(i)), n) - partial(a, m)).abs() <= partial(k => a(m + k).abs(), r) by {
+    have first : partial(k => count(s, n, k) * a(k), m) = partial(a, m) by {
+        apply firstTerms(a, k => count(s, n, k), m)
+        intro k less
+        let (i, (small, hi)) := met(k)(less)
+        have low := countFound(s, n, k, i)(small, hi)
+        have either := countOnce(s, n, k)(once)
+        cases either {
+            Left(p) => { arith }
+            Right(p) => { exact p }
+        }
+    }
+    rw [counted(a, s, n, m + r)(inside), partialSplit(k => count(s, n, k) * a(k), m, r), first]
+    have drop : partial(a, m) + partial(k => count(s, n, m + k) * a(m + k), r) - partial(a, m) =
+        partial(k => count(s, n, m + k) * a(m + k), r) by { algebra }
+    rw [drop]
+    have p := partialAbs(k => count(s, n, m + k) * a(m + k), r)
+    have q := sumLess(k => (count(s, n, m + k) * a(m + k)).abs(), k => a(m + k).abs(), r)(
+        by {
+            intro k less
+            have either := countOnce(s, n, m + k)(once)
+            cases either {
+                Left(z) => { rw [z]; arith }
+                Right(z) => { rw [z]; arith }
+            }
+        },
+    )
+    arith
+}
+
+/// The sum of an absolutely convergent series does not depend on the order of its terms.
+public theorem rearranged(
+    a : Nat -> Real,
+    s : Nat -> Nat,
+    t u : Real,
+    h : rearrangement(s),
+    i : sums(a, t),
+    j : sums(k => a(k).abs(), u),
+) : sums(k => a(s(k)), t) by {
+    let (once, all) := h
+    intro e pos
+    let (n, hn) := i(e / 4)(
+        by { arith },
+    )
+    let (m, hm) := j(e / 4)(
+        by { arith },
+    )
+    let (q, found) := allFound(s, n + m)(all)
+    exists q
+    intro x later
+    let (top, below) := allBelow(s, x)
+    have near := afterFirst(a, s, x, n + m, top)(
+        once,
+        by { intro i less; have p := below(i)(less); arith },
+        by {
+            intro k less
+            let (r, (small, hr)) := found(k)(less)
+            exists r
+            constructor
+            arith
+            exact hr
+        },
+    )
+    have one := hm(n + m)(
+        by { arith },
+    )
+    have two := hm(n + m + top)(
+        by { arith },
+    )
+    have three := hn(n + m)(
+        by { arith },
+    )
+    have split := partialSplit(k => a(k).abs(), n + m, top)
+    arith
+}
