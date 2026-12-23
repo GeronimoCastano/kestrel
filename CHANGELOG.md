@@ -4,6 +4,22 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## Unreleased
+
+- The proof checker accepted proofs of some false statements, and most of these led to
+  a proof of `false`. It now refuses them:
+  - A pattern such as `5` never matched `Succ(k)`, although `k` can be 4.
+  - Two nested sets could swap their variables when `⊆` unfolded.
+  - `apply` could use a theorem about one type for a goal about another.
+  - A type that nothing determined, as in `foo([])`, matched every type.
+  - Int and Nat stopped at 64 bits in some proofs. They have no largest value there.
+  - `/`, `%` and `**` passed without a proof that the divisor is not zero or that the
+    exponent is not negative.
+  - `byCases` accepted a condition with no value, such as `n - 1 < 3` at zero.
+  - `rw`, `simp` and `rfl` could drop a term with no value and close the goal.
+- `byCases h : (n > 0)` and an assumption such as `(n > 0) = true` now show that
+  `n - 1` has a value.
+
 ## 0.10.0 - 2026-12-23
 
 - A record matches by its fields: `Point(0, y)`, `Point(y = 0, ..)` or `Point(..)`

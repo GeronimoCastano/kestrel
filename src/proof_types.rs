@@ -118,7 +118,164 @@ pub(crate) fn settle(ty: &Type, holes: &Holes) -> Type {
     resolve(ty, holes).map(&mut |part| hole_name(part).map(|_| Type::Parameter("?".into())))
 }
 
+/// Whether a type part is one that nothing has determined.
+pub(crate) fn undetermined(ty: &Type) -> bool {
+    wildcard(ty) || hole_name(ty).is_some()
+}
+
+/// Fills type holes from the types two matching statements carry at the same
+/// places. What does not match is left for the final comparison to refuse.
+pub(crate) fn match_types(pattern: &Prop, target: &Prop, holes: &mut Holes) {
+    match (pattern, target) {
+        (Prop::Atom(Term::Prop(inner)), _) => match_types(inner, target, holes),
+        (_, Prop::Atom(Term::Prop(inner))) => match_types(pattern, inner, holes),
+        (Prop::Eq(a, b), Prop::Eq(c, d)) | (Prop::Mem(a, b), Prop::Mem(c, d)) => {
+            match_term_types(a, c, holes);
+            match_term_types(b, d, holes);
+        }
+        (Prop::Holds(a), Prop::Holds(b)) | (Prop::Atom(a), Prop::Atom(b)) => {
+            match_term_types(a, b, holes);
+        }
+        (
+            Prop::Subset {
+                left: a,
+                right: b,
+                element: x,
+            },
+            Prop::Subset {
+                left: c,
+                right: d,
+                element: y,
+            },
+        ) => {
+            unify(x, y, holes);
+            match_term_types(a, c, holes);
+            match_term_types(b, d, holes);
+        }
+        (Prop::And(a, b), Prop::And(c, d))
+        | (Prop::Or(a, b), Prop::Or(c, d))
+        | (Prop::Implies(a, b), Prop::Implies(c, d))
+        | (Prop::Iff(a, b), Prop::Iff(c, d)) => {
+            match_types(a, c, holes);
+            match_types(b, d, holes);
+        }
+        (Prop::Not(a), Prop::Not(b)) => match_types(a, b, holes),
+        (Prop::Forall { ty: x, body: a, .. }, Prop::Forall { ty: y, body: b, .. })
+        | (Prop::Exists { ty: x, body: a, .. }, Prop::Exists { ty: y, body: b, .. }) => {
+            unify(x, y, holes);
+            match_types(a, b, holes);
+        }
+        _ => {}
+    }
+}
+
+fn match_term_types(pattern: &Term, target: &Term, holes: &mut Holes) {
+    match (pattern, target) {
+        (Term::Lam(xs, a), Term::Lam(ys, b)) if xs.len() == ys.len() => {
+            for ((_, x), (_, y)) in xs.iter().zip(ys) {
+                unify(x, y, holes);
+            }
+            match_term_types(a, b, holes);
+        }
+        (
+            Term::Builder {
+                element: x,
+                body: a,
+                ..
+            },
+            Term::Builder {
+                element: y,
+                body: b,
+                ..
+            },
+        ) => {
+            unify(x, y, holes);
+            match_types(a, b, holes);
+        }
+        (Term::FamilyUnion { set: a, element: x }, Term::FamilyUnion { set: b, element: y })
+        | (Term::FamilyInter { set: a, element: x }, Term::FamilyInter { set: b, element: y }) => {
+            unify(x, y, holes);
+            match_term_types(a, b, holes);
+        }
+        (Term::Prop(a), Term::Prop(b)) => match_types(a, b, holes),
+        (Term::Ctor { args: a, .. }, Term::Ctor { args: b, .. })
+        | (Term::Call { args: a, .. }, Term::Call { args: b, .. })
+        | (Term::Opaque { args: a, .. }, Term::Opaque { args: b, .. })
+        | (Term::Op(_, a), Term::Op(_, b))
+        | (Term::Finite(a), Term::Finite(b))
+            if a.len() == b.len() =>
+        {
+            for (a, b) in a.iter().zip(b) {
+                match_term_types(a, b, holes);
+            }
+        }
+        (Term::App(f, a), Term::App(g, b)) if a.len() == b.len() => {
+            match_term_types(f, g, holes);
+            for (a, b) in a.iter().zip(b) {
+                match_term_types(a, b, holes);
+            }
+        }
+        (Term::If(a, b, c), Term::If(d, e, f)) => {
+            match_term_types(a, d, holes);
+            match_term_types(b, e, holes);
+            match_term_types(c, f, holes);
+        }
+        (Term::Match(a, xs), Term::Match(b, ys)) if xs.len() == ys.len() => {
+            match_term_types(a, b, holes);
+            for ((_, x), (_, y)) in xs.iter().zip(ys) {
+                match_term_types(x, y, holes);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Kernel<'_> {
+    /// The type each variable of a signature stands for once its arguments are
+    /// known. A theorem holds at every type, so a type that nothing determined
+    /// becomes a new fixed one. Leaving it open would let it match any type.
+    pub(crate) fn applied_types(&self, variables: &Holes, holes: &Holes) -> Holes {
+        let mut named = Holes::new();
+        variables
+            .iter()
+            .map(|(name, hole)| {
+                let ty = resolve(hole, holes).map(&mut |part| {
+                    if let Some(hole) = hole_name(part) {
+                        let fixed = named
+                            .entry(hole.to_owned())
+                            .or_insert_with(|| self.unknown_type());
+                        return Some(fixed.clone());
+                    }
+                    wildcard(part).then(|| self.unknown_type())
+                });
+                (name.clone(), ty)
+            })
+            .collect()
+    }
+
+    /// The same as a map from each hole's own name, for statements whose
+    /// variables were already replaced by holes.
+    pub(crate) fn applied_holes(&self, variables: &Holes, holes: &Holes) -> Holes {
+        let types = self.applied_types(variables, holes);
+        variables
+            .iter()
+            .filter_map(|(name, hole)| {
+                Some((hole_name(hole)?.to_owned(), types.get(name)?.clone()))
+            })
+            .collect()
+    }
+
+    fn unknown_type(&self) -> Type {
+        let next = self.unknown_types.get() + 1;
+        self.unknown_types.set(next);
+        Type::Rigid(format!("T#{next}"))
+    }
+
+    /// A type with its undetermined parts fixed, for a variable that enters a proof.
+    pub(crate) fn fixed_type(&self, ty: &Type) -> Type {
+        ty.map(&mut |part| undetermined(part).then(|| self.unknown_type()))
+    }
+
     /// Fresh holes for the fixed variables of a signature.
     pub(crate) fn holes_for(&mut self, types: &[&Type]) -> Holes {
         let mut names = vec![];

@@ -2,9 +2,17 @@
 //! Bounds use exact integers; no solver is needed or trusted by this pass.
 use super::*;
 
+/// The values a number may have. `OPEN_LOW` and `OPEN_HIGH` mean no bound:
+/// in a proof Int and Nat go on forever.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Range(i128, i128);
+
+const OPEN_LOW: i128 = i128::MIN;
+const OPEN_HIGH: i128 = i128::MAX;
+
 impl Range {
+    const ANY: Self = Self(OPEN_LOW, OPEN_HIGH);
+
     fn intersection(self, other: Self) -> Self {
         Self(self.0.max(other.0), self.1.min(other.1))
     }
@@ -14,8 +22,63 @@ impl Range {
     fn point(n: i128) -> Self {
         Self(n, n)
     }
+    fn finite(self) -> bool {
+        self.0 != OPEN_LOW && self.1 != OPEN_HIGH
+    }
+    fn negate(self) -> Self {
+        Self(
+            if self.1 == OPEN_HIGH {
+                OPEN_LOW
+            } else {
+                -self.1
+            },
+            if self.0 == OPEN_LOW {
+                OPEN_HIGH
+            } else {
+                -self.0
+            },
+        )
+    }
+    /// A bound too large to hold counts as no bound.
+    fn add(self, other: Self) -> Self {
+        let low = if self.0 == OPEN_LOW || other.0 == OPEN_LOW {
+            OPEN_LOW
+        } else {
+            self.0.checked_add(other.0).unwrap_or(OPEN_LOW)
+        };
+        let high = if self.1 == OPEN_HIGH || other.1 == OPEN_HIGH {
+            OPEN_HIGH
+        } else {
+            self.1.checked_add(other.1).unwrap_or(OPEN_HIGH)
+        };
+        Self(low, high)
+    }
+    fn subtract(self, other: Self) -> Self {
+        self.add(other.negate())
+    }
+    fn multiply(self, other: Self) -> Self {
+        if self.finite() && other.finite() {
+            let products = [
+                self.0.checked_mul(other.0),
+                self.0.checked_mul(other.1),
+                self.1.checked_mul(other.0),
+                self.1.checked_mul(other.1),
+            ];
+            if let [Some(a), Some(b), Some(c), Some(d)] = products {
+                return Self(a.min(b).min(c).min(d), a.max(b).max(c).max(d));
+            }
+        }
+        if self.0 >= 0 && other.0 >= 0 {
+            return Self(self.0.checked_mul(other.0).unwrap_or(0), OPEN_HIGH);
+        }
+        Self::ANY
+    }
+    fn excludes_zero(self) -> bool {
+        self.0 > 0 || self.1 < 0
+    }
 }
 
+/// The values of a 64-bit number as a program holds it.
 fn machine(ty: &Type) -> Option<Range> {
     match ty {
         Type::Named(n, a) if a.is_empty() => match n.as_str() {
@@ -59,7 +122,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
         // value. Thus Succ(k) in that arm also establishes k < UINT64_MAX.
         for (_, term, ty) in &ctx.scope.terms {
             verifier.remember(term);
-            if let Some(range) = machine(ty) {
+            if let Some(range) = verifier.values(ty) {
                 verifier.narrow(term, range, 0);
             }
         }
@@ -76,6 +139,18 @@ impl<'a, 'p> Verifier<'a, 'p> {
         }
         verifier.refine();
         verifier
+    }
+
+    /// Every value of a type: 64 bits where the fact reaches a program, and no
+    /// upper bound in a proof.
+    fn values(&self, ty: &Type) -> Option<Range> {
+        let range = machine(ty)?;
+        Some(match ty {
+            _ if self.kernel.runtime_bounds.get() => range,
+            Type::Named(n, _) if n == "Int" => Range::ANY,
+            Type::Named(n, _) if n == "Nat" => Range(0, OPEN_HIGH),
+            _ => range,
+        })
     }
 
     fn error<T>(&self, term: &Term) -> Found<T> {
@@ -124,22 +199,21 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 self.remember(left);
                 self.remember(right);
             }
-            Prop::And(a, b) | Prop::Or(a, b) => {
+            Prop::And(a, b) => {
                 self.remember_prop(a);
                 self.remember_prop(b);
             }
-            Prop::Not(p) | Prop::Forall { body: p, .. } | Prop::Exists { body: p, .. } => {
-                self.remember_prop(p)
-            }
-            Prop::Implies(a, b) => {
-                self.remember_prop(a);
-                self.remember_prop(b);
-            }
-            Prop::Iff(a, b) => {
-                self.remember_prop(a);
-                self.remember_prop(b);
-            }
-            Prop::True | Prop::False | Prop::Atom(_) => {}
+            Prop::Atom(term) => self.remember(term),
+            // The rest can hold while a term inside has no value: `n = 0 or
+            // n - 1 = 5` holds at zero.
+            Prop::Or(..)
+            | Prop::Not(_)
+            | Prop::Forall { .. }
+            | Prop::Exists { .. }
+            | Prop::Implies(..)
+            | Prop::Iff(..)
+            | Prop::True
+            | Prop::False => {}
         }
     }
 
@@ -153,37 +227,28 @@ impl<'a, 'p> Verifier<'a, 'p> {
             Term::Nat(n) => Some(Range::point((*n).into())),
             Term::Bool(b) => Some(Range::point(i128::from(*b))),
             Term::Ctor { ty, case, args } if ty == "Nat" && case == "Succ" => {
-                r(&args[0]).map(|Range(lo, hi)| Range(lo + 1, hi + 1))
+                r(&args[0]).map(|range| range.add(Range::point(1)))
             }
             Term::Op(op, args) => match (op.as_str(), args.as_slice()) {
                 ("seq", [_, b]) => r(b),
-                ("-", [a]) => r(a).map(|Range(lo, hi)| Range(-hi, -lo)),
+                ("-", [a]) => r(a).map(Range::negate),
                 ("+" | "-" | "*", [a, b]) => {
-                    let Range(al, ah) = r(a)?;
-                    let Range(bl, bh) = r(b)?;
-                    match op.as_str() {
-                        "+" => Some(Range(al.checked_add(bl)?, ah.checked_add(bh)?)),
-                        "-" if a == b => Some(Range::point(0)),
-                        "-" => Some(Range(al.checked_sub(bh)?, ah.checked_sub(bl)?)),
-                        _ => {
-                            let products = [
-                                al.checked_mul(bl)?,
-                                al.checked_mul(bh)?,
-                                ah.checked_mul(bl)?,
-                                ah.checked_mul(bh)?,
-                            ];
-                            Some(Range(*products.iter().min()?, *products.iter().max()?))
-                        }
-                    }
+                    let (left, right) = (r(a)?, r(b)?);
+                    Some(match op.as_str() {
+                        "+" => left.add(right),
+                        "-" if a == b => Range::point(0),
+                        "-" => left.subtract(right),
+                        _ => left.multiply(right),
+                    })
                 }
-                _ => machine(&self.kernel.term_type(term, &self.ctx)),
+                _ => self.values(&self.kernel.term_type(term, &self.ctx)),
             },
             Term::If(c, a, b) => match self.truth(c) {
                 Some(true) => r(a),
                 Some(false) => r(b),
                 None => Some(r(a)?.union(r(b)?)),
             },
-            _ => machine(&self.kernel.term_type(term, &self.ctx)),
+            _ => self.values(&self.kernel.term_type(term, &self.ctx)),
         };
         let constraint = self.ranges.iter().find(|(t, _)| t == term).map(|(_, r)| *r);
         match (base, constraint) {
@@ -205,10 +270,10 @@ impl<'a, 'p> Verifier<'a, 'p> {
         // This is used for the witnesses introduced by case splitting.
         match term {
             Term::Ctor { ty, case, args } if ty == "Nat" && case == "Succ" => {
-                self.narrow(&args[0], Range(range.0 - 1, range.1 - 1), depth + 1);
+                self.narrow(&args[0], range.subtract(Range::point(1)), depth + 1);
             }
             Term::Op(op, args) if args.len() == 1 && op == "-" => {
-                self.narrow(&args[0], Range(-range.1, -range.0), depth + 1);
+                self.narrow(&args[0], range.negate(), depth + 1);
             }
             _ => {}
         }
@@ -224,9 +289,9 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 self.narrow(b, ar, 0);
             }
             "<" | "<=" => {
-                let step = i128::from(op == "<");
-                self.narrow(a, Range(ar.0, br.1.saturating_sub(step)), 0);
-                self.narrow(b, Range(ar.0.saturating_add(step), br.1), 0);
+                let step = Range::point(i128::from(op == "<"));
+                self.narrow(a, Range(ar.0, br.subtract(step).1), 0);
+                self.narrow(b, Range(ar.add(step).0, br.1), 0);
             }
             ">" => self.compare("<", b, a),
             ">=" => self.compare("<=", b, a),
@@ -245,7 +310,13 @@ impl<'a, 'p> Verifier<'a, 'p> {
 
     fn fact(&mut self, prop: &Prop, positive: bool) {
         match prop {
-            Prop::Eq(a, b) if positive => self.compare("==", a, b),
+            // `byCases h : (n > 0)` states its cases as `(n > 0) = true` and
+            // `(n > 0) = false`.
+            Prop::Eq(condition @ Term::Op(..), Term::Bool(value))
+            | Prop::Eq(Term::Bool(value), condition @ Term::Op(..)) => {
+                self.fact(&Prop::Holds(condition.clone()), positive == *value);
+            }
+            Prop::Eq(a, b) => self.compare(if positive { "==" } else { "!=" }, a, b),
             Prop::Not(p) => self.fact(p, !positive),
             Prop::And(a, b) if positive => {
                 self.fact(a, true);
@@ -408,9 +479,9 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 {
                     continue;
                 }
-                if !self.kernel.rewrite_bounds(theorem, &map, &self.ctx, true) {
+                let Some(types) = self.kernel.rewrite_bounds(theorem, &map, &self.ctx, true) else {
                     continue;
-                }
+                };
                 if theorem
                     .params
                     .iter()
@@ -421,7 +492,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 let requires = theorem
                     .requires
                     .iter()
-                    .map(|(_, p)| p.subst_prop(&map, &mut 0))
+                    .map(|(_, p)| p.specialize_types(&types).subst_prop(&map, &mut 0))
                     .collect::<Vec<_>>();
                 self.active.insert(name.clone());
                 let requires_ok = requires
@@ -431,7 +502,10 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 if !requires_ok {
                     continue;
                 }
-                let fact = theorem.statement.subst_prop(&map, &mut 0);
+                let fact = theorem
+                    .statement
+                    .specialize_types(&types)
+                    .subst_prop(&map, &mut 0);
                 self.remember_prop(&fact);
                 self.facts.push(fact);
                 self.refine();
@@ -478,8 +552,16 @@ impl<'a, 'p> Verifier<'a, 'p> {
         }
         match term {
             Term::Var(_) | Term::Int(_) | Term::Nat(_) | Term::Bool(_) => {}
-            Term::Lam(_, body) => self.term(body, depth + 1)?,
-            Term::Prop(_) => {}
+            Term::Lam(params, body) => {
+                let mut body = body.as_ref().clone();
+                for (name, ty) in params {
+                    let fresh = self.bind(name, ty);
+                    let map = BTreeMap::from([(name.clone(), Term::Var(fresh))]);
+                    body = body.subst(&map, &mut 0);
+                }
+                self.term(&body, depth + 1)?;
+            }
+            Term::Prop(prop) => self.prop(prop)?,
             Term::App(function, args) => {
                 self.term(function, depth + 1)?;
                 for arg in args {
@@ -585,8 +667,12 @@ impl<'a, 'p> Verifier<'a, 'p> {
                     self.term(element, depth + 1)?;
                 }
             }
-            Term::Builder { body, .. } => {
-                self.prop(body)?;
+            Term::Builder {
+                name,
+                element,
+                body,
+            } => {
+                self.under(name, element, body)?;
             }
             Term::Ctor { args, .. } | Term::Op(_, args) => {
                 for arg in args {
@@ -597,6 +683,11 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 // In a proof Int is the integers and Nat the naturals, so only a Nat
                 // subtraction below zero can fail (REVIEW 2.8).
                 let mathematical = !self.kernel.runtime_bounds.get();
+                if let Term::Op(op, args) = term
+                    && !self.divides(op, args)
+                {
+                    return self.error(term);
+                }
                 let ty = self.kernel.term_type(term, &self.ctx);
                 let partial = !mathematical
                     || matches!(&ty, Type::Named(n, a) if n == "Nat" && a.is_empty())
@@ -673,10 +764,10 @@ impl<'a, 'p> Verifier<'a, 'p> {
             for argument in instance.values() {
                 self.term(argument, depth + 1)?;
             }
-            if !self
+            let Some(types) = self
                 .kernel
                 .rewrite_bounds(&theorem, &instance, &self.ctx, true)
-            {
+            else {
                 return fail(
                     self.span,
                     "E_PROOF_BOUND",
@@ -685,9 +776,11 @@ impl<'a, 'p> Verifier<'a, 'p> {
                     ),
                     "Add the needed trait bounds to the theorem.",
                 );
-            }
+            };
             for (name, needed) in &theorem.requires {
-                let needed = needed.subst_prop(&instance, &mut 0);
+                let needed = needed
+                    .specialize_types(&types)
+                    .subst_prop(&instance, &mut 0);
                 if self.prop(&needed).is_err() || !self.established(&needed) {
                     return fail(
                         self.span,
@@ -699,7 +792,10 @@ impl<'a, 'p> Verifier<'a, 'p> {
                     );
                 }
             }
-            let fact = theorem.statement.subst_prop(&instance, &mut 0);
+            let fact = theorem
+                .statement
+                .specialize_types(&types)
+                .subst_prop(&instance, &mut 0);
             self.remember_prop(&fact);
             self.facts.push(fact);
         }
@@ -819,6 +915,107 @@ impl<'a, 'p> Verifier<'a, 'p> {
         }
     }
 
+    /// Brings a bound variable into scope under a name nothing else has, so what
+    /// is known about an outer variable of the same name does not reach it.
+    fn bind(&mut self, name: &str, ty: &Type) -> String {
+        self.next += 1;
+        let fresh = format!("{}~{}", shown(name), self.next);
+        let variable = Term::Var(fresh.clone());
+        self.ctx.scope.bind(&fresh, variable.clone(), ty.clone());
+        if let Some(range) = self.values(ty) {
+            self.narrow(&variable, range, 0);
+        }
+        fresh
+    }
+
+    fn under(&mut self, name: &str, ty: &Type, body: &Prop) -> Found<()> {
+        let fresh = self.bind(name, ty);
+        self.prop(&body.rename_free(name, &fresh, &mut 0))
+    }
+
+    /// Whether a division, remainder or power has a value: the divisor is not
+    /// zero and the exponent is not negative. A program also stops when the
+    /// result needs more than 64 bits.
+    fn divides(&self, op: &str, args: &[Term]) -> bool {
+        let [a, b] = args else { return true };
+        let runtime = self.kernel.runtime_bounds.get();
+        match op {
+            "/" | "%" => {
+                let divisor = self.range(b, 0);
+                if !divisor.is_some_and(Range::excludes_zero) && !self.not_zero(b) {
+                    return false;
+                }
+                let lowest = i128::from(i64::MIN);
+                !runtime
+                    || self.range(a, 0).is_some_and(|range| range.0 > lowest)
+                    || divisor.is_some_and(|range| range.0 > -1 || range.1 < -1)
+            }
+            "**" => {
+                let Some(Range(low, high)) = self.range(b, 0) else {
+                    return false;
+                };
+                if low < 0 {
+                    return false;
+                }
+                !runtime
+                    || self.range(a, 0).is_some_and(|range| {
+                        let base = range.0.unsigned_abs().max(range.1.unsigned_abs());
+                        u32::try_from(high)
+                            .ok()
+                            .and_then(|high| base.checked_pow(high))
+                            .is_some_and(|most| most <= i64::MAX.unsigned_abs().into())
+                    })
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether a fact says that this number is not zero.
+    fn not_zero(&self, term: &Term) -> bool {
+        let reducer = || self.kernel.reducer();
+        let term = reducer().nf(term);
+        let zero = |t: &Term| matches!(reducer().nf(t), Term::Int(0) | Term::Nat(0));
+        let pair = |a: &Term, b: &Term| {
+            zero(b) && reducer().nf(a) == term || zero(a) && reducer().nf(b) == term
+        };
+        self.facts.iter().any(|fact| match fact {
+            Prop::Holds(Term::Op(op, args)) if op == "!=" => pair(&args[0], &args[1]),
+            Prop::Eq(Term::Op(op, args), Term::Bool(true)) if op == "!=" => {
+                pair(&args[0], &args[1])
+            }
+            Prop::Eq(Term::Op(op, args), Term::Bool(false)) if op == "==" => {
+                pair(&args[0], &args[1])
+            }
+            Prop::Not(inner) => match inner.as_ref() {
+                Prop::Eq(a, b) => pair(a, b),
+                Prop::Holds(Term::Op(op, args)) if op == "==" => pair(&args[0], &args[1]),
+                _ => false,
+            },
+            _ => false,
+        })
+    }
+
+    /// Checks the second part of a statement. It matters only where the first
+    /// part leaves it open, so it may rely on `given`.
+    fn given(&mut self, given: Prop, prop: &Prop) -> Found<()> {
+        let fuel = self.fuel;
+        if self.prop(prop).is_ok() {
+            return Ok(());
+        }
+        let mut ctx = self.ctx.clone();
+        ctx.hyps
+            .extend(self.facts.iter().map(|fact| (String::new(), fact.clone())));
+        ctx.hyps.push((String::new(), given));
+        let mut inner = Verifier::new(self.kernel, &ctx, self.span);
+        inner.fuel = fuel;
+        inner.next = self.next;
+        inner.active = self.active.clone();
+        inner.prop(prop)?;
+        self.fuel = inner.fuel;
+        self.next = inner.next;
+        Ok(())
+    }
+
     fn prop(&mut self, prop: &Prop) -> Found<()> {
         match prop {
             Prop::Eq(a, b) => {
@@ -834,14 +1031,24 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 self.term(left, 0)?;
                 self.term(right, 0)
             }
-            Prop::Not(p) | Prop::Forall { body: p, .. } | Prop::Exists { body: p, .. } => {
-                self.prop(p)
+            Prop::Not(p) => self.prop(p),
+            Prop::Forall { name, ty, body } | Prop::Exists { name, ty, body } => {
+                self.under(name, ty, body)
             }
-            Prop::And(a, b) | Prop::Or(a, b) | Prop::Implies(a, b) | Prop::Iff(a, b) => {
+            Prop::And(a, b) | Prop::Implies(a, b) => {
+                self.prop(a)?;
+                self.given(a.as_ref().clone(), b)
+            }
+            Prop::Or(a, b) => {
+                self.prop(a)?;
+                self.given(Prop::Not(a.clone()), b)
+            }
+            Prop::Iff(a, b) => {
                 self.prop(a)?;
                 self.prop(b)
             }
-            Prop::True | Prop::False | Prop::Atom(_) => Ok(()),
+            Prop::Atom(term) => self.term(term, 0),
+            Prop::True | Prop::False => Ok(()),
         }
     }
 }
@@ -872,6 +1079,24 @@ impl Kernel<'_> {
         matches!(&normal, Prop::Eq(a, b) if a == b)
             || verifier.established(needed)
             || verifier.established(&normal)
+    }
+
+    /// Whether the proof already has a premise that a rule or theorem needs. An
+    /// assumption counts up to reduction, which can drop a term that has no
+    /// value, so the premise itself is checked too.
+    pub(super) fn holds_here(&mut self, needed: &Prop, ctx: &Context, span: Span) -> bool {
+        let assumed = ctx
+            .hyps
+            .iter()
+            .find(|(_, fact)| self.same(fact, needed))
+            .map(|(_, fact)| fact.clone());
+        if let Some(fact) = assumed {
+            return self.defined_from(needed, &fact, ctx, span).is_ok();
+        }
+        if self.decide(needed) == Some(true) {
+            return self.defined_prop(needed, ctx, span).is_ok();
+        }
+        self.known_fact(needed, ctx, span)
     }
 
     pub(super) fn with_runtime_bounds<T>(&self, check: impl FnOnce(&Self) -> T) -> T {

@@ -314,15 +314,17 @@ impl Kernel<'_> {
                     .hyps
                     .iter()
                     .rev()
-                    .any(|(_, prop)| self.same(prop, &goal.target));
-                if !found {
+                    .find(|(_, prop)| self.same(prop, &goal.target))
+                    .cloned();
+                let Some((_, fact)) = found else {
                     return fail(
                         node.span,
                         "E_PROOF_ASSUMPTION",
                         format!("No assumption proves `{}`.", pretty_prop(&goal.target)),
                         "Add a hypothesis, or use exact with a term.",
                     );
-                }
+                };
+                self.defined_from(&goal.target, &fact, &goal.ctx, node.span)?;
                 vec![]
             }
             "rfl" => {
@@ -377,7 +379,7 @@ impl Kernel<'_> {
                 // A positive subset goal stays written; a membership is
                 // unfolded so its negations can move.
                 let target = if matches!(goal.target, Prop::Mem(..)) {
-                    self.unfold_head(&goal.target)
+                    self.open_goal(&goal.target, &goal.ctx, node.span)?
                 } else {
                     goal.target.clone()
                 };
@@ -390,6 +392,7 @@ impl Kernel<'_> {
                         .tactic_argument(node, "byContra needs a name for the negated goal.");
                 };
                 let name = self.text(name).to_owned();
+                self.defined_prop(&goal.target, &goal.ctx, node.span)?;
                 let mut goal = goal;
                 goal.ctx
                     .hyps
@@ -490,6 +493,8 @@ impl Kernel<'_> {
             "rw" | "rewrite" => {
                 let rule_node = Node::new(K::Simp, node.span, node.children[1..].to_vec());
                 let rewritten = self.rewrite(&rule_node, &goal.target, &goal.ctx, current)?;
+                // Rewriting reduces terms, which can drop one that has no value.
+                self.defined_from(&goal.target, &rewritten, &goal.ctx, node.span)?;
                 let mut rewritten_goal = goal;
                 rewritten_goal.target = rewritten;
                 vec![rewritten_goal]
@@ -530,7 +535,7 @@ impl Kernel<'_> {
         let mut goal = goal;
         let mut given = names.iter();
         loop {
-            let target = self.unfold_head(&goal.target);
+            let target = self.open_goal(&goal.target, &goal.ctx, node.span)?;
             let name = if all {
                 match &target {
                     Prop::Forall { name, .. } => shown(name).to_owned(),
@@ -554,14 +559,19 @@ impl Kernel<'_> {
                     let mut fresh = self.fresh;
                     let target = body.subst_prop(&map, &mut fresh);
                     self.fresh = fresh;
+                    let ty = self.fixed_type(&ty);
                     goal.ctx.scope.bind(&name, Term::Var(variable), ty);
                     goal.target = target;
                 }
+                // An assumption is a fact from here on, and facts are used up to
+                // reduction, so everything it mentions must have a value.
                 Prop::Implies(premise, conclusion) => {
+                    self.defined_prop(&premise, &goal.ctx, node.span)?;
                     goal.ctx.hyps.push((name, *premise));
                     goal.target = *conclusion;
                 }
                 Prop::Not(inner) => {
+                    self.defined_prop(&inner, &goal.ctx, node.span)?;
                     goal.ctx.hyps.push((name, *inner));
                     goal.target = Prop::False;
                 }
@@ -682,13 +692,14 @@ impl Kernel<'_> {
             self.defined_prop(&goal.target, &goal.ctx, Span::new(0, 0))?;
             return Ok(());
         }
-        if goal
+        let assumed = goal
             .ctx
             .hyps
             .iter()
-            .any(|(_, prop)| self.same(prop, &goal.target))
-        {
-            return Ok(());
+            .find(|(_, prop)| self.same(prop, &goal.target))
+            .cloned();
+        if let Some((_, fact)) = assumed {
+            return self.defined_from(&goal.target, &fact, &goal.ctx, Span::new(0, 0));
         }
         fail(
             Span::new(0, 0),
@@ -750,7 +761,7 @@ impl Kernel<'_> {
     }
 
     fn tactic_constructor(&mut self, node: &Node, goal: &TacticGoal) -> Found<Vec<TacticGoal>> {
-        let target = self.unfold_head(&goal.target);
+        let target = self.open_goal(&goal.target, &goal.ctx, node.span)?;
         match &target {
             Prop::And(a, b) => Ok(vec![
                 self.tactic_subgoal(&goal.ctx, (**a).clone(), node.span),
@@ -889,6 +900,8 @@ impl Kernel<'_> {
                 "Use left or right only for a goal written with or.",
             );
         };
+        // The side the proof leaves out is still part of the statement.
+        self.defined_prop(&goal.target, &goal.ctx, node.span)?;
         let target = if left {
             a.as_ref().clone()
         } else {
@@ -925,6 +938,7 @@ impl Kernel<'_> {
             );
         }
         self.usable_value(&term, &goal.ctx, witness.span)?;
+        self.defined_prop(&goal.target, &goal.ctx, node.span)?;
         let mut map = BTreeMap::new();
         map.insert(name.clone(), term);
         let mut fresh = self.fresh;
@@ -1069,6 +1083,7 @@ impl Kernel<'_> {
                 "End calc with the right side of the goal.",
             );
         }
+        self.defined_from(&goal.target, &Prop::Eq(first, last), &goal.ctx, node.span)?;
         Ok(vec![])
     }
 
@@ -1614,6 +1629,7 @@ impl Kernel<'_> {
                 let body = body.subst_prop(&map, &mut fresh);
                 self.fresh = fresh;
                 let mut ctx = goal.ctx.clone();
+                let ty = self.fixed_type(&ty);
                 ctx.scope.bind(&alias, Term::Var(witness.clone()), ty);
                 ctx.hyps.push((format!("{name}w"), body));
                 Ok(vec![self.tactic_subgoal(
@@ -1811,6 +1827,8 @@ impl Kernel<'_> {
                 "Write byCases h : condition with a Bool condition.",
             );
         }
+        // Without a value the condition is neither true nor false.
+        self.defined_term(&term, &goal.ctx, value.span)?;
         let mut when_true = goal.clone();
         when_true
             .ctx
@@ -1850,6 +1868,9 @@ impl Kernel<'_> {
         // Set only when the rule is a theorem. A hypothesis can share a
         // theorem's name, and its variables are fixed, not parameters.
         let mut cited: Option<Theorem> = None;
+        // The theorem's own type variables, and the types this use gives them.
+        let mut variables = Holes::new();
+        let mut types = Holes::new();
         let mut rule = if projected {
             self.infer(rule_node, &goal.ctx, current)?
         } else if let Some((_, prop)) = goal
@@ -1880,10 +1901,17 @@ impl Kernel<'_> {
                     "Pass only the theorem's parameters, in order.",
                 );
             }
+            let constraints = Self::theorem_constraints(&theorem);
+            let mut named = theorem.params.iter().map(|(_, ty)| ty).collect::<Vec<_>>();
+            for (ty, bound) in &constraints {
+                named.extend([ty, bound]);
+            }
+            variables = self.holes_for(&named);
             let mut map = BTreeMap::new();
             for (arg, (name, ty)) in explicit.iter().zip(&theorem.params) {
+                let ty = &generic::resolve(&instantiate(ty, &variables), &types);
                 let (term, found) = self.term(arg, Some(ty), &goal.ctx.scope)?;
-                if !compatible(ty, &found) {
+                if !unify(ty, &found, &mut types) {
                     return fail(
                         arg.span,
                         "E_PROOF_TYPE",
@@ -1904,10 +1932,15 @@ impl Kernel<'_> {
             let arguments = map.clone();
             self.add_class_projection_substitutions(&theorem.params, &arguments, &mut map);
             let mut fresh = self.fresh;
-            let mut statement = theorem.statement.subst_prop(&map, &mut fresh);
+            let mut statement = theorem
+                .statement
+                .specialize_types(&variables)
+                .subst_prop(&map, &mut fresh);
             self.fresh = fresh;
             for (_, premise) in &theorem.requires {
-                let premise = premise.subst_prop(&map, &mut fresh);
+                let premise = premise
+                    .specialize_types(&variables)
+                    .subst_prop(&map, &mut fresh);
                 self.fresh = fresh;
                 statement = Prop::Implies(Box::new(premise), Box::new(statement));
             }
@@ -1922,8 +1955,25 @@ impl Kernel<'_> {
                 "Apply an assumption from requires or an earlier theorem.",
             );
         };
-        if self.same(&rule, &goal.target) {
-            return Ok(vec![]);
+        // The rule may be the goal as it stands. A theorem's parameters must all
+        // have values first: `x = y` about its own `x` and `y` says nothing about
+        // the goal's.
+        let supplied_all = cited
+            .as_ref()
+            .is_none_or(|theorem| theorem.params.iter().all(|(n, _)| supplied.contains_key(n)));
+        if supplied_all {
+            let mut types = types.clone();
+            generic::match_types(&rule, &goal.target, &mut types);
+            let rule = rule.resolve_types(&self.applied_holes(&variables, &types));
+            if self.same(&rule, &goal.target)
+                && cited.as_ref().is_none_or(|theorem| {
+                    self.rewrite_bounds(theorem, &supplied, &goal.ctx, true)
+                        .is_some()
+                })
+            {
+                self.defined_from(&goal.target, &rule, &goal.ctx, node.span)?;
+                return Ok(vec![]);
+            }
         }
         let mut holes = BTreeMap::new();
         // Only theorem parameters and quantified binders are holes. A free
@@ -1932,7 +1982,7 @@ impl Kernel<'_> {
         if let Some(theorem) = &cited {
             for (name, ty) in self.theorem_matching_params(theorem) {
                 if !supplied.contains_key(&name) {
-                    holes.insert(name, ty);
+                    holes.insert(name, instantiate(&ty, &variables));
                 }
             }
         }
@@ -1958,12 +2008,15 @@ impl Kernel<'_> {
         // and `apply id` proves `(A and B) -> (A and B)`. Try the remaining
         // statement first, then fall back to peeling premises.
         let mut whole = supplied.clone();
+        let mut whole_types = types.clone();
+        generic::match_types(&peeling, &goal.target, &mut whole_types);
         let matched_whole = unify_prop(&peeling, &goal.target, &whole_holes, &mut whole)
             && holes.keys().all(|name| whole.contains_key(name));
         let mut premises = vec![];
         rule = peeling;
         if matched_whole {
             supplied = whole;
+            types = whole_types;
         } else {
             loop {
                 // Keep a subset conclusion in its written form while the goal
@@ -2006,6 +2059,7 @@ impl Kernel<'_> {
         } else {
             goal.target.clone()
         };
+        generic::match_types(&rule, &target, &mut types);
         // Matching fills only the holes. Explicit arguments were already
         // substituted into the statement, so they must not be applied again:
         // a supplied `a := 1` would otherwise rewrite the goal's own `a`.
@@ -2074,11 +2128,18 @@ impl Kernel<'_> {
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect::<BTreeMap<_, _>>();
         // Matching compares written forms. Check what it found: each value has
-        // its hole's type, and the instance really is the goal.
-        let instance = rule.subst_prop(&inferred, &mut self.fresh);
-        if !self.holes_fit(&holes, cited.is_some(), &inferred, &goal.ctx)
-            || !self.same(&instance, &target)
-        {
+        // its hole's type, and the instance really is the goal. One type variable
+        // stands for one type in all of them.
+        let typed = holes.iter().all(|(name, ty)| {
+            binding
+                .get(name)
+                .is_some_and(|value| unify(ty, &self.term_type(value, &goal.ctx), &mut types))
+        });
+        let types = self.applied_holes(&variables, &types);
+        let instance = rule
+            .resolve_types(&types)
+            .subst_prop(&inferred, &mut self.fresh);
+        if !typed || !self.same(&instance, &target) {
             return fail(
                 node.span,
                 "E_PROOF_MISMATCH",
@@ -2090,7 +2151,9 @@ impl Kernel<'_> {
             );
         }
         if let Some(theorem) = &cited
-            && !self.rewrite_bounds(theorem, &binding, &goal.ctx, true)
+            && self
+                .rewrite_bounds(theorem, &binding, &goal.ctx, true)
+                .is_none()
         {
             return fail(
                 node.span,
@@ -2099,10 +2162,15 @@ impl Kernel<'_> {
                 "Add the bound to the theorem's type parameter, or apply it at a type that provides the trait.",
             );
         }
+        for value in inferred.values() {
+            self.defined_term(value, &goal.ctx, node.span)?;
+        }
         let mut fresh = self.fresh;
         let mut goals = vec![];
         for premise in premises {
-            let premise = premise.subst_prop(&inferred, &mut fresh);
+            let premise = premise
+                .resolve_types(&types)
+                .subst_prop(&inferred, &mut fresh);
             let free = free_prop(&premise);
             if free
                 .iter()
@@ -2118,11 +2186,12 @@ impl Kernel<'_> {
             goals.push(self.tactic_subgoal(&goal.ctx, premise, node.span));
         }
         self.fresh = fresh;
-        let defs = self.defined_prop(&goal.target, &goal.ctx, node.span);
-        if defs.is_err() {
-            // The applied rule establishes the goal only through its premises;
-            // definedness is checked when those premises are proved.
+        // The goal holds where the premises do, and so do its terms' values.
+        let mut ctx = goal.ctx.clone();
+        for premise in &goals {
+            ctx.hyps.push((String::new(), premise.target.clone()));
         }
+        self.defined_from(&goal.target, &instance, &ctx, node.span)?;
         Ok(goals)
     }
 
@@ -2348,12 +2417,12 @@ fn unify_term(
         Term::FamilyUnion { set, element } => matches!(
             target,
             Term::FamilyUnion { set: other, element: other_element }
-                if element == other_element && unify_term(set, other, holes, binding)
+                if compatible(element, other_element) && unify_term(set, other, holes, binding)
         ),
         Term::FamilyInter { set, element } => matches!(
             target,
             Term::FamilyInter { set: other, element: other_element }
-                if element == other_element && unify_term(set, other, holes, binding)
+                if compatible(element, other_element) && unify_term(set, other, holes, binding)
         ),
         Term::Builder {
             name,
@@ -2365,7 +2434,7 @@ fn unify_term(
                 element: other_element,
                 body: other_body,
             } => {
-                if element != other_element {
+                if !compatible(element, other_element) {
                     return false;
                 }
                 // Match under the binder: rename the target's binder to the

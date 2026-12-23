@@ -422,7 +422,14 @@ fn expand_prop(prop: &Prop) -> Prop {
             right,
             element,
         } => {
-            let binder = "@x".to_owned();
+            // Subsets nest, so the binder must be free in neither side.
+            let mut used = BTreeSet::new();
+            left.free(&mut used);
+            right.free(&mut used);
+            let mut binder = "@x".to_owned();
+            while used.contains(&binder) {
+                binder.push('x');
+            }
             let value = Term::Var(binder.clone());
             let body = Prop::Implies(
                 Box::new(Prop::Mem(value.clone(), left.clone())),
@@ -899,73 +906,74 @@ impl Prop {
         }
     }
 
-    /// Replaces theorem type variables after citation unifies them with the
-    /// argument types. Terms do not carry types, but quantifier binders do.
-    fn specialize_types(prop: &Prop, variables: &Holes, holes: &Holes) -> Prop {
-        match prop {
+    /// Fills the open type holes of a statement.
+    pub(super) fn resolve_types(&self, holes: &Holes) -> Prop {
+        self.map_types(&mut |ty| generic::resolve(ty, holes))
+    }
+
+    /// Replaces a theorem's type variables by the types an application gives
+    /// them. Do this before the arguments go in: an argument's types belong to
+    /// the caller, which may use the same names.
+    pub(super) fn specialize_types(&self, types: &Holes) -> Prop {
+        self.map_types(&mut |ty| instantiate(ty, types))
+    }
+
+    fn map_types(&self, change: &mut dyn FnMut(&Type) -> Type) -> Prop {
+        match self {
             Prop::Forall { name, ty, body } => Prop::Forall {
                 name: name.clone(),
-                ty: settle(&instantiate(ty, variables), holes),
-                body: Box::new(Self::specialize_types(body, variables, holes)),
+                ty: change(ty),
+                body: Box::new(body.map_types(change)),
             },
             Prop::Exists { name, ty, body } => Prop::Exists {
                 name: name.clone(),
-                ty: settle(&instantiate(ty, variables), holes),
-                body: Box::new(Self::specialize_types(body, variables, holes)),
+                ty: change(ty),
+                body: Box::new(body.map_types(change)),
             },
-            Prop::Eq(a, b) => Prop::Eq(
-                specialize_term_types(a, variables, holes),
-                specialize_term_types(b, variables, holes),
-            ),
-            Prop::Holds(t) => Prop::Holds(specialize_term_types(t, variables, holes)),
-            Prop::Mem(a, b) => Prop::Mem(
-                specialize_term_types(a, variables, holes),
-                specialize_term_types(b, variables, holes),
-            ),
+            Prop::Eq(a, b) => Prop::Eq(map_term_types(a, change), map_term_types(b, change)),
+            Prop::Holds(t) => Prop::Holds(map_term_types(t, change)),
+            Prop::Mem(a, b) => Prop::Mem(map_term_types(a, change), map_term_types(b, change)),
             Prop::Subset {
                 left,
                 right,
                 element,
             } => Prop::Subset {
-                left: specialize_term_types(left, variables, holes),
-                right: specialize_term_types(right, variables, holes),
-                element: settle(&instantiate(element, variables), holes),
+                left: map_term_types(left, change),
+                right: map_term_types(right, change),
+                element: change(element),
             },
-            Prop::And(a, b) => Prop::And(
-                Box::new(Self::specialize_types(a, variables, holes)),
-                Box::new(Self::specialize_types(b, variables, holes)),
-            ),
-            Prop::Or(a, b) => Prop::Or(
-                Box::new(Self::specialize_types(a, variables, holes)),
-                Box::new(Self::specialize_types(b, variables, holes)),
-            ),
-            Prop::Not(p) => Prop::Not(Box::new(Self::specialize_types(p, variables, holes))),
-            Prop::Implies(a, b) => Prop::Implies(
-                Box::new(Self::specialize_types(a, variables, holes)),
-                Box::new(Self::specialize_types(b, variables, holes)),
-            ),
-            Prop::Iff(a, b) => Prop::Iff(
-                Box::new(Self::specialize_types(a, variables, holes)),
-                Box::new(Self::specialize_types(b, variables, holes)),
-            ),
+            Prop::And(a, b) => {
+                Prop::And(Box::new(a.map_types(change)), Box::new(b.map_types(change)))
+            }
+            Prop::Or(a, b) => {
+                Prop::Or(Box::new(a.map_types(change)), Box::new(b.map_types(change)))
+            }
+            Prop::Not(p) => Prop::Not(Box::new(p.map_types(change))),
+            Prop::Implies(a, b) => {
+                Prop::Implies(Box::new(a.map_types(change)), Box::new(b.map_types(change)))
+            }
+            Prop::Iff(a, b) => {
+                Prop::Iff(Box::new(a.map_types(change)), Box::new(b.map_types(change)))
+            }
             Prop::True => Prop::True,
             Prop::False => Prop::False,
-            Prop::Atom(term) => Prop::Atom(specialize_term_types(term, variables, holes)),
+            Prop::Atom(term) => Prop::Atom(map_term_types(term, change)),
         }
     }
 }
 
-/// Replaces theorem type variables in the types that term forms carry. Only the
-/// proof-set forms store a `Type`; the rest recurse so a nested builder is
-/// found too.
-fn specialize_term_types(term: &Term, variables: &Holes, holes: &Holes) -> Term {
-    let specialize = |t: &Term| specialize_term_types(t, variables, holes);
+fn specialize_term_types(term: &Term, types: &Holes) -> Term {
+    map_term_types(term, &mut |ty| instantiate(ty, types))
+}
+
+/// Changes the types that term forms carry.
+fn map_term_types(term: &Term, change: &mut dyn FnMut(&Type) -> Type) -> Term {
     match term {
         Term::Var(_) | Term::Nat(_) | Term::Int(_) | Term::Bool(_) => term.clone(),
         Term::Ctor { ty, case, args } => Term::Ctor {
             ty: ty.clone(),
             case: case.clone(),
-            args: args.iter().map(specialize).collect(),
+            args: args.iter().map(|t| map_term_types(t, change)).collect(),
         },
         Term::Call {
             function,
@@ -975,44 +983,47 @@ fn specialize_term_types(term: &Term, variables: &Holes, holes: &Holes) -> Term 
         } => Term::Call {
             function: function.clone(),
             name: name.clone(),
-            args: args.iter().map(specialize).collect(),
-            dispatch: dispatch.clone(),
+            args: args.iter().map(|t| map_term_types(t, change)).collect(),
+            dispatch: dispatch.as_ref().map(|ty| Box::new(change(ty))),
         },
         Term::Opaque { name, args } => Term::Opaque {
             name: name.clone(),
-            args: args.iter().map(specialize).collect(),
+            args: args.iter().map(|t| map_term_types(t, change)).collect(),
         },
-        Term::Op(op, args) => Term::Op(op.clone(), args.iter().map(specialize).collect()),
+        Term::Op(op, args) => Term::Op(
+            op.clone(),
+            args.iter().map(|t| map_term_types(t, change)).collect(),
+        ),
         Term::If(c, a, b) => Term::If(
-            Box::new(specialize(c)),
-            Box::new(specialize(a)),
-            Box::new(specialize(b)),
+            Box::new(map_term_types(c, change)),
+            Box::new(map_term_types(a, change)),
+            Box::new(map_term_types(b, change)),
         ),
         Term::Match(value, arms) => Term::Match(
-            Box::new(specialize(value)),
+            Box::new(map_term_types(value, change)),
             arms.iter()
-                .map(|(pat, body)| (pat.clone(), specialize(body)))
+                .map(|(pat, body)| (pat.clone(), map_term_types(body, change)))
                 .collect(),
         ),
         Term::App(function, args) => Term::App(
-            Box::new(specialize(function)),
-            args.iter().map(specialize).collect(),
+            Box::new(map_term_types(function, change)),
+            args.iter().map(|t| map_term_types(t, change)).collect(),
         ),
         Term::Lam(params, body) => Term::Lam(
             params
                 .iter()
-                .map(|(name, ty)| (name.clone(), settle(&instantiate(ty, variables), holes)))
+                .map(|(name, ty)| (name.clone(), change(ty)))
                 .collect(),
-            Box::new(specialize(body)),
+            Box::new(map_term_types(body, change)),
         ),
-        Term::Prop(prop) => Term::Prop(Box::new(Prop::specialize_types(prop, variables, holes))),
+        Term::Prop(prop) => Term::Prop(Box::new(prop.map_types(change))),
         Term::FamilyUnion { set, element } => Term::FamilyUnion {
-            set: Box::new(specialize(set)),
-            element: settle(&instantiate(element, variables), holes),
+            set: Box::new(map_term_types(set, change)),
+            element: change(element),
         },
         Term::FamilyInter { set, element } => Term::FamilyInter {
-            set: Box::new(specialize(set)),
-            element: settle(&instantiate(element, variables), holes),
+            set: Box::new(map_term_types(set, change)),
+            element: change(element),
         },
         Term::Builder {
             name,
@@ -1020,10 +1031,12 @@ fn specialize_term_types(term: &Term, variables: &Holes, holes: &Holes) -> Term 
             body,
         } => Term::Builder {
             name: name.clone(),
-            element: settle(&instantiate(element, variables), holes),
-            body: Box::new(Prop::specialize_types(body, variables, holes)),
+            element: change(element),
+            body: Box::new(body.map_types(change)),
         },
-        Term::Finite(elements) => Term::Finite(elements.iter().map(specialize).collect()),
+        Term::Finite(elements) => {
+            Term::Finite(elements.iter().map(|t| map_term_types(t, change)).collect())
+        }
     }
 }
 
@@ -1586,7 +1599,6 @@ impl Reducer<'_> {
                     Term::Op(op.clone(), args)
                 }
             }
-            Term::Prop(prop) => Term::Prop(Box::new(self.nf_prop(prop))),
             Term::App(function, args) => {
                 let function = self.whnf(function);
                 if let Term::Lam(params, body) = function {
@@ -1656,13 +1668,9 @@ impl Reducer<'_> {
         match pat {
             Pat::Any => Some(Some(BTreeMap::new())),
             Pat::Bind(name) => Some(Some(BTreeMap::from([(name.clone(), value.clone())]))),
-            Pat::Lit(lit) => {
-                let value = self.whnf(value);
-                if !is_value(&value) {
-                    return None;
-                }
-                Some((&value == lit).then(BTreeMap::new))
-            }
+            Pat::Lit(lit) => self
+                .literal(lit, value)
+                .map(|matches| matches.then(BTreeMap::new)),
             Pat::Alt(pats) => {
                 let mut unknown = false;
                 for pat in pats {
@@ -1711,6 +1719,31 @@ impl Reducer<'_> {
                 }
                 Some(Some(map))
             }
+        }
+    }
+
+    /// Whether a value is this literal. `Succ(k)` is a value whose number is not
+    /// known, so a Nat literal is compared one constructor at a time.
+    fn literal(&mut self, literal: &Term, value: &Term) -> Option<bool> {
+        let mut value = self.whnf(value);
+        let mut literal = literal.clone();
+        loop {
+            value = match (&literal, value) {
+                (Term::Nat(a), Term::Nat(b)) => return Some(*a == b),
+                (Term::Int(a), Term::Int(b)) => return Some(*a == b),
+                (Term::Bool(a), Term::Bool(b)) => return Some(*a == b),
+                (Term::Nat(n), Term::Ctor { ty, case, mut args }) if ty == "Nat" => {
+                    let Some(inner) = args.pop().filter(|_| case == "Succ") else {
+                        return Some(*n == 0);
+                    };
+                    let Some(below) = n.checked_sub(1) else {
+                        return Some(false);
+                    };
+                    literal = Term::Nat(below);
+                    self.whnf(&inner)
+                }
+                _ => return None,
+            };
         }
     }
 
@@ -1778,6 +1811,39 @@ impl Reducer<'_> {
             },
             Term::Finite(elements) => Term::Finite(elements.iter().map(|e| self.nf(e)).collect()),
             Term::Prop(prop) => Term::Prop(Box::new(self.nf_prop(&prop))),
+            other => other,
+        }
+    }
+
+    /// A predicate call as its body, with the arguments as they were written.
+    /// Reducing them here could drop `n - 1` before anything checks that it has
+    /// a value.
+    fn open_predicate(&mut self, term: &Term) -> Prop {
+        match self.whnf(term) {
+            Term::Prop(body) => self.open_predicates(*body),
+            other => Prop::Atom(other),
+        }
+    }
+
+    fn open_predicates(&mut self, prop: Prop) -> Prop {
+        let mut open = |p: Box<Prop>| Box::new(self.open_predicates(*p));
+        match prop {
+            Prop::Atom(term) => self.open_predicate(&term),
+            Prop::And(a, b) => Prop::And(open(a), open(b)),
+            Prop::Or(a, b) => Prop::Or(open(a), open(b)),
+            Prop::Not(p) => Prop::Not(open(p)),
+            Prop::Implies(a, b) => Prop::Implies(open(a), open(b)),
+            Prop::Iff(a, b) => Prop::Iff(open(a), open(b)),
+            Prop::Forall { name, ty, body } => Prop::Forall {
+                name,
+                ty,
+                body: open(body),
+            },
+            Prop::Exists { name, ty, body } => Prop::Exists {
+                name,
+                ty,
+                body: open(body),
+            },
             other => other,
         }
     }
@@ -2609,6 +2675,8 @@ pub(crate) struct Kernel<'a> {
     /// `Succ`, `+` and `*` cannot fail there (REVIEW 2.8).
     total_math: BTreeSet<DeclarationId>,
     fresh: usize,
+    /// Counts the types a proof names only because nothing determined them.
+    unknown_types: std::cell::Cell<usize>,
     warnings: Vec<Diagnostic>,
     /// Goal snapshots while an editor asks for the live proof state.
     tactic_states: Vec<crate::proof::tactics::StepState>,
@@ -2671,6 +2739,7 @@ impl<'a> Kernel<'a> {
             total: BTreeSet::new(),
             total_math: BTreeSet::new(),
             fresh: 0,
+            unknown_types: std::cell::Cell::new(0),
             warnings: vec![],
             tactic_states: vec![],
             record_tactics: false,
@@ -5872,7 +5941,10 @@ fn total_functions(functions: &Table<Definition>, math: bool) -> BTreeSet<Declar
                     "<" | "<=" | ">" | ">=" | "==" | "!=" | "&&" | "||" | "!" | "seq"
                 ) || op.starts_with("$list.")
                     || op.starts_with("$option.")
-                    || math && (matches!(op.as_str(), "+" | "*") || op == "-" && args.len() == 1))
+                    || math && (matches!(op.as_str(), "+" | "*") || op == "-" && args.len() == 1)
+                    || math
+                        && matches!(op.as_str(), "/" | "%")
+                        && matches!(args[1], Term::Nat(1..) | Term::Int(..=-1 | 1..)))
                     && all(args)
             }
             Term::If(c, a, b) => {
@@ -5953,17 +6025,29 @@ fn structural(span: &DeclarationId, params: &[String], body: &Term) -> Result<()
                 };
                 for (pat, body) in arms {
                     let mut inner = smaller.clone();
-                    if let (Some(index), Pat::Ctor(..)) = (origin, pat) {
-                        let mut bound = BTreeSet::new();
-                        pat.binders(&mut bound);
-                        for name in bound {
+                    let mut bound = BTreeSet::new();
+                    pat.binders(&mut bound);
+                    for name in bound {
+                        inner.remove(&name);
+                        if let (Some(index), Pat::Ctor(..)) = (origin, pat) {
                             inner.insert(name, index);
                         }
                     }
                     walk(body, span, params, &inner, candidates);
                 }
             }
-            // A call inside a lambda, a proposition or a set is still a call.
+            // A lambda's parameters are new values, whatever their names.
+            Term::Lam(bound, body) => {
+                let hidden = |name: &String| bound.iter().any(|(other, _)| other == name);
+                let params = params
+                    .iter()
+                    .map(|p| if hidden(p) { String::new() } else { p.clone() })
+                    .collect::<Vec<_>>();
+                let mut inner = smaller.clone();
+                inner.retain(|name, _| !hidden(name));
+                walk(body, span, &params, &inner, candidates);
+            }
+            // A call inside a proposition or a set is still a call.
             _ => t.each_child(&mut |child| walk(child, span, params, smaller, candidates)),
         }
     }
@@ -6157,6 +6241,15 @@ impl Kernel<'_> {
         }
     }
 
+    /// Unfolds a goal's head for a tactic. `n - 1 ∈ {x : Nat | true}` unfolds to
+    /// `true`, so the parts that unfolding drops must have values first.
+    fn open_goal(&mut self, goal: &Prop, ctx: &Context, span: Span) -> Found<Prop> {
+        if matches!(goal, Prop::Mem(..) | Prop::Subset { .. }) {
+            self.defined_prop(goal, ctx, span)?;
+        }
+        Ok(self.unfold_head(goal))
+    }
+
     fn decide(&mut self, p: &Prop) -> Option<bool> {
         let mut reducer = self.reducer();
         let result = reducer.decide(p);
@@ -6253,18 +6346,13 @@ impl Kernel<'_> {
             // quantifier or connective, not an opaque atom. An `opaque`
             // predicate keeps its arguments as written, so `rw` can still
             // rewrite inside them.
-            let reduced = if matches!(term, Term::Opaque { .. }) {
-                term
-            } else {
-                let mut reducer = self.reducer();
-                let reduced = reducer.nf(&term);
-                self.fresh = reducer.fresh;
-                reduced
-            };
-            return Ok(match reduced {
-                Term::Prop(prop) => *prop,
-                other => Prop::Atom(other),
-            });
+            if matches!(term, Term::Opaque { .. }) {
+                return Ok(Prop::Atom(term));
+            }
+            let mut reducer = self.reducer();
+            let opened = reducer.open_predicate(&term);
+            self.fresh = reducer.fresh;
+            return Ok(opened);
         }
         self.holds(node, scope)
     }
@@ -6358,7 +6446,11 @@ impl Kernel<'_> {
         Ok(Prop::Subset {
             left,
             right,
-            element: left_args[0].clone(),
+            element: self.fixed_type(if left_args[0].any(&mut generic::undetermined) {
+                &right_args[0]
+            } else {
+                &left_args[0]
+            }),
         })
     }
 
@@ -7895,10 +7987,11 @@ impl Kernel<'_> {
                     } => {
                         let variable = self.new_variable(&name, ctx, goal, current);
                         let mut inner_ctx = ctx.clone();
-                        inner_ctx.scope =
-                            inner_ctx
-                                .scope
-                                .with(&name, Term::Var(variable.clone()), ty.clone());
+                        inner_ctx.scope = inner_ctx.scope.with(
+                            &name,
+                            Term::Var(variable.clone()),
+                            self.fixed_type(ty),
+                        );
                         let mut map = BTreeMap::new();
                         map.insert(bound.clone(), Term::Var(variable));
                         let mut fresh = self.fresh;
@@ -8126,7 +8219,7 @@ impl Kernel<'_> {
         match items {
             [only] => self.prove(only, goal, ctx, current),
             [first, rest @ ..] => {
-                let target = self.unfold_head(goal);
+                let target = self.open_goal(goal, ctx, span)?;
                 let Prop::And(a, b) = &target else {
                     return fail(
                         span,
@@ -8199,6 +8292,7 @@ impl Kernel<'_> {
                                     if unify_prop(&premise_key, &actual_key, &holes, &mut binding)
                                         && let Some(witness) = binding.get(&name).cloned()
                                         && compatible(&ty, &self.term_type(&witness, ctx))
+                                        && self.usable_value(&witness, ctx, arg.span).is_ok()
                                     {
                                         let map = BTreeMap::from([(name, witness)]);
                                         let mut fresh = self.fresh;
@@ -8916,23 +9010,17 @@ impl Kernel<'_> {
         // Capture-avoiding: a theorem parameter named like a law's binder must
         // not rewrite that binder, or `hAssoc` at `a := inv(a)` changes the
         // quantified law instead of instantiating it.
-        let mut substitute = |p: &Prop| p.subst_prop(&map, &mut fresh);
+        let types = self.applied_types(&variables, &holes);
+        let mut substitute = |p: &Prop| p.specialize_types(&types).subst_prop(&map, &mut fresh);
         let requires = theorem
             .requires
             .iter()
-            .map(|(n, p)| {
-                (
-                    n.clone(),
-                    Prop::specialize_types(&substitute(p), &variables, &holes),
-                )
-            })
+            .map(|(n, p)| (n.clone(), substitute(p)))
             .collect::<Vec<_>>();
-        let statement = Prop::specialize_types(&substitute(&theorem.statement), &variables, &holes);
+        let statement = substitute(&theorem.statement);
         self.fresh = fresh;
         for (hname, needed) in requires {
-            let known = ctx.hyps.clone().iter().any(|(_, h)| self.same(h, &needed));
-            if !known && self.decide(&needed) != Some(true) && !self.known_fact(&needed, ctx, span)
-            {
+            if !self.holds_here(&needed, ctx, span) {
                 return fail(
                     span,
                     "E_PROOF_ASSUMPTION",

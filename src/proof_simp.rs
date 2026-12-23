@@ -83,14 +83,14 @@ impl Kernel<'_> {
                 || ctx.hyps.iter().any(|(_, fact)| self.same(fact, &rewritten))
                 || matches!(&rewritten, Prop::Eq(a, b) if self.same(&Prop::Eq(a.clone(), a.clone()), &Prop::Eq(a.clone(), b.clone())))
             {
-                return self.defined_prop(&rewritten, &ctx, node.span);
+                return self.defined_prop(goal, &ctx, node.span);
             }
             // Membership of a compound set is kept written in the goal. Unfold
             // its head so simp can close goals such as `a ∈ {a}` without a
             // separate tactic.
             for _ in 0..8 {
                 if self.closes_set_simple(&rewritten) {
-                    return self.defined_prop(&rewritten, &ctx, node.span);
+                    return self.defined_prop(goal, &ctx, node.span);
                 }
                 let unfolded = self.unfold_head(&rewritten);
                 if unfolded == rewritten {
@@ -559,30 +559,29 @@ impl Kernel<'_> {
             if !unify_prop(left, prop, &holes, &mut map) {
                 continue;
             }
-            let instance = left.subst_prop(&map, &mut self.fresh);
-            if !self.same(&instance, prop) {
+            if !self.complete_class_arguments(&rule.theorem, &mut map) {
                 continue;
             }
-            if !self.complete_class_arguments(&rule.theorem, &mut map)
-                || !self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general)
-            {
+            let Some(types) = self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general) else {
+                continue;
+            };
+            let instance = left
+                .specialize_types(&types)
+                .subst_prop(&map, &mut self.fresh);
+            if !self.same(&instance, prop) {
                 continue;
             }
             let requires = rule
                 .theorem
                 .requires
                 .iter()
-                .map(|(_, p)| p.subst_prop(&map, &mut self.fresh))
+                .map(|(_, p)| p.specialize_types(&types).subst_prop(&map, &mut self.fresh))
                 .collect::<Vec<_>>();
-            if requires.iter().any(|p| {
-                !ctx.hyps.iter().any(|(_, h)| self.same(h, p))
-                    && self.decide(p) != Some(true)
-                    && !self.known_fact(p, ctx, span)
-            }) {
+            if requires.iter().any(|p| !self.holds_here(p, ctx, span)) {
                 continue;
             }
             let mut fresh = self.fresh;
-            let next = right.subst_prop(&map, &mut fresh);
+            let next = right.specialize_types(&types).subst_prop(&map, &mut fresh);
             self.fresh = fresh;
             if next != *prop {
                 if rule.theorem.trusted_smt {
@@ -702,25 +701,22 @@ impl Kernel<'_> {
             ) {
                 continue;
             }
-            if !self.complete_class_arguments(&rule.theorem, &mut map)
-                || !self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general)
-            {
+            if !self.complete_class_arguments(&rule.theorem, &mut map) {
                 continue;
             }
+            let Some(types) = self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general) else {
+                continue;
+            };
             let requires = rule
                 .theorem
                 .requires
                 .iter()
-                .map(|(_, p)| p.subst_prop(&map, &mut self.fresh))
+                .map(|(_, p)| p.specialize_types(&types).subst_prop(&map, &mut self.fresh))
                 .collect::<Vec<_>>();
-            if requires.iter().any(|p| {
-                !ctx.hyps.iter().any(|(_, h)| self.same(h, p))
-                    && self.decide(p) != Some(true)
-                    && !self.known_fact(p, ctx, span)
-            }) {
+            if requires.iter().any(|p| !self.holds_here(p, ctx, span)) {
                 continue;
             }
-            let next = rule.right.subst(&map, &mut self.fresh);
+            let next = specialize_term_types(&rule.right, &types).subst(&map, &mut self.fresh);
             if next != normal {
                 if rule.theorem.trusted_smt {
                     self.smt_trusted.set(true);
@@ -849,31 +845,30 @@ impl Kernel<'_> {
                 if !unify_prop(left, &prop, &holes, &mut map) {
                     continue;
                 }
-                let instance = left.subst_prop(&map, &mut self.fresh);
-                if !self.same(&instance, &prop) {
-                    continue;
-                }
                 if !self.complete_class_arguments(&rule.theorem, &mut map) {
                     continue;
                 }
-                if !self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general) {
+                let Some(types) = self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general)
+                else {
+                    continue;
+                };
+                let instance = left
+                    .specialize_types(&types)
+                    .subst_prop(&map, &mut self.fresh);
+                if !self.same(&instance, &prop) {
                     continue;
                 }
                 let requires = rule
                     .theorem
                     .requires
                     .iter()
-                    .map(|(_, p)| p.subst_prop(&map, &mut self.fresh))
+                    .map(|(_, p)| p.specialize_types(&types).subst_prop(&map, &mut self.fresh))
                     .collect::<Vec<_>>();
-                if requires.iter().any(|p| {
-                    !ctx.hyps.iter().any(|(_, h)| self.same(h, p))
-                        && self.decide(p) != Some(true)
-                        && !self.known_fact(p, ctx, span)
-                }) {
+                if requires.iter().any(|p| !self.holds_here(p, ctx, span)) {
                     continue;
                 }
                 let mut fresh = self.fresh;
-                let next = right.subst_prop(&map, &mut fresh);
+                let next = right.specialize_types(&types).subst_prop(&map, &mut fresh);
                 self.fresh = fresh;
                 if next != prop {
                     if rule.theorem.trusted_smt {
@@ -1079,33 +1074,34 @@ impl Kernel<'_> {
                 if !self.complete_class_arguments(&rule.theorem, &mut map) {
                     continue;
                 }
-                if !self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general) {
+                let Some(types) = self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general)
+                else {
                     continue;
-                }
+                };
                 let requires = rule
                     .theorem
                     .requires
                     .iter()
-                    .map(|(_, p)| p.subst_prop(&map, &mut self.fresh))
+                    .map(|(_, p)| p.specialize_types(&types).subst_prop(&map, &mut self.fresh))
                     .collect::<Vec<_>>();
-                if requires.iter().any(|p| {
-                    !ctx.hyps.iter().any(|(_, h)| self.same(h, p))
-                        && self.decide(p) != Some(true)
-                        && !self.known_fact(p, ctx, span)
-                }) {
+                if requires.iter().any(|p| !self.holds_here(p, ctx, span)) {
                     continue;
                 }
                 for (name, _) in &rule.theorem.params {
                     self.defined_term(&map[name], ctx, span)?;
                 }
-                let fact = rule.theorem.statement.subst_prop(&map, &mut self.fresh);
+                let fact = rule
+                    .theorem
+                    .statement
+                    .specialize_types(&types)
+                    .subst_prop(&map, &mut self.fresh);
                 if !ctx.hyps.iter().any(|(_, p)| p == &fact) {
                     if rule.theorem.trusted_smt {
                         self.smt_trusted.set(true);
                     }
                     ctx.hyps.push((String::new(), fact));
                 }
-                let next = rule.right.subst(&map, &mut self.fresh);
+                let next = specialize_term_types(&rule.right, &types).subst(&map, &mut self.fresh);
                 if next != term {
                     if rule.theorem.trusted_smt {
                         self.smt_trusted.set(true);

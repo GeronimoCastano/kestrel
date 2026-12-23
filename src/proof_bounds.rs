@@ -50,65 +50,28 @@ impl Kernel<'_> {
             .collect()
     }
 
-    /// Whether each value has the type its hole asks for. All holes are matched
-    /// together, so one type variable stands for one type. `general` marks a
-    /// theorem, which holds for every type; a hypothesis speaks only about the
-    /// type variables its own theorem fixed.
-    pub(super) fn holes_fit(
-        &self,
-        holes: &BTreeMap<String, Type>,
-        general: bool,
-        values: &BTreeMap<String, Term>,
-        ctx: &Context,
-    ) -> bool {
-        let mut names = vec![];
-        if general {
-            holes
-                .values()
-                .for_each(|ty| generic::variables(ty, &mut names));
-        }
-        let variables = names
-            .into_iter()
-            .map(|name| {
-                let hole = Type::Parameter(format!("?hole:{name}"));
-                (name, hole)
-            })
-            .collect();
-        let mut found = Holes::new();
-        holes.iter().all(|(name, ty)| {
-            values.get(name).is_some_and(|value| {
-                unify(
-                    &instantiate(ty, &variables),
-                    &self.term_type(value, ctx),
-                    &mut found,
-                )
-            })
-        })
-    }
-
-    /// A rewrite's value substitution must also satisfy its type requirements.
+    /// The types a theorem's variables take when its parameters have these
+    /// values, or nothing when a value has the wrong type or a trait bound is
+    /// not established. All parameters are matched together, so one variable
+    /// stands for one type. `general` marks a theorem, which holds for every
+    /// type; a hypothesis speaks only about the variables its own theorem fixed.
     pub(super) fn rewrite_bounds(
         &self,
         theorem: &Theorem,
         map: &BTreeMap<String, Term>,
         ctx: &Context,
         general: bool,
-    ) -> bool {
-        let params = theorem.params.iter().cloned().collect();
-        if !self.holes_fit(&params, general, map, ctx) {
-            return false;
-        }
-        if theorem.bounds.is_empty() {
-            return true;
-        }
+    ) -> Option<Holes> {
         let constraints = Self::theorem_constraints(theorem);
         let mut names = vec![];
-        for (_, ty) in &theorem.params {
-            generic::variables(ty, &mut names);
-        }
-        for (ty, bound) in &constraints {
-            generic::variables(ty, &mut names);
-            generic::variables(bound, &mut names);
+        if general {
+            for (_, ty) in &theorem.params {
+                generic::variables(ty, &mut names);
+            }
+            for (ty, bound) in &constraints {
+                generic::variables(ty, &mut names);
+                generic::variables(bound, &mut names);
+            }
         }
         let variables = names
             .into_iter()
@@ -116,18 +79,12 @@ impl Kernel<'_> {
                 let hole = Type::Parameter(format!("?bound:{name}"));
                 (name, hole)
             })
-            .collect();
+            .collect::<Holes>();
         let mut holes = Holes::new();
         for (name, ty) in &theorem.params {
-            let Some(term) = map.get(name) else {
-                return false;
-            };
-            if !unify(
-                &instantiate(ty, &variables),
-                &self.term_type(term, ctx),
-                &mut holes,
-            ) {
-                return false;
+            let found = self.term_type(map.get(name)?, ctx);
+            if !unify(&instantiate(ty, &variables), &found, &mut holes) {
+                return None;
             }
         }
         self.check_bounds(
@@ -137,6 +94,7 @@ impl Kernel<'_> {
             &ctx.scope,
             Span::default(),
         )
-        .is_ok()
+        .ok()?;
+        Some(self.applied_types(&variables, &holes))
     }
 }
