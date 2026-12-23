@@ -2698,6 +2698,23 @@ pub fn emit_c(program: &Program) -> Result<String, String> {
     emit(program, false)
 }
 
+/// picohttpparser as one piece of C, for the server in std.http. Its functions get names of
+/// their own, so a program can also link another copy.
+fn http_parser() -> String {
+    let mut text = String::new();
+    for name in [
+        "phr_parse_request",
+        "phr_parse_response",
+        "phr_parse_headers",
+        "phr_decode_chunked",
+        "phr_decode_chunked_is_in_data",
+    ] {
+        writeln!(text, "#define {name} k_{name}").unwrap();
+    }
+    let header = include_str!("picohttpparser.h");
+    text + &include_str!("picohttpparser.c").replace("#include \"picohttpparser.h\"\n", header)
+}
+
 fn emit(program: &Program, session: bool) -> Result<String, String> {
     let trace = (program.trace && !session).then(|| trace::Analysis::new(program));
     let python = !program.python_sites.is_empty();
@@ -2743,6 +2760,8 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         // no reference to libcurl or WinHTTP.
         if program.http_runtime {
             output.push_str(include_str!("http_runtime.c"));
+            output.push_str(&http_parser());
+            output.push_str(include_str!("http_server_runtime.c"));
         }
         if program.sql_runtime {
             if program.c_libraries.iter().any(|name| name == "sqlite3") {
@@ -2922,7 +2941,7 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         output.push_str("    k_trace_start();\n");
     }
     output.push_str(
-        "    k_platform_start();\n    k_platform_args(&argc, &argv);\n    k_overflow_guard();\n    k_program_path = argc > 0 ? argv[0] : \"\";\n",
+        "    k_platform_start();\n    k_platform_args(&argc, &argv);\n    k_overflow_guard();\n    k_program_path = argc > 0 ? argv[0] : \"\";\n    k_program_arguments = argv;\n",
     );
     // A test program's first argument selects the test; script arguments follow it.
     let first_argument = if program.tests {

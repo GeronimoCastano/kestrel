@@ -29,6 +29,12 @@ bumps the minor number.
 - `std.sql` reads and writes SQLite and PostgreSQL databases: `sql.connect(address)`, then
   `execute`, `query`, `transaction` and `migrate`. Tasks share one `Database`, which keeps a
   pool of connections.
+- `http.serve(8080, answer)` answers HTTP requests with a function from `Request` to
+  `Response or Error`. It limits the size and time of each request and finishes running ones
+  when the program is told to stop. With `processes = 4`, a crash in one process leaves the
+  others serving.
+- `http.Response` and `http.BytesResponse` have a default for `headers`, and `withHeader` adds
+  one safely.
 - A function parameter such as `work : Int -> T or Error` accepts a function that returns
   `Int or Error`. Before, only a function without an Error in its result matched.
 - When the system has no more threads, `spawn` of a function that can return an Error gives

@@ -207,6 +207,8 @@ for (const name of ['variance', 'stddev', 'covariance']) assert(statistics.inclu
 assert(labelsAfter('import std.random.{Rng}\nRng.').includes('seeded'));
 assert(labelsAfter('import std.random.{').includes('seed'));
 assert(labelsAfter('import std.random.{').includes('secureBytes'));
+assert(labelsAfter('import std.http\nhttp.').includes('serve'));
+for (const name of ['method', 'path', 'text', 'param', 'cookie']) assert(labelsAfter('import std.http\nfunction answer(q : Request) : Response or Error {\n    q.').includes(name), name);
 assert(labelsAfter('import std.sql\nsql.').includes('connect'));
 for (const name of ['execute', 'query', 'transaction', 'migrate', 'close']) assert(labelsAfter('import std.sql\nlet db := sql.connect("sqlite::memory:")?\ndb.').includes(name), name);
 assert(labelsAfter('import std.random\nrandom.Rng.').includes('seeded'));

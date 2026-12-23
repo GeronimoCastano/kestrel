@@ -895,6 +895,77 @@ fn std_sql_completes_its_functions_methods_and_columns() {
 }
 
 #[test]
+fn a_server_handler_completes_its_request_and_shows_its_types() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let head =
+        "import std.http\n\nfunction answer(q : Request) : Response or Error with Effects {\n";
+    for (id, (name, text, wanted)) in [
+        (
+            "server-module.kes",
+            "import std.http\n\nhttp.".to_owned(),
+            vec!["serve", "Request", "Response"],
+        ),
+        (
+            "server-request.kes",
+            format!("{head}    q.\n}}"),
+            vec![
+                "method", "path", "text", "param", "form", "cookie", "header",
+            ],
+        ),
+        (
+            "server-reply.kes",
+            format!("{head}    let reply := Response(200, \"ok\")\n    reply.\n}}"),
+            vec!["withHeader", "toBytes", "status"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uri = file_uri(&directory, name);
+        client.open(&uri, &text);
+        let at = text.rfind('.').unwrap() + 1;
+        let line = text[..at].matches('\n').count();
+        let character = text[..at].lines().last().unwrap().len();
+        let response = client.request(
+            id as u64 + 2,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character},
+            }),
+        );
+        let found = labels(&response);
+        for label in wanted {
+            assert!(
+                found.iter().any(|each| each == label),
+                "{name} `{label}`: {found:?}"
+            );
+        }
+    }
+    let uri = file_uri(&directory, "server-help.kes");
+    let text = format!("{head}    Response(200, \"ok\")\n}}\n\nhttp.serve(8080, ");
+    client.open(&uri, &text);
+    let help = client
+        .request(
+            9,
+            "textDocument/signatureHelp",
+            json!({"textDocument": {"uri": uri}, "position": {"line": 6, "character": 17}}),
+        )
+        .to_string();
+    assert!(
+        help.contains("answer : (Request) -> Response or Error with Effects"),
+        "{help}"
+    );
+    assert!(
+        help.contains("(Request) -> BytesResponse or Error"),
+        "{help}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn completion_after_an_index_or_a_call_lists_the_members_of_its_value() {
     let directory = root();
     let mut client = Client::start(directory.path());

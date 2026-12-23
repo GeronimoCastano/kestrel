@@ -138,6 +138,22 @@ let note := first.get("note")?
 assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(database, kestrel.parseDocument(database)).map(b => [b.name, b.type])), {
   db: 'Database', changed: 'Int', rows: 'List[Row]', first: 'Row', name: 'String', cents: 'Int', note: 'Option[String]'
 });
+// A handler's request keeps its types.
+const handler = `import std.http
+function answer(q : Request) : Response or Error with Effects {
+    let page := q.param("page")
+    let text := q.text()?
+    let path := q.path
+    let reply := Response(200, text)
+    let marked := reply.withHeader("X-A", "1")?
+    return marked
+}
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(handler, kestrel.parseDocument(handler)).map(b => [b.name, b.type])), {
+  page: 'Option[String]', text: 'String', path: 'String', reply: 'Response', marked: 'Response'
+});
+// The formatter breaks a long result after its `or`.
+assert.strictEqual(kestrel.parseDocument('function load(a : Int) : List[Int] or\n    Error with Effects {\n    return [a]\n}\n').functions[0].result, 'List[Int] or Error with Effects');
 // Text inside a block or raw string never reads as code, and an unclosed quote ends with its line.
 assert.strictEqual(kestrel.sanitize('a """x "y" {\n z""" b').trim().replace(/ +/g, ' '), 'a b');
 assert.strictEqual(kestrel.sanitize('r"\\" + b').trim().replace(/ +/g, ' '), 'r + b');

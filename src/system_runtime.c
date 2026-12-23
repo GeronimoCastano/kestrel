@@ -453,6 +453,7 @@ static K_UNUSED KString k_os_cwd(void) {
 /* The file name of the running program: argv[0] without its folders and without `.exe`. Empty
    until main sets it. */
 static const char *k_program_path = "";
+static K_UNUSED char *const *k_program_arguments;
 static K_UNUSED KString k_os_program(void) {
     const char *name = k_program_path;
     for (const char *at = k_program_path; *at; at++) {

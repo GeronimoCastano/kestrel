@@ -1231,7 +1231,11 @@ function callResult(name, args, model, scope, depth) {
     args, model, scope, depth,
     parameter => parameter.type
   );
-  if (!candidate) return '';
+  if (!candidate) {
+    // A standard library record without type arguments, such as http.Response.
+    const record = builtins.named(name).find(item => item.type && item.fields && builtins.available(item, model));
+    return record && !record.signature.includes('[') ? name : '';
+  }
   const result = finish(candidate, bindArguments(candidate, {}, args, model, scope, depth));
   if (result) return result;
   // If the matching overload cannot fix its generics, try the other entries in

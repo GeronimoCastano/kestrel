@@ -771,7 +771,9 @@ function parseReturnType(text, clean, from) {
   let j = i + 1;
   while (j < clean.length) {
     const current = clean[j];
-    if (depth === 0 && (current === '=' || current === '{' || current === '\n')) break;
+    if (depth === 0 && (current === '=' || current === '{')) break;
+    // The formatter wraps a long result after its `or`, so that line goes on.
+    if (depth === 0 && current === '\n' && !/\bor\s*$/.test(clean.slice(i + 1, j))) break;
     if (depth === 0 && /\b(requires|ensures)\b/.test(clean.slice(j, j + 10))) break;
     if (current === '(' || current === '[' || current === '{') depth += 1;
     else if (current === ')' || current === ']' || current === '}') {
@@ -780,7 +782,7 @@ function parseReturnType(text, clean, from) {
     }
     j += 1;
   }
-  return text.slice(i + 1, j).trim();
+  return text.slice(i + 1, j).replace(/\s*\n\s*/g, ' ').trim();
 }
 
 // The statement after a theorem's colon, up to its proof or its first

@@ -19,6 +19,40 @@ impl Emitter<'_> {
                     args[1], args[2], args[3], args[4], args[5]
                 ))
             }
+            // listen(host, port, maxBytes, timeoutMs) : Int or Error
+            "listen" => {
+                let (id, success, failure, _) = self.fallible_cases(result)?;
+                Ok(format!(
+                    "(({{ int64_t server_; KError error_; k_http_listen({}, &server_, &error_) ? k_aggregate_{id}_{success}(server_) : k_aggregate_{id}_{failure}(error_); }}))",
+                    args.join(", ")
+                ))
+            }
+            // supervise(host, port, processes, timeoutMs) : Bool or Error
+            "supervise" => {
+                let (id, success, failure, _) = self.fallible_cases(result)?;
+                Ok(format!(
+                    "(({{ KError error_; k_http_supervise({}, &error_) ? k_aggregate_{id}_{success}(true) : k_aggregate_{id}_{failure}(error_); }}))",
+                    args.join(", ")
+                ))
+            }
+            // next(server) : (connection, method, target, headers, body, address)
+            "next" => {
+                let Ty::Record(tuple) = result else {
+                    return Err("An HTTP server's request needs a tuple result".into());
+                };
+                Ok(format!(
+                    "(({{ KString method_, target_, headers_, body_, address_; int64_t connection_ = k_http_next({}, &method_, &target_, &headers_, &body_, &address_); k_aggregate_{tuple}_tuple(connection_, method_, target_, headers_, body_, address_); }}))",
+                    args[0]
+                ))
+            }
+            "reply" | "replyBytes" => Ok(format!(
+                "k_http_reply({}, {})",
+                args.join(", "),
+                operation == "reply"
+            )),
+            "isCopy" => Ok(format!("k_http_is_copy({})", args[0])),
+            "run" => Ok(format!("k_http_run({})", args[0])),
+            "close" => Ok(format!("k_http_close({})", args[0])),
             _ => Err(format!("Unsupported HTTP operation {operation}")),
         }
     }

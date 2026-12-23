@@ -12,13 +12,49 @@
 // A 404 or a 500 is a normal Response. An Error means that no reply arrived: a bad
 // URL, a host that does not resolve, a refused connection, a TLS failure, a timeout,
 // a body over maxBytes, a cancelled task, or a body that is not UTF-8 text.
+//
+// `http.serve(8080, answer)` is the other side: it answers requests with a function.
 
+import std.encoding
 import std.http.rt as rt
+import std.io
 
 // A reply. `headers` holds the response header lines, one `Name: value` per line,
 // joined by LF; `header` reads them without regard to case. A task returns this
 // record, so its fields are only numbers and text.
-public record Response(status : Int, body : String, headers : String)
+public record Response(status : Int, body : String, headers : String = "") {
+    // The same reply with one more header. Use it for a value that comes from a visitor: a line
+    // break in `value` is an Error here, and inside `headers` it would start another header.
+    public function withHeader(name : String, value : String) : Response or Error {
+        let line := headerLine(name, value)?
+        return Response(this.status, this.body, joinLines(this.headers, line))
+    }
+
+    // The same reply for a handler that returns BytesResponse.
+    public function toBytes() : BytesResponse or Error {
+        let headers := if headerIn(this.headers, "content-type").isSome() {
+            this.headers
+        } else {
+            joinLines(this.headers, "Content-Type: text/plain; charset=utf-8")
+        }
+        return BytesResponse(this.status, Bytes(this.body.bytes().toList())?, headers)
+    }
+}
+
+function joinLines(headers : String, line : String) : String =
+    if headers.isEmpty() then line else headers + "\n" + line
+
+function headerLine(name : String, value : String) : String or Error {
+    if !isToken(name) {
+        return Error(f"std.http: the header name {name} is not a valid token")
+    }
+    if hasControl(value) {
+        return Error(
+            f"std.http: the value of header {name} has a line break or a control character",
+        )
+    }
+    return name + ": " + value
+}
 
 // Whether a character may appear in a header name or a method: a printable ASCII
 // character that is not one of the separators of RFC 9110.
@@ -150,7 +186,12 @@ public function get(
 ) : Response or Error with Effects = request("GET", url, "", headers, timeoutMs, maxBytes)
 
 // The reply to `getBytes`: like Response, with a body that can hold any data.
-public record BytesResponse(status : Int, body : Bytes, headers : String)
+public record BytesResponse(status : Int, body : Bytes, headers : String = "") {
+    public function withHeader(name : String, value : String) : BytesResponse or Error {
+        let line := headerLine(name, value)?
+        return BytesResponse(this.status, this.body, joinLines(this.headers, line))
+    }
+}
 
 // A GET request whose reply can be any data, such as an image or an archive.
 public function getBytes(
@@ -200,4 +241,187 @@ function headerIn(lines : String, name : String) : Option[String] {
         }
     }
     return None
+}
+
+// A request that a visitor sent to `serve`. `path` starts with / and stays percent-encoded, so
+// a %2F inside a part cannot pass for a separator. `query` is the text after the ?. `address`
+// is the visitor's, or the proxy's when one stands in front.
+public record Request(
+    method : String,
+    path : String,
+    query : String = "",
+    headers : String = "",
+    body : Bytes = "".bytes(),
+    address : String = "",
+) {
+    // The body as text. A body that is not UTF-8 is an Error.
+    public function text() : String or Error = this.body.decodeUtf8()
+
+    public function header(name : String) : Option[String] = headerIn(this.headers, name)
+
+    // A value from the address: `param("page")` reads 2 from /orders?page=2.
+    public function param(name : String) : Option[String] = field(this.query, name)
+
+    // A value from a submitted form (application/x-www-form-urlencoded).
+    public function form(name : String) : Option[String] =
+        match this.text() { Error(_) => None, text => field(text, name) }
+
+    public function cookie(name : String) : Option[String] {
+        for (part in (this.header("cookie") ?? "").split(";")) {
+            let pair := part.trim()
+            if pair.startsWith(name + "=") {
+                return Some(pair.slice(name.length() + 1, pair.length()))
+            }
+        }
+        return None
+    }
+}
+
+// The first value of `name` in `a=1&b=2`. A value with a broken escape counts as absent.
+function field(text : String, name : String) : Option[String] {
+    for (part in text.split("&")) {
+        let at := part.index("=") ?? part.length()
+        if decodeField(part.slice(0, at)) == Some(name) {
+            return if at == part.length() then Some("")
+                else decodeField(part.slice(at + 1, part.length()))
+        }
+    }
+    return None
+}
+
+function decodeField(text : String) : Option[String] =
+    match encoding.percentDecode(text.replace("+", " "),) { Error(_) => None, value => Some(value) }
+
+// Answers requests with `answer` until the program gets a stop signal (Ctrl+C, or SIGTERM from
+// a host). Then it takes no new visitors, finishes the requests that have started and returns.
+//
+// `workers` handlers run at once. Waiting visitors take no worker. An Error from `answer` goes
+// to standard error and the visitor gets a plain 500. A runtime stop, such as an index out of
+// range, ends the process: with `processes` above 1, the others keep serving and a new process
+// takes its place.
+public function serve(
+    port : Int,
+    answer : Request -> Response or Error with Effects,
+    host : String = "127.0.0.1",
+    processes : Int = 1,
+    workers : Int = 64,
+    maxBytes : Int = 1048576,
+    timeoutMs : Int = 30000,
+) : void or Error with Effects {
+    checkServer(port, processes, workers, maxBytes, timeoutMs)?
+    if processes > 1 && !rt.isCopy(port) {
+        rt.supervise(host, port, processes, timeoutMs)?
+        return
+    }
+    let server := rt.listen(host, port, maxBytes, timeoutMs)?
+    scope {
+        for (_ in 0..workers) {
+            spawn work(server, answer)
+        }
+        rt.run(server)
+    }
+    rt.close(server)
+}
+
+// The same server for a handler whose replies can hold any data, such as images.
+public function serve(
+    port : Int,
+    answer : Request -> BytesResponse or Error with Effects,
+    host : String = "127.0.0.1",
+    processes : Int = 1,
+    workers : Int = 64,
+    maxBytes : Int = 1048576,
+    timeoutMs : Int = 30000,
+) : void or Error with Effects {
+    checkServer(port, processes, workers, maxBytes, timeoutMs)?
+    if processes > 1 && !rt.isCopy(port) {
+        rt.supervise(host, port, processes, timeoutMs)?
+        return
+    }
+    let server := rt.listen(host, port, maxBytes, timeoutMs)?
+    scope {
+        for (_ in 0..workers) {
+            spawn workBytes(server, answer)
+        }
+        rt.run(server)
+    }
+    rt.close(server)
+}
+
+function checkServer(
+    port : Int,
+    processes : Int,
+    workers : Int,
+    maxBytes : Int,
+    timeoutMs : Int,
+) : void or Error {
+    checkLimits(timeoutMs, maxBytes)?
+    if port < 1 || port > 65535 {
+        return Error(f"std.http: the port must be from 1 to 65535, not {port}")
+    }
+    if processes < 1 || processes > 256 {
+        return Error(f"std.http: processes must be from 1 to 256, not {processes}")
+    }
+    if workers < 1 || workers > 2000 {
+        return Error(f"std.http: workers must be from 1 to 2000, not {workers}")
+    }
+    return
+}
+
+function received(
+    method : String,
+    target : String,
+    headers : String,
+    body : Bytes,
+    address : String,
+) : Request {
+    let at := target.index("?") ?? target.length()
+    let query := if at == target.length() then "" else target.slice(at + 1, target.length())
+    return Request(method, target.slice(0, at), query, headers, body, address)
+}
+
+function work(server : Int, answer : Request -> Response or Error with Effects) : void with Effects {
+    while true {
+        let (connection, method, target, headers, body, address) := rt.next(server)
+        if connection == 0 {
+            return
+        }
+        let request := received(method, target, headers, body, address)
+        let problem := match answer(request) {
+            Error(e) => {
+                let _ := rt.reply(server, connection, 500, "", "Internal Server Error")
+                f"{e}"
+            },
+            reply => rt.reply(server, connection, reply.status, reply.headers, reply.body),
+        }
+        report(request, problem)
+    }
+}
+
+function workBytes(
+    server : Int,
+    answer : Request -> BytesResponse or Error with Effects,
+) : void with Effects {
+    while true {
+        let (connection, method, target, headers, body, address) := rt.next(server)
+        if connection == 0 {
+            return
+        }
+        let request := received(method, target, headers, body, address)
+        let problem := match answer(request) {
+            Error(e) => {
+                let _ := rt.reply(server, connection, 500, "", "Internal Server Error")
+                f"{e}"
+            },
+            reply => rt.replyBytes(server, connection, reply.status, reply.headers, reply.body),
+        }
+        report(request, problem)
+    }
+}
+
+// The query can hold a secret, so the message leaves it out.
+function report(request : Request, problem : String) : void with Effects {
+    if !problem.isEmpty() {
+        io.eprint(f"std.http: {request.method} {request.path}: {problem}")
+    }
 }

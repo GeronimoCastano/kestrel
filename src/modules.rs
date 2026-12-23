@@ -2206,6 +2206,46 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     fallible(Type::Tuple(vec![int(), Type::named("Bytes"), string()])),
                 ),
             );
+            // The server, run by http_server_runtime.c.
+            add(
+                "listen",
+                effectful(vec![string(), int(), int(), int()], fallible(int())),
+            );
+            add(
+                "supervise",
+                effectful(
+                    vec![string(), int(), int(), int()],
+                    fallible(Type::named("Bool")),
+                ),
+            );
+            add("isCopy", effectful(vec![int()], Type::named("Bool")));
+            add("run", effectful(vec![int()], Type::named("void")));
+            add("close", effectful(vec![int()], Type::named("void")));
+            add(
+                "next",
+                effectful(
+                    vec![int()],
+                    Type::Tuple(vec![
+                        int(),
+                        string(),
+                        string(),
+                        string(),
+                        Type::named("Bytes"),
+                        string(),
+                    ]),
+                ),
+            );
+            add(
+                "reply",
+                effectful(vec![int(), int(), int(), string(), string()], string()),
+            );
+            add(
+                "replyBytes",
+                effectful(
+                    vec![int(), int(), int(), string(), Type::named("Bytes")],
+                    string(),
+                ),
+            );
             env.names.insert("Bytes".into(), "Bytes".into());
         }
         // The databases behind std.sql, run by sql_runtime.c. src/sql.kes checks the

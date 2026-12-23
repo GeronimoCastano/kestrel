@@ -1,6 +1,9 @@
 # std.http
 
-HTTP and HTTPS requests. Each call returns the status, body and headers of the
+HTTP and HTTPS requests, and a server that answers them. The first half of this page is
+about sending requests; [`serve`](#a-server) is about answering them.
+
+Each call returns the status, body and headers of the
 reply, or an Error when no usable reply arrives. libcurl does the transfer on
 macOS and Linux. WinHTTP does it on Windows. The library loads on the first
 request, so a program that never imports `std.http` never loads it.
@@ -17,7 +20,7 @@ print(http.header(reply, "content-type") ?? "unknown")
 ## Response
 
 ```kestrel
-public record Response(status : Int, body : String, headers : String)
+public record Response(status : Int, body : String, headers : String = "")
 ```
 
 `status` is the HTTP status code. `body` is the reply body, which must be UTF-8
@@ -54,7 +57,7 @@ Sends a GET request whose reply can be any data, such as an image or an archive.
 takes the arguments of `get` and returns `BytesResponse or Error`.
 
 ```kestrel
-public record BytesResponse(status : Int, body : Bytes, headers : String)
+public record BytesResponse(status : Int, body : Bytes, headers : String = "")
 ```
 
 ```kestrel
@@ -167,3 +170,109 @@ still waiting for its reply ends when the reply starts or the time runs out.
 On macOS and Linux, the first request loads libcurl. If libcurl is missing, the
 Error says why. Install it with the system package manager or Homebrew. On
 Windows, the transfer uses WinHTTP, which ships with the operating system.
+
+## A server
+
+`http.serve(port, answer)` listens on `port` and calls `answer` for each request. The
+handler takes a `Request` and returns a `Response`, so a test can call it without a network.
+
+```kestrel
+import std.http
+import std.json
+
+record Order(book : String, copies : Int)
+
+function answer(q : Request) : Response or Error with Effects = match (q.method, q.path) {
+    ("GET", "/health") => Response(200, "ok"),
+    ("POST", "/orders") => {
+        let order : Order := json.decode(q.text()?)?
+        Response(201, json.encode(order), "Content-Type: application/json")
+    },
+    _ => match q.path.split("/") {
+        ["", "orders", id] => Response(200, f"order {id}"),
+        _ => Response(404, "Not found"),
+    },
+}
+
+http.serve(8080, answer)?
+```
+
+```kestrel
+serve(port : Int, answer : Request -> Response or Error with Effects, host : String = "127.0.0.1", processes : Int = 1, workers : Int = 64, maxBytes : Int = 1048576, timeoutMs : Int = 30000) : void or Error with Effects
+```
+
+| Argument | Meaning |
+|---|---|
+| `port` | The port, from 1 to 65535. |
+| `answer` | Your handler. It can also return `BytesResponse or Error`, for images and other data. |
+| `host` | The address to listen on. The default accepts programs on this computer only. `"0.0.0.0"` accepts every network. |
+| `processes` | How many copies of the program serve the port. See [Crashes and copies](#crashes-and-copies). |
+| `workers` | How many handlers run at once in each process. A visitor who waits or sends slowly takes none. |
+| `maxBytes` | The largest request body. A larger one gets a 413. |
+| `timeoutMs` | The time a visitor has to send a whole request, and then to read its reply. |
+
+`serve` returns after a stop signal: Ctrl+C, or the SIGTERM that a host sends before an
+update. It takes no new visitors, finishes the requests that have started and returns.
+
+### Request
+
+```kestrel
+public record Request(method : String, path : String, query : String = "", headers : String = "", body : Bytes = "".bytes(), address : String = "")
+```
+
+| Member | Gives |
+|---|---|
+| `q.text()` | The body as text, or an Error when it is not UTF-8. |
+| `q.param("page")` | `Some("2")` for `/orders?page=2`. |
+| `q.form("name")` | A field of a submitted HTML form. |
+| `q.header("Authorization")` | A header, without regard to case. |
+| `q.cookie("session")` | A cookie. |
+
+`path` stays percent-encoded: `/files/a%2Fb` has two parts, not three. Decode a part with
+`encoding.percentDecode`. A `HEAD` request reaches the handler as `GET`, and the visitor
+gets the headers without the body. `address` is the proxy's address when a proxy stands in
+front.
+
+### Response headers
+
+The last argument holds one `Name: value` line for each header. A reply without a
+Content-Type is `text/plain; charset=utf-8`, or `application/octet-stream` for bytes. The
+server writes `Content-Length`, `Date` and `Connection` itself.
+
+Put a value that comes from a visitor in with `withHeader`. It returns an Error for a line
+break, which would start another header:
+
+```kestrel
+Response(303, "").withHeader("Location", next)?
+```
+
+### Errors
+
+When the handler returns an Error, the visitor gets a plain 500 and the message goes to
+standard error, without the query. Send an expected problem as a `Response`, such as a 404.
+
+A malformed or ambiguous request gets a 400 and never reaches the handler. The server
+refuses a head above 32 KiB, more than 100 headers, two `Content-Length` headers, and
+`Content-Length` together with `Transfer-Encoding`.
+
+### Crashes and copies
+
+A runtime stop, such as a list index out of range, ends the whole process. With one
+process, that ends the server. With `processes = 4`, three keep serving while a new one
+replaces the fourth:
+
+```kestrel
+http.serve(8080, answer, processes = 4)?
+```
+
+Each copy runs the program from its first line, so work above `serve` happens once in each
+copy. Copies share no memory: keep sessions and counters in a database. The requests that
+were running in the stopped process get no reply. `processes` above 1 needs macOS or Linux.
+
+### On the internet
+
+`serve` speaks plain HTTP/1.1. Put a proxy or a host's load balancer in front for HTTPS, as
+with most application servers. Keep `host` at its default when the proxy runs on the same
+computer.
+
+One process holds up to 100,000 connections when the system allows that many open files.

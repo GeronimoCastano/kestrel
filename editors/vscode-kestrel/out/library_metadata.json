@@ -1581,7 +1581,7 @@
     },
     {
       "name": "fitTransform",
-      "signature": "PolynomialFeatures.fitTransform(X : DynTensor[double], bias : Bool) : DynTensor[\n        double\n    ]",
+      "signature": "PolynomialFeatures.fitTransform(X : DynTensor[double], bias : Bool) : DynTensor[ double ]",
       "parameters": [
         "X : DynTensor[double]",
         "bias : Bool"
@@ -6216,7 +6216,7 @@
     },
     {
       "name": "dropDuplicates",
-      "signature": "DataFrame.dropDuplicates(subset : List[String], keep : String) : DataFrame or",
+      "signature": "DataFrame.dropDuplicates(subset : List[String], keep : String) : DataFrame or Error",
       "parameters": [
         "subset : List[String]",
         "keep : String"
@@ -11597,7 +11597,7 @@
     },
     {
       "name": "plotFrame",
-      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or",
+      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -11618,7 +11618,7 @@
     },
     {
       "name": "plotFrame",
-      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or",
+      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -11639,7 +11639,7 @@
     },
     {
       "name": "barFrame",
-      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or",
+      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -11656,7 +11656,7 @@
     },
     {
       "name": "barFrame",
-      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or",
+      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -11673,7 +11673,7 @@
     },
     {
       "name": "barhFrame",
-      "signature": "Figure.barhFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, colors : List[String], labels : List[String]) : void or",
+      "signature": "Figure.barhFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, colors : List[String], labels : List[String]) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -11688,7 +11688,7 @@
     },
     {
       "name": "areaFrame",
-      "signature": "Figure.areaFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String], alpha : double) : void or",
+      "signature": "Figure.areaFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -11703,7 +11703,7 @@
     },
     {
       "name": "stepFrame",
-      "signature": "Figure.stepFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String]) : void or",
+      "signature": "Figure.stepFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String]) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -11717,7 +11717,7 @@
     },
     {
       "name": "scatterFrame",
-      "signature": "Figure.scatterFrame(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or",
+      "signature": "Figure.scatterFrame(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -11736,7 +11736,7 @@
     },
     {
       "name": "histFrame",
-      "signature": "Figure.histFrame(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or",
+      "signature": "Figure.histFrame(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -11754,7 +11754,7 @@
     },
     {
       "name": "histFrame",
-      "signature": "Figure.histFrame(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or",
+      "signature": "Figure.histFrame(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "column : String",
@@ -11772,7 +11772,7 @@
     },
     {
       "name": "boxFrame",
-      "signature": "Figure.boxFrame(frame : DataFrame, columns : List[String], labels : List[String], color : String, width : double) : void or",
+      "signature": "Figure.boxFrame(frame : DataFrame, columns : List[String], labels : List[String], color : String, width : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -11786,7 +11786,7 @@
     },
     {
       "name": "heatmapFrame",
-      "signature": "Figure.heatmapFrame(frame : DataFrame, columns : List[String], cmap : String, colorbar : Bool, colorbarLabel : String) : void or",
+      "signature": "Figure.heatmapFrame(frame : DataFrame, columns : List[String], cmap : String, colorbar : Bool, colorbarLabel : String) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -11800,7 +11800,7 @@
     },
     {
       "name": "pieFrame",
-      "signature": "Figure.pieFrame(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or",
+      "signature": "Figure.pieFrame(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "values : String",
@@ -11933,7 +11933,7 @@
     },
     {
       "name": "stackPlotFrame",
-      "signature": "Figure.stackPlotFrame(frame : DataFrame, x : String, y : List[String], labels : List[String], colors : List[String], alpha : double) : void or",
+      "signature": "Figure.stackPlotFrame(frame : DataFrame, x : String, y : List[String], labels : List[String], colors : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -12081,7 +12081,7 @@
     },
     {
       "name": "contourFrame",
-      "signature": "Figure.contourFrame(frame : DataFrame, columns : List[String], levels : Int, cmap : String, lineWidth : double, colorbar : Bool, colorbarLabel : String) : void or",
+      "signature": "Figure.contourFrame(frame : DataFrame, columns : List[String], levels : Int, cmap : String, lineWidth : double, colorbar : Bool, colorbarLabel : String) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -12134,7 +12134,7 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or",
+      "signature": "Figure.plot(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -12153,7 +12153,7 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or",
+      "signature": "Figure.plot(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -12172,7 +12172,7 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or",
+      "signature": "Figure.bar(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -12189,7 +12189,7 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or",
+      "signature": "Figure.bar(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -12206,7 +12206,7 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or",
+      "signature": "Figure.scatter(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
@@ -12225,7 +12225,7 @@
     },
     {
       "name": "hist",
-      "signature": "Figure.hist(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or",
+      "signature": "Figure.hist(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String]",
@@ -12243,7 +12243,7 @@
     },
     {
       "name": "hist",
-      "signature": "Figure.hist(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or",
+      "signature": "Figure.hist(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "column : String",
@@ -12261,7 +12261,7 @@
     },
     {
       "name": "pie",
-      "signature": "Figure.pie(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or",
+      "signature": "Figure.pie(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "values : String",
@@ -14055,7 +14055,7 @@
     },
     {
       "name": "of",
-      "signature": "Image.of(width : Int, height : Int, channels : Int, data : Bytes) : Image or",
+      "signature": "Image.of(width : Int, height : Int, channels : Int, data : Bytes) : Image or Error",
       "parameters": [
         "width : Int",
         "height : Int",
@@ -14797,6 +14797,25 @@
       "documentation": ""
     },
     {
+      "name": "withHeader",
+      "signature": "Response.withHeader(name : String, value : String) : Response or Error",
+      "parameters": [
+        "name : String",
+        "value : String"
+      ],
+      "module": "std.http",
+      "receiver": "Response",
+      "documentation": ""
+    },
+    {
+      "name": "toBytes",
+      "signature": "Response.toBytes() : BytesResponse or Error",
+      "parameters": [],
+      "module": "std.http",
+      "receiver": "Response",
+      "documentation": ""
+    },
+    {
       "name": "request",
       "signature": "std.http.request(method : String, url : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
       "parameters": [
@@ -14822,6 +14841,17 @@
       ],
       "module": "std.http",
       "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "withHeader",
+      "signature": "BytesResponse.withHeader(name : String, value : String) : BytesResponse or Error",
+      "parameters": [
+        "name : String",
+        "value : String"
+      ],
+      "module": "std.http",
+      "receiver": "BytesResponse",
       "documentation": ""
     },
     {
@@ -14875,6 +14905,86 @@
       "documentation": ""
     },
     {
+      "name": "text",
+      "signature": "Request.text() : String or Error",
+      "parameters": [],
+      "module": "std.http",
+      "receiver": "Request",
+      "documentation": ""
+    },
+    {
+      "name": "header",
+      "signature": "Request.header(name : String) : Option[String]",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.http",
+      "receiver": "Request",
+      "documentation": ""
+    },
+    {
+      "name": "param",
+      "signature": "Request.param(name : String) : Option[String]",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.http",
+      "receiver": "Request",
+      "documentation": ""
+    },
+    {
+      "name": "form",
+      "signature": "Request.form(name : String) : Option[String]",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.http",
+      "receiver": "Request",
+      "documentation": ""
+    },
+    {
+      "name": "cookie",
+      "signature": "Request.cookie(name : String) : Option[String]",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.http",
+      "receiver": "Request",
+      "documentation": ""
+    },
+    {
+      "name": "serve",
+      "signature": "std.http.serve(port : Int, answer : Request -> Response or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int) : void or Error with Effects",
+      "parameters": [
+        "port : Int",
+        "answer : Request -> Response or Error with Effects",
+        "host : String",
+        "processes : Int",
+        "workers : Int",
+        "maxBytes : Int",
+        "timeoutMs : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "serve",
+      "signature": "std.http.serve(port : Int, answer : Request -> BytesResponse or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int) : void or Error with Effects",
+      "parameters": [
+        "port : Int",
+        "answer : Request -> BytesResponse or Error with Effects",
+        "host : String",
+        "processes : Int",
+        "workers : Int",
+        "maxBytes : Int",
+        "timeoutMs : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "Response",
       "type": true,
       "module": "std.http",
@@ -14914,6 +15024,41 @@
         },
         {
           "name": "headers",
+          "type": "String"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Request",
+      "type": true,
+      "module": "std.http",
+      "gated": true,
+      "signature": "record Request",
+      "fields": [
+        {
+          "name": "method",
+          "type": "String"
+        },
+        {
+          "name": "path",
+          "type": "String"
+        },
+        {
+          "name": "query",
+          "type": "String"
+        },
+        {
+          "name": "headers",
+          "type": "String"
+        },
+        {
+          "name": "body",
+          "type": "Bytes"
+        },
+        {
+          "name": "address",
           "type": "String"
         }
       ],
@@ -15003,7 +15148,7 @@
     },
     {
       "name": "query",
-      "signature": "Database.query(sql : String, values : List[SqlValue]) : List[Row] or",
+      "signature": "Database.query(sql : String, values : List[SqlValue]) : List[Row] or Error with Effects",
       "parameters": [
         "sql : String",
         "values : List[SqlValue]"
@@ -15014,7 +15159,7 @@
     },
     {
       "name": "transaction",
-      "signature": "Database.transaction[T](work : Database -> T or Error with Effects) : T or",
+      "signature": "Database.transaction[T](work : Database -> T or Error with Effects) : T or Error with Effects",
       "parameters": [
         "work : Database -> T or Error with Effects"
       ],
@@ -15742,7 +15887,7 @@
     },
     {
       "name": "keep",
-      "signature": "Map[K, V].keep[K : Equals + Copy, V : Copy](test : (K, V) -> Bool) : Map[\n        K,\n        V,\n    ]",
+      "signature": "Map[K, V].keep[K : Equals + Copy, V : Copy](test : (K, V) -> Bool) : Map[ K, V, ]",
       "parameters": [
         "test : (K, V) -> Bool"
       ],
@@ -16863,12 +17008,14 @@
       "path": "std.http",
       "names": [
         "BytesResponse",
+        "Request",
         "Response",
         "get",
         "getBytes",
         "header",
         "post",
-        "request"
+        "request",
+        "serve"
       ]
     },
     {
