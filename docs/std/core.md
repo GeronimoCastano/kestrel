@@ -25,7 +25,7 @@ file. `import std.core` only makes the names explicit.
 | Type | Methods | Notes |
 |---|---|---|
 | `Stack[T]` | `push`, `pop`, `peek`, `size` | Last in, first out. |
-| `Queue[T]` | `enqueue`, `dequeue`, `first`, `size` | First in, first out. |
+| `Queue[T]` | `enqueue`, `dequeue`, `first` | First in, first out. |
 | `Deque[T]` | `pushFront`, `pushBack`, `popFront`, `popBack`, `size`, `isEmpty` | Both ends. |
 | `MinHeap[T]` | `push`, `pop`, `peek`, `size` | The smallest value comes out first. |
 | `MaxHeap[T]` | `push`, `pop`, `peek`, `size` | The largest first. |
