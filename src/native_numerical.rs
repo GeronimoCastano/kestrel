@@ -15,6 +15,9 @@ impl Emitter<'_> {
         if let Some(operation) = operation.strip_prefix("sql.rt.") {
             return self.sql_rhs(operation, atoms, result, at);
         }
+        if let Some(operation) = operation.strip_prefix("redis.rt.") {
+            return self.redis_rhs(operation, atoms, result, at);
+        }
         let args = atoms.iter().map(|a| self.atom(a)).collect::<Vec<_>>();
         let tensor = |i: usize| format!("&({}value)", self.through(&atoms[i]));
         let field = |i: usize, name: &str| -> Result<String, String> {
@@ -418,6 +421,7 @@ impl Emitter<'_> {
 include!("native_image.rs");
 include!("native_http.rs");
 include!("native_sql.rs");
+include!("native_redis.rs");
 impl Emitter<'_> {
     /// The layout of a `List[double]` atom, when the atom is one.
     fn list_layout(&self, atom: &Atom) -> Option<usize> {

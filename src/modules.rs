@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 32] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -277,6 +277,11 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 31] = [
     ),
     ("std.http", "kestrel_std_http.kes", include_str!("http.kes")),
     ("std.sql", "kestrel_std_sql.kes", include_str!("sql.kes")),
+    (
+        "std.redis",
+        "kestrel_std_redis.kes",
+        include_str!("redis.kes"),
+    ),
 ];
 
 /// Checked results of the standard modules, kept for the life of the process.
@@ -2319,6 +2324,40 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     ])),
                 ),
             );
+        }
+        // Redis behind std.redis, run by redis_runtime.c. A reply comes as one letter and one
+        // text for each part, and src/redis.kes builds the Reply.
+        "std.redis.rt" => {
+            let string = || Type::named("String");
+            let int = || Type::named("Int");
+            let words = || Type::applied("List", vec![string()]);
+            let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            let reply = || fallible(Type::Tuple(vec![string(), words()]));
+            // open(host, port, tls, user, password, database, connections, timeoutMs)
+            add(
+                "open",
+                effectful(
+                    vec![
+                        string(),
+                        int(),
+                        Type::named("Bool"),
+                        string(),
+                        string(),
+                        int(),
+                        int(),
+                        int(),
+                    ],
+                    fallible(int()),
+                ),
+            );
+            add("close", effectful(vec![int()], Type::named("void")));
+            add("run", effectful(vec![int(), words()], reply()));
+            add(
+                "subscribe",
+                effectful(vec![int(), words()], fallible(int())),
+            );
+            add("receive", effectful(vec![int()], reply()));
+            add("unsubscribe", effectful(vec![int()], Type::named("void")));
         }
         // The PNG codec behind std.image: pixel bytes and a shape in, pixels back.
         "std.image.rt" => {

@@ -15402,6 +15402,209 @@
       "documentation": ""
     },
     {
+      "name": "isNull",
+      "signature": "Reply.isNull() : Bool",
+      "parameters": [],
+      "module": "std.redis",
+      "receiver": "Reply",
+      "documentation": ""
+    },
+    {
+      "name": "string",
+      "signature": "Reply.string() : String or Error",
+      "parameters": [],
+      "module": "std.redis",
+      "receiver": "Reply",
+      "documentation": ""
+    },
+    {
+      "name": "int",
+      "signature": "Reply.int() : Int or Error",
+      "parameters": [],
+      "module": "std.redis",
+      "receiver": "Reply",
+      "documentation": ""
+    },
+    {
+      "name": "list",
+      "signature": "Reply.list() : List[Reply] or Error",
+      "parameters": [],
+      "module": "std.redis",
+      "receiver": "Reply",
+      "documentation": ""
+    },
+    {
+      "name": "command",
+      "signature": "Redis.command(words : List[String]) : Reply or Error with Effects",
+      "parameters": [
+        "words : List[String]"
+      ],
+      "module": "std.redis",
+      "receiver": "Redis",
+      "documentation": ""
+    },
+    {
+      "name": "get",
+      "signature": "Redis.get(key : String) : Option[String] or Error with Effects",
+      "parameters": [
+        "key : String"
+      ],
+      "module": "std.redis",
+      "receiver": "Redis",
+      "documentation": ""
+    },
+    {
+      "name": "set",
+      "signature": "Redis.set(key : String, value : String, seconds : Int) : void or Error with Effects",
+      "parameters": [
+        "key : String",
+        "value : String",
+        "seconds : Int"
+      ],
+      "module": "std.redis",
+      "receiver": "Redis",
+      "documentation": ""
+    },
+    {
+      "name": "delete",
+      "signature": "Redis.delete(key : String) : Bool or Error with Effects",
+      "parameters": [
+        "key : String"
+      ],
+      "module": "std.redis",
+      "receiver": "Redis",
+      "documentation": ""
+    },
+    {
+      "name": "publish",
+      "signature": "Redis.publish(channel : String, message : String) : Int or Error with Effects",
+      "parameters": [
+        "channel : String",
+        "message : String"
+      ],
+      "module": "std.redis",
+      "receiver": "Redis",
+      "documentation": ""
+    },
+    {
+      "name": "subscribe",
+      "signature": "Redis.subscribe(channels : List[String]) : Subscription or Error with Effects",
+      "parameters": [
+        "channels : List[String]"
+      ],
+      "module": "std.redis",
+      "receiver": "Redis",
+      "documentation": ""
+    },
+    {
+      "name": "close",
+      "signature": "Redis.close() : void with Effects",
+      "parameters": [],
+      "module": "std.redis",
+      "receiver": "Redis",
+      "documentation": ""
+    },
+    {
+      "name": "receive",
+      "signature": "Subscription.receive() : Message or Error with Effects",
+      "parameters": [],
+      "module": "std.redis",
+      "receiver": "Subscription",
+      "documentation": ""
+    },
+    {
+      "name": "close",
+      "signature": "Subscription.close() : void with Effects",
+      "parameters": [],
+      "module": "std.redis",
+      "receiver": "Subscription",
+      "documentation": ""
+    },
+    {
+      "name": "connect",
+      "signature": "std.redis.connect(address : String, connections : Int, timeoutMs : Int) : Redis or Error with Effects",
+      "parameters": [
+        "address : String",
+        "connections : Int",
+        "timeoutMs : Int"
+      ],
+      "module": "std.redis",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "Reply",
+      "type": true,
+      "module": "std.redis",
+      "gated": true,
+      "signature": "record Reply",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "String"
+        },
+        {
+          "name": "value",
+          "type": "String"
+        },
+        {
+          "name": "items",
+          "type": "List[Reply]"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Redis",
+      "type": true,
+      "module": "std.redis",
+      "gated": true,
+      "signature": "record Redis",
+      "fields": [
+        {
+          "name": "id",
+          "type": "Int"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Message",
+      "type": true,
+      "module": "std.redis",
+      "gated": true,
+      "signature": "record Message",
+      "fields": [
+        {
+          "name": "channel",
+          "type": "String"
+        },
+        {
+          "name": "text",
+          "type": "String"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Subscription",
+      "type": true,
+      "module": "std.redis",
+      "gated": true,
+      "signature": "record Subscription",
+      "fields": [
+        {
+          "name": "id",
+          "type": "Int"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "setAt",
       "signature": "MutableIndexable.setAt(key : Key, value : Item) : void",
       "parameters": [
@@ -17176,6 +17379,16 @@
         "Database",
         "Row",
         "SqlValue",
+        "connect"
+      ]
+    },
+    {
+      "path": "std.redis",
+      "names": [
+        "Message",
+        "Redis",
+        "Reply",
+        "Subscription",
         "connect"
       ]
     },

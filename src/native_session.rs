@@ -584,6 +584,7 @@ impl Runtime {
             &super::http_parser(),
             include_str!("http_server_runtime.c"),
             include_str!("sql_runtime.c"),
+            include_str!("redis_runtime.c"),
         ]
         .join("\n");
         let (header, body) = runtime_parts(&source, cfg!(windows));

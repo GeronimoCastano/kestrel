@@ -528,6 +528,8 @@ pub struct Program {
     pub http_runtime: bool,
     /// The program imports std.sql, so its C includes the database runtime.
     pub sql_runtime: bool,
+    /// The program imports std.redis, so its C includes the Redis runtime.
+    pub redis_runtime: bool,
     /// Emit the call trace that a runtime stop prints after its message. Off by default,
     /// so a plain build's C carries no trace code.
     pub trace: bool,
@@ -1142,6 +1144,10 @@ fn lower_inner(
             .modules
             .iter()
             .any(|module| module.parsed.source.name == "std.sql"),
+        redis_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.redis"),
     };
     prepare_tail_calls(&mut program, project)?;
     Ok(program)
@@ -13856,8 +13862,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.native_type(&Type::named("std.core.RuntimeError"), node)?;
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
-            // The databases sit behind std.sql.rt, and run in sql_runtime.c.
-            if name.starts_with("std.sql.rt.") {
+            // The databases sit behind std.sql.rt and std.redis.rt, and run in sql_runtime.c
+            // and redis_runtime.c.
+            if name.starts_with("std.sql.rt.") || name.starts_with("std.redis.rt.") {
                 self.native_type(&Type::named("std.core.RuntimeError"), node)?;
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }

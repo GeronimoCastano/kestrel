@@ -772,8 +772,11 @@
       "path": "std.http",
       "names": [
         "BytesResponse",
+        "Live",
+        "LiveMessages",
         "Request",
         "Response",
+        "connect",
         "get",
         "getBytes",
         "header",
@@ -788,6 +791,16 @@
         "Database",
         "Row",
         "SqlValue",
+        "connect"
+      ]
+    },
+    {
+      "path": "std.redis",
+      "names": [
+        "Message",
+        "Redis",
+        "Reply",
+        "Subscription",
         "connect"
       ]
     },
@@ -3434,6 +3447,54 @@
       "module": "std.http"
     },
     {
+      "name": "serve",
+      "signature": "std.http.serve(port : Int, answer : Request -> Response or Error with Effects, live : Live -> void or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int, lives : Int, origins : List[String]) : void or Error with Effects",
+      "parameters": [
+        "port : Int",
+        "answer : Request -> Response or Error with Effects",
+        "live : Live -> void or Error with Effects",
+        "host : String",
+        "processes : Int",
+        "workers : Int",
+        "maxBytes : Int",
+        "timeoutMs : Int",
+        "lives : Int",
+        "origins : List[String]"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "serve",
+      "signature": "std.http.serve(port : Int, answer : Request -> BytesResponse or Error with Effects, live : Live -> void or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int, lives : Int, origins : List[String]) : void or Error with Effects",
+      "parameters": [
+        "port : Int",
+        "answer : Request -> BytesResponse or Error with Effects",
+        "live : Live -> void or Error with Effects",
+        "host : String",
+        "processes : Int",
+        "workers : Int",
+        "maxBytes : Int",
+        "timeoutMs : Int",
+        "lives : Int",
+        "origins : List[String]"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "connect",
+      "signature": "std.http.connect(url : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Live or Error with Effects",
+      "parameters": [
+        "url : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
       "name": "connect",
       "signature": "std.sql.connect(address : String, connections : Int, timeoutMs : Int) : Database or Error with Effects",
       "parameters": [
@@ -3443,6 +3504,17 @@
       ],
       "documentation": "",
       "module": "std.sql"
+    },
+    {
+      "name": "connect",
+      "signature": "std.redis.connect(address : String, connections : Int, timeoutMs : Int) : Redis or Error with Effects",
+      "parameters": [
+        "address : String",
+        "connections : Int",
+        "timeoutMs : Int"
+      ],
+      "documentation": "",
+      "module": "std.redis"
     },
     {
       "name": "readFile",
@@ -24564,6 +24636,80 @@
         "module": "std.http"
       }
     ],
+    "Live": [
+      {
+        "name": "send",
+        "receiver": "Live",
+        "signature": "Live.send(text : String) : void or Error with Effects",
+        "parameters": [
+          "text : String"
+        ],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
+        "name": "send",
+        "receiver": "Live",
+        "signature": "Live.send(data : Bytes) : void or Error with Effects",
+        "parameters": [
+          "data : Bytes"
+        ],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
+        "name": "receive",
+        "receiver": "Live",
+        "signature": "Live.receive() : Option[String] with Effects",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
+        "name": "receiveBytes",
+        "receiver": "Live",
+        "signature": "Live.receiveBytes() : Option[Bytes] with Effects",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
+        "name": "close",
+        "receiver": "Live",
+        "signature": "Live.close(reason : String) : void with Effects",
+        "parameters": [
+          "reason : String"
+        ],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
+        "name": "problem",
+        "receiver": "Live",
+        "signature": "Live.problem() : Option[String] with Effects",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
+        "name": "items",
+        "receiver": "Live",
+        "signature": "Live.items() : LiveMessages",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.http"
+      }
+    ],
+    "LiveMessages": [
+      {
+        "name": "next",
+        "receiver": "LiveMessages",
+        "signature": "LiveMessages.next() : Option[String] with Effects",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.http"
+      }
+    ],
     "Row": [
       {
         "name": "get",
@@ -24686,6 +24832,131 @@
         "parameters": [],
         "documentation": "",
         "module": "std.sql"
+      }
+    ],
+    "Reply": [
+      {
+        "name": "isNull",
+        "receiver": "Reply",
+        "signature": "Reply.isNull() : Bool",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "string",
+        "receiver": "Reply",
+        "signature": "Reply.string() : String or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "int",
+        "receiver": "Reply",
+        "signature": "Reply.int() : Int or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "list",
+        "receiver": "Reply",
+        "signature": "Reply.list() : List[Reply] or Error",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.redis"
+      }
+    ],
+    "Redis": [
+      {
+        "name": "command",
+        "receiver": "Redis",
+        "signature": "Redis.command(words : List[String]) : Reply or Error with Effects",
+        "parameters": [
+          "words : List[String]"
+        ],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "get",
+        "receiver": "Redis",
+        "signature": "Redis.get(key : String) : Option[String] or Error with Effects",
+        "parameters": [
+          "key : String"
+        ],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "set",
+        "receiver": "Redis",
+        "signature": "Redis.set(key : String, value : String, seconds : Int) : void or Error with Effects",
+        "parameters": [
+          "key : String",
+          "value : String",
+          "seconds : Int"
+        ],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "delete",
+        "receiver": "Redis",
+        "signature": "Redis.delete(key : String) : Bool or Error with Effects",
+        "parameters": [
+          "key : String"
+        ],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "publish",
+        "receiver": "Redis",
+        "signature": "Redis.publish(channel : String, message : String) : Int or Error with Effects",
+        "parameters": [
+          "channel : String",
+          "message : String"
+        ],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "subscribe",
+        "receiver": "Redis",
+        "signature": "Redis.subscribe(channels : List[String]) : Subscription or Error with Effects",
+        "parameters": [
+          "channels : List[String]"
+        ],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "close",
+        "receiver": "Redis",
+        "signature": "Redis.close() : void with Effects",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.redis"
+      }
+    ],
+    "Subscription": [
+      {
+        "name": "receive",
+        "receiver": "Subscription",
+        "signature": "Subscription.receive() : Message or Error with Effects",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.redis"
+      },
+      {
+        "name": "close",
+        "receiver": "Subscription",
+        "signature": "Subscription.close() : void with Effects",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.redis"
       }
     ],
     "MutableIndexable": [

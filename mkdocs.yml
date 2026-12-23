@@ -127,6 +127,7 @@ nav:
           - std.process: std/process.md
           - std.http: std/http.md
           - std.sql: std/sql.md
+          - std.redis: std/redis.md
           - std.term: std/term.md
           - std.python: std/python.md
           - std.c: std/c.md

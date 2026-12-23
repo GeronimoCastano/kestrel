@@ -846,11 +846,12 @@ fn hover_on_an_http_call_shows_its_signature() {
 }
 
 #[test]
-fn std_sql_completes_its_functions_methods_and_columns() {
+fn std_sql_and_std_redis_complete_their_functions_and_methods() {
     let directory = root();
     let mut client = Client::start(directory.path());
     client.initialize();
     let head = "import std.sql\n\nlet db := sql.connect(\"sqlite::memory:\")?\n";
+    let store = "import std.redis\n\nlet cache := redis.connect(\"redis://127.0.0.1:6379\")?\n";
     for (id, (name, text, wanted)) in [
         (
             "sql-module.kes",
@@ -866,6 +867,21 @@ fn std_sql_completes_its_functions_methods_and_columns() {
             "sql-row.kes",
             format!("{head}let row := db.query(\"SELECT 1 AS n\")?[0]\nrow."),
             vec!["text", "int", "real", "bool", "bytes", "get", "isNull"],
+        ),
+        (
+            "redis-module.kes",
+            "import std.redis\n\nredis.".to_owned(),
+            vec!["connect"],
+        ),
+        (
+            "redis-store.kes",
+            format!("{store}cache."),
+            vec!["get", "set", "delete", "command", "publish", "subscribe"],
+        ),
+        (
+            "redis-reply.kes",
+            format!("{store}let reply := cache.command([\"PING\"])?\nreply."),
+            vec!["string", "int", "list", "isNull"],
         ),
     ]
     .into_iter()

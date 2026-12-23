@@ -2770,6 +2770,9 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
             }
             output.push_str(include_str!("sql_runtime.c"));
         }
+        if program.redis_runtime {
+            output.push_str(include_str!("redis_runtime.c"));
+        }
     }
     for header in &program.c_headers {
         writeln!(output, "#include \"{header}\"").unwrap();

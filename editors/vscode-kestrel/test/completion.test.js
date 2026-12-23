@@ -212,6 +212,8 @@ for (const name of ['method', 'path', 'text', 'param', 'cookie']) assert(labelsA
 for (const name of ['send', 'receive', 'close', 'problem', 'request']) assert(labelsAfter('import std.http\nfunction room(live : Live) : void or Error with Effects {\n    live.').includes(name), name);
 assert(labelsAfter('import std.sql\nsql.').includes('connect'));
 for (const name of ['execute', 'query', 'transaction', 'migrate', 'close']) assert(labelsAfter('import std.sql\nlet db := sql.connect("sqlite::memory:")?\ndb.').includes(name), name);
+assert(labelsAfter('import std.redis\nredis.').includes('connect'));
+for (const name of ['get', 'set', 'delete', 'command', 'publish', 'subscribe', 'close']) assert(labelsAfter('import std.redis\nlet cache := redis.connect("redis://127.0.0.1")?\ncache.').includes(name), name);
 assert(labelsAfter('import std.random\nrandom.Rng.').includes('seeded'));
 assert(labelsAfter('import std.numeric.linalg\nlet A := Tensor.ones((3, 2))\nlet factor := linalg.qr(A)\nfactor.').includes('q'));
 assert(labelsAfter('import std.numeric.linalg\nlinalg.pinv(Tensor.ones((2, 2)), ').includes('rcond'));
