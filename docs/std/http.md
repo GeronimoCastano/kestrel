@@ -122,7 +122,8 @@ for those that carry credentials, described below.
   replies. A compressed body fails the UTF-8 check and returns an Error.
 - There is no cookie jar. Client certificates and streamed bodies are not
   supported.
-- A response header value that is not UTF-8 is read as Latin-1.
+- A response header value that is not UTF-8 is read as Latin-1. On Windows the
+  system replaces the bytes that are not UTF-8 with `U+FFFD` first.
 
 ## Concurrency
 

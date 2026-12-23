@@ -1,7 +1,7 @@
 //! Call traces after a runtime stop: the "called from" lines, the window that keeps the
 //! innermost and outermost calls, and the flags that turn traces on and off.
 
-use kestrel::native::TemporaryDirectory;
+use kestrel::{native::TemporaryDirectory, paths::CanonicalPath};
 use std::{
     fs,
     path::Path,
@@ -129,7 +129,8 @@ fn kestrel(folder: &Path, args: &[&str]) -> Output {
 /// Standard error as lines. The folder prefix that the compiler prints is removed, and runs
 /// of spaces are collapsed, so the column padding of the trace does not matter.
 fn error_lines(output: &Output, folder: &Path) -> Vec<String> {
-    let prefix = format!("{}/", folder.canonicalize().unwrap().display());
+    let folder = folder.canonical().unwrap();
+    let prefix = format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR);
     String::from_utf8_lossy(&output.stderr)
         .lines()
         .map(|line| {

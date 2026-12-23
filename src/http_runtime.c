@@ -132,6 +132,13 @@ static bool k_http_name_is(const char *name, size_t length, const char *expected
     return true;
 }
 
+/* Whether `text` names a scheme of its own, such as `ftp:`, so it is not relative. */
+static bool k_http_has_scheme(const char *text) {
+    if (!((*text >= 'a' && *text <= 'z') || (*text >= 'A' && *text <= 'Z'))) return false;
+    size_t length = strcspn(text, ":/?#");
+    return text[length] == ':';
+}
+
 static bool k_http_is_https(const char *url) { return k_http_starts(url, "https://"); }
 
 static bool k_http_is_web(const char *url) { return k_http_starts(url, "http://") || k_http_is_https(url); }
@@ -263,7 +270,8 @@ static bool k_http_sendable(const KHttpHop *hop, const char *name, size_t name_l
    which does not resolve the target itself: an absolute URL, a network-path
    reference, an absolute path, or a path relative to the base's directory. */
 static char *k_http_resolve(const char *base, const char *location) {
-    if (k_http_is_web(location)) return k_http_copy_text(location, strlen(location));
+    /* A URL of any scheme stays as it is, so the caller can refuse one that is not http. */
+    if (k_http_has_scheme(location)) return k_http_copy_text(location, strlen(location));
     const char *scheme_end = strstr(base, "://");
     const char *authority = scheme_end ? scheme_end + 3 : base;
     const char *path = authority + strcspn(authority, "/?#");
@@ -273,6 +281,8 @@ static char *k_http_resolve(const char *base, const char *location) {
         k_http_text_add(&out, base, scheme_end ? (size_t)(scheme_end - base) + 1 : 0);
     } else if (location[0] == '/') {
         k_http_text_add(&out, base, (size_t)(path - base));
+    } else if (location[0] == '?') {
+        k_http_text_add(&out, base, (size_t)(query - base));
     } else {
         const char *slash = NULL;
         for (const char *p = path; p < query; p++)

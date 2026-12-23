@@ -437,9 +437,15 @@ print(http.header(reply, "x-good") ?? "none")
     );
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{err}");
+    // WinHTTP replaces bytes that are not UTF-8 before the program can read them.
+    let name = if cfg!(windows) {
+        "caf\u{fffd} \u{fffd}\u{fffd}"
+    } else {
+        "caf\u{e9} \u{ff}\u{fe}"
+    };
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "caf\u{e9} \u{ff}\u{fe}\n7\n\u{e9}\n"
+        format!("{name}\n7\n\u{e9}\n")
     );
 }
 

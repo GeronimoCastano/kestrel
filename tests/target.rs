@@ -466,11 +466,7 @@ print(marker())
             );
         }
         let built = dir.path().join("main").exists() || dir.path().join("main.exe").exists();
-        assert_eq!(
-            built,
-            target.starts_with(std::env::consts::OS),
-            "{target} on this host"
-        );
+        assert!(!built, "--emit-c without -o links nothing for {target}");
         let _ = std::fs::remove_file(dir.path().join("main"));
         let _ = std::fs::remove_file(dir.path().join("main.exe"));
     }
