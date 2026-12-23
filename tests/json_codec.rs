@@ -493,3 +493,23 @@ fn an_unknown_argument_name_or_a_non_bool_flag_is_refused() {
         "{mistyped:?}"
     );
 }
+
+#[test]
+fn a_json_field_keeps_whatever_the_text_holds() {
+    let output = stdout(
+        r####"import std.json
+record Event(kind : String, data : json.Json, extra : Option[json.Json], many : List[json.Json])
+let text := "{\"kind\":\"a\",\"data\":{\"q\":[1,null]},\"many\":[1,\"b\",{\"c\":true}]}"
+let decoded : Event or Error := json.decode(text)
+let event := decoded?
+print(event.data)
+print(json.encode(event))
+let whole : json.Json or Error := json.decode("[1]")
+print(json.encode(whole?))
+"####,
+    );
+    assert_eq!(
+        output,
+        "JObject([(q, JArray([JNumber(1.0), JNull]))])\n{\"kind\":\"a\",\"data\":{\"q\":[1,null]},\"extra\":null,\"many\":[1,\"b\",{\"c\":true}]}\n[1]\n"
+    );
+}

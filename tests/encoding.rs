@@ -129,3 +129,53 @@ print(second.slice(0, 8) + second.slice(9, 13))
         "true\ntrue\n36\n7\n7\ntrue\n018bcfe56800\n018bcfe56801\n"
     );
 }
+
+#[test]
+fn encodings_take_bytes_as_well_as_text() {
+    let output = stdout(
+        r####"import std.encoding.{base64Encode, base64Decode, base64DecodeBytes, hexDecodeBytes, sha256, hmacSha256, crc32}
+import std.test.{assertTrue}
+let raw := Bytes([255, 254])?
+print(base64Encode(raw))
+print(base64Encode(raw, urlSafe = true))
+print(base64DecodeBytes("//4=")?.toHex())
+print(base64DecodeBytes("__4", urlSafe = true)?.toHex())
+print(base64DecodeBytes("__4=", urlSafe = true)?.toHex())
+print(base64Encode("Kestrel"))
+print(base64Decode("S2VzdHJlbA==")?)
+print(sha256(hexDecodeBytes("616263")?) == sha256("abc"))
+print(hmacSha256("key".bytes(), "text".bytes()) == hmacSha256("key", "text"))
+print(crc32("123456789".bytes()))
+for (length in 0..=7) {
+    let data := Bytes([(i * 37 + 200) % 256 for i in 0..length])?
+    assertTrue(base64DecodeBytes(base64Encode(data))?.toList() == data.toList())
+    assertTrue(base64DecodeBytes(base64Encode(data, urlSafe = true), urlSafe = true)?.toList() == data.toList())
+}
+"####,
+    );
+    assert_eq!(
+        output,
+        "//4=\n__4\nfffe\nfffe\nfffe\nS2VzdHJlbA==\nKestrel\ntrue\ntrue\n3421780262\n"
+    );
+}
+
+#[test]
+fn malformed_base64_is_refused() {
+    let output = stdout(
+        r####"import std.encoding.{base64DecodeBytes, base64Decode, hexDecodeBytes}
+for (bad in ["_-4=", "//4", "/", "/===", "====", "//5=", "a=bc"]) {
+    print(match base64DecodeBytes(bad) { Error(_) => "refused", _ => "read" })
+}
+print(match base64DecodeBytes("/w", urlSafe = true) { Error(_) => "refused", _ => "read" })
+print(match base64Decode("//4=") { Error(e) => f"{e}", _ => "read" })
+print(match hexDecodeBytes("0g") { Error(_) => "refused", _ => "read" })
+"####,
+    );
+    assert_eq!(
+        output,
+        format!(
+            "{}RuntimeError.Message(\"The decoded bytes are not valid UTF-8\")\nrefused\n",
+            "refused\n".repeat(8)
+        )
+    );
+}

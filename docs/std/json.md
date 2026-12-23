@@ -185,6 +185,20 @@ print(p.x + p.y)
 1
 ```
 
+A field of type `json.Json` keeps whatever the text holds there, so a program can
+read the rest later, once another field says what it is.
+
+```kestrel
+record Event(kind : String, data : json.Json)
+
+let event : Event or Error := json.decode("{\"kind\": \"ping\", \"data\": {\"n\": 1}}")
+print(json.encode(event?.data))
+```
+
+```text
+{"n":1}
+```
+
 ## The JSON form of each type
 
 | Kestrel type | JSON |
@@ -198,6 +212,7 @@ print(p.x + p.y)
 | `Map[String, T]` | an object |
 | a tuple | an array of its items |
 | a record | an object with one member per field |
+| `json.Json` | the value itself, for a field whose form is not known in advance |
 | an enum | the case name for a case without payloads, otherwise an object whose one key holds the payload array |
 
 ### Integers past the exact double range

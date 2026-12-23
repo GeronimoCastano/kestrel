@@ -579,9 +579,11 @@
       "path": "std.encoding",
       "names": [
         "base64Decode",
+        "base64DecodeBytes",
         "base64Encode",
         "crc32",
         "hexDecode",
+        "hexDecodeBytes",
         "hexEncode",
         "hmacSha256",
         "percentDecode",
@@ -641,6 +643,7 @@
         "formatDate",
         "fromUnix",
         "isLeapYear",
+        "localOffset",
         "now",
         "parse",
         "toUnix"
@@ -766,8 +769,10 @@
     {
       "path": "std.http",
       "names": [
+        "BytesResponse",
         "Response",
         "get",
+        "getBytes",
         "header",
         "post",
         "request"
@@ -2120,18 +2125,40 @@
     },
     {
       "name": "base64Encode",
-      "signature": "std.encoding.base64Encode(text : String) : String",
+      "signature": "std.encoding.base64Encode(data : Bytes, urlSafe : Bool) : String",
       "parameters": [
-        "text : String"
+        "data : Bytes",
+        "urlSafe : Bool"
+      ],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
+      "name": "base64Encode",
+      "signature": "std.encoding.base64Encode(text : String, urlSafe : Bool) : String",
+      "parameters": [
+        "text : String",
+        "urlSafe : Bool"
+      ],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
+      "name": "base64DecodeBytes",
+      "signature": "std.encoding.base64DecodeBytes(text : String, urlSafe : Bool) : Bytes or Error",
+      "parameters": [
+        "text : String",
+        "urlSafe : Bool"
       ],
       "documentation": "",
       "module": "std.encoding"
     },
     {
       "name": "base64Decode",
-      "signature": "std.encoding.base64Decode(text : String) : String or Error",
+      "signature": "std.encoding.base64Decode(text : String, urlSafe : Bool) : String or Error",
       "parameters": [
-        "text : String"
+        "text : String",
+        "urlSafe : Bool"
       ],
       "documentation": "",
       "module": "std.encoding"
@@ -2139,6 +2166,15 @@
     {
       "name": "hexEncode",
       "signature": "std.encoding.hexEncode(text : String) : String",
+      "parameters": [
+        "text : String"
+      ],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
+      "name": "hexDecodeBytes",
+      "signature": "std.encoding.hexDecodeBytes(text : String) : Bytes or Error",
       "parameters": [
         "text : String"
       ],
@@ -2174,6 +2210,15 @@
     },
     {
       "name": "crc32",
+      "signature": "std.encoding.crc32(data : Bytes) : Int",
+      "parameters": [
+        "data : Bytes"
+      ],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
+      "name": "crc32",
       "signature": "std.encoding.crc32(text : String) : Int",
       "parameters": [
         "text : String"
@@ -2183,9 +2228,28 @@
     },
     {
       "name": "sha256",
+      "signature": "std.encoding.sha256(data : Bytes) : String",
+      "parameters": [
+        "data : Bytes"
+      ],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
+      "name": "sha256",
       "signature": "std.encoding.sha256(text : String) : String",
       "parameters": [
         "text : String"
+      ],
+      "documentation": "",
+      "module": "std.encoding"
+    },
+    {
+      "name": "hmacSha256",
+      "signature": "std.encoding.hmacSha256(key : Bytes, message : Bytes) : String",
+      "parameters": [
+        "key : Bytes",
+        "message : Bytes"
       ],
       "documentation": "",
       "module": "std.encoding"
@@ -2464,6 +2528,15 @@
       "name": "now",
       "signature": "std.datetime.now() : DateTime with Effects",
       "parameters": [],
+      "documentation": "",
+      "module": "std.datetime"
+    },
+    {
+      "name": "localOffset",
+      "signature": "std.datetime.localOffset(seconds : Int) : Int with Effects",
+      "parameters": [
+        "seconds : Int"
+      ],
       "documentation": "",
       "module": "std.datetime"
     },
@@ -3227,6 +3300,18 @@
       "module": "std.http"
     },
     {
+      "name": "getBytes",
+      "signature": "std.http.getBytes(url : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : BytesResponse or Error with Effects",
+      "parameters": [
+        "url : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
       "name": "post",
       "signature": "std.http.post(url : String, body : String, contentType : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
       "parameters": [
@@ -3245,6 +3330,16 @@
       "signature": "std.http.header(reply : Response, name : String) : Option[String]",
       "parameters": [
         "reply : Response",
+        "name : String"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "header",
+      "signature": "std.http.header(reply : BytesResponse, name : String) : Option[String]",
+      "parameters": [
+        "reply : BytesResponse",
         "name : String"
       ],
       "documentation": "",

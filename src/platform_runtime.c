@@ -182,6 +182,45 @@ static int k_win_pthread_once(KWinOnce *once, void (*run)(void)) {
     return InitOnceExecuteOnce(once, k_win_once_entry, argument, NULL) ? 0 : EINVAL;
 }
 
+/* Text. Kestrel text is UTF-8, while the narrow Windows calls use the computer's old code
+   page and lose the characters it lacks. So this file calls the wide functions and converts. */
+static wchar_t *k_win_wide(const char *text) {
+    int needed = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+    wchar_t *wide = calloc((size_t)(needed > 0 ? needed : 1), sizeof *wide);
+    if (wide && needed > 0) MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, needed);
+    return wide;
+}
+static char *k_win_narrow(const wchar_t *wide) {
+    int needed = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+    char *text = calloc((size_t)(needed > 0 ? needed : 1), 1);
+    if (text && needed > 0) WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, needed, NULL, NULL);
+    return text;
+}
+/* The value stays valid until the same thread asks for another variable. */
+static char *k_win_getenv(const char *name) {
+    static _Thread_local char *value;
+    wchar_t *wide_name = k_win_wide(name);
+    wchar_t *wide = NULL;
+    DWORD length = 0;
+    free(value);
+    value = NULL;
+    if (!wide_name) return NULL;
+    /* The variable can grow between the two calls, so ask until the text fits. */
+    for (;;) {
+        SetLastError(ERROR_SUCCESS);
+        DWORD needed = GetEnvironmentVariableW(wide_name, wide, length);
+        if (!needed && GetLastError() != ERROR_SUCCESS) break;
+        if (needed < length) { value = k_win_narrow(wide); break; }
+        free(wide);
+        length = needed ? needed : 1;
+        wide = calloc(length, sizeof *wide);
+        if (!wide) break;
+    }
+    free(wide);
+    free(wide_name);
+    return value;
+}
+
 /* Shared libraries. LoadLibrary searches the program's folder and PATH. */
 #undef RTLD_LAZY
 #define RTLD_LAZY 1
@@ -192,13 +231,17 @@ static int k_win_pthread_once(KWinOnce *once, void (*run)(void)) {
 static char k_win_library_error[512];
 static void *k_win_dlopen(const char *name, int flags) {
     (void)flags;
-    HMODULE module = LoadLibraryA(name);
+    wchar_t *wide = k_win_wide(name);
+    HMODULE module = wide ? LoadLibraryW(wide) : NULL;
     if (!module) {
         DWORD code = GetLastError();
         DWORD length = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0,
             k_win_library_error, sizeof k_win_library_error, NULL);
+        /* The system writes this message in the old code page. */
+        for (DWORD i = 0; i < length; ++i) if ((unsigned char)k_win_library_error[i] > 126) k_win_library_error[i] = '?';
         if (!length) snprintf(k_win_library_error, sizeof k_win_library_error, "Windows error %lu", (unsigned long)code);
     }
+    free(wide);
     return (void *)module;
 }
 static void *k_win_dlsym(void *library, const char *name) {
@@ -211,8 +254,9 @@ static int k_win_dlclose(void *library) { return FreeLibrary((HMODULE)library) ?
 static const char *k_win_dlerror(void) { return k_win_library_error; }
 
 /* Directory listing. */
-struct k_win_dirent { char d_name[MAX_PATH]; };
-typedef struct { HANDLE find; WIN32_FIND_DATAA data; bool pending; struct k_win_dirent entry; } KWinDir;
+/* A UTF-16 unit takes at most three bytes of UTF-8. */
+struct k_win_dirent { char d_name[MAX_PATH * 3]; };
+typedef struct { HANDLE find; WIN32_FIND_DATAW data; bool pending; struct k_win_dirent entry; } KWinDir;
 static KWinDir *k_win_opendir(const char *name) {
     size_t length = strlen(name);
     char *pattern = malloc(length + 3);
@@ -224,23 +268,27 @@ static KWinDir *k_win_opendir(const char *name) {
     pattern[end] = 0;
     KWinDir *directory = calloc(1, sizeof *directory);
     if (!directory) { free(pattern); errno = ENOMEM; return NULL; }
-    directory->find = FindFirstFileA(pattern, &directory->data);
+    wchar_t *wide = k_win_wide(pattern);
     free(pattern);
+    if (!wide) { free(directory); errno = ENOMEM; return NULL; }
+    directory->find = FindFirstFileW(wide, &directory->data);
     if (directory->find == INVALID_HANDLE_VALUE) {
         DWORD code = GetLastError();
+        free(wide);
         free(directory);
         errno = code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ? ENOENT
             : code == ERROR_DIRECTORY ? ENOTDIR : EACCES;
         return NULL;
     }
+    free(wide);
     directory->pending = true;
     return directory;
 }
 static struct k_win_dirent *k_win_readdir(KWinDir *directory) {
-    if (!directory->pending && !FindNextFileA(directory->find, &directory->data)) return NULL;
+    if (!directory->pending && !FindNextFileW(directory->find, &directory->data)) return NULL;
     directory->pending = false;
-    strncpy(directory->entry.d_name, directory->data.cFileName, sizeof directory->entry.d_name - 1);
-    directory->entry.d_name[sizeof directory->entry.d_name - 1] = 0;
+    if (!WideCharToMultiByte(CP_UTF8, 0, directory->data.cFileName, -1, directory->entry.d_name,
+            (int)sizeof directory->entry.d_name, NULL, NULL)) directory->entry.d_name[0] = 0;
     return &directory->entry;
 }
 static int k_win_closedir(KWinDir *directory) {
@@ -372,8 +420,9 @@ static int k_win_nanosleep(const struct timespec *wait, struct timespec *rest) {
     }
 }
 
-/* The UCRT starts a program in the "C" locale and a Kestrel program never changes it,
-   so number formatting needs no per-thread locale switch. */
+/* k_platform_text sets only the character type of the locale, for UTF-8 file names, and
+   numbers keep the "C" locale the UCRT starts with. Number formatting needs no
+   per-thread locale switch. */
 typedef int KWinLocale;
 #undef LC_NUMERIC_MASK
 #define LC_NUMERIC_MASK 0
@@ -419,6 +468,8 @@ static KWinLocale k_win_uselocale(KWinLocale locale) { return locale; }
 #define pthread_cond_broadcast k_win_pthread_cond_broadcast
 #undef pthread_once
 #define pthread_once k_win_pthread_once
+#undef getenv
+#define getenv k_win_getenv
 #undef dlopen
 #define dlopen k_win_dlopen
 #undef dlsym

@@ -15534,12 +15534,25 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             // std.fs, std.io, std.time and the std.process functions run in the C runtime.
             if let Some(system) = name.strip_prefix("std.").filter(|system| {
-                ["fs.", "io.", "time.", "process.", "rx.", "bytes."]
-                    .iter()
-                    .any(|prefix| system.starts_with(prefix))
+                [
+                    "fs.",
+                    "io.",
+                    "time.",
+                    "datetime.rt.",
+                    "process.",
+                    "rx.",
+                    "bytes.",
+                ]
+                .iter()
+                .any(|prefix| system.starts_with(prefix))
                     && *system != "process.args"
             }) {
                 self.native_type(&Type::named("std.core.RuntimeError"), node)?;
+                // A command given as a List runs without a shell.
+                let system = match input {
+                    Ty::Record(_) if system == "process.run" => "process.runWords",
+                    _ => system,
+                };
                 let atoms = values.into_iter().map(|value| value.atom).collect();
                 return Ok(self.temporary(
                     result,

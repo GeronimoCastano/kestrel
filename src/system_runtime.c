@@ -399,9 +399,13 @@ static K_UNUSED bool k_fs_list_dir(KString path, KString **names, size_t *count,
 }
 static K_UNUSED bool k_fs_temp_dir(KString *path, KError *error) {
 #ifdef _WIN32
-    char folder[MAX_PATH + 1];
-    DWORD found = GetTempPathA(sizeof folder, folder);
-    if (!found || found > MAX_PATH) { *error = k_io_error("Cannot find the temporary folder"); return false; }
+    wchar_t wide[MAX_PATH + 1];
+    char folder[MAX_PATH * 3 + 1];
+    DWORD found = GetTempPathW(MAX_PATH + 1, wide);
+    if (!found || found > MAX_PATH || !WideCharToMultiByte(CP_UTF8, 0, wide, -1, folder, (int)sizeof folder, NULL, NULL)) {
+        *error = k_io_error("Cannot find the temporary folder");
+        return false;
+    }
     const char *base = folder;
 #else
     const char *base = getenv("TMPDIR");
@@ -426,18 +430,25 @@ static K_UNUSED void k_os_write(KString text, bool error_stream) {
         k_fatal("Cannot write output");
     funlockfile(stream);
 }
-static K_UNUSED bool k_os_env(KString name, KString *value) {
+/* 1 with a value, 0 when the variable is not set, and -1 when it holds bytes that are not text. */
+static K_UNUSED int k_os_env(KString name, KString *value, KError *error) {
     char *key = k_c_text(name);
     const char *found = getenv(key);
     free(key);
-    if (!found) return false;
+    if (!found) return 0;
+    if (!k_valid_utf8((KString){(char *)found, strlen(found), NULL})) {
+        *error = k_runtime_error(3, K_TEXT("The environment variable is not valid UTF-8 text"));
+        return -1;
+    }
     *value = k_string_bytes(found, strlen(found));
-    return true;
+    return 1;
 }
 static K_UNUSED KString k_os_cwd(void) {
     char buffer[4096];
     if (!getcwd(buffer, sizeof buffer)) return k_empty;
-    return k_string_bytes(buffer, strlen(buffer));
+    KString path = { buffer, strlen(buffer), NULL };
+    if (!k_valid_utf8(path)) k_fatal("The working directory's path is not valid UTF-8");
+    return k_string_bytes(buffer, path.length);
 }
 /* The file name of the running program: argv[0] without its folders and without `.exe`. Empty
    until main sets it. */
@@ -456,6 +467,47 @@ _Noreturn static K_UNUSED void k_os_exit(int64_t code) {
     fflush(stderr);
     exit((int)(code & 255));
 }
+/* A String always holds valid UTF-8, so a command that writes other bytes gives an error.
+   Many Windows programs write in the console's code page, so there those bytes are read
+   with that page. */
+static K_UNUSED bool k_os_output_text(KString bytes, KString *output, KError *error) {
+#ifdef _WIN32
+    if (!k_valid_utf8(bytes) && bytes.length <= INT_MAX) {
+        UINT page = GetConsoleOutputCP();
+        if (!page || page == CP_UTF8) page = GetOEMCP();
+        int units = MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, bytes.data, (int)bytes.length, NULL, 0);
+        wchar_t *wide = units > 0 ? calloc((size_t)units + 1, sizeof *wide) : NULL;
+        if (wide && MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, bytes.data, (int)bytes.length, wide, units) == units) {
+            int size = WideCharToMultiByte(CP_UTF8, 0, wide, units, NULL, 0, NULL, NULL);
+            char *text = size > 0 ? malloc((size_t)size) : NULL;
+            if (text && WideCharToMultiByte(CP_UTF8, 0, wide, units, text, size, NULL, NULL) == size) {
+                k_string_drop(&bytes);
+                bytes = k_string_bytes(text, (size_t)size);
+            }
+            free(text);
+        }
+        free(wide);
+    }
+#endif
+    if (!k_valid_utf8(bytes)) {
+        k_string_drop(&bytes);
+        *error = k_runtime_error(3, K_TEXT("The command's output is not valid UTF-8 text"));
+        return false;
+    }
+    *output = bytes;
+    return true;
+}
+/* Reads a pipe to its end. */
+static K_UNUSED KString k_os_drain(FILE *pipe) {
+    KTextBuilder b = {0};
+    char chunk[4096];
+    size_t count;
+    while ((count = fread(chunk, 1, sizeof chunk, pipe)) > 0) {
+        KString piece = { chunk, count, NULL };
+        k_text_put_bytes(&b, piece, 0, count);
+    }
+    return k_text_finish(&b);
+}
 /* Runs a command through the system shell, sh or cmd.exe on Windows, and captures its
    standard output. */
 static K_UNUSED bool k_os_run(KString command, int64_t *status, KString *output, KError *error) {
@@ -464,20 +516,164 @@ static K_UNUSED bool k_os_run(KString command, int64_t *status, KString *output,
     FILE *pipe = popen(text, "r");
     free(text);
     if (!pipe) { *error = k_io_error("Cannot run command"); return false; }
-    KTextBuilder b = {0};
-    char chunk[4096];
-    size_t count;
-    while ((count = fread(chunk, 1, sizeof chunk, pipe)) > 0) {
-        KString piece = { chunk, count, NULL };
-        k_text_put_bytes(&b, piece, 0, count);
-    }
+    KString bytes = k_os_drain(pipe);
     int code = pclose(pipe);
-    *output = k_text_finish(&b);
     *status = code == -1 ? -1 : WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code);
-    return true;
+    return k_os_output_text(bytes, output, error);
+}
+
+#ifdef _WIN32
+/* Adds one argument the way CommandLineToArgvW and the C runtime split a command line:
+   backslashes are doubled only in front of a quote. */
+static K_UNUSED void k_os_quote(KTextBuilder *line, const char *argument) {
+    size_t length = strlen(argument);
+    if (length && !strpbrk(argument, " \t\n\v\"")) {
+        k_text_put_bytes(line, (KString){(char *)argument, length, NULL}, 0, length);
+        return;
+    }
+    KString quote = K_TEXT("\""), slash = K_TEXT("\\");
+    k_text_put_bytes(line, quote, 0, 1);
+    for (size_t i = 0;; ++i) {
+        size_t slashes = 0;
+        while (argument[i] == '\\') { ++i; ++slashes; }
+        if (!argument[i] || argument[i] == '"') slashes *= 2;
+        if (argument[i] == '"') ++slashes;
+        while (slashes--) k_text_put_bytes(line, slash, 0, 1);
+        if (!argument[i]) break;
+        k_text_put_bytes(line, (KString){(char *)argument + i, 1, NULL}, 0, 1);
+    }
+    k_text_put_bytes(line, quote, 0, 1);
+}
+/* cmd.exe reads the arguments of a batch file by its own rules, which no quoting makes safe. */
+static K_UNUSED bool k_os_is_batch(const wchar_t *path) {
+    size_t length = wcslen(path);
+    while (length && (path[length - 1] == L' ' || path[length - 1] == L'.')) --length;
+    return length >= 4 && (!_wcsnicmp(path + length - 4, L".bat", 4) || !_wcsnicmp(path + length - 4, L".cmd", 4));
+}
+#else
+#include <spawn.h>
+extern char **environ;
+#endif
+/* Starts a program with these arguments, without a shell, and captures its standard output.
+   `words` ends with NULL; its first item is the program, found on PATH. */
+static K_UNUSED bool k_os_run_words(char **words, int64_t *status, KString *output, KError *error) {
+    fflush(stdout);
+#ifdef _WIN32
+    wchar_t *name = k_win_wide(words[0]);
+    wchar_t found[32768];
+    DWORD size = SearchPathW(NULL, name, L".exe", (DWORD)(sizeof found / sizeof *found), found, NULL);
+    free(name);
+    if (!size || size >= sizeof found / sizeof *found) { errno = ENOENT; *error = k_io_error("Cannot run command"); return false; }
+    if (k_os_is_batch(found)) {
+        *error = k_runtime_error(3, K_TEXT("A batch file needs the shell; pass the command as one String"));
+        return false;
+    }
+    KTextBuilder text = {0};
+    for (size_t i = 0; words[i]; ++i) {
+        if (i) k_text_put_bytes(&text, K_TEXT(" "), 0, 1);
+        k_os_quote(&text, words[i]);
+    }
+    KString joined = k_text_finish(&text);
+    char *plain = k_c_text(joined);
+    k_string_drop(&joined);
+    wchar_t *line = k_win_wide(plain);
+    free(plain);
+    SECURITY_ATTRIBUTES shared = { sizeof shared, NULL, TRUE };
+    HANDLE reader, writer;
+    if (!CreatePipe(&reader, &writer, &shared, 0)) { free(line); errno = EMFILE; *error = k_io_error("Cannot run command"); return false; }
+    SetHandleInformation(reader, HANDLE_FLAG_INHERIT, 0);
+    /* Only these three handles go to the child, so another thread's pipe never does. */
+    HANDLE given[3] = { GetStdHandle(STD_INPUT_HANDLE), writer, GetStdHandle(STD_ERROR_HANDLE) };
+    HANDLE passed[3];
+    DWORD count = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (!given[i] || given[i] == INVALID_HANDLE_VALUE) continue;
+        if (!SetHandleInformation(given[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) { given[i] = NULL; continue; }
+        bool seen = false;
+        for (DWORD j = 0; j < count; ++j) seen |= passed[j] == given[i];
+        if (!seen) passed[count++] = given[i];
+    }
+    STARTUPINFOEXW start = {0};
+    start.StartupInfo.cb = sizeof start;
+    start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    start.StartupInfo.hStdInput = given[0];
+    start.StartupInfo.hStdOutput = writer;
+    start.StartupInfo.hStdError = given[2];
+    SIZE_T room = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &room);
+    start.lpAttributeList = malloc(room);
+    if (!start.lpAttributeList) k_fatal("Out of memory");
+    PROCESS_INFORMATION child;
+    bool listed = InitializeProcThreadAttributeList(start.lpAttributeList, 1, 0, &room);
+    bool started = listed &&
+        UpdateProcThreadAttribute(start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, passed, count * sizeof *passed, NULL, NULL) &&
+        CreateProcessW(found, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &start.StartupInfo, &child);
+    if (listed) DeleteProcThreadAttributeList(start.lpAttributeList);
+    free(start.lpAttributeList);
+    free(line);
+    CloseHandle(writer);
+    if (!started) { CloseHandle(reader); errno = EACCES; *error = k_io_error("Cannot run command"); return false; }
+    CloseHandle(child.hThread);
+    FILE *pipe = _fdopen(_open_osfhandle((intptr_t)reader, _O_RDONLY | _O_BINARY), "rb");
+    if (!pipe) k_fatal("Cannot read a command's output");
+    KString bytes = k_os_drain(pipe);
+    fclose(pipe);
+    WaitForSingleObject(child.hProcess, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(child.hProcess, &code);
+    CloseHandle(child.hProcess);
+    *status = (int64_t)(int32_t)code;
+#else
+    int ends[2];
+    if (pipe(ends)) { *error = k_io_error("Cannot run command"); return false; }
+    fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+    fcntl(ends[1], F_SETFD, FD_CLOEXEC);
+    posix_spawn_file_actions_t actions;
+    pid_t child;
+    int failed = posix_spawn_file_actions_init(&actions);
+    if (!failed) {
+        failed = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
+        if (!failed) failed = posix_spawnp(&child, words[0], &actions, NULL, words, environ);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(ends[1]);
+    if (failed) { close(ends[0]); errno = failed; *error = k_io_error("Cannot run command"); return false; }
+    FILE *pipe = fdopen(ends[0], "r");
+    if (!pipe) k_fatal("Cannot read a command's output");
+    KString bytes = k_os_drain(pipe);
+    fclose(pipe);
+    int code = 0;
+    pid_t done;
+    while ((done = waitpid(child, &code, 0)) < 0 && errno == EINTR) {}
+    *status = done < 0 ? -1 : WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code);
+#endif
+    return k_os_output_text(bytes, output, error);
 }
 
 /* Clocks. */
+/* Seconds that local time is ahead of UTC at a Unix time, by the rules of that date. */
+static K_UNUSED int64_t k_time_local_offset(int64_t at, KLocation where) {
+#ifdef _WIN32
+    const int64_t epoch = INT64_C(11644473600);
+    if (at > -epoch && at < INT64_C(900000000000)) {
+        ULARGE_INTEGER ticks;
+        ticks.QuadPart = (ULONGLONG)(at + epoch) * 10000000u;
+        FILETIME utc_file = { ticks.LowPart, ticks.HighPart }, local_file;
+        SYSTEMTIME utc, local;
+        /* The Ex call uses the rules Windows keeps for each past year. */
+        if (FileTimeToSystemTime(&utc_file, &utc) && SystemTimeToTzSpecificLocalTimeEx(NULL, &utc, &local) &&
+            SystemTimeToFileTime(&local, &local_file)) {
+            ULARGE_INTEGER moved = { { local_file.dwLowDateTime, local_file.dwHighDateTime } };
+            return ((int64_t)moved.QuadPart - (int64_t)ticks.QuadPart) / 10000000;
+        }
+    }
+#else
+    time_t moment = (time_t)at;
+    struct tm local;
+    if ((int64_t)moment == at && localtime_r(&moment, &local)) return (int64_t)local.tm_gmtoff;
+#endif
+    k_trap(where, "The time is outside the range of the system calendar");
+}
 static K_UNUSED double k_time_now(void) {
     struct timespec now;
     clock_gettime(CLOCK_REALTIME, &now);

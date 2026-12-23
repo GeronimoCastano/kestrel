@@ -1,7 +1,8 @@
 // std.datetime: calendar dates and times in UTC, Unix seconds, and ISO 8601 text.
-// Offsets such as +02:00 are read and applied; named time zones need a zone database,
-// which this module does not carry.
+// Offsets such as +02:00 are read and applied. `localOffset` asks the system about its own
+// time zone; other named zones need a zone database, which this module does not carry.
 
+import std.datetime.rt
 import std.time
 
 public record DateTime(year : Int, month : Int, day : Int, hour : Int, minute : Int, second : Int)
@@ -51,6 +52,10 @@ public function now() : DateTime with Effects {
     let seconds := match time.now().floor().checkedToInt() { n => n, _ => 0 }
     return fromUnix(seconds)
 }
+
+// How many seconds the computer's local time is ahead of UTC at a Unix time, by the rules
+// of that date: in Berlin it is 7200 in July and 3600 in December.
+public function localOffset(seconds : Int) : Int with Effects = rt.localOffset(seconds)
 
 // 0 is Monday and 6 is Sunday.
 public function dayOfWeek(t : DateTime) : Int = (daysFromCivil(t.year, t.month, t.day) + 3).mod(7)

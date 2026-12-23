@@ -2149,19 +2149,40 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             );
             add(
                 "env",
-                effectful(vec![string()], Type::applied("Option", vec![string()])),
-            );
-            add("cwd", effectful(vec![], string()));
-            // run(command) runs a shell command and gives its exit status and standard output.
-            add(
-                "run",
                 effectful(
                     vec![string()],
                     Type::union(
-                        Type::Tuple(vec![Type::named("Int"), string()]),
+                        Type::applied("Option", vec![string()]),
                         Type::named("Error"),
                     ),
                 ),
+            );
+            add("cwd", effectful(vec![], string()));
+            // run gives a command's exit status and standard output. A String goes through the
+            // shell; a List names a program and its arguments, which no shell reads.
+            let run = |command: Type| {
+                let result = Type::union(
+                    Type::Tuple(vec![Type::named("Int"), string()]),
+                    Type::named("Error"),
+                );
+                let Type::Function(function) = effectful(vec![command], result) else {
+                    unreachable!()
+                };
+                function
+            };
+            add(
+                "run",
+                Type::Overloaded(vec![
+                    run(string()),
+                    run(Type::applied("List", vec![string()])),
+                ]),
+            );
+        }
+        // The system's time zone rules behind std.datetime.
+        "std.datetime.rt" => {
+            add(
+                "localOffset",
+                effectful(vec![Type::named("Int")], Type::named("Int")),
             );
         }
         // The HTTP transfer behind std.http: one request, run by http_runtime.c. Each call
@@ -2177,6 +2198,14 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     fallible(Type::Tuple(vec![int(), string(), string()])),
                 ),
             );
+            add(
+                "requestBytes",
+                effectful(
+                    vec![string(), string(), string(), string(), int(), int()],
+                    fallible(Type::Tuple(vec![int(), Type::named("Bytes"), string()])),
+                ),
+            );
+            env.names.insert("Bytes".into(), "Bytes".into());
         }
         // The PNG codec behind std.image: pixel bytes and a shape in, pixels back.
         "std.image.rt" => {

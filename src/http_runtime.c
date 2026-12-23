@@ -916,8 +916,8 @@ done:
 #endif /* _WIN32 */
 
 /* Runs a request, following redirects, and returns its status, body and headers.
-   The body must be UTF-8 text. Every failure leaves an Error that names the host. */
-static bool k_http_request(KString method_text, KString url_text, KString body_text, KString headers_text,
+   With `text`, the body must be UTF-8. Every failure leaves an Error that names the host. */
+static bool k_http_request(bool text, KString method_text, KString url_text, KString body_text, KString headers_text,
                            int64_t timeout_ms, int64_t max_bytes, int64_t *status_value, KString *text_value,
                            KString *headers_value, KError *error) {
     if (timeout_ms <= 0) return k_http_fail(error, "std.http: timeoutMs must be greater than 0");
@@ -978,8 +978,8 @@ static bool k_http_request(KString method_text, KString url_text, KString body_t
         if (!k_http_perform(&hop, error)) break;
         bool redirect = (hop.status == 301 || hop.status == 302 || hop.status == 303 || hop.status == 307 || hop.status == 308) && hop.location;
         if (!redirect) {
-            if (!k_valid_utf8((KString){hop.body_out.data ? hop.body_out.data : "", hop.body_out.length, NULL})) {
-                k_http_failf(error, "std.http: the body from %s is not valid UTF-8 text", host);
+            if (text && !k_valid_utf8((KString){hop.body_out.data ? hop.body_out.data : "", hop.body_out.length, NULL})) {
+                k_http_failf(error, "std.http: the body from %s is not valid UTF-8 text; http.getBytes reads any data", host);
                 break;
             }
             *status_value = hop.status;

@@ -584,6 +584,27 @@ print(reply.body)
 }
 
 #[test]
+fn get_bytes_reads_any_data_also_in_a_task() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let reply := http.getBytes("ORIGIN/bad-utf8")?
+print([reply.status, reply.body.length(), reply.body.at(0)])
+print(http.header(reply, "content-length"))
+print(http.getBytes("ORIGIN/missing")?.status)
+scope {
+    let work := async http.getBytes("ORIGIN/bad-utf8")
+    print((await work)?.body.toHex())
+}?
+"#,
+    ));
+    assert_eq!(out, "[200, 3, 255]\nSome(3)\n404\nfffe61\n");
+}
+
+#[test]
 fn a_chunked_reply_is_read_whole() {
     let site = site();
     let out = stdout(&program(

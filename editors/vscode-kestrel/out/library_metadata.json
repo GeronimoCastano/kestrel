@@ -302,9 +302,32 @@
     },
     {
       "name": "base64Encode",
-      "signature": "std.encoding.base64Encode(text : String) : String",
+      "signature": "std.encoding.base64Encode(data : Bytes, urlSafe : Bool) : String",
       "parameters": [
-        "text : String"
+        "data : Bytes",
+        "urlSafe : Bool"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "base64Encode",
+      "signature": "std.encoding.base64Encode(text : String, urlSafe : Bool) : String",
+      "parameters": [
+        "text : String",
+        "urlSafe : Bool"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "base64DecodeBytes",
+      "signature": "std.encoding.base64DecodeBytes(text : String, urlSafe : Bool) : Bytes or Error",
+      "parameters": [
+        "text : String",
+        "urlSafe : Bool"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -312,9 +335,10 @@
     },
     {
       "name": "base64Decode",
-      "signature": "std.encoding.base64Decode(text : String) : String or Error",
+      "signature": "std.encoding.base64Decode(text : String, urlSafe : Bool) : String or Error",
       "parameters": [
-        "text : String"
+        "text : String",
+        "urlSafe : Bool"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -323,6 +347,16 @@
     {
       "name": "hexEncode",
       "signature": "std.encoding.hexEncode(text : String) : String",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "hexDecodeBytes",
+      "signature": "std.encoding.hexDecodeBytes(text : String) : Bytes or Error",
       "parameters": [
         "text : String"
       ],
@@ -362,6 +396,16 @@
     },
     {
       "name": "crc32",
+      "signature": "std.encoding.crc32(data : Bytes) : Int",
+      "parameters": [
+        "data : Bytes"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "crc32",
       "signature": "std.encoding.crc32(text : String) : Int",
       "parameters": [
         "text : String"
@@ -372,9 +416,30 @@
     },
     {
       "name": "sha256",
+      "signature": "std.encoding.sha256(data : Bytes) : String",
+      "parameters": [
+        "data : Bytes"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "sha256",
       "signature": "std.encoding.sha256(text : String) : String",
       "parameters": [
         "text : String"
+      ],
+      "module": "std.encoding",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "hmacSha256",
+      "signature": "std.encoding.hmacSha256(key : Bytes, message : Bytes) : String",
+      "parameters": [
+        "key : Bytes",
+        "message : Bytes"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -718,6 +783,16 @@
       "name": "now",
       "signature": "std.datetime.now() : DateTime with Effects",
       "parameters": [],
+      "module": "std.datetime",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "localOffset",
+      "signature": "std.datetime.localOffset(seconds : Int) : Int with Effects",
+      "parameters": [
+        "seconds : Int"
+      ],
       "module": "std.datetime",
       "gated": true,
       "documentation": ""
@@ -14710,6 +14785,19 @@
       "documentation": ""
     },
     {
+      "name": "getBytes",
+      "signature": "std.http.getBytes(url : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : BytesResponse or Error with Effects",
+      "parameters": [
+        "url : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "post",
       "signature": "std.http.post(url : String, body : String, contentType : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
       "parameters": [
@@ -14736,6 +14824,17 @@
       "documentation": ""
     },
     {
+      "name": "header",
+      "signature": "std.http.header(reply : BytesResponse, name : String) : Option[String]",
+      "parameters": [
+        "reply : BytesResponse",
+        "name : String"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "Response",
       "type": true,
       "module": "std.http",
@@ -14749,6 +14848,29 @@
         {
           "name": "body",
           "type": "String"
+        },
+        {
+          "name": "headers",
+          "type": "String"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "BytesResponse",
+      "type": true,
+      "module": "std.http",
+      "gated": true,
+      "signature": "record BytesResponse",
+      "fields": [
+        {
+          "name": "status",
+          "type": "Int"
+        },
+        {
+          "name": "body",
+          "type": "Bytes"
         },
         {
           "name": "headers",
@@ -16100,9 +16222,11 @@
       "path": "std.encoding",
       "names": [
         "base64Decode",
+        "base64DecodeBytes",
         "base64Encode",
         "crc32",
         "hexDecode",
+        "hexDecodeBytes",
         "hexEncode",
         "hmacSha256",
         "percentDecode",
@@ -16162,6 +16286,7 @@
         "formatDate",
         "fromUnix",
         "isLeapYear",
+        "localOffset",
         "now",
         "parse",
         "toUnix"
@@ -16509,8 +16634,10 @@
     {
       "path": "std.http",
       "names": [
+        "BytesResponse",
         "Response",
         "get",
+        "getBytes",
         "header",
         "post",
         "request"

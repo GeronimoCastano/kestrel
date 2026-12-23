@@ -4,6 +4,23 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## Unreleased
+
+- `process.run(["git", "commit", "-m", message])` runs a program without a shell, so each
+  argument arrives unchanged. `process.run(text)` still uses the shell.
+- `process.env(name)` returns `Option[String] or Error`, so write `process.env("HOME")?`.
+  Before, `env` and `run` could return a String that was not valid UTF-8. Both now return
+  an Error for that text.
+- On Windows, arguments, environment variables, file names and folder listings keep every
+  character. Before, a letter outside the system's old code page became `?`, and an accent
+  in an argument stopped the program.
+- `datetime.localOffset(seconds)` gives the local time zone's offset at any date.
+- `base64Encode`, `sha256`, `hmacSha256` and `crc32` accept Bytes. `base64DecodeBytes` and
+  `hexDecodeBytes` return Bytes, and `urlSafe = true` selects the URL form of Base64.
+- `http.getBytes` reads a reply that is not text, such as an image. An `async` call can
+  return Bytes.
+- `json.decode` and `json.encode` work with fields of type `json.Json`.
+
 ## 0.11.0 - 2026-12-23
 
 - Some names repeated a method or module that Kestrel already had, so this release

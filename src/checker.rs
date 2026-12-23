@@ -10263,7 +10263,7 @@ impl Checker<'_> {
                         call,
                         "E_ASYNC_RESULT",
                         format!("An asynchronous task cannot yet return {ty}."),
-                        "Return a scalar, String, void, a typed Error union, or a record or tuple of scalars and Strings.",
+                        "Return a scalar, String, Bytes, void, a typed Error union, or a record or tuple of scalars, Strings and Bytes.",
                     );
                     return Type::Invalid;
                 }
@@ -12104,13 +12104,13 @@ impl Checker<'_> {
     }
 
     /// Whether a task can return this type. At the top, a task returns a scalar,
-    /// String, void or a typed Error union. Inside a record or tuple it may hold
-    /// only a scalar or String, or another such record. The task writes the whole
+    /// String, Bytes, void or a typed Error union. Inside a record or tuple it may hold
+    /// only a scalar, String or Bytes, or another such record. The task writes the whole
     /// value into its box, and await takes it out, so an owned field is freed once.
     fn task_result_supported(&self, ty: &Type, nested: bool) -> bool {
         match ty {
             Type::Named(name, args) if args.is_empty() => {
-                if matches!(name.as_str(), "Int" | "Nat" | "double" | "Bool" | "String") {
+                if matches!(name.as_str(), "Int" | "Nat" | "double" | "Bool" | "String" | "Bytes") {
                     return true;
                 }
                 if !nested && matches!(name.as_str(), "void" | "Error") {
@@ -12129,7 +12129,7 @@ impl Checker<'_> {
                 self.is_error_type(part)
                     // The success case may be a record or tuple of the same kind, as in `Response or Error`.
                     || self.task_result_supported(part, true)
-                    || matches!(part, Type::Named(name, args) if args.is_empty() && matches!(name.as_str(), "Int" | "Nat" | "double" | "Bool" | "String" | "void" | "Error"))
+                    || matches!(part, Type::Named(name, args) if args.is_empty() && matches!(name.as_str(), "Int" | "Nat" | "double" | "Bool" | "String" | "Bytes" | "void" | "Error"))
             }),
             _ => false,
         }
@@ -12142,7 +12142,7 @@ impl Checker<'_> {
                 node,
                 "E_ASYNC_RESULT",
                 format!("An asynchronous task cannot yet return {result}."),
-                "Return a scalar, String, void, a typed Error union, or a record or tuple of scalars and Strings.",
+                "Return a scalar, String, Bytes, void, a typed Error union, or a record or tuple of scalars, Strings and Bytes.",
             );
             return Type::Invalid;
         }

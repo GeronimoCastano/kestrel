@@ -1022,6 +1022,7 @@ impl Emitter<'_> {
             "time.now" => "k_time_now()".into(),
             "time.monotonic" => "k_time_monotonic()".into(),
             "time.sleep" => format!("k_time_sleep({})", arg(0)),
+            "datetime.rt.localOffset" => format!("k_time_local_offset({}, {at})", arg(0)),
             "process.exit" => format!(
                 "{}({})",
                 if self.program.trace {
@@ -1034,7 +1035,8 @@ impl Emitter<'_> {
             "process.cwd" => "k_os_cwd()".into(),
             "process.program" => "k_os_program()".into(),
             "process.env" => {
-                let Ty::Record(option) = ty else {
+                let (id, success, failure, field) = self.fallible_cases(ty)?;
+                let Some(Ty::Record(option)) = field else {
                     return Err("env needs an Option result".into());
                 };
                 let cases = self.program.layouts[option]
@@ -1050,19 +1052,35 @@ impl Emitter<'_> {
                     .position(|case| case.name == "None")
                     .ok_or("None")?;
                 format!(
-                    "(({{ KString value_; k_os_env({}, &value_) ? k_aggregate_{option}_{some}(value_) : k_aggregate_{option}_{none}(); }}))",
+                    "(({{ KString value_; KError error_; int found_ = k_os_env({}, &value_, &error_); found_ < 0 ? k_aggregate_{id}_{failure}(error_) : k_aggregate_{id}_{success}(found_ ? k_aggregate_{option}_{some}(value_) : k_aggregate_{option}_{none}()); }}))",
                     arg(0)
                 )
             }
-            "process.run" => {
+            "process.run" | "process.runWords" => {
                 let (id, success, failure, field) = self.fallible_cases(ty)?;
                 let Some(Ty::Record(tuple)) = field else {
                     return Err("run needs a tuple result".into());
                 };
-                format!(
-                    "(({{ int64_t status_; KString output_; KError error_; k_os_run({}, &status_, &output_, &error_) ? k_aggregate_{id}_{success}(k_aggregate_{tuple}_tuple(status_, output_)) : k_aggregate_{id}_{failure}(error_); }}))",
-                    arg(0)
-                )
+                let result = format!(
+                    "? k_aggregate_{id}_{success}(k_aggregate_{tuple}_tuple(status_, output_)) : k_aggregate_{id}_{failure}(error_)"
+                );
+                if system == "process.run" {
+                    format!(
+                        "(({{ int64_t status_; KString output_; KError error_; k_os_run({}, &status_, &output_, &error_) {result}; }}))",
+                        arg(0)
+                    )
+                } else {
+                    let list = self
+                        .program
+                        .layouts
+                        .iter()
+                        .position(|layout| matches!(layout.kind, LayoutKind::List(Ty::String)))
+                        .ok_or("run needs List[String]")?;
+                    format!(
+                        "(({{ KRecord_{list} words_ = {}; int64_t status_; KString output_; KError error_; size_t count_ = words_.handle ? words_.handle->length : 0; if (!count_) k_trap({at}, \"process.run needs a program name\"); char **argv_ = malloc((count_ + 1) * sizeof *argv_); if (!argv_) k_fatal(\"Out of memory\"); for (size_t i_ = 0; i_ < count_; ++i_) argv_[i_] = k_c_text(k_list_{list}_at(words_, (int64_t)i_, {at})); argv_[count_] = NULL; bool ran_ = k_os_run_words(argv_, &status_, &output_, &error_); for (size_t i_ = 0; i_ < count_; ++i_) free(argv_[i_]); free(argv_); ran_ {result}; }}))",
+                        arg(0)
+                    )
+                }
             }
             _ => return Err(format!("Unsupported system call {system}")),
         })
@@ -2898,7 +2916,7 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         output.push_str("    k_trace_start();\n");
     }
     output.push_str(
-        "    k_platform_start();\n    k_overflow_guard();\n    k_program_path = argc > 0 ? argv[0] : \"\";\n",
+        "    k_platform_start();\n    k_platform_args(&argc, &argv);\n    k_overflow_guard();\n    k_program_path = argc > 0 ? argv[0] : \"\";\n",
     );
     // A test program's first argument selects the test; script arguments follow it.
     let first_argument = if program.tests {

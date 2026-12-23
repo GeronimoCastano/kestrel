@@ -101,6 +101,7 @@ static void control_close(void) { fclose(control_input);fclose(control_output); 
 int main(int argc,char **argv) {
     if(argc<2) return 2;
     k_platform_start();
+    k_platform_args(&argc,&argv);
     setvbuf(stdin,NULL,_IONBF,0);
     const char *marks=getenv("KESTREL_SESSION_MARKED");marked=marks && *marks && strcmp(marks,"0");
     if(!control_open(argv[1])) return 2;

@@ -18,7 +18,7 @@ use std::{
 pub(super) fn entry_points(program: &Program, out: &mut String) {
     let count = program.globals.len();
     let types = program.layouts.len();
-    writeln!(out,"K_EXPORT void k_session_step(void ***globals,size_t *count,int argc,char **argv) {{\n    size_t previous=*count;KSessionVersion *version=calloc(1,sizeof *version);if(!version) k_fatal(\"Out of memory\");\n    version->previous=atomic_load_explicit(&k_session_version,memory_order_acquire);\n    version->globals=calloc({},sizeof *version->globals);if(!version->globals) k_fatal(\"Out of memory\");\n    if(previous) memcpy(version->globals,*globals,previous*sizeof *version->globals);\n    k_session_globals=version->globals;*globals=version->globals;*count={count};",count.max(1)).unwrap();
+    writeln!(out,"K_EXPORT void k_session_step(void ***globals,size_t *count,int argc,char **argv) {{\n    k_platform_text();\n    size_t previous=*count;KSessionVersion *version=calloc(1,sizeof *version);if(!version) k_fatal(\"Out of memory\");\n    version->previous=atomic_load_explicit(&k_session_version,memory_order_acquire);\n    version->globals=calloc({},sizeof *version->globals);if(!version->globals) k_fatal(\"Out of memory\");\n    if(previous) memcpy(version->globals,*globals,previous*sizeof *version->globals);\n    k_session_globals=version->globals;*globals=version->globals;*count={count};",count.max(1)).unwrap();
     for (index, ty) in program.globals.iter().enumerate() {
         if *ty != Ty::Unit {
             writeln!(out,"    if(!k_session_globals[{index}]) {{k_session_globals[{index}]=calloc(1,sizeof({}));if(!k_session_globals[{index}]) k_fatal(\"Out of memory\");}}",c_type(*ty)).unwrap();

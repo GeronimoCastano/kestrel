@@ -24,6 +24,11 @@ fn is_option(ty: &Type) -> bool {
     matches!(ty, Type::Named(name, args) if name == "Option" && args.len() == 1)
 }
 
+/// Whether a source type is `std.json.Json` itself.
+fn is_json(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name, args) if name == "std.json.Json" && args.is_empty())
+}
+
 impl Builder<'_, '_> {
     // ----- shared -----
 
@@ -390,6 +395,13 @@ impl Builder<'_, '_> {
 
     /// Writes a JSON value from any supported value.
     fn json_encode(&mut self, value: Value, node: &Node) -> Result<Value> {
+        // A `Json` value is already in its JSON form.
+        if let Ty::Record(id) | Ty::Ref(id) | Ty::Boxed(id) = value.native
+            && is_json(&self.compiler.layouts[id].source)
+        {
+            let native = self.json_type(node)?.1;
+            return self.json_fit(value, native, node);
+        }
         match value.native {
             Ty::Int => self.json_encode_int(value.atom, node),
             Ty::Nat => self.json_encode_nat(value.atom, node),
@@ -896,6 +908,10 @@ impl Builder<'_, '_> {
     /// Reads a JSON value into `target`, returning a `target or Error` union.
     fn json_decode(&mut self, target: &Type, json: Value, node: &Node) -> Result<Value> {
         let union = self.json_union(target, node)?;
+        // A `Json` target keeps whatever the text holds there.
+        if is_json(target) {
+            return self.json_succeed(&union, json, node);
+        }
         match target {
             Type::Named(name, args) if args.is_empty() => match name.as_str() {
                 "Int" => self.json_decode_int(&json, &union, node),

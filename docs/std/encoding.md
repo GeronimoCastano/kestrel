@@ -19,34 +19,62 @@ print(encoding.sha256("hello"))
 
 ## Functions
 
-### `base64Encode(text : String) : String`
+### `base64Encode(data : Bytes or String, urlSafe : Bool = false) : String`
 
-Standard Base64 with `+` and `/`, padded with `=`.
+Standard Base64 with `+` and `/`, padded with `=`. With `urlSafe = true`, it uses
+`-` and `_` and leaves out the padding, for URLs and file names.
 
 | Argument | Meaning |
 |---|---|
-| `text : String` | The text to encode, as UTF-8 bytes. |
+| `data` | The bytes to encode, or text, which stands for its UTF-8 bytes. |
+| `urlSafe : Bool` | Whether to write the URL form. |
 
-### `base64Decode(text : String) : String or Error`
+```kestrel
+print(encoding.base64Encode("Kestrel"))                       // S2VzdHJlbA==
+print(encoding.base64Encode(fs.readBytes("photo.png")?))
+print(encoding.base64Encode(Bytes([255, 254])?, urlSafe = true))    // __4
+```
 
-Decodes Base64 back to text. Input that is not valid Base64, or that decodes to
-bytes which are not UTF-8, is an error.
+### `base64DecodeBytes(text : String, urlSafe : Bool = false) : Bytes or Error`
+
+The bytes that Base64 text stands for. Input that is not valid Base64 is an error.
+With `urlSafe = true`, it reads the URL form, where the padding is optional.
 
 | Argument | Meaning |
 |---|---|
 | `text : String` | The Base64 text. |
+| `urlSafe : Bool` | Whether the text is in the URL form. |
+
+### `base64Decode(text : String, urlSafe : Bool = false) : String or Error`
+
+Like `base64DecodeBytes`, for Base64 that holds text. Bytes that are not UTF-8 are
+an error.
+
+| Argument | Meaning |
+|---|---|
+| `text : String` | The Base64 text. |
+| `urlSafe : Bool` | Whether the text is in the URL form. |
 
 ### `hexEncode(text : String) : String`
 
-Lower-case hexadecimal, two digits per byte.
+Lower-case hexadecimal, two digits per byte. For Bytes, use `data.toHex()`.
 
 | Argument | Meaning |
 |---|---|
 | `text : String` | The text to encode. |
 
+### `hexDecodeBytes(text : String) : Bytes or Error`
+
+The bytes that hexadecimal text stands for. An odd number of digits or a non-hex
+character is an error.
+
+| Argument | Meaning |
+|---|---|
+| `text : String` | The hexadecimal text. |
+
 ### `hexDecode(text : String) : String or Error`
 
-Decodes hexadecimal text. An odd number of digits or a non-hex character is an
+Like `hexDecodeBytes`, for digits that hold text. Bytes that are not UTF-8 are an
 error.
 
 | Argument | Meaning |
@@ -84,26 +112,27 @@ print(encoding.percentDecode("a%20b%26c")?)   // a b&c
 print(encoding.percentDecode("a+b")?)         // a+b
 ```
 
-### `crc32(text : String) : Int`
+### `crc32(data : Bytes or String) : Int`
 
 The CRC-32 checksum, as an unsigned 32-bit value in an `Int`.
 
 | Argument | Meaning |
 |---|---|
-| `text : String` | The text to check. |
+| `data` | The bytes to check, or text, which stands for its UTF-8 bytes. |
 
-### `sha256(text : String) : String`
+### `sha256(data : Bytes or String) : String`
 
 The SHA-256 digest, as 64 lower-case hexadecimal characters.
 
 | Argument | Meaning |
 |---|---|
-| `text : String` | The text to hash. |
+| `data` | The bytes to hash, or text, which stands for its UTF-8 bytes. |
 
 ### `hmacSha256(key : String, message : String) : String`
 
 HMAC-SHA256 as RFC 2104 defines it, as 64 lower-case hexadecimal characters.
-The key is hashed first when it is longer than the 64-byte block.
+The key is hashed first when it is longer than the 64-byte block. The key and the
+message can also both be Bytes.
 
 | Argument | Meaning |
 |---|---|

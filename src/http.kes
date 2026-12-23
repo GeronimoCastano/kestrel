@@ -149,6 +149,23 @@ public function get(
     maxBytes : Int = 67108864,
 ) : Response or Error with Effects = request("GET", url, "", headers, timeoutMs, maxBytes)
 
+// The reply to `getBytes`: like Response, with a body that can hold any data.
+public record BytesResponse(status : Int, body : Bytes, headers : String)
+
+// A GET request whose reply can be any data, such as an image or an archive.
+public function getBytes(
+    url : String,
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 67108864,
+) : BytesResponse or Error with Effects {
+    checkUrl(url)?
+    checkLimits(timeoutMs, maxBytes)?
+    let block := headerBlock(headers)?
+    let (status, data, lines) := rt.requestBytes("GET", url, "", block, timeoutMs, maxBytes)?
+    return BytesResponse(status, data, lines)
+}
+
 // A POST request with `body` and the Content-Type `contentType`. An empty
 // contentType sends no Content-Type header.
 public function post(
@@ -169,9 +186,15 @@ public function post(
 // The value of a response header, matched without regard to case, with its outer
 // blanks removed. A header that appears more than once, such as Set-Cookie, gives
 // its first value here; every line is still in `reply.headers`.
-public function header(reply : Response, name : String) : Option[String] {
+public function header(reply : Response, name : String) : Option[String] =
+    headerIn(reply.headers, name)
+
+public function header(reply : BytesResponse, name : String) : Option[String] =
+    headerIn(reply.headers, name)
+
+function headerIn(lines : String, name : String) : Option[String] {
     let wanted := name.toLower() + ":"
-    for (line in reply.headers.split("\n")) {
+    for (line in lines.split("\n")) {
         if line.toLower().startsWith(wanted) {
             return Some(line.slice(wanted.length(), line.length()).trim())
         }

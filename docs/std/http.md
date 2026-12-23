@@ -48,6 +48,24 @@ let reply := http.get("https://example.org/", headers = Map("Accept" => "text/ht
 print(reply.status)
 ```
 
+### `getBytes(url, headers, timeoutMs, maxBytes)`
+
+Sends a GET request whose reply can be any data, such as an image or an archive. It
+takes the arguments of `get` and returns `BytesResponse or Error`.
+
+```kestrel
+public record BytesResponse(status : Int, body : Bytes, headers : String)
+```
+
+```kestrel
+import std.fs
+
+let picture := http.getBytes("https://example.org/logo.png")?
+if picture.status == 200 {
+    fs.writeBytes("logo.png", picture.body)?
+}
+```
+
 ### `post(url, body, contentType, headers, timeoutMs, maxBytes)`
 
 Sends a POST request. The body goes out as UTF-8 text, and `contentType` becomes
@@ -119,7 +137,8 @@ for those that carry credentials, described below.
   transfer before the body is read. Other bodies stop when they pass the limit.
 - `timeoutMs` covers the whole request, including every redirect.
 - The client sends no `Accept-Encoding` header and does not decode compressed
-  replies. A compressed body fails the UTF-8 check and returns an Error.
+  replies. `get` returns an Error for a compressed body, because it is not text, and
+  `getBytes` returns the compressed data.
 - There is no cookie jar. Client certificates and streamed bodies are not
   supported.
 - A response header value that is not UTF-8 is read as Latin-1. On Windows the

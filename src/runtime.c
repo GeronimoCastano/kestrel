@@ -69,9 +69,37 @@ static void k_overflow_guard(void) {
 /* The console shows UTF-8 only in code page 65001; restore the caller's page at exit. */
 static UINT k_console_page;
 static void k_console_restore(void) { if (k_console_page) SetConsoleOutputCP(k_console_page); }
+/* The C library then reads file names and commands as UTF-8. A library linked with its own
+   copy of the C library needs its own call. */
+static void k_platform_text(void) __attribute__((unused));
+static void k_platform_text(void) { setlocale(LC_CTYPE, ".UTF8"); }
+/* main receives its arguments in the old code page, where a character it lacks becomes `?`.
+   When the command line has more than ASCII, read the words again as UTF-8. */
+typedef LPWSTR *(WINAPI *KCommandLineWords)(LPCWSTR line, int *count);
+static void k_platform_args(int *argc, char ***argv) __attribute__((unused));
+static void k_platform_args(int *argc, char ***argv) {
+    const wchar_t *line = GetCommandLineW();
+    const wchar_t *at = line;
+    while (*at && *at < 128) ++at;
+    if (!*at) return;
+    HMODULE shell = LoadLibraryExW(L"shell32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    FARPROC found = shell ? GetProcAddress(shell, "CommandLineToArgvW") : NULL;
+    KCommandLineWords split;
+    if (!found) return;
+    memcpy(&split, &found, sizeof split);
+    int count = 0;
+    LPWSTR *words = split(line, &count);
+    char **texts = words ? calloc((size_t)count + 1, sizeof *texts) : NULL;
+    if (!texts) return;
+    for (int i = 0; i < count; ++i) texts[i] = k_win_narrow(words[i]);
+    LocalFree(words);
+    *argc = count;
+    *argv = texts;
+}
 /* Output is bytes, as on POSIX: no CRLF translation on standard output or error. */
 static void k_platform_start(void) __attribute__((unused));
 static void k_platform_start(void) {
+    k_platform_text();
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);
     DWORD mode;
@@ -84,6 +112,10 @@ static void k_platform_start(void) {
     }
 }
 #else
+static void k_platform_text(void) __attribute__((unused));
+static void k_platform_text(void) {}
+static void k_platform_args(int *argc, char ***argv) __attribute__((unused));
+static void k_platform_args(int *argc, char ***argv) { (void)argc; (void)argv; }
 static void k_platform_start(void) __attribute__((unused));
 static void k_platform_start(void) {}
 /* A Kestrel program cannot dereference a bad pointer, so a segmentation fault means the

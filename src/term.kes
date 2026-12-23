@@ -45,7 +45,7 @@ public function log(threshold : Int, level : Int, message : String) : void with 
     if level < threshold {
         return
     }
-    let plain := process.env("NO_COLOR").isSome()
+    let plain := match process.env("NO_COLOR") { Error(_) => true, value => value.isSome() }
     let label :=
         if level >= ERROR then "ERROR"
         else if level >= WARNING then "WARNING" else if level >= INFO then "INFO" else "DEBUG"

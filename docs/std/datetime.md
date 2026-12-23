@@ -1,8 +1,9 @@
 # std.datetime
 
-Calendar dates and times in UTC, as Unix seconds and as ISO 8601 text. Named
-time zones need a zone database, which this module does not carry; an offset
-such as `+02:00` in parsed text is applied.
+Calendar dates and times in UTC, as Unix seconds and as ISO 8601 text.
+`localOffset` gives the computer's own time zone. Other named zones need a zone
+database, which this module does not carry; an offset such as `+02:00` in parsed
+text is applied.
 
 ```kestrel
 import std.datetime
@@ -49,6 +50,25 @@ The timestamp of a date and time, read as UTC.
 ### `now() : DateTime`
 
 The current UTC time. It carries `Effects` because it reads the clock.
+
+### `localOffset(seconds : Int) : Int`
+
+How many seconds the computer's local time is ahead of UTC at a Unix timestamp. The
+answer follows the rules of that date, so in Berlin it is 7200 in July and 3600 in
+December. It carries `Effects` because it reads the system's time zone.
+
+| Argument | Meaning |
+|---|---|
+| `seconds : Int` | Seconds since 1970-01-01T00:00:00Z. |
+
+```kestrel
+let sent := datetime.toUnix(DateTime(2026, 7, 1, 8, 0, 0))
+let local := datetime.fromUnix(sent + datetime.localOffset(sent))
+print(local.hour)    // 10 in Berlin
+```
+
+Ask for the offset of each moment you show. The offset of today is wrong for a
+message from the other half of the year.
 
 ## Arithmetic
 
