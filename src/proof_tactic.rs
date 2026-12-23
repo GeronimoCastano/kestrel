@@ -156,8 +156,19 @@ fn snapshot(goals: &[TacticGoal]) -> Vec<ProofGoal> {
         .iter()
         .map(|goal| {
             let mut variables = vec![];
+            // A type variable shows its traits, which stand for their methods
+            // and laws.
+            for (name, traits) in &goal.ctx.scope.bounds {
+                if !traits.is_empty() {
+                    let traits = traits.iter().map(|ty| {
+                        let ty = ty.to_string();
+                        ty.rsplit('.').next().unwrap_or(&ty).to_owned()
+                    });
+                    variables.push((name.clone(), traits.collect::<Vec<_>>().join(" & ")));
+                }
+            }
             for (name, term, ty) in &goal.ctx.scope.terms {
-                if matches!(term, Term::Var(_)) && *ty != Type::Invalid {
+                if matches!(term, Term::Var(_)) && *ty != Type::Invalid && !name.contains('.') {
                     let entry = (name.clone(), ty.to_string());
                     if !variables.contains(&entry) {
                         variables.push(entry);
@@ -170,6 +181,7 @@ fn snapshot(goals: &[TacticGoal]) -> Vec<ProofGoal> {
                     .ctx
                     .hyps
                     .iter()
+                    .filter(|(name, _)| !name.contains('.'))
                     .map(|(name, prop)| (name.clone(), pretty_prop(prop)))
                     .collect(),
                 target: pretty_prop(&goal.target),
@@ -2374,6 +2386,26 @@ impl Kernel<'_> {
             proof = self.held(&prop, &goal.ctx);
             prop
         } else if let Some(theorem) = self.theorems.get(callee).cloned() {
+            let theorem = match self.chosen.take() {
+                Some(chosen) => chosen,
+                None => {
+                    let mut forms = self.at_types(&theorem, &goal.ctx.scope, node.span)?;
+                    if forms.len() > 1 {
+                        let mut last = None;
+                        for form in forms {
+                            let saved = self.attempt(current);
+                            self.chosen = Some(form);
+                            match self.apply_named(node, callee, explicit, None, goal, current) {
+                                Ok(goals) => return Ok(goals),
+                                Err(error) => last = Some(error),
+                            }
+                            self.undo(saved, current);
+                        }
+                        return Err(last.expect("there was a form to try"));
+                    }
+                    forms.pop().unwrap_or(theorem)
+                }
+            };
             if theorem.trusted_smt {
                 self.smt_trusted.set(true);
             }
@@ -2398,6 +2430,7 @@ impl Kernel<'_> {
                 named.extend([ty, bound]);
             }
             variables = self.holes_for(&named);
+            variables.retain(|name, _| !theorem.fixed.contains(name));
             let mut map = BTreeMap::new();
             for (arg, (name, ty)) in explicit.iter().zip(&theorem.params) {
                 let ty = &generic::resolve(&instantiate(ty, &variables), &types);
@@ -2458,7 +2491,7 @@ impl Kernel<'_> {
             let rule = rule.resolve_types(&self.applied_holes(&variables, &types));
             if self.same(&rule, &goal.target)
                 && cited.as_ref().is_none_or(|theorem| {
-                    self.rewrite_bounds(theorem, &supplied, &goal.ctx, true)
+                    self.rewrite_bounds(theorem, &mut supplied, &goal.ctx, true)
                         .is_some()
                 })
             {
@@ -2658,7 +2691,7 @@ impl Kernel<'_> {
         }
         if let Some(theorem) = &cited
             && self
-                .rewrite_bounds(theorem, &binding, &goal.ctx, true)
+                .rewrite_bounds(theorem, &mut binding, &goal.ctx, true)
                 .is_none()
         {
             return fail(
@@ -3101,11 +3134,19 @@ impl Kernel<'_> {
             name.clone()
         };
         let Some(body) = node.child(K::Proof).and_then(|p| p.children.first()) else {
+            let law = node.child(K::ExtendTarget).map(|owner| {
+                let owner = self.text(owner);
+                format!("A law of `{owner}`. Each class with the trait proves it.")
+            });
+            let stated = TacticGoal::new(ctx, statement, node.span);
             return GoalReport {
                 theorem: title.clone(),
-                goals: vec![],
+                goals: match law {
+                    Some(_) => snapshot(std::slice::from_ref(&stated)),
+                    None => vec![],
+                },
                 cases: vec![],
-                error: Some("This theorem has no proof.".into()),
+                error: Some(law.unwrap_or("This theorem has no proof.".into())),
                 complete: false,
                 admitted: false,
                 in_theorem: true,

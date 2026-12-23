@@ -149,6 +149,8 @@ fn class(
             static_methods: BTreeSet::new(),
             parent: None,
             traits: vec![],
+            theorems: BTreeMap::new(),
+            instances: BTreeMap::new(),
             constructors: vec![],
             variants: vec![],
             alias: None,

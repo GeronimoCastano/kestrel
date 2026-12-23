@@ -624,9 +624,10 @@ not proof objects yet.
 `Real` is IEEE-754 `double`. It is not an exact real number. The game and the
 examples say so instead of pretending otherwise.
 
-`Group` and `Ring` describe the operations an instance provides. Kestrel does
-not attach law obligations to a trait yet, so a `Group` implementation must
-prove its laws as separate theorems. `std.algebra` does that for `Z/2Z`.
+A trait can state laws: a `theorem` without a proof, which each class with the
+trait proves. `Laws in traits` in SYNTAX.md has the rules. `Group` and `Ring` in
+`std.algebra` list operations only, so the laws of `Z/2Z` are separate theorems
+there.
 
 ## Proposition parameters and opaque theories
 

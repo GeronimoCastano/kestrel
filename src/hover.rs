@@ -5,6 +5,7 @@
 //! built while checking. Nothing here infers anything again, so a hover or a
 //! completion can only repeat a decision the checker already made.
 
+use crate::resolution::{Callable, DeclarationKind};
 use crate::{
     Parsed,
     checker::{Checked, Definition},
@@ -67,6 +68,7 @@ pub enum MemberKind {
     Trait,
     Enum,
     Module,
+    Theorem,
 }
 
 /// The name at `offset` and the type the checker gave it, or `None` when the
@@ -266,7 +268,90 @@ pub fn members_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Vec<Memb
     {
         return static_members(definition);
     }
-    vec![]
+    let mut members = extended_members(&checked.environment, name);
+    for id in parameter_traits(parsed, &checked.environment, name, offset) {
+        for member in static_members(&checked.environment.definitions[&id]) {
+            if !members.iter().any(|known| known.name == member.name) {
+                members.push(member);
+            }
+        }
+    }
+    sort_members(&mut members);
+    members
+}
+
+/// The static functions and the theorems that extend blocks give a built-in
+/// type, such as `Int.one` and `Int.assoc`.
+fn extended_members(environment: &crate::checker::Environment, name: &str) -> Vec<Member> {
+    let mut members = vec![];
+    for (key, symbol) in &environment.values {
+        if let Some(own) = key
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix('.'))
+            && let Type::Function(function) = &symbol.ty
+            && let Some(Callable::Declaration { kind, .. }) = &function.callable
+            && *kind == DeclarationKind::StaticMethod
+        {
+            members.push(Member {
+                name: own.to_owned(),
+                text: symbol.ty.to_string(),
+                kind: MemberKind::Function,
+            });
+        }
+    }
+    let instances = environment.definitions.values();
+    for instance in instances.filter_map(|definition| definition.instances.get(name)) {
+        for theorem in instance.theorems.keys() {
+            if members.iter().all(|member| member.name != *theorem) {
+                members.push(Member {
+                    name: theorem.clone(),
+                    text: "theorem".into(),
+                    kind: MemberKind::Theorem,
+                });
+            }
+        }
+    }
+    members
+}
+
+/// The traits that bound the type parameter `name` where `offset` is, with the
+/// traits those have in turn.
+pub(crate) fn parameter_traits(
+    parsed: &Parsed,
+    environment: &crate::checker::Environment,
+    name: &str,
+    offset: usize,
+) -> Vec<String> {
+    let text = |node: &Node| parsed.source.slice(node.span);
+    let around = parsed.root.descendants().filter(|node| {
+        node.span.start <= offset
+            && offset <= node.span.end
+            && node.child(K::TypeParameters).is_some()
+    });
+    let mut waiting = vec![];
+    for list in around.filter_map(|node| node.child(K::TypeParameters)) {
+        for parameter in &list.children {
+            if parameter.child(K::Name).is_some_and(|n| text(n) == name) {
+                let bounds = parameter.children.iter().filter(|n| n.kind == K::Bound);
+                let names = bounds.flat_map(|bound| bound.descendants());
+                let ids = names.filter_map(|node| environment.names.get(text(node)));
+                waiting.extend(ids.cloned());
+            }
+        }
+    }
+    let mut found: Vec<String> = vec![];
+    while let Some(id) = waiting.pop() {
+        let Some(definition) = environment.definitions.get(&id) else {
+            continue;
+        };
+        if definition.kind != K::Trait || found.contains(&id) {
+            continue;
+        }
+        let more = definition.traits.iter().filter_map(named_class);
+        waiting.extend(more);
+        found.push(id);
+    }
+    found
 }
 
 /// The members of the call or index that ends at `end`, with the class of its
@@ -427,6 +512,13 @@ fn static_members(definition: &Definition) -> Vec<Member> {
                 },
             });
         }
+    }
+    for name in definition.theorems.keys() {
+        members.push(Member {
+            name: name.clone(),
+            text: "theorem".into(),
+            kind: MemberKind::Theorem,
+        });
     }
     for name in &definition.static_vars {
         if members.iter().any(|member| member.name == *name) {

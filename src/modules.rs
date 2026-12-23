@@ -1384,6 +1384,24 @@ impl Loader {
                             "Import this type once.",
                         ));
                     }
+                    if ty.is_some() {
+                        // The theorems a class or a trait contains come with it.
+                        let prefix = format!("{original_name}.");
+                        for (name, theorem) in &imported.theorems {
+                            if let Some(own) = name.strip_prefix(&prefix) {
+                                let name = format!("{selected_name}.{own}");
+                                environment.theorems.insert(name, theorem.clone());
+                            }
+                        }
+                        // So do those by which a built-in type has the trait.
+                        let held = ty.and_then(|id| imported.definitions.get(id));
+                        for (owner, instance) in held.iter().flat_map(|d| &d.instances) {
+                            for (name, theorem) in &instance.theorems {
+                                let name = format!("{owner}.{name}");
+                                environment.theorems.insert(name, theorem.clone());
+                            }
+                        }
+                    }
                     if let Some(theorem) = theorem
                         && environment
                             .theorems
@@ -1637,6 +1655,7 @@ pub fn is_script(parsed: &Parsed) -> bool {
                 | K::Enum
                 | K::Alias
                 | K::Const
+                | K::Has
                 | K::Theorem
                 | K::Axiom
                 | K::Example
@@ -1743,7 +1762,9 @@ fn exported_environment(module: &ModuleCheck, same_package: bool) -> Environment
                     .iter()
                     .any(|n| n.kind == K::Modifier && module.parsed.source.slice(n.span) == word)
             };
-            let visibility = if modifier("public") {
+            // A class or a trait shows its theorems wherever it is visible.
+            let member = node.child(K::ExtendTarget).is_some() && !modifier("private");
+            let visibility = if modifier("public") || member {
                 Visibility::Public
             } else if modifier("package") {
                 Visibility::Package
@@ -1755,7 +1776,8 @@ fn exported_environment(module: &ModuleCheck, same_package: bool) -> Environment
                     file: module.parsed.source.name.clone(),
                     span: node.span,
                 };
-                result.theorems.insert(name.into(), id);
+                let name = crate::checker::theorem_name(node, &module.parsed.source);
+                result.theorems.extend(name.map(|name| (name, id)));
             }
             continue;
         }
@@ -1955,6 +1977,12 @@ fn bind_namespace(
         }
     }
     for (name, theorem) in &imported.theorems {
+        // A type's own theorems follow its name, which needs no qualifier.
+        if let Some((owner, _)) = name.split_once('.')
+            && environment.names.get(owner) == imported.names.get(owner)
+        {
+            environment.theorems.insert(name.clone(), theorem.clone());
+        }
         environment
             .theorems
             .insert(format!("{alias}.{name}"), theorem.clone());

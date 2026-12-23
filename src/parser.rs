@@ -59,6 +59,9 @@ struct Parser<'a> {
     custom_operators: std::collections::BTreeMap<String, CustomOperator>,
     /// Set by a leading `boundary` line: this file may write C.
     boundary: bool,
+    /// Theorems written inside a class or a trait. Each one becomes an item of
+    /// the file, after its class, and its first child names the owner.
+    member_theorems: Vec<Node>,
 }
 
 /// The names bound around the parser. A function, loop or block drops the names it added when it
@@ -105,6 +108,7 @@ impl<'a> Parser<'a> {
             guard_arrow: None,
             custom_operators: Default::default(),
             boundary: false,
+            member_theorems: vec![],
         }
     }
 
@@ -313,6 +317,7 @@ impl<'a> Parser<'a> {
                     Err(()) => children.push(self.recover(start, before, false)),
                 }
             }
+            children.append(&mut self.member_theorems);
             if self.pos == before {
                 self.bump();
             }
@@ -332,7 +337,8 @@ impl<'a> Parser<'a> {
                 .map(|t| &self.text[t.span.range()])
                 .unwrap_or("")
         };
-        word(1).starts_with(|c: char| c.is_ascii_uppercase()) && word(2) == "{"
+        (word(1) == "double" || word(1).starts_with(|c: char| c.is_ascii_uppercase()))
+            && word(2) == "{"
     }
 
     /// Each function in an `extend` block becomes a top-level function whose first child names
@@ -348,8 +354,12 @@ impl<'a> Parser<'a> {
         while !self.eof() && !self.at("}") {
             let before = self.pos;
             let start = self.start();
-            match self.item(true) {
-                Ok(mut node) if node.kind == K::Function => {
+            let item = match self.word() {
+                "has" => self.has(),
+                _ => self.item(true),
+            };
+            match item {
+                Ok(mut node) if matches!(node.kind, K::Function | K::Theorem | K::Has) => {
                     node.children.insert(0, target.clone());
                     functions.push(node);
                 }
@@ -357,7 +367,7 @@ impl<'a> Parser<'a> {
                     self.diagnostics.push(
                         Diagnostic::new(
                             "E_EXTEND_MEMBER",
-                            "An extend block holds only functions.",
+                            "An extend block holds only functions, theorems and `has`.",
                             node.span,
                         )
                         .with_hint("Move fields and types into a class."),
@@ -606,7 +616,7 @@ impl<'a> Parser<'a> {
                 self.node(K::AssociatedTypeDeclaration, start, vec![name])
             }
             "final" | "var" if member => self.field()?,
-            "theorem" if !member => self.theorem()?,
+            "theorem" => self.theorem(member)?,
             "example" if !member => self.example()?,
             "axiom" if !member => self.axiom()?,
             _ if !prefix.is_empty() => {
@@ -985,7 +995,7 @@ impl<'a> Parser<'a> {
             let before = self.pos;
             let start = self.start();
             match self.item(true) {
-                Ok(member) => children.push(member),
+                Ok(member) => self.push_member(member, &mut children),
                 Err(()) => children.push(self.recover(start, before, true)),
             }
             if self.pos == before && !self.at("}") {
@@ -1026,6 +1036,17 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(self.node(kind, start, children))
+    }
+
+    fn push_member(&mut self, mut member: Node, members: &mut Vec<Node>) {
+        if member.kind != K::Theorem {
+            members.push(member);
+            return;
+        }
+        let owner = members[0].clone();
+        let owner = Node::new(K::ExtendTarget, owner.span, vec![owner]);
+        member.children.insert(0, owner);
+        self.member_theorems.push(member);
     }
 
     /// Header parameters declare ordinary fields and one constructor. Only
@@ -1115,7 +1136,7 @@ impl<'a> Parser<'a> {
                 let before = self.pos;
                 let member_start = self.start();
                 match self.item(true) {
-                    Ok(member) => children.push(member),
+                    Ok(member) => self.push_member(member, &mut children),
                     Err(()) => children.push(self.recover(member_start, before, true)),
                 }
                 if self.pos == before && !self.at("}") {
@@ -3499,9 +3520,9 @@ impl<'a> Parser<'a> {
         Ok(self.node(kind, start, vec![lower, upper]))
     }
 
-    fn theorem(&mut self) -> PResult {
+    fn theorem(&mut self, member: bool) -> PResult {
         let saved_values = self.value_names.mark();
-        let result = self.theorem_inner();
+        let result = self.theorem_inner(member);
         self.value_names.restore(saved_values);
         result
     }
@@ -3749,21 +3770,22 @@ impl<'a> Parser<'a> {
         false
     }
 
-    fn theorem_inner(&mut self) -> PResult {
-        self.theorem_like(K::Theorem, true)
+    fn theorem_inner(&mut self, member: bool) -> PResult {
+        self.theorem_like(K::Theorem, true, member)
     }
 
     fn example(&mut self) -> PResult {
-        self.theorem_like(K::Example, false)
+        self.theorem_like(K::Example, false, false)
     }
 
     fn axiom(&mut self) -> PResult {
-        self.theorem_like(K::Axiom, true)
+        self.theorem_like(K::Axiom, true, false)
     }
 
     /// Parses `theorem`, `example` and `axiom` headers. An axiom stops after
-    /// its statement; the other two require a proof.
-    fn theorem_like(&mut self, kind: K, named: bool) -> PResult {
+    /// its statement; the other two require a proof. A trait's theorem is a law
+    /// that each class proves, so a member may stop there too.
+    fn theorem_like(&mut self, kind: K, named: bool, member: bool) -> PResult {
         let start = self.start();
         self.bump();
         let mut children = vec![];
@@ -3794,7 +3816,12 @@ impl<'a> Parser<'a> {
         if kind == K::Axiom {
             return Ok(self.node(kind, start, children));
         }
+        let end = self.pos;
         self.soft();
+        if member && !self.at("by") && !self.at("{") {
+            self.pos = end;
+            return Ok(self.node(kind, start, children));
+        }
         let proof_start = self.start();
         let body = if self.at("by") {
             self.tactic_proof()

@@ -251,7 +251,7 @@ function additionsFor(model, wanted, samePackage, file) {
     }
   }
   for (const theorem of model.theorems) {
-    if (!theorem.imported && wanted.has(theorem.name) && visible(theorem, samePackage)) additions.theorems.push(withoutOffsets(theorem, file));
+    if (!theorem.imported && !theorem.owner && wanted.has(theorem.name) && visible(theorem, samePackage)) additions.theorems.push(withoutOffsets(theorem, file));
   }
   for (const alias of model.aliases) {
     if (alias.imported || !wanted.has(alias.name) || !visible(alias, samePackage)) continue;
@@ -343,7 +343,7 @@ function exportedNames(root, module) {
   const model = file && importedModel(file);
   if (!model) return [];
   const same = (libraryRootFor(file) || project.findRoot(path.dirname(file))) === root;
-  return [...model.classes, ...model.aliases, ...model.constants, ...model.theorems, ...model.functions.filter(fn => !fn.owner)]
+  return [...model.classes, ...model.aliases, ...model.constants, ...model.theorems.filter(theorem => !theorem.owner), ...model.functions.filter(fn => !fn.owner)]
     .filter(declaration => !declaration.imported && !declaration.internal && visible(declaration, same)).map(declaration => declaration.name).filter(Boolean);
 }
 module.exports = { modelFor, resolve, readPackage, exportedNames };

@@ -1958,8 +1958,68 @@ explicit proof arguments. Proofs disappear before the program runs.
 A mutable field, an unreadable constructor, an effectful method or a program
 subclass that overrides a method used by the theorem blocks that proof. The
 error names the blocking member or subclass. Fields keep their ordinary
-visibility. Floating-point fields and generic trait laws remain outside this
-proof fragment.
+visibility. Floating-point fields remain outside this proof fragment.
+
+## Laws in traits
+
+A `theorem` without a proof inside a trait is a law. Each class with that trait
+proves the law under the same name.
+
+```kestrel
+trait Monoid {
+    function multiply(other : Self) : Self       // what `*` calls
+    static function one() : Self
+    theorem assoc(a b c : Self) : (a * b) * c = a * (b * c)
+    theorem oneTimes(a : Self) : Self.one() * a = a
+}
+
+class Shift {
+    has Monoid
+    public final n : Int
+    new(n : Int) { this.n = n }
+    public function multiply(other : Shift) : Shift = Shift(this.n + other.n)
+    public static function one() : Shift = Shift(0)
+    theorem assoc(a b c : Shift) : (a * b) * c = a * (b * c) by { algebra }
+    theorem oneTimes(a : Shift) : Shift.one() * a = a by { algebra }
+}
+
+theorem fourth[M : Monoid](a : M) : (a * a) * (a * a) = a * (a * (a * a)) by { algebra }
+theorem shiftFourth(a : Shift) : (a * a) * (a * a) = a * (a * (a * a)) by { exact fourth(a) }
+
+function product[M : Monoid](items : List[M]) : M {
+    let mut result := M.one()
+    for (item in items) { result = result * item }
+    return result
+}
+print(product([Shift(2), Shift(5)]).n)            // 7
+```
+
+- `E_TRAIT_LAW` reports a class that leaves a law out, or proves another statement under its name.
+- A proof about `M : Monoid` uses the laws as `M.assoc` and `M.oneTimes`. `Monoid.assoc` and `Shift.assoc` name them for every type with the trait and for one class.
+- A theorem about `M : Monoid` holds at a class after the class has proved the laws, so a proof of a law cannot use it.
+- `algebra` uses the laws of a type variable, and the equations that its traits prove. It regroups an operation that is associative, reorders one that is commutative, and multiplies out one that distributes over another. `algebra [h]` also uses the equation `h`.
+- A theorem with a proof inside a trait holds for every type with the trait.
+- A trait that declares `multiply(other : Self) : Self` gives its classes `*`. The methods of the other operators work the same way: `add`, `subtract`, `divide`, `power` and `negate`.
+- `M.one()` calls a static method that a trait of `M` declares.
+- A law can speak of methods without effects that change nothing.
+
+An extend block gives a trait to `Int`, `Nat`, `Bool`, `BigInt`, `String` or
+`double`. It belongs in the module that declares the trait.
+
+```kestrel
+extend Int {
+    has Monoid
+    static function one() : Int = 1
+    theorem assoc(a b c : Int) : (a * b) * c = a * (b * c) by { algebra }
+    theorem oneTimes(a : Int) : Int.one() * a = a by { algebra }
+}
+
+theorem intFourth(a : Int) : (a * a) * (a * a) = a * (a * (a * a)) by { exact fourth(a) }
+print(product([2, 3, 7]))                        // 42
+```
+
+- Numbers already have their operators, so the block does not write `add` or `multiply`. Another method is a function that takes the receiver first, and a static method is a `static function`, called as `Int.one()`.
+- `double` can have a trait that states no laws. It rounds, so it cannot prove the laws of a ring.
 
 ## Built-in list proofs
 

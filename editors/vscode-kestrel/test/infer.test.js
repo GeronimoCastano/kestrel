@@ -466,3 +466,54 @@ assert.strictEqual(
   'DynTensor[double]',
   'a shape built at run time settles there'
 );
+
+// A trait gives its classes and its type parameters operators and static methods.
+const lawText = `trait Monoid {
+    function multiply(other : Self) : Self
+    function negate() : Self
+    static function one() : Self
+    theorem assoc(a b c : Self) : (a * b) * c = a * (b * c)
+    theorem oneTimes(a : Self) : Self.one() * a = a
+}
+class Shift {
+    has Monoid
+    public final n : Int
+    new(n : Int) { this.n = n }
+    public function multiply(other : Shift) : Shift = Shift(this.n + other.n)
+    public function negate() : Shift = Shift(-this.n)
+    public static function one() : Shift = Shift(0)
+    theorem assoc(a b c : Shift) : (a * b) * c = a * (b * c) { rfl }
+}
+function product[M : Monoid](items : List[M], start : M) : M {
+    let mut result := M.one()
+    let both := start * result
+    let less := -both
+    return result
+}
+let moved := Shift(1) * Shift(2) * Shift.one()
+let back := -moved
+let plain := 2 * 3
+`;
+const lawModel = kestrel.parseDocument(lawText);
+const lawTypes = Object.fromEntries(infer.inferredBindings(lawText, lawModel).map(item => [item.name, item.type]));
+assert.deepStrictEqual(lawTypes, { result: 'M', both: 'M', less: 'M', moved: 'Shift', back: 'Shift', plain: 'Int' });
+const extended = `extend Int {
+    static function one() : Int = 1
+    function half(n : Int) : double = double(n) / 2.0
+}
+extend List {
+    function second[T](xs : List[T]) : Option[T] = xs.get(1)
+}
+let unit := Int.one()
+let part := 5.half()
+let next := ["a", "b"].second()
+`;
+const extendedTypes = Object.fromEntries(infer.inferredBindings(extended, kestrel.parseDocument(extended)).map(item => [item.name, item.type]));
+assert.deepStrictEqual(extendedTypes, { unit: 'Int', part: 'double', next: 'Option[String]' });
+// A law ends with its statement, and a proof inside a class is still a proof.
+const law = lawModel.theorems.find(item => item.owner === 'Monoid' && item.name === 'assoc');
+assert.strictEqual(law.result, '(a * b) * c = a * (b * c)');
+assert.ok(law.end < lawText.indexOf('theorem oneTimes'));
+assert.strictEqual(kestrel.proofScriptAt(lawText, lawText.indexOf('rfl')), true);
+assert.strictEqual(kestrel.proofScriptAt(lawText, lawText.indexOf('this.n = n')), false);
+assert.strictEqual(kestrel.proofScriptAt(lawText, lawText.indexOf('let both')), false);

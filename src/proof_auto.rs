@@ -62,7 +62,15 @@ impl Kernel<'_> {
             ctx.hyps.push((String::new(), fact));
         }
         let proof = if word == "algebra" {
-            self.by_algebra(goal, &ctx, !rules.is_empty())
+            let ring = self.by_algebra(goal, &ctx, !rules.is_empty());
+            let cited = &ctx.hyps[ctx.hyps.len() - rules.len()..];
+            let cited = cited.iter().map(|(_, fact)| fact.clone());
+            let cited = cited.collect::<Vec<_>>();
+            if ring.is_err() && self.by_laws(node, goal, &cited, &ctx) {
+                self.record.took()
+            } else {
+                ring
+            }
         } else {
             let first = self.by_arithmetic(goal, &ctx, false);
             first.or_else(|_| self.by_arithmetic(goal, &ctx, true))
@@ -80,7 +88,7 @@ impl Kernel<'_> {
                     node.span,
                     "E_PROOF_ALGEBRA",
                     format!("algebra does not make both sides of `{goal}` the same."),
-                    "It uses the laws of a ring only. Cite an equation as in `algebra [h]`, or rewrite with it first.",
+                    "It uses the laws of a ring, and those that a trait of the type states. Cite an equation as in `algebra [h]`, or rewrite with it first.",
                 ),
                 _ => fail(
                     node.span,

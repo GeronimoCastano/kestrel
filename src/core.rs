@@ -964,6 +964,7 @@ fn lower_inner(
                 | K::Alias
                 | K::OperatorDeclaration
                 | K::Const
+                | K::Has
                 | K::Theorem
                 | K::Axiom
                 | K::Example
@@ -7609,6 +7610,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                 if let Some(call) = self.checked().resolved_calls.get(&node.span).cloned() {
                     let value = self.expression(&node.children[1])?;
                     let value = self.freeze(value, &node.children[1])?;
+                    let native = value.native;
+                    if matches!(native, Ty::Int | Ty::Double) {
+                        return Ok(self.temporary(native, Rhs::Unary(operator, value.atom), node));
+                    }
                     return self.invoke(&call, vec![], Some(value), node, None);
                 }
                 let result = self.native_type(&self.ty(node), node)?;
@@ -10929,6 +10934,82 @@ impl<'a, 'b> Builder<'a, 'b> {
         Ok(Value::unit())
     }
 
+    /// A trait's method where the type is a built-in one, such as Int. The trait
+    /// says which function or operator that type has for it.
+    fn built_in_method(&self, selected: &ResolvedCall, callee: &Node) -> Option<ResolvedCall> {
+        let Callable::Declaration {
+            name,
+            owner: Some(of),
+            kind: DeclarationKind::StaticMethod | DeclarationKind::TraitMethod,
+            ..
+        } = &selected.target
+        else {
+            return None;
+        };
+        if callee.kind != K::Member {
+            return None;
+        }
+        let ty = match selected.receiver {
+            None => self.mono.names.get(self.text(&callee.children[0]))?.clone(),
+            Some(_) => self.mono.apply(selected.signature.receiver.as_deref()?),
+        };
+        let ty = match ty {
+            Type::Borrow(inner) => *inner,
+            ty => ty,
+        };
+        let Type::Named(id, args) = &ty else {
+            return None;
+        };
+        let definitions = &self.checked().environment.definitions;
+        let instance = args
+            .is_empty()
+            .then(|| crate::checker::trait_instance_of(definitions, id, &of.to_string()))??;
+        let method = instance.methods.get(name)?;
+        let mut found = selected.clone();
+        found.target = method.callable.clone()?;
+        if let Some(span) = selected.receiver
+            && matches!(found.target, Callable::Declaration { .. })
+        {
+            // A function of an extend block takes its receiver first.
+            found.signature = method.clone();
+            found.receiver = None;
+            let first = Argument::Supplied {
+                expression: span,
+                hole: false,
+            };
+            found.arguments.insert(0, first);
+            found.evaluation_order.insert(0, span);
+        }
+        Some(found)
+    }
+
+    /// `M.one()` names a trait's static method through a type parameter. Here `M`
+    /// is a type, so the call goes to that type's own method.
+    fn static_of_parameter(&self, mut selected: ResolvedCall, callee: &Node) -> ResolvedCall {
+        if let Some(found) = self.built_in_method(&selected, callee) {
+            return found;
+        }
+        if let Callable::Declaration {
+            name,
+            kind: DeclarationKind::StaticMethod | DeclarationKind::TraitMethod,
+            ..
+        } = &selected.target
+            && selected.receiver.is_none()
+            && callee.kind == K::Member
+            && let Some(ty) = self.mono.names.get(self.text(&callee.children[0]))
+        {
+            let count = selected.signature.parameters.len();
+            let methods = self.compiler.methods(ty, name);
+            if let Some(target) = methods
+                .into_iter()
+                .find(|method| method.parameters.len() == count)
+                .and_then(|method| method.callable)
+            {
+                selected.target = target;
+            }
+        }
+        selected
+    }
     fn call(&mut self, node: &Node) -> Result<Value> {
         if let Some(operation) = self.checked().python.get(&node.span).cloned() {
             return self.python_operation(node, operation);
@@ -10951,6 +11032,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         } else {
             &node.children[0]
         };
+        let selected = self.static_of_parameter(selected, callee);
         let mutable = selected
             .arguments
             .iter()
@@ -13490,6 +13572,59 @@ impl<'a, 'b> Builder<'a, 'b> {
                 values.push((value.atom, value.native));
             }
             return Ok(self.temporary(result, Rhs::Aggregate(id, Some(case), values), node));
+        }
+        // `x.add(y)` of a trait, where the type is a number, is the number's own operator.
+        if let Callable::Builtin(name) = &selected.target
+            && let Some((protocol, _)) = name
+                .strip_prefix("std.core.")
+                .and_then(|name| name.split_once('.'))
+            && let Some(value) = receiver.clone()
+        {
+            let whole = self.compiler.bigint_layout(value.native);
+            let number = matches!(value.native, Ty::Int | Ty::Nat | Ty::Double);
+            if let [other] = arguments.as_slice()
+                && (number || whole.is_some())
+                && let Some(entry) = crate::checker::OPERATOR_TRAITS
+                    .iter()
+                    .find(|entry| entry.1 == protocol && matches!(entry.0, "+" | "-" | "*" | "/"))
+            {
+                let operation = match entry.0 {
+                    "+" => "add",
+                    "-" => "sub",
+                    "*" => "mul",
+                    _ => "div",
+                };
+                if let Some(id) = whole {
+                    let values = vec![value, other.clone()];
+                    return self.bigint_operation(operation, id, values, Ty::Record(id), node);
+                }
+                let native = value.native;
+                let sum = Rhs::Binary(entry.0.into(), native, value.atom, other.atom.clone());
+                return Ok(self.temporary(native, sum, node));
+            }
+            if protocol == "Negatable" && arguments.is_empty() && number {
+                let native = value.native;
+                let negated = Rhs::Unary("-".into(), value.atom);
+                return Ok(self.temporary(native, negated, node));
+            }
+        }
+        // An operator of a type parameter calls the method of the type it stands for.
+        if let Callable::Builtin(name) = &selected.target
+            && let Some((protocol, method)) = name
+                .strip_prefix("std.core.")
+                .and_then(|name| name.split_once('.'))
+            && (crate::checker::operator_trait(protocol)
+                || crate::checker::unary_trait(protocol).is_some())
+            && let Some(value) = receiver.clone()
+            && matches!(value.native, Ty::Record(_) | Ty::Ref(_))
+            // A tensor has the operator itself, not a method for it.
+            && !self
+                .compiler
+                .methods(&self.compiler.source_type(value.native), method)
+                .is_empty()
+        {
+            let value = self.borrow_value(value);
+            return self.method_call(value, method, arguments, result_type, node);
         }
         // `next` from the Iterator protocol: a trait object dispatches through its table,
         // and a concrete cursor calls its own method.

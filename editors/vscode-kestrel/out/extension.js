@@ -694,7 +694,7 @@ class KestrelCompletionProvider {
     if (inProof || proofArgument) {
       for (const theorem of model.theorems) {
         if (!theorem.name || inProof && theorem.start > offset || !inProof && theorem.kind === 'axiom') continue;
-        const item = new vscode.CompletionItem(theorem.name, vscode.CompletionItemKind.Function);
+        const item = new vscode.CompletionItem(theorem.owner ? `${theorem.owner}.${theorem.name}` : theorem.name, vscode.CompletionItemKind.Function);
         item.detail = signatureOf(theorem);
         item.documentation = markdownString(
           theorem.kind === 'axiom'

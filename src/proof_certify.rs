@@ -573,6 +573,33 @@ pub(super) fn equal(
     Some(compute(goal(), proof))
 }
 
+/// The parts in which two values of a type may differ.
+pub(super) fn different(
+    theory: &Theory,
+    ty: &Ty,
+    a: &Tm,
+    b: &Tm,
+    parts: &mut Vec<(Ty, Tm, Tm)>,
+    depth: usize,
+) {
+    if theory.converts(a, b) {
+        return;
+    }
+    let number = matches!(ty, Ty::Con(name, _) if matches!(&**name, "Nat" | "Int" | "Bool"));
+    if !number
+        && depth < 16
+        && let (Some((i, xs)), Some((j, ys))) = (theory.case(a), theory.case(b))
+        && i == j
+        && let Some((_, types)) = case_types(theory, ty, i)
+    {
+        for ((ty, x), y) in types.iter().zip(&xs).zip(&ys) {
+            different(theory, ty, x, y, parts, depth + 1);
+        }
+    } else {
+        parts.push((ty.clone(), a.clone(), b.clone()));
+    }
+}
+
 /// The claim `to` from a proof of `from`, when they say the same thing.
 pub(super) fn adapt(theory: &Theory, proof: Pf, from: &Tm, to: &Tm) -> Evidence {
     if theory.converts(from, to) {
@@ -1878,6 +1905,10 @@ impl Kernel<'_> {
             bounds: BTreeMap::new(),
             requires: vec![],
             statement: Prop::Eq(call, definition.body),
+            operations: vec![],
+            laws: vec![],
+            given: BTreeMap::new(),
+            fixed: BTreeSet::new(),
             dispatches: vec![],
             presupposes: false,
             admitted: false,
@@ -2125,12 +2156,19 @@ impl Kernel<'_> {
             types.get(index).cloned()
         });
         let mut values = vec![];
-        for (param, _) in &theorem.params {
+        let operations = theorem.operations.iter().map(|o| &o.name);
+        for param in theorem
+            .params
+            .iter()
+            .map(|(name, _)| name)
+            .chain(operations)
+        {
             let Tm::All(ty, body) = &claim else {
                 return Err("a cited theorem lost a parameter".into());
             };
             let term = map
                 .get(param)
+                .or_else(|| theorem.given.get(param))
                 .ok_or("a cited theorem has no value for a parameter")?;
             let (value, found) = self.kernel_term(term, ctx, &mut s)?;
             s.unify(ty, &found)?;
@@ -2140,7 +2178,7 @@ impl Kernel<'_> {
         if let Some(statement) = statement {
             let expected = self.kernel_prop(statement, ctx, &mut s)?;
             let mut end = &claim;
-            for _ in &theorem.requires {
+            for _ in 0..theorem.laws.len() + theorem.requires.len() {
                 if let Tm::Imp(_, rest) = end {
                     end = rest;
                 }
@@ -2148,12 +2186,22 @@ impl Kernel<'_> {
             s.align(&end.clone(), &expected);
         }
         self.settle_types(ctx, &mut s);
-        let types = types.iter().map(|t| s.done_type(t)).collect();
+        let types = types.iter().map(|t| s.done_type(t)).collect::<Vec<_>>();
         let values = values.iter().map(|v| s.done(v)).collect::<Vec<_>>();
-        Ok((
-            at(Pf::Fact(name.as_str().into(), types), values),
-            s.done(&claim),
-        ))
+        let mut claim = s.done(&claim);
+        let mut proof = at(Pf::Fact(name.as_str().into(), types.clone()), values);
+        for law in &theorem.laws {
+            let Tm::Imp(premise, rest) = &claim else {
+                return Err("a cited theorem lost a law".into());
+            };
+            let index = fact.params.iter().position(|p| **p == *law.owner);
+            let owner =
+                index.map_or_else(|| Ty::Var(law.owner.as_str().into()), |i| types[i].clone());
+            let holds = self.law_holds(law, &owner, premise, ctx)?;
+            proof = apply(proof, [holds]);
+            claim = (**rest).clone();
+        }
+        Ok((proof, claim))
     }
 
     /// `T#below(P, x)` says that P holds of every smaller piece of x, and
@@ -2302,7 +2350,15 @@ impl Kernel<'_> {
                 proof = at(proof, [value]);
             }
         }
-        for _ in &theorem.requires {
+        for operation in &theorem.operations {
+            let Tm::All(_, body) = &claim else {
+                return Err("it cites itself without an operation".into());
+            };
+            let value = Tm::free(&operation.name);
+            claim = body.open(&value);
+            proof = at(proof, [value]);
+        }
+        for _ in 0..theorem.laws.len() + theorem.requires.len() {
             let Tm::Imp(premise, rest) = &claim else {
                 return Err("a cited theorem lost a premise".into());
             };
@@ -2413,7 +2469,8 @@ impl Kernel<'_> {
         ctx: &Context,
     ) -> Result<(Vec<Name>, Tm, Vec<(String, Ty)>, Vec<Tm>), String> {
         let mut premises = vec![];
-        for (_, premise) in &theorem.requires {
+        let laws = theorem.laws.iter().map(|law| &law.claim);
+        for premise in laws.chain(theorem.requires.iter().map(|(_, p)| p)) {
             premises.push(self.claim(premise, ctx)?);
         }
         let mut claim = self.claim(&theorem.statement, ctx)?;
@@ -2423,6 +2480,9 @@ impl Kernel<'_> {
         let mut variables = vec![];
         for (name, ty) in &theorem.params {
             variables.push((name.clone(), self.type_here(ty)?));
+        }
+        for operation in &theorem.operations {
+            variables.push((operation.name.clone(), self.type_here(&operation.ty)?));
         }
         for (name, ty) in variables.iter().rev() {
             claim = Tm::all(name, ty.clone(), &claim);

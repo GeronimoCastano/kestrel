@@ -245,6 +245,7 @@ function bodyScope(fn, model, offset) {
     if (parameter.name && parameter.type) scope.set(parameter.name, parameter.type);
   }
   if (fn.owner) scope.set('this', fn.owner);
+  addBounds(scope, fn);
   return scope;
 }
 
@@ -787,6 +788,9 @@ function combineBinary(split, model, scope, depth) {
       ? 'Complex'
       : '';
   }
+  const method = OPERATOR_METHODS[op];
+  const declared = method && operatorMethod(method, leftType, [right], model, scope, depth);
+  if (declared) return declared;
   return numericResult(leftType, rightType);
 }
 
@@ -1125,6 +1129,17 @@ function methodResult(receiver, name, args, model, scope, depth, raw = args) {
       return substitute(inferredResult(fn, model, depth), bindings);
     }
   }
+  // `n.half()` from an extend block, whose function takes the receiver first.
+  const added = chooseOverload(
+    model.functions.filter(item => item.extension === base && item.name === name && !item.static),
+    ['', ...args], model, scope, depth, parameter => parameter.type
+  );
+  const held = added && added.parameters[0] && matchReceiver(receiver, added.parameters[0].type);
+  if (held) {
+    const parameters = added.parameters.slice(1).map(parameter => parameter.label);
+    const bindings = bindArguments({ parameters }, held, args, model, scope, depth);
+    return substitute(inferredResult(added, model, depth), bindings);
+  }
   if (isTensorType(receiver)) {
     const result = tensorMethodResult(receiver, name, raw, model, scope, depth);
     if (result !== null) return result;
@@ -1151,11 +1166,52 @@ function methodResult(receiver, name, args, model, scope, depth, raw = args) {
   return '';
 }
 
+// The traits of a type parameter `M` travel with the names in scope as `[M]`, which no
+// name can be.
+function addBounds(scope, fn) {
+  for (const [parameter, traits] of Object.entries(fn.typeBounds || {})) scope.set(`[${parameter}]`, traits);
+}
+
+// The functions called `name` that the traits of a class, or of a type parameter, declare.
+function traitFunctions(type, name, model, scope) {
+  const waiting = [...(scope?.get(`[${type}]`) || []), ...kestrel.classChain(model, type).flatMap(owner => traitsOf(owner, model))];
+  const seen = new Set();
+  const found = [];
+  while (waiting.length > 0) {
+    const trait = waiting.shift();
+    if (seen.has(trait)) continue;
+    seen.add(trait);
+    found.push(...model.functions.filter(item => item.owner === trait && item.name === name));
+    waiting.push(...traitsOf(trait, model));
+  }
+  return found;
+}
+
+function traitsOf(owner, model) {
+  return (model.classesByName.get(owner)?.traits || []).map(trait => /^[\w.]*/.exec(trait)[0]);
+}
+
+const OPERATOR_METHODS = { '+': 'add', '-': 'subtract', '*': 'multiply', '/': 'divide', '**': 'power' };
+
+// The result of a method that an operator calls, for a class of this project or a type
+// parameter. `Self` in a trait is the type itself.
+function operatorMethod(method, type, args, model, scope, depth) {
+  if (!model.classesByName.has(type) && !scope?.has(`[${type}]`)) return '';
+  const own = kestrel.classChain(model, type).flatMap(owner => model.functions.filter(item => item.owner === owner && item.name === method));
+  const candidates = [...own, ...traitFunctions(type, method, model, scope)].filter(item => !item.static);
+  const fn = chooseOverload(candidates, args, model, scope, depth, parameter => parameter.type.replace(/\bSelf\b/g, type));
+  return fn ? inferredResult(fn, model, depth).replace(/\bSelf\b/g, type) : '';
+}
+
 function staticResult(typeName, name, args, model, scope, depth, qualified = typeName) {
   for (const owner of kestrel.classChain(model, typeName)) {
     const fn = model.functions.find(item => item.owner === owner && item.name === name && item.static);
     if (fn) return inferredResult(fn, model, depth);
   }
+  const added = model.functions.find(item => item.extension === typeName && item.name === name && item.static);
+  if (added) return inferredResult(added, model, depth);
+  const declared = traitFunctions(typeName, name, model, scope).find(item => item.static);
+  if (declared) return inferredResult(declared, model, depth).replace(/\bSelf\b/g, typeName);
   for (const entry of builtins.entries.filter(item => item.static === typeName && item.name === name && builtins.staticAvailable(item, model, qualified))) {
     const result = finish(entry, bindArguments(entry, {}, args, model, scope, depth));
     if (result) return result;
@@ -1660,7 +1716,8 @@ function infer(expression, model, scope, depth = 0) {
   if (split) return combineBinary(split, model, scope, depth);
   if (value.startsWith('-')) {
     const inner = infer(value.slice(1), model, scope, depth + 1);
-    return NUMERIC.includes(inner) || isTensorType(inner) || inner === 'Complex' || inner === 'Series' ? inner : '';
+    if (NUMERIC.includes(inner) || isTensorType(inner) || inner === 'Complex' || inner === 'Series') return inner;
+    return operatorMethod('negate', inner, [], model, scope, depth);
   }
   if (value.startsWith('!')) return infer(value.slice(1), model, scope, depth + 1) === 'Bool' ? 'Bool' : '';
   if (value.endsWith('?')) {
@@ -1737,6 +1794,7 @@ function scopeAt(model, offset, scope) {
       if (parameter.name && parameter.type) local.set(parameter.name, parameter.type);
     }
     if (fn.owner) local.set('this', fn.owner);
+    addBounds(local, fn);
   }
   return local;
 }

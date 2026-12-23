@@ -335,6 +335,11 @@ impl Snapshot {
                 if let Some(receiver) = term.children.first() {
                     self.resolve_names(receiver, scope, found);
                 }
+                if let [receiver, member] = term.children.as_slice()
+                    && let Some(target) = self.member_theorem_target(receiver, member)
+                {
+                    found.entry(member.span).or_insert(target);
+                }
             }
             K::NamedArgument => {
                 for value in term.children.iter().skip(1) {
@@ -419,6 +424,29 @@ impl Snapshot {
             return None;
         }
         self.member_target(owner, written)
+    }
+
+    /// The theorem that `Shift.assoc` or `M.assoc` names: one that the class or
+    /// trait contains, or a law of a trait that bounds the type parameter.
+    fn member_theorem_target(&self, receiver: &Node, member: &Node) -> Option<Target> {
+        let parsed = &self.module.parsed;
+        let environment = &self.module.checked.environment;
+        let name = parsed.source.slice(member.span);
+        let owner = parsed.source.slice(receiver.span);
+        let owners = match environment.names.get(owner) {
+            Some(id) => vec![id.clone()],
+            None => crate::hover::parameter_traits(parsed, environment, owner, receiver.span.start),
+        };
+        let declared = owners.iter().find_map(|id| {
+            let definition = environment.definitions.get(id)?;
+            definition.theorems.get(name)
+        });
+        // `Int.assoc` is in an extend block, which the trait keeps.
+        let built_in = environment.definitions.values().find_map(|definition| {
+            let instance = definition.instances.get(owner)?;
+            instance.theorems.get(name)
+        });
+        self.target_of(declared.or(built_in)?)
     }
 
     /// The top-level declaration a tactic names: in this file, else in the file
@@ -768,7 +796,17 @@ pub(crate) fn top_level_spans(parsed: &crate::Parsed, written: &str) -> Vec<Span
         })
         .filter_map(|node| {
             let name = declared_name_node(node)?;
-            (parsed.source.slice(name.span) == written).then_some(name.span)
+            let text = parsed.source.slice(name.span);
+            // A theorem inside a class or a trait is written `Owner.name`.
+            let owner = node.child(K::ExtendTarget);
+            let owner = owner.filter(|_| node.kind == K::Theorem);
+            let same = match owner {
+                Some(owner) => written.rsplit_once('.').is_some_and(|(of, name)| {
+                    of == parsed.source.slice(owner.span) && name == text
+                }),
+                None => text == written,
+            };
+            same.then_some(name.span)
         })
         .collect()
 }

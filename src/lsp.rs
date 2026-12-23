@@ -2206,7 +2206,7 @@ fn member_completion_kind(kind: hover::MemberKind) -> u64 {
     match kind {
         hover::MemberKind::Method => COMPLETION_METHOD,
         hover::MemberKind::Field => COMPLETION_FIELD,
-        hover::MemberKind::Function => COMPLETION_FUNCTION,
+        hover::MemberKind::Function | hover::MemberKind::Theorem => COMPLETION_FUNCTION,
         hover::MemberKind::Constant => COMPLETION_CONSTANT,
         hover::MemberKind::Class => COMPLETION_CLASS,
         hover::MemberKind::Trait => COMPLETION_INTERFACE,

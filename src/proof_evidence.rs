@@ -611,7 +611,26 @@ impl Kernel<'_> {
                 facts.push((claim.clone(), known(&claim)));
             }
         }
-        super::arith::arith_in(&mut self.record.theory, &target, &facts, nonlinear)
+        let theory = &mut self.record.theory;
+        super::arith::arith_in(theory, &target, &facts, nonlinear).or_else(|why| {
+            // Two objects are equal when their fields are.
+            let certify::View::Eq(ty, a, b) = certify::view(theory, &target) else {
+                return Err(why);
+            };
+            let mut parts = vec![];
+            certify::different(theory, &ty, &a, &b, &mut parts, 0);
+            if parts.iter().any(|(part, _, _)| *part == ty) {
+                return Err(why);
+            }
+            let mut equations = vec![];
+            for (ty, a, b) in parts {
+                let claim = Tm::eq(ty.clone(), a.clone(), b.clone());
+                let proof = super::arith::arith_in(theory, &claim, &facts, nonlinear)?;
+                equations.push((ty, a, b, proof));
+            }
+            let proof = certify::equal(theory, &ty, &a, &b, &equations, 0).ok_or(why)?;
+            Ok(compute(target.clone(), proof))
+        })
     }
 
     /// An equation that the laws of a ring give, from these facts if any.

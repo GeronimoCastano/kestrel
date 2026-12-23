@@ -58,7 +58,7 @@ impl Kernel<'_> {
     pub(super) fn rewrite_bounds(
         &self,
         theorem: &Theorem,
-        map: &BTreeMap<String, Term>,
+        map: &mut BTreeMap<String, Term>,
         ctx: &Context,
         general: bool,
     ) -> Option<Holes> {
@@ -75,6 +75,7 @@ impl Kernel<'_> {
         }
         let variables = names
             .into_iter()
+            .filter(|name| !theorem.fixed.contains(name))
             .map(|name| {
                 let hole = Type::Parameter(format!("?bound:{name}"));
                 (name, hole)
@@ -95,6 +96,10 @@ impl Kernel<'_> {
             Span::default(),
         )
         .ok()?;
-        Some(self.applied_types(&variables, &holes))
+        let types = self.applied_types(&variables, &holes);
+        self.laws_ready(theorem, None, &types, Span::default())
+            .ok()?;
+        self.fill_operations(theorem, &types, &ctx.scope, map)
+            .then_some(types)
     }
 }

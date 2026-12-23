@@ -233,6 +233,12 @@ pub(crate) struct Definition {
     pub static_methods: BTreeSet<String>,
     pub parent: Option<Type>,
     pub traits: Vec<Type>,
+    /// The theorems written in this class or trait. Those of a trait without a
+    /// proof are laws, which a class with that trait proves under the same name.
+    pub theorems: BTreeMap<String, DeclarationId>,
+    /// The built-in types that have this trait, from `extend Int { has Ring }`
+    /// in the trait's module.
+    pub instances: BTreeMap<String, Instance>,
     pub constructors: Vec<FunctionType>,
     pub variants: Vec<Variant>,
     pub alias: Option<Type>,
@@ -614,8 +620,7 @@ pub(crate) fn check_in(
         .children
         .iter()
         .filter(|n| matches!(n.kind, K::Theorem | K::Axiom | K::Example))
-        .filter_map(|n| n.child(K::Name))
-        .map(|n| parsed.source.slice(n.span).to_owned())
+        .filter_map(|n| theorem_name(n, &parsed.source))
         .collect::<BTreeSet<_>>();
     theorem_names.extend(checker.environment.theorems.keys().cloned());
     checker.theorem_requirements = parsed
@@ -895,19 +900,62 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
     }
 }
 
+/// How a built-in type has a trait: the function for each method, and the
+/// theorems its extend blocks contain.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Instance {
+    pub methods: BTreeMap<String, FunctionType>,
+    pub theorems: BTreeMap<String, DeclarationId>,
+}
+
+/// How the built-in type `id` has the trait `wanted`, directly
+/// or through a trait that has it.
+pub(crate) fn trait_instance_of<'a>(
+    definitions: &'a BTreeMap<String, Arc<Definition>>,
+    id: &str,
+    wanted: &str,
+) -> Option<&'a Instance> {
+    let known = definitions.get(wanted).is_some_and(|d| d.kind == K::Trait);
+    let mut traits = definitions.iter().filter(|_| known);
+    traits.find_map(|(name, definition)| {
+        let instance = definition.instances.get(id)?;
+        let mut waiting = vec![name.as_str()];
+        let mut seen = BTreeSet::new();
+        while let Some(name) = waiting.pop() {
+            if name == wanted {
+                return Some(instance);
+            }
+            if seen.insert(name)
+                && let Some(definition) = definitions.get(name)
+            {
+                waiting.extend(definition.traits.iter().filter_map(base_name));
+            }
+        }
+        None
+    })
+}
+
+fn has_instance(definitions: &BTreeMap<String, Arc<Definition>>, id: &str, wanted: &str) -> bool {
+    trait_instance_of(definitions, id, wanted).is_some()
+}
+
+/// The name of a theorem. One that a class or a trait contains is
+/// `Owner.name`; an example has none.
+pub(crate) fn theorem_name(node: &Node, source: &SourceFile) -> Option<String> {
+    let name = source.slice(node.child(K::Name)?.span);
+    Some(match node.child(K::ExtendTarget) {
+        Some(owner) => format!("{}.{name}", source.slice(owner.span)),
+        None => name.to_owned(),
+    })
+}
+
 /// The name an item declares, for shadowing and for duplicate checks.
 fn item_name(node: &Node, source: &SourceFile) -> Option<String> {
     match node.kind {
-        K::Function
-        | K::Class
-        | K::Trait
-        | K::Enum
-        | K::Alias
-        | K::Theorem
-        | K::Axiom
-        | K::Example => node
+        K::Function | K::Class | K::Trait | K::Enum | K::Alias => node
             .child(K::Name)
             .map(|name| source.slice(name.span).to_owned()),
+        K::Theorem | K::Axiom | K::Example => theorem_name(node, source),
         K::Opaque => node
             .children
             .first()
@@ -940,9 +988,9 @@ fn check_inactive_items(
         .iter()
         .filter(|node| matches!(node.kind, K::Theorem | K::Axiom | K::Example))
     {
-        if let Some(name) = node.child(K::Name) {
+        if let Some(name) = theorem_name(node, &parsed.source) {
             base.theorems.insert(
-                parsed.source.slice(name.span).to_owned(),
+                name,
                 DeclarationId {
                     file: parsed.source.name.clone(),
                     span: node.span,
@@ -1135,6 +1183,7 @@ pub(crate) fn session_display(
                 | K::Break
                 | K::Continue
                 | K::Return
+                | K::Has
                 | K::Theorem
                 | K::Axiom
                 | K::Example
@@ -3016,7 +3065,9 @@ impl<'a> Checker<'a> {
             if matches!(name.as_str(), "public" | "private" | "package") {
                 visibility.insert(name.clone());
             }
-            if allowed.contains(&name.as_str()) {
+            if allowed.contains(&name.as_str())
+                || name == "static" && node.child(K::ExtendTarget).is_some()
+            {
                 continue;
             }
             let (code, hint) = match name.as_str() {
@@ -3245,6 +3296,8 @@ impl<'a> Checker<'a> {
                     static_methods: BTreeSet::new(),
                     parent: None,
                     traits: vec![],
+                    theorems: BTreeMap::new(),
+                    instances: BTreeMap::new(),
                     constructors: vec![],
                     variants: [("Zero", vec![]), ("Succ", vec![Type::named("Nat")])]
                         .into_iter()
@@ -3298,6 +3351,8 @@ impl<'a> Checker<'a> {
                     static_methods: BTreeSet::new(),
                     parent: Some(Type::named("Error")),
                     traits: vec![],
+                    theorems: BTreeMap::new(),
+                    instances: BTreeMap::new(),
                     constructors: vec![],
                     variants: [
                         "Arithmetic",
@@ -3585,6 +3640,8 @@ impl<'a> Checker<'a> {
                         static_methods: BTreeSet::new(),
                         parent: None,
                         traits: vec![],
+                        theorems: BTreeMap::new(),
+                        instances: BTreeMap::new(),
                         constructors: vec![],
                         variants: vec![],
                         alias: None,
@@ -3631,11 +3688,18 @@ impl<'a> Checker<'a> {
                 K::Function => {
                     let name = self.named_child(node);
                     self.naming(node, &name, "camelCase");
-                    let signature = self.signature(node);
+                    let mut signature = self.signature(node);
+                    let is_static =
+                        node.child(K::ExtendTarget).is_some() && self.modifier(node, "static");
+                    if is_static
+                        && let Some(Callable::Declaration { kind, .. }) = &mut signature.callable
+                    {
+                        *kind = DeclarationKind::StaticMethod;
+                    }
                     // A function in `extend List { ... }` is stored as `List.take`, a key no
                     // plain name can spell, and is reached only through a member call.
                     let key = self.function_key(node);
-                    if let Some(target) = node.child(K::ExtendTarget) {
+                    if let Some(target) = node.child(K::ExtendTarget).filter(|_| !is_static) {
                         let expected = self.text(&target.children[0]).to_owned();
                         let first = signature
                             .parameters
@@ -3687,6 +3751,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.infer_declaration_signatures(nodes);
+        self.collect_instances(nodes);
         self.check_constructor_field_inheritance(nodes);
         self.synthesize_trait_defaults(nodes);
     }
@@ -3820,12 +3885,202 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn collect_local_theorems(&mut self, nodes: &[Node]) {
-        for node in nodes.iter().filter(|node| node.kind == K::Theorem) {
-            let Some(name) = node.child(K::Name).map(|name| self.text(name).to_owned()) else {
+    /// `extend Int { has Ring ... }`: a built-in type gets a trait of this module.
+    /// The trait keeps what the block holds, so both are imported together.
+    fn collect_instances(&mut self, nodes: &[Node]) {
+        for node in nodes.iter().filter(|node| node.kind == K::Has) {
+            let Some(target) = node.child(K::ExtendTarget) else {
                 continue;
             };
-            let bounds = self.parameter_bounds(node);
+            let target = self.text(target).to_owned();
+            for written in node.children.iter().filter(|n| is_type(n.kind)) {
+                let ty = self.annotation(written, true);
+                let Some((name, args, None)) = trait_parts(&ty) else {
+                    self.require_trait(written, &ty);
+                    continue;
+                };
+                let name = name.to_owned();
+                let local = self.environment.definitions.get(&name);
+                let local = local.filter(|d| d.kind == K::Trait);
+                let problem = if !["Int", "Nat", "Bool", "BigInt", "String", "double"]
+                    .contains(&target.as_str())
+                {
+                    Some((
+                        format!("`{target}` cannot get a trait from an extend block."),
+                        "Write `has` in the class. An extend block gives a trait to Int, Nat, Bool, BigInt, String or double.",
+                    ))
+                } else if local.is_none_or(|d| d.file != self.source.name) {
+                    Some((
+                        format!("`{ty}` is not a trait of this module."),
+                        "Give a built-in type a trait in the module that declares the trait.",
+                    ))
+                } else if !args.is_empty() || local.is_some_and(|d| !d.associated_types.is_empty())
+                {
+                    Some((
+                        format!("`{ty}` has type parameters, so a built-in type cannot get it."),
+                        "Use a trait whose methods speak of `Self` only.",
+                    ))
+                } else if local.is_some_and(|d| d.instances.contains_key(&target)) {
+                    Some((
+                        format!("`{target}` already has `{ty}`."),
+                        "List each trait once.",
+                    ))
+                } else {
+                    None
+                };
+                if let Some((message, hint)) = problem {
+                    self.error(written, "E_EXTEND_TRAIT", message, hint);
+                    continue;
+                }
+                let instance = self.instance_of(written, &target, &ty, nodes);
+                if let Some(definition) = self.environment.definitions.get_mut(&name) {
+                    let instances = &mut Arc::make_mut(definition).instances;
+                    instances.insert(target.clone(), instance);
+                }
+            }
+        }
+    }
+
+    /// The methods and theorems by which a built-in type has a trait.
+    fn instance_of(&mut self, node: &Node, target: &str, ty: &Type, nodes: &[Node]) -> Instance {
+        let mut instance = Instance::default();
+        for theorem in nodes.iter().filter(|n| n.kind == K::Theorem) {
+            if theorem
+                .child(K::ExtendTarget)
+                .is_some_and(|owner| self.text(owner) == target)
+            {
+                let declared = DeclarationId {
+                    file: self.source.name.clone(),
+                    span: theorem.span,
+                };
+                let name = self.named_child(theorem);
+                instance.theorems.insert(name, declared);
+            }
+        }
+        let own = Type::named(target);
+        let types = BTreeMap::from([("Self".to_owned(), own.clone())]);
+        for required in self.expanded_traits(std::slice::from_ref(ty)) {
+            let Some(definition) = trait_parts(&required)
+                .and_then(|(name, _, _)| self.environment.definitions.get(name))
+                .cloned()
+            else {
+                continue;
+            };
+            for (name, forms) in &definition.methods {
+                let is_static = definition.static_methods.contains(name);
+                for form in forms {
+                    let Type::Function(contract) =
+                        Type::Function(form.clone()).replace_parameters(&types)
+                    else {
+                        continue;
+                    };
+                    if let Some(found) = self.instance_method(&own, name, &contract, is_static) {
+                        instance.methods.insert(name.clone(), found);
+                        continue;
+                    }
+                    let shown = Type::Function(contract.clone());
+                    self.error(
+                        node,
+                        "E_TRAIT_METHOD",
+                        format!("`{target}` has {ty}, but this block does not write the required `{name}` method with type {shown}."),
+                        match is_static {
+                            true => "Write it as a `static function`.",
+                            false => "Write the function with the receiver as its first parameter. Int, Nat, BigInt and double already have their operators.",
+                        },
+                    );
+                }
+            }
+        }
+        instance
+    }
+
+    /// The function by which a built-in type has a trait's method: one from an
+    /// extend block, or the type's own operator.
+    fn instance_method(
+        &self,
+        own: &Type,
+        name: &str,
+        contract: &FunctionType,
+        is_static: bool,
+    ) -> Option<FunctionType> {
+        let mut wanted = contract.clone();
+        if !is_static {
+            wanted.parameters.insert(
+                0,
+                Parameter {
+                    name: None,
+                    ty: own.clone(),
+                    default: false,
+                    passing: Passing::Borrow,
+                },
+            );
+        }
+        let written = self.environment.values.get(&format!("{own}.{name}"));
+        let written = match written.map(|symbol| &symbol.ty) {
+            Some(Type::Function(function)) => std::slice::from_ref(function),
+            Some(Type::Overloaded(functions)) => functions.as_slice(),
+            _ => &[],
+        };
+        let kind = |function: &FunctionType| {
+            matches!(
+                function.callable,
+                Some(Callable::Declaration {
+                    kind: DeclarationKind::StaticMethod,
+                    ..
+                })
+            )
+        };
+        if let Some(found) = written.iter().find(|function| {
+            function.same_parameters(&wanted)
+                && function.result.same_type(&wanted.result)
+                && !function.effects
+                && kind(function) == is_static
+        }) {
+            return Some(found.clone());
+        }
+        let numbers: &[&str] = match name {
+            "add" | "multiply" => &["Int", "Nat", "BigInt", "double"],
+            "subtract" | "negate" => &["Int", "BigInt", "double"],
+            "divide" => &["double"],
+            _ => &[],
+        };
+        let operands = usize::from(name != "negate");
+        let fits = !is_static
+            && !contract.effects
+            && !contract.receiver_mutates
+            && contract.parameters.len() == operands
+            && contract.parameters.iter().all(|p| p.ty == *own)
+            && *contract.result == *own
+            && numbers.iter().any(|number| *own == Type::named(number));
+        let operator = OPERATOR_TRAITS.iter().find(|entry| entry.2 == name);
+        let operator = operator.map_or("Negatable", |entry| entry.1);
+        fits.then(|| {
+            wanted.callable = Some(Callable::Builtin(format!("std.core.{operator}.{name}")));
+            wanted
+        })
+    }
+
+    fn collect_local_theorems(&mut self, nodes: &[Node]) {
+        for node in nodes.iter().filter(|node| node.kind == K::Theorem) {
+            let Some(name) = theorem_name(node, self.source) else {
+                continue;
+            };
+            if let Some(owner) = node.child(K::ExtendTarget)
+                && let Some(id) = self.environment.names.get(self.text(owner)).cloned()
+            {
+                let law = self.named_child(node);
+                let declared = DeclarationId {
+                    file: self.source.name.clone(),
+                    span: node.span,
+                };
+                if let Some(definition) = self.environment.definitions.get_mut(&id) {
+                    let theorems = &mut std::sync::Arc::make_mut(definition).theorems;
+                    theorems.insert(law, declared);
+                }
+            }
+            let previous_self = self.self_type.clone();
+            self.self_type = self.theorem_owner(node).or(previous_self.clone());
+            let bounds = self.theorem_parameter_bounds(node);
             let mut parameters = vec![];
             if let Some(list) = node.child(K::ParameterList) {
                 for parameter in &list.children {
@@ -3859,7 +4114,43 @@ impl<'a> Checker<'a> {
             signature.bounds = bounds;
             signature.callable = Some(Callable::Builtin("kestrel.theorem-evidence".into()));
             self.local_theorems.entry(name).or_insert(signature);
+            self.self_type = previous_self;
         }
+    }
+
+    /// What `Self` means in a theorem that a class or a trait contains.
+    fn theorem_owner(&self, node: &Node) -> Option<Type> {
+        let owner = self.text(node.child(K::ExtendTarget)?);
+        let id = self.environment.names.get(owner)?;
+        let Some(definition) = self.environment.definitions.get(id) else {
+            return Some(Type::named(id));
+        };
+        Some(if definition.kind == K::Trait {
+            crate::types::self_type()
+        } else {
+            let parameters = definition.parameters.iter().cloned();
+            Type::Named(id.clone(), parameters.map(Type::Parameter).collect())
+        })
+    }
+
+    /// The bounds a theorem writes. Inside a trait, `Self` has that trait.
+    fn theorem_parameter_bounds(&mut self, node: &Node) -> BTreeMap<String, Vec<Type>> {
+        let mut bounds = self.parameter_bounds(node);
+        let Some(owner) = node.child(K::ExtendTarget) else {
+            return bounds;
+        };
+        let owner = self.text(owner);
+        if let Some(id) = self.environment.names.get(owner)
+            && let Some(definition) = self.environment.definitions.get(id)
+        {
+            bounds.extend(definition.bounds.clone());
+            if definition.kind == K::Trait {
+                let parameters = definition.parameters.iter().cloned();
+                let own = Type::Named(id.clone(), parameters.map(Type::Parameter).collect());
+                bounds.insert("Self".into(), vec![own]);
+            }
+        }
+        bounds
     }
 
     fn theorem_signature(&self, name: &str) -> Option<TheoremSignature> {
@@ -5681,7 +5972,18 @@ impl Checker<'_> {
                             }
                         }
                     }
-                    let bounds = self.parameter_bounds(node);
+                    let previous_self = self.self_type.clone();
+                    self.self_type = self.theorem_owner(node).or(previous_self.clone());
+                    let in_trait = self.self_type == Some(crate::types::self_type());
+                    if node.kind == K::Theorem && node.child(K::Proof).is_none() && !in_trait {
+                        self.error(
+                            node,
+                            "E_PROOF_STATEMENT",
+                            "This theorem has no proof.",
+                            "Write `by { ... }` after the statement. Only a trait states a law without one.",
+                        );
+                    }
+                    let bounds = self.theorem_parameter_bounds(node);
                     self.theorem_bounds.insert(node.span, bounds.clone());
                     let previous = std::mem::replace(&mut self.bounds, bounds);
                     if let Some(parameters) = node.child(K::ParameterList) {
@@ -5707,6 +6009,7 @@ impl Checker<'_> {
                         }
                     }
                     self.bounds = previous;
+                    self.self_type = previous_self;
                 }
                 _ => {}
             }
@@ -6615,7 +6918,7 @@ impl Checker<'_> {
         }
         if let Type::Parameter(name) | Type::Rigid(name) = &ty {
             let bounds = self.expanded_traits(self.bounds.get(name)?);
-            return bounds.into_iter().find(|bound| {
+            let written = bounds.iter().find(|bound| {
                 trait_parts(bound).is_some_and(|(name, args, _)| {
                     name == trait_name
                         && self
@@ -6624,6 +6927,16 @@ impl Checker<'_> {
                             .unify(&Type::Tuple(args.to_vec()), &Type::Tuple(wanted.to_vec()))
                 })
             });
+            return written
+                .cloned()
+                .or_else(|| self.trait_operator(&bounds, &ty, trait_name, wanted));
+        }
+        if wanted.is_empty()
+            && let Type::Named(id, args) = &ty
+            && args.is_empty()
+            && has_instance(&self.environment.definitions, id, trait_name)
+        {
+            return Some(plain);
         }
         if crate::types::is_variable(&ty)
             && matches!(
@@ -7056,12 +7369,57 @@ impl Checker<'_> {
             }
             return Some(inferred);
         }
+        let traits = self.expanded_traits(&definition.traits);
+        if let Some(found) = self.trait_operator(&traits, &ty, trait_name, wanted) {
+            return Some(found);
+        }
         definition.parent.as_ref().and_then(|parent| {
             self.trait_instance(
                 &parent.replace_parameters(&substitutions),
                 trait_name,
                 wanted,
                 seen,
+            )
+        })
+    }
+
+    /// The operator that a trait gives its types when it declares the operator's
+    /// method about `Self`: `function multiply(other : Self) : Self` gives `*`.
+    fn trait_operator(
+        &self,
+        traits: &[Type],
+        ty: &Type,
+        operator: &str,
+        wanted: &[Type],
+    ) -> Option<Type> {
+        let (method, operands) = match unary_trait(operator) {
+            Some(method) => (method, 0),
+            None if arithmetic_operator_trait(operator) => (operator_method(operator)?, 1),
+            None => return None,
+        };
+        if wanted.len() != operands || wanted.iter().any(|wanted| !wanted.same_type(ty)) {
+            return None;
+        }
+        let own = crate::types::self_type();
+        let declared = traits.iter().filter_map(|declared| {
+            let definition = self.environment.definitions.get(trait_parts(declared)?.0)?;
+            let regular = !definition.static_methods.contains(method);
+            definition.methods.get(method).filter(|_| regular)
+        });
+        let fits = |function: &FunctionType| {
+            function.parameters.len() == operands
+                && function
+                    .parameters
+                    .iter()
+                    .all(|p| p.ty == own && p.passing == Passing::Borrow)
+                && *function.result == own
+                && !function.effects
+                && !function.receiver_mutates
+        };
+        declared.flatten().any(fits).then(|| {
+            associated(
+                Type::applied(operator, wanted.to_vec()),
+                [("Output", ty.clone())],
             )
         })
     }
@@ -13689,8 +14047,63 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// `M.one()` for a type parameter `M`: a static method that a trait of `M`
+    /// declares. Each use of the generic code calls the method of its own type.
+    fn parameter_member(&mut self, node: &Node, name: &str) -> Option<Type> {
+        let receiver = &node.children[0];
+        let parameter = self.text(receiver).to_owned();
+        if receiver.kind != K::Name || self.scopes.iter().any(|s| s.contains_key(&parameter)) {
+            return None;
+        }
+        // `Int.one()`, from `extend Int { static function one() : Int = 1 }`.
+        let key = format!("{parameter}.{name}");
+        if let Some(symbol) = self.environment.values.get(&key)
+            && let Type::Function(function) = &symbol.ty
+            && let Some(Callable::Declaration {
+                kind: DeclarationKind::StaticMethod,
+                ..
+            }) = &function.callable
+        {
+            return Some(self.inference.instantiate(&symbol.ty));
+        }
+        if self.environment.values.contains_key(&parameter) {
+            return None;
+        }
+        let bounds = self.expanded_traits(self.bounds.get(&parameter)?);
+        let own = BTreeMap::from([("Self".to_owned(), Type::Rigid(parameter.clone()))]);
+        for bound in &bounds {
+            let declares = trait_parts(bound)
+                .and_then(|(id, _, _)| self.environment.definitions.get(id))
+                .is_some_and(|definition| definition.static_methods.contains(name));
+            if !declares {
+                continue;
+            }
+            let methods = self.methods(bound, name, &mut BTreeSet::new());
+            let methods = methods.into_iter().map(|method| {
+                match Type::Function(method).replace_parameters(&own) {
+                    Type::Function(method) => method,
+                    _ => unreachable!(),
+                }
+            });
+            let methods = methods.collect::<Vec<_>>();
+            if !methods.is_empty() {
+                return Some(overload(methods));
+            }
+        }
+        self.error(
+            node,
+            "E_MEMBER",
+            format!("No trait of `{parameter}` declares a static method `{name}`."),
+            "Declare `static function` in a trait that bounds this type parameter.",
+        );
+        Some(Type::Invalid)
+    }
+
     fn member(&mut self, node: &Node) -> Type {
         let name = self.text(&node.children[1]).to_owned();
+        if let Some(found) = self.parameter_member(node, &name) {
+            return found;
+        }
         let receiver = if node.children[0].kind == K::Name
             && !self
                 .scopes
@@ -17335,6 +17748,7 @@ fn is_declaration(kind: K) -> bool {
             | K::OperatorDeclaration
             | K::Const
             | K::Theorem
+            | K::Has
             | K::Axiom
             | K::Example
     )
@@ -17456,6 +17870,18 @@ fn builtin_power_output(base: &Type, exponent: &Type) -> Option<Type> {
         Some(Type::named("double"))
     } else {
         None
+    }
+}
+
+/// The operator that calls this method with this many operands beside its
+/// receiver.
+pub(crate) fn method_operator(method: &str, operands: usize) -> Option<&'static str> {
+    match (method, operands) {
+        ("negate", 0) => Some("-"),
+        (_, 1) => OPERATOR_TRAITS
+            .iter()
+            .find_map(|(symbol, _, left, _, _)| (*left == method).then_some(*symbol)),
+        _ => None,
     }
 }
 

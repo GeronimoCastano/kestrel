@@ -2189,3 +2189,68 @@ fn rename_refuses_a_name_that_is_taken_in_an_inner_scope() {
     let message = renamed(text, "outer : Int", "n").unwrap_err();
     assert!(message.contains("Renaming to `n` would"), "{message}");
 }
+
+#[test]
+fn the_laws_of_a_trait_have_definitions_completion_and_goals() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "laws.kes");
+    let text = "trait Monoid {
+    function multiply(other : Self) : Self
+    static function one() : Self
+    theorem assoc(a b c : Self) : (a * b) * c = a * (b * c)
+}
+class Shift {
+    has Monoid
+    public final n : Int
+    new(n : Int) { this.n = n }
+    public function multiply(other : Shift) : Shift = Shift(this.n + other.n)
+    public static function one() : Shift = Shift(0)
+    theorem assoc(a b c : Shift) : (a * b) * c = a * (b * c) by { algebra }
+}
+extend Int {
+    has Monoid
+    static function one() : Int = 1
+    theorem assoc(a b c : Int) : (a * b) * c = a * (b * c) by { algebra }
+}
+theorem ints(a b c : Int) : (a * b) * c = a * (b * c) by { exact Int.assoc(a, b, c) }
+theorem again[M : Monoid](a b c : M) : (a * b) * c = a * (b * c) by { exact M.assoc(a, b, c) }
+theorem shifts(a b c : Shift) : (a * b) * c = a * (b * c) by { exact Shift.assoc(a, b, c) }
+";
+    client.open(&uri, text);
+    let mut ask = |id: u64, method: &str, at: Value| {
+        let params = json!({"textDocument": {"uri": uri}, "position": at});
+        client.request(id, method, params)
+    };
+    // The law goes to the trait for a type parameter and to the proof for a class.
+    for (id, name, member, line) in [
+        (2, "M.assoc(", 2, 3),
+        (3, "Shift.assoc(", 6, 11),
+        (6, "Int.assoc(", 4, 16),
+    ] {
+        let found = ask(id, "textDocument/definition", position(text, name, member));
+        assert_eq!(start(&found["result"][0]), (line, 12), "{found}");
+        let found = ask(
+            id + 10,
+            "textDocument/completion",
+            position(text, name, member),
+        );
+        let found = labels(&found);
+        for name in ["assoc", "one"] {
+            assert!(found.iter().any(|label| label == name), "{found:?}");
+        }
+    }
+    let hover = ask(4, "textDocument/hover", position(text, "exact M", 0));
+    let value = hover["result"]["contents"]["value"].as_str().unwrap();
+    let goal = "M : Monoid\na : M\nb : M\nc : M\n⊢ ((a * b) * c) = (a * (b * c))";
+    assert!(value.contains(goal), "{value}");
+    let hover = ask(
+        5,
+        "textDocument/hover",
+        position(text, "assoc(a b c : Self", 1),
+    );
+    let value = hover["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("A law of `Monoid`."), "{value}");
+    assert_eq!(client.finish(), 0);
+}

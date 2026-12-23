@@ -993,16 +993,15 @@ fn path_to(root: &Node, offset: usize) -> Vec<&Node> {
 
 /// The declaration with exactly this span.
 pub(crate) fn node_at(root: &Node, span: Span) -> Option<&Node> {
-    let mut node = root;
-    loop {
-        node = node
-            .children
-            .iter()
-            .find(|child| child.span.start <= span.start && span.end <= child.span.end)?;
-        if node.span == span {
-            return Some(node);
-        }
-    }
+    // A theorem that a class contains is a node beside the class, so two
+    // children can hold the span.
+    root.children
+        .iter()
+        .filter(|child| child.span.start <= span.start && span.end <= child.span.end)
+        .find_map(|child| match child.span == span {
+            true => Some(child),
+            false => node_at(child, span),
+        })
 }
 
 /// The call the cursor is inside, read from the text alone so it works while

@@ -9,7 +9,8 @@ const DEPTH_LIMIT: usize = 128;
 
 /// Where a rule comes from: a checked theorem, or a fact here with its proof.
 #[allow(clippy::large_enum_variant)]
-enum Source {
+#[derive(Clone)]
+pub(super) enum Source {
     Theorem,
     Fact(Prop, certify::Evidence),
 }
@@ -21,25 +22,27 @@ struct Piece {
     binders: Vec<(String, Type)>,
 }
 
-struct Rule {
-    theorem: Theorem,
-    matching_params: Vec<(String, Type)>,
-    left: Term,
-    right: Term,
+pub(super) struct Rule {
+    pub theorem: Theorem,
+    pub matching_params: Vec<(String, Type)>,
+    pub left: Term,
+    pub right: Term,
     /// An `↔` rule rewrites propositions instead of terms.
-    iff: Option<(Prop, Prop)>,
-    reverse: bool,
-    source: Source,
+    pub iff: Option<(Prop, Prop)>,
+    pub reverse: bool,
+    pub source: Source,
     /// A theorem holds at every type; a hypothesis only at the types its own
     /// theorem fixed.
-    general: bool,
+    pub general: bool,
     /// The rule replaces a call by the body of its function.
-    definition: bool,
+    pub definition: bool,
+    /// The rule applies only where it puts two operands in order.
+    pub order: Option<super::algebra::Order>,
 }
 
 /// Peels the `forall` binders of a hypothesis into theorem parameters, so a
 /// law such as `hIdL : forall a, op(e, a) = a` becomes a rewrite rule.
-fn quantified_rule(prop: &Prop, fresh: &mut usize) -> Option<Theorem> {
+pub(super) fn quantified_rule(prop: &Prop, fresh: &mut usize) -> Option<Theorem> {
     let mut params = vec![];
     let mut body = prop.clone();
     while let Prop::Forall {
@@ -71,6 +74,10 @@ fn quantified_rule(prop: &Prop, fresh: &mut usize) -> Option<Theorem> {
         bounds: BTreeMap::new(),
         requires,
         statement: body,
+        operations: vec![],
+        laws: vec![],
+        given: BTreeMap::new(),
+        fixed: BTreeSet::new(),
         dispatches: vec![],
         presupposes: false,
         admitted: false,
@@ -132,14 +139,32 @@ impl Kernel<'_> {
                 "Add a checked equality with simp [rule], or use match or induction.",
             );
         }
-        let Prop::Eq(left, right) = goal else {
-            unreachable!()
-        };
-        let (left, right) = ((*left).clone(), (*right).clone());
         let rules = self.collect_rules(node, ctx, current)?;
+        self.simplify_with(node, goal, ctx, &rules)
+    }
+
+    /// Closes an equation when these rules make its sides the same.
+    pub(super) fn simplify_with(
+        &mut self,
+        node: &Node,
+        goal: &Prop,
+        ctx: &Context,
+        rules: &[Rule],
+    ) -> Found<()> {
+        let Prop::Eq(left, right) = goal else {
+            return fail(
+                node.span,
+                "E_PROOF_SHAPE",
+                "This needs an equation.",
+                "Prove an equation here.",
+            );
+        };
+        self.record.trace.clear();
+        self.record.frames.clear();
+        let (left, right) = (left.clone(), right.clone());
         let mut budget = REWRITE_LIMIT;
         let mut ctx = ctx.clone();
-        let (a, b) = self.simp_sides(&left, &right, &mut ctx, &rules, &mut budget, node.span)?;
+        let (a, b) = self.simp_sides(&left, &right, &mut ctx, rules, &mut budget, node.span)?;
         if self.same(
             &Prop::Eq(a.clone(), a.clone()),
             &Prop::Eq(a.clone(), b.clone()),
@@ -393,16 +418,24 @@ impl Kernel<'_> {
                     "Use an earlier checked equality or a named equality assumption.",
                 );
             };
-            let mut rule = self.build_rule(node, shown, theorem, reverse, local_rule)?;
-            rule.source = source;
-            rule.definition = definition;
-            rules.push(rule);
+            let forms = self.at_types(&theorem, &ctx.scope, node.span)?;
+            let last = forms.len();
+            for (index, form) in forms.into_iter().enumerate() {
+                let mut rule = match self.build_rule(node, shown, form, reverse, local_rule) {
+                    Ok(rule) => rule,
+                    Err(_) if index + 1 < last => continue,
+                    Err(error) => return Err(error),
+                };
+                rule.source = source.clone();
+                rule.definition = definition;
+                rules.push(rule);
+            }
         }
         Ok(rules)
     }
 
     /// One `Rule` from a checked equation, oriented left to right or reversed.
-    fn build_rule(
+    pub(super) fn build_rule(
         &mut self,
         node: &Node,
         name: &str,
@@ -454,6 +487,7 @@ impl Kernel<'_> {
                     source: Source::Theorem,
                     general: !local_rule,
                     definition: false,
+                    order: None,
                 })
             }
             Prop::Iff(left, right) => {
@@ -484,6 +518,7 @@ impl Kernel<'_> {
                     source: Source::Theorem,
                     general: !local_rule,
                     definition: false,
+                    order: None,
                 })
             }
             _ => fail(
@@ -646,7 +681,8 @@ impl Kernel<'_> {
             if !self.complete_class_arguments(&rule.theorem, &mut map) {
                 continue;
             }
-            let Some(types) = self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general) else {
+            let Some(types) = self.rewrite_bounds(&rule.theorem, &mut map, ctx, rule.general)
+            else {
                 continue;
             };
             let instance = left
@@ -976,7 +1012,8 @@ impl Kernel<'_> {
             if !self.complete_class_arguments(&rule.theorem, &mut map) {
                 continue;
             }
-            let Some(types) = self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general) else {
+            let Some(types) = self.rewrite_bounds(&rule.theorem, &mut map, ctx, rule.general)
+            else {
                 continue;
             };
             let requires = rule
@@ -1051,7 +1088,7 @@ impl Kernel<'_> {
                 if !self.complete_class_arguments(&rule.theorem, &mut map) {
                     continue;
                 }
-                let Some(types) = self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general)
+                let Some(types) = self.rewrite_bounds(&rule.theorem, &mut map, ctx, rule.general)
                 else {
                     continue;
                 };
@@ -1236,10 +1273,17 @@ impl Kernel<'_> {
                 ) {
                     continue;
                 }
+                if rule
+                    .order
+                    .as_ref()
+                    .is_some_and(|order| !order.applies(&map))
+                {
+                    continue;
+                }
                 if !self.complete_class_arguments(&rule.theorem, &mut map) {
                     continue;
                 }
-                let Some(types) = self.rewrite_bounds(&rule.theorem, &map, ctx, rule.general)
+                let Some(types) = self.rewrite_bounds(&rule.theorem, &mut map, ctx, rule.general)
                 else {
                     continue;
                 };

@@ -1065,6 +1065,7 @@ fn shows_value(kind: K) -> bool {
             | K::Break
             | K::Continue
             | K::Return
+            | K::Has
             | K::Theorem
             | K::Axiom
             | K::Example

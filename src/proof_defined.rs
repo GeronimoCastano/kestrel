@@ -487,7 +487,10 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 {
                     continue;
                 }
-                let Some(types) = self.kernel.rewrite_bounds(theorem, &map, &self.ctx, true) else {
+                let Some(types) = self
+                    .kernel
+                    .rewrite_bounds(theorem, &mut map, &self.ctx, true)
+                else {
                     continue;
                 };
                 if theorem
@@ -782,7 +785,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 );
             };
             let theorem = exported.theorem.clone();
-            let instance = theorem
+            let mut instance = theorem
                 .params
                 .iter()
                 .map(|(name, _)| name.clone())
@@ -793,7 +796,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
             }
             let Some(types) = self
                 .kernel
-                .rewrite_bounds(&theorem, &instance, &self.ctx, true)
+                .rewrite_bounds(&theorem, &mut instance, &self.ctx, true)
             else {
                 return fail(
                     self.span,

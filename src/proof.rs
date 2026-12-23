@@ -47,8 +47,12 @@ pub(crate) use runtime_evidence::{check_runtime_evidence, runtime_theorem};
 #[path = "proof_project.rs"]
 mod project_dispatch;
 pub(crate) use project_dispatch::check_project_dispatches;
+#[path = "proof_algebra.rs"]
+mod algebra;
 #[path = "proof_arith.rs"]
 mod arith;
+#[path = "proof_laws.rs"]
+mod laws;
 #[path = "proof_measure.rs"]
 mod measure;
 #[path = "proof_number.rs"]
@@ -516,7 +520,17 @@ impl fmt::Display for Term {
             Term::Op(op, args) => write!(f, "({} {op} {})", args[0], args[1]),
             Term::If(c, a, b) => write!(f, "if {c} then {a} else {b}"),
             Term::Match(s, _) => write!(f, "match {s} {{ ... }}"),
-            Term::App(function, args) => write!(f, "{function}({})", list(args)),
+            Term::App(function, args) => match (&**function, args.as_slice()) {
+                (Term::Var(name), [first, rest @ ..]) if name.contains('.') => {
+                    let method = name.rsplit('.').next().unwrap_or(name);
+                    match (crate::checker::method_operator(method, rest.len()), rest) {
+                        (Some(operator), [second]) => write!(f, "({first} {operator} {second})"),
+                        (Some(operator), []) => write!(f, "{operator}{first}"),
+                        _ => write!(f, "{first}.{method}({})", list(rest)),
+                    }
+                }
+                _ => write!(f, "{function}({})", list(args)),
+            },
             Term::Lam(params, body) => {
                 let names = params
                     .iter()
@@ -651,10 +665,19 @@ impl Term {
                 op.clone(),
                 args.iter().map(|a| a.subst(map, fresh)).collect(),
             ),
-            Term::App(function, args) => Term::App(
-                Box::new(function.subst(map, fresh)),
-                args.iter().map(|a| a.subst(map, fresh)).collect(),
-            ),
+            Term::App(function, args) => {
+                let args = args.iter().map(|a| a.subst(map, fresh)).collect::<Vec<_>>();
+                // A function put in place of a variable runs at once, so an
+                // operation of a trait reads as the method it stands for.
+                if let Term::Var(name) = &**function
+                    && let Some(Term::Lam(params, body)) = map.get(name)
+                    && params.len() == args.len()
+                {
+                    let names = params.iter().map(|(name, _)| name.clone());
+                    return body.subst(&names.zip(args).collect(), fresh);
+                }
+                Term::App(Box::new(function.subst(map, fresh)), args)
+            }
             Term::Lam(params, body) => {
                 let mut inner = map.clone();
                 let mut renamed = params.clone();
@@ -1399,6 +1422,8 @@ impl Definitions {
 pub(crate) struct Exported {
     pub theorem: Theorem,
     pub simp: bool,
+    /// A trait states it without a proof, and each class with the trait proves it.
+    pub law: bool,
 }
 
 /// Normalizes terms against the module's unfoldable functions.
@@ -2166,6 +2191,14 @@ pub(crate) struct Theorem {
     pub bounds: BTreeMap<String, Vec<Type>>,
     pub requires: Vec<(String, Prop)>,
     pub statement: Prop,
+    /// What a bound such as `M : Monoid` gives: its methods, and what the trait
+    /// says about them. A citation supplies both.
+    pub operations: Vec<laws::Operation>,
+    pub laws: Vec<laws::Law>,
+    /// Operations that a use has already chosen.
+    pub given: BTreeMap<String, Term>,
+    /// Type variables of the theorem around this use, which stay as they are.
+    pub fixed: BTreeSet<String>,
     /// Virtual method calls used directly or through functions in this
     /// statement. Importers validate them against their own class hierarchy.
     pub dispatches: Vec<Dispatch>,
@@ -2725,6 +2758,8 @@ pub(crate) fn dispatch_override_error(
 struct Scope {
     terms: Vec<(String, Term, Type)>,
     bounds: BTreeMap<String, Vec<Type>>,
+    /// What `Self` means in a theorem that a class contains.
+    owner: Option<Type>,
 }
 
 impl Scope {
@@ -2786,6 +2821,10 @@ pub(crate) struct Kernel<'a> {
     declared_opaque_names: BTreeSet<String>,
     pub theorems: BTreeMap<String, Theorem>,
     simp_theorems: Vec<String>,
+    /// The form of a general theorem that `apply` is trying.
+    chosen: Option<Theorem>,
+    /// The laws each trait states, about `Self`.
+    laws: BTreeMap<String, Vec<(String, Prop)>>,
     /// Checked theorems by declaration: those imported, then this module's own.
     exported: Table<Exported>,
     /// Functions whose every call is defined, so a proof need not unfold them to check.
@@ -2806,6 +2845,8 @@ pub(crate) struct Kernel<'a> {
     tactic_states: Vec<crate::proof::tactics::StepState>,
     record_tactics: bool,
     smt_trusted: std::cell::Cell<bool>,
+    /// Whether this proof rests on a law that its class proves with `sorry`.
+    law_admitted: std::cell::Cell<bool>,
     /// Class whose body is currently being elaborated; private members are
     /// available there but never from a top-level theorem.
     access_owner: Option<String>,
@@ -2861,6 +2902,8 @@ impl<'a> Kernel<'a> {
             declared_opaque_names: BTreeSet::new(),
             theorems: BTreeMap::new(),
             simp_theorems: vec![],
+            chosen: None,
+            laws: BTreeMap::new(),
             exported: checked.environment.proofs.theorems.clone(),
             total: BTreeSet::new(),
             total_math: BTreeSet::new(),
@@ -2872,6 +2915,7 @@ impl<'a> Kernel<'a> {
             tactic_states: vec![],
             record_tactics: false,
             smt_trusted: std::cell::Cell::new(false),
+            law_admitted: std::cell::Cell::new(false),
             access_owner: None,
             runtime_bounds: std::cell::Cell::new(false),
             self_containing: admission::self_containing(&checked.environment.definitions),
@@ -2952,10 +2996,13 @@ impl<'a> Kernel<'a> {
             .iter()
             .filter(|n| n.kind == K::Function)
         {
-            let name = node
+            let mut name = node
                 .child(K::Name)
                 .map(|n| kernel.text(n).to_owned())
                 .unwrap_or_default();
+            if let Some(target) = node.child(K::ExtendTarget) {
+                name = format!("{}.{name}", kernel.text(target));
+            }
             let mut params = vec![];
             for parameter in node
                 .child(K::ParameterList)
@@ -3308,7 +3355,8 @@ impl<'a> Kernel<'a> {
             .filter_map(|f| match &f.callable {
                 Some(Callable::Declaration {
                     id,
-                    kind: DeclarationKind::Function,
+                    // An extend block holds static functions, such as `Int.one`.
+                    kind: DeclarationKind::Function | DeclarationKind::StaticMethod,
                     ..
                 }) => Some(id.clone()),
                 _ => None,
@@ -4634,8 +4682,17 @@ impl<'a> Kernel<'a> {
                     return Ok((Term::int(i64::MIN), Type::named("Int")));
                 }
                 let (value, ty) = self.term(&node.children[1], expected, scope)?;
+                let method = match op.as_str() {
+                    "-" => Some("negate"),
+                    "!" => Some("invert"),
+                    _ => None,
+                };
                 if op == "-" && ty == Type::named("Int") || op == "!" && ty == Type::named("Bool") {
                     Ok((Term::Op(op, vec![value]), ty))
+                } else if let Some(found) =
+                    self.operator_call(node, method, &node.children[1], &[], expected, scope)?
+                {
+                    Ok(found)
                 } else {
                     fail(
                         node.span,
@@ -4713,6 +4770,23 @@ impl<'a> Kernel<'a> {
                         let right = self.term(&node.children[2], Some(&left.1), scope)?;
                         (left, right)
                     };
+                let method = crate::checker::OPERATOR_TRAITS
+                    .iter()
+                    .find_map(|(symbol, _, method, _, _)| (*symbol == op).then_some(*method));
+                let own = matches!(lt, Type::Parameter(_) | Type::Rigid(_))
+                    || self.plain_class(&lt).is_ok();
+                if own
+                    && let Some(found) = self.operator_call(
+                        node,
+                        method,
+                        &node.children[0],
+                        &[&node.children[2]],
+                        expected,
+                        scope,
+                    )?
+                {
+                    return Ok(found);
+                }
                 if !compatible(&lt, &rt) {
                     return fail(
                         node.span,
@@ -5305,13 +5379,226 @@ impl<'a> Kernel<'a> {
         Ok((Term::Lam(params, Box::new(body)), ty))
     }
 
+    /// A call to a method that the checker recorded no target for, such as one
+    /// in a statement or the method behind an operator. The receiver is the
+    /// first part of `callee`.
+    fn method_named(
+        &mut self,
+        node: &Node,
+        callee: &Node,
+        method_name: String,
+        args: &[&Node],
+        expected: Option<&Type>,
+        scope: &Scope,
+    ) -> Found<Option<(Term, Type)>> {
+        // The checker records calls in function bodies, but theorem
+        // propositions are elaborated separately. Resolve class methods from
+        // the checked class signatures when that call-site record is absent.
+        let receiver_node = &callee.children[0];
+        if let Some(found) = self.operation_call(node, receiver_node, &method_name, args, scope)? {
+            return Ok(Some(found));
+        }
+        let direct_super = receiver_node.kind == K::Name && self.text(receiver_node) == "super";
+        let static_class = (!direct_super
+            && receiver_node.kind == K::Name
+            && scope.get(self.text(receiver_node)).is_none())
+        .then(|| {
+            let name = self.text(receiver_node);
+            if name == "Self" && scope.owner.is_some() {
+                return scope.owner.clone();
+            }
+            let id = self
+                .checked
+                .environment
+                .names
+                .get(name)
+                .map(String::as_str)
+                .unwrap_or(name);
+            self.checked
+                .environment
+                .definitions
+                .get(id)
+                .filter(|definition| definition.kind == K::Class)
+                .map(|definition| {
+                    Type::Named(
+                        id.to_owned(),
+                        definition
+                            .parameters
+                            .iter()
+                            .cloned()
+                            .map(Type::Parameter)
+                            .collect(),
+                    )
+                })
+        })
+        .flatten();
+        let (receiver_type, receiver_span) = if direct_super {
+            let Some((_, _, this_type)) = scope.get("this") else {
+                return fail(
+                    node.span,
+                    "E_PROOF_UNSUPPORTED",
+                    "`super` is only readable inside a class method.",
+                    "Use an explicit receiver.",
+                );
+            };
+            let Some((owner, args)) = Self::class_type(this_type) else {
+                return fail(
+                    node.span,
+                    "E_PROOF_UNSUPPORTED",
+                    "`super` has no class parent here.",
+                    "Use an explicit receiver.",
+                );
+            };
+            let Some(definition) = self.checked.environment.definitions.get(owner) else {
+                return fail(
+                    node.span,
+                    "E_PROOF_UNSUPPORTED",
+                    "The parent class definition is unavailable.",
+                    "Use an explicit receiver.",
+                );
+            };
+            let substitutions = definition
+                .parameters
+                .iter()
+                .cloned()
+                .zip(args.iter().cloned())
+                .collect();
+            let Some(parent) = definition
+                .parent
+                .as_ref()
+                .map(|parent| parent.replace_parameters(&substitutions))
+            else {
+                return fail(
+                    node.span,
+                    "E_PROOF_UNSUPPORTED",
+                    "This class has no readable parent.",
+                    "Use an explicit receiver.",
+                );
+            };
+            (parent, receiver_node.span)
+        } else if let Some(ty) = static_class.clone() {
+            (ty, receiver_node.span)
+        } else if let Ok((_, ty)) = self.term(receiver_node, None, scope) {
+            (ty, receiver_node.span)
+        } else {
+            (Type::Invalid, receiver_node.span)
+        };
+        if receiver_type != Type::Invalid {
+            let candidates = self.proof_method_candidates(&receiver_type, &method_name);
+            let had_candidates = !candidates.is_empty();
+            let mut matches = vec![];
+            let mut best_error = None;
+            for mut signature in candidates {
+                let Some(Callable::Declaration { id, kind, .. }) = signature.callable.clone()
+                else {
+                    continue;
+                };
+                if !matches!(
+                    kind,
+                    DeclarationKind::Method
+                        | DeclarationKind::StaticMethod
+                        | DeclarationKind::TraitMethod
+                ) || signature.parameters.len() != args.len()
+                    || static_class.is_some() != (kind == DeclarationKind::StaticMethod)
+                {
+                    continue;
+                }
+                let mut valid = true;
+                for (arg, parameter) in args.iter().zip(&signature.parameters) {
+                    match self.term(arg, Some(&parameter.ty), scope) {
+                        Ok((_, found)) if compatible(&parameter.ty, &found) => {}
+                        Ok((_, found)) => {
+                            valid = false;
+                            best_error = Some(
+                                Diagnostic::new(
+                                    "E_PROOF_TYPE",
+                                    format!(
+                                        "Method argument needs {}, but this is {found}.",
+                                        parameter.ty
+                                    ),
+                                    arg.span,
+                                )
+                                .with_hint("Pass an argument of the method's declared type."),
+                            );
+                            break;
+                        }
+                        Err(error) => {
+                            valid = false;
+                            best_error = Some(error);
+                            break;
+                        }
+                    }
+                }
+                if valid {
+                    if kind == DeclarationKind::StaticMethod {
+                        signature.receiver = None;
+                    } else {
+                        signature.receiver = Some(Box::new(receiver_type.clone()));
+                    }
+                    matches.push((id, kind, signature));
+                }
+            }
+            if matches.len() == 1 {
+                let (id, kind, signature) = matches.pop().unwrap();
+                let resolved = crate::resolution::ResolvedCall {
+                    target: Callable::Declaration {
+                        id: id.clone(),
+                        name: method_name,
+                        owner: signature
+                            .callable
+                            .as_ref()
+                            .and_then(|callable| match callable {
+                                Callable::Declaration { owner, .. } => owner.clone(),
+                                _ => None,
+                            })
+                            .or_else(|| self.method_infos.get(&id).map(|info| info.owner.clone())),
+                        kind: kind.clone(),
+                    },
+                    callee: Some(callee.span),
+                    overload: 0,
+                    signature,
+                    type_arguments: BTreeMap::new(),
+                    arguments: vec![],
+                    evaluation_order: args.iter().map(|arg| arg.span).collect(),
+                    receiver: (!matches!(kind, DeclarationKind::StaticMethod))
+                        .then_some(receiver_span),
+                    partial: false,
+                };
+                return self
+                    .method_call(node, callee, args, expected, scope, &resolved)
+                    .map(Some);
+            }
+            if matches.len() > 1 {
+                return fail(
+                    node.span,
+                    "E_PROOF_TYPE",
+                    format!("The call to `{method_name}` is ambiguous in this proof."),
+                    "Choose a method overload with a unique parameter list.",
+                );
+            }
+            if let Some(error) = best_error
+                && had_candidates
+            {
+                return Err(error);
+            }
+        }
+        Ok(None)
+    }
+
     fn call(&mut self, node: &Node, expected: Option<&Type>, scope: &Scope) -> Found<(Term, Type)> {
         let callee = &node.children[0];
         let args = self.arguments(node);
         if let Some(result) = self.sequence_method(callee, &args, scope) {
             return result;
         }
-        let qualified = crate::lexer::path_name(self.text(callee));
+        let mut qualified = crate::lexer::path_name(self.text(callee));
+        if let Some(own) = qualified.strip_prefix("Self.")
+            && let Some(Type::Named(id, _)) = &scope.owner
+            && !self.checked.environment.definitions.contains_key(id)
+            && scope.get("Self").is_none()
+        {
+            qualified = format!("{id}.{own}"); // In `extend Int`, `Self` is Int.
+        }
         if let Some(resolved) = self.checked.resolved_calls.get(&node.span).cloned()
             && let Callable::Declaration {
                 kind:
@@ -5323,192 +5610,10 @@ impl<'a> Kernel<'a> {
         {
             return self.method_call(node, callee, &args, expected, scope, &resolved);
         }
-        // The checker records calls in function bodies, but theorem
-        // propositions are elaborated separately. Resolve class methods from
-        // the checked class signatures when that call-site record is absent.
         if callee.kind == K::Member && callee.children.len() == 2 {
-            let receiver_node = &callee.children[0];
-            let method_name = self.text(&callee.children[1]).to_owned();
-            let direct_super = receiver_node.kind == K::Name && self.text(receiver_node) == "super";
-            let static_class = (!direct_super
-                && receiver_node.kind == K::Name
-                && scope.get(self.text(receiver_node)).is_none())
-            .then(|| {
-                let name = self.text(receiver_node);
-                let id = self
-                    .checked
-                    .environment
-                    .names
-                    .get(name)
-                    .map(String::as_str)
-                    .unwrap_or(name);
-                self.checked
-                    .environment
-                    .definitions
-                    .get(id)
-                    .filter(|definition| definition.kind == K::Class)
-                    .map(|definition| {
-                        Type::Named(
-                            id.to_owned(),
-                            definition
-                                .parameters
-                                .iter()
-                                .cloned()
-                                .map(Type::Parameter)
-                                .collect(),
-                        )
-                    })
-            })
-            .flatten();
-            let (receiver_type, receiver_span) = if direct_super {
-                let Some((_, _, this_type)) = scope.get("this") else {
-                    return fail(
-                        node.span,
-                        "E_PROOF_UNSUPPORTED",
-                        "`super` is only readable inside a class method.",
-                        "Use an explicit receiver.",
-                    );
-                };
-                let Some((owner, args)) = Self::class_type(this_type) else {
-                    return fail(
-                        node.span,
-                        "E_PROOF_UNSUPPORTED",
-                        "`super` has no class parent here.",
-                        "Use an explicit receiver.",
-                    );
-                };
-                let Some(definition) = self.checked.environment.definitions.get(owner) else {
-                    return fail(
-                        node.span,
-                        "E_PROOF_UNSUPPORTED",
-                        "The parent class definition is unavailable.",
-                        "Use an explicit receiver.",
-                    );
-                };
-                let substitutions = definition
-                    .parameters
-                    .iter()
-                    .cloned()
-                    .zip(args.iter().cloned())
-                    .collect();
-                let Some(parent) = definition
-                    .parent
-                    .as_ref()
-                    .map(|parent| parent.replace_parameters(&substitutions))
-                else {
-                    return fail(
-                        node.span,
-                        "E_PROOF_UNSUPPORTED",
-                        "This class has no readable parent.",
-                        "Use an explicit receiver.",
-                    );
-                };
-                (parent, receiver_node.span)
-            } else if let Some(ty) = static_class.clone() {
-                (ty, receiver_node.span)
-            } else if let Ok((_, ty)) = self.term(receiver_node, None, scope) {
-                (ty, receiver_node.span)
-            } else {
-                (Type::Invalid, receiver_node.span)
-            };
-            if receiver_type != Type::Invalid {
-                let candidates = self.proof_method_candidates(&receiver_type, &method_name);
-                let had_candidates = !candidates.is_empty();
-                let mut matches = vec![];
-                let mut best_error = None;
-                for mut signature in candidates {
-                    let Some(Callable::Declaration { id, kind, .. }) = signature.callable.clone()
-                    else {
-                        continue;
-                    };
-                    if !matches!(
-                        kind,
-                        DeclarationKind::Method
-                            | DeclarationKind::StaticMethod
-                            | DeclarationKind::TraitMethod
-                    ) || signature.parameters.len() != args.len()
-                        || static_class.is_some() != (kind == DeclarationKind::StaticMethod)
-                    {
-                        continue;
-                    }
-                    let mut valid = true;
-                    for (arg, parameter) in args.iter().zip(&signature.parameters) {
-                        match self.term(arg, Some(&parameter.ty), scope) {
-                            Ok((_, found)) if compatible(&parameter.ty, &found) => {}
-                            Ok((_, found)) => {
-                                valid = false;
-                                best_error = Some(
-                                    Diagnostic::new(
-                                        "E_PROOF_TYPE",
-                                        format!(
-                                            "Method argument needs {}, but this is {found}.",
-                                            parameter.ty
-                                        ),
-                                        arg.span,
-                                    )
-                                    .with_hint("Pass an argument of the method's declared type."),
-                                );
-                                break;
-                            }
-                            Err(error) => {
-                                valid = false;
-                                best_error = Some(error);
-                                break;
-                            }
-                        }
-                    }
-                    if valid {
-                        if kind == DeclarationKind::StaticMethod {
-                            signature.receiver = None;
-                        } else {
-                            signature.receiver = Some(Box::new(receiver_type.clone()));
-                        }
-                        matches.push((id, kind, signature));
-                    }
-                }
-                if matches.len() == 1 {
-                    let (id, kind, signature) = matches.pop().unwrap();
-                    let resolved = crate::resolution::ResolvedCall {
-                        target: Callable::Declaration {
-                            id: id.clone(),
-                            name: method_name,
-                            owner: signature
-                                .callable
-                                .as_ref()
-                                .and_then(|callable| match callable {
-                                    Callable::Declaration { owner, .. } => owner.clone(),
-                                    _ => None,
-                                })
-                                .or_else(|| {
-                                    self.method_infos.get(&id).map(|info| info.owner.clone())
-                                }),
-                            kind: kind.clone(),
-                        },
-                        callee: Some(callee.span),
-                        overload: 0,
-                        signature,
-                        type_arguments: BTreeMap::new(),
-                        arguments: vec![],
-                        evaluation_order: args.iter().map(|arg| arg.span).collect(),
-                        receiver: (!matches!(kind, DeclarationKind::StaticMethod))
-                            .then_some(receiver_span),
-                        partial: false,
-                    };
-                    return self.method_call(node, callee, &args, expected, scope, &resolved);
-                }
-                if matches.len() > 1 {
-                    return fail(
-                        node.span,
-                        "E_PROOF_TYPE",
-                        format!("The call to `{method_name}` is ambiguous in this proof."),
-                        "Choose a method overload with a unique parameter list.",
-                    );
-                }
-                if let Some(error) = best_error
-                    && had_candidates
-                {
-                    return Err(error);
-                }
+            let method = self.text(&callee.children[1]).to_owned();
+            if let Some(found) = self.method_named(node, callee, method, &args, expected, scope)? {
+                return Ok(found);
             }
         }
         if callee.kind == K::Member
@@ -5775,6 +5880,11 @@ impl<'a> Kernel<'a> {
                 kind: DeclarationKind::Function | DeclarationKind::Constructor,
                 ..
             }) => vec![id],
+            Some(Callable::Declaration {
+                id,
+                kind: DeclarationKind::StaticMethod,
+                ..
+            }) if !self.method_infos.contains_key(&id) => vec![id],
             Some(
                 Callable::Declaration { .. }
                 | Callable::Builtin(_)
@@ -7116,8 +7226,7 @@ impl Kernel<'_> {
     }
 
     fn theorem_name(&self, node: &Node) -> String {
-        node.child(K::Name)
-            .map(|n| self.text(n).to_owned())
+        crate::checker::theorem_name(node, &self.parsed.source)
             .unwrap_or_else(|| format!("#example{}", node.span.start))
     }
 
@@ -7131,6 +7240,18 @@ impl Kernel<'_> {
             .get(&node.span)
             .cloned()
             .unwrap_or_default();
+        ctx.scope.owner = self.theorem_class(node);
+        let operations = self.bounded_operations(&ctx.scope.bounds);
+        for operation in &operations {
+            let term = Term::Var(operation.name.clone());
+            ctx.scope.bind(&operation.name, term, operation.ty.clone());
+        }
+        let laws = self.bounded_laws(&ctx.scope.bounds.clone())?;
+        let laws_hold = laws
+            .iter()
+            .map(|law| (law.name(), law.claim.clone()))
+            .collect::<Vec<_>>();
+        ctx.hyps = laws_hold.clone();
         let mut params = vec![];
         let mut requires = vec![];
         let mut presupposes = false;
@@ -7197,7 +7318,8 @@ impl Kernel<'_> {
         let statement_span = statement.span;
         let statement = self.prop(statement, &ctx.scope)?;
         self.transparent(&statement, statement_span)?;
-        ctx.hyps = requires.clone();
+        ctx.hyps = laws_hold;
+        ctx.hyps.extend(requires.iter().cloned());
         let mut dispatches = self.dispatches_in_prop(&statement);
         for (_, requirement) in &requires {
             for dispatch in self.dispatches_in_prop(requirement) {
@@ -7206,12 +7328,16 @@ impl Kernel<'_> {
                 }
             }
         }
-        ctx.assumptions = requires.clone();
+        ctx.assumptions = ctx.hyps.clone();
         let theorem = Theorem {
             params,
             bounds: ctx.scope.bounds.clone(),
             requires,
             statement: statement.clone(),
+            operations,
+            laws,
+            given: BTreeMap::new(),
+            fixed: BTreeSet::new(),
             dispatches,
             presupposes,
             admitted: false,
@@ -7279,18 +7405,23 @@ impl Kernel<'_> {
                 Exported {
                     theorem,
                     simp: false,
+                    law: false,
                 },
             );
             return Ok(());
         }
-        let Some(body) = node.child(K::Proof).and_then(|p| p.children.first()) else {
+        let body = node.child(K::Proof).and_then(|p| p.children.first());
+        // The laws of its trait hold for `Self`, and this is one of them.
+        let is_law = body.is_none() && node.child(K::ExtendTarget).is_some();
+        if body.is_none() && !is_law {
             return fail(
                 node.span,
                 "E_PROOF_STATEMENT",
                 "This theorem has no proof.",
                 "Write the proof in braces after the statement.",
             );
-        };
+        }
+        self.law_admitted.set(false);
         self.smt_trusted.set(false);
         let mut current = Current {
             name: name.clone(),
@@ -7303,7 +7434,11 @@ impl Kernel<'_> {
         self.record.own = None;
         self.record.shrinking = None;
         let saved = self.attempt(&current);
-        self.theorem_body(body, &statement, &ctx, &mut current)?;
+        if let Some(body) = body {
+            self.theorem_body(body, &statement, &ctx, &mut current)?;
+        } else {
+            self.record.proof = self.by_own_law(node, &theorem, &ctx);
+        }
         // A theorem that cites itself needs a hypothesis about the parameter
         // that shrinks, and only the finished proof says which one that is.
         if let Some(&index) = current.candidates.as_ref().and_then(|c| c.first())
@@ -7311,11 +7446,13 @@ impl Kernel<'_> {
         {
             self.undo(saved, &mut current);
             self.record.start();
-            self.theorem_body(body, &statement, &ctx, &mut current)?;
+            if let Some(body) = body {
+                self.theorem_body(body, &statement, &ctx, &mut current)?;
+            }
         }
         let proof = self.record.took();
         theorem.trusted_smt = self.smt_trusted.get();
-        current.admitted |= self.uses_assumed_value.get();
+        current.admitted |= self.uses_assumed_value.get() || self.law_admitted.get();
         if current.admitted {
             theorem.admitted = true;
             // A proof that only cites an admitted theorem says so too (REVIEW2 section 2).
@@ -7361,6 +7498,7 @@ impl Kernel<'_> {
             Exported {
                 theorem: theorem.clone(),
                 simp,
+                law: is_law,
             },
         );
         self.theorems.insert(name, theorem);
@@ -8544,9 +8682,9 @@ impl Kernel<'_> {
                 let args = self.arguments(node);
                 // A projected fact can take arguments too: `h.left(x)` applies
                 // the left side of a conjunction.
-                let projected = if node.children[0].kind == K::Member
-                    && self.projects_fact(&node.children[0], ctx, current)
-                {
+                let projects = node.children[0].kind == K::Member
+                    && self.projects_fact(&node.children[0], ctx, current);
+                let projected = if projects {
                     Some(self.infer(&node.children[0], ctx, current)?)
                 } else {
                     ctx.hyps
@@ -8556,7 +8694,7 @@ impl Kernel<'_> {
                         .map(|(_, prop)| prop.clone())
                 };
                 if let Some(mut hypothesis) = projected {
-                    let mut proof = if node.children[0].kind == K::Member {
+                    let mut proof = if projects {
                         self.record.took()
                     } else {
                         self.held(&hypothesis, ctx)
@@ -9333,6 +9471,15 @@ impl Kernel<'_> {
         // not rewrite that binder, or `hAssoc` at `a := inv(a)` changes the
         // quantified law instead of instantiating it.
         let types = self.applied_types(&variables, &holes);
+        self.laws_ready(&theorem, None, &types, span)?;
+        if !self.fill_operations(&theorem, &types, &ctx.scope, &mut map) {
+            return fail(
+                span,
+                "E_PROOF_BOUND",
+                format!("`{name}` uses methods of a trait that proofs cannot read at this type."),
+                "Give the type pure methods with those names.",
+            );
+        }
         let mut substitute = |p: &Prop| p.specialize_types(&types).subst_prop(&map, &mut fresh);
         let requires = theorem
             .requires
@@ -9503,6 +9650,7 @@ impl Kernel<'_> {
             let mut inner = Context {
                 scope: Scope {
                     bounds: scope.bounds.clone(),
+                    owner: None,
                     terms: scope
                         .terms
                         .iter()
@@ -9809,6 +9957,7 @@ fn check_module(parsed: &Parsed, checked: &Checked) -> Outcome {
         .into_iter()
         .filter_map(|node| kernel.theorem(node).err())
         .collect::<Vec<_>>();
+    errors.extend(kernel.check_laws());
     let (found, requirements) = kernel.function_requirements();
     errors.extend(found);
     errors.extend(kernel.warnings);

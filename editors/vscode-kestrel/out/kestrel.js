@@ -535,6 +535,7 @@ function proofScriptAt(text, offset) {
   const clean = sanitize(text);
   const stack = [];
   let header = false;
+  let container = false;
   let i = 0;
   const limit = Math.min(offset, clean.length);
   while (i < limit) {
@@ -554,7 +555,16 @@ function proofScriptAt(text, offset) {
       let end = i + 1;
       while (end < limit && /[A-Za-z0-9_]/.test(clean[end])) end += 1;
       const word = clean.slice(i, end);
-      if ((word === 'theorem' || word === 'example') && stack.length === 0) header = true;
+      // A class or a trait may contain theorems. A law has no proof, so the next
+      // declaration ends its header.
+      if (word === 'theorem' || word === 'example') header = stack.length === 0 || (stack.length === 1 && container);
+      else if (['class', 'trait', 'record', 'enum', 'extend'].includes(word) && stack.length === 0) {
+        container = true;
+        header = false;
+      } else if (word === 'function' || word === 'new') {
+        if (stack.length === 0) container = false;
+        header = false;
+      }
       i = end;
       continue;
     }
@@ -692,6 +702,21 @@ function typeParameters(clean, from) {
     .split(',')
     .map(part => part.split(':')[0].trim())
     .filter(name => /^[A-Z][A-Za-z0-9_]*$/.test(name));
+}
+
+// The traits that bound each type parameter: `[M : Monoid]` gives { M: ['Monoid'] }.
+function typeBounds(clean, from) {
+  const open = from + /^\s*/.exec(clean.slice(from))[0].length;
+  if (clean[open] !== '[') return {};
+  const close = matching(clean, open, '[', ']');
+  if (close < 0) return {};
+  const bounds = {};
+  for (const part of splitTopLevel(clean.slice(open + 1, close))) {
+    const colon = part.indexOf(':');
+    if (colon < 0) continue;
+    bounds[part.slice(0, colon).trim()] = part.slice(colon + 1).split('&').map(name => /^[\w.]*/.exec(name.trim())[0]).filter(Boolean);
+  }
+  return bounds;
 }
 
 // The case names of an enum, read at the top level of its body. A case's
@@ -1114,6 +1139,13 @@ function parseDocument(text) {
     return best ? best.name : '';
   };
 
+  // `extend Int { ... }` adds functions to a type that this file may not declare.
+  const extensions = [...clean.matchAll(/^[ \t]*extend\s+([A-Za-z]\w*)\s*\{/gm)].map(found => {
+    const start = found.index + found[0].length - 1;
+    return { name: found[1], start, end: matching(clean, start, '{', '}') };
+  });
+  const extensionOf = index => extensions.find(block => block.start <= index && (block.end < 0 || index < block.end))?.name || '';
+
   const functions = [];
   const constructors = [];
   const functionPattern = /\bfunction\s+([a-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*\(/g;
@@ -1140,6 +1172,7 @@ function parseDocument(text) {
       documentation: docAt(match.index),
       static: /\bstatic\b/.test(modifiers),
       owner: ownerOf(match.index),
+      extension: extensionOf(match.index),
       hasBody: (clean[body.start] === '{' || clean[body.start - 1] === '=') && !/\b(?:function|class|trait|record|enum|new|theorem|alias)\b/.test(clean.slice(close + 1, body.start)),
       nameIndex,
       start: match.index,
@@ -1150,6 +1183,7 @@ function parseDocument(text) {
       bodyText: text.slice(body.start, body.end),
       async: /\basync\b/.test(modifiers),
       result,
+      typeBounds: typeBounds(clean, nameIndex + name.length),
       parameters
     });
   }
@@ -1210,7 +1244,7 @@ function parseDocument(text) {
     const open = clean.indexOf('(', match.index);
     const close = matching(clean, open, '(', ')');
     if (close < 0) continue;
-    const result = theoremStatement(text, clean, close + 1, kind === 'theorem');
+    let result = theoremStatement(text, clean, close + 1, kind === 'theorem');
     let bodyStart;
     let end;
     if (kind === 'axiom') {
@@ -1218,8 +1252,15 @@ function parseDocument(text) {
       bodyStart = lineEnd < 0 ? clean.length : lineEnd;
       end = bodyStart;
     } else {
+      const next = /\n\s*(?:(?:public|private|package|static|override|async)\s+)*(?:function|theorem|class|trait|new)\b|\n\s*\}/.exec(clean.slice(close + 1));
       const proof = clean.indexOf('{', close + 1);
-      if (proof < 0) {
+      const limit = next ? close + 1 + next.index : clean.length;
+      if (ownerOf(match.index) && (proof < 0 || limit < proof)) {
+        // A law of a trait is a statement alone.
+        bodyStart = limit;
+        end = limit;
+        result = result.split(/\n/)[0].trim();
+      } else if (proof < 0) {
         bodyStart = clean.length;
         end = clean.length;
       } else {
@@ -1231,6 +1272,7 @@ function parseDocument(text) {
     theorems.push({
       kind,
       name,
+      owner: ownerOf(match.index),
       visibility: visibilityOf(clean, match.index),
       documentation: docAt(match.index),
       nameIndex,

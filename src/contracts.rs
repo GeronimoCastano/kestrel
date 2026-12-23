@@ -487,6 +487,7 @@ impl Pass<'_> {
                 | K::Import
                 | K::Boundary
                 | K::Handle
+                | K::Has
                 | K::Theorem => {}
                 _ => self.walk(node),
             }

@@ -22,6 +22,16 @@ bumps the minor number.
   The compiler looks for a number that gets smaller at each call. When it finds none, write
   the number: `function gcd(a : Nat, b : Nat) : Nat decreases b = ...`. `rw [gcd]` replaces a
   call by the function's body, and `simp [gcd]` does so where the facts decide its tests.
+- A trait can state laws. `theorem assoc(a b c : Self) : (a * b) * c = a * (b * c)` inside a
+  trait has no proof, and each class with the trait proves it. A theorem about every
+  `M : Monoid` can use the laws, and then holds for each class. `algebra` uses them too.
+- `extend Int { has Monoid ... }` gives a trait to a built-in type, with its laws. An extend
+  block may hold `static function one() : Int = 1`, which `Int.one()` calls.
+- A trait that declares `multiply(other : Self) : Self` gives its classes `*`, and generic
+  code can use it. `add`, `subtract`, `divide`, `power` and `negate` work the same way.
+  `M.one()` calls a static method of a type parameter's trait.
+- A generic function whose bound is an operator trait, such as `[T : Negatable(Output = T)]`,
+  compiles for classes. Before, the program type-checked and then failed to build.
 - Proofs read a list with a spread, such as `[y, ..rest]`.
 - A theorem parameter can state a fact about an earlier one: `h : p(3)` or `h : even(n)`.
   Before, it was read as a type.
