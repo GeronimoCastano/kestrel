@@ -400,7 +400,11 @@ impl Pass<'_> {
                             crate::resolution::Argument::Supplied {
                                 expression,
                                 hole: false,
-                            } => args.push(self.term(supplied[expression])),
+                            } => match supplied.get(expression) {
+                                Some(argument) => args.push(self.term(argument)),
+                                // The receiver of `f()?.map(g)` may leave the function first.
+                                None => return opaque(),
+                            },
                             _ => return opaque(),
                         }
                     }

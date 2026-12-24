@@ -243,3 +243,34 @@ fn a_crash_in_c_code_is_not_reported_as_a_stack_overflow() {
         assert_eq!(output.status.code(), None, "{place}");
     }
 }
+
+#[test]
+fn a_question_mark_passes_its_option_to_a_method_that_takes_a_function() {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("test.kes");
+    fs::write(
+        &file,
+        r#"
+class Shelf {
+    public var size : Int = 1
+    public function find(name : String, extra : Int = 0) : Option[Int] or Error =
+        if name == "a" then Some(this.size + extra) else if name == "b" then None else Error("no shelf")
+}
+function look(s : Shelf, name : String) : Option[Int] or Error with Effects {
+    print((s.size, s.find(name)?.map(x => x + 1)))
+    s.find(name, 5)?.map(x => x * 10).filter(x => x > 0)
+}
+function main() : void with Effects {
+    for (name in ["a", "b", "c"]) {
+        match look(Shelf(), name) { Error(_) => print("stopped"), found => print(found) }
+    }
+}
+main()
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        text(execute(&check_path(&file, dir.path()).unwrap())),
+        "(1, Some(2))\nSome(60)\n(1, None)\nNone\nstopped\n"
+    );
+}

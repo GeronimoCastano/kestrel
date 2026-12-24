@@ -11273,9 +11273,11 @@ impl<'a, 'b> Builder<'a, 'b> {
             if supplied.contains_key(span) {
                 continue;
             }
+            // `f()?.map(g)` builds its receiver while lowering, so only the call holds it.
             let expression = self.compiler.nodes[self.module]
                 .get(span)
                 .copied()
+                .or_else(|| node.descendants().find(|child| child.span == *span))
                 .ok_or_else(|| LocatedDiagnostic {
                     module: self.module,
                     diagnostic: Diagnostic::new(

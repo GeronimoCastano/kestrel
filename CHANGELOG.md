@@ -249,6 +249,8 @@ bumps the minor number.
 - A number or text passed straight to a union parameter, as in `f(1)` for
   `f(v : Int or String)`, builds when the body matches the other parts.
 - `Series.where(mask, other)` builds when `other` is a Series.
+- `f()?.map(g)` builds when `f` returns an `Option` or an `Error`. Before, `check` accepted it and
+  `build` failed with `E_NATIVE_CALL`.
 
 ## 0.11.0 - 2026-12-23
 
