@@ -178,6 +178,24 @@ bumps the minor number.
   return Bytes.
 - `json.decode` and `json.encode` work with fields of type `json.Json`.
 
+- The VS Code extension shows inline types and argument names again. From 0.10.0 to 0.12.0 an
+  error in the extension hid them while the language server ran. The types now come from
+  the compiler, a long line keeps all its hints, and a hint cuts a type of more than 60
+  characters short and shows the rest on hover.
+- The proof state in VS Code keeps its page between answers, shows the first syntax error of
+  a proof that does not parse, and moves the cursor when you click a case. Goals have only
+  the brackets they need.
+- A file that imports a large mathematics library answers in the editor within a second
+  after a compiler update. The proofs of its imports check in the background, and the proof
+  state shows "checking imports" until they finish. Before, the editor waited a minute.
+- The editor lists the members of literals, calls, indexed values, lambda parameters and
+  generic fields, as in `"a b".`, `xs.first().` and `state.items[0].`. It gives argument
+  help in those places too, and the list opens within a tenth of a second in a large app.
+- Completion offers the built-in methods that it left out, such as `minBy`, `reversed`,
+  `clamp` and `hypot`, and `withContext` and `mapError` on a `T or Error`.
+- Hovers and argument help write a type that a call has not settled as `T`, where they
+  printed `?0`, and `x.okOr(` no longer lists `x` as an argument.
+
 ## 0.11.0 - 2026-12-23
 
 - Some names repeated a method or module that Kestrel already had, so this release

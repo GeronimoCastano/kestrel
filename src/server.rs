@@ -34,6 +34,10 @@
 //! ```
 
 //!
+//! A goals request does not wait for the proofs of imported files. When nobody has
+//! checked them yet, the answer has `"unproved": true` and takes them as they are while
+//! a thread checks them. A later request gives the answer that rests on that check.
+//!
 //! A build reads the saved files and writes a program for a preview, without C
 //! optimisation. `built` says whether it did, and `output` holds the compiler's
 //! messages as `kestrel build` prints them:
@@ -51,10 +55,14 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
-    sync::{LazyLock, Mutex},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::Instant,
 };
 
@@ -174,6 +182,19 @@ static CHECKS: LazyLock<Mutex<CheckCache>> = LazyLock::new(Mutex::default);
 /// package rules match a check from the command line. `notebook` treats the
 /// text as a session cell, where a top-level `?` is legal.
 fn checked_buffer(root: &Path, request: &Value) -> Result<ModuleCheck, String> {
+    checked_buffer_with(root, request, false).map(|(module, _)| module)
+}
+
+/// Whether a thread is checking the proofs that a draft took as they are.
+static PROVING: AtomicBool = AtomicBool::new(false);
+
+/// Checks one editor buffer. With `draft` the answer does not wait for proofs of imports
+/// that nobody has checked yet: a thread checks those, and the flag says that it runs.
+fn checked_buffer_with(
+    root: &Path,
+    request: &Value,
+    draft: bool,
+) -> Result<(ModuleCheck, bool), String> {
     let text = request
         .get("text")
         .and_then(Value::as_str)
@@ -183,7 +204,7 @@ fn checked_buffer(root: &Path, request: &Value) -> Result<ModuleCheck, String> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     if notebook {
-        return Ok(check_source("<session>", text));
+        return Ok((check_source("<session>", text), false));
     }
     let path = request
         .get("path")
@@ -191,11 +212,38 @@ fn checked_buffer(root: &Path, request: &Value) -> Result<ModuleCheck, String> {
         .ok_or("A request needs `path`, or `notebook`: true.")?;
     // The edited buffer is named `-`; imported files keep their own names.
     // Only the edited buffer's diagnostics belong to the editor's document.
-    CHECKS
+    let path = Path::new(path);
+    let mut checks = CHECKS
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .check_text(Path::new(path), root, text.to_owned())
-        .map_err(|error| error.to_string())
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !draft {
+        return checks
+            .check_text(path, root, text.to_owned())
+            .map(|module| (module, false))
+            .map_err(|error| error.to_string());
+    }
+    let (module, unproved) = checks
+        .draft_text_with(path, root, text.to_owned(), &BTreeMap::new())
+        .map_err(|error| error.to_string())?;
+    if unproved && !PROVING.swap(true, Ordering::SeqCst) {
+        let (path, root, text) = (path.to_owned(), root.to_owned(), text.to_owned());
+        let started = thread::Builder::new()
+            .name("imports".into())
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let whole = CheckCache::proved(&path, &root, text, &BTreeMap::new());
+                if let Some(whole) = whole {
+                    *CHECKS
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = whole;
+                }
+                PROVING.store(false, Ordering::SeqCst);
+            });
+        if started.is_err() {
+            PROVING.store(false, Ordering::SeqCst);
+        }
+    }
+    Ok((module, unproved))
 }
 
 fn check(root: &Path, request: &Value) -> Result<Value, String> {
@@ -268,19 +316,29 @@ fn utf16_offset(text: &str, byte: usize) -> usize {
 /// Answers a request for the live goals at one cursor. The cursor is a UTF-16
 /// offset into the checked text. A request outside a theorem returns no goals.
 fn goals(root: &Path, request: &Value) -> Result<Value, String> {
-    let module = checked_buffer(root, request)?;
+    let (module, unproved) = checked_buffer_with(root, request, true)?;
     let offset = request
         .get("offset")
         .and_then(Value::as_u64)
         .ok_or("A goals request needs `offset`, in UTF-16 code units from the start of `text`.")?;
     let at = byte_offset(&module.parsed.source.text, offset as usize);
-    Ok(goals_json(&module, at))
+    let mut found = goals_json(&module, at);
+    found["unproved"] = json!(unproved);
+    Ok(found)
 }
 
 /// The proof state at a byte offset of a checked buffer. The `goals` op and the
 /// `kestrel/goals` request both answer with it, so the two cannot drift.
 pub(crate) fn goals_json(module: &ModuleCheck, at: usize) -> Value {
-    let report = goals_at(&module.parsed, &module.checked, at);
+    let mut report = goals_at(&module.parsed, &module.checked, at);
+    // A statement that did not parse has no goal, and the syntax error says why.
+    if report.in_theorem
+        && report.goals.is_empty()
+        && !report.complete
+        && let Some(syntax) = module.parsed.diagnostics.first()
+    {
+        report.error = Some(format!("{}: {}", syntax.code, syntax.message));
+    }
     let trust = crate::proof::trusted_theorems(&module.parsed, &module.checked)
         .into_iter()
         .find(|theorem| theorem.span.start <= at && at <= theorem.span.end)

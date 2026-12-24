@@ -451,6 +451,8 @@ pub struct CheckCache {
     context: Option<CacheContext>,
     modules: BTreeMap<PathBuf, Kept>,
     revision: u64,
+    /// Whether the last check took the proofs of an import as they were.
+    unproved: bool,
 }
 
 /// What a check depends on besides the files it reads.
@@ -478,6 +480,8 @@ struct KeptFacts {
     headers: Vec<(PathBuf, Stamp)>,
     /// The diagnostics of the module itself, before the project-wide checks add theirs.
     own_diagnostics: usize,
+    /// Its proofs were taken as they are, for an editor that answers before they check.
+    unproved: bool,
 }
 
 /// The identity of a file's contents, without reading them.
@@ -524,6 +528,39 @@ impl CheckCache {
     ) -> io::Result<ModuleCheck> {
         let (loader, path) = buffer_loader(path, root, text, overlays)?;
         self.check(loader, &path, |_| ()).map(|(module, ())| module)
+    }
+
+    /// Checks `text` as `check_text_with` does, and takes the proofs of its imports as
+    /// they are when nobody has checked them yet. That can take a minute, and an editor
+    /// needs names and types sooner. The flag says whether it took any: the result then
+    /// serves to answer the editor until a whole check finishes, and never to build.
+    pub(crate) fn draft_text_with(
+        &mut self,
+        path: &Path,
+        root: &Path,
+        text: String,
+        overlays: &BTreeMap<PathBuf, String>,
+    ) -> io::Result<(ModuleCheck, bool)> {
+        let (mut loader, path) = buffer_loader(path, root, text, overlays)?;
+        loader.draft = true;
+        let (module, ()) = self.check(loader, &path, |_| ())?;
+        Ok((module, self.unproved))
+    }
+
+    /// The cache of a whole check of `text`, which a thread runs after a draft. `None`
+    /// when the check stopped.
+    pub(crate) fn proved(
+        path: &Path,
+        root: &Path,
+        text: String,
+        overlays: &BTreeMap<PathBuf, String>,
+    ) -> Option<Self> {
+        std::panic::catch_unwind(|| {
+            let mut whole = Self::default();
+            whole.check_text_with(path, root, text, overlays).ok()?;
+            Some(whole)
+        })
+        .ok()?
     }
 
     /// Checks the file at `path`, as [`check_path`] does, and gives the whole
@@ -575,9 +612,11 @@ impl CheckCache {
             mut reused,
             mut stamps,
             kept,
+            unproved,
             ..
         } = loader;
         self.modules = kept;
+        self.unproved = !unproved.is_empty();
         let project = ProjectCheck::finish(modules);
         let result = use_project(&project);
         let mut modules = project.modules.into_iter().map(Some).collect::<Vec<_>>();
@@ -612,6 +651,7 @@ impl CheckCache {
                         .map(|header| (header.clone(), Stamp::of(header)))
                         .collect(),
                     own_diagnostics: own[index],
+                    unproved: unproved.contains(&path),
                 },
             };
             self.modules.insert(path, Kept { module, facts });
@@ -693,6 +733,9 @@ struct Loader {
     /// The facts of every earlier result this check used again.
     reused: BTreeMap<PathBuf, KeptFacts>,
     stamps: BTreeMap<PathBuf, Stamp>,
+    /// Whether to take the proofs of imports as they are, and the files where it did.
+    draft: bool,
+    unproved: BTreeSet<PathBuf>,
     /// The identity of each unsaved file the editor supplied.
     overlay_stamps: BTreeMap<PathBuf, Stamp>,
     /// The modules each planned module imports.
@@ -720,6 +763,8 @@ impl Loader {
             cycle_errors: BTreeMap::new(),
             kept: BTreeMap::new(),
             reusable: BTreeMap::new(),
+            draft: false,
+            unproved: BTreeSet::new(),
             reused: BTreeMap::new(),
             stamps: BTreeMap::new(),
             overlay_stamps: BTreeMap::new(),
@@ -751,6 +796,8 @@ impl Loader {
         self.stamps.insert(path.to_owned(), stamp);
         if let Some(Kept { module, facts }) = self.kept.remove(path)
             && facts.stamp == stamp
+            // A whole check proves what a draft took as it was.
+            && (self.draft || !facts.unproved)
         {
             let ModuleCheck { parsed, checked } = module;
             self.reusable.insert(path.to_owned(), (checked, facts));
@@ -760,7 +807,7 @@ impl Loader {
     }
 
     /// Drops every earlier result that read something which has changed since.
-    fn settle_reusable(&mut self) {
+    fn settle_reusable(&mut self) -> io::Result<()> {
         loop {
             let stale = self
                 .reusable
@@ -780,10 +827,13 @@ impl Loader {
                 .map(|(path, _)| path.clone())
                 .collect::<Vec<_>>();
             if stale.is_empty() {
-                return;
+                return Ok(());
             }
             for path in stale {
                 self.reusable.remove(&path);
+                // The syntax tree says that its proofs checked, which was with other imports.
+                let parsed = self.parse_source(&path)?;
+                self.pending.insert(path, Arc::new(parsed));
             }
         }
     }
@@ -980,8 +1030,7 @@ impl Loader {
             }
         }
         self.graph = graph;
-        self.settle_reusable();
-        Ok(())
+        self.settle_reusable()
     }
 
     fn load(&mut self, path: &Path) -> io::Result<usize> {
@@ -991,6 +1040,9 @@ impl Loader {
         if let Some((mut checked, facts)) = self.reusable.remove(path)
             && let Some(parsed) = self.pending.remove(path)
         {
+            if facts.unproved {
+                self.unproved.insert(path.to_owned());
+            }
             self.visiting.insert(path.to_owned());
             for import in self.graph[path].clone() {
                 if !self.visiting.contains(&import) {
@@ -1094,6 +1146,9 @@ impl Loader {
         if let Some(kept) = mark.as_deref().and_then(crate::proof_cache::recall) {
             // A file loaded once keeps its first answer.
             let _ = parsed.source.proved.set(kept);
+        } else if self.draft && mark.is_some() && !carried(&parsed.source) {
+            let _ = parsed.source.proved.set(vec![]);
+            self.unproved.insert(path.to_owned());
         }
         let mut checked = match cached {
             Some(checked) => checked,

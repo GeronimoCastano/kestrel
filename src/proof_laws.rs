@@ -81,12 +81,12 @@ pub(super) fn name_fields(class: &str, fields: &[String]) {
 
 /// An object as a message shows it: `z` for the fields of `z`, or else
 /// `Point(x = 1, y = 2)`.
-pub(super) fn shown_object(class: &str, args: &[Term]) -> String {
+pub(super) fn shown_object(class: &str, args: &[Term], show: &dyn Fn(&Term) -> String) -> String {
     let fields = FIELDS.with_borrow(|known| known.get(class).cloned());
     let fields = fields.filter(|fields| fields.len() == args.len());
     let name = class.rsplit('.').next().unwrap_or(class);
     let Some(fields) = fields else {
-        let args = args.iter().map(Term::to_string).collect::<Vec<_>>();
+        let args = args.iter().map(show).collect::<Vec<_>>();
         return format!("{name}({})", args.join(", "));
     };
     let owner = |(arg, field): (&Term, &String)| {
@@ -106,7 +106,7 @@ pub(super) fn shown_object(class: &str, args: &[Term]) -> String {
         return shown(owner).to_owned();
     }
     let args = args.iter().zip(&fields);
-    let args = args.map(|(arg, field)| format!("{field} = {arg}"));
+    let args = args.map(|(arg, field)| format!("{field} = {}", show(arg)));
     format!("{name}({})", args.collect::<Vec<_>>().join(", "))
 }
 

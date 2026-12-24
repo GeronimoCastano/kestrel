@@ -19,7 +19,7 @@
 //! `exit` or a closed standard input does.
 
 use crate::{
-    describe::{self, Description, Receiver, Snapshot, WrittenCall},
+    describe::{self, Description, Edit, Receiver, Snapshot, WrittenCall},
     diagnostic::{Diagnostic, Severity},
     formatter::format_text,
     hover,
@@ -41,11 +41,12 @@ use std::{
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::AtomicBool,
         mpsc::{self, Sender},
     },
     thread,
+    time::Duration,
 };
 
 /// JSON-RPC 2.0 error codes and the two LSP ones the server needs.
@@ -163,7 +164,8 @@ pub fn run(root: PathBuf) -> Result<bool, String> {
         .canonical()
         .map_err(|error| format!("Cannot open {}: {error}", root.display()))?;
     let (events, inbox) = mpsc::channel();
-    let jobs = start_checker(root.clone(), events.clone())?;
+    let running = Running::default();
+    let jobs = start_checker(root.clone(), events.clone(), Arc::clone(&running))?;
     let scan_jobs = start_scanner(events.clone())?;
     let mut server = Server {
         documents: BTreeMap::new(),
@@ -172,6 +174,9 @@ pub fn run(root: PathBuf) -> Result<bool, String> {
         parsed: BTreeMap::new(),
         unpublished: BTreeSet::new(),
         jobs,
+        running,
+        listed: None,
+        called: None,
         inbox,
         backlog: VecDeque::new(),
         started: false,
@@ -231,6 +236,12 @@ pub fn run(root: PathBuf) -> Result<bool, String> {
 /// A checked buffer with the signatures of a call in it.
 type CheckedCall = (Arc<Snapshot>, Vec<FunctionType>);
 
+/// The URI and the text of the edit that the checker's thread checks now.
+type Running = Arc<Mutex<Option<(String, String)>>>;
+
+/// The members after a dot and the type before it, by URI and buffer.
+type Listed = ((String, String), (Vec<Value>, Option<String>));
+
 /// What wakes the server: a message, a finished check or the end of the input.
 enum Event {
     Client(Incoming),
@@ -251,35 +262,85 @@ struct Job {
     /// The text a file opened with. It usually parses, and the first edit usually
     /// does not, so it is checked even when an edit already replaced it.
     opened: bool,
+    /// A check of a text whose diagnostics the client has, now that the proofs of its
+    /// imports checked.
+    again: bool,
+}
+
+/// What the checker's thread waits for.
+enum Work {
+    Check(Job),
+    /// A whole check of the imports that a draft took as they were.
+    Proved(Option<Box<CheckCache>>),
 }
 
 struct Finished {
     uri: String,
     probe: bool,
+    again: bool,
     text: String,
     /// `None` when the checker failed on this text.
     snapshot: Option<Snapshot>,
 }
 
+/// How long the check of an edit waits for a request about the same edit.
+const PROBE_PAUSE: Duration = Duration::from_millis(8);
+
 /// The thread that checks buffers. It drops every waiting version of a buffer
 /// that a newer one replaced, so fast typing never queues up work.
-fn start_checker(root: PathBuf, events: Sender<Event>) -> Result<Sender<Job>, String> {
-    let (jobs, inbox) = mpsc::channel::<Job>();
+///
+/// Nobody may have checked the proofs of an import yet, and that can take a minute. The
+/// answer then takes them as they are, another thread checks them, and the buffers that
+/// rest on them are checked again.
+fn start_checker(
+    root: PathBuf,
+    events: Sender<Event>,
+    running: Running,
+) -> Result<Sender<Work>, String> {
+    let (jobs, inbox) = mpsc::channel::<Work>();
+    let proved = jobs.clone();
     thread::Builder::new()
         .name("checker".into())
         .stack_size(64 << 20)
         .spawn(move || {
             let mut checks = CheckCache::default();
             let mut waiting: VecDeque<Job> = VecDeque::new();
+            let mut drafts: BTreeMap<String, Job> = BTreeMap::new();
+            let mut proving = false;
+            let mut next = None;
             loop {
-                if waiting.is_empty() {
+                if waiting.is_empty() && next.is_none() {
                     match inbox.recv() {
-                        Ok(job) => waiting.push_back(job),
+                        Ok(work) => next = Some(work),
                         Err(_) => return,
                     }
                 }
-                waiting.extend(inbox.try_iter());
-                let Some(job) = waiting.pop_front() else {
+                for work in next.take().into_iter().chain(inbox.try_iter()) {
+                    match work {
+                        Work::Check(job) => waiting.push_back(job),
+                        Work::Proved(whole) => {
+                            proving = false;
+                            let again = std::mem::take(&mut drafts);
+                            if let Some(whole) = whole {
+                                checks = *whole;
+                                // In front, so that a newer text of a buffer replaces it.
+                                for job in again.into_values() {
+                                    waiting.push_front(job);
+                                }
+                            }
+                        }
+                    }
+                }
+                // A request that waits for a probe follows the edit it is about at once, and
+                // answers someone who is typing. So it goes before the check of that edit.
+                if waiting.iter().all(|job| !job.probe && !job.opened)
+                    && let Ok(work) = inbox.recv_timeout(PROBE_PAUSE)
+                {
+                    next = Some(work);
+                    continue;
+                }
+                let probe = waiting.iter().position(|job| job.probe);
+                let Some(job) = waiting.remove(probe.unwrap_or(0)) else {
                     continue;
                 };
                 let replaced = !job.probe
@@ -290,10 +351,36 @@ fn start_checker(root: PathBuf, events: Sender<Event>) -> Result<Sender<Job>, St
                 if replaced {
                     continue;
                 }
+                let now = |job| {
+                    if let Ok(mut running) = running.lock() {
+                        *running = job;
+                    }
+                };
+                now((!job.probe).then(|| (job.uri.clone(), job.text.clone())));
                 let snapshot = check(&mut checks, &root, &job);
+                // Before the result is sent, so that whoever sees this one still gets it.
+                now(None);
+                if !job.probe {
+                    drafts.remove(&job.uri);
+                    if snapshot.as_ref().is_some_and(|snapshot| snapshot.unproved) {
+                        if !proving {
+                            proving = prove_imports(&root, &job, proved.clone());
+                        }
+                        let again = Job {
+                            uri: job.uri.clone(),
+                            text: job.text.clone(),
+                            overlays: Arc::clone(&job.overlays),
+                            probe: false,
+                            opened: false,
+                            again: true,
+                        };
+                        drafts.insert(job.uri.clone(), again);
+                    }
+                }
                 let finished = Finished {
                     uri: job.uri,
                     probe: job.probe,
+                    again: job.again,
                     text: job.text,
                     snapshot,
                 };
@@ -304,6 +391,22 @@ fn start_checker(root: PathBuf, events: Sender<Event>) -> Result<Sender<Job>, St
         })
         .map_err(|error| format!("Cannot start the checker: {error}"))?;
     Ok(jobs)
+}
+
+/// Starts a whole check of a buffer, for the proofs of its imports.
+fn prove_imports(root: &Path, job: &Job, done: Sender<Work>) -> bool {
+    let Some(path) = uri_to_path(&job.uri) else {
+        return false;
+    };
+    let (root, text, overlays) = (root.to_owned(), job.text.clone(), Arc::clone(&job.overlays));
+    thread::Builder::new()
+        .name("imports".into())
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let whole = CheckCache::proved(&path, &root, text, &overlays);
+            let _ = done.send(Work::Proved(whole.map(Box::new)));
+        })
+        .is_ok()
 }
 
 /// Starts the thread that answers package scans. Its answers come back on the
@@ -322,17 +425,17 @@ fn start_scanner(events: Sender<Event>) -> Result<Sender<scan::Job>, String> {
 /// question, so a panic on one odd buffer costs that buffer its diagnostics and
 /// nothing else.
 fn check(checks: &mut CheckCache, root: &Path, job: &Job) -> Option<Snapshot> {
-    let module = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let (module, unproved) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // A buffer that is not a file, such as an unsaved one the client named
         // `untitled:`, is still worth checking: only the imports that need a
         // folder to resolve from go missing.
         uri_to_path(&job.uri)
             .and_then(|path| {
                 checks
-                    .check_text_with(&path, root, job.text.clone(), &job.overlays)
+                    .draft_text_with(&path, root, job.text.clone(), &job.overlays)
                     .ok()
             })
-            .unwrap_or_else(|| check_source("-", &job.text))
+            .unwrap_or_else(|| (check_source("-", &job.text), false))
     }))
     .ok()?;
     Some(Snapshot {
@@ -340,6 +443,7 @@ fn check(checks: &mut CheckCache, root: &Path, job: &Job) -> Option<Snapshot> {
         module,
         library: checks.library(),
         path: file_key(&job.uri),
+        unproved,
     })
 }
 
@@ -371,7 +475,13 @@ struct Server {
     parsed: BTreeMap<String, Arc<Snapshot>>,
     /// The buffers whose newest text has no published diagnostics yet.
     unpublished: BTreeSet<String>,
-    jobs: Sender<Job>,
+    jobs: Sender<Work>,
+    running: Running,
+    /// The last member list with the buffer it belongs to, less the letters after the dot.
+    listed: Option<Listed>,
+    /// The signatures of the last call on a value without a name, by URI and the text up
+    /// to the end of the call's name.
+    called: Option<((String, String), CheckedCall)>,
     inbox: mpsc::Receiver<Event>,
     /// Messages that arrived while a request waited for a check.
     backlog: VecDeque<Event>,
@@ -548,6 +658,7 @@ impl Server {
             "textDocument/formatting" => self.formatting(params),
             "completionItem/resolve" => self.resolve_completion(params),
             "kestrel/argumentNames" => self.argument_names(params, output)?,
+            "kestrel/bindingTypes" => self.binding_types(params, output)?,
             "textDocument/documentSymbol" => self.document_symbols(params),
             "textDocument/definition" => self.definition(params, output)?,
             "kestrel/goals" => self.goals_request(params, output)?,
@@ -611,17 +722,20 @@ impl Server {
     /// Records a buffer's new text and asks for a check of it.
     fn edit(&mut self, uri: String, text: String) {
         self.unpublished.insert(uri.clone());
+        // Another buffer may declare what this one lists.
+        self.listed.take_if(|((listed, _), _)| *listed != uri);
         let opened = self.documents.insert(uri.clone(), text.clone()).is_none();
         if let Some(path) = uri_to_path(&uri).map(canonical_path) {
             Arc::make_mut(&mut self.overlays).insert(path, text.clone());
         }
-        let _ = self.jobs.send(Job {
+        let _ = self.jobs.send(Work::Check(Job {
             uri,
             text,
             overlays: Arc::clone(&self.overlays),
             probe: false,
             opened,
-        });
+            again: false,
+        }));
     }
 
     /// Takes a finished check, and publishes its diagnostics when it belongs to
@@ -634,6 +748,7 @@ impl Server {
         let Finished {
             uri,
             probe,
+            again,
             text,
             snapshot,
         } = finished;
@@ -659,7 +774,7 @@ impl Server {
             }
             self.snapshots.insert(uri.clone(), snapshot);
         }
-        if !current || !self.unpublished.remove(&uri) {
+        if !current || !(self.unpublished.remove(&uri) || again) {
             return Ok(());
         }
         send(
@@ -724,6 +839,35 @@ impl Server {
         Ok(self.snapshots.get(uri).map(Arc::clone))
     }
 
+    /// Waits for the check that runs now when its text is the same up to `end`.
+    fn await_running(
+        &mut self,
+        uri: &str,
+        text: &str,
+        end: usize,
+        output: &mut impl Write,
+    ) -> Result<bool, String> {
+        let running = self.running.lock().ok().and_then(|running| running.clone());
+        let Some((_, checked)) = running
+            .filter(|(checked, other)| checked == uri && other.get(..end) == text.get(..end))
+        else {
+            return Ok(false);
+        };
+        loop {
+            match self.inbox.recv() {
+                Ok(Event::Checked(finished)) => {
+                    let done = !finished.probe && finished.uri == uri && finished.text == checked;
+                    self.receive(*finished, output)?;
+                    if done {
+                        return Ok(true);
+                    }
+                }
+                Ok(event) => self.backlog.push_back(event),
+                Err(_) => return Ok(false),
+            }
+        }
+    }
+
     /// Checks a text the client did not write and waits for the result.
     fn probe(
         &mut self,
@@ -731,13 +875,14 @@ impl Server {
         text: String,
         output: &mut impl Write,
     ) -> Result<Option<Arc<Snapshot>>, String> {
-        let sent = self.jobs.send(Job {
+        let sent = self.jobs.send(Work::Check(Job {
             uri: uri.to_owned(),
             text: text.clone(),
             overlays: Arc::clone(&self.overlays),
             probe: true,
             opened: false,
-        });
+            again: false,
+        }));
         if sent.is_err() {
             return Ok(None);
         }
@@ -1088,7 +1233,9 @@ impl Server {
         let described = |snapshot: &Snapshot| {
             let at = describe::mapped_offset(&snapshot.text, &text, offset)?;
             let mut found = snapshot.describe(at)?;
-            if let Some(kept) = promise_text(&snapshot.module.checked, &snapshot.text, &found) {
+            if !snapshot.unproved
+                && let Some(kept) = promise_text(&snapshot.module.checked, &snapshot.text, &found)
+            {
                 if !found.documentation.is_empty() {
                     found.documentation.push_str("\n\n");
                 }
@@ -1163,7 +1310,11 @@ impl Server {
             return Ok(Value::Null);
         };
         Ok(match self.checked_at(&uri, &text, offset, output)? {
-            Some((snapshot, at)) => server::goals_json(&snapshot.module, at),
+            Some((snapshot, at)) => {
+                let mut found = server::goals_json(&snapshot.module, at);
+                found["unproved"] = json!(snapshot.unproved);
+                found
+            }
             None => Value::Null,
         })
     }
@@ -1252,37 +1403,22 @@ impl Server {
         if snapshot.text != text {
             return Ok(json!([]));
         }
-        let parsed = &snapshot.module.parsed;
-        let types = &snapshot.module.checked.binding_types;
         let mut hints = vec![];
-        for node in parsed.root.descendants() {
-            if node.kind != K::Binding || node.child(K::TypeName).is_some() {
+        for found in snapshot.binding_types() {
+            if found.name_end < start || found.name_end > end {
                 continue;
             }
-            let Some(name) = navigation::declared_name_node(node) else {
-                continue;
-            };
-            if name.span.end < start || name.span.end > end {
-                continue;
-            }
-            let pattern = node.child(K::PatternName).map(|pattern| pattern.span);
-            let Some(ty) = [Some(node.span), Some(name.span), pattern]
-                .into_iter()
+            // The value of a loop is not written beside its name.
+            let value = (found.binding.kind == K::Binding).then(|| found.binding.children.last());
+            if value
                 .flatten()
-                .find_map(|span| types.get(&span))
-            else {
-                continue;
-            };
-            if node
-                .children
-                .last()
-                .is_some_and(|value| shows_type(value, &parsed.source))
+                .is_some_and(|value| shows_type(value, &snapshot.module.parsed.source))
             {
                 continue;
             }
             hints.push(json!({
-                "position": lsp_position(&source, name.span.end),
-                "label": format!(": {ty}"),
+                "position": lsp_position(&source, found.name_end),
+                "label": format!(": {}", found.ty),
                 "kind": 1,
                 "paddingLeft": true,
             }));
@@ -1327,6 +1463,10 @@ impl Server {
                 None => return Ok(Value::Null),
             },
         };
+        self.called = call.on_value.then(|| {
+            let until = text[..call.name.end].to_owned();
+            ((uri, until), (Arc::clone(&snapshot), signatures.clone()))
+        });
         let name = text.get(call.name.range()).unwrap_or_default();
         let active = |signature: &FunctionType| active_parameter(signature, &call);
         let chosen = signatures
@@ -1389,13 +1529,37 @@ impl Server {
             }
             return list(items);
         }
-        if let Some(receiver) = member_receiver(&text, offset) {
-            return list(self.members_after_dot(&uri, &text, offset, receiver, output)?);
+        // `receiver` names the type before the dot. The methods that the compiler defines
+        // itself are in the extension's table, and it needs the type to pick them.
+        let members = |(items, receiver): (Vec<Value>, Option<String>)| {
+            Ok(json!({"isIncomplete": false, "items": items, "receiver": receiver}))
+        };
+        let receiver = member_receiver(&text, offset);
+        let end = value_receiver(&text, offset);
+        if (receiver.is_some() || end.is_some()) && !inside_text(&text, offset) {
+            // The letters after the dot change nothing about what stands before it.
+            let word = text[..offset]
+                .trim_end_matches(|c: char| c.is_alphanumeric() || c == '_')
+                .len();
+            let dot = (uri.clone(), format!("{}{}", &text[..word], &text[offset..]));
+            if let Some((last, found)) = &self.listed
+                && *last == dot
+            {
+                return members(found.clone());
+            }
+            let found = match (receiver, end) {
+                (Some(receiver), _) => {
+                    self.members_after_dot(&uri, &text, offset, receiver, output)?
+                }
+                (None, Some(end)) => self.members_after_value(&uri, &text, offset, end, output)?,
+                (None, None) => Default::default(),
+            };
+            self.listed = found.1.is_some().then(|| (dot, found.clone()));
+            return members(found);
         }
-        if let Some(end) = value_receiver(&text, offset)
-            && !inside_text(&text, offset)
-        {
-            return list(self.members_after_value(&uri, &text, offset, end, output)?);
+        // `1.` starts a number, and no name follows it.
+        if after_number(&text, offset) {
+            return list(vec![]);
         }
         // An opened call shows its argument hint, and a list would cover it. The
         // list opens when the first letter of a name is typed. A parameter that
@@ -1413,7 +1577,17 @@ impl Server {
             .map(|call| written_signatures(&snapshot, &text, call))
             .unwrap_or_default();
         let mut snapshot = snapshot;
-        if call.is_some()
+        if let Some(call) = call.as_ref().filter(|call| call.on_value) {
+            // The argument hint has just asked for these. A check for each letter that is
+            // typed in the call would be slow.
+            if let Some(((buffer, until), (seen, found))) = &self.called
+                && *buffer == uri
+                && text.get(..call.name.end) == Some(until)
+            {
+                snapshot = Arc::clone(seen);
+                signatures.clone_from(found);
+            }
+        } else if call.is_some()
             && signatures.is_empty()
             && let Some((probed, found)) = self.probed_signatures(&uri, &text, offset, output)?
         {
@@ -1495,6 +1669,7 @@ impl Server {
             .and_then(|snapshot| {
                 let name = data["name"].as_str()?;
                 let receiver = data["receiver"].as_str().map(|written| Receiver {
+                    ty: None,
                     written: written.to_owned(),
                     class: data["class"].as_str().map(str::to_owned),
                 });
@@ -1539,15 +1714,52 @@ impl Server {
             return Ok(json!([]));
         };
         let source = SourceFile::new(&uri, &text);
+        let edit = Edit::between(&text, &snapshot.text);
         let names = snapshot
             .argument_names()
             .into_iter()
             .filter_map(|(offset, name, count)| {
-                let at = describe::mapped_offset(&text, &snapshot.text, offset)?;
+                let at = edit.old_offset(offset)?;
                 Some(json!({"position": lsp_position(&source, at), "name": name, "count": count}))
             })
             .collect::<Vec<_>>();
         Ok(json!(names))
+    }
+
+    /// The type of every name the buffer declares without one, at the end of the name, for
+    /// an editor's inline hints. A declaration that changed since the last check that parsed
+    /// has no answer, because its type may have changed too.
+    fn binding_types(
+        &mut self,
+        params: Option<&Value>,
+        output: &mut impl Write,
+    ) -> Result<Value, String> {
+        let Some(uri) = document_uri(params).map(str::to_owned) else {
+            return Ok(json!([]));
+        };
+        let Some(text) = self.text(&uri) else {
+            return Ok(json!([]));
+        };
+        let Some(snapshot) = self.recent(&uri, output)? else {
+            return Ok(json!([]));
+        };
+        let source = SourceFile::new(&uri, &text);
+        let edit = Edit::between(&text, &snapshot.text);
+        let types = snapshot
+            .binding_types()
+            .into_iter()
+            .filter_map(|found| {
+                let span = found.binding.span;
+                let start = edit.old_offset(span.start)?;
+                let end = edit.old_offset(span.end)?;
+                if end.checked_sub(start)? != span.end - span.start {
+                    return None;
+                }
+                let at = start + (found.name_end - span.start);
+                Some(json!({"position": lsp_position(&source, at), "type": found.ty.to_string()}))
+            })
+            .collect::<Vec<_>>();
+        Ok(json!(types))
     }
 
     /// The fields and methods of the receiver that ends at the cursor's dot.
@@ -1563,43 +1775,105 @@ impl Server {
         offset: usize,
         receiver: usize,
         output: &mut impl Write,
-    ) -> Result<Vec<Value>, String> {
-        if let Some(snapshot) = self.recent(uri, output)? {
-            let found = snapshot.receiver(text, receiver);
-            let checked = &snapshot.module.checked;
-            let mut members = describe::mapped_offset(&snapshot.text, text, receiver)
-                .filter(|at| {
-                    snapshot
-                        .text
-                        .get(*at..)
-                        .is_some_and(|rest| rest.starts_with(&found.written))
-                })
-                .map(|at| hover::members_at(&snapshot.module.parsed, checked, at))
-                .unwrap_or_default();
-            if members.is_empty()
-                && let Some(class) = &found.class
-            {
-                members = hover::members_of(checked, class);
+    ) -> Result<(Vec<Value>, Option<String>), String> {
+        let unwrapped = unwraps(text, offset);
+        let mut known = None;
+        let end = receiver + word_length(text, receiver);
+        // The second time, the check that ran meanwhile may know the receiver.
+        for again in [false, true] {
+            if again && !self.await_running(uri, text, end, output)? {
+                break;
             }
-            if !members.is_empty() {
-                return Ok(member_items(members, uri, &found));
+            let recent = self.recent(uri, output)?;
+            // A name that the last check has not seen, such as the parameter of a lambda that
+            // is being written, may hide another one that it has.
+            let recent = recent.filter(|snapshot| {
+                let name = snapshot.receiver(text, receiver).written;
+                describe::locals(text, receiver)
+                    .into_iter()
+                    .rev()
+                    .find(|(local, _)| *local == name)
+                    .is_none_or(|(_, declared)| {
+                        describe::mapped_offset(&snapshot.text, text, declared.start).is_some()
+                    })
+            });
+            if let Some(snapshot) = recent {
+                let found = snapshot.receiver(text, receiver);
+                let checked = &snapshot.module.checked;
+                let ty = snapshot
+                    .local_type(text, receiver, &found.written)
+                    .filter(|_| !text[..receiver].ends_with('.'))
+                    .map(|ty| hover::before_dot(ty, unwrapped));
+                if let Some((_, members)) = ty
+                    .as_ref()
+                    .and_then(|ty| hover::members_of_type(checked, ty))
+                    && !members.is_empty()
+                {
+                    let ty = ty.map(|ty| ty.to_string());
+                    return Ok((member_items(members, uri, &found), ty));
+                }
+                let mut members = describe::mapped_offset(&snapshot.text, text, receiver)
+                    .filter(|at| {
+                        snapshot
+                            .text
+                            .get(*at..)
+                            .is_some_and(|rest| rest.starts_with(&found.written))
+                    })
+                    .map(|at| hover::members_at(&snapshot.module.parsed, checked, at))
+                    .unwrap_or_default();
+                if members.is_empty()
+                    && let Some(class) = &found.class
+                {
+                    members = hover::members_of(checked, class);
+                }
+                known = ty
+                    .or_else(|| {
+                        let whole = found.ty.as_ref();
+                        whole.map(|ty| hover::before_dot(ty, unwrapped))
+                    })
+                    .filter(|ty| {
+                        !matches!(
+                            ty,
+                            Type::Invalid
+                                | Type::Variable(_)
+                                | Type::Constructor(..)
+                                | Type::Namespace(_)
+                        )
+                    })
+                    .map(|ty| ty.to_string());
+                if !members.is_empty() || known.is_some() {
+                    return Ok((member_items(members, uri, &found), known));
+                }
             }
         }
-        let Some(rest) = text.get(offset..) else {
-            return Ok(vec![]);
+        let Some(patched) = with_member(text, offset) else {
+            return Ok((vec![], known));
         };
-        let patched = format!("{}placeholder{rest}", &text[..offset]);
-        Ok(match self.probe(uri, patched, output)? {
-            Some(snapshot) => member_items(
-                hover::members_at(&snapshot.module.parsed, &snapshot.module.checked, receiver),
-                uri,
-                &snapshot.receiver(text, receiver),
-            ),
-            None => vec![],
-        })
+        let Some(snapshot) = self.probe(uri, patched, output)? else {
+            return Ok((vec![], known));
+        };
+        let module = &snapshot.module;
+        let found = snapshot.receiver(text, receiver);
+        let end = receiver + found.written.len();
+        let ty = hover::value_ending_at(&module.parsed, &module.checked, end)
+            .or_else(|| snapshot.local_type(text, receiver, &found.written))
+            .filter(|ty| !matches!(ty, Type::Invalid))
+            .map(|ty| hover::before_dot(ty, unwrapped));
+        // A type name lists what its class declares, and a value what its type has.
+        let members = match &ty {
+            Some(ty) if !matches!(ty, Type::Constructor(..) | Type::Namespace(_)) => {
+                hover::members_of_type(&module.checked, ty)
+                    .map_or_else(Vec::new, |(_, found)| found)
+            }
+            _ => hover::members_at(&module.parsed, &module.checked, receiver),
+        };
+        Ok((
+            member_items(members, uri, &found),
+            ty.map(|ty| ty.to_string()),
+        ))
     }
 
-    /// The members after a call or an index that ends at `end`, such as
+    /// The members after a call, an index or a literal that ends at `end`, such as
     /// `nodes[0].`. The value has no name to look up, so its type comes from the
     /// last check that read the same text up to `end`, or from a new check with a
     /// member in place.
@@ -1610,36 +1884,42 @@ impl Server {
         offset: usize,
         end: usize,
         output: &mut impl Write,
-    ) -> Result<Vec<Value>, String> {
-        let items = |(class, members): (String, Vec<hover::Member>)| {
+    ) -> Result<(Vec<Value>, Option<String>), String> {
+        let unwrapped = unwraps(text, offset);
+        let items = |snapshot: &Snapshot| {
+            let module = &snapshot.module;
+            let ty = hover::value_ending_at(&module.parsed, &module.checked, end)
+                .filter(|ty| !matches!(ty, Type::Invalid))?;
+            let ty = hover::before_dot(ty, unwrapped);
+            let (class, members) = hover::members_of_type(&module.checked, &ty).unwrap_or_default();
             let receiver = Receiver {
                 written: class.clone(),
                 class: Some(class),
+                ty: Some(ty.clone()),
             };
-            member_items(members, uri, &receiver)
+            Some((member_items(members, uri, &receiver), Some(ty.to_string())))
         };
         if let Some(snapshot) = self.recent(uri, output)?
             && snapshot.text.get(..end) == text.get(..end)
-            && let Some(found) =
-                hover::members_ending_at(&snapshot.module.parsed, &snapshot.module.checked, end)
+            && let Some(found) = items(&snapshot)
         {
-            return Ok(items(found));
+            return Ok(found);
         }
-        let Some(rest) = text.get(offset..) else {
-            return Ok(vec![]);
+        // The check that runs now may be about this value, and it began earlier.
+        if self.await_running(uri, text, end, output)?
+            && let Some(snapshot) = self.parsed.get(uri)
+            && snapshot.text.get(..end) == text.get(..end)
+            && let Some(found) = items(snapshot)
+        {
+            return Ok(found);
+        }
+        let Some(patched) = with_member(text, offset) else {
+            return Ok((vec![], None));
         };
-        let prefix = format!("{}placeholder", &text[..offset]);
-        let patched = format!("{prefix}{rest}");
-        // At the end of the buffer the brackets of a call may still be open.
-        let patched = if rest.trim().is_empty() {
-            complete_call_at_end(&prefix, prefix.len()).unwrap_or(patched)
-        } else {
-            patched
-        };
-        let found = self.probe(uri, patched, output)?.and_then(|snapshot| {
-            hover::members_ending_at(&snapshot.module.parsed, &snapshot.module.checked, end)
-        });
-        Ok(found.map_or_else(Vec::new, items))
+        let snapshot = self.probe(uri, patched, output)?;
+        Ok(snapshot
+            .and_then(|snapshot| items(&snapshot))
+            .unwrap_or_default())
     }
 
     /// The buffer as the client sees it, or the file on disk when it has not
@@ -1779,6 +2059,10 @@ fn written_signatures(snapshot: &Snapshot, text: &str, call: &WrittenCall) -> Ve
     let Some(name) = text.get(call.name.range()) else {
         return vec![];
     };
+    // The checker has to say what a value without a name is.
+    if call.on_value {
+        return vec![];
+    }
     let receiver = call
         .receiver
         .map(|span| snapshot.receiver(text, span.start));
@@ -1904,11 +2188,22 @@ fn literal_items(source: &SourceFile, offset: usize, values: &BTreeSet<&String>)
 
 /// Whether the cursor is inside a string or a comment.
 fn inside_text(text: &str, offset: usize) -> bool {
-    lex(text).tokens.into_iter().any(|token| {
+    let read = lex(text);
+    // A text without its closing quote runs to the end of the line.
+    let open = |span: Span| {
+        read.diagnostics.iter().any(|problem| {
+            problem.code == "E_UNCLOSED_STRING"
+                && problem.span.start >= span.start
+                && problem.span.start < span.end
+        })
+    };
+    read.tokens.iter().any(|token| {
+        let to_the_end = || {
+            token.kind == TokenKind::Comment || token.kind == TokenKind::String && open(token.span)
+        };
         matches!(token.kind, TokenKind::String | TokenKind::Comment)
             && token.span.start < offset
-            && (offset < token.span.end
-                || token.kind == TokenKind::Comment && offset == token.span.end)
+            && (offset < token.span.end || offset == token.span.end && to_the_end())
     })
 }
 
@@ -2031,7 +2326,8 @@ fn complete_call_at_end(text: &str, offset: usize) -> Option<String> {
     }
     let mut patched = prefix.to_owned();
     if matches!(last, "(" | "," | "=") {
-        patched.push_str(r#""""#);
+        // An unknown name fits every parameter, and says nothing about its type.
+        patched.push_str("placeholder");
     } else if last.starts_with('"') && !last[1..].ends_with('"') {
         patched.push('"');
     }
@@ -2057,7 +2353,11 @@ fn call_context(module: &ModuleCheck, offset: usize) -> Option<(&Node, Vec<Funct
         .min_by_key(|node| node.span.end - node.span.start)?;
     let callee = &call.children[0];
     let signatures = if let Some(resolved) = module.checked.resolved_calls.get(&call.span) {
-        vec![resolved.signature.clone()]
+        let mut signature = resolved.signature.clone();
+        if resolved.takes_receiver() {
+            signature.parameters.remove(0);
+        }
+        vec![signature]
     } else {
         let ty = module
             .checked
@@ -2642,7 +2942,50 @@ fn value_receiver(text: &str, offset: usize) -> Option<usize> {
         before.trim_end_matches(|character: char| character.is_alphanumeric() || character == '_');
     let before = before.trim_end_matches([' ', '\t']).strip_suffix('.')?;
     let before = before.strip_suffix('?').unwrap_or(before);
-    before.ends_with([')', ']']).then_some(before.len())
+    let literal = before.ends_with(['"', '}']) && !inside_text(before, before.len());
+    let number = || {
+        let digits = before.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_');
+        digits.len() < before.len()
+            && digits
+                .strip_suffix('.')
+                .is_some_and(|whole| whole.ends_with(|c: char| c.is_ascii_digit()))
+    };
+    (before.ends_with([')', ']']) || literal || number()).then_some(before.len())
+}
+
+/// Whether the cursor follows the dot of a number that is being written, as in `1.`.
+fn after_number(text: &str, offset: usize) -> bool {
+    let before = text[..offset].strip_suffix('.').unwrap_or_default();
+    let word = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_'));
+    word.take(1)
+        .any(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// How long the name at `start` is.
+fn word_length(text: &str, start: usize) -> usize {
+    let word = text[start..].split(|c: char| !(c.is_alphanumeric() || c == '_'));
+    word.take(1).map(str::len).sum()
+}
+
+/// Whether the dot before the cursor follows a `?`.
+fn unwraps(text: &str, offset: usize) -> bool {
+    text[..offset]
+        .trim_end_matches(|c: char| c.is_alphanumeric() || c == '_')
+        .trim_end_matches([' ', '\t'])
+        .ends_with("?.")
+}
+
+/// The text with a member in place after the dot, so that it parses.
+fn with_member(text: &str, offset: usize) -> Option<String> {
+    let rest = text.get(offset..)?;
+    let prefix = format!("{}placeholder", &text[..offset]);
+    // At the end of the buffer the brackets of a call may still be open.
+    if rest.trim().is_empty()
+        && let Some(complete) = complete_call_at_end(&prefix, prefix.len())
+    {
+        return Some(complete);
+    }
+    Some(format!("{prefix}{rest}"))
 }
 
 /// Reads one framed message.

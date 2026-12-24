@@ -344,14 +344,6 @@ fn incoming(map: &BTreeMap<String, Term>) -> BTreeSet<String> {
     free
 }
 
-fn list(items: &[Term]) -> String {
-    items
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// The universe of a `Set[U]`, if this is one.
 fn set_element_type(ty: &Type) -> Option<Type> {
     match ty {
@@ -582,22 +574,125 @@ fn expand_prop(prop: &Prop) -> Prop {
 
 impl fmt::Display for Term {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+        Shown {
+            term: self,
+            outer: None,
+        }
+        .fmt(f)
+    }
+}
+
+/// A term as text. Error messages put brackets around every operation. The proof state
+/// gives the binding power of what surrounds the term, and then only the brackets that
+/// the grammar needs appear. The numbers are those of `infix` in the parser.
+pub(crate) struct Shown<'a> {
+    pub(crate) term: &'a Term,
+    pub(crate) outer: Option<u8>,
+}
+
+/// Binds tighter than every operator: the receiver of a member.
+const TIGHT: u8 = 14;
+
+/// The binding power of an operator between two terms.
+pub(crate) fn power(op: &str) -> u8 {
+    match op {
+        "||" => 2,
+        "&&" => 3,
+        "|" => 4,
+        "^" => 5,
+        "&" => 6,
+        "=" | "==" | "!=" | "∈" | "⊆" => 7,
+        "<" | "<=" | ">" | ">=" | "∪" => 8,
+        "<<" | ">>" | "∩" => 9,
+        "+" | "-" => 10,
+        "*" | "/" | "%" | "@" => 11,
+        "**" => 13,
+        _ => 0,
+    }
+}
+
+impl Shown<'_> {
+    /// A part of the term, in a place that binds as `outer`.
+    fn part<'b>(&self, term: &'b Term, outer: u8) -> Shown<'b> {
+        Shown {
+            term,
+            outer: self.outer.map(|_| outer),
+        }
+    }
+
+    fn list(&self, terms: &[Term]) -> String {
+        let parts: Vec<_> = terms.iter().map(|t| self.part(t, 0).to_string()).collect();
+        parts.join(", ")
+    }
+
+    fn binary(&self, f: &mut fmt::Formatter<'_>, a: &Term, op: &str, b: &Term) -> fmt::Result {
+        let own = power(op);
+        // Operators group to the left, except `**`. An operator without a power keeps
+        // the brackets of its operands.
+        let (left, right) = match own {
+            0 => (TIGHT, TIGHT),
+            13 => (TIGHT, own),
+            _ => (own, own + 1),
+        };
+        let (a, b) = (self.part(a, left), self.part(b, right));
+        match self.outer {
+            Some(outer) if outer <= own => write!(f, "{a} {op} {b}"),
+            _ => write!(f, "({a} {op} {b})"),
+        }
+    }
+
+    /// Text that reaches as far as it can, such as a conditional or a function.
+    fn open(&self, f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
+        match self.outer {
+            Some(1..) => write!(f, "({text})"),
+            _ => write!(f, "{text}"),
+        }
+    }
+
+    fn proposition(&self, prop: &Prop) -> String {
+        match self.outer {
+            None => prop.to_string(),
+            Some(_) => pretty_prop(prop),
+        }
+    }
+}
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let list = |terms: &[Term]| self.list(terms);
+        let any = |term| self.part(term, 0);
+        let tight = |term| self.part(term, TIGHT);
+        match self.term {
             Term::Var(name) => write!(f, "{}", shown(name)),
             Term::Nat(n) => write!(f, "{n}"),
             Term::Int(n) => write!(f, "{n}"),
             Term::Bool(b) => write!(f, "{b}"),
             Term::Ctor { ty, case, args } if ty == "List" => {
                 if case == sequences::NIL {
-                    write!(f, "[]")
-                } else {
-                    write!(f, "[{}, ..{}]", args[0], args[1])
+                    return write!(f, "[]");
                 }
+                if self.outer.is_none() {
+                    return write!(f, "[{}, ..{}]", args[0], args[1]);
+                }
+                let mut items = vec![any(&args[0]).to_string()];
+                let mut rest = &args[1];
+                while let Term::Ctor { ty, case, args } = rest
+                    && ty == "List"
+                    && case != sequences::NIL
+                {
+                    items.push(any(&args[0]).to_string());
+                    rest = &args[1];
+                }
+                if !matches!(rest, Term::Ctor { ty, .. } if ty == "List") {
+                    items.push(format!("..{}", any(rest)));
+                }
+                write!(f, "[{}]", items.join(", "))
             }
             Term::Ctor { ty, args, .. } if whole::is_tuple(ty) => write!(f, "({})", list(args)),
             Term::Ctor { case, args, .. } if args.is_empty() => write!(f, "{case}"),
             Term::Ctor { ty, case, args } if case == "new" => {
-                write!(f, "{}", laws::shown_object(ty, args))
+                let text = laws::shown_object(ty, args, &|term| self.part(term, 0).to_string());
+                write!(f, "{text}")
             }
             Term::Ctor { case, args, .. } => write!(f, "{case}({})", list(args)),
             Term::Call {
@@ -609,18 +704,25 @@ impl fmt::Display for Term {
                 let args = laws::written(function, args);
                 let symbol = dispatch.as_ref().and(method_symbol(name, args.len()));
                 match (symbol, args) {
-                    (_, [number]) if name == EMBED => write!(f, "{number}"),
-                    (Some(symbol), [a, b]) => write!(f, "({a} {symbol} {b})"),
-                    (Some(symbol), [a]) => write!(f, "{symbol}{a}"),
+                    (_, [number]) if name == EMBED => {
+                        self.part(number, self.outer.unwrap_or(0)).fmt(f)
+                    }
+                    (Some(symbol), [a, b]) => self.binary(f, a, symbol, b),
+                    (Some(symbol), [a]) => write!(f, "{symbol}{}", tight(a)),
                     (_, [own, rest @ ..]) if dispatch.is_some() => {
-                        write!(f, "{own}.{name}({})", list(rest))
+                        write!(f, "{}.{name}({})", tight(own), list(rest))
                     }
                     _ => write!(f, "{name}({})", list(args)),
                 }
             }
             // `T.of`, without the module that declares T.
             Term::Opaque { name, args } if [IS_FINITE, TO_REAL].contains(&name.as_str()) => {
-                write!(f, "{}.{}()", args[0], name.trim_start_matches("double."))
+                write!(
+                    f,
+                    "{}.{}()",
+                    tight(&args[0]),
+                    name.trim_start_matches("double.")
+                )
             }
             Term::Opaque { name, args } => {
                 let shown = match name.rmatch_indices('.').nth(1) {
@@ -631,44 +733,59 @@ impl fmt::Display for Term {
             }
             Term::Op(op, args) if op.starts_with("$field:") && args.len() == 1 => {
                 let (_, field) = field_marker_parts(op).unwrap_or((vec![], "?"));
-                write!(f, "{}.{}", args[0], field)
+                write!(f, "{}.{}", tight(&args[0]), field)
             }
-            Term::Op(op, args) if args.len() == 1 && op == "ᶜ" => write!(f, "{}ᶜ", args[0]),
-            Term::Op(op, args) if op == AS_INT => write!(f, "{}", args[0]),
-            Term::Op(op, args) if op == SIZE => write!(f, "{}.abs()", args[0]),
+            Term::Op(op, args) if args.len() == 1 && op == "ᶜ" => {
+                write!(f, "{}ᶜ", tight(&args[0]))
+            }
+            Term::Op(op, args) if op == AS_INT => {
+                self.part(&args[0], self.outer.unwrap_or(0)).fmt(f)
+            }
+            Term::Op(op, args) if op == SIZE => write!(f, "{}.abs()", tight(&args[0])),
             Term::Op(op, args) if op == CHOOSE => match &args[0] {
                 Term::Builder {
                     name,
                     element,
                     body,
-                } => write!(f, "(choose {} : {element}, {body})", shown(name)),
-                _ => write!(f, "choose({})", args[0]),
+                } => {
+                    let body = self.proposition(body);
+                    write!(f, "(choose {} : {element}, {body})", shown(name))
+                }
+                _ => write!(f, "choose({})", any(&args[0])),
             },
-            Term::Op(op, args) if op == "$list.concat" => write!(f, "({} + {})", args[0], args[1]),
-            Term::Op(op, args) if op == "$list.at" => write!(f, "{}[{}]", args[0], args[1]),
-            Term::Op(op, args) if op == "$list.take" => write!(f, "{}[:{}]", args[0], args[1]),
-            Term::Op(op, args) if op == "$list.drop" => write!(f, "{}[{}:]", args[0], args[1]),
+            Term::Op(op, args) if op == "$list.concat" => self.binary(f, &args[0], "+", &args[1]),
+            Term::Op(op, args) if op == "$list.at" => {
+                write!(f, "{}[{}]", tight(&args[0]), any(&args[1]))
+            }
+            Term::Op(op, args) if op == "$list.take" => {
+                write!(f, "{}[:{}]", tight(&args[0]), any(&args[1]))
+            }
+            Term::Op(op, args) if op == "$list.drop" => {
+                write!(f, "{}[{}:]", tight(&args[0]), any(&args[1]))
+            }
             Term::Op(op, args) if op.starts_with("$list.") || op.starts_with("$option.") => {
                 let method = op.split('.').nth(1).unwrap_or(op);
-                write!(f, "{}.{method}({})", args[0], list(&args[1..]))
+                write!(f, "{}.{method}({})", tight(&args[0]), list(&args[1..]))
             }
-            Term::Op(op, args) if args.len() == 1 => write!(f, "{op}{}", args[0]),
-            Term::Op(op, args) => write!(f, "({} {op} {})", args[0], args[1]),
-            Term::If(c, a, b) => write!(f, "if {c} then {a} else {b}"),
-            Term::Match(s, _) => write!(f, "match {s} {{ ... }}"),
+            Term::Op(op, args) if args.len() == 1 => write!(f, "{op}{}", tight(&args[0])),
+            Term::Op(op, args) => self.binary(f, &args[0], op, &args[1]),
+            Term::If(c, a, b) => {
+                self.open(f, &format!("if {} then {} else {}", any(c), any(a), any(b)))
+            }
+            Term::Match(s, _) => write!(f, "match {} {{ ... }}", any(s)),
             Term::App(function, args) => match (&**function, args.as_slice()) {
                 (Term::Var(name), [first, rest @ ..]) if name.contains('.') => {
                     let method = name.rsplit('.').next().unwrap_or(name);
                     if method == EMBED && rest.is_empty() {
-                        return write!(f, "{first}");
+                        return self.part(first, self.outer.unwrap_or(0)).fmt(f);
                     }
                     match (method_symbol(method, args.len()), rest) {
-                        (Some(operator), [second]) => write!(f, "({first} {operator} {second})"),
-                        (Some(operator), []) => write!(f, "{operator}{first}"),
-                        _ => write!(f, "{first}.{method}({})", list(rest)),
+                        (Some(operator), [second]) => self.binary(f, first, operator, second),
+                        (Some(operator), []) => write!(f, "{operator}{}", tight(first)),
+                        _ => write!(f, "{}.{method}({})", tight(first), list(rest)),
                     }
                 }
-                _ => write!(f, "{function}({})", list(args)),
+                _ => write!(f, "{}({})", tight(function), list(args)),
             },
             Term::Lam(params, body) => {
                 let names = params
@@ -676,21 +793,23 @@ impl fmt::Display for Term {
                     .map(|(name, ty)| format!("{name} : {ty}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                write!(f, "fun {names} => {body}")
+                self.open(f, &format!("fun {names} => {}", any(body)))
             }
-            Term::Prop(prop) => write!(f, "({prop})"),
-            Term::FamilyUnion { set, .. } => write!(f, "⋃₀ {set}"),
-            Term::FamilyInter { set, .. } => write!(f, "⋂₀ {set}"),
+            Term::Prop(prop) if self.outer == Some(0) => write!(f, "{}", pretty_prop(prop)),
+            Term::Prop(prop) => write!(f, "({})", self.proposition(prop)),
+            Term::FamilyUnion { set, .. } => write!(f, "⋃₀ {}", tight(set)),
+            Term::FamilyInter { set, .. } => write!(f, "⋂₀ {}", tight(set)),
             Term::Builder {
                 name,
                 element,
                 body,
             } => {
+                let body = self.proposition(body);
                 write!(f, "{{{} : {element} | {body}}}", shown(name))
             }
             Term::Finite(elements) => match elements.as_slice() {
                 [] => write!(f, "∅"),
-                [only] => write!(f, "{{{only}}}"),
+                [only] => write!(f, "{{{}}}", any(only)),
                 _ => write!(f, "{{{}}}", list(elements)),
             },
         }

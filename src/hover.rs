@@ -354,13 +354,9 @@ pub(crate) fn parameter_traits(
     found
 }
 
-/// The members of the call or index that ends at `end`, with the class of its
-/// value, such as `Node` for `nodes[0]`.
-pub fn members_ending_at(
-    parsed: &Parsed,
-    checked: &Checked,
-    end: usize,
-) -> Option<(String, Vec<Member>)> {
+/// The value that ends at `end`, just before a dot, with its type: `nodes[0]` in
+/// `1 + nodes[0].`.
+pub fn value_ending_at<'a>(parsed: &Parsed, checked: &'a Checked, end: usize) -> Option<&'a Type> {
     // `1 + nodes[0]` ends there too, and a dot after it still belongs to `nodes[0]`.
     let value = parsed
         .root
@@ -369,13 +365,49 @@ pub fn members_ending_at(
             node.span.end == end
                 && matches!(
                     node.kind,
-                    K::Call | K::BracketApplication | K::Index | K::Slice | K::Group | K::List
+                    K::Call
+                        | K::BracketApplication
+                        | K::Index
+                        | K::Slice
+                        | K::Group
+                        | K::List
+                        | K::Literal
+                        | K::FormatString
+                        | K::Record
+                        | K::Member
+                        | K::Name
+                        | K::Tuple
                 )
         })
         .min_by_key(|node| node.span.start)?;
-    let class = named_class(expression_type(checked, value.span)?)?;
+    expression_type(checked, value.span)
+}
+
+/// The class whose members a value of this type has, and those members.
+pub fn members_of_type(checked: &Checked, ty: &Type) -> Option<(String, Vec<Member>)> {
+    let class = named_class(ty)?;
     let members = instance_members(checked, &class);
-    (!members.is_empty()).then_some((class, members))
+    Some((class, members))
+}
+
+/// The type that a dot after a value reads. `value?.` reads what is left once `?` has
+/// taken the Error or the None away.
+pub fn before_dot(ty: &Type, unwrapped: bool) -> Type {
+    match ty {
+        Type::Borrow(inner) | Type::StoredView(inner) => before_dot(inner, unwrapped),
+        Type::Union(parts) if unwrapped => {
+            let is_error = |ty: &&Type| matches!(ty, Type::Named(name, _) if name == "Error");
+            let mut left = parts.iter().filter(|part| !is_error(part));
+            match (left.next(), left.next()) {
+                (Some(only), None) => only.clone(),
+                _ => ty.clone(),
+            }
+        }
+        Type::Named(name, args) if unwrapped && name == "Option" && args.len() == 1 => {
+            args[0].clone()
+        }
+        _ => ty.clone(),
+    }
 }
 
 /// The fields and methods of `class`, or nothing when the checker recorded no
@@ -672,7 +704,6 @@ fn name_kind(definition: &Definition) -> NameKind {
 /// has no single class, so it gets no member list.
 fn named_class(ty: &Type) -> Option<String> {
     match ty {
-        Type::Named(name, args) if name == "Option" && args.len() == 1 => named_class(&args[0]),
         Type::Named(name, _) | Type::Constructor(name, _) => Some(name.clone()),
         Type::Borrow(inner) => named_class(inner),
         _ => None,

@@ -64,6 +64,18 @@ pub struct ResolvedCall {
     pub partial: bool,
 }
 
+impl ResolvedCall {
+    /// Whether the value before the dot fills the first parameter. `x.okOr("none")` calls
+    /// a function of the library that takes `x` first.
+    pub fn takes_receiver(&self) -> bool {
+        matches!(
+            (self.callee, self.arguments.first()),
+            (Some(callee), Some(Argument::Supplied { expression, .. }))
+                if callee.start <= expression.start && expression.end < callee.end
+        )
+    }
+}
+
 /// A merged or stored function value has a type, but not a fixed code address.
 pub(crate) fn erase_callable_identities(ty: &Type) -> Type {
     ty.map(&mut |part| {

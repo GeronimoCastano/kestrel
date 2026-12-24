@@ -41,6 +41,8 @@ client starts the process in.
 | `textDocument/codeAction` | Quick fixes the checker attaches to the diagnostics in a range |
 | `textDocument/inlayHint` | The inferred type of each `let` binding, after its name |
 | `kestrel/goals` | The proof state at a position, in the fields of the `goals` op |
+| `kestrel/bindingTypes` | The type of every name that a declaration leaves without one, at the end of the name |
+| `kestrel/argumentNames` | The parameter each argument fills, at the argument's value, with the number of arguments in the call |
 | `shutdown`, `exit` | Stops answering, then ends the process with status 0 |
 
 The server answers a request it does not implement with `Method not found`, and
@@ -180,8 +182,13 @@ A name hover keeps its signature and documentation, then shows the goal state.
 
 The `kestrel/goals` request answers the fields of the daemon's `goals` op:
 `theorem`, `goals`, `cases`, `error`, `complete`, `admitted`, `trusted`,
-`trustReasons` and `inTheorem`. It takes a text document position. `complete`
-describes the whole proof, not only the step under the cursor.
+`trustReasons`, `inTheorem` and `unproved`. It takes a text document position.
+`complete` describes the whole proof, not only the step under the cursor.
+
+`unproved` is true while the proofs of the imports still check in the background,
+which happens once after a compiler update. The goals are right by then, and the
+server publishes the diagnostics again when the imports finish. Ask again later
+to see whether the proof holds.
 
 Code actions offer the fixes the checker attaches to the diagnostics in the
 requested range, such as adding the missing case to a `match`. Each action

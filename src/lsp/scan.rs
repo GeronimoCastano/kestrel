@@ -165,6 +165,7 @@ fn each_file(
             continue;
         };
         let snapshot = Snapshot {
+            unproved: false,
             text,
             module,
             library: checks.library(),
@@ -309,6 +310,7 @@ fn rename(
             ));
         }
         let snapshot = Snapshot {
+            unproved: false,
             text,
             module,
             library: checks.library(),

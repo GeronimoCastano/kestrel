@@ -652,6 +652,145 @@ fn labels(response: &Value) -> Vec<String> {
 }
 
 #[test]
+fn a_type_that_a_call_has_not_settled_shows_as_a_letter() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "fold.kes");
+    client.open(&uri, "let n := [1, 2].fold\n");
+    let response = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": 17}}),
+    );
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("fold : (T, (T, Int) -> T) -> T"), "{value}");
+    // An open call has no argument yet, so nothing settles the type.
+    let text = "let n := [1, 2].fold(";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}),
+    );
+    let response = client.request(
+        3,
+        "textDocument/signatureHelp",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": text.len()}}),
+    );
+    assert_eq!(
+        response["result"]["signatures"][0]["label"],
+        "fold : (T, (T, Int) -> T) -> T"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_false_theorem_in_an_import_reaches_the_diagnostics() {
+    let directory = root();
+    std::fs::write(
+        directory.path().join("facts.kes"),
+        "public theorem wrong(n : Int) : n = n + 1 by { arith }\n",
+    )
+    .unwrap();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "main.kes");
+    client.open(
+        &uri,
+        "import facts.{wrong}\ntheorem two() : 1 = 2 by { exact wrong(1) }\n",
+    );
+    // The first list may come before the proofs of the import are checked.
+    loop {
+        let message = client.next();
+        if message["method"] == "textDocument/publishDiagnostics"
+            && message["params"].to_string().contains("E_PROOF_UNCHECKED")
+        {
+            break;
+        }
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn completion_names_the_type_before_the_dot() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "receivers.kes");
+    let setup = concat!(
+        "record P(x : Int, y : Int)\n",
+        "let p := P(1, 2)\n",
+        "let maybe := Some(p)\n",
+        "function risky() : P or Error = P(1, 2)\n",
+        "let pairs := [(\"a\", 1)]\n",
+        "let half := 0.5\n",
+        "record Crate[T](items : List[T])\n",
+        "record Shelf(first : Crate[(String, Int)])\n",
+        "let shelf := Shelf(Crate([(\"a\", 1)]))\n",
+        // This `pairs` ends with its line.
+        "function other(pairs : Int) : Int = pairs\n",
+    );
+    client.open(&uri, setup);
+    let mut id = 1;
+    let mut ask = |written: &str| {
+        id += 1;
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": uri, "version": id},
+                "contentChanges": [{"text": format!("{setup}{written}\n")}],
+            }),
+        );
+        let response = client.request(
+            id,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 10, "character": written.len()},
+            }),
+        );
+        let receiver = response["result"]["receiver"].as_str().map(str::to_owned);
+        (receiver, labels(&response))
+    };
+    for (written, expected) in [
+        ("half.", "double"),
+        ("\"a b\".", "String"),
+        ("\"a b\".spl", "String"),
+        ("f\"{half}\".", "String"),
+        ("0.5.", "double"),
+        ("(1 + 2).", "Int"),
+        ("pairs[0].", "(String, Int)"),
+        // The lambda's own `p` hides the one above.
+        ("pairs.map(p => p.", "(String, Int)"),
+        ("risky().", "P or Error"),
+        ("p.x.", "Int"),
+        ("shelf.first.items.", "List[(String, Int)]"),
+        ("shelf.first.items[0].", "(String, Int)"),
+    ] {
+        let (receiver, _) = ask(written);
+        assert_eq!(receiver.as_deref(), Some(expected), "{written}");
+    }
+    for written in ["p.", "maybe?.", "risky()?."] {
+        assert_eq!(
+            ask(written),
+            (Some("P".into()), vec!["x".into(), "y".into()]),
+            "{written}"
+        );
+    }
+    // An Option has its own methods and none of its value's fields.
+    let (receiver, found) = ask("maybe.");
+    assert_eq!(receiver.as_deref(), Some("Option[P]"));
+    assert!(
+        found.contains(&"unwrapOr".into()) && !found.contains(&"x".into()),
+        "{found:?}"
+    );
+    // A number that is being written, a text and a comment have no members.
+    for written in ["5.", "\"p.", "// p."] {
+        assert_eq!(ask(written), (None, vec![]), "{written}");
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn completion_inside_an_import_lists_the_module_paths() {
     let directory = root();
     let mut client = Client::start(directory.path());
@@ -1237,6 +1376,55 @@ fn argument_names_come_from_the_resolved_call() {
         .collect::<Vec<_>>();
     assert_eq!(found, [(14, "width"), (17, "height")]);
     assert_eq!(names[0]["count"], 2);
+    // The value before the dot is no argument of the call, in the hints, in the argument
+    // help and in the hover.
+    let line = "let c := [1].first().okOr(\"none\")";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": line}]}),
+    );
+    client.diagnostics(&uri);
+    let response = client.request(
+        3,
+        "kestrel/argumentNames",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    assert_eq!(
+        response["result"],
+        json!([{"position": {"line": 0, "character": 26}, "name": "message", "count": 1}])
+    );
+    let at = |character: usize| json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": character}});
+    let response = client.request(4, "textDocument/signatureHelp", at(26));
+    let label = &response["result"]["signatures"][0]["label"];
+    assert_eq!(label, "okOr : (message : String) -> Int or Error");
+    let response = client.request(5, "textDocument/hover", at(22));
+    let value = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(
+        value.contains("Option[Int].okOr : (message : String) -> Int or Error"),
+        "{value}"
+    );
+    // Argument help also works on a value without a name.
+    for (id, line) in [
+        "let n := [1, 2][0].max(",
+        "let n := (1 + 2).max(",
+        "let n := [2].first().unwrapOr(",
+    ]
+    .iter()
+    .enumerate()
+    {
+        client.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": id + 3}, "contentChanges": [{"text": line}]}),
+        );
+        let response = client.request(id as u64 + 6, "textDocument/signatureHelp", at(line.len()));
+        let label = response["result"]["signatures"][0]["label"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            label.ends_with(" : Int) -> Int") || label.ends_with(": (Int) -> Int"),
+            "{line}: {label}"
+        );
+    }
     assert_eq!(client.finish(), 0);
 }
 
@@ -1870,6 +2058,36 @@ fn kestrel_goals_answers_with_the_fields_of_the_goals_op() {
     // `complete` is about the whole proof: this `rfl` is its last step.
     assert_eq!(state["complete"], true, "{response}");
     assert_eq!(state["inTheorem"], true, "{response}");
+    // A goal has the brackets it needs and no others.
+    let text = "theorem laws(a b c : Int, p q r : Prop, h : (p or q) and r) : (a + b) * c - (a - b) = a * c + b * c - a + b by {\n    sorry\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}),
+    );
+    client.diagnostics(&uri);
+    let ask = |client: &mut Client, id: u64, text: &str, at: &str| {
+        client.request(
+            id,
+            "kestrel/goals",
+            json!({"textDocument": {"uri": uri}, "position": position(text, at, 0)}),
+        )["result"]
+            .clone()
+    };
+    let state = ask(&mut client, 3, text, "sorry");
+    assert_eq!(
+        state["goals"][0]["target"], "(a + b) * c - (a - b) = a * c + b * c - a + b",
+        "{state}"
+    );
+    assert!(state.to_string().contains("(p ∨ q) ∧ r"), "{state}");
+    // A proof that does not parse says why it has no goals.
+    let text = "theorem same(n : Int) : n = n by {\n    rfl rfl\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": text}]}),
+    );
+    assert!(!client.diagnostics(&uri).is_empty());
+    let state = ask(&mut client, 4, text, "rfl rfl");
+    assert!(state.to_string().contains("E_"), "{state}");
     assert_eq!(client.finish(), 0);
 }
 
@@ -1925,7 +2143,7 @@ fn inlay_hints_name_the_type_of_a_let_but_not_a_literal_or_a_constructor() {
     let mut client = Client::start(directory.path());
     client.initialize();
     let uri = file_uri(&directory, "lets.kes");
-    let text = "public record Point(x : Int, y : Int)\n\nfunction label(x : Int) : Int {\n    let doubled := x * 2\n    let name := \"a\"\n    let made := Point(x = 1, y = 2)\n    doubled\n}\n";
+    let text = "public record Point(x : Int, y : Int)\n\nfunction label(x : Int) : Int {\n    let doubled := x * 2\n    let none : List[Int] = []\n    let name := \"a\"\n    let made := Point(x = 1, y = 2)\n    doubled\n}\n";
     client.open(&uri, text);
     let response = client.request(
         2,
@@ -1945,6 +2163,71 @@ fn inlay_hints_name_the_type_of_a_let_but_not_a_literal_or_a_constructor() {
         json!({"line": 3, "character": 15}),
         "{response}"
     );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn binding_types_cover_every_name_without_a_written_type() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "names.kes");
+    let text = "let mut kept : List[Int] = []\nkept.append(1)\nlet (low, high) := (1, 2.5)\nfor ((name, size) in [(\"a\", 1)]) { print(f\"{name} {size}\") }\nfor (i in 0..3) { print(i) }\nlet _ := kept.length()\nlet total := kept.length()\nprint(f\"{low} {high} {total}\")\n";
+    client.open(&uri, text);
+    let ask = |client: &mut Client, id: u64| {
+        let response = client.request(
+            id,
+            "kestrel/bindingTypes",
+            json!({"textDocument": {"uri": uri}}),
+        );
+        response["result"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{response}"))
+            .iter()
+            .map(|found| {
+                let line = found["position"]["line"].as_u64().unwrap();
+                let character = found["position"]["character"].as_u64().unwrap();
+                (line, character, found["type"].as_str().unwrap().to_owned())
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        (2, 8, "Int"),
+        (2, 14, "double"),
+        (3, 10, "String"),
+        (3, 16, "Int"),
+        (4, 6, "Int"),
+        (6, 9, "Int"),
+    ];
+    let named = |found: Vec<(u64, u64, String)>| {
+        found
+            .into_iter()
+            .map(|(line, character, ty)| format!("{line}:{character} {ty}"))
+            .collect::<Vec<_>>()
+    };
+    let show = |entries: &[(u64, u64, &str)]| {
+        entries
+            .iter()
+            .map(|(line, character, ty)| format!("{line}:{character} {ty}"))
+            .collect::<Vec<_>>()
+    };
+    let mut found = ask(&mut client, 2);
+    found.sort();
+    assert_eq!(named(found), show(&expected));
+
+    // While a line is half written the others keep their types, and the one that changed
+    // has none until the checker reads it again.
+    let broken = text.replace("let total := kept.length()", "let total := kept.(");
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": broken}],
+        }),
+    );
+    let mut found = ask(&mut client, 3);
+    found.sort();
+    assert_eq!(named(found), show(&expected[..5]));
     assert_eq!(client.finish(), 0);
 }
 
@@ -2273,7 +2556,7 @@ theorem shifts(a b c : Shift) : (a * b) * c = a * (b * c) by { exact Shift.assoc
     }
     let hover = ask(4, "textDocument/hover", position(text, "exact M", 0));
     let value = hover["result"]["contents"]["value"].as_str().unwrap();
-    let goal = "M : Monoid\na : M\nb : M\nc : M\n⊢ ((a * b) * c) = (a * (b * c))";
+    let goal = "M : Monoid\na : M\nb : M\nc : M\n⊢ a * b * c = a * (b * c)";
     assert!(value.contains(goal), "{value}");
     let hover = ask(
         5,

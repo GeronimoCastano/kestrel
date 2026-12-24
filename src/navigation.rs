@@ -889,6 +889,7 @@ mod tests {
     fn snapshot(text: &str) -> Snapshot {
         let module = check_source("-", text);
         Snapshot {
+            unproved: false,
             text: text.to_owned(),
             module,
             library: BTreeMap::new(),

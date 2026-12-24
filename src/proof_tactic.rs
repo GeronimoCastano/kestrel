@@ -131,20 +131,43 @@ pub(crate) fn pretty_prop(p: &Prop) -> String {
 /// Display a proposition, adding parentheses when a child binds more loosely
 /// than its parent. The numbers are local to this printer; 0 is the loosest.
 fn pretty_at(p: &Prop, outer: u8) -> String {
+    // Beside a relation, every operator that binds tighter than it needs no brackets.
+    let side = |term: &Term| {
+        Shown {
+            term,
+            outer: Some(power("=") + 1),
+        }
+        .to_string()
+    };
+    // `a && b` is one truth value, so it keeps its brackets beside `∧` and `→`.
+    let holds = |term: &Term| {
+        let text = Shown {
+            term,
+            outer: Some(0),
+        }
+        .to_string();
+        let prec = match term {
+            Term::Op(op, _) if matches!(op.as_str(), "&&" | "||") => 0,
+            Term::Op(op, args) if args.len() == 2 && power(op) > 0 => 5,
+            Term::If(..) | Term::Lam(..) => 0,
+            _ => 7,
+        };
+        (text, prec)
+    };
     let (text, prec) = match p {
-        Prop::Eq(a, b) => (format!("{a} = {b}"), 5),
-        Prop::Holds(t) => (t.to_string(), 5),
-        Prop::Mem(a, b) => (format!("{a} ∈ {b}"), 5),
-        Prop::Subset { left, right, .. } => (format!("{left} ⊆ {right}"), 5),
+        Prop::Eq(a, b) => (format!("{} = {}", side(a), side(b)), 5),
+        Prop::Holds(t) => holds(t),
+        Prop::Mem(a, b) => (format!("{} ∈ {}", side(a), side(b)), 5),
+        Prop::Subset { left, right, .. } => (format!("{} ⊆ {}", side(left), side(right)), 5),
         Prop::And(a, b) => (format!("{} ∧ {}", pretty_at(a, 4), pretty_at(b, 4)), 3),
         Prop::Or(a, b) => (format!("{} ∨ {}", pretty_at(a, 3), pretty_at(b, 3)), 2),
         Prop::Not(inner) => match inner.as_ref() {
-            Prop::Mem(a, b) => (format!("{a} ∉ {b}"), 5),
-            p => (format!("¬{}", pretty_at(p, 4)), 4),
+            Prop::Mem(a, b) => (format!("{} ∉ {}", side(a), side(b)), 5),
+            p => (format!("¬{}", pretty_at(p, 6)), 6),
         },
         Prop::Implies(a, b) => (format!("{} → {}", pretty_at(a, 3), pretty_at(b, 1)), 1),
         Prop::Iff(a, b) => (format!("{} ↔ {}", pretty_at(a, 1), pretty_at(b, 1)), 0),
-        Prop::Atom(term) => (term.to_string(), 5),
+        Prop::Atom(term) => holds(term),
         Prop::Forall { name, ty, body } => (
             format!("∀ {} : {ty}, {}", shown(name), pretty_at(body, 1)),
             1,
@@ -153,8 +176,8 @@ fn pretty_at(p: &Prop, outer: u8) -> String {
             format!("∃ {} : {ty}, {}", shown(name), pretty_at(body, 0)),
             0,
         ),
-        Prop::True => ("True".into(), 5),
-        Prop::False => ("False".into(), 5),
+        Prop::True => ("True".into(), 7),
+        Prop::False => ("False".into(), 7),
     };
     if prec < outer {
         format!("({text})")

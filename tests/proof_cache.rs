@@ -1,10 +1,12 @@
 //! An imported file whose proofs checked is not proved again until something it
 //! depends on changes. A stale or false proof must never pass because of it.
 
+use serde_json::{Value, json};
 use std::{
     fs,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 struct Project(PathBuf);
@@ -92,6 +94,110 @@ fn a_checked_import_leaves_a_mark_and_checks_again_after_an_edit() {
     // A failure is not remembered.
     let (passed, text) = project.check(&[]);
     assert!(!passed && text.contains("facts.kes"), "{text}");
+}
+
+/// The editor's server, which keeps what it checked between requests.
+struct Server {
+    child: std::process::Child,
+    answers: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+    file: PathBuf,
+}
+
+impl Server {
+    fn start(project: &Project) -> Self {
+        let cache = project.0.join("cache");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .args(["serve", "--root", "."])
+            .current_dir(&project.0)
+            .env("XDG_CACHE_HOME", &cache)
+            .env("HOME", &cache)
+            .env("LOCALAPPDATA", &cache)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let answers = BufReader::new(child.stdout.take().unwrap()).lines();
+        let file = project.0.join("main.kes");
+        Self {
+            child,
+            answers,
+            file,
+        }
+    }
+
+    fn ask(&mut self, op: &str) -> Value {
+        let text = fs::read_to_string(&self.file).unwrap();
+        let offset = text.find("exact").unwrap_or_default();
+        let request = json!({"id": 1, "op": op, "path": self.file, "text": text, "offset": offset});
+        writeln!(self.child.stdin.as_mut().unwrap(), "{request}").unwrap();
+        serde_json::from_str(&self.answers.next().unwrap().unwrap()).unwrap()
+    }
+
+    /// The goals once the proofs of the imports checked.
+    fn settled_goals(&mut self) -> Value {
+        for _ in 0..600 {
+            let goals = self.ask("goals");
+            if goals["unproved"] == false {
+                return goals;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the proofs of the imports were never checked");
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn an_editor_checks_an_import_again_when_what_it_rests_on_changes() {
+    let project = Project::new("proof-cache-editor");
+    assert!(project.check(&[]).0);
+    let mut server = Server::start(&project);
+    assert_eq!(server.ask("check")["diagnostics"], json!([]));
+    // `doubled` had a mark for the old text of this file.
+    project.write(
+        "base.kes",
+        "public function twice(n : Int) : Int = n + n + 1 // changed\n",
+    );
+    let found = server.ask("check")["diagnostics"].to_string();
+    assert!(found.contains("E_PROOF_UNCHECKED"), "{found}");
+}
+
+#[test]
+fn an_editor_answers_before_the_proofs_of_the_imports_are_checked() {
+    let project = Project::new("proof-cache-draft");
+    let mut server = Server::start(&project);
+    let first = server.ask("goals");
+    assert_eq!(first["unproved"], true, "{first}");
+    assert_eq!(first["goals"][0]["target"], "twice(2) = 2 * 2", "{first}");
+    let settled = server.settled_goals();
+    assert_eq!(settled["complete"], first["complete"], "{settled}");
+    assert!(project.marks() > 0, "the thread remembers what it checked");
+}
+
+#[test]
+fn a_false_theorem_in_an_import_does_not_stay_in_the_editor() {
+    let project = Project::new("proof-cache-draft-false");
+    project.write(
+        "facts.kes",
+        "import base.{twice}\npublic theorem doubled(n : Int) : twice(n) = 2 * n by { rfl }\n",
+    );
+    let mut server = Server::start(&project);
+    assert_eq!(server.ask("goals")["unproved"], true);
+    // A whole check never builds on what the first answer took as it was.
+    let found = server.ask("check")["diagnostics"].to_string();
+    assert!(found.contains("E_PROOF_UNCHECKED"), "{found}");
+    let settled = server.settled_goals();
+    assert!(
+        settled["error"].to_string().contains("E_PROOF_UNCHECKED"),
+        "{settled}"
+    );
+    assert_eq!(project.marks(), 0, "a false proof leaves no mark");
 }
 
 #[test]

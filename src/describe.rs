@@ -8,7 +8,7 @@
 
 use crate::{
     Parsed,
-    checker::{Checked, Definition},
+    checker::{Checked, Definition, is_type},
     hover::{self, doc_block},
     lexer::{TokenKind, lex},
     modules::ModuleCheck,
@@ -33,6 +33,8 @@ pub struct Snapshot {
     /// The file's path, which names it in the editor. A buffer is checked under
     /// the name `-`, so its declarations need this to name their own file.
     pub path: String,
+    /// Whether the proofs of its imports are still being checked.
+    pub unproved: bool,
 }
 
 /// A declaration and the file it is written in.
@@ -62,6 +64,15 @@ pub struct Receiver {
     pub written: String,
     /// The class of the value, when the checker knows it.
     pub class: Option<String>,
+    /// Its whole type.
+    pub ty: Option<Type>,
+}
+
+impl Receiver {
+    fn new(written: String, ty: Option<Type>) -> Self {
+        let class = ty.as_ref().and_then(class_name);
+        Self { written, class, ty }
+    }
 }
 
 /// One signature as an argument hint shows it.
@@ -115,6 +126,19 @@ impl Snapshot {
 
     /// The hover for the name at `offset` of the checked text.
     pub fn describe(&self, offset: usize) -> Option<Description> {
+        let mut found = self.described(offset)?;
+        // A name that did not check has no type to show.
+        if found.code.contains(&Type::Invalid.to_string()) {
+            return None;
+        }
+        // A type holds no quote, and a default such as `"a?1"` stays as it is written.
+        if !found.code.contains('"') {
+            found.code = Letters::of(&found.code).written(found.code);
+        }
+        Some(found)
+    }
+
+    fn described(&self, offset: usize) -> Option<Description> {
         let parsed = &self.module.parsed;
         let checked = &self.module.checked;
         let path = path_to(&parsed.root, offset);
@@ -181,8 +205,13 @@ impl Snapshot {
             _ => None,
         });
         // The hover keeps the name a call is written with, such as `linalg.solve`.
-        let shown = hover::signature_at(&self.module.parsed, &self.module.checked, offset)
+        let mut shown = hover::signature_at(&self.module.parsed, &self.module.checked, offset)
             .map_or_else(|| name.to_owned(), |signature| signature.name);
+        let mut signature = call.signature.clone();
+        if call.takes_receiver() {
+            let receiver = signature.parameters.remove(0);
+            shown = format!("{}.{name}", receiver.ty);
+        }
         let builtin = match &call.target {
             Callable::Builtin(name) => Some(name.clone()),
             _ => None,
@@ -200,8 +229,8 @@ impl Snapshot {
             .unwrap_or_default();
         Description {
             span,
-            code: short_signature(&shown, &call.signature, &[]).label,
-            documentation: hover_documentation(&documentation, &call.signature),
+            code: short_signature(&shown, &signature, &[]).label,
+            documentation: hover_documentation(&documentation, &signature),
             name: name.to_owned(),
             file: self.file_of(declared.or(class)),
             builtin,
@@ -473,14 +502,13 @@ impl Snapshot {
         let checked = &self.module.checked;
         let recorded = mapped_offset(&self.text, text, last)
             .and_then(|at| self.type_of_name(at, &written))
-            .and_then(class_name);
+            .filter(|ty| class_name(ty).is_some());
         if recorded.is_some() {
-            return Receiver {
-                written,
-                class: recorded,
-            };
+            return Receiver::new(written, recorded.cloned());
         }
         let mut chain = vec![last];
+        // The type of a call or an index that the names follow, from a check that read it.
+        let mut value = None;
         while let Some(before) = text[..chain[chain.len() - 1]].strip_suffix('.') {
             let start = before
                 .char_indices()
@@ -490,35 +518,70 @@ impl Snapshot {
                 .map(|(at, _)| at);
             match start {
                 Some(start) => chain.push(start),
-                // A call or an index comes before this name.
                 None => {
-                    return Receiver {
-                        written,
-                        class: None,
-                    };
+                    let module = &self.module;
+                    value = (self.text.get(..before.len()) == Some(before))
+                        .then(|| {
+                            let end = before.len();
+                            crate::hover::value_ending_at(&module.parsed, &module.checked, end)
+                        })
+                        .flatten()
+                        .filter(|ty| class_name(ty).is_some());
+                    if value.is_none() {
+                        return Receiver::new(written, None);
+                    }
+                    break;
                 }
             }
         }
         let first = chain[chain.len() - 1];
         let name = name_at(first);
-        let mut class = self
+        let mut ty = self
             .local_type(text, first, name)
             .or_else(|| {
                 let symbol = checked.environment.values.get(name)?;
                 Some(&symbol.ty)
             })
-            .and_then(class_name);
-        for start in chain.iter().rev().skip(1) {
-            class = class.and_then(|class| {
-                let (_, definition) = self.definition(&class)?;
-                definition.fields.get(name_at(*start)).and_then(class_name)
-            });
+            .cloned();
+        let mut names = chain.iter().rev();
+        match value {
+            Some(value) => ty = Some(value.clone()),
+            None => {
+                names.next();
+            }
         }
-        Receiver { written, class }
+        for start in names {
+            ty = ty.and_then(|ty| self.field_type(&ty, name_at(*start)));
+        }
+        Receiver::new(written, ty)
+    }
+
+    /// The type of a field, with the arguments of the class it is read from in place.
+    fn field_type(&self, ty: &Type, name: &str) -> Option<Type> {
+        let mut ty = ty.clone();
+        // A class inherits the fields of its parents. A cycle of them is an error elsewhere.
+        for _ in 0..96 {
+            let (id, args) = match &ty {
+                Type::Borrow(inner) | Type::StoredView(inner) => {
+                    ty = (**inner).clone();
+                    continue;
+                }
+                Type::Named(id, args) | Type::Constructor(id, args) => (id, args),
+                _ => return None,
+            };
+            let (_, definition) = self.definition(id)?;
+            let names = definition.parameters.iter().cloned();
+            let arguments = names.zip(args.iter().cloned()).collect();
+            if let Some(field) = definition.fields.get(name) {
+                return Some(field.replace_parameters(&arguments));
+            }
+            ty = definition.parent.as_ref()?.replace_parameters(&arguments);
+        }
+        None
     }
 
     /// The type of a local name used at `at`, from where the text declares it.
-    fn local_type(&self, text: &str, at: usize, name: &str) -> Option<&Type> {
+    pub fn local_type(&self, text: &str, at: usize, name: &str) -> Option<&Type> {
         let (_, span) = locals(text, at)
             .into_iter()
             .rev()
@@ -649,12 +712,19 @@ impl Snapshot {
     pub fn argument_names(&self) -> Vec<(usize, String, usize)> {
         let mut found = vec![];
         for call in self.module.checked.resolved_calls.values() {
+            let before_dot = usize::from(call.takes_receiver());
             let given = call
                 .arguments
                 .iter()
+                .skip(before_dot)
                 .filter(|argument| matches!(argument, Argument::Supplied { .. }))
                 .count();
-            for (argument, parameter) in call.arguments.iter().zip(&call.signature.parameters) {
+            for (argument, parameter) in call
+                .arguments
+                .iter()
+                .zip(&call.signature.parameters)
+                .skip(before_dot)
+            {
                 if let Argument::Supplied { expression, .. } = argument
                     && let Some(name) = &parameter.name
                 {
@@ -666,6 +736,104 @@ impl Snapshot {
         found.dedup();
         found
     }
+
+    /// Every name that a `let`, a `var`, a loop or a `using` declares without a written
+    /// type, with the type the checker gave it.
+    pub fn binding_types(&self) -> Vec<BindingType<'_>> {
+        let types = &self.module.checked.binding_types;
+        let mut found = vec![];
+        for node in self.module.parsed.root.descendants() {
+            if !matches!(node.kind, K::Binding | K::ForBinding | K::Using)
+                || node.children.iter().any(|child| is_type(child.kind))
+            {
+                continue;
+            }
+            let mut names = vec![];
+            if let Some(pattern) = node.children.iter().find(|child| {
+                matches!(
+                    child.kind,
+                    K::Name | K::PatternName | K::PatternTuple | K::PatternList
+                )
+            }) {
+                pattern_names(pattern, &mut names);
+            }
+            for (pattern, name) in &names {
+                let whole = (names.len() == 1).then_some(node.span);
+                let ty = [whole, Some(name.span), Some(pattern.span)]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|span| types.get(&span));
+                // A type the checker could not finish says nothing to the reader.
+                if let Some(ty) = ty.filter(|ty| {
+                    !ty.any(&mut |part| matches!(part, Type::Invalid | Type::Variable(_)))
+                }) {
+                    found.push(BindingType {
+                        binding: node,
+                        name_end: name.span.end,
+                        ty,
+                    });
+                }
+            }
+        }
+        found
+    }
+}
+
+/// One declared name and its type.
+pub struct BindingType<'a> {
+    pub binding: &'a Node,
+    pub name_end: usize,
+    pub ty: &'a Type,
+}
+
+/// The names a pattern declares, each with the pattern part that holds it. A record or an
+/// enum case names its fields' types in its declaration, so its parts are left out.
+fn pattern_names<'a>(pattern: &'a Node, names: &mut Vec<(&'a Node, &'a Node)>) {
+    match pattern.kind {
+        K::Name | K::PatternName => names.extend(
+            pattern
+                .descendants()
+                .find(|node| node.kind == K::Name && node.children.is_empty())
+                .map(|name| (pattern, name)),
+        ),
+        K::PatternTuple | K::PatternList => {
+            for part in &pattern.children {
+                pattern_names(part, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The types that a call has not settled yet. They print as `?0`, and a reader knows such
+/// a type as `T`.
+struct Letters(Vec<String>);
+
+impl Letters {
+    fn of(text: &str) -> Self {
+        let mut unknown: Vec<String> = vec![];
+        for (at, _) in text.match_indices('?') {
+            let digits = text[at + 1..]
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .count();
+            let written = &text[at..=at + digits];
+            if digits > 0 && !unknown.iter().any(|known| known == written) {
+                unknown.push(written.to_owned());
+            }
+        }
+        Self(unknown)
+    }
+
+    fn written(&self, mut text: String) -> String {
+        // The longest first, so that `?1` does not match in `?10`.
+        let mut names: Vec<_> = self.0.iter().zip('T'..='Z').collect();
+        names.sort_by_key(|(written, _)| std::cmp::Reverse(written.len()));
+        for (written, letter) in names {
+            text = text.replace(written.as_str(), &letter.to_string());
+        }
+        text
+    }
 }
 
 /// A signature that fits an editor popup. A long one keeps its required
@@ -673,6 +841,7 @@ impl Snapshot {
 pub fn short_signature(name: &str, function: &FunctionType, keep: &[usize]) -> ShortSignature {
     let full = format!("{name} : {}", Type::Function(function.clone()));
     let shorten = full.chars().count() > FULL_SIGNATURE;
+    let letters = Letters::of(&full);
     let mut part = function.clone();
     part.parameters = vec![];
     // The text around the parameters, from the same printer as every other type.
@@ -680,7 +849,7 @@ pub fn short_signature(name: &str, function: &FunctionType, keep: &[usize]) -> S
     let open = empty[name.len()..]
         .find("()")
         .map_or(empty.len(), |at| name.len() + at + 1);
-    let mut label = empty[..open].to_owned();
+    let mut label = letters.written(empty[..open].to_owned());
     let mut shown = vec![];
     let mut omitted = false;
     let mut first = true;
@@ -697,7 +866,7 @@ pub fn short_signature(name: &str, function: &FunctionType, keep: &[usize]) -> S
         let printed = Type::Function(part.clone()).to_string();
         let start = open - name.len() - " : ".len();
         let tail = empty.len() - open;
-        let text = printed[start..printed.len() - tail].to_owned();
+        let text = letters.written(printed[start..printed.len() - tail].to_owned());
         let at = label.len();
         label.push_str(&text);
         shown.push((index, at..label.len()));
@@ -705,7 +874,7 @@ pub fn short_signature(name: &str, function: &FunctionType, keep: &[usize]) -> S
     if omitted {
         label.push_str(if first { "…" } else { ", …" });
     }
-    label.push_str(&empty[open..]);
+    label.push_str(&letters.written(empty[open..].to_owned()));
     ShortSignature { label, shown }
 }
 
@@ -1015,6 +1184,8 @@ pub struct WrittenCall {
     pub name: Span,
     /// The last name of the receiver before the dot, when there is one.
     pub receiver: Option<Span>,
+    /// Whether a value without a name, such as `xs[0]` or a call, stands before the dot.
+    pub on_value: bool,
     /// The position of the argument the cursor is in.
     pub argument: usize,
     /// The name before `=` when the cursor is in a named argument.
@@ -1075,9 +1246,7 @@ pub fn written_call(text: &str, offset: usize) -> Option<WrittenCall> {
     let receiver =
         (name >= 2 && slice(name - 1) == "." && tokens[name - 2].kind == TokenKind::Word)
             .then(|| tokens[name - 2].span);
-    if name >= 1 && slice(name - 1) == "." && receiver.is_none() {
-        return None;
-    }
+    let on_value = name >= 2 && slice(name - 1) == "." && receiver.is_none();
     let mut depth = 0;
     let mut argument = 0;
     let mut active = 0;
@@ -1132,6 +1301,7 @@ pub fn written_call(text: &str, offset: usize) -> Option<WrittenCall> {
     Some(WrittenCall {
         name: tokens[name].span,
         receiver,
+        on_value,
         argument: active,
         current,
         named: named.into_iter().map(|(_, name)| name).collect(),
@@ -1156,15 +1326,71 @@ pub fn locals(text: &str, offset: usize) -> Vec<(String, Span)> {
     let word = |index: usize| tokens.get(index).is_some_and(|t| t.kind == TokenKind::Word);
     let mut scopes: Vec<Vec<(String, Span)>> = vec![vec![]];
     let mut header: Vec<(String, Span)> = vec![];
+    // The parameters of each open lambda, with the brackets around it.
+    let mut lambdas: Vec<(usize, Vec<(String, Span)>)> = vec![];
+    // How far the line of a token is indented, and whether the token begins it.
+    let indent = |index: usize| {
+        let start = tokens[index].span.start;
+        let line = &text[text[..start].rfind('\n').map_or(0, |at| at + 1)..start];
+        let blank = line.len() - line.trim_start().len();
+        (blank, blank == line.len())
+    };
+    // The lines of the open header and of the last lambda. A line that is not indented
+    // more ends a body without braces, and its names with it.
+    let mut header_line = 0;
+    let mut lambda_line = 0;
+    // The names of a pattern: `x`, or every name in `(a, b)` or `Some(x)`.
+    let pattern = |last: usize| {
+        let mut depth = 0;
+        let mut names = vec![];
+        for at in (0..=last).rev() {
+            match slice(at) {
+                ")" => depth += 1,
+                "(" => depth -= 1,
+                _ if word(at) && slice(at + 1) != "(" && slice(at.wrapping_sub(1)) != ":" => {
+                    names.push((slice(at).to_owned(), tokens[at].span));
+                }
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+        }
+        names.reverse();
+        names
+    };
     let mut parentheses = 0usize;
     let mut declares = false;
     for index in 0..tokens.len() {
+        let (column, begins) = indent(index);
+        if begins && parentheses == 0 && !matches!(slice(index), "{" | "}") {
+            if column <= header_line {
+                header.clear();
+            }
+            if column <= lambda_line {
+                lambdas.retain(|(around, _)| *around > 0);
+            }
+        }
         match slice(index) {
-            "function" | "new" | "theorem" => declares = true,
+            "function" | "new" | "theorem" => {
+                header.clear();
+                header_line = column;
+                declares = true;
+            }
             "(" => parentheses += 1,
-            ")" => parentheses = parentheses.saturating_sub(1),
+            ")" => {
+                parentheses = parentheses.saturating_sub(1);
+                lambdas.retain(|(around, _)| *around <= parentheses);
+            }
             "{" => {
                 scopes.push(std::mem::take(&mut header));
+                // The body holds the parameters from here on, so a name declared inside
+                // it hides one of them.
+                if let Some((_, names)) = lambdas.last_mut()
+                    && let Some(scope) = scopes.last_mut()
+                {
+                    scope.append(names);
+                }
                 declares = false;
             }
             "}" => {
@@ -1172,6 +1398,8 @@ pub fn locals(text: &str, offset: usize) -> Vec<(String, Span)> {
                     scopes.pop();
                 }
                 header.clear();
+                // The arms of a `match` that has closed.
+                lambdas.retain(|(around, _)| *around <= parentheses && parentheses > 0);
             }
             "let" | "var" | "using" => {
                 let mut at = index + 1;
@@ -1182,13 +1410,21 @@ pub fn locals(text: &str, offset: usize) -> Vec<(String, Span)> {
                     && let Some(scope) = scopes.last_mut()
                 {
                     scope.push((slice(at).to_owned(), tokens[at].span));
+                } else if slice(at) == "("
+                    && let Some(close) =
+                        (at..tokens.len()).find(|&end| matches!(slice(end), ":=" | "="))
+                    && let Some(scope) = scopes.last_mut()
+                {
+                    scope.extend(pattern(close - 1));
                 }
             }
-            "in" if index > 0 && word(index - 1) => {
-                header.push((slice(index - 1).to_owned(), tokens[index - 1].span));
+            "in" if index > 0 => {
+                header_line = column;
+                header.extend(pattern(index - 1));
             }
-            "=>" if index > 0 && word(index - 1) => {
-                header.push((slice(index - 1).to_owned(), tokens[index - 1].span));
+            "=>" if index > 0 => {
+                lambda_line = column;
+                lambdas.push((parentheses, pattern(index - 1)));
             }
             ":" if parentheses > 0
                 && index > 0
@@ -1200,7 +1436,24 @@ pub fn locals(text: &str, offset: usize) -> Vec<(String, Span)> {
             _ => {}
         }
     }
-    let mut found: Vec<(String, Span)> = scopes.into_iter().flatten().chain(header).collect();
+    // The cursor may begin a line of its own.
+    let line = text[..offset].rfind('\n').map_or(0, |at| at + 1);
+    if parentheses == 0 && tokens.last().is_some_and(|last| last.span.end <= line) {
+        let written = text[line..].split('\n').next().unwrap_or_default();
+        let column = (written.len() - written.trim_start().len()).min(offset - line);
+        if column <= header_line {
+            header.clear();
+        }
+        if column <= lambda_line {
+            lambdas.retain(|(around, _)| *around > 0);
+        }
+    }
+    let mut found: Vec<(String, Span)> = scopes
+        .into_iter()
+        .flatten()
+        .chain(header)
+        .chain(lambdas.into_iter().flat_map(|(_, names)| names))
+        .collect();
     // A later declaration of the same name hides the earlier one.
     let mut seen = std::collections::BTreeSet::new();
     found.reverse();
@@ -1212,17 +1465,48 @@ pub fn locals(text: &str, offset: usize) -> Vec<(String, Span)> {
 /// The position in `old` of an offset in `new`, when the text around it did not
 /// change. `None` inside the edited part.
 pub fn mapped_offset(old: &str, new: &str, offset: usize) -> Option<usize> {
-    if old == new {
-        return Some(offset);
+    Edit::between(old, new).old_offset(offset)
+}
+
+/// The part of a text that an edit replaced: what stands before it and after it is the
+/// same in both texts.
+pub struct Edit {
+    old: usize,
+    new: usize,
+    prefix: usize,
+    suffix: usize,
+}
+
+impl Edit {
+    pub fn between(old: &str, new: &str) -> Self {
+        let (prefix, suffix) = if old == new {
+            (old.len(), 0)
+        } else {
+            shared_ends(old, new)
+        };
+        Self {
+            old: old.len(),
+            new: new.len(),
+            prefix,
+            suffix,
+        }
     }
+
+    /// Where an offset of the new text stands in the old one.
+    pub fn old_offset(&self, offset: usize) -> Option<usize> {
+        if offset <= self.prefix {
+            return Some(offset);
+        }
+        (offset >= self.new - self.suffix).then(|| self.old - (self.new - offset))
+    }
+}
+
+fn shared_ends(old: &str, new: &str) -> (usize, usize) {
     let prefix = old
         .bytes()
         .zip(new.bytes())
         .take_while(|(a, b)| a == b)
         .count();
-    if offset <= prefix {
-        return Some(offset);
-    }
     let room = old.len().min(new.len()) - prefix;
     let suffix = old
         .bytes()
@@ -1231,7 +1515,7 @@ pub fn mapped_offset(old: &str, new: &str, offset: usize) -> Option<usize> {
         .take(room)
         .take_while(|(a, b)| a == b)
         .count();
-    (offset >= new.len() - suffix).then(|| old.len() - (new.len() - offset))
+    (prefix, suffix)
 }
 
 #[cfg(test)]
@@ -1243,6 +1527,7 @@ mod tests {
         let module = check_source("-", text);
         assert!(module.checked.is_ok(), "{:?}", module.checked.diagnostics);
         Snapshot {
+            unproved: false,
             text: text.to_owned(),
             module,
             library: BTreeMap::new(),
@@ -1334,6 +1619,34 @@ mod tests {
             .map(|(name, _)| name)
             .collect::<Vec<_>>();
         assert_eq!(names, ["c", "d", "e"]);
+        let names = |text: &str| {
+            let offset = text.find('#').unwrap();
+            locals(&text.replace('#', ""), offset)
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("let ys := xs.map(p => p#"), ["ys", "p"]);
+        assert_eq!(names("let ys := xs.map(p => p.x)\n#"), ["ys"]);
+        assert_eq!(names("let (a, b) := f()\n#"), ["a", "b"]);
+        assert_eq!(
+            names("xs.map((a, b) => {\n  let c := 1\n  #"),
+            ["a", "b", "c"]
+        );
+        let text = "xs.map(a => {\n  let a := 1\n  a";
+        assert_eq!(
+            locals(text, text.len())[0].1.start,
+            text.find("a :=").unwrap()
+        );
+        assert_eq!(names("for ((a, b) in xs) {\n  #"), ["a", "b"]);
+        // A body without braces ends at the next line that is not indented more.
+        assert_eq!(names("function f(a : Int) : Int = a#"), ["a"]);
+        assert_eq!(names("function f(a : Int) : Int =\n  a#"), ["a"]);
+        assert!(names("function f(a : Int) : Int = a\nb#").is_empty());
+        assert_eq!(names("let f := x => x\n#y"), ["f"]);
+        assert_eq!(names("function f(\n  a : Int,\n) : Int {\n  #"), ["a"]);
+        assert_eq!(names("match v {\n  Some(x) => x\n  None => #"), ["None"]);
+        assert_eq!(names("match v {\n  Some(x) => x#"), ["x"]);
     }
 
     #[test]
