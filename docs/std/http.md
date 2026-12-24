@@ -288,6 +288,9 @@ serve(port : Int, answer : Request -> Response or Error with Effects, host : Str
 | `maxBytes` | The largest request body. A larger one gets a 413. |
 | `timeoutMs` | The time a visitor has to send a whole request, and then to read its reply. |
 
+A `match` on `q.method` and `q.path` chooses what to answer, so there is no router to set up. For
+a check that many paths share, such as a sign-in, call one function at the start of the handler.
+
 `serve` returns after a stop signal: Ctrl+C, or the SIGTERM that a host sends before an
 update. It takes no new visitors, finishes the requests that have started and returns.
 
@@ -473,7 +476,7 @@ again. Linux and macOS use libcurl and Windows uses WinHTTP, as for requests.
 
 `serve` speaks plain HTTP/1.1. Put a proxy or a host's load balancer in front for HTTPS, as
 with most application servers. Keep `host` at its default when the proxy runs on the same
-computer.
+computer. Let the proxy compress replies too.
 
 One process holds up to 100,000 connections when the system allows that many open files.
 
