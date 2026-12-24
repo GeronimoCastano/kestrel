@@ -1,0 +1,203 @@
+// Metric spaces: the open sets that a distance gives, their topology, and continuity with
+// a distance on both sides.
+
+import std.real.{Real}
+import topology.{continuousMap, outside, preimage, separated, shared, topology, unionOf}
+
+/// `far` measures distances between the points of `X`.
+public function metric[X](far : (X, X) -> Real) : Prop =
+    (forall x y : X, far(x, y) = 0 iff x = y) and
+        (forall x y : X, far(x, y) = far(y, x)) and
+        forall x y z : X, far(x, z) <= far(x, y) + far(y, z)
+
+/// The points nearer to `c` than `r`.
+public function ball[X](far : (X, X) -> Real, c : X, r : Real) : Set[X] = { x : X | far(c, x) < r }
+
+/// Around each point of an open set some ball lies in the set.
+public function openIn[X](far : (X, X) -> Real) : Set[Set[X]] = {
+    A : Set[X] | forall x : X, x ∈ A -> exists r : Real, 0 < r and ball(far, x, r) ⊆ A
+}
+
+public theorem distancePositive[X](
+    far : (X, X) -> Real,
+    x y : X,
+    h : metric(far),
+) : 0 <= far(x, y) by {
+    let ((zero, swap), step) := h
+    have p := step(x, y, x)
+    let (_, same) := zero(x, x)
+    have q := same(
+        by { rfl },
+    )
+    rw [swap(y, x), q] at p
+    arith
+}
+
+public theorem ballOpen[X](
+    far : (X, X) -> Real,
+    c : X,
+    r : Real,
+    h : metric(far),
+) : ball(far, c, r) ∈ openIn(far) by {
+    let ((zero, swap), step) := h
+    intro x inside
+    have near : far(c, x) < r by { exact inside }
+    exists r - far(c, x)
+    constructor
+    arith
+    intro y close
+    have next : far(x, y) < r - far(c, x) by { exact close }
+    have p := step(c, x, y)
+    have goal : far(c, y) < r by { arith }
+    exact goal
+}
+
+/// The open sets of a metric space are a topology.
+public theorem metricTopology[X](far : (X, X) -> Real, h : metric(far)) : topology(openIn(far)) by {
+    constructor
+    constructor
+    {
+        intro x inside
+        exists 1
+        constructor
+        arith
+        intro y close
+        have all : true by { trivial }
+        exact all
+    }
+    {
+        intro F each x inside
+        let (A, (member, here)) := inside
+        let (r, (pos, fits)) := each(A)(member)(x)(here)
+        exists r
+        constructor
+        exact pos
+        intro y close
+        exists A
+        constructor
+        exact member
+        exact fits(y)(close)
+    }
+    intro A B a b x inside
+    let (r, (rp, ra)) := a(x)(inside.left)
+    let (s, (sp, sb)) := b(x)(inside.right)
+    have smaller : exists t : Real, 0 < t and t <= r and t <= s by {
+        byCases less : r <= s
+        { exists r; arith }
+        { exists s; arith }
+    }
+    let (t, ((tp, tr), ts)) := smaller
+    exists t
+    constructor
+    exact tp
+    intro y close
+    have near : far(x, y) < t by { exact close }
+    constructor
+    {
+        apply ra(y)
+        have p : far(x, y) < r by { arith }
+        exact p
+    }
+    apply sb(y)
+    have p : far(x, y) < s by { arith }
+    exact p
+}
+
+/// Two different points lie in balls that share nothing.
+public theorem metricSeparated[X](far : (X, X) -> Real, h : metric(far)) : separated(openIn(far)) by {
+    intro x y other
+    let ((zero, swap), step) := h
+    have low := distancePositive(far, x, y)(h)
+    have pos : 0 < far(x, y) by {
+        byContra no
+        apply other
+        let (equal, _) := zero(x, y)
+        apply equal
+        arith
+    }
+    exists ball(far, x, far(x, y) / 2)
+    exists ball(far, y, far(x, y) / 2)
+    have own : forall p : X, forall r : Real, 0 < r -> p ∈ ball(far, p, r) by {
+        intro p r up
+        let (_, same) := zero(p, p)
+        have q := same(
+            by { rfl },
+        )
+        have goal : far(p, p) < r by { rw [q]; exact up }
+        exact goal
+    }
+    constructor
+    constructor
+    constructor
+    constructor
+    exact ballOpen(far, x, far(x, y) / 2)(h)
+    exact ballOpen(far, y, far(x, y) / 2)(h)
+    exact own(x)(far(x, y) / 2)(
+        by { arith },
+    )
+    exact own(y)(far(x, y) / 2)(
+        by { arith },
+    )
+    intro z one two
+    have a : far(x, z) < far(x, y) / 2 by { exact one }
+    have b : far(y, z) < far(x, y) / 2 by { exact two }
+    have c := step(x, z, y)
+    rw [swap(z, y)] at c
+    arith
+}
+
+/// A map is continuous exactly when near points have near values.
+public theorem metricContinuous[X, Y](
+    far : (X, X) -> Real,
+    apartBy : (Y, Y) -> Real,
+    f : X -> Y,
+    h : metric(far),
+    i : metric(apartBy),
+) : continuousMap(openIn(far), openIn(apartBy), f) iff
+forall x : X, forall e : Real, 0 < e ->
+    exists d : Real, 0 < d and forall y : X, far(x, y) < d -> apartBy(f(x), f(y)) < e by {
+        constructor
+        {
+            intro keeps x e pos
+            have opened := keeps(ball(apartBy, f(x), e))(ballOpen(apartBy, f(x), e)(i))
+            let (_, same) := i.left.left(f(x), f(x))
+            have q := same(
+                by { rfl },
+            )
+            have here : x ∈ preimage(f, ball(apartBy, f(x), e)) by {
+                have goal : apartBy(f(x), f(x)) < e by { rw [q]; exact pos }
+                exact goal
+            }
+            let (d, (up, fits)) := opened(x)(here)
+            exists d
+            constructor
+            exact up
+            intro y close
+            exact fits(y)(close)
+        }
+        intro near B opened x inside
+        let (e, (pos, fits)) := opened(f(x))(inside)
+        let (d, (up, hd)) := near(x)(e)(pos)
+        exists d
+        constructor
+        exact up
+        intro y close
+        exact fits(f(y))(hd(y)(close))
+    }
+
+/// `|x - y|` is a distance on the real line.
+public theorem lineMetric() : metric((x : Real, y : Real) => (x - y).abs()) by {
+    constructor
+    constructor
+    {
+        intro x y
+        constructor
+        { intro h; arith }
+        intro h
+        rw [h]
+        arith
+    }
+    { intro x y; arith }
+    intro x y z
+    arith
+}

@@ -1,0 +1,291 @@
+// Slopes of functions of a complex variable: sums, products, chains and powers, and the
+// equations of Cauchy and Riemann.
+
+import complex.{Complex, normSquaredTimes}
+import derivative.{slopeAt}
+import inner.{atMostSquares, modulus, modulusSquare}
+import std.algebra.{OrderedField}
+import std.real.{Real, rootOnly}
+import valued.{absolute, slopeBy, slopeChain, slopePower, slopeProduct, slopeSum}
+
+public theorem modulusPositive(z : Complex[Real]) : 0 <= modulus(z) by {
+    exact modulusSquare(z).left
+}
+
+public theorem modulusTimes(z w : Complex[Real]) : modulus(z * w) = modulus(z) * modulus(w) by {
+    let (a, sa) := modulusSquare(z)
+    let (b, sb) := modulusSquare(w)
+    have low := OrderedField.timesNonnegative(modulus(z), modulus(w))(a, b)
+    have n := normSquaredTimes(z, w)
+    have s : modulus(z) * modulus(w) * (modulus(z) * modulus(w)) = (z * w).normSquared() by {
+        rw [n]
+        algebra [sa, sb]
+    }
+    exact rootOnly((z * w).normSquared(), modulus(z) * modulus(w))(low, s)
+}
+
+/// The size of the real part is at most the distance from zero.
+public theorem realPart(z : Complex[Real]) : z.re.abs() <= modulus(z) by {
+    let (low, square) := modulusSquare(z)
+    have p := OrderedField.square(z.im)
+    have q : z.re.abs() * z.re.abs() = z.re * z.re by { arith }
+    apply atMostSquares(z.re.abs(), modulus(z))
+    exact low
+    rw [square, q]
+    arith
+}
+
+public theorem imaginaryPart(z : Complex[Real]) : z.im.abs() <= modulus(z) by {
+    let (low, square) := modulusSquare(z)
+    have p := OrderedField.square(z.re)
+    have q : z.im.abs() * z.im.abs() = z.im * z.im by { arith }
+    apply atMostSquares(z.im.abs(), modulus(z))
+    exact low
+    rw [square, q]
+    arith
+}
+
+public theorem modulusAdd(z w : Complex[Real]) : modulus(z + w) <= modulus(z) + modulus(w) by {
+    let (a, sa) := modulusSquare(z)
+    let (b, sb) := modulusSquare(w)
+    let (c, sc) := modulusSquare(z + w)
+    have m := modulusTimes(z, w.conjugate())
+    have r := realPart(z * w.conjugate())
+    have k : modulus(w.conjugate()) = modulus(w) by {
+        have e : w.conjugate().normSquared() = w.normSquared() by { algebra }
+        have s : modulus(w) * modulus(w) = w.conjugate().normSquared() by { rw [e]; exact sb }
+        exact rootOnly(w.conjugate().normSquared(), modulus(w))(b, s)
+    }
+    rw [k] at m
+    have cross : (z * w.conjugate()).re = z.re * w.re + z.im * w.im by { algebra }
+    have big : z.re * w.re + z.im * w.im <= modulus(z) * modulus(w) by {
+        rw [cross, m] at r
+        arith
+    }
+    have whole : (z + w).normSquared() =
+        z.normSquared() + w.normSquared() + 2 * (z.re * w.re + z.im * w.im) by { algebra }
+    apply atMostSquares(modulus(z + w), modulus(z) + modulus(w))
+    arith
+    rw [sc, whole]
+    have right : (modulus(z) + modulus(w)) * (modulus(z) + modulus(w)) =
+        z.normSquared() + w.normSquared() + 2 * (modulus(z) * modulus(w)) by {
+            algebra [sa, sb]
+        }
+    rw [right]
+    arith
+}
+
+public theorem modulusReal(x : Real) : modulus(Complex(x, 0)) = x.abs() by {
+    have s : x.abs() * x.abs() = Complex(x, Real.fromInt(0)).normSquared() by {
+        have a : Complex(x, Real.fromInt(0)).normSquared() = x * x by { algebra }
+        rw [a]
+        arith
+    }
+    exact rootOnly(Complex(x, Real.fromInt(0)).normSquared(), x.abs())(
+        by { arith },
+        s,
+    )
+}
+
+public theorem modulusZero() : modulus(Complex(Real.fromInt(0), 0)) = 0 by {
+    have s := modulusReal(0)
+    have z : Real.fromInt(0).abs() = 0 by { arith }
+    rw [z] at s
+    exact s
+}
+
+public theorem modulusAbsolute() : absolute(modulus) by {
+    rw [absolute]
+    constructor
+    constructor
+    constructor
+    { intro a; exact modulusPositive(a) }
+    exact modulusZero()
+    { intro a b; exact modulusTimes(a, b) }
+    { intro a b; exact modulusAdd(a, b) }
+}
+
+/// `f` has the complex slope `m` at `z`.
+public function complexSlope(f : Complex[Real] -> Complex[Real], m z : Complex[Real]) : Prop =
+    slopeBy(modulus, f, m, z)
+
+public theorem complexSum(
+    f g : Complex[Real] -> Complex[Real],
+    m n z : Complex[Real],
+    h : complexSlope(f, m, z),
+    i : complexSlope(g, n, z),
+) : complexSlope(w => f(w) + g(w), m + n, z) by {
+    exact slopeSum(modulus, f, g, m, n, z)(modulusAbsolute(), h, i)
+}
+
+public theorem complexProduct(
+    f g : Complex[Real] -> Complex[Real],
+    m n z : Complex[Real],
+    h : complexSlope(f, m, z),
+    i : complexSlope(g, n, z),
+) : complexSlope(w => f(w) * g(w), m * g(z) + f(z) * n, z) by {
+    exact slopeProduct(modulus, f, g, m, n, z)(modulusAbsolute(), h, i)
+}
+
+public theorem complexChain(
+    f g : Complex[Real] -> Complex[Real],
+    m n z : Complex[Real],
+    h : complexSlope(f, m, g(z)),
+    i : complexSlope(g, n, z),
+) : complexSlope(w => f(g(w)), m * n, z) by {
+    exact slopeChain(modulus, f, g, m, n, z)(modulusAbsolute(), h, i)
+}
+
+public theorem complexPower(
+    n : Nat,
+    z : Complex[Real],
+) : complexSlope((w : Complex[Real]) => w ** (n + 1), Complex(Real.fromInt(n + 1), 0) * z ** n, z) by {
+    exact slopePower(modulus, n, z)(modulusAbsolute())
+}
+
+theorem alongReal(z : Complex[Real], x : Real) : modulus(Complex(x, z.im) - z) = (x - z.re).abs() by {
+    have s : (x - z.re).abs() * (x - z.re).abs() = (Complex(x, z.im) - z).normSquared() by {
+        have a : (Complex(x, z.im) - z).normSquared() = (x - z.re) * (x - z.re) by { algebra }
+        rw [a]
+        arith
+    }
+    exact rootOnly((Complex(x, z.im) - z).normSquared(), (x - z.re).abs())(
+        by { arith },
+        s,
+    )
+}
+
+theorem alongImaginary(
+    z : Complex[Real],
+    y : Real,
+) : modulus(Complex(z.re, y) - z) = (y - z.im).abs() by {
+    have s : (y - z.im).abs() * (y - z.im).abs() = (Complex(z.re, y) - z).normSquared() by {
+        have a : (Complex(z.re, y) - z).normSquared() = (y - z.im) * (y - z.im) by { algebra }
+        rw [a]
+        arith
+    }
+    exact rootOnly((Complex(z.re, y) - z).normSquared(), (y - z.im).abs())(
+        by { arith },
+        s,
+    )
+}
+
+/// A part of the gap is at most the gap.
+theorem partClose(
+    part : Complex[Real] -> Real,
+    a : Complex[Real],
+    g b : Real,
+    e : g = part(a),
+    small : forall z : Complex[Real], part(z).abs() <= modulus(z),
+    h : modulus(a) <= b,
+) : g.abs() <= b by {
+    have p := small(a)
+    rw [e]
+    exact Real.atMostTrans(part(a).abs(), modulus(a), b)(p, h)
+}
+
+/// The equations of Cauchy and Riemann. The parts `u` and `v` of a function with the complex
+/// slope `m` have the slopes `m.re` and `m.im` along the real axis, and `-m.im` and `m.re`
+/// along the imaginary one.
+public theorem cauchyRiemann(
+    f : Complex[Real] -> Complex[Real],
+    m z : Complex[Real],
+    h : complexSlope(f, m, z),
+) : slopeAt(x => f(Complex(x, z.im)).re, m.re, z.re) and
+    slopeAt(x => f(Complex(x, z.im)).im, m.im, z.re) and
+    slopeAt(y => f(Complex(z.re, y)).re, -m.im, z.im) and
+    slopeAt(y => f(Complex(z.re, y)).im, m.re, z.im) by {
+        have near : slopeBy(modulus, f, m, z) := h
+        rw [slopeBy] at near
+        constructor
+        constructor
+        constructor
+        {
+            intro e pos
+            let (d, (up, hd)) := near(e)(pos)
+            exists d
+            constructor
+            exact up
+            intro x close
+            have p := hd(Complex(x, z.im))(
+                by { rw [alongReal(z, x)]; exact close },
+            )
+            rw [alongReal(z, x)] at p
+            exact partClose(
+                w => w.re,
+                f(Complex(x, z.im)) - f(z) - m * (Complex(x, z.im) - z),
+                f(Complex(x, z.im)).re - f(Complex(z.re, z.im)).re - m.re * (x - z.re),
+                e * (x - z.re).abs(),
+            )(
+                by { algebra },
+                by { intro w; exact realPart(w) },
+                p,
+            )
+        }
+        {
+            intro e pos
+            let (d, (up, hd)) := near(e)(pos)
+            exists d
+            constructor
+            exact up
+            intro x close
+            have p := hd(Complex(x, z.im))(
+                by { rw [alongReal(z, x)]; exact close },
+            )
+            rw [alongReal(z, x)] at p
+            exact partClose(
+                w => w.im,
+                f(Complex(x, z.im)) - f(z) - m * (Complex(x, z.im) - z),
+                f(Complex(x, z.im)).im - f(Complex(z.re, z.im)).im - m.im * (x - z.re),
+                e * (x - z.re).abs(),
+            )(
+                by { algebra },
+                by { intro w; exact imaginaryPart(w) },
+                p,
+            )
+        }
+        {
+            intro e pos
+            let (d, (up, hd)) := near(e)(pos)
+            exists d
+            constructor
+            exact up
+            intro y close
+            have p := hd(Complex(z.re, y))(
+                by { rw [alongImaginary(z, y)]; exact close },
+            )
+            rw [alongImaginary(z, y)] at p
+            exact partClose(
+                w => w.re,
+                f(Complex(z.re, y)) - f(z) - m * (Complex(z.re, y) - z),
+                f(Complex(z.re, y)).re - f(Complex(z.re, z.im)).re - -m.im * (y - z.im),
+                e * (y - z.im).abs(),
+            )(
+                by { algebra },
+                by { intro w; exact realPart(w) },
+                p,
+            )
+        }
+        {
+            intro e pos
+            let (d, (up, hd)) := near(e)(pos)
+            exists d
+            constructor
+            exact up
+            intro y close
+            have p := hd(Complex(z.re, y))(
+                by { rw [alongImaginary(z, y)]; exact close },
+            )
+            rw [alongImaginary(z, y)] at p
+            exact partClose(
+                w => w.im,
+                f(Complex(z.re, y)) - f(z) - m * (Complex(z.re, y) - z),
+                f(Complex(z.re, y)).im - f(Complex(z.re, z.im)).im - m.re * (y - z.im),
+                e * (y - z.im).abs(),
+            )(
+                by { algebra },
+                by { intro w; exact imaginaryPart(w) },
+                p,
+            )
+        }
+    }

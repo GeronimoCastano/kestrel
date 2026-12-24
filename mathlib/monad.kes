@@ -1,0 +1,122 @@
+// Programs that carry a state and can fail in two ways, as values that one can chain and
+// reason about: the three laws of a monad, proved for steps from a state to an outcome.
+
+/// What a step leaves: a new state and a value, a failure that a later step may handle, or
+/// one that ends everything.
+public enum Outcome[S, A] {
+    Done(state : S, value : A)
+    Mild(state : S, why : String)
+    Fatal(why : String)
+}
+
+/// The step that changes nothing and gives `a`.
+public function give[S : Copy, A : Copy](a : A, s : S) : Outcome[S, A] = Done(s, a)
+
+/// Runs `f`, then the step that `g` makes from its value. A failure skips `g`.
+public function andThen[S : Copy, A : Copy, B : Copy](
+    f : S -> Outcome[S, A],
+    g : A -> S -> Outcome[S, B],
+    s : S,
+) : Outcome[S, B] =
+    match f(s) { Done(t, a) => g(a)(t), Mild(t, why) => Mild(t, why), Fatal(why) => Fatal(why) }
+
+/// Runs `g` where `f` fails mildly, from the state that `f` left.
+public function orElse[S : Copy, A : Copy](f g : S -> Outcome[S, A], s : S) : Outcome[S, A] =
+    match f(s) { Done(t, a) => Done(t, a), Mild(t, why) => g(t), Fatal(why) => Fatal(why) }
+
+public theorem giveThen[S : Copy, A : Copy, B : Copy](
+    a : A,
+    g : A -> S -> Outcome[S, B],
+    s : S,
+) : andThen(t => give(a, t), g, s) = g(a)(s) by { rfl }
+
+public theorem thenGive[S : Copy, A : Copy](
+    f : S -> Outcome[S, A],
+    s : S,
+) : andThen(f, a => t => give(a, t), s) = f(s) by {
+    rw [andThen]
+    cases h : f(s) {
+        Done(t, a) => { rw [h]; rfl }
+        Mild(t, why) => { rw [h]; rfl }
+        Fatal(why) => { rw [h]; rfl }
+    }
+}
+
+/// `andThen` reads only what its first step leaves.
+theorem thenSame[S : Copy, A : Copy, B : Copy](
+    f k : S -> Outcome[S, A],
+    g : A -> S -> Outcome[S, B],
+    s t : S,
+    h : f(s) = k(t),
+) : andThen(f, g, s) = andThen(k, g, t) by {
+    rw [andThen, andThen, h]
+    rfl
+}
+
+public theorem thenThen[S : Copy, A : Copy, B : Copy, C : Copy](
+    f : S -> Outcome[S, A],
+    g : A -> S -> Outcome[S, B],
+    k : B -> S -> Outcome[S, C],
+    s : S,
+) : andThen(t => andThen(f, g, t), k, s) = andThen(f, a => t => andThen(g(a), k, t), s) by {
+    cases h : f(s) {
+        Done(t, a) => {
+            have left : andThen(f, g, s) = g(a)(t) by { rw [andThen, h]; rfl }
+            have right : andThen(f, x => u => andThen(g(x), k, u), s) = andThen(g(a), k, t) by {
+                rw [andThen, h]
+                rfl
+            }
+            rw [right]
+            exact thenSame(u => andThen(f, g, u), g(a), k, s, t)(left)
+        }
+        Mild(t, why) => {
+            have left : andThen(f, g, s) = Mild(t, why) by { rw [andThen, h]; rfl }
+            have right : andThen(f, x => u => andThen(g(x), k, u), s) = Mild(t, why) by {
+                rw [andThen, h]
+                rfl
+            }
+            rw [right, andThen, left]
+            rfl
+        }
+        Fatal(why) => {
+            have left : andThen(f, g, s) = Fatal(why) by { rw [andThen, h]; rfl }
+            have right : andThen(f, x => u => andThen(g(x), k, u), s) = Fatal(why) by {
+                rw [andThen, h]
+                rfl
+            }
+            rw [right, andThen, left]
+            rfl
+        }
+    }
+}
+
+public theorem elseElse[S : Copy, A : Copy](
+    f g k : S -> Outcome[S, A],
+    s : S,
+) : orElse(t => orElse(f, g, t), k, s) = orElse(f, t => orElse(g, k, t), s) by {
+    cases h : f(s) {
+        Done(t, a) => {
+            have left : orElse(f, g, s) = Done(t, a) by { rw [orElse, h]; rfl }
+            have right : orElse(f, u => orElse(g, k, u), s) = Done(t, a) by { rw [orElse, h]; rfl }
+            rw [right, orElse, left]
+            rfl
+        }
+        Mild(t, why) => {
+            have left : orElse(f, g, s) = g(t) by { rw [orElse, h]; rfl }
+            have right : orElse(f, u => orElse(g, k, u), s) = orElse(g, k, t) by {
+                rw [orElse, h]
+                rfl
+            }
+            rw [right, orElse, left]
+            symm
+            rw [orElse]
+            rfl
+        }
+        Fatal(why) => {
+            have left : orElse(f, g, s) = Fatal(why) by { rw [orElse, h]; rfl }
+            have right : orElse(f, u => orElse(g, k, u), s) = Fatal(why) by { rw [orElse, h]; rfl }
+            rw [right, orElse, left]
+            rfl
+        }
+    }
+}

@@ -1,0 +1,965 @@
+// The integral of a function over a finite measure: the number between the integrals of the
+// step functions below and above it.
+
+import limits.{natAbove}
+import measure.{
+    generated,
+    measure,
+    measureGrows,
+    measureSplit,
+    measureUnion,
+    minus,
+    minusMeasurable,
+    noneMeasurable,
+    sharedMeasurable,
+    sigmaAlgebra,
+}
+import std.real.{Real, boundsAbove, complete, leastBound}
+import topology.{outside, shared}
+
+/// `c` on `A`, and 0 elsewhere.
+public function on[X](A : Set[X], c : Real, x : X) : Real =
+    choose y : Real, (x ∈ A -> y = c) and (not (x ∈ A) -> y = 0)
+
+theorem onFacts[X](
+    A : Set[X],
+    c : Real,
+    x : X,
+) : (x ∈ A -> on(A, c, x) = c) and (not (x ∈ A) -> on(A, c, x) = 0) by {
+    have some : exists y : Real, (x ∈ A -> y = c) and (not (x ∈ A) -> y = 0) by {
+        byCases inside : x ∈ A
+        {
+            exists c
+            constructor
+            { intro h; rfl }
+            intro no
+            exfalso
+            exact no(inside)
+        }
+        exists 0
+        constructor
+        { intro h; exfalso; exact inside(h) }
+        intro no
+        rfl
+    }
+    exact chosen(some)
+}
+
+public theorem onInside[X](A : Set[X], c : Real, x : X, h : x ∈ A) : on(A, c, x) = c by {
+    exact onFacts(A, c, x).left(h)
+}
+
+public theorem onOutside[X](A : Set[X], c : Real, x : X, h : not (x ∈ A)) : on(A, c, x) = 0 by {
+    exact onFacts(A, c, x).right(h)
+}
+
+/// A step function: a sum of heights on sets.
+public enum Steps[X] {
+    Flat,
+    Step(place : Set[X], tall : Real, rest : Steps[X]),
+}
+
+public function height[X](s : Steps[X], x : X) : Real =
+    match s { Flat => Real.fromInt(0), Step(A, c, rest) => on(A, c, x) + height(rest, x) }
+
+/// The integral of a step function over `E`.
+public function weightOn[X](mu : Set[X] -> Real, s : Steps[X], E : Set[X]) : Real =
+    match s {
+        Flat => Real.fromInt(0),
+        Step(A, c, rest) => c * mu(shared(E, A)) + weightOn(mu, rest, E),
+    }
+
+/// Whether the sets of a step function are in `S`.
+public function stepsIn[X](S : Set[Set[X]], s : Steps[X]) : Prop =
+    match s { Flat => true, Step(A, c, rest) => A ∈ S and stepsIn(S, rest) }
+
+theorem weightSplits[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    s : Steps[X],
+    E B : Set[X],
+    h : measure(S, mu),
+    e : E ∈ S,
+    b : B ∈ S,
+) : stepsIn(S, s) -> weightOn(mu, s, E) =
+    weightOn(mu, s, shared(E, B)) + weightOn(mu, s, minus(E, B)) by {
+        have sigma := h.left.left.left
+        induction s {
+            Flat => { intro none; rw [weightOn, weightOn, weightOn]; algebra }
+            Step(A, c, rest) ih => {
+                intro fits
+                have q := ih(fits.right)
+                have p :=
+                    measureSplit(S, mu, shared(E, A), B)(
+                        h,
+                        sharedMeasurable(S, E, A)(sigma, e, fits.left),
+                        b,
+                    )
+                have one : shared(shared(E, A), B) = shared(shared(E, B), A) by {
+                    ext x
+                    constructor
+                    {
+                        intro t; constructor; { constructor; exact t.left.left; exact t.right }; exact t.left.right
+                    }
+                    intro t
+                    constructor
+                    { constructor; exact t.left.left; exact t.right }
+                    exact t.left.right
+                }
+                have two : minus(shared(E, A), B) = shared(minus(E, B), A) by {
+                    ext x
+                    constructor
+                    {
+                        intro t; constructor; { constructor; exact t.left.left; exact t.right }; exact t.left.right
+                    }
+                    intro t
+                    constructor
+                    { constructor; exact t.left.left; exact t.right }
+                    exact t.left.right
+                }
+                rw [one, two] at p
+                have w : forall F : Set[X], weightOn(mu, Step(A, c, rest), F) =
+                    c * mu(shared(F, A)) + weightOn(mu, rest, F) by { intro F; rfl }
+                rw [w(E), w(shared(E, B)), w(minus(E, B)), q, p]
+                algebra
+            }
+        }
+    }
+
+theorem weightPositive[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    s : Steps[X],
+    h : measure(S, mu),
+) : stepsIn(S, s) ->
+    forall c : Real, forall E : Set[X], E ∈ S ->
+    (forall x : X, x ∈ E -> 0 <= c + height(s, x)) -> 0 <= c * mu(E) + weightOn(mu, s, E) by {
+        have sigma := h.left.left.left
+        have low := h.left.left.right
+        have none := h.left.right
+        induction s {
+            Flat => {
+                intro fits c E e above
+                have z : weightOn(mu, Flat, E) = 0 by { rfl }
+                have size := low(E)(e)
+                rw [z]
+                byCases some : exists x : X, x ∈ E
+                {
+                    let (x, hx) := some
+                    have p := above(x)(hx)
+                    have y : height(Flat, x) = 0 by { rfl }
+                    rw [y] at p
+                    arith
+                }
+                have same : E = { x : X | false } by {
+                    ext x
+                    constructor
+                    { intro hx; apply some; exists x; exact hx }
+                    intro bad
+                    exfalso
+                    exact bad
+                }
+                rw [same, none]
+                arith
+            }
+            Step(A, a, rest) ih => {
+                intro fits c E e above
+                have next : forall x : X, height(Step(A, a, rest), x) =
+                    on(A, a, x) + height(rest, x) by {
+                        intro x; rfl
+                    }
+                have own := ih(fits.right)
+                have p := own(c + a)(shared(E, A))(
+                    sharedMeasurable(S, E, A)(sigma, e, fits.left),
+                    by {
+                        intro x both
+                        have q := above(x)(both.left)
+                        rw [next(x), onInside(A, a, x)(both.right)] at q
+                        arith
+                    },
+                )
+                have r := own(c)(minus(E, A))(
+                    minusMeasurable(S, E, A)(sigma, e, fits.left),
+                    by {
+                        intro x both
+                        have q := above(x)(both.left)
+                        rw [next(x), onOutside(A, a, x)(both.right)] at q
+                        arith
+                    },
+                )
+                have size := measureSplit(S, mu, E, A)(h, e, fits.left)
+                have parts := weightSplits(S, mu, rest, E, A)(h, e, fits.left)(fits.right)
+                have w : weightOn(mu, Step(A, a, rest), E) =
+                    a * mu(shared(E, A)) + weightOn(mu, rest, E) by { rfl }
+                rw [w, parts, size]
+                have t : (c + a) * mu(shared(E, A)) +
+                        weightOn(mu, rest, shared(E, A)) +
+                        (c * mu(minus(E, A)) + weightOn(mu, rest, minus(E, A))) =
+                    c * (mu(shared(E, A)) + mu(minus(E, A))) +
+                        (
+                            a * mu(shared(E, A)) +
+                                (weightOn(mu, rest, shared(E, A)) + weightOn(mu, rest, minus(E, A)))
+                        ) by {
+                            algebra
+                        }
+                rw [← t]
+                arith
+            }
+        }
+    }
+
+/// The integral of a step function over the whole space.
+public function weight[X](mu : Set[X] -> Real, s : Steps[X]) : Real =
+    match s { Flat => Real.fromInt(0), Step(A, c, rest) => c * mu(A) + weight(mu, rest) }
+
+theorem weightWhole[X](
+    mu : Set[X] -> Real,
+    s : Steps[X],
+) : weightOn(mu, s, { x : X | true }) = weight(mu, s) by {
+    induction s {
+        Flat => { rfl }
+        Step(A, c, rest) ih => {
+            have p : weightOn(mu, Step(A, c, rest), { x : X | true }) =
+                c * mu(shared({ x : X | true }, A)) + weightOn(mu, rest, { x : X | true }) by {
+                    rfl
+                }
+            have q : weight(mu, Step(A, c, rest)) = c * mu(A) + weight(mu, rest) by { rfl }
+            have same : shared({ x : X | true }, A) = A by {
+                ext x
+                constructor
+                { intro t; exact t.right }
+                intro t
+                constructor
+                {
+                    have all : true by { trivial }; exact all
+                }
+                exact t
+            }
+            rw [p, q, same, ih]
+            rfl
+        }
+    }
+}
+
+/// `s`, then `t`.
+public function joinSteps[X](move s : Steps[X], move t : Steps[X]) : Steps[X] =
+    match s { Flat => t, Step(A, c, rest) => Step(A, c, joinSteps(rest, t)) }
+
+public function scaleSteps[X](k : Real, move s : Steps[X]) : Steps[X] =
+    match s { Flat => Flat, Step(A, c, rest) => Step(A, k * c, scaleSteps(k, rest)) }
+
+theorem joinHeight[X](
+    s t : Steps[X],
+    x : X,
+) : height(joinSteps(s, t), x) = height(s, x) + height(t, x) by {
+    induction s {
+        Flat => {
+            have p : height(joinSteps(Flat, t), x) = height(t, x) by { rfl }
+            have q : height(Flat, x) = 0 by { rfl }
+            rw [p, q]
+            algebra
+        }
+        Step(A, c, rest) ih => {
+            have p : height(joinSteps(Step(A, c, rest), t), x) =
+                on(A, c, x) + height(joinSteps(rest, t), x) by { rfl }
+            have q : height(Step(A, c, rest), x) = on(A, c, x) + height(rest, x) by { rfl }
+            rw [p, q, ih]
+            algebra
+        }
+    }
+}
+
+theorem joinWeight[X](
+    mu : Set[X] -> Real,
+    s t : Steps[X],
+) : weight(mu, joinSteps(s, t)) = weight(mu, s) + weight(mu, t) by {
+    induction s {
+        Flat => {
+            have p : weight(mu, joinSteps(Flat, t)) = weight(mu, t) by { rfl }
+            have q : weight(mu, Flat) = 0 by { rfl }
+            rw [p, q]
+            algebra
+        }
+        Step(A, c, rest) ih => {
+            have p : weight(mu, joinSteps(Step(A, c, rest), t)) =
+                c * mu(A) + weight(mu, joinSteps(rest, t)) by { rfl }
+            have q : weight(mu, Step(A, c, rest)) = c * mu(A) + weight(mu, rest) by { rfl }
+            rw [p, q, ih]
+            algebra
+        }
+    }
+}
+
+theorem joinIn[X](
+    S : Set[Set[X]],
+    s t : Steps[X],
+    h : stepsIn(S, t),
+) : stepsIn(S, s) -> stepsIn(S, joinSteps(s, t)) by {
+    induction s {
+        Flat => { intro none; exact h }
+        Step(A, c, rest) ih => { intro fits; constructor; exact fits.left; exact ih(fits.right) }
+    }
+}
+
+theorem scaleOn[X](A : Set[X], k c : Real, x : X) : on(A, k * c, x) = k * on(A, c, x) by {
+    byCases inside : x ∈ A
+    { rw [onInside(A, k * c, x)(inside), onInside(A, c, x)(inside)]; rfl }
+    rw [onOutside(A, k * c, x)(inside), onOutside(A, c, x)(inside)]
+    algebra
+}
+
+theorem scaleHeight[X](
+    k : Real,
+    s : Steps[X],
+    x : X,
+) : height(scaleSteps(k, s), x) = k * height(s, x) by {
+    induction s {
+        Flat => {
+            have p : height(scaleSteps(k, Flat), x) = 0 by { rfl }
+            have q : height(Flat, x) = 0 by { rfl }
+            rw [p, q]
+            algebra
+        }
+        Step(A, c, rest) ih => {
+            have p : height(scaleSteps(k, Step(A, c, rest)), x) =
+                on(A, k * c, x) + height(scaleSteps(k, rest), x) by { rfl }
+            have q : height(Step(A, c, rest), x) = on(A, c, x) + height(rest, x) by { rfl }
+            rw [p, q, ih, scaleOn(A, k, c, x)]
+            algebra
+        }
+    }
+}
+
+theorem scaleWeight[X](
+    mu : Set[X] -> Real,
+    k : Real,
+    s : Steps[X],
+) : weight(mu, scaleSteps(k, s)) = k * weight(mu, s) by {
+    induction s {
+        Flat => {
+            have p : weight(mu, scaleSteps(k, Flat)) = 0 by { rfl }
+            have q : weight(mu, Flat) = 0 by { rfl }
+            rw [p, q]
+            algebra
+        }
+        Step(A, c, rest) ih => {
+            have p : weight(mu, scaleSteps(k, Step(A, c, rest))) =
+                k * c * mu(A) + weight(mu, scaleSteps(k, rest)) by { rfl }
+            have q : weight(mu, Step(A, c, rest)) = c * mu(A) + weight(mu, rest) by { rfl }
+            rw [p, q, ih]
+            algebra
+        }
+    }
+}
+
+theorem scaleIn[X](
+    S : Set[Set[X]],
+    k : Real,
+    s : Steps[X],
+) : stepsIn(S, s) -> stepsIn(S, scaleSteps(k, s)) by {
+    induction s {
+        Flat => { intro none; trivial }
+        Step(A, c, rest) ih => { intro fits; constructor; exact fits.left; exact ih(fits.right) }
+    }
+}
+
+/// A step function that is nowhere above another has the smaller integral.
+public theorem weightGrows[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    s t : Steps[X],
+    h : measure(S, mu),
+    a : stepsIn(S, s),
+    b : stepsIn(S, t),
+    i : forall x : X, height(s, x) <= height(t, x),
+) : weight(mu, s) <= weight(mu, t) by {
+    have whole := h.left.left.left.left.left
+    have p :=
+        weightPositive(S, mu, joinSteps(t, scaleSteps(-1, s)))(h)(
+            joinIn(S, t, scaleSteps(-1, s))(scaleIn(S, -1, s)(a))(b),
+        )(0)({ x : X | true })(
+            whole,
+            by {
+                intro x here
+                have q := i(x)
+                rw [joinHeight(t, scaleSteps(-1, s), x), scaleHeight(-1, s, x)]
+                arith
+            },
+        )
+    rw [
+        weightWhole(mu, joinSteps(t, scaleSteps(-1, s))),
+        joinWeight(mu, t, scaleSteps(-1, s)),
+        scaleWeight(mu, -1, s),
+    ] at p
+    arith
+}
+
+/// `s` is the integral of `f`: step functions below and above `f` have integrals as close
+/// to `s` as one likes.
+public function lebesgue[X](S : Set[Set[X]], mu : Set[X] -> Real, f : X -> Real, s : Real) : Prop =
+    forall e : Real, 0 < e ->
+        exists l u : Steps[X], stepsIn(S, l) and
+            stepsIn(S, u) and
+            (forall x : X, height(l, x) <= f(x) and f(x) <= height(u, x)) and
+            s - e <= weight(mu, l) and weight(mu, u) <= s + e
+
+/// A larger function has the larger integral.
+public theorem lebesgueGrows[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    f g : X -> Real,
+    s t : Real,
+    h : measure(S, mu),
+    a : lebesgue(S, mu, f, s),
+    b : lebesgue(S, mu, g, t),
+    i : forall x : X, f(x) <= g(x),
+) : s <= t by {
+    byContra far
+    let (l, (u, ((((hl, hu), around), under), over))) := a((s - t) / 3)(
+        by { arith },
+    )
+    let (m, (v, ((((hm, hv), close), low), high))) := b((s - t) / 3)(
+        by { arith },
+    )
+    have p := weightGrows(S, mu, l, v)(
+        h,
+        hl,
+        hv,
+        by {
+            intro x
+            have one := around(x).left
+            have two := close(x).right
+            have three := i(x)
+            arith
+        },
+    )
+    arith
+}
+
+public theorem lebesgueUnique[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    f : X -> Real,
+    s t : Real,
+    h : measure(S, mu),
+    a : lebesgue(S, mu, f, s),
+    b : lebesgue(S, mu, f, t),
+) : s = t by {
+    have p := lebesgueGrows(S, mu, f, f, s, t)(
+        h,
+        a,
+        b,
+        by { intro x; arith },
+    )
+    have q := lebesgueGrows(S, mu, f, f, t, s)(
+        h,
+        b,
+        a,
+        by { intro x; arith },
+    )
+    arith
+}
+
+public theorem lebesgueSteps[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    s : Steps[X],
+    h : stepsIn(S, s),
+) : lebesgue(S, mu, x => height(s, x), weight(mu, s)) by {
+    intro e pos
+    exists s
+    exists s
+    constructor
+    constructor
+    constructor
+    constructor
+    exact h
+    exact h
+    { intro x; constructor; arith; arith }
+    arith
+    arith
+}
+
+public theorem lebesgueSum[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    f g : X -> Real,
+    s t : Real,
+    a : lebesgue(S, mu, f, s),
+    b : lebesgue(S, mu, g, t),
+) : lebesgue(S, mu, x => f(x) + g(x), s + t) by {
+    intro e pos
+    let (l, (u, ((((hl, hu), around), under), over))) := a(e / 2)(
+        by { arith },
+    )
+    let (m, (v, ((((hm, hv), close), low), high))) := b(e / 2)(
+        by { arith },
+    )
+    exists joinSteps(l, m)
+    exists joinSteps(u, v)
+    constructor
+    constructor
+    constructor
+    constructor
+    exact joinIn(S, l, m)(hm)(hl)
+    exact joinIn(S, u, v)(hv)(hu)
+    {
+        intro x
+        have p := around(x)
+        have q := close(x)
+        rw [joinHeight(l, m, x), joinHeight(u, v, x)]
+        constructor
+        arith
+        arith
+    }
+    rw [joinWeight(mu, l, m)]
+    arith
+    rw [joinWeight(mu, u, v)]
+    arith
+}
+
+public theorem lebesgueNegate[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    f : X -> Real,
+    s : Real,
+    a : lebesgue(S, mu, f, s),
+) : lebesgue(S, mu, x => -f(x), -s) by {
+    intro e pos
+    let (l, (u, ((((hl, hu), around), under), over))) := a(e)(pos)
+    exists scaleSteps(-1, u)
+    exists scaleSteps(-1, l)
+    constructor
+    constructor
+    constructor
+    constructor
+    exact scaleIn(S, -1, u)(hu)
+    exact scaleIn(S, -1, l)(hl)
+    {
+        intro x
+        have p := around(x)
+        rw [scaleHeight(-1, u, x), scaleHeight(-1, l, x)]
+        constructor
+        arith
+        arith
+    }
+    rw [scaleWeight(mu, -1, u)]
+    arith
+    rw [scaleWeight(mu, -1, l)]
+    arith
+}
+
+public theorem lebesgueScale[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    f : X -> Real,
+    s k : Real,
+    k0 : 0 < k,
+    a : lebesgue(S, mu, f, s),
+) : lebesgue(S, mu, x => k * f(x), k * s) by {
+    intro e pos
+    let (l, (u, ((((hl, hu), around), under), over))) := a(e / k)(
+        by { arith },
+    )
+    have q : k * (e / k) = e by { arith }
+    exists scaleSteps(k, l)
+    exists scaleSteps(k, u)
+    constructor
+    constructor
+    constructor
+    constructor
+    exact scaleIn(S, k, l)(hl)
+    exact scaleIn(S, k, u)(hu)
+    {
+        intro x
+        let (p, r) := around(x)
+        rw [scaleHeight(k, l, x), scaleHeight(k, u, x)]
+        have one : 0 <= k * (f(x) - height(l, x)) by { arith }
+        have two : 0 <= k * (height(u, x) - f(x)) by { arith }
+        constructor
+        arith
+        arith
+    }
+    {
+        rw [scaleWeight(mu, k, l)]
+        have one : 0 <= k * (weight(mu, l) - (s - e / k)) by { arith }
+        have two : k * (weight(mu, l) - (s - e / k)) = k * weight(mu, l) - k * s + k * (e / k) by {
+            algebra
+        }
+        rw [two, q] at one
+        arith
+    }
+    rw [scaleWeight(mu, k, u)]
+    have one : 0 <= k * (s + e / k - weight(mu, u)) by { arith }
+    have two : k * (s + e / k - weight(mu, u)) = k * s + k * (e / k) - k * weight(mu, u) by {
+        algebra
+    }
+    rw [two, q] at one
+    arith
+}
+
+/// Markov's inequality: a set where `f` is at least `c` has at most the size `s / c`.
+public theorem lebesgueMarkov[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    f : X -> Real,
+    A : Set[X],
+    s c : Real,
+    h : measure(S, mu),
+    a : lebesgue(S, mu, f, s),
+    b : A ∈ S,
+    low : forall x : X, 0 <= f(x),
+    i : forall x : X, x ∈ A -> c <= f(x),
+) : c * mu(A) <= s by {
+    have p := lebesgueSteps(S, mu, Step(A, c, Flat))(
+        by { constructor; exact b; trivial },
+    )
+    have q :=
+        lebesgueGrows(S, mu, x => height(Step(A, c, Flat), x), f, weight(mu, Step(A, c, Flat)), s)(
+            h,
+            p,
+            a,
+            by {
+                intro x
+                have t : height(Step(A, c, Flat), x) = on(A, c, x) + 0 by { rfl }
+                have z := low(x)
+                rw [t]
+                byCases inside : x ∈ A
+                { have r := i(x)(inside); rw [onInside(A, c, x)(inside)]; arith }
+                rw [onOutside(A, c, x)(inside)]
+                arith
+            },
+        )
+    have w : weight(mu, Step(A, c, Flat)) = c * mu(A) + 0 by { rfl }
+    rw [w] at q
+    arith
+}
+
+/// Heights of `d` on the sets where `f` is at least `d`, `2 * d`, ... `n * d`.
+function levels[X](f : X -> Real, d : Real, n : Nat) : Steps[X] =
+    match n {
+        Zero => Flat,
+        Succ(k) => Step({ x : X | Real.fromInt(k + 1) * d <= f(x) }, d, levels(f, d, k)),
+    }
+
+theorem stepInside[X](
+    A : Set[X],
+    d : Real,
+    s : Steps[X],
+    x : X,
+    h : x ∈ A,
+) : height(Step(A, d, s), x) = d + height(s, x) by {
+    have w : height(Step(A, d, s), x) = on(A, d, x) + height(s, x) by { rfl }
+    rw [w, onInside(A, d, x)(h)]
+    rfl
+}
+
+theorem stepOutside[X](
+    A : Set[X],
+    d : Real,
+    s : Steps[X],
+    x : X,
+    h : not (x ∈ A),
+) : height(Step(A, d, s), x) = height(s, x) by {
+    have w : height(Step(A, d, s), x) = on(A, d, x) + height(s, x) by { rfl }
+    rw [w, onOutside(A, d, x)(h)]
+    algebra
+}
+
+theorem levelsHeight[X](
+    f : X -> Real,
+    d : Real,
+    n : Nat,
+    x : X,
+    pos : 0 < d,
+    low : 0 <= f(x),
+) : height(levels(f, d, n), x) <= f(x) and
+    height(levels(f, d, n), x) <= Real.fromInt(n) * d and
+    (f(x) < height(levels(f, d, n), x) + d or height(levels(f, d, n), x) = Real.fromInt(n) * d) by {
+        induction n {
+            Zero => {
+                have z : height(levels(f, d, 0), x) = 0 by { rfl }
+                rw [z]
+                constructor
+                constructor
+                exact low
+                arith
+                right
+                algebra
+            }
+            Succ(k) ih => {
+                let ((under, most), near) := ih
+                have c : Real.fromInt(Succ(k)) * d = Real.fromInt(k) * d + d by { algebra }
+                have t : Real.fromInt(k + 1) * d = Real.fromInt(k) * d + d by { algebra }
+                byCases reach : Real.fromInt(k + 1) * d <= f(x)
+                {
+                    have inside : x ∈ { y : X | Real.fromInt(k + 1) * d <= f(y) } by { exact reach }
+                    have w : height(levels(f, d, Succ(k)), x) = d + height(levels(f, d, k), x) by {
+                        exact stepInside(
+                            { y : X | Real.fromInt(k + 1) * d <= f(y) },
+                            d,
+                            levels(f, d, k),
+                            x,
+                        )(inside)
+                    }
+                    rw [w, c]
+                    have full : height(levels(f, d, k), x) = Real.fromInt(k) * d by {
+                        cases near {
+                            Left(l) => { exfalso; arith }
+                            Right(r) => { exact r }
+                        }
+                    }
+                    rw [full]
+                    constructor
+                    constructor
+                    arith
+                    arith
+                    right
+                    algebra
+                }
+                have away : not (x ∈ { y : X | Real.fromInt(k + 1) * d <= f(y) }) by { exact reach }
+                have w : height(levels(f, d, Succ(k)), x) = height(levels(f, d, k), x) by {
+                    exact stepOutside(
+                        { y : X | Real.fromInt(k + 1) * d <= f(y) },
+                        d,
+                        levels(f, d, k),
+                        x,
+                    )(away)
+                }
+                rw [w, c]
+                constructor
+                constructor
+                arith
+                arith
+                left
+                cases near {
+                    Left(l) => { arith } Right(r) => { arith }
+                }
+            }
+        }
+    }
+
+theorem levelsIn[X](
+    S : Set[Set[X]],
+    f : X -> Real,
+    d : Real,
+    n : Nat,
+    h : forall c : Real, { x : X | c <= f(x) } ∈ S,
+) : stepsIn(S, levels(f, d, n)) by {
+    induction n {
+        Zero => { trivial }
+        Succ(k) ih => { constructor; exact h(Real.fromInt(k + 1) * d); exact ih }
+    }
+}
+
+theorem shareSmall(b m e n : Real, h : 0 < n, i : 0 < e, j : b * m / e <= n) : b / n * m <= e by {
+    have p : b * m <= n * e by {
+        have q : b * m / e * e = b * m by { arith }
+        have r : 0 <= (n - b * m / e) * e by { arith }
+        arith
+    }
+    have q : b / n * m * n = b * m by { arith }
+    byContra far
+    have r : 0 < (b / n * m - e) * n by { arith }
+    arith
+}
+
+theorem wholeStep[X](
+    d : Real,
+    s : Steps[X],
+    x : X,
+) : height(Step({ y : X | true }, d, s), x) = d + height(s, x) by {
+    have here : x ∈ { y : X | true } by {
+        have all : true by { trivial }; exact all
+    }
+    exact stepInside({ y : X | true }, d, s, x)(here)
+}
+
+/// Step functions below and above `f` whose integrals differ by as little as one likes.
+theorem closeSteps[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    f : X -> Real,
+    b e : Real,
+    h : measure(S, mu),
+    i : forall c : Real, { x : X | c <= f(x) } ∈ S,
+    low : forall x : X, 0 <= f(x),
+    high : forall x : X, f(x) <= b,
+    b0 : 0 < b,
+    pos : 0 < e,
+) : exists l u : Steps[X], stepsIn(S, l) and
+    stepsIn(S, u) and
+    (forall x : X, height(l, x) <= f(x) and f(x) <= height(u, x)) and
+    weight(mu, u) <= weight(mu, l) + e by {
+        have whole := h.left.left.left.left.left
+        have size := h.left.left.right({ x : X | true })(whole)
+        let (n, hn) := natAbove(b * mu({ x : X | true }) / e)
+        have many : 0 < Real.fromInt(n + 1) by { arith }
+        have more : Real.fromInt(n + 1) = Real.fromInt(n) + 1 by { algebra }
+        have d0 : 0 < b / Real.fromInt(n + 1) by { arith }
+        have full : Real.fromInt(n + 1) * (b / Real.fromInt(n + 1)) = b by { arith }
+        have fine := levelsIn(S, f, b / Real.fromInt(n + 1), n + 1)(i)
+        exists levels(f, b / Real.fromInt(n + 1), n + 1)
+        exists Step(
+            { x : X | true },
+            b / Real.fromInt(n + 1),
+            levels(f, b / Real.fromInt(n + 1), n + 1),
+        )
+        constructor
+        constructor
+        constructor
+        exact fine
+        { constructor; exact whole; exact fine }
+        {
+            intro x
+            have q := levelsHeight(f, b / Real.fromInt(n + 1), n + 1, x)(d0, low(x))
+            have w :=
+                wholeStep(b / Real.fromInt(n + 1), levels(f, b / Real.fromInt(n + 1), n + 1), x)
+            have r := high(x)
+            rw [full] at q
+            let ((under, most), near) := q
+            constructor
+            exact under
+            rw [w]
+            cases near {
+                Left(l) => { arith } Right(r) => { arith }
+            }
+        }
+        have w : weight(
+            mu,
+            Step(
+                { x : X | true },
+                b / Real.fromInt(n + 1),
+                levels(f, b / Real.fromInt(n + 1), n + 1),
+            ),
+        ) =
+            b / Real.fromInt(n + 1) * mu({ x : X | true }) +
+                weight(mu, levels(f, b / Real.fromInt(n + 1), n + 1)) by { rfl }
+        rw [w]
+        have small : b / Real.fromInt(n + 1) * mu({ x : X | true }) <= e by {
+            exact shareSmall(b, mu({ x : X | true }), e, Real.fromInt(n + 1))(
+                many,
+                pos,
+                by { arith },
+            )
+        }
+        arith
+    }
+
+/// A bounded function whose sets `c <= f` are measurable has an integral.
+public theorem lebesgueExists[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    f : X -> Real,
+    b : Real,
+    h : measure(S, mu),
+    i : forall c : Real, { x : X | c <= f(x) } ∈ S,
+    low : forall x : X, 0 <= f(x),
+    high : forall x : X, f(x) <= b,
+) : exists s : Real, lebesgue(S, mu, f, s) by {
+    have whole := h.left.left.left.left.left
+    have size := h.left.left.right({ x : X | true })(whole)
+    have over : forall c : Real, forall u : Steps[X], stepsIn(S, u) ->
+        (forall x : X, f(x) <= height(u, x)) ->
+        (
+            exists l : Steps[X], (stepsIn(S, l) and forall x : X, height(l, x) <= f(x)) and c =
+                weight(mu, l)
+        ) ->
+        c <= weight(mu, u) by {
+            intro c u hu above one
+            let (l, ((hl, under), same)) := one
+            rw [same]
+            exact weightGrows(S, mu, l, u)(
+                h,
+                hl,
+                hu,
+                by { intro x; have p := under(x); have q := above(x); arith },
+            )
+        }
+    have some : exists c : Real, exists l : Steps[X], (
+        stepsIn(S, l) and forall x : X, height(l, x) <= f(x)
+    ) and
+            c =
+        weight(mu, l) by {
+            exists weight(mu, Flat)
+            exists Flat
+            constructor
+            constructor
+            trivial
+            {
+                intro x; have z : height(Flat, x) = 0 by { rfl }; rw [z]; exact low(x)
+            }
+            rfl
+        }
+    have top : exists u : Steps[X], stepsIn(S, u) and forall x : X, f(x) <= height(u, x) by {
+        exists Step({ x : X | true }, b, Flat)
+        constructor
+        { constructor; exact whole; trivial }
+        intro x
+        have here : x ∈ { y : X | true } by {
+            have all : true by { trivial }; exact all
+        }
+        have w : height(Step({ y : X | true }, b, Flat), x) = on({ y : X | true }, b, x) + 0 by {
+            rfl
+        }
+        rw [w, onInside({ y : X | true }, b, x)(here)]
+        have p := high(x)
+        arith
+    }
+    let (s, hs) :=
+        complete(
+            c =>
+                exists l : Steps[X], (stepsIn(S, l) and forall x : X, height(l, x) <= f(x)) and c =
+                weight(mu, l),
+        )(
+            some,
+            by {
+                let (u, (hu, above)) := top
+                exists weight(mu, u)
+                rw [boundsAbove]
+                intro c hc
+                exact over(c)(u)(hu)(above)(hc)
+            },
+        )
+    exists s
+    rw [leastBound] at hs
+    let (upper, least) := hs
+    rw [boundsAbove] at upper
+    intro e pos
+    let (l, (u, (((hl, hu), around), close))) := closeSteps(S, mu, f, b.abs() + 1, e)(
+        h,
+        i,
+        low,
+        by { intro x; have p := high(x); arith },
+        by { arith },
+        pos,
+    )
+    have one := upper(weight(mu, l))(
+        by {
+            exists l
+            constructor
+            { constructor; exact hl; intro x; exact around(x).left }
+            rfl
+        },
+    )
+    have two := least(weight(mu, u))(
+        by {
+            rw [boundsAbove]
+            intro c hc
+            exact over(c)(u)(hu)(
+                by { intro x; exact around(x).right },
+            )(hc)
+        },
+    )
+    exists l
+    exists u
+    constructor
+    constructor
+    constructor
+    constructor
+    exact hl
+    exact hu
+    exact around
+    arith
+    arith
+}

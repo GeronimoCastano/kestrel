@@ -1,0 +1,302 @@
+// Distributions: numbers assigned to test functions. Each one has a slope, also where a
+// function has none: the slope of the unit step is the point mass at 0.
+
+import calculus.{fundamental}
+import continuity.{continuous}
+import derivative.{derivative, productSlope, scaleSlope, slopeContinuous, sumSlope}
+import integral.{height, integral, integralExists, integralUnique, rectangles, riemann, share}
+import limits.{constantLimit, converges, limitUnique, negateLimit, sameLimit, sumLimit}
+import meanvalue.{
+    derivativeContinuous,
+    everywhereOn,
+    meanValue,
+    productContinuousAt,
+    sumContinuousAt,
+}
+import series.{partial, partialSum}
+import std.real.{Real}
+import uniform.{compactUniform, interval, intervalCompact}
+
+public theorem integralSum(
+    f g : Real -> Real,
+    a b s t : Real,
+    h : integral(f, a, b, s),
+    i : integral(g, a, b, t),
+) : integral(x => f(x) + g(x), a, b, s + t) by {
+    have one : forall n : Nat, riemann(x => f(x) + g(x), a, b, n) =
+        riemann(f, a, b, n) + riemann(g, a, b, n) by {
+            intro n
+            have k :=
+                partialSum(
+                    j => height(f, a, share(b - a, n), j),
+                    j => height(g, a, share(b - a, n), j),
+                    n,
+                )
+            have l : riemann(x => f(x) + g(x), a, b, n) =
+                share(b - a, n) *
+                    partial(
+                        j => height(f, a, share(b - a, n), j) + height(g, a, share(b - a, n), j),
+                        n,
+                    ) by { rfl }
+            have u : riemann(f, a, b, n) =
+                share(b - a, n) * partial(j => height(f, a, share(b - a, n), j), n) by { rfl }
+            have v : riemann(g, a, b, n) =
+                share(b - a, n) * partial(j => height(g, a, share(b - a, n), j), n) by { rfl }
+            rw [l, u, v, k]
+            algebra
+        }
+    have p := sumLimit(n => riemann(f, a, b, n), n => riemann(g, a, b, n), s, t)(h, i)
+    apply sameLimit(
+        n => riemann(f, a, b, n) + riemann(g, a, b, n),
+        n => riemann(x => f(x) + g(x), a, b, n),
+        s + t,
+    )
+    exact p
+    exact one
+}
+
+/// Integration by parts, for a function that is 0 at both ends.
+public theorem integralParts(
+    f g p q : Real -> Real,
+    a b s t : Real,
+    order : a < b,
+    fg : derivative(f, g),
+    pq : derivative(p, q),
+    cg : continuous(g),
+    cq : continuous(q),
+    left : p(a) = 0,
+    right : p(b) = 0,
+    h : integral(x => f(x) * q(x), a, b, s),
+    i : integral(x => g(x) * p(x), a, b, t),
+) : s = -t by {
+    have cf := derivativeContinuous(f, g)(fg)
+    have cp := derivativeContinuous(p, q)(pq)
+    have slope : derivative(x => f(x) * p(x), x => g(x) * p(x) + f(x) * q(x)) by {
+        intro x
+        exact productSlope(f, p, g(x), q(x), x)(fg(x), pq(x))
+    }
+    have whole := fundamental(x => f(x) * p(x), x => g(x) * p(x) + f(x) * q(x), a, b)(
+        slope,
+        by {
+            intro x
+            apply sumContinuousAt(y => g(y) * p(y), y => f(y) * q(y), x)
+            exact productContinuousAt(g, p, x)(cg(x), cp(x))
+            exact productContinuousAt(f, q, x)(cf(x), cq(x))
+        },
+        order,
+    )
+    have both := integralSum(x => g(x) * p(x), x => f(x) * q(x), a, b, t, s)(i, h)
+    have same :=
+        integralUnique(x => g(x) * p(x) + f(x) * q(x), a, b, f(b) * p(b) - f(a) * p(a), t + s)(
+            whole,
+            both,
+        )
+    rw [left, right] at same
+    arith
+}
+
+/// `p(0)`, its slope `p(1)`, the slope `p(2)` of that, and so on.
+public function smooth(p : Nat -> Real -> Real) : Prop =
+    forall n : Nat, derivative(p(n), p(Succ(n)))
+
+/// `p` and all of its slopes are 0 from the distance `r` on.
+public function within(r : Real, p : Nat -> Real -> Real) : Prop =
+    forall n : Nat, forall x : Real, r <= x.abs() -> p(n)(x) = 0
+
+/// A smooth function that is 0 away from a bounded part of the line, with its slopes.
+public function testFunction(p : Nat -> Real -> Real) : Prop =
+    smooth(p) and exists r : Real, 0 < r and within(r, p)
+
+/// Test functions that shrink to 0 together with each of their slopes, all of them 0 from
+/// one distance on.
+public function vanish(P : Nat -> Nat -> Real -> Real) : Prop =
+    (exists r : Real, 0 < r and forall j : Nat, within(r, P(j))) and
+            forall n : Nat, forall e : Real, 0 < e ->
+        exists m : Nat, forall j : Nat, m <= j -> forall x : Real, P(j)(n)(x).abs() <= e
+
+/// A distribution: a linear map from the test functions to the numbers that keeps limits.
+public function distribution(T : (Nat -> Real -> Real) -> Real) : Prop =
+    (
+        forall p q : Nat ->
+                Real -> Real, testFunction(p) -> testFunction(q) -> T(n => x => p(n)(x) + q(n)(x)) =
+            T(p) + T(q)
+    ) and
+            (
+                forall k : Real, forall p : Nat ->
+                        Real -> Real, testFunction(p) -> T(n => x => k * p(n)(x)) =
+                    k * T(p)
+            ) and
+            forall P : Nat ->
+        Nat ->
+        Real ->
+        Real, (forall j : Nat, testFunction(P(j))) -> vanish(P) -> converges(j => T(P(j)), 0)
+
+/// The slope of a distribution: it gives `p` the number `-T(slope of p)`.
+public function distributionSlope(T : (Nat -> Real -> Real) -> Real, p : Nat -> Real -> Real) : Real =
+    -T(n => p(Succ(n)))
+
+public theorem nextTest(
+    p : Nat -> Real -> Real,
+    h : testFunction(p),
+) : testFunction(n => p(Succ(n))) by {
+    let (s, (r, (pos, far))) := h
+    constructor
+    { intro n; exact s(Succ(n)) }
+    exists r
+    constructor
+    exact pos
+    intro n x away
+    exact far(Succ(n))(x)(away)
+}
+
+/// The slope of a distribution is a distribution.
+public theorem slopeDistribution(
+    T : (Nat -> Real -> Real) -> Real,
+    h : distribution(T),
+) : distribution(p => distributionSlope(T, p)) by {
+    let ((adds, scales), limits) := h
+    constructor
+    constructor
+    {
+        intro p q hp hq
+        have e := adds(n => p(Succ(n)), n => q(Succ(n)))(nextTest(p)(hp), nextTest(q)(hq))
+        have w : distributionSlope(T, n => x => p(n)(x) + q(n)(x)) =
+            -T(n => x => p(Succ(n))(x) + q(Succ(n))(x)) by {
+                rfl
+            }
+        rw [w, e, distributionSlope]
+        algebra
+    }
+    {
+        intro k p hp
+        have e := scales(k)(n => p(Succ(n)))(nextTest(p)(hp))
+        have w : distributionSlope(T, n => x => k * p(n)(x)) = -T(n => x => k * p(Succ(n))(x)) by {
+            rfl
+        }
+        rw [w, e, distributionSlope]
+        algebra
+    }
+    intro P hP small
+    have q := limits(j => n => P(j)(Succ(n)))(
+        by { intro j; exact nextTest(P(j))(hP(j)) },
+        by {
+            let ((r, (pos, far)), little) := small
+            constructor
+            {
+                exists r; constructor; exact pos; intro j n x away; exact far(j)(Succ(n))(x)(away)
+            }
+            intro n
+            exact little(Succ(n))
+        },
+    )
+    have m := negateLimit(j => T(n => P(j)(Succ(n))), 0)(q)
+    apply sameLimit(j => -T(n => P(j)(Succ(n))), j => distributionSlope(T, P(j)), 0)
+    {
+        intro e pos
+        let (k, hk) := m(e)(pos)
+        exists k
+        intro j later
+        have near := hk(j)(later)
+        arith
+    }
+    intro j
+    rfl
+}
+
+/// The point mass at `a`: it gives `p` its value there.
+public function pointMass(a : Real, p : Nat -> Real -> Real) : Real = p(0)(a)
+
+public theorem pointDistribution(a : Real) : distribution(p => pointMass(a, p)) by {
+    constructor
+    constructor
+    { intro p q hp hq; rfl }
+    { intro k p hp; rfl }
+    intro P hP small
+    intro e pos
+    let (m, hm) := small.right(0)(e / 2)(
+        by { arith },
+    )
+    exists m
+    intro j later
+    have p := hm(j)(later)(a)
+    have w : pointMass(a, P(j)) = P(j)(0)(a) by { rfl }
+    rw [w]
+    arith
+}
+
+/// The unit step as a distribution: it gives `p` the integral of `p` from 0 on. That is the
+/// integral from 0 to `r` for each `r` from which `p` is 0.
+public function unitStep(p : Nat -> Real -> Real) : Real =
+    choose s : Real, forall r : Real, 0 < r -> within(r, p) -> integral(p(0), 0, r, s)
+
+/// Where its slope is 0 from `r` on, a test function is 0 from `r` on.
+theorem alsoZero(
+    p : Nat -> Real -> Real,
+    r : Real,
+    h : testFunction(p),
+    pos : 0 < r,
+    far : forall x : Real, r <= x.abs() -> p(1)(x) = 0,
+) : p(0)(r) = 0 by {
+    let (s, (b, (bp, away))) := h
+    byCases done : b <= r
+    {
+        exact away(0)(r)(
+            by { arith },
+        )
+    }
+    have slope : derivative(p(0), p(1)) by { exact s(0) }
+    let (c, ((low, high), e)) := meanValue(p(0), p(1), r, b)(
+        everywhereOn(p(0), r, b)(derivativeContinuous(p(0), p(1))(slope)),
+        by { intro x one two; exact slope(x) },
+        by { arith },
+    )
+    have z := far(c)(
+        by { arith },
+    )
+    have w := away(0)(b)(
+        by { arith },
+    )
+    rw [z, w] at e
+    arith
+}
+
+theorem stepIntegral(
+    p : Nat -> Real -> Real,
+    r : Real,
+    h : testFunction(p),
+    pos : 0 < r,
+    far : within(r, n => p(Succ(n))),
+) : integral(p(1), 0, r, -p(0)(0)) by {
+    have slope : derivative(p(0), p(1)) by { exact h.left(0) }
+    have next : derivative(p(1), p(2)) by { exact h.left(1) }
+    have q := fundamental(p(0), p(1), 0, r)(slope, derivativeContinuous(p(1), p(2))(next), pos)
+    have z := alsoZero(p, r)(
+        h,
+        pos,
+        by { intro x away; exact far(0)(x)(away) },
+    )
+    have e : p(0)(r) - p(0)(0) = -p(0)(0) by { arith }
+    rw [e] at q
+    exact q
+}
+
+/// The slope of the unit step is the point mass at 0.
+public theorem stepSlope(
+    p : Nat -> Real -> Real,
+    h : testFunction(p),
+) : distributionSlope(q => unitStep(q), p) = pointMass(0, p) by {
+    have some : exists s : Real, forall r : Real, 0 < r ->
+        within(r, n => p(Succ(n))) -> integral(p(1), 0, r, s) by {
+            exists -p(0)(0)
+            intro r pos far
+            exact stepIntegral(p, r)(h, pos, far)
+        }
+    have found := chosen(some)
+    let (s, (r, (pos, far))) := h
+    have shifted : within(r, n => p(Succ(n))) by { intro n x away; exact far(Succ(n))(x)(away) }
+    have one := found(r)(pos)(shifted)
+    have two := stepIntegral(p, r)(h, pos, shifted)
+    have same := integralUnique(p(1), 0, r, unitStep(n => p(Succ(n))), -p(0)(0))(one, two)
+    rw [distributionSlope, pointMass, same]
+    algebra
+}

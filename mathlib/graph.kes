@@ -1,0 +1,625 @@
+// Graphs: reaching one vertex from another, and a search that finds what can be reached.
+
+import finite.{member}
+
+/// A type whose equality a program can test.
+public trait Vertex {
+    has Copy
+    static function same(a b : Self) : Bool
+    theorem sameEqual(a b : Self) : Self.same(a, b) = true iff a = b
+}
+
+public function size[V](xs : List[V]) : Nat = match xs { [] => 0, [_, ..rest] => 1 + size(rest) }
+/// What `pick` found: a vertex and the list without it.
+public enum Picked[V] { Missing, Taken(vertex : V, left : List[V]) }
+
+public function pick[V : Vertex](v : V, xs : List[V]) : Picked[V] = match xs {
+    [] => Missing,
+    [x, ..rest] => if V.same(x, v) { Taken(x, rest) } else {
+        match pick(v, rest) { Missing => Missing, Taken(y, left) => Taken(y, [x, ..left]) }
+    },
+}
+
+public function weight[V : Vertex](next : V -> List[V], open : List[V]) : Nat =
+    match open { [] => 0, [v, ..rest] => 1 + size(next(v)) + weight(next, rest) }
+
+public theorem sizeJoin[V](a b : List[V]) : size(a + b) = size(a) + size(b) by {
+    induction a {
+        [] => { rfl }[x, ..rest] ih => { auto }
+    }
+}
+
+public theorem pickWeight[V : Vertex](
+    next : V -> List[V],
+    v x : V,
+    xs : List[V],
+) : forall left : List[V], pick(v, xs) =
+    Taken(x, left) -> weight(next, left) + 1 + size(next(x)) = weight(next, xs) by {
+        induction xs {
+            [] => { intro left h; contradiction }
+            [y, ..rest] ih => {
+                intro left h
+                rw [pick] at h
+                byCases e : V.same(y, v)
+                {
+                    rw [e] at h
+                    cases h
+                    auto
+                }
+                rw [e] at h
+                cases p : pick(v, rest) {
+                    Missing => { rw [p] at h; auto }
+                    Taken(z, more) => {
+                        rw [p] at h
+                        cases h
+                        have k := ih(more)(p)
+                        arith
+                    }
+                }
+            }
+        }
+    }
+
+public function explore[V : Vertex](
+    next : V -> List[V],
+    open stack seen : List[V],
+) : List[V] decreases weight(next, open) + size(stack) = match stack {
+    [] => seen,
+    [v, ..rest] =>
+        match pick(v, open) {
+            Taken(x, left) => explore(next, left, next(x) + rest, [x, ..seen]),
+            Missing => explore(next, open, rest, seen),
+        },
+}
+
+/// Whether steps of `edge` lead from `a` to `b`: `b` is in each set that holds `a` and
+/// keeps every step.
+public function reaches[V](edge : (V, V) -> Prop, a b : V) : Prop =
+    forall S : Set[V], a ∈ S -> (forall u v : V, u ∈ S -> edge(u, v) -> v ∈ S) -> b ∈ S
+
+public theorem reachesSelf[V](edge : (V, V) -> Prop, a : V) : reaches(edge, a, a) by {
+    intro S here keeps
+    exact here
+}
+
+public theorem reachesStep[V](
+    edge : (V, V) -> Prop,
+    a b c : V,
+    h : reaches(edge, a, b),
+    i : edge(b, c),
+) : reaches(edge, a, c) by {
+    intro S here keeps
+    exact keeps(b)(c)(h(S)(here)(keeps))(i)
+}
+
+public theorem reachesOn[V](
+    edge : (V, V) -> Prop,
+    a b c : V,
+    h : reaches(edge, a, b),
+    i : reaches(edge, b, c),
+) : reaches(edge, a, c) by {
+    intro S here keeps
+    exact i(S)(h(S)(here)(keeps))(keeps)
+}
+
+public theorem reachesFirst[V](
+    edge : (V, V) -> Prop,
+    a b c : V,
+    h : edge(a, b),
+    i : reaches(edge, b, c),
+) : reaches(edge, a, c) by {
+    intro S here keeps
+    exact i(S)(keeps(a)(b)(here)(h))(keeps)
+}
+
+public theorem reachesBack[V](
+    edge : (V, V) -> Prop,
+    a b : V,
+    h : reaches(edge, a, b),
+    swap : forall u v : V, edge(u, v) -> edge(v, u),
+) : reaches(edge, b, a) by {
+    have all := h({ x : V | reaches(edge, x, a) })
+    have p := all(reachesSelf(edge, a))(
+        by { intro u v hu e; exact reachesFirst(edge, v, u, a)(swap(u)(v)(e), hu) },
+    )
+    exact p
+}
+
+public theorem memberJoin[V](
+    x : V,
+    a b : List[V],
+) : member(x, a + b) iff member(x, a) or member(x, b) by {
+    induction a {
+        [] => { auto }
+        [y, ..rest] ih => { auto }
+    }
+}
+
+/// `pick` takes out the vertex it was asked for, and no other.
+public theorem pickFinds[V : Vertex](
+    v : V,
+    xs : List[V],
+) : forall x : V, forall left : List[V], pick(v, xs) =
+    Taken(x, left) -> x = v and (forall y : V, member(y, xs) iff y = x or member(y, left)) by {
+        induction xs {
+            [] => { intro x left h; contradiction }
+            [y, ..rest] ih => {
+                intro x left h
+                rw [pick] at h
+                byCases e : V.same(y, v)
+                {
+                    rw [e] at h
+                    cases h
+                    let (there, _) := V.sameEqual(x, v)
+                    constructor
+                    { exact there(e) }
+                    intro z
+                    auto
+                }
+                rw [e] at h
+                cases p : pick(v, rest) {
+                    Missing => { rw [p] at h; contradiction }
+                    Taken(z, more) => {
+                        rw [p] at h
+                        cases h
+                        let (one, two) := ih(x)(more)(p)
+                        constructor
+                        { exact one }
+                        intro w
+                        have k := two(w)
+                        auto
+                    }
+                }
+            }
+        }
+    }
+
+public theorem pickMisses[V : Vertex](
+    v : V,
+    xs : List[V],
+) : pick(v, xs) = Missing -> not member(v, xs) by {
+    induction xs {
+        [] => { intro h; auto }
+        [y, ..rest] ih => {
+            intro h
+            rw [pick] at h
+            byCases e : V.same(y, v)
+            { rw [e] at h; contradiction }
+            rw [e] at h
+            let (_, back) := V.sameEqual(y, v)
+            have apart : not (v = y) by {
+                intro same
+                have yes := back(
+                    by { rw [same]; rfl },
+                )
+                rw [yes] at e
+                contradiction
+            }
+            cases p : pick(v, rest) {
+                Missing => { have out := ih(p); auto }
+                Taken(z, more) => { rw [p] at h; contradiction }
+            }
+        }
+    }
+}
+
+/// The search stays inside each set that holds its start and keeps every step.
+public theorem exploreStays[V : Vertex](
+    next : V -> List[V],
+    S : Set[V],
+    keeps : forall u v : V, u ∈ S -> member(v, next(u)) -> v ∈ S,
+    n : Nat,
+) : forall open stack seen : List[V], weight(next, open) + size(stack) < n ->
+    (forall x : V, member(x, stack) -> x ∈ S) ->
+    (forall x : V, member(x, seen) -> x ∈ S) ->
+    forall w : V, member(w, explore(next, open, stack, seen)) -> w ∈ S by {
+        induction n {
+            Zero => { intro open stack seen small; exfalso; arith }
+            Succ(k) ih => {
+                intro open stack seen small inStack inSeen w found
+                rw [explore] at found
+                cases stack {
+                    [] => { exact inSeen(w)(found) }
+                    [v, ..rest] => {
+                        cases p : pick(v, open) {
+                            Missing => {
+                                rw [p] at found
+                                have fewer : weight(next, open) + size(rest) < k by {
+                                    rw [size] at small; arith
+                                }
+                                have fine : forall x : V, member(x, rest) -> x ∈ S by {
+                                    intro x h; exact inStack(x)(Right(h))
+                                }
+                                exact ih(open)(rest)(seen)(fewer)(fine)(inSeen)(w)(found)
+                            }
+                            Taken(x, left) => {
+                                rw [p] at found
+                                let (same, _) := pickFinds(v, open)(x)(left)(p)
+                                have here : x ∈ S by { rw [same]; exact inStack(v)(Left(rfl)) }
+                                have less := pickWeight(next, v, x, open)(left)(p)
+                                have sum := sizeJoin(next(x), rest)
+                                have fewer : weight(next, left) + size(next(x) + rest) < k by {
+                                    rw [size] at small; arith
+                                }
+                                have fine : forall y : V, member(y, next(x) + rest) -> y ∈ S by {
+                                    intro y h
+                                    let (split, _) := memberJoin(y, next(x), rest)
+                                    have sides := split(h)
+                                    cases sides {
+                                        Left(a) => { exact keeps(x)(y)(here)(a) }
+                                        Right(b) => { exact inStack(y)(Right(b)) }
+                                    }
+                                }
+                                have known : forall y : V, member(y, [x, ..seen]) -> y ∈ S by {
+                                    intro y h
+                                    cases h {
+                                        Left(a) => { rw [a]; exact here }
+                                        Right(b) => { exact inSeen(y)(b) }
+                                    }
+                                }
+                                exact ih(left)(next(x) + rest)([x, ..seen])(fewer)(fine)(known)(w)(
+                                    found,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+/// The search finds what it has seen, what waits, and every step from what it finds, as
+/// long as each vertex of `S` is still open or seen.
+public theorem exploreFinds[V : Vertex](
+    next : V -> List[V],
+    S : Set[V],
+    keeps : forall u v : V, u ∈ S -> member(v, next(u)) -> v ∈ S,
+    n : Nat,
+) : forall open stack seen : List[V], weight(next, open) + size(stack) < n ->
+    (forall x : V, member(x, stack) -> x ∈ S) ->
+    (forall x : V, x ∈ S -> member(x, open) or member(x, seen)) ->
+    (forall u v : V, member(u, seen) -> member(v, next(u)) -> member(v, seen) or member(v, stack)) ->
+    (
+        forall x : V, member(x, seen) or member(x, stack) ->
+            member(x, explore(next, open, stack, seen))
+    ) and
+        (
+            forall u v : V, member(u, explore(next, open, stack, seen)) ->
+                member(v, next(u)) -> member(v, explore(next, open, stack, seen))
+        ) by {
+            induction n {
+                Zero => { intro open stack seen small; exfalso; arith }
+                Succ(k) ih => {
+                    intro open stack seen small inStack known steps
+                    rw [explore]
+                    cases stack {
+                        [] => {
+                            constructor
+                            {
+                                intro x h
+                                cases h {
+                                    Left(a) => { exact a }
+                                    Right(b) => { contradiction }
+                                }
+                            }
+                            intro u v hu hv
+                            have sides := steps(u)(v)(hu)(hv)
+                            cases sides {
+                                Left(a) => { exact a }
+                                Right(b) => { contradiction }
+                            }
+                        }
+                        [v, ..rest] => {
+                            cases p : pick(v, open) {
+                                Missing => {
+                                    rw [p]
+                                    have seenV : member(v, seen) by {
+                                        have sides := known(v)(inStack(v)(Left(rfl)))
+                                        cases sides {
+                                            Left(a) => { exfalso; exact pickMisses(v, open)(p)(a) }
+                                            Right(b) => { exact b }
+                                        }
+                                    }
+                                    have fewer : weight(next, open) + size(rest) < k by {
+                                        rw [size] at small; arith
+                                    }
+                                    have fine : forall x : V, member(x, rest) -> x ∈ S by {
+                                        intro x h; exact inStack(x)(Right(h))
+                                    }
+                                    have on : forall u w : V, member(u, seen) ->
+                                        member(w, next(u)) -> member(w, seen) or member(w, rest) by {
+                                            intro u w hu hw
+                                            have sides := steps(u)(w)(hu)(hw)
+                                            cases sides {
+                                                Left(a) => { left; exact a }
+                                                Right(b) => {
+                                                    cases b {
+                                                        Left(c) => { left; rw [c]; exact seenV }
+                                                        Right(d) => { right; exact d }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    let (finds, closed) :=
+                                        ih(open)(rest)(seen)(fewer)(fine)(known)(on)
+                                    constructor
+                                    {
+                                        intro x h
+                                        cases h {
+                                            Left(a) => { exact finds(x)(Left(a)) }
+                                            Right(b) => {
+                                                cases b {
+                                                    Left(c) => {
+                                                        rw [c]; exact finds(v)(Left(seenV))
+                                                    }
+                                                    Right(d) => { exact finds(x)(Right(d)) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    exact closed
+                                }
+                                Taken(x, left) => {
+                                    rw [p]
+                                    let (same, whole) := pickFinds(v, open)(x)(left)(p)
+                                    have here : x ∈ S by { rw [same]; exact inStack(v)(Left(rfl)) }
+                                    have less := pickWeight(next, v, x, open)(left)(p)
+                                    have sum := sizeJoin(next(x), rest)
+                                    have fewer : weight(next, left) + size(next(x) + rest) < k by {
+                                        rw [size] at small; arith
+                                    }
+                                    have fine : forall y : V, member(y, next(x) + rest) -> y ∈ S by {
+                                        intro y h
+                                        let (split, _) := memberJoin(y, next(x), rest)
+                                        have sides := split(h)
+                                        cases sides {
+                                            Left(a) => { exact keeps(x)(y)(here)(a) }
+                                            Right(b) => { exact inStack(y)(Right(b)) }
+                                        }
+                                    }
+                                    have now : forall y : V, y ∈ S ->
+                                        member(y, left) or member(y, [x, ..seen]) by {
+                                            intro y h
+                                            have sides := known(y)(h)
+                                            cases sides {
+                                                Left(a) => {
+                                                    let (split, _) := whole(y)
+                                                    have parts := split(a)
+                                                    cases parts {
+                                                        Left(c) => { right; left; exact c }
+                                                        Right(d) => { left; exact d }
+                                                    }
+                                                }
+                                                Right(b) => { right; right; exact b }
+                                            }
+                                        }
+                                    have on : forall u w : V, member(u, [x, ..seen]) ->
+                                        member(w, next(u)) ->
+                                        member(w, [x, ..seen]) or member(w, next(x) + rest) by {
+                                            intro u w hu hw
+                                            let (_, joined) := memberJoin(w, next(x), rest)
+                                            cases hu {
+                                                Left(a) => {
+                                                    right
+                                                    rw [a] at hw
+                                                    exact joined(Left(hw))
+                                                }
+                                                Right(b) => {
+                                                    have sides := steps(u)(w)(b)(hw)
+                                                    cases sides {
+                                                        Left(c) => { left; right; exact c }
+                                                        Right(d) => {
+                                                            cases d {
+                                                                Left(e) => {
+                                                                    left; left; rw [e, same]; rfl
+                                                                }
+                                                                Right(f) => {
+                                                                    right; exact joined(Right(f))
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    let (finds, closed) :=
+                                        ih(left)(next(x) + rest)([x, ..seen])(fewer)(fine)(now)(on)
+                                    constructor
+                                    {
+                                        intro y h
+                                        cases h {
+                                            Left(a) => { exact finds(y)(Left(Right(a))) }
+                                            Right(b) => {
+                                                cases b {
+                                                    Left(c) => {
+                                                        exact finds(y)(
+                                                            Left(
+                                                                Left(
+                                                                    by { rw [c, same]; rfl },
+                                                                ),
+                                                            ),
+                                                        )
+                                                    }
+                                                    Right(d) => {
+                                                        let (_, joined) :=
+                                                            memberJoin(y, next(x), rest)
+                                                        exact finds(y)(Right(joined(Right(d))))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    exact closed
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+/// The vertices that steps lead to from `start`, where `all` lists the graph.
+public function visited[V : Vertex](next : V -> List[V], all : List[V], start : V) : List[V] =
+    explore(next, all, [start], [])
+
+/// The search returns the vertices that can be reached, and no others.
+public theorem visitedReaches[V : Vertex](
+    next : V -> List[V],
+    all : List[V],
+    start w : V,
+    here : member(start, all),
+    inside : forall u v : V, member(u, all) -> member(v, next(u)) -> member(v, all),
+) : member(w, visited(next, all, start)) iff reaches((a, b) => member(b, next(a)), start, w) by {
+    rw [visited]
+    constructor
+    {
+        intro found
+        have keeps : forall u v : V, u ∈
+                { x : V | reaches((a, b) => member(b, next(a)), start, x) } ->
+            member(v, next(u)) -> v ∈ { x : V | reaches((a, b) => member(b, next(a)), start, x) } by {
+                intro u v hu hv
+                exact reachesStep((a, b) => member(b, next(a)), start, u, v)(hu, hv)
+            }
+        have first : forall x : V, member(x, [start]) ->
+            x ∈ { x : V | reaches((a, b) => member(b, next(a)), start, x) } by {
+                intro x h
+                cases h {
+                    Left(a) => { rw [a]; exact reachesSelf((a, b) => member(b, next(a)), start) }
+                    Right(b) => { contradiction }
+                }
+            }
+        have none : forall x : V, member(x, []) ->
+            x ∈ { x : V | reaches((a, b) => member(b, next(a)), start, x) } by {
+                intro x h; contradiction
+            }
+        have enough : weight(next, all) + size([start]) < weight(next, all) + size([start]) + 1 by {
+            arith
+        }
+        exact exploreStays(
+            next,
+            { x : V | reaches((a, b) => member(b, next(a)), start, x) },
+            weight(next, all) + size([start]) + 1,
+        )(keeps)(all)([start])([])(enough)(first)(none)(w)(found)
+    }
+    intro path
+    have first : forall x : V, member(x, [start]) -> x ∈ { x : V | member(x, all) } by {
+        intro x h
+        cases h {
+            Left(a) => { rw [a]; exact here }
+            Right(b) => { contradiction }
+        }
+    }
+    have open : forall x : V, x ∈ { x : V | member(x, all) } -> member(x, all) or member(x, []) by {
+        intro x h; left; exact h
+    }
+    have steps : forall u v : V, member(u, []) ->
+        member(v, next(u)) -> member(v, []) or member(v, [start]) by {
+            intro u v h i; contradiction
+        }
+    have enough : weight(next, all) + size([start]) < weight(next, all) + size([start]) + 1 by {
+        arith
+    }
+    let (finds, closed) :=
+        exploreFinds(next, { x : V | member(x, all) }, weight(next, all) + size([start]) + 1)(
+            inside,
+        )(all)([start])([])(enough)(first)(open)(steps)
+    exact path({ x : V | member(x, explore(next, all, [start], [])) })(
+        finds(start)(Right(Left(rfl))),
+    )(closed)
+}
+
+/// Whether the list has the vertex, as a program tests it.
+public function holds[V : Vertex](v : V, xs : List[V]) : Bool =
+    match xs { [] => false, [x, ..rest] => V.same(v, x) || holds(v, rest) }
+
+public theorem holdsMember[V : Vertex](
+    v : V,
+    xs : List[V],
+) : holds(v, xs) = true iff member(v, xs) by {
+    induction xs {
+        [] => { auto }
+        [x, ..rest] ih => {
+            have law := V.sameEqual(v, x)
+            byCases e : V.same(v, x)
+            {
+                have same : v = x by { let (there, _) := law; exact there(e) }
+                constructor
+                { intro h; left; exact same }
+                intro h
+                rw [holds, e]
+                rfl
+            }
+            have apart : not (v = x) by {
+                intro same
+                let (_, back) := law
+                have yes := back(same)
+                rw [yes] at e
+                contradiction
+            }
+            rw [holds, e]
+            constructor
+            {
+                intro h
+                right
+                let (there, _) := ih
+                exact there(h)
+            }
+            intro h
+            cases h {
+                Left(a) => { exfalso; exact apart(a) }
+                Right(b) => { let (_, back) := ih; exact back(b) }
+            }
+        }
+    }
+}
+
+/// Whether steps lead from `a` to `b`, as a program that always answers.
+public function canReach[V : Vertex](next : V -> List[V], all : List[V], a b : V) : Bool =
+    holds(b, visited(next, all, a))
+
+public theorem canReachDecides[V : Vertex](
+    next : V -> List[V],
+    all : List[V],
+    a b : V,
+    here : member(a, all),
+    inside : forall u v : V, member(u, all) -> member(v, next(u)) -> member(v, all),
+) : canReach(next, all, a, b) = true iff reaches((u, v) => member(v, next(u)), a, b) by {
+    rw [canReach]
+    let (listed, found) := holdsMember(b, visited(next, all, a))
+    let (there, back) := visitedReaches(next, all, a, b)(here, inside)
+    constructor
+    { intro h; exact there(listed(h)) }
+    intro h
+    exact found(back(h))
+}
+
+/// No edge joins two vertices of the set.
+public function independent[V](edge : (V, V) -> Prop, S : Set[V]) : Prop =
+    forall u v : V, u ∈ S -> v ∈ S -> not edge(u, v)
+
+/// Each edge has an end in the set.
+public function covers[V](edge : (V, V) -> Prop, S : Set[V]) : Prop =
+    forall u v : V, edge(u, v) -> u ∈ S or v ∈ S
+
+/// A set covers the edges exactly when nothing outside it is joined.
+public theorem coverIndependent[V](
+    edge : (V, V) -> Prop,
+    S : Set[V],
+) : covers(edge, S) iff independent(edge, Sᶜ) by {
+    constructor
+    {
+        intro h u v hu hv e
+        have sides := h(u)(v)(e)
+        cases sides {
+            Left(a) => { exact hu(a) }
+            Right(b) => { exact hv(b) }
+        }
+    }
+    intro h u v e
+    byCases a : u ∈ S
+    { left; exact a }
+    byCases b : v ∈ S
+    { right; exact b }
+    exfalso
+    exact h(u)(v)(a)(b)(e)
+}

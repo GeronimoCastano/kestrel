@@ -1,0 +1,233 @@
+// Greedy colouring: each vertex takes the first colour that no neighbour has yet.
+
+import finite.{distinct, member}
+import graph.{Vertex, size}
+
+public function hasColour(n : Nat, cs : List[Nat]) : Bool =
+    match cs { [] => false, [c, ..rest] => c == n || hasColour(n, rest) }
+
+public function without(n : Nat, cs : List[Nat]) : List[Nat] = match cs {
+    [] => [],
+    [c, ..rest] => if c == n { without(n, rest) } else { [c, ..without(n, rest)] },
+}
+
+public theorem withoutAtMost(n : Nat, cs : List[Nat]) : size(without(n, cs)) <= size(cs) by {
+    induction cs {
+        [] => { auto }[c, ..rest] ih => { auto }
+    }
+}
+
+public theorem withoutLess(
+    n : Nat,
+    cs : List[Nat],
+) : hasColour(n, cs) = true -> size(without(n, cs)) < size(cs) by {
+    induction cs {
+        [] => { intro h; contradiction }
+        [c, ..rest] ih => {
+            intro h
+            have most := withoutAtMost(n, rest)
+            byCases e : c == n
+            { rw [without, e]; arith }
+            rw [hasColour, e] at h
+            have k := ih(h)
+            rw [without, e]
+            arith
+        }
+    }
+}
+
+public theorem withoutKeeps(
+    n m : Nat,
+    cs : List[Nat],
+    h : m != n,
+) : hasColour(m, without(n, cs)) = hasColour(m, cs) by {
+    induction cs {
+        [] => { auto }[c, ..rest] ih => { auto }
+    }
+}
+/// The first colour from `n` on that the list lacks.
+public function firstFree(n : Nat, cs : List[Nat]) : Nat decreases size(cs) = if hasColour(n, cs) {
+    firstFree(n + 1, without(n, cs))
+} else { n }
+
+/// `firstFree` gives a colour that the list lacks, at most `n` and one for each entry.
+public theorem firstFreeFits(
+    k : Nat,
+) : forall n : Nat, forall cs : List[Nat], size(cs) < k -> hasColour(firstFree(n, cs), cs) =
+    false and (n <= firstFree(n, cs) and firstFree(n, cs) <= n + size(cs)) by {
+        induction k {
+            Zero => { intro n cs small; exfalso; arith }
+            Succ(j) ih => {
+                intro n cs small
+                rw [firstFree]
+                byCases e : hasColour(n, cs)
+                {
+                    rw [e]
+                    have less := withoutLess(n, cs)(e)
+                    have fewer : size(without(n, cs)) < j by { arith }
+                    let (free, (low, high)) := ih(n + 1)(without(n, cs))(fewer)
+                    have apart : firstFree(n + 1, without(n, cs)) != n by { arith }
+                    have same := withoutKeeps(n, firstFree(n + 1, without(n, cs)), cs)(apart)
+                    constructor
+                    { rw [← same]; exact free }
+                    constructor
+                    { arith }
+                    arith
+                }
+                rw [e]
+                constructor
+                { rfl }
+                constructor
+                { arith }
+                arith
+            }
+        }
+    }
+
+/// The colours given so far.
+public enum Painted[V] { Blank, Mark(vertex : V, colour : Nat, rest : Painted[V]) }
+
+/// The colour of a vertex, or 0 when it has none yet.
+public function colourOf[V : Vertex](v : V, p : Painted[V]) : Nat = match p {
+    Blank => 0,
+    Mark(x, c, rest) => if V.same(v, x) { c } else { colourOf(v, rest) },
+}
+
+public function coloursOf[V : Vertex](vs : List[V], p : Painted[V]) : List[Nat] =
+    match vs { [] => [], [v, ..rest] => [colourOf(v, p), ..coloursOf(rest, p)] }
+
+/// Colours the vertices of `order`, the last one first.
+public function paint[V : Vertex](next : V -> List[V], order : List[V]) : Painted[V] =
+    match order {
+        [] => Blank,
+        [v, ..rest] =>
+            Mark(v, firstFree(0, coloursOf(next(v), paint(next, rest))), paint(next, rest)),
+    }
+
+public theorem coloursCount[V : Vertex](
+    vs : List[V],
+    p : Painted[V],
+) : size(coloursOf(vs, p)) = size(vs) by {
+    induction vs {
+        [] => { rfl }[v, ..rest] ih => { auto }
+    }
+}
+
+public theorem coloursHave[V : Vertex](
+    u : V,
+    vs : List[V],
+    p : Painted[V],
+) : member(u, vs) -> hasColour(colourOf(u, p), coloursOf(vs, p)) = true by {
+    induction vs {
+        [] => { intro h; contradiction }
+        [v, ..rest] ih => {
+            intro h
+            rw [coloursOf, hasColour]
+            cases h {
+                Left(a) => { rw [a]; auto }
+                Right(b) => { have k := ih(b); rw [k]; auto }
+            }
+        }
+    }
+}
+
+/// No vertex gets a colour above its number of neighbours, so one more than the largest
+/// number of neighbours is enough.
+public theorem paintFew[V : Vertex](
+    next : V -> List[V],
+    most : Nat,
+    order : List[V],
+    few : forall v : V, size(next(v)) <= most,
+) : forall v : V, colourOf(v, paint(next, order)) <= most by {
+    induction order {
+        [] => { intro v; auto }
+        [x, ..rest] ih => {
+            intro v
+            rw [paint, colourOf]
+            byCases e : V.same(v, x)
+            {
+                rw [e]
+                let (_, (_, high)) :=
+                    firstFreeFits(size(coloursOf(next(x), paint(next, rest))) + 1)(0)(
+                        coloursOf(next(x), paint(next, rest)),
+                    )(
+                        by { arith },
+                    )
+                have count := coloursCount(next(x), paint(next, rest))
+                have bound := few(x)
+                arith
+            }
+            rw [e]
+            exact ih(v)
+        }
+    }
+}
+
+/// Two neighbours never share a colour.
+public theorem paintProper[V : Vertex](
+    next : V -> List[V],
+    both : forall u v : V, member(v, next(u)) -> member(u, next(v)),
+    order : List[V],
+) : distinct(order) ->
+    forall u v : V, member(u, order) ->
+    member(v, order) ->
+    member(v, next(u)) ->
+    u != v -> colourOf(u, paint(next, order)) != colourOf(v, paint(next, order)) by {
+        induction order {
+            [] => { intro d u v hu; contradiction }
+            [x, ..rest] ih => {
+                intro d u v hu hv e apart
+                let (fresh, d2) := d
+                let (free, _) :=
+                    firstFreeFits(size(coloursOf(next(x), paint(next, rest))) + 1)(0)(
+                        coloursOf(next(x), paint(next, rest)),
+                    )(
+                        by { arith },
+                    )
+                let (sameU, backU) := V.sameEqual(u, x)
+                let (sameV, backV) := V.sameEqual(v, x)
+                rw [paint, colourOf, colourOf]
+                byCases a : V.same(u, x)
+                {
+                    have ux := sameU(a)
+                    byCases b : V.same(v, x)
+                    {
+                        exfalso; have vx := sameV(b); exact apart(
+                            by { rw [ux, vx]; rfl },
+                        )
+                    }
+                    rw [a, b]
+                    intro clash
+                    rw [ux] at e
+                    have used := coloursHave(v, next(x), paint(next, rest))(e)
+                    rw [← clash, free] at used
+                    contradiction
+                }
+                byCases b : V.same(v, x)
+                {
+                    have vx := sameV(b)
+                    rw [a, b]
+                    intro clash
+                    have turned := both(u)(v)(e)
+                    rw [vx] at turned
+                    have used := coloursHave(u, next(x), paint(next, rest))(turned)
+                    rw [clash, free] at used
+                    contradiction
+                }
+                rw [a, b]
+                have inU : member(u, rest) by {
+                    cases hu {
+                        Left(p) => { exfalso; have yes := backU(p); rw [yes] at a; contradiction }
+                        Right(q) => { exact q }
+                    }
+                }
+                have inV : member(v, rest) by {
+                    cases hv {
+                        Left(p) => { exfalso; have yes := backV(p); rw [yes] at b; contradiction }
+                        Right(q) => { exact q }
+                    }
+                }
+                exact ih(d2)(u)(v)(inU)(inV)(e)(apart)
+            }
+        }
+    }

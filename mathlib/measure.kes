@@ -1,0 +1,799 @@
+// Finite measures: families of sets closed under countable unions, and sizes that add up
+// over countably many sets without a common point.
+
+import limits.{constantLimit, converges, limitAtMost, limitUnique, sameLimit, subsequenceLimit}
+import sequences.{stepsGrow}
+import series.{partial, partialNext, partialPositive, partialSplit, sums}
+import std.real.{Real}
+import topology.{outside, preimage, shared}
+
+/// The points of the sets of a sequence.
+public function unionAll[X](A : Nat -> Set[X]) : Set[X] = { x : X | exists n : Nat, x ∈ A(n) }
+
+/// No point is in two sets of the sequence.
+public function apart[X](A : Nat -> Set[X]) : Prop =
+    forall m n : Nat, not (m = n) -> forall x : X, x ∈ A(m) -> not (x ∈ A(n))
+
+/// A family of sets that holds the whole space, the outside of each of its sets and the
+/// union of each sequence in it.
+public function sigmaAlgebra[X](S : Set[Set[X]]) : Prop =
+    { x : X | true } ∈ S and (forall A : Set[X], A ∈ S -> outside(A) ∈ S) and forall A : Nat ->
+        Set[X], (forall n : Nat, A(n) ∈ S) -> unionAll(A) ∈ S
+
+/// A finite measure on the sets of `S`.
+public function measure[X](S : Set[Set[X]], mu : Set[X] -> Real) : Prop =
+    sigmaAlgebra(S) and (forall A : Set[X], A ∈ S -> 0 <= mu(A)) and mu({ x : X | false }) =
+    0 and forall A : Nat ->
+        Set[X], (forall n : Nat, A(n) ∈ S) -> apart(A) -> sums(n => mu(A(n)), mu(unionAll(A)))
+
+/// `A`, then `B`, then the empty set.
+function inTurn[X](A B : Set[X], n : Nat) : Set[X] = match n {
+    Zero => A,
+    Succ(k) => match k {
+        Zero => B,
+        Succ(j) => { x : X | false },
+    },
+}
+
+theorem inTurnUnion[X](A B : Set[X]) : unionAll(n => inTurn(A, B, n)) = A ∪ B by {
+    ext x
+    constructor
+    {
+        intro h
+        let (n, hn) := h
+        cases n {
+            Zero => { left; exact hn }
+            Succ(k) => {
+                cases k {
+                    Zero => { right; exact hn } Succ(j) => { exfalso; exact hn }
+                }
+            }
+        }
+    }
+    intro h
+    cases h {
+        Left(a) => { exists 0; exact a }
+        Right(b) => { exists 1; exact b }
+    }
+}
+
+public theorem noneMeasurable[X](S : Set[Set[X]], h : sigmaAlgebra(S)) : { x : X | false } ∈ S by {
+    let ((whole, outer), unions) := h
+    have p := outer({ x : X | true })(whole)
+    have same : outside({ x : X | true }) = { x : X | false } by {
+        ext x
+        constructor
+        {
+            intro no
+            have all : x ∈ { y : X | true } by {
+                have t : true by { trivial }; exact t
+            }
+            exact no(all)
+        }
+        intro bad
+        exfalso
+        exact bad
+    }
+    rw [same] at p
+    exact p
+}
+
+public theorem unionMeasurable[X](
+    S : Set[Set[X]],
+    A B : Set[X],
+    h : sigmaAlgebra(S),
+    a : A ∈ S,
+    b : B ∈ S,
+) : A ∪ B ∈ S by {
+    have none := noneMeasurable(S)(h)
+    let ((whole, outer), unions) := h
+    rw [← inTurnUnion(A, B)]
+    apply unions
+    intro n
+    cases n {
+        Zero => { exact a }
+        Succ(k) => {
+            cases k {
+                Zero => { exact b } Succ(j) => { exact none }
+            }
+        }
+    }
+}
+
+theorem outsideTwice[X](A : Set[X]) : outside(outside(A)) = A by {
+    ext x
+    constructor
+    { intro h; byContra no; exact h(no) }
+    intro h no
+    exact no(h)
+}
+
+public theorem sharedMeasurable[X](
+    S : Set[Set[X]],
+    A B : Set[X],
+    h : sigmaAlgebra(S),
+    a : A ∈ S,
+    b : B ∈ S,
+) : shared(A, B) ∈ S by {
+    have whole : sigmaAlgebra(S) := h
+    let ((all, outer), unions) := h
+    have p :=
+        outer(outside(A) ∪ outside(B))(
+            unionMeasurable(S, outside(A), outside(B))(whole, outer(A)(a), outer(B)(b)),
+        )
+    have same : outside(outside(A) ∪ outside(B)) = shared(A, B) by {
+        ext x
+        constructor
+        {
+            intro no
+            constructor
+            { byContra out; apply no; left; exact out }
+            byContra out
+            apply no
+            right
+            exact out
+        }
+        intro both either
+        cases either {
+            Left(l) => { exact l(both.left) }
+            Right(r) => { exact r(both.right) }
+        }
+    }
+    rw [same] at p
+    exact p
+}
+
+/// The points of `A` outside `B`.
+public function minus[X](A B : Set[X]) : Set[X] = shared(A, outside(B))
+
+public theorem minusMeasurable[X](
+    S : Set[Set[X]],
+    A B : Set[X],
+    h : sigmaAlgebra(S),
+    a : A ∈ S,
+    b : B ∈ S,
+) : minus(A, B) ∈ S by {
+    have whole : sigmaAlgebra(S) := h
+    let ((all, outer), unions) := h
+    exact sharedMeasurable(S, A, outside(B))(whole, a, outer(B)(b))
+}
+
+/// The least such family that holds the sets of `F`.
+public function generated[X](F : Set[Set[X]]) : Set[Set[X]] = {
+    A : Set[X] | forall S : Set[Set[X]], sigmaAlgebra(S) -> F ⊆ S -> A ∈ S
+}
+
+public theorem generatedSigma[X](F : Set[Set[X]]) : sigmaAlgebra(generated(F)) by {
+    constructor
+    constructor
+    { intro S h inside; exact h.left.left }
+    { intro A ha S h inside; exact h.left.right(A)(ha(S)(h, inside)) }
+    intro A ha S h inside
+    apply h.right
+    intro n
+    exact ha(n)(S)(h, inside)
+}
+
+/// The preimage of each measurable set is measurable.
+public function measurable[X, Y](S : Set[Set[X]], T : Set[Set[Y]], f : X -> Y) : Prop =
+    forall B : Set[Y], B ∈ T -> preimage(f, B) ∈ S
+
+public theorem measurableCompose[X, Y, Z](
+    S : Set[Set[X]],
+    T : Set[Set[Y]],
+    U : Set[Set[Z]],
+    f : X -> Y,
+    g : Y -> Z,
+    h : measurable(S, T, f),
+    i : measurable(T, U, g),
+) : measurable(S, U, x => g(f(x))) by {
+    intro C open
+    have p := h(preimage(g, C))(i(C)(open))
+    exact p
+}
+
+/// It is enough to look at the sets that generate the family.
+public theorem measurableGenerated[X, Y](
+    S : Set[Set[X]],
+    F : Set[Set[Y]],
+    f : X -> Y,
+    h : sigmaAlgebra(S),
+    i : forall B : Set[Y], B ∈ F -> preimage(f, B) ∈ S,
+) : measurable(S, generated(F), f) by {
+    intro B hb
+    have back : sigmaAlgebra({ C : Set[Y] | preimage(f, C) ∈ S }) by {
+        let ((whole, outer), unions) := h
+        constructor
+        constructor
+        exact whole
+        { intro C hc; exact outer(preimage(f, C))(hc) }
+        intro C hc
+        exact unions(n => preimage(f, C(n)))(hc)
+    }
+    have p := hb({ C : Set[Y] | preimage(f, C) ∈ S })(back, i)
+    exact p
+}
+
+theorem restZero(
+    a : Nat -> Real,
+    h : forall k : Nat, a(k + 2) = 0,
+    n : Nat,
+) : partial(a, n + 2) = a(0) + a(1) by {
+    induction n {
+        Zero => {
+            rw [partialNext(a, 1), partialNext(a, 0)]
+            have p : partial(a, 0) = 0 by { rfl }
+            rw [p]
+            algebra
+        }
+        Succ(k) ih => {
+            have q : Succ(k) + 2 = Succ(k + 2) by { arith }
+            rw [q, partialNext(a, k + 2), ih, h(k)]
+            algebra
+        }
+    }
+}
+
+/// Two sets without a common point have the sum of their sizes together.
+public theorem measureUnion[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    A B : Set[X],
+    h : measure(S, mu),
+    a : A ∈ S,
+    b : B ∈ S,
+    i : forall x : X, x ∈ A -> not (x ∈ B),
+) : mu(A ∪ B) = mu(A) + mu(B) by {
+    let (((sigma, low), none), count) := h
+    have empty := noneMeasurable(S)(sigma)
+    have p := count(n => inTurn(A, B, n))(
+        by {
+            intro n
+            cases n {
+                Zero => { exact a }
+                Succ(k) => {
+                    cases k {
+                        Zero => { exact b } Succ(j) => { exact empty }
+                    }
+                }
+            }
+        },
+        by {
+            intro m n other x hm hn
+            cases m {
+                Zero => {
+                    cases n {
+                        Zero => {
+                            exact other(
+                                by { rfl },
+                            )
+                        }
+                        Succ(k) => {
+                            cases k {
+                                Zero => { exact i(x)(hm)(hn) } Succ(j) => { exact hn }
+                            }
+                        }
+                    }
+                }
+                Succ(l) => {
+                    cases l {
+                        Zero => {
+                            cases n {
+                                Zero => { exact i(x)(hn)(hm) }
+                                Succ(k) => {
+                                    cases k {
+                                        Zero => {
+                                            exact other(
+                                                by { rfl },
+                                            )
+                                        }
+                                        Succ(j) => { exact hn }
+                                    }
+                                }
+                            }
+                        }
+                        Succ(j) => { exact hm }
+                    }
+                }
+            }
+        },
+    )
+    rw [inTurnUnion(A, B)] at p
+    have q := subsequenceLimit(n => partial(k => mu(inTurn(A, B, k)), n), mu(A ∪ B), n => n + 2)(
+        p,
+        by { intro m n less; arith },
+    )
+    have r := constantLimit(n => partial(k => mu(inTurn(A, B, k)), n + 2), mu(A) + mu(B))(
+        by {
+            intro n
+            exact restZero(k => mu(inTurn(A, B, k)), n)(
+                by {
+                    intro k; have q : k + 2 = Succ(Succ(k)) by { arith }; rw [q]; exact none
+                },
+            )
+        },
+    )
+    exact limitUnique(n => partial(k => mu(inTurn(A, B, k)), n + 2), mu(A ∪ B), mu(A) + mu(B))(q, r)
+}
+
+/// A set splits into its points inside and outside another one.
+public theorem measureSplit[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    A B : Set[X],
+    h : measure(S, mu),
+    a : A ∈ S,
+    b : B ∈ S,
+) : mu(A) = mu(shared(A, B)) + mu(minus(A, B)) by {
+    have sigma := h.left.left.left
+    have p := measureUnion(S, mu, shared(A, B), minus(A, B))(
+        h,
+        sharedMeasurable(S, A, B)(sigma, a, b),
+        minusMeasurable(S, A, B)(sigma, a, b),
+        by { intro x one two; exact two.right(one.right) },
+    )
+    have same : shared(A, B) ∪ minus(A, B) = A by {
+        ext x
+        constructor
+        {
+            intro either; cases either {
+                Left(l) => { exact l.left } Right(r) => { exact r.left }
+            }
+        }
+        intro inside
+        byCases both : x ∈ B
+        { left; constructor; exact inside; exact both }
+        right
+        constructor
+        exact inside
+        exact both
+    }
+    rw [same] at p
+    exact p
+}
+
+/// A part is at most as large as the whole.
+public theorem measureGrows[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    A B : Set[X],
+    h : measure(S, mu),
+    a : A ∈ S,
+    b : B ∈ S,
+    i : A ⊆ B,
+) : mu(A) <= mu(B) by {
+    have sigma := h.left.left.left
+    have p := measureSplit(S, mu, B, A)(h, b, a)
+    have low := h.left.left.right(minus(B, A))(minusMeasurable(S, B, A)(sigma, b, a))
+    have same : shared(B, A) = A by {
+        ext x
+        constructor
+        { intro both; exact both.right }
+        intro inside
+        constructor
+        exact i(x)(inside)
+        exact inside
+    }
+    rw [same] at p
+    arith
+}
+
+public theorem measureMinus[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    A B : Set[X],
+    h : measure(S, mu),
+    a : A ∈ S,
+    b : B ∈ S,
+    i : B ⊆ A,
+) : mu(minus(A, B)) = mu(A) - mu(B) by {
+    have p := measureSplit(S, mu, A, B)(h, a, b)
+    have same : shared(A, B) = B by {
+        ext x
+        constructor
+        { intro both; exact both.right }
+        intro inside
+        constructor
+        exact i(x)(inside)
+        exact inside
+    }
+    rw [same] at p
+    arith
+}
+
+/// Counting the shared points once.
+public theorem measureBoth[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    A B : Set[X],
+    h : measure(S, mu),
+    a : A ∈ S,
+    b : B ∈ S,
+) : mu(A ∪ B) + mu(shared(A, B)) = mu(A) + mu(B) by {
+    have sigma := h.left.left.left
+    have p := measureUnion(S, mu, A, minus(B, A))(
+        h,
+        a,
+        minusMeasurable(S, B, A)(sigma, b, a),
+        by { intro x one two; exact two.right(one) },
+    )
+    have q := measureSplit(S, mu, B, A)(h, b, a)
+    have same : A ∪ minus(B, A) = A ∪ B by {
+        ext x
+        constructor
+        {
+            intro either
+            cases either {
+                Left(l) => { left; exact l } Right(r) => { right; exact r.left }
+            }
+        }
+        intro either
+        byCases inside : x ∈ A
+        { left; exact inside }
+        cases either {
+            Left(l) => { left; exact l }
+            Right(r) => { right; constructor; exact r; exact inside }
+        }
+    }
+    have turned : shared(B, A) = shared(A, B) by {
+        ext x
+        constructor
+        { intro both; constructor; exact both.right; exact both.left }
+        intro both
+        constructor
+        exact both.right
+        exact both.left
+    }
+    rw [same] at p
+    rw [turned] at q
+    arith
+}
+
+/// The points that the `n`th set of a sequence adds to the one before.
+function ring[X](A : Nat -> Set[X], n : Nat) : Set[X] =
+    match n { Zero => A(0), Succ(k) => minus(A(Succ(k)), A(k)) }
+
+theorem setsGrow[X](
+    A : Nat -> Set[X],
+    h : forall n : Nat, A(n) ⊆ A(Succ(n)),
+    m n : Nat,
+) : A(m) ⊆ A(m + n) by {
+    induction n {
+        Zero => {
+            have q : m + 0 = m by { arith }; rw [q]; intro x hx; exact hx
+        }
+        Succ(k) ih => {
+            intro x hx
+            have q : m + Succ(k) = Succ(m + k) by { arith }
+            rw [q]
+            exact h(m + k)(x)(ih(x)(hx))
+        }
+    }
+}
+
+theorem ringUnion[X](
+    A : Nat -> Set[X],
+    n : Nat,
+    x : X,
+) : x ∈ A(n) -> exists m : Nat, x ∈ ring(A, m) by {
+    induction n {
+        Zero => { intro h; exists 0; exact h }
+        Succ(k) ih => {
+            intro h
+            byCases before : x ∈ A(k)
+            { exact ih(before) }
+            exists Succ(k)
+            constructor
+            exact h
+            exact before
+        }
+    }
+}
+
+theorem ringInside[X](A : Nat -> Set[X], n : Nat) : ring(A, n) ⊆ A(n) by {
+    intro x
+    cases n {
+        Zero => { intro h; exact h } Succ(k) => { intro h; exact h.left }
+    }
+}
+
+theorem ringBefore[X](
+    A : Nat -> Set[X],
+    m n : Nat,
+    x : X,
+    h : forall k : Nat, A(k) ⊆ A(Succ(k)),
+    less : m < n,
+    i : x ∈ ring(A, m),
+) : not (x ∈ ring(A, n)) by {
+    intro j
+    have inside := ringInside(A, m)(x)(i)
+    cases n {
+        Zero => { arith }
+        Succ(k) => {
+            have gap : exists d : Nat, k = m + d by { exists k - m; arith }
+            let (d, hd) := gap
+            have up := setsGrow(A, m, d)(h)(x)(inside)
+            rw [← hd] at up
+            exact j.right(up)
+        }
+    }
+}
+
+/// The sizes of a growing sequence of sets go to the size of its union.
+public theorem measureUp[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    A : Nat -> Set[X],
+    h : measure(S, mu),
+    i : forall n : Nat, A(n) ∈ S,
+    up : forall n : Nat, A(n) ⊆ A(Succ(n)),
+) : converges(n => mu(A(n)), mu(unionAll(A))) by {
+    have whole : measure(S, mu) := h
+    let (((sigma, low), none), count) := h
+    have rings : forall n : Nat, ring(A, n) ∈ S by {
+        intro n
+        cases n {
+            Zero => { exact i(0) }
+            Succ(k) => { exact minusMeasurable(S, A(Succ(k)), A(k))(sigma, i(Succ(k)), i(k)) }
+        }
+    }
+    have p := count(n => ring(A, n))(
+        rings,
+        by {
+            intro m n other x hm
+            byCases less : m < n
+            { exact ringBefore(A, m, n, x)(up, less, hm) }
+            intro hn
+            exact ringBefore(A, n, m, x)(
+                up,
+                by { arith },
+                hn,
+            )(hm)
+        },
+    )
+    have same : unionAll(n => ring(A, n)) = unionAll(A) by {
+        ext x
+        constructor
+        { intro one; let (n, hn) := one; exists n; exact ringInside(A, n)(x)(hn) }
+        intro one
+        let (n, hn) := one
+        exact ringUnion(A, n, x)(hn)
+    }
+    rw [same] at p
+    have size : forall n : Nat, partial(k => mu(ring(A, k)), n + 1) = mu(A(n)) by {
+        intro n
+        induction n {
+            Zero => {
+                rw [partialNext(k => mu(ring(A, k)), 0)]
+                have z : partial(k => mu(ring(A, k)), 0) = 0 by { rfl }
+                rw [z]
+                have first : ring(A, 0) = A(0) by { rfl }
+                rw [first]
+                algebra
+            }
+            Succ(k) ih => {
+                have q : Succ(k) + 1 = Succ(k + 1) by { arith }
+                rw [q, partialNext(j => mu(ring(A, j)), k + 1), ih]
+                have t : k + 1 = Succ(k) by { arith }
+                have next : ring(A, Succ(k)) = minus(A(Succ(k)), A(k)) by { rfl }
+                rw [t, next, measureMinus(S, mu, A(Succ(k)), A(k))(whole, i(Succ(k)), i(k), up(k))]
+                algebra
+            }
+        }
+    }
+    have q := subsequenceLimit(n => partial(k => mu(ring(A, k)), n), mu(unionAll(A)), n => n + 1)(
+        p,
+        by { intro m n less; arith },
+    )
+    apply sameLimit(n => partial(k => mu(ring(A, k)), n + 1), n => mu(A(n)), mu(unionAll(A)))
+    exact q
+    intro n
+    rw [size(n)]
+    rfl
+}
+
+/// The union of the first `n + 1` sets of a sequence.
+function firstOnes[X](A : Nat -> Set[X], n : Nat) : Set[X] = {
+    x : X | exists k : Nat, k <= n and x ∈ A(k)
+}
+
+/// A union is at most as large as its parts together.
+public theorem unionAtMost[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    A : Nat -> Set[X],
+    b : Real,
+    h : measure(S, mu),
+    i : forall n : Nat, A(n) ∈ S,
+    j : forall n : Nat, partial(k => mu(A(k)), n) <= b,
+) : mu(unionAll(A)) <= b by {
+    have whole : measure(S, mu) := h
+    let (((sigma, low), none), count) := h
+    have start : firstOnes(A, 0) = A(0) by {
+        ext x
+        constructor
+        {
+            intro one
+            let (k, (hk, inside)) := one
+            have z : k = 0 by { arith }
+            rw [z] at inside
+            exact inside
+        }
+        intro inside
+        exists 0
+        constructor
+        arith
+        exact inside
+    }
+    have next : forall n : Nat, firstOnes(A, Succ(n)) = firstOnes(A, n) ∪ A(Succ(n)) by {
+        intro n
+        ext x
+        constructor
+        {
+            intro one
+            let (k, (hk, inside)) := one
+            byCases last : k = Succ(n)
+            { right; rw [last] at inside; exact inside }
+            left
+            exists k
+            constructor
+            arith
+            exact inside
+        }
+        intro either
+        cases either {
+            Left(l) => {
+                let (k, (hk, inside)) := l
+                exists k
+                constructor
+                arith
+                exact inside
+            }
+            Right(r) => { exists Succ(n); constructor; arith; exact r }
+        }
+    }
+    have fits : forall n : Nat, firstOnes(A, n) ∈ S by {
+        intro n
+        induction n {
+            Zero => { rw [start]; exact i(0) }
+            Succ(k) ih => {
+                rw [next(k)]
+                exact unionMeasurable(S, firstOnes(A, k), A(Succ(k)))(sigma, ih, i(Succ(k)))
+            }
+        }
+    }
+    have size : forall n : Nat, mu(firstOnes(A, n)) <= partial(k => mu(A(k)), n + 1) by {
+        intro n
+        induction n {
+            Zero => {
+                rw [start, partialNext(k => mu(A(k)), 0)]
+                have z : partial(k => mu(A(k)), 0) = 0 by { rfl }
+                rw [z]
+                arith
+            }
+            Succ(k) ih => {
+                have both :=
+                    measureBoth(S, mu, firstOnes(A, k), A(Succ(k)))(whole, fits(k), i(Succ(k)))
+                have less :=
+                    low(shared(firstOnes(A, k), A(Succ(k))))(
+                        sharedMeasurable(S, firstOnes(A, k), A(Succ(k)))(sigma, fits(k), i(Succ(k))),
+                    )
+                have q : Succ(k) + 1 = Succ(k + 1) by { arith }
+                have r := partialNext(j => mu(A(j)), k + 1)
+                have t : k + 1 = Succ(k) by { arith }
+                rw [next(k), q, r, t]
+                rw [t] at ih
+                arith
+            }
+        }
+    }
+    have p := measureUp(S, mu, n => firstOnes(A, n))(
+        whole,
+        fits,
+        by {
+            intro n x one
+            let (k, (hk, inside)) := one
+            exists k
+            constructor
+            arith
+            exact inside
+        },
+    )
+    have same : unionAll(n => firstOnes(A, n)) = unionAll(A) by {
+        ext x
+        constructor
+        { intro one; let (n, (k, (hk, inside))) := one; exists k; exact inside }
+        intro one
+        let (n, hn) := one
+        exists n
+        exists n
+        constructor
+        arith
+        exact hn
+    }
+    rw [same] at p
+    apply limitAtMost(n => mu(firstOnes(A, n)), mu(unionAll(A)), b)
+    exact p
+    intro n
+    have q := size(n)
+    have r := j(n + 1)
+    arith
+}
+
+/// A union of sets of size 0 has size 0.
+public theorem nullUnion[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    A : Nat -> Set[X],
+    h : measure(S, mu),
+    i : forall n : Nat, A(n) ∈ S,
+    j : forall n : Nat, mu(A(n)) = 0,
+) : mu(unionAll(A)) = 0 by {
+    have p := unionAtMost(S, mu, A, 0)(
+        h,
+        i,
+        by {
+            intro n
+            induction n {
+                Zero => {
+                    have z : partial(k => mu(A(k)), 0) = 0 by { rfl }; rw [z]; arith
+                }
+                Succ(k) ih => { rw [partialNext(m => mu(A(m)), k), j(k)]; arith }
+            }
+        },
+    )
+    have low := h.left.left.right(unionAll(A))(h.left.left.left.right(A)(i))
+    arith
+}
+
+/// The points that are in infinitely many sets of the sequence.
+public function oftenIn[X](A : Nat -> Set[X]) : Set[X] = {
+    x : X | forall m : Nat, x ∈ unionAll(n => A(m + n))
+}
+
+/// The lemma of Borel and Cantelli: if the sizes of the sets add up to a number, then
+/// almost no point is in infinitely many of them.
+public theorem borelCantelli[X](
+    S : Set[Set[X]],
+    mu : Set[X] -> Real,
+    A : Nat -> Set[X],
+    s : Real,
+    h : measure(S, mu),
+    i : forall n : Nat, A(n) ∈ S,
+    j : sums(n => mu(A(n)), s),
+    k : oftenIn(A) ∈ S,
+) : mu(oftenIn(A)) = 0 by {
+    have low := h.left.left.right
+    have unions := h.left.left.left.right
+    have zero := low(oftenIn(A))(k)
+    byContra some
+    have pos : 0 < mu(oftenIn(A)) by { arith }
+    let (m, hm) := j(mu(oftenIn(A)) / 4)(
+        by { arith },
+    )
+    have tail : forall n : Nat, partial(l => mu(A(m + l)), n) <= mu(oftenIn(A)) / 2 by {
+        intro n
+        have split := partialSplit(l => mu(A(l)), m, n)
+        have one := hm(m)(
+            by { arith },
+        )
+        have two := hm(m + n)(
+            by { arith },
+        )
+        arith
+    }
+    have p := unionAtMost(S, mu, n => A(m + n), mu(oftenIn(A)) / 2)(
+        h,
+        by { intro n; exact i(m + n) },
+        tail,
+    )
+    have q := measureGrows(S, mu, oftenIn(A), unionAll(n => A(m + n)))(
+        h,
+        k,
+        unions(n => A(m + n))(
+            by { intro n; exact i(m + n) },
+        ),
+        by { intro x often; exact often(m) },
+    )
+    arith
+}

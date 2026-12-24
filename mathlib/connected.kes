@@ -1,0 +1,216 @@
+// Connected spaces: no two open sets without a common point split them. The continuous
+// image of one is connected, and so is an interval of the real line.
+
+import metric.{openIn}
+import std.real.{Real, boundsAbove, complete}
+import topology.{continuousMap, imageOf, preimage}
+import uniform.{interval}
+
+/// Open sets that cover `C` and share none of its points do not both meet it.
+public function connectedIn[X](T : Set[Set[X]], C : Set[X]) : Prop =
+    forall A B : Set[X], A ∈ T ->
+        B ∈ T ->
+        (forall x : X, x ∈ C -> x ∈ A or x ∈ B) ->
+        (forall x : X, x ∈ C -> x ∈ A -> not (x ∈ B)) ->
+        (forall x : X, x ∈ C -> x ∈ A) or forall x : X, x ∈ C -> x ∈ B
+
+/// The continuous image of a connected set is connected.
+public theorem connectedImage[X, Y](
+    T : Set[Set[X]],
+    U : Set[Set[Y]],
+    f : X -> Y,
+    C : Set[X],
+    h : continuousMap(T, U, f),
+    i : connectedIn(T, C),
+) : connectedIn(U, imageOf(f, C)) by {
+    intro A B a b cover apart
+    have own : forall x : X, x ∈ C -> f(x) ∈ imageOf(f, C) by {
+        intro x hx; exists x; constructor; exact hx; rfl
+    }
+    have side := i(preimage(f, A), preimage(f, B))(h(A)(a))(h(B)(b))(
+        by { intro x hx; exact cover(f(x))(own(x)(hx)) },
+    )(
+        by { intro x hx one; exact apart(f(x))(own(x)(hx))(one) },
+    )
+    cases side {
+        Left(l) => {
+            left
+            intro y hy
+            let (x, (hx, same)) := hy
+            rw [← same]
+            exact l(x)(hx)
+        }
+        Right(r) => {
+            right
+            intro y hy
+            let (x, (hx, same)) := hy
+            rw [← same]
+            exact r(x)(hx)
+        }
+    }
+}
+
+/// An open set that holds the left end of an interval, and that no other open set completes,
+/// holds the whole interval.
+theorem fillInterval(
+    a b : Real,
+    A B : Set[Real],
+    openA : A ∈ openIn((x : Real, y : Real) => (x - y).abs()),
+    openB : B ∈ openIn((x : Real, y : Real) => (x - y).abs()),
+    cover : forall x : Real, x ∈ interval(a, b) -> x ∈ A or x ∈ B,
+    apart : forall x : Real, x ∈ interval(a, b) -> x ∈ A -> not (x ∈ B),
+    less : a <= b,
+    start : a ∈ A,
+) : forall x : Real, x ∈ interval(a, b) -> x ∈ A by {
+    have some : exists x : Real, a <= x and x <= b and forall y : Real, a <= y -> y <= x -> y ∈ A by {
+        exists a
+        constructor
+        { constructor; arith; exact less }
+        intro y low high
+        have same : y = a by { arith }
+        rw [same]
+        exact start
+    }
+    have above : exists c : Real, boundsAbove(
+        x => a <= x and x <= b and forall y : Real, a <= y -> y <= x -> y ∈ A,
+        c,
+    ) by {
+        exists b
+        rw [boundsAbove]
+        intro x hx
+        exact hx.left.right
+    }
+    let (s, (top, least)) :=
+        complete(x => a <= x and x <= b and forall y : Real, a <= y -> y <= x -> y ∈ A,)(
+            some,
+            above,
+        )
+    rw [boundsAbove] at top
+    have low : a <= s by {
+        apply top(a)
+        constructor
+        { constructor; arith; exact less }
+        intro y one two
+        have same : y = a by { arith }
+        rw [same]
+        exact start
+    }
+    have high : s <= b by {
+        apply least(b)
+        rw [boundsAbove]
+        intro x hx
+        exact hx.left.right
+    }
+    have near : forall r : Real, 0 < r ->
+        exists x : Real, s - r < x and a <= x and x <= b and forall y : Real, a <= y ->
+        y <= x -> y ∈ A by {
+            intro r hr
+            byContra none
+            have q := least(s - r)(
+                by {
+                    rw [boundsAbove]
+                    intro x hx
+                    byContra far
+                    apply none
+                    exists x
+                    constructor
+                    {
+                        constructor; { constructor; arith; exact hx.left.left }; exact hx.left.right
+                    }
+                    exact hx.right
+                },
+            )
+            arith
+        }
+    have inside : s ∈ interval(a, b) by { constructor; exact low; exact high }
+    have place := cover(s)(inside)
+    cases place {
+        Left(own) => {
+            let (r, (hr, fits)) := openA(s)(own)
+            let (x, (hx, all)) := near(r)(hr)
+            intro y hy
+            byCases before : y <= x
+            { exact all(y)(hy.left)(before) }
+            byCases under : y < s + r
+            {
+                apply fits(y)
+                have close : (s - y).abs() < r by { have t := hx.left.left; arith }
+                exact close
+            }
+            have reach : s + r / 2 <= s by {
+                apply top(s + r / 2)
+                constructor
+                { constructor; arith; have t := hy.right; arith }
+                intro z one two
+                byCases first : z <= x
+                { exact all(z)(one)(first) }
+                apply fits(z)
+                have close : (s - z).abs() < r by { have t := hx.left.left; arith }
+                exact close
+            }
+            exfalso
+            arith
+        }
+        Right(other) => {
+            let (r, (hr, fits)) := openB(s)(other)
+            let (x, (hx, all)) := near(r)(hr)
+            have under : x <= s by {
+                apply top(x); constructor; { constructor; exact hx.left.right; exact hx.right }; exact all
+            }
+            have inB : x ∈ B by {
+                apply fits(x)
+                have close : (s - x).abs() < r by { have t := hx.left.left; arith }
+                exact close
+            }
+            have inA := all(x)(hx.left.right)(
+                by { arith },
+            )
+            have no := apart(x)(
+                by { constructor; exact hx.left.right; exact hx.right },
+            )(inA)
+            exfalso
+            exact no(inB)
+        }
+    }
+}
+
+/// An interval of the real line is connected.
+public theorem intervalConnected(
+    a b : Real,
+) : connectedIn(openIn((x : Real, y : Real) => (x - y).abs()), interval(a, b)) by {
+    intro A B openA openB cover apart
+    byCases less : a <= b
+    {
+        have place := cover(a)(
+            by { constructor; arith; exact less },
+        )
+        cases place {
+            Left(own) => {
+                left
+                exact fillInterval(a, b, A, B)(openA, openB, cover, apart, less, own)
+            }
+            Right(own) => {
+                right
+                have swapped : forall x : Real, x ∈ interval(a, b) -> x ∈ B or x ∈ A by {
+                    intro x hx
+                    have side := cover(x)(hx)
+                    cases side {
+                        Left(l) => { right; exact l }
+                        Right(r) => { left; exact r }
+                    }
+                }
+                have other : forall x : Real, x ∈ interval(a, b) -> x ∈ B -> not (x ∈ A) by {
+                    intro x hx one two
+                    exact apart(x)(hx)(two)(one)
+                }
+                exact fillInterval(a, b, B, A)(openB, openA, swapped, other, less, own)
+            }
+        }
+    }
+    left
+    intro x hx
+    exfalso
+    have one := hx.left
+    have two := hx.right
+    arith
+}

@@ -1,0 +1,470 @@
+// Slopes over a field with an absolute value: sums, products, chains and powers. The real
+// numbers and the complex numbers are two such fields.
+
+import std.algebra.{Field, OrderedField}
+import std.real.{Real}
+
+/// `size` measures the numbers of a field as `|x|` measures the real ones.
+public function absolute[K : Field](size : K -> Real) : Prop =
+    (forall a : K, 0 <= size(a)) and size(K.fromInt(0)) =
+    0 and
+        (forall a b : K, size(a * b) = size(a) * size(b)) and
+        forall a b : K, size(a + b) <= size(a) + size(b)
+
+/// Near `z`, `f` is close to `f(z) + m * (w - z)`.
+public function slopeBy[K : Field](size : K -> Real, f : K -> K, m z : K) : Prop =
+    forall e : Real, 0 < e ->
+        exists d : Real, 0 < d and forall w : K, size(w - z) < d ->
+        size(f(w) - f(z) - m * (w - z)) <= e * size(w - z)
+
+public theorem least(
+    a b : Real,
+    h : 0 < a,
+    i : 0 < b,
+) : exists s : Real, 0 < s and s <= a and s <= b by {
+    byCases less : a <= b
+    { exists a; arith }
+    { exists b; arith }
+}
+
+theorem noGap[K : Field](
+    size : K -> Real,
+    abs : absolute(size),
+    x w z : K,
+    e : Real,
+    pos : 0 < e,
+    zero : x = 0,
+) : size(x) <= e * size(w - z) by {
+    rw [absolute] at abs
+    let (((low, none), times), sum) := abs
+    have p := low(w - z)
+    rw [zero, none]
+    arith
+}
+
+public theorem slopeConstant[K : Field](
+    size : K -> Real,
+    abs : absolute(size),
+    k z : K,
+) : slopeBy(size, w => k, 0, z) by {
+    rw [slopeBy]
+    intro e pos
+    exists 1
+    constructor
+    arith
+    intro w near
+    exact noGap(size, k - k - 0 * (w - z), w, z, e)(
+        abs,
+        pos,
+        by { algebra },
+    )
+}
+
+public theorem slopeIdentity[K : Field](
+    size : K -> Real,
+    abs : absolute(size),
+    z : K,
+) : slopeBy(size, w => w, 1, z) by {
+    rw [slopeBy]
+    intro e pos
+    exists 1
+    constructor
+    arith
+    intro w near
+    exact noGap(size, w - z - 1 * (w - z), w, z, e)(
+        abs,
+        pos,
+        by { algebra },
+    )
+}
+
+public theorem slopeSum[K : Field](
+    size : K -> Real,
+    abs : absolute(size),
+    f g : K -> K,
+    m n z : K,
+    h : slopeBy(size, f, m, z),
+    i : slopeBy(size, g, n, z),
+) : slopeBy(size, w => f(w) + g(w), m + n, z) by {
+    rw [absolute] at abs
+    let (((low, none), times), sum) := abs
+    rw [slopeBy] at h
+    rw [slopeBy] at i
+    rw [slopeBy]
+    intro e pos
+    let (a, (ap, ha)) := h(e / 2)(
+        by { arith },
+    )
+    let (b, (bp, hb)) := i(e / 2)(
+        by { arith },
+    )
+    let (s, ((sp, sa), sb)) := least(a, b)(ap, bp)
+    exists s
+    constructor
+    exact sp
+    intro w near
+    have p := ha(w)(
+        by { arith },
+    )
+    have q := hb(w)(
+        by { arith },
+    )
+    have t : f(w) + g(w) - (f(z) + g(z)) - (m + n) * (w - z) =
+        f(w) - f(z) - m * (w - z) + (g(w) - g(z) - n * (w - z)) by { algebra }
+    have r := sum(f(w) - f(z) - m * (w - z), g(w) - g(z) - n * (w - z))
+    rw [t]
+    arith
+}
+
+/// Near `z`, `f` makes a step at most `|m| + 1` times as large.
+public theorem slopeGrowth[K : Field](
+    size : K -> Real,
+    abs : absolute(size),
+    f : K -> K,
+    m z : K,
+    h : slopeBy(size, f, m, z),
+) : exists d : Real, 0 < d and forall w : K, size(w - z) < d ->
+    size(f(w) - f(z)) <= (size(m) + 1) * size(w - z) by {
+        rw [absolute] at abs
+        let (((low, none), times), sum) := abs
+        rw [slopeBy] at h
+        let (d, (up, hd)) := h(1)(
+            by { arith },
+        )
+        exists d
+        constructor
+        exact up
+        intro w near
+        have p := hd(w)(near)
+        have t : f(w) - f(z) = f(w) - f(z) - m * (w - z) + m * (w - z) by { algebra }
+        have r := sum(f(w) - f(z) - m * (w - z), m * (w - z))
+        rw [← t, times(m, w - z)] at r
+        arith
+    }
+
+theorem growthSmall(k e t s : Real, h : 0 < k, i : s <= e / k, j : t < s) : k * t < e by {
+    have p : k * (e / k) = e by { arith }
+    have q : 0 < k * (s - t) by { arith }
+    have r : 0 <= k * (e / k - s) by { arith }
+    arith
+}
+
+/// Where `f` has a slope, it is continuous.
+public theorem slopeStays[K : Field](
+    size : K -> Real,
+    abs : absolute(size),
+    f : K -> K,
+    m z : K,
+    h : slopeBy(size, f, m, z),
+) : forall e : Real, 0 < e ->
+    exists d : Real, 0 < d and forall w : K, size(w - z) < d -> size(f(w) - f(z)) < e by {
+        intro e pos
+        let (d, (up, hd)) := slopeGrowth(size, f, m, z)(abs, h)
+        rw [absolute] at abs
+        let (((low, none), times), sum) := abs
+        have k := low(m)
+        have big : 0 < size(m) + 1 by { arith }
+        let (s, ((sp, sd), se)) := least(d, e / (size(m) + 1))(
+            up,
+            by { arith },
+        )
+        exists s
+        constructor
+        exact sp
+        intro w near
+        have p := hd(w)(
+            by { arith },
+        )
+        have q := growthSmall(size(m) + 1, e, size(w - z), s)(big, se, near)
+        arith
+    }
+
+theorem thirdOf(
+    a b k t e : Real,
+    h : 0 < k,
+    low : 0 <= b,
+    i : a <= k,
+    j : 0 <= t,
+    l : b <= e / (3 * k) * t,
+) : a * b <= e / 3 * t by {
+    have p : 0 <= (k - a) * b by { arith }
+    have q : 0 <= k * (e / (3 * k) * t - b) by { arith }
+    have r : k * (e / (3 * k)) = e / 3 by { arith }
+    have s : k * (e / (3 * k) * t - b) = k * (e / (3 * k)) * t - k * b by { algebra }
+    rw [s, r] at q
+    arith
+}
+
+theorem thirdStep(
+    m t b e : Real,
+    h : 0 <= m,
+    i : 0 <= t,
+    low : 0 <= b,
+    l : b < e / (3 * (m + 1)),
+) : m * t * b <= e / 3 * t by {
+    have k : 0 < m + 1 by { arith }
+    have r : (m + 1) * (e / (3 * (m + 1))) = e / 3 by { arith }
+    have p : 0 < (m + 1) * (e / (3 * (m + 1)) - b) by { arith }
+    have s : (m + 1) * (e / (3 * (m + 1)) - b) = (m + 1) * (e / (3 * (m + 1))) - (m + 1) * b by {
+        algebra
+    }
+    rw [s, r] at p
+    have q : m * b <= e / 3 by { arith }
+    have u : 0 <= t * (e / 3 - m * b) by { arith }
+    arith
+}
+
+theorem productParts[K : Field](
+    size : K -> Real,
+    abs : absolute(size),
+    a b x y m n t : K,
+) : size(a * b - x * y - (m * y + x * n) * t) <=
+    size(b) * size(a - x - m * t) +
+        size(x) * size(b - y - n * t) + size(m) * size(t) * size(b - y) by {
+            rw [absolute] at abs
+            let (((low, none), times), sum) := abs
+            have e : a * b - x * y - (m * y + x * n) * t =
+                b * (a - x - m * t) + x * (b - y - n * t) + m * t * (b - y) by { algebra }
+            have p := sum(b * (a - x - m * t) + x * (b - y - n * t), m * t * (b - y))
+            have q := sum(b * (a - x - m * t), x * (b - y - n * t))
+            rw [times(b, a - x - m * t), times(x, b - y - n * t)] at q
+            rw [times(m * t, b - y), times(m, t)] at p
+            rw [e]
+            arith
+        }
+
+public theorem slopeProduct[K : Field](
+    size : K -> Real,
+    abs : absolute(size),
+    f g : K -> K,
+    m n z : K,
+    h : slopeBy(size, f, m, z),
+    i : slopeBy(size, g, n, z),
+) : slopeBy(size, w => f(w) * g(w), m * g(z) + f(z) * n, z) by {
+    have whole : absolute(size) := abs
+    rw [absolute] at abs
+    let (((low, none), times), sum) := abs
+    have cg := slopeStays(size, g, n, z)(whole, i)
+    rw [slopeBy] at h
+    rw [slopeBy] at i
+    rw [slopeBy]
+    intro e pos
+    have lg := low(g(z))
+    have lf := low(f(z))
+    have lm := low(m)
+    let (c, (cp, hc)) := cg(1)(
+        by { arith },
+    )
+    let (d, (dp, hd)) := h(e / (3 * (size(g(z)) + 1)))(
+        by { arith },
+    )
+    let (r, (rp, hr)) := i(e / (3 * (size(f(z)) + 1)))(
+        by { arith },
+    )
+    let (q, (qp, hq)) := cg(e / (3 * (size(m) + 1)))(
+        by { arith },
+    )
+    let (s, ((sp, sc), sd)) := least(c, d)(cp, dp)
+    let (t, ((tp, tr), tq)) := least(r, q)(rp, qp)
+    let (u, ((pu, us), ut)) := least(s, t)(sp, tp)
+    exists u
+    constructor
+    exact pu
+    intro w near
+    have a1 := hc(w)(
+        by { arith },
+    )
+    have a2 := hd(w)(
+        by { arith },
+    )
+    have a3 := hr(w)(
+        by { arith },
+    )
+    have a4 := hq(w)(
+        by { arith },
+    )
+    have step := low(w - z)
+    have parts := productParts(size, f(w), g(w), f(z), g(z), m, n, w - z)(whole)
+    have near2 : size(g(w)) <= size(g(z)) + 1 by {
+        have v : g(w) = g(w) - g(z) + g(z) by { algebra }
+        have x := sum(g(w) - g(z), g(z))
+        rw [← v] at x
+        arith
+    }
+    have b1 := thirdOf(size(g(w)), size(f(w) - f(z) - m * (w - z)), size(g(z)) + 1, size(w - z), e)(
+        by { arith },
+        low(f(w) - f(z) - m * (w - z)),
+        near2,
+        step,
+        a2,
+    )
+    have b2 := thirdOf(size(f(z)), size(g(w) - g(z) - n * (w - z)), size(f(z)) + 1, size(w - z), e)(
+        by { arith },
+        low(g(w) - g(z) - n * (w - z)),
+        by { arith },
+        step,
+        a3,
+    )
+    have b3 := thirdStep(size(m), size(w - z), size(g(w) - g(z)), e)(lm, step, low(g(w) - g(z)), a4)
+    arith
+}
+
+theorem halfOf(
+    a w k t e : Real,
+    h : 0 < k,
+    pos : 0 < e,
+    i : a <= e / (2 * k) * w,
+    j : w <= k * t,
+) : a <= e / 2 * t by {
+    have small : 0 < e / (2 * k) by { arith }
+    have p : 0 <= e / (2 * k) * (k * t - w) by { arith }
+    have q : e / (2 * k) * (k * t) = e / 2 * t by { arith }
+    have r : e / (2 * k) * (k * t - w) = e / (2 * k) * (k * t) - e / (2 * k) * w by { algebra }
+    rw [r, q] at p
+    arith
+}
+
+theorem halfStep(
+    m b t e : Real,
+    h : 0 <= m,
+    low : 0 <= b,
+    i : b <= e / (2 * (m + 1)) * t,
+) : m * b <= e / 2 * t by {
+    have q : (m + 1) * (e / (2 * (m + 1)) * t) = e / 2 * t by { arith }
+    have p : 0 <= (m + 1) * (e / (2 * (m + 1)) * t - b) by { arith }
+    have r : (m + 1) * (e / (2 * (m + 1)) * t - b) =
+        (m + 1) * (e / (2 * (m + 1)) * t) - (m + 1) * b by { algebra }
+    rw [r, q] at p
+    arith
+}
+
+/// The chain rule.
+public theorem slopeChain[K : Field](
+    size : K -> Real,
+    f g : K -> K,
+    m n z : K,
+    abs : absolute(size),
+    h : slopeBy(size, f, m, g(z)),
+    i : slopeBy(size, g, n, z),
+) : slopeBy(size, w => f(g(w)), m * n, z) by {
+    have whole : absolute(size) := abs
+    rw [absolute] at abs
+    let (((low, none), times), sum) := abs
+    let (one, (op, ho)) := slopeGrowth(size, g, n, z)(whole, i)
+    have cg := slopeStays(size, g, n, z)(whole, i)
+    rw [slopeBy] at h
+    rw [slopeBy] at i
+    rw [slopeBy]
+    intro e pos
+    have lm := low(m)
+    have ln := low(n)
+    let (d, (dp, hd)) := h(e / (2 * (size(n) + 1)))(
+        by { arith },
+    )
+    let (r, (rp, hr)) := i(e / (2 * (size(m) + 1)))(
+        by { arith },
+    )
+    let (c, (cp, hc)) := cg(d)(dp)
+    let (s, ((sp, sr), so)) := least(r, one)(rp, op)
+    let (u, ((pu, us), uc)) := least(s, c)(sp, cp)
+    exists u
+    constructor
+    exact pu
+    intro w near
+    have a1 := hd(g(w))(
+        hc(w)(
+            by { arith },
+        ),
+    )
+    have a2 := hr(w)(
+        by { arith },
+    )
+    have a3 := ho(w)(
+        by { arith },
+    )
+    have b1 :=
+        halfOf(
+            size(f(g(w)) - f(g(z)) - m * (g(w) - g(z))),
+            size(g(w) - g(z)),
+            size(n) + 1,
+            size(w - z),
+            e,
+        )(
+            by { arith },
+            pos,
+            a1,
+            a3,
+        )
+    have b2 :=
+        halfStep(size(m), size(g(w) - g(z) - n * (w - z)), size(w - z), e)(
+            lm,
+            low(g(w) - g(z) - n * (w - z)),
+            a2,
+        )
+    have split : f(g(w)) - f(g(z)) - m * n * (w - z) =
+        f(g(w)) - f(g(z)) - m * (g(w) - g(z)) + m * (g(w) - g(z) - n * (w - z)) by { algebra }
+    have join := sum(f(g(w)) - f(g(z)) - m * (g(w) - g(z)), m * (g(w) - g(z) - n * (w - z)))
+    rw [times(m, g(w) - g(z) - n * (w - z))] at join
+    rw [split]
+    arith
+}
+
+public theorem slopeSame[K : Field](
+    size : K -> Real,
+    f g : K -> K,
+    m z : K,
+    h : slopeBy(size, f, m, z),
+    i : forall w : K, g(w) = f(w),
+) : slopeBy(size, g, m, z) by {
+    rw [slopeBy] at h
+    rw [slopeBy]
+    intro e pos
+    let (d, (up, hd)) := h(e)(pos)
+    exists d
+    constructor
+    exact up
+    intro w near
+    rw [i(w), i(z)]
+    exact hd(w)(near)
+}
+
+/// The slope of `w ** (n + 1)` is `(n + 1) * z ** n`.
+public theorem slopePower[K : Field](
+    size : K -> Real,
+    n : Nat,
+    z : K,
+    abs : absolute(size),
+) : slopeBy(size, w => w ** (n + 1), K.fromInt(n + 1) * z ** n, z) by {
+    induction n {
+        Zero => {
+            have p := slopeIdentity(size, z)(abs)
+            have same : K.fromInt(0 + 1) * z ** 0 = 1 by { algebra }
+            rw [same]
+            apply slopeSame(size, w => w, w => w ** (0 + 1), 1, z)
+            exact p
+            intro w
+            algebra
+        }
+        Succ(k) ih => {
+            have p :=
+                slopeProduct(size, w => w, w => w ** (k + 1), 1, K.fromInt(k + 1) * z ** k, z)(
+                    abs,
+                    slopeIdentity(size, z)(abs),
+                    ih,
+                )
+            have same : 1 * z ** (k + 1) + z * (K.fromInt(k + 1) * z ** k) =
+                K.fromInt(Succ(k) + 1) * z ** Succ(k) by { algebra }
+            rw [same] at p
+            apply slopeSame(
+                size,
+                w => w * w ** (k + 1),
+                w => w ** (Succ(k) + 1),
+                K.fromInt(Succ(k) + 1) * z ** Succ(k),
+                z,
+            )
+            exact p
+            intro w
+            algebra
+        }
+    }
+}

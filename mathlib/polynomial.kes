@@ -1,0 +1,259 @@
+// Polynomials with coefficients in a commutative ring: values, sums, products, and the
+// link between roots and factors.
+
+import finite.{distinct, member}
+import group.{size}
+import std.algebra.{CommutativeRing, Field}
+
+/// The value at `x` of the polynomial with these coefficients, the constant one first.
+public function valueAt[R : CommutativeRing + Copy](p : List[R], x : R) : R =
+    match p { [] => R.fromInt(0), [a, ..rest] => a + x * valueAt(rest, x) }
+
+public function addPoly[R : CommutativeRing + Copy](p q : List[R]) : List[R] = match p {
+    [] => q,
+    [a, ..rest] => match q { [] => p, [b, ..more] => [a + b, ..addPoly(rest, more)] },
+}
+
+public function scalePoly[R : CommutativeRing + Copy](k : R, p : List[R]) : List[R] =
+    match p { [] => [], [a, ..rest] => [k * a, ..scalePoly(k, rest)] }
+
+public function timesPoly[R : CommutativeRing + Copy](p q : List[R]) : List[R] =
+    match p {
+        [] => [],
+        [a, ..rest] => addPoly(scalePoly(a, q), [R.fromInt(0), ..timesPoly(rest, q)]),
+    }
+
+public theorem valueAdd[R : CommutativeRing + Copy](
+    p q : List[R],
+    x : R,
+) : valueAt(addPoly(p, q), x) = valueAt(p, x) + valueAt(q, x) by {
+    induction p generalizing q {
+        [] => {
+            intro q
+            have w : addPoly([], q) = q by { rfl }
+            have z : valueAt([], x) = 0 by { rfl }
+            rw [w, z]
+            algebra
+        }
+        [a, ..rest] ih => {
+            intro q
+            cases q {
+                [] => {
+                    have z : valueAt([], x) = 0 by { rfl }; rw [addPoly, z]; algebra
+                }
+                [b, ..more] => {
+                    have w : valueAt(addPoly([a, ..rest], [b, ..more]), x) =
+                        a + b + x * valueAt(addPoly(rest, more), x) by { rfl }
+                    have u : valueAt([a, ..rest], x) = a + x * valueAt(rest, x) by { rfl }
+                    have v : valueAt([b, ..more], x) = b + x * valueAt(more, x) by { rfl }
+                    rw [w, u, v, ih(more)]
+                    algebra
+                }
+            }
+        }
+    }
+}
+
+public theorem valueScale[R : CommutativeRing + Copy](
+    k : R,
+    p : List[R],
+    x : R,
+) : valueAt(scalePoly(k, p), x) = k * valueAt(p, x) by {
+    induction p {
+        [] => { rw [scalePoly, valueAt]; algebra }
+        [a, ..rest] ih => {
+            have w : valueAt(scalePoly(k, [a, ..rest]), x) =
+                k * a + x * valueAt(scalePoly(k, rest), x) by { rfl }
+            have u : valueAt([a, ..rest], x) = a + x * valueAt(rest, x) by { rfl }
+            rw [w, u, ih]
+            algebra
+        }
+    }
+}
+
+public theorem valueTimes[R : CommutativeRing + Copy](
+    p q : List[R],
+    x : R,
+) : valueAt(timesPoly(p, q), x) = valueAt(p, x) * valueAt(q, x) by {
+    induction p {
+        [] => { rw [timesPoly, valueAt]; algebra }
+        [a, ..rest] ih => {
+            have w : timesPoly([a, ..rest], q) =
+                addPoly(scalePoly(a, q), [R.fromInt(0), ..timesPoly(rest, q)]) by { rfl }
+            have t : valueAt([R.fromInt(0), ..timesPoly(rest, q)], x) =
+                R.fromInt(0) + x * valueAt(timesPoly(rest, q), x) by { rfl }
+            have u : valueAt([a, ..rest], x) = a + x * valueAt(rest, x) by { rfl }
+            rw [w, valueAdd(scalePoly(a, q), [R.fromInt(0), ..timesPoly(rest, q)], x)]
+            rw [valueScale(a, q, x), t, u, ih]
+            algebra
+        }
+    }
+}
+
+/// What is left of `p` after division by `x - a`.
+public function quotientBy[R : CommutativeRing + Copy](p : List[R], a : R) : List[R] = match p {
+    [] => [],
+    [b, ..rest] =>
+        match rest { [] => [], [c, ..more] => [valueAt(rest, a), ..quotientBy(rest, a)] },
+}
+
+/// Division by `x - a` leaves the value at `a`.
+public theorem remainder[R : CommutativeRing + Copy](
+    p : List[R],
+    a x : R,
+) : valueAt(p, x) = (x - a) * valueAt(quotientBy(p, a), x) + valueAt(p, a) by {
+    induction p {
+        [] => {
+            have z : forall y : R, valueAt([], y) = 0 by { intro y; rfl }
+            have q : quotientBy([], a) = [] by { rfl }
+            rw [q, z(x), z(a)]
+            algebra
+        }
+        [b, ..rest] ih => {
+            have u : forall y : R, valueAt([b, ..rest], y) = b + y * valueAt(rest, y) by {
+                intro y; rfl
+            }
+            cases rest {
+                [] => {
+                    have z : forall y : R, valueAt([], y) = 0 by { intro y; rfl }
+                    have q : quotientBy([b], a) = [] by { rfl }
+                    rw [q, u(x), u(a), z(x), z(a)]
+                    algebra
+                }
+                [c, ..more] => {
+                    have q : valueAt(quotientBy([b, c, ..more], a), x) =
+                        valueAt([c, ..more], a) + x * valueAt(quotientBy([c, ..more], a), x) by {
+                            rfl
+                        }
+                    rw [q, u(x), u(a), ih]
+                    algebra
+                }
+            }
+        }
+    }
+}
+
+/// `a` is a root exactly where `x - a` divides the polynomial.
+public theorem rootFactor[R : CommutativeRing + Copy](
+    p : List[R],
+    a : R,
+) : valueAt(p, a) =
+    0 iff exists q : List[R], forall x : R, valueAt(p, x) = (x - a) * valueAt(q, x) by {
+        constructor
+        {
+            intro root
+            exists quotientBy(p, a)
+            intro x
+            have r := remainder(p, a, x)
+            rw [root] at r
+            rw [r]
+            algebra
+        }
+        intro factor
+        let (q, hq) := factor
+        rw [hq(a)]
+        algebra
+    }
+
+theorem quotientSize[R : CommutativeRing + Copy](
+    p : List[R],
+    a b : R,
+) : size(quotientBy([b, ..p], a)) = size(p) by {
+    induction p generalizing b {
+        [] => { intro b; rfl }
+        [c, ..rest] ih => {
+            intro b
+            have q : quotientBy([b, c, ..rest], a) =
+                [valueAt([c, ..rest], a), ..quotientBy([c, ..rest], a)] by { rfl }
+            have w : forall y : R, forall l : List[R], size([y, ..l]) = size(l) + 1 by {
+                intro y l; rfl
+            }
+            rw [q, w, w, ih(c)]
+            rfl
+        }
+    }
+}
+
+public theorem oneIsZero[K : Field](u v : K, h : u * v = 0, i : u != 0) : v = 0 by {
+    have e : v = u.inverse() * (u * v) by { algebra [i] }
+    rw [e, h]
+    algebra
+}
+
+/// Over a field, a polynomial with as many different roots as coefficients is 0 everywhere.
+/// So one of degree `n` that is not 0 has at most `n` roots.
+public theorem manyRoots[K : Field + Copy](
+    n : Nat,
+    x : K,
+) : forall p roots : List[K], size(p) =
+    n -> size(roots) =
+    n -> distinct(roots) -> (forall a : K, member(a, roots) -> valueAt(p, a) = 0) -> valueAt(p, x) =
+    0 by {
+        induction n {
+            Zero => {
+                intro p roots few none apart zero
+                cases p {
+                    [] => { rfl }
+                    [a, ..rest] => {
+                        have w : size([a, ..rest]) = size(rest) + 1 by { rfl }
+                        rw [w] at few
+                        arith
+                    }
+                }
+            }
+            Succ(k) ih => {
+                intro p roots count many apart zero
+                cases p {
+                    [] => { rfl }
+                    [b, ..rest] => {
+                        cases roots {
+                            [] => {
+                                have w : size(roots) = 0 by { rfl }; arith
+                            }
+                            [a, ..more] => {
+                                have root := zero(a)(
+                                    by { left; rfl },
+                                )
+                                have w : size([b, ..rest]) = size(rest) + 1 by { rfl }
+                                have v : size([a, ..more]) = size(more) + 1 by { rfl }
+                                rw [w] at count
+                                rw [v] at many
+                                have less := quotientSize(rest, a, b)
+                                have q := ih(quotientBy([b, ..rest], a), more)(
+                                    by { rw [less]; arith },
+                                    by { arith },
+                                    apart.right,
+                                    by {
+                                        intro c here
+                                        have there := zero(c)(
+                                            by { right; exact here },
+                                        )
+                                        have r := remainder([b, ..rest], a, c)
+                                        rw [there, root] at r
+                                        have other : c - a != 0 by {
+                                            intro same
+                                            apply apart.left
+                                            have e : c = a by { algebra [same] }
+                                            rw [← e]
+                                            exact here
+                                        }
+                                        have product : (c - a) *
+                                                valueAt(quotientBy([b, ..rest], a), c) =
+                                            0 by {
+                                                algebra [r]
+                                            }
+                                        exact oneIsZero(
+                                            c - a,
+                                            valueAt(quotientBy([b, ..rest], a), c),
+                                        )(product, other)
+                                    },
+                                )
+                                rw [remainder([b, ..rest], a, x), root, q]
+                                algebra
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }

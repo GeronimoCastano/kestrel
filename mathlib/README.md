@@ -40,12 +40,23 @@ check, so a lemma that resists shows exactly where the checker still falls short
 | `trigonometry.kes` | `sin`, `cos` and `tan` from their series: slopes, sums of angles, bounds | 36 |
 | `pi.kes` | `sin(π) = 0`, `cos(π) = -1` and the period `2 * π`, from the sum that defines `π` | 30 |
 | `euler.kes` | the unit circle: Euler's identity, the formula of de Moivre, roots of 1 | 12 |
+| `valued.kes` | slopes over any field with an absolute value: sums, products, chains and powers | 17 |
+| `holomorphic.kes` | slopes of functions of a complex variable, and the equations of Cauchy and Riemann | 16 |
 | `probability.kes` | finitely many outcomes: chances, Bayes, means, variance, the bounds of Markov and Chebyshev | 28 |
+| `measure.kes` | finite measures on families of sets: countable unions, growing and shrinking sets, the lemma of Borel and Cantelli | 23 |
+| `lebesgue.kes` | step functions and the integral over a finite measure that they give | 29 |
+| `distribution.kes` | distributions: numbers assigned to test functions, their slopes, and the unit step whose slope is the point mass at 0 | 8 |
 | `topology.kes` | open and closed sets, continuous maps, compact sets and their images | 10 |
+| `metric.kes` | metric spaces: balls, the topology that a distance gives, and continuity with a distance on both sides | 6 |
+| `connected.kes` | connected sets: continuous images, and the intervals of the real line | 3 |
 | `geometry.kes` | the plane: Pythagoras, Thales, where medians, altitudes and bisectors meet, Heron, the triangle inequality | 17 |
 | `finite.kes` | lists as finite collections: membership, lists without repeats, removing a value, union | 2 |
+| `graph.kes` | graphs: reaching one vertex from another, a search that finds every vertex in reach, and covers against independent sets | 17 |
+| `colour.kes` | greedy colouring: neighbours differ, and one more colour than the largest number of neighbours is enough | 8 |
+| `monad.kes` | steps that carry a state and can fail, chained as values, with the three laws of a monad | 5 |
 | `group.kes` | groups: subgroups, normal subgroups, homomorphisms, kernels, Lagrange's theorem | 22 |
 | `ring.kes` | commutative rings: ideals, maps and their kernels, prime and maximal ideals | 11 |
+| `polynomial.kes` | polynomials over a commutative ring: values, sums, products, roots and factors | 8 |
 | `linear.kes` | vector spaces over any field: subspaces, linear maps, null space and range, combinations, spans, independent sets | 28 |
 | `matrix.kes` | sums over a field and matrices as functions of two numbers: products, the identity, the transpose and the trace | 13 |
 | `basis.kes` | independent families, families that span, and bases: a system with more unknowns than equations, a basis inside each finite spanning family, and the one size that all bases have | 20 |
@@ -54,7 +65,7 @@ check, so a lemma that resists shows exactly where the checker still falls short
 | `forms.kes` | bilinear and quadratic forms over any field: polarization, the parallelogram law, complements | 9 |
 | `showcase.kes` | acceptance examples that cite the library | examples |
 
-732 theorems and 184 functions.
+871 theorems and 244 functions.
 
 ## Build and check
 
