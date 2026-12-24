@@ -2729,13 +2729,23 @@ fn http_parser() -> String {
     text + &include_str!("picohttpparser.c").replace("#include \"picohttpparser.h\"\n", &header)
 }
 
+/// Python.h must come before the standard headers. On Windows it brings them in itself, so the
+/// names that make them declare what the runtime uses come first: the secure random source, and
+/// the calls of Windows 10, where MinGW alone would ask for Windows 7.
+pub(crate) const PYTHON_HEADER: &str = "\
+#define _CRT_RAND_S
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+";
+
 fn emit(program: &Program, session: bool) -> Result<String, String> {
     let trace = (program.trace && !session).then(|| trace::Analysis::new(program));
     let python = !program.python_sites.is_empty();
-    // Python.h must come before the standard headers. It includes stdlib.h, where Windows declares
-    // its secure random source only if this name is set first.
     let mut output = if python {
-        "#define _CRT_RAND_S\n#define PY_SSIZE_T_CLEAN\n#include <Python.h>\n".to_owned()
+        PYTHON_HEADER.to_owned()
     } else {
         String::new()
     };

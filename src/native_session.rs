@@ -703,7 +703,14 @@ impl Runtime {
                 format!("#pragma once\n{header}"),
             )
             .map_err(|e| e.to_string())?;
-            fs::write(path.join("python.c"),format!("#define PY_SSIZE_T_CLEAN\n#include <Python.h>\n#define K_SESSION_RUNTIME\n#include \"runtime.h\"\n{body}")).map_err(|e|e.to_string())?;
+            fs::write(
+                path.join("python.c"),
+                format!(
+                    "{}#define K_SESSION_RUNTIME\n#include \"runtime.h\"\n{body}",
+                    crate::native::PYTHON_HEADER
+                ),
+            )
+            .map_err(|e| e.to_string())?;
             let mut command = clang(true);
             command
                 .arg(path.join("python.c"))
