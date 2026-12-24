@@ -25,6 +25,8 @@ bumps the minor number.
 - Library code can read and write its caller's types as JSON. `T : json.Codable` accepts every
   type with a JSON form, and `json.schema()` gives the JSON Schema of a type, with its `///`
   text as descriptions.
+- A lambda given to a function with several overloads takes its parameter types from the result
+  that the caller expects, as it does for other functions.
 - `std.mcp` offers a program's functions to AI agents over the Model Context Protocol.
   `mcp.tool("forecast", "The weather in a city.", place => forecast(place))` reads the record's
   fields and `///` text, so there is no schema to write, and `mcp.serve` answers the agent.

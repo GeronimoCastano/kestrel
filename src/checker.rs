@@ -12610,6 +12610,24 @@ impl Checker<'_> {
             {
                 continue;
             }
+            // The caller's expected result types a lambda's parameters, as it does for a function
+            // without overloads. A result that needs a box or a superclass gives no hint.
+            if inputs[index].children.last().unwrap().kind == K::Lambda
+                && let Some(expected) =
+                    self.preview_expected(&Type::Function(function.clone()), expected)
+            {
+                let before = inference.clone();
+                if !inference.unify(&function.result, &expected)
+                    || function.result.variables().into_iter().any(|variable| {
+                        matches!(
+                            inference.resolve(&Type::Variable(variable)),
+                            Type::Dynamic(_)
+                        )
+                    })
+                {
+                    inference = before;
+                }
+            }
             let Some(order) = argument_order(&function, &skeleton) else {
                 continue;
             };

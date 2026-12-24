@@ -995,3 +995,30 @@ if shelf.size() > 0 {
         "{refused}"
     );
 }
+
+#[test]
+fn the_expected_result_types_a_lambda_of_an_overloaded_call() {
+    let output = stdout(
+        r#"class Notes { public var all : List[String] = [] }
+record Tool[S](run : (mut state : S, input : String) -> Int with Effects)
+record Offer[S](tools : List[Tool[S]])
+function tool[S](move run : (mut state : S, input : String) -> Int with Effects) : Tool[S] = Tool(run)
+function tool[S](move run : (mut state : S) -> Int with Effects) : Tool[S] =
+    Tool(move (mut s : S, _input : String) => run(s))
+function offer[S](move tools : List[Tool[S]]) : Offer[S] = Offer(tools)
+function use[S](mut state : S, offer : Offer[S]) : void with Effects {
+    for (tool in offer.tools) {
+        let run := tool.run
+        print(run(state, "milk"))
+    }
+}
+let named : List[Tool[Notes]] = [tool((s, text) => { s.all = s.all + [text, text]
+    s.all.length() })]
+use(Notes(), Offer(named))
+use(Notes(), offer([tool((s, text) => { s.all = s.all + [text]
+    s.all.length() }), tool(s => s.all.length() + 10)]))
+"#,
+        &[],
+    );
+    assert_eq!(output, "2\n1\n11\n");
+}
