@@ -25,9 +25,12 @@ public record JsonSchema[T](text : String)
 class JsonReader {
     public final text : String
     public var at : Int
+    // Whether a whole number that a double would change stays as text.
+    public final exact : Bool
 
-    new(text : String) {
+    new(text : String, exact : Bool) {
         this.text = text
+        this.exact = exact
         this.at = 0
     }
 
@@ -134,6 +137,13 @@ function readString(mut r : JsonReader) : String or Error {
     return parts.join("")
 }
 
+// Whether an Int or a Nat has these digits, and the nearest double to it is another number.
+function changes(digits : String) : Bool = match parseInt(digits) {
+    // Past the largest Int, where a Nat of at most 20 digits may still fit.
+    Error(_) => digits.byteLength() <= 20 && !digits.startsWith("-"),
+    n => match n.toDouble().checkedToInt() { Error(_) => true, back => back != n },
+}
+
 function readNumber(mut r : JsonReader) : Json or Error {
     let start := r.at
     if r.peek() == 45 { r.at += 1 }
@@ -143,6 +153,11 @@ function readNumber(mut r : JsonReader) : Json or Error {
     } else {
         if r.peek() < 49 || r.peek() > 57 { return r.fail("expected a digit") }
         while r.peek() >= 48 && r.peek() <= 57 { r.at += 1 }
+    }
+    // 16 digits is the shortest whole number past the exact range of a double.
+    if r.exact && r.at - start >= 16 && r.peek() != 46 && r.peek() != 101 && r.peek() != 69 {
+        let digits := r.text.byteSlice(start, r.at)
+        if changes(digits) { return JString(digits) }
     }
     if r.peek() == 46 {
         r.at += 1
@@ -245,8 +260,30 @@ function readValue(mut r : JsonReader, depth : Int) : Json or Error {
 }
 
 // Reads one JSON value; text after it, other than spaces, is an error.
-public function parse(text : String) : Json or Error {
-    let r := JsonReader(text)
+public function parse(text : String) : Json or Error = read(text, false)
+
+// What json.decode reads. An Int field takes a string too, so the digits reach it unchanged.
+function parseExact(text : String) : Json or Error = read(text, true)
+
+// A double field takes the nearest double to a number that parseExact kept as text.
+function nearest(value : Json) : Json = match value {
+    JString(text) =>
+        if isWhole(text) &&
+            changes(text) then match parseDouble(text) { x => JNumber(x), _ => JNull } else JNull,
+    _ => JNull,
+}
+
+function isWhole(text : String) : Bool {
+    if text.byteLength() < 16 || text.byteLength() > 20 { return false }
+    for (i in 0..text.byteLength()) {
+        let b := text.byteAt(i)
+        if (b < 48 || b > 57) && (i > 0 || b != 45) { return false }
+    }
+    return true
+}
+
+function read(text : String, exact : Bool) : Json or Error {
+    let r := JsonReader(text, exact)
     let value := readValue(r, 0)?
     r.skipSpace()
     if r.at != text.byteLength() {

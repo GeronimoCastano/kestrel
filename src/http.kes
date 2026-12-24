@@ -495,7 +495,7 @@ function work(server : Int, answer : Request -> Response or Error with Effects) 
         let problem := match answer(request) {
             Error(e) => {
                 let _ := rt.reply(server, connection, 500, "", "Internal Server Error")
-                f"{e}"
+                e.message()
             },
             reply => rt.reply(server, connection, reply.status, reply.headers, reply.body),
         }
@@ -516,7 +516,7 @@ function workBytes(
         let problem := match answer(request) {
             Error(e) => {
                 let _ := rt.reply(server, connection, 500, "", "Internal Server Error")
-                f"{e}"
+                e.message()
             },
             reply => rt.replyBytes(server, connection, reply.status, reply.headers, reply.body),
         }
@@ -534,7 +534,7 @@ function report(request : Request, problem : String) : void with Effects {
 // Starts one task for each live connection, and uses a task again when its visitor has left.
 function welcome(server : Int, live : Live -> void or Error with Effects) : void with Effects {
     match attempt(server, live) {
-        Error(e) => { io.eprint(f"std.http: {e}") },
+        Error(e) => { io.eprint(f"std.http: {e.message()}") },
         _ => {},
     }
 }
@@ -560,7 +560,7 @@ function accompany(
             return
         }
         let request := received("GET", target, headers, "".bytes(), address)
-        let problem := match live(Live(id, request)) { Error(e) => f"{e}", _ => "" }
+        let problem := match live(Live(id, request)) { Error(e) => e.message(), _ => "" }
         rt.leave(server, id, !problem.isEmpty())
         report(request, problem)
     }

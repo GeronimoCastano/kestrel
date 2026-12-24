@@ -16021,6 +16021,134 @@
       "documentation": ""
     },
     {
+      "name": "tool",
+      "signature": "std.mcp.tool[I : json.Codable, O : json.Codable](name : String, about : String, run : (input : I) -> O or Error with Effects, readOnly : Bool) : Tool",
+      "parameters": [
+        "name : String",
+        "about : String",
+        "run : (input : I) -> O or Error with Effects",
+        "readOnly : Bool"
+      ],
+      "module": "std.mcp",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "tool",
+      "signature": "std.mcp.tool[O : json.Codable](name : String, about : String, run : () -> O or Error with Effects, readOnly : Bool) : Tool",
+      "parameters": [
+        "name : String",
+        "about : String",
+        "run : () -> O or Error with Effects",
+        "readOnly : Bool"
+      ],
+      "module": "std.mcp",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "problem",
+      "signature": "Server.problem() : Option[String]",
+      "parameters": [],
+      "module": "std.mcp",
+      "receiver": "Server",
+      "documentation": ""
+    },
+    {
+      "name": "answer",
+      "signature": "Server.answer(message : String) : Option[String] with Effects",
+      "parameters": [
+        "message : String"
+      ],
+      "module": "std.mcp",
+      "receiver": "Server",
+      "documentation": ""
+    },
+    {
+      "name": "serve",
+      "signature": "std.mcp.serve(name : String, version : String, tools : List[Tool], about : String) : void or Error with Effects",
+      "parameters": [
+        "name : String",
+        "version : String",
+        "tools : List[Tool]",
+        "about : String"
+      ],
+      "module": "std.mcp",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "Content",
+      "type": true,
+      "module": "std.mcp",
+      "gated": true,
+      "signature": "enum Content",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Tool",
+      "type": true,
+      "module": "std.mcp",
+      "gated": true,
+      "signature": "record Tool",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "about",
+          "type": "String"
+        },
+        {
+          "name": "run",
+          "type": "(String) -> List[Content] or Error with Effects"
+        },
+        {
+          "name": "input",
+          "type": "String"
+        },
+        {
+          "name": "output",
+          "type": "Option[String]"
+        },
+        {
+          "name": "readOnly",
+          "type": "Bool"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Server",
+      "type": true,
+      "module": "std.mcp",
+      "gated": true,
+      "signature": "record Server",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "version",
+          "type": "String"
+        },
+        {
+          "name": "tools",
+          "type": "List[Tool]"
+        },
+        {
+          "name": "about",
+          "type": "String"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "setAt",
       "signature": "MutableIndexable.setAt(key : Key, value : Item) : void",
       "parameters": [
@@ -17362,11 +17490,27 @@
     },
     {
       "receiver": "Error",
+      "name": "message",
+      "parameters": [],
+      "signature": "Error.message() : String",
+      "module": "std.core",
+      "documentation": ""
+    },
+    {
+      "receiver": "Error",
+      "name": "text",
+      "parameters": [],
+      "signature": "Error.text() : String",
+      "module": "std.core",
+      "documentation": ""
+    },
+    {
+      "receiver": "Error",
       "name": "context",
       "parameters": [
-        "message : String"
+        "words : String"
       ],
-      "signature": "Error.context(message : String) : Error",
+      "signature": "Error.context(words : String) : Error",
       "module": "std.core",
       "documentation": ""
     },
@@ -17936,6 +18080,16 @@
         "Reply",
         "Subscription",
         "connect"
+      ]
+    },
+    {
+      "path": "std.mcp",
+      "names": [
+        "Content",
+        "Server",
+        "Tool",
+        "serve",
+        "tool"
       ]
     },
     {

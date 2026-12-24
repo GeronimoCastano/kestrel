@@ -49,11 +49,11 @@ notes.txt port=9000 verbose=true format=Text tags=[] out=build
 $ ./notes notes.txt --format json --tag draft --tag=final
 notes.txt port=8080 verbose=false format=Json tags=[draft, final] out=none
 $ ./notes notes.txt --port abc
-error: RuntimeError.Message("--port needs a whole number, not `abc`")
+error: --port needs a whole number, not `abc`
 $ ./notes notes.txt --prot 1
-error: RuntimeError.Message("Unknown option --prot. Did you mean --port?")
+error: Unknown option --prot. Did you mean --port?
 $ ./notes
-error: RuntimeError.Message("Missing <input>")
+error: Missing <input>
 $ ./notes --help
 Usage: notes <input> [options]
 

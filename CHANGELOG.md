@@ -25,6 +25,17 @@ bumps the minor number.
 - Library code can read and write its caller's types as JSON. `T : json.Codable` accepts every
   type with a JSON form, and `json.schema()` gives the JSON Schema of a type, with its `///`
   text as descriptions.
+- `std.mcp` offers a program's functions to AI agents over the Model Context Protocol.
+  `mcp.tool("forecast", "The weather in a city.", place => forecast(place))` reads the record's
+  fields and `///` text, so there is no schema to write, and `mcp.serve` answers the agent.
+- `e.message()` gives the words of an Error for a person. A script that fails at its top level
+  prints `error: Missing <input>`, without the `RuntimeError.Message("...")` around it.
+- `json.decode` reads whole numbers past $2^{53}$ into an `Int` or a `Nat` without a loss.
+  Before, it rounded `9007199254740993` to `9007199254740992`.
+- `break` and `continue` work in an arm or a branch that gives a value, as in
+  `let line := match read() { Error(_) => break, text => text }`.
+- A lambda picks the overload whose function takes as many arguments, and a function that cannot
+  fail gets a hint when it is passed where `T or Error` is expected.
 - A trait can state laws. `theorem assoc(a b c : Self) : (a * b) * c = a * (b * c)` inside a
   trait has no proof, and each class with the trait proves it. A theorem about every
   `M : Monoid` can use the laws, and then holds for each class. `algebra` uses them too.

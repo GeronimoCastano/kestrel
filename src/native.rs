@@ -907,6 +907,7 @@ impl Emitter<'_> {
                 )
             }
             "error.context" => format!("k_error_context({}, {})", arg(0), arg(1)),
+            "error.message" => format!("k_error_message({})", arg(0)),
             "error.cause" => {
                 let Ty::Record(id) = ty else {
                     return Err("cause needs Option[Error]".into());
@@ -1019,6 +1020,8 @@ impl Emitter<'_> {
                 "({{ k_os_write({}, false); fflush(stdout); k_readLine(); }})",
                 arg(0)
             ),
+            "mcp.rt.claimOutput" => "k_agent_claim_output()".into(),
+            "mcp.rt.send" => format!("k_agent_send({})", arg(0)),
             "time.now" => "k_time_now()".into(),
             "time.monotonic" => "k_time_monotonic()".into(),
             "time.sleep" => format!("k_time_sleep({})", arg(0)),
@@ -5084,7 +5087,24 @@ fn emit_error_text(program: &Program, output: &mut String) {
         writeln!(output, "        }}\n        break;\n    }}").unwrap();
     }
     writeln!(output, "    }}\n    return K_TEXT(\"an Error\");\n}}").unwrap();
+    // A runtime error's own words. Any other error has only its case and fields to show.
+    let words = program
+        .layouts
+        .iter()
+        .position(|layout| {
+            layout.source == Type::named("std.core.RuntimeError")
+        })
+        .map_or(String::new(), |id| {
+            let cases = program.layouts[id].kind.cases().unwrap_or_default();
+            let arms = (0..cases.len())
+                .map(|case| format!("case {}: return k_string_copy(value->data.c{case}.f0);", case + 1))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("if (error.type == UINT64_C({})) {{ KRecord_{id} *value = error.payload; switch (value->tag) {{ {arms} }} }}", id + 1)
+        });
+    writeln!(output, "static K_UNUSED KString k_error_words(KError error) {{ {words} return k_error_base_text(error); }}").unwrap();
     writeln!(output, "static KString k_error_text(KError error) {{ KTextBuilder builder = {{0}}; while(error.owner && error.owner->cause.type) {{ k_text_put_bytes(&builder,error.owner->context,0,error.owner->context.length); k_text_put_bytes(&builder,K_TEXT(\": \"),0,2); error=error.owner->cause; }} KString base=k_error_base_text(error); k_text_put_bytes(&builder,base,0,base.length); k_string_drop(&base); return k_text_finish(&builder); }}").unwrap();
+    writeln!(output, "static K_UNUSED KString k_error_message(KError error) {{ KTextBuilder builder = {{0}}; while(error.owner && error.owner->cause.type) {{ k_text_put_bytes(&builder,error.owner->context,0,error.owner->context.length); k_text_put_bytes(&builder,K_TEXT(\": \"),0,2); error=error.owner->cause; }} KString base=k_error_words(error); k_text_put_bytes(&builder,base,0,base.length); k_string_drop(&base); return k_text_finish(&builder); }}").unwrap();
 }
 
 /// A returned Error fails only the currently running test process.

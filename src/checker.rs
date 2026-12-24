@@ -1433,6 +1433,29 @@ struct Checker<'a> {
     pattern_names: BTreeMap<Span, (String, Option<String>)>,
 }
 
+/// How to pass a function whose plain result should become `T or Error`: a lambda converts it.
+fn wrapping_hint(written: &str, expected: &Type, found: &Type) -> Option<String> {
+    let (Type::Function(expected), Type::Function(found)) = (expected, found) else {
+        return None;
+    };
+    let fits = expected.parameters.len() == found.parameters.len()
+        && matches!(&*expected.result, Type::Union(_))
+        && !matches!(&*found.result, Type::Union(_));
+    let names = ["a", "b", "c", "d"].get(..found.parameters.len())?;
+    let list = names.join(", ");
+    let parameters = if names.len() == 1 {
+        list.clone()
+    } else {
+        format!("({list})")
+    };
+    fits.then(|| {
+        format!(
+            "Write `{parameters} => {written}({list})`, whose result can become `{}`.",
+            expected.result
+        )
+    })
+}
+
 /// The bound of a type parameter whose values have a JSON form, and the type of `json.schema()`.
 const CODABLE: &str = "std.json.Codable";
 const SCHEMA: &str = "std.json.JsonSchema";
@@ -12567,6 +12590,17 @@ impl Checker<'_> {
             {
                 continue;
             }
+            // A lambda fits only the overloads whose function takes as many arguments, so
+            // `() => 5` and `(x : Int) => x` can each have theirs.
+            if value.kind == K::Lambda
+                && let Type::Function(wanted) = &hint
+                && wanted.parameters.len()
+                    != value
+                        .child(K::LambdaParameters)
+                        .map_or(0, |list| list.children.len())
+            {
+                continue;
+            }
             // A hint may still hold open variables, such as a lambda's result, so the argument can be typed from
             // the parameter types it does know (Q135).
             hints.push(Some(hint));
@@ -14072,7 +14106,9 @@ impl Checker<'_> {
                             "Argument {} of `{callable}`{label} expects type `{expected}`, but `{expression}` has type `{found}`.",
                             argument + 1
                         ),
-                        "Pass a value of the expected type or change the parameter type.",
+                        &wrapping_hint(expression, &expected, &found).unwrap_or_else(|| {
+                            "Pass a value of the expected type or change the parameter type.".into()
+                        }),
                     );
                         return Type::Invalid;
                     }
@@ -15838,6 +15874,9 @@ impl Checker<'_> {
             }
             if name == "cause" {
                 return function(vec![], Type::applied("Option", vec![Type::named("Error")]));
+            }
+            if name == "message" {
+                return function(vec![], Type::named("String"));
             }
         }
         let Type::Named(ty, args) = receiver else {

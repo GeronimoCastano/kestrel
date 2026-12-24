@@ -14,7 +14,7 @@ use crate::{
     syntax::{Node, SyntaxKind as K},
     types::Type,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 /// A name the checker resolved at one position, with the text to show above its
 /// documentation.
@@ -478,8 +478,46 @@ fn instance_members(checked: &Checked, source: &SourceFile, class: &str) -> Vec<
             },
         });
     }
+    // A class of the same name that a file declares has only its own members.
+    let own = definition.is_none_or(|definition| definition.file.starts_with('<'));
+    for [name, text, _] in builtin_members(class).iter().filter(|_| own) {
+        if members.iter().all(|member| member.name != *name) {
+            members.push(Member {
+                name: name.clone(),
+                text: text.clone(),
+                kind: MemberKind::Method,
+            });
+        }
+    }
     sort_members(&mut members);
     members
+}
+
+/// The methods that the compiler defines itself for a type such as `List`, which no source
+/// declares: each has its name, its signature and one line about it.
+/// `tools/export_builtins_metadata.js` writes the table.
+pub(crate) fn builtin_members(class: &str) -> &'static [[String; 3]] {
+    static TABLE: LazyLock<BTreeMap<String, Vec<[String; 3]>>> = LazyLock::new(|| {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("builtin_members.json")).expect("the table is JSON");
+        let rows = |list: &serde_json::Value| {
+            let cell = |row: &serde_json::Value, at: usize| {
+                row[at].as_str().unwrap_or_default().to_owned()
+            };
+            list.as_array()
+                .into_iter()
+                .flatten()
+                .map(|row| [cell(row, 0), cell(row, 1), cell(row, 2)])
+                .collect()
+        };
+        table
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(class, list)| (class.clone(), rows(list)))
+            .collect()
+    });
+    TABLE.get(class).map_or(&[], Vec::as_slice)
 }
 
 /// Whether another file declares `name` and keeps it from this one. In its own file a

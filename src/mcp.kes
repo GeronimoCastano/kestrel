@@ -1,0 +1,374 @@
+// std.mcp: offers a program's functions to AI agents, over the Model Context Protocol. An agent
+// starts the program, reads the list of its tools and calls them. The types of a function say
+// what a tool takes and returns, so the program writes no schema and reads no JSON.
+//
+//     import std.mcp
+//
+//     /// Where to look.
+//     record Place(
+//         /// The city's name, such as Berlin.
+//         city : String,
+//     )
+//
+//     let forecast := mcp.tool("forecast", "Tomorrow's weather in a city.",
+//         (place : Place) => f"Sunny in {place.city}", readOnly = true)
+//     mcp.serve("weather", "1.0.0", [forecast])?
+
+import std.encoding
+import std.io
+import std.json
+import std.mcp.rt as rt
+
+// One part of a tool's answer. An image has its bytes and its media type, such as `image/png`.
+public enum Content { Text(String), Image(Bytes, String) }
+
+// A function that an agent may call. `mcp.tool` makes one from a Kestrel function. Build it by
+// hand for a tool that returns images: `input` is the JSON Schema of the argument, and `run`
+// gets the argument as JSON text.
+public record Tool(
+    name : String,
+    about : String,
+    run : (String) -> List[Content] or Error with Effects,
+    input : String = "{\"type\":\"object\",\"additionalProperties\":false}",
+    // The JSON Schema of the answer. With it, the answer's text must be JSON of that form.
+    output : Option[String] = None,
+    readOnly : Bool = false,
+)
+
+// A tool that takes a record. The agent sees the record's fields, their types, their defaults
+// and their `///` text. A String goes back as it is and any other value as JSON. `readOnly` tells
+// the agent that the tool changes nothing, so it may call it without asking.
+public function tool[I : json.Codable, O : json.Codable](
+    name : String,
+    about : String,
+    move run : (input : I) -> O or Error with Effects,
+    readOnly : Bool = false,
+) : Tool {
+    let input : JsonSchema[I] := json.schema()
+    let output : JsonSchema[O] := json.schema()
+    let form := output.text
+    Tool(
+        name,
+        about,
+        move (text : String) => {
+            let given : I or Error := json.decode(text)
+            let made := run(given?)?
+            [answerPart(json.encode(made), form)?]
+        },
+        input.text,
+        objectForm(form),
+        readOnly,
+    )
+}
+
+// A tool that takes nothing.
+public function tool[O : json.Codable](
+    name : String,
+    about : String,
+    move run : () -> O or Error with Effects,
+    readOnly : Bool = false,
+) : Tool {
+    let output : JsonSchema[O] := json.schema()
+    let form := output.text
+    Tool(
+        name,
+        about,
+        move (_given : String) => {
+            let made := run()?
+            [answerPart(json.encode(made), form)?]
+        },
+        output = objectForm(form),
+        readOnly = readOnly,
+    )
+}
+
+function answerPart(text : String, form : String) : Content or Error {
+    if form != "{\"type\":\"string\"}" { return Content.Text(text) }
+    let plain : String or Error := json.decode(text)
+    return Content.Text(plain?)
+}
+
+// The protocol gives an answer a form only when it is an object.
+function objectForm(form : String) : Option[String] = match json.parse(form) {
+    Error(_) => None,
+    schema => if word(schema, "type") == "object" then Some(form) else None,
+}
+
+// The versions that open with a handshake. An agent of a later version sends its version with
+// each request.
+const HANDSHAKE : List[String] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+const CURRENT : String = "2026-07-28"
+// What a tool's name may have, by the rules of the protocol and of the agents that read it.
+const NAME_LETTERS : String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-."
+
+const PREFIX : String = "io.modelcontextprotocol/"
+
+function field(value : Json, name : String) : Option[Json] {
+    let fields := match value { JObject(found) => found, _ => [] }
+    for ((key, item) in fields) {
+        if key == name { return Some(item) }
+    }
+    return None
+}
+
+function word(value : Json, name : String) : String =
+    match field(value, name) { Some(JString(text)) => text, _ => "" }
+
+function names(list : List[String]) : Json = JArray([JString(name) for name in list])
+
+// `id` is JSON text, so a large number goes back as it came.
+function reply(id : String, name : String, value : Json) : String =
+    "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"" + name + "\":" + json.stringify(value) + "}"
+
+record Numbered(id : Int)
+
+function wholeId(message : String, near : double) : String {
+    let read : Numbered or Error := json.decode(message, ignoreUnknown = true)
+    return match read { Error(_) => json.stringify(JNumber(near)), found => f"{found.id}" }
+}
+
+function refusal(
+    id : String,
+    code : Int,
+    message : String,
+    data : List[(String, Json)] = [],
+) : String =
+    reply(
+        id,
+        "error",
+        JObject([("code", JNumber(code.toDouble())), ("message", JString(message)), ..data]),
+    )
+
+// What one program offers to an agent. `about` tells the agent when the tools help.
+public record Server(name : String, version : String, tools : List[Tool], about : String = "") {
+    // Why an agent could not use these tools, if there is a reason.
+    public function problem() : Option[String] {
+        let mut seen : Set[String] = Set()
+        for (tool in this.tools) {
+            let plain := tool.name.all(c => NAME_LETTERS.contains(c))
+            if tool.name.isEmpty() || tool.name.length() > 64 || !plain {
+                return Some(
+                    f"the tool name \"{tool.name}\" must have 1 to 64 letters, digits, `_`, `-` or `.`",
+                )
+            }
+            if seen.contains(tool.name) { return Some(f"two tools have the name \"{tool.name}\"") }
+            seen = seen.add(tool.name)
+            let takesObject :=
+                match json.parse(tool.input) {
+                    Error(_) => false,
+                    schema => word(schema, "type") == "object",
+                }
+            if !takesObject {
+                return Some(f"the tool \"{tool.name}\" must take a record")
+            }
+        }
+        return None
+    }
+
+    // The reply to one message of an agent, or None when the message needs no reply. `mcp.serve`
+    // calls this for each line; an HTTP server can call it with the body of a POST.
+    public function answer(message : String) : Option[String] with Effects {
+        let request := match json.parse(message) {
+            Error(_) => return Some(refusal("null", -32700, "The message is not JSON.")),
+            value => value,
+        }
+        let method := word(request, "method")
+        let id := match field(request, "id") {
+            Some(JString(text)) => json.stringify(JString(text)),
+            Some(JNumber(number)) => wholeId(message, number),
+            // A message without an id is a notice, and a reply to one would confuse the agent.
+            _ =>
+                return if method ==
+                    "" then Some(refusal("null", -32600, "The message is not a request."))
+                else None,
+        }
+        // An answer to a request that this server never made.
+        if method == "" { return None }
+        let params := field(request, "params") ?? JObject([])
+        let version :=
+            match field(params, "_meta") {
+                Some(meta) => word(meta, PREFIX + "protocolVersion"),
+                None => "",
+            }
+        let current := version == CURRENT
+        if version != "" && !current && !HANDSHAKE.contains(version) {
+            return Some(
+                refusal(
+                    id,
+                    -32022,
+                    f"This server does not speak version {version}.",
+                    [
+                        (
+                            "data",
+                            JObject(
+                                [
+                                    ("supported", names([CURRENT] + HANDSHAKE)),
+                                    ("requested", JString(version)),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+            )
+        }
+        return Some(
+            match method {
+                "initialize" => reply(id, "result", this.opening(word(params, "protocolVersion"))),
+                "server/discover" => reply(id, "result", this.discovery()),
+                "ping" => reply(id, "result", JObject([])),
+                "tools/list" =>
+                    reply(
+                        id,
+                        "result",
+                        JObject(
+                            [
+                                ("tools", JArray([description(tool) for tool in this.tools])),
+                                ..lasting(current),
+                            ],
+                        ),
+                    ),
+                "tools/call" => this.call(id, params, current),
+                _ => refusal(id, -32601, f"This server has no method {method}."),
+            },
+        )
+    }
+
+    function advice() : List[(String, Json)] =
+        if this.about.isEmpty() then [] else [("instructions", JString(this.about))]
+
+    function identity() : Json =
+        JObject([("name", JString(this.name)), ("version", JString(this.version))])
+
+    function opening(wanted : String) : Json =
+        JObject(
+            [
+                (
+                    "protocolVersion",
+                    JString(if HANDSHAKE.contains(wanted) then wanted else HANDSHAKE[0]),
+                ),
+                ("capabilities", JObject([("tools", JObject([]))])),
+                ("serverInfo", this.identity()),
+                ..this.advice(),
+            ],
+        )
+
+    function discovery() : Json =
+        JObject(
+            [
+                ("supportedVersions", names([CURRENT] + HANDSHAKE)),
+                ("capabilities", JObject([("tools", JObject([]))])),
+                ("_meta", JObject([(PREFIX + "serverInfo", this.identity())])),
+                ..this.advice(),
+                ..lasting(true),
+            ],
+        )
+
+    function call(id : String, params : Json, current : Bool) : String with Effects {
+        let wanted := word(params, "name")
+        for (tool in this.tools) {
+            if tool.name != wanted { continue }
+            let given :=
+                match field(params, "arguments") {
+                    Some(Json.JNull) | None => "{}",
+                    Some(value) => json.stringify(value),
+                }
+            let run := tool.run
+            let made := run(given)
+            return reply(
+                id,
+                "result",
+                JObject(
+                    [
+                        ..kind(current),
+                        ..match made {
+                            // The agent reads what went wrong and can try again.
+                            Error(e) =>
+                                [
+                                    ("content", JArray([contentJson(Content.Text(e.message()))])),
+                                    ("isError", JBool(true)),
+                                ],
+                            parts =>
+                                [
+                                    ("content", JArray([contentJson(part) for part in parts])),
+                                    ..structured(tool, parts),
+                                    ("isError", JBool(false)),
+                                ],
+                        },
+                    ],
+                ),
+            )
+        }
+        return refusal(id, -32602, f"This server has no tool {wanted}.")
+    }
+}
+
+// Fields that only the current version of the protocol has.
+function kind(current : Bool) : List[(String, Json)] =
+    if current then [("resultType", JString("complete"))] else []
+
+// The tools stay the same while the program runs, so an agent may keep the list for a while.
+function lasting(current : Bool) : List[(String, Json)] =
+    [
+        ..kind(current),
+        ..if current then [("ttlMs", JNumber(60000.0)), ("cacheScope", JString("private"))] else [],
+    ]
+
+function formJson(form : String) : Json =
+    match json.parse(form) { Error(_) => JObject([]), value => value }
+
+function description(tool : Tool) : Json =
+    JObject(
+        [
+            ("name", JString(tool.name)),
+            ("description", JString(tool.about)),
+            ("inputSchema", formJson(tool.input)),
+            ..match tool.output { Some(form) => [("outputSchema", formJson(form))], None => [] },
+            ("annotations", JObject([("readOnlyHint", JBool(tool.readOnly))])),
+        ],
+    )
+
+function contentJson(part : Content) : Json =
+    match part {
+        Content.Text(text) => JObject([("type", JString("text")), ("text", JString(text))]),
+        Image(data, kind) =>
+            JObject(
+                [
+                    ("type", JString("image")),
+                    ("data", JString(encoding.base64Encode(data))),
+                    ("mimeType", JString(kind)),
+                ],
+            ),
+    }
+
+function structured(tool : Tool, parts : List[Content]) : List[(String, Json)] {
+    if tool.output.isNone() || parts.isEmpty() { return [] }
+    return match parts[0] {
+        Content.Text(text) =>
+            match json.parse(text) { Error(_) => [], value => [("structuredContent", value)] },
+        _ => [],
+    }
+}
+
+// Offers `tools` to the agent that started this program, until the agent closes the connection.
+// The agent reads the standard output, so while this runs, `print` writes to the standard error.
+public function serve(
+    name : String,
+    version : String,
+    move tools : List[Tool],
+    about : String = "",
+) : void or Error with Effects {
+    let server := Server(name, version, tools, about)
+    match server.problem() { Some(problem) => return Error(f"std.mcp: {problem}"), None => {} }
+    rt.claimOutput()
+    while true {
+        let line := match io.input("") {
+            // The agent closed the connection.
+            Error(_) => break,
+            text => text,
+        }
+        if line.trim().isEmpty() { continue }
+        let gone := match server.answer(line) { Some(text) => !rt.send(text), None => false }
+        if gone { break }
+    }
+}

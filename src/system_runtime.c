@@ -651,6 +651,33 @@ static K_UNUSED bool k_os_run_words(char **words, int64_t *status, KString *outp
     return k_os_output_text(bytes, output, error);
 }
 
+/* std.mcp: an agent reads the standard output. Its replies keep the real one, and whatever a tool
+   or a command it runs prints goes to the standard error. */
+static FILE *k_agent_output;
+static K_UNUSED void k_agent_claim_output(void) {
+    if (k_agent_output) return;
+    fflush(stdout);
+#ifdef _WIN32
+    int kept = _dup(1);
+    if (kept >= 0) k_agent_output = _fdopen(kept, "wb");
+    if (!k_agent_output || _dup2(2, 1)) k_fatal("Cannot keep the standard output for the agent");
+#else
+    int kept = fcntl(1, F_DUPFD_CLOEXEC, 3);
+    if (kept >= 0) k_agent_output = fdopen(kept, "w");
+    if (!k_agent_output || dup2(2, 1) < 0) k_fatal("Cannot keep the standard output for the agent");
+#endif
+}
+/* Writes one line. False when the agent is gone. */
+static K_UNUSED bool k_agent_send(KString text) {
+    FILE *out = k_agent_output ? k_agent_output : stdout;
+    fflush(stdout);
+    flockfile(out);
+    bool sent = (!text.length || fwrite(text.data, 1, text.length, out) == text.length)
+        && fputc('\n', out) != EOF && !fflush(out);
+    funlockfile(out);
+    return sent;
+}
+
 /* Clocks. */
 /* Seconds that local time is ahead of UTC at a Unix time, by the rules of that date. */
 static K_UNUSED int64_t k_time_local_offset(int64_t at, KLocation where) {

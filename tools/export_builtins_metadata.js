@@ -1,6 +1,6 @@
 'use strict';
 
-// Writes the editor's standard-library table as JSON for the Jupyter kernel.
+// Writes the editor's standard-library table as JSON for the Jupyter kernel and `kestrel lsp`.
 // Regenerate after changing editors/vscode-kestrel/out/builtins.js:
 //   node tools/export_builtins_metadata.js
 const fs = require('fs');
@@ -56,17 +56,46 @@ const modules = standardModules.modules.map(module => ({
   names: module.names
 }));
 
+// The methods that the compiler defines itself, for `kestrel lsp`. A type that a file declares
+// reaches the server through that file. `Iterable` has the methods of every
+// collection, and `Text` those of every value that prints.
+const own = {};
+for (const entry of builtins.entries) {
+  if (!entry.receiver || entry.field || (entry.module && entry.module !== 'std.core')) continue;
+  const type = entry.receiver.replace(/\[.*/, '');
+  const text = entry.signature.slice(entry.receiver.length + 1);
+  (own[type] ||= []).push([entry.name, text, entry.documentation || '']);
+}
+const COLLECTIONS = ['List', 'Array', 'Set', 'SortedSet', 'Map', 'MutMap', 'MutSet'];
+const TYPES = ['Int', 'Nat', 'BigInt', 'double', 'String', 'Bytes', 'Error', 'Option',
+  'Atomic', 'Channel', 'Arena', 'Reader', 'Writer', ...COLLECTIONS];
+const HANDLES = ['Bytes', 'Atomic', 'Channel', 'Arena', 'Reader', 'Writer', 'MutMap', 'MutSet'];
+const members = {};
+for (const type of TYPES.sort()) {
+  const shared = HANDLES.includes(type) ? [] : [...own.Text, ...(COLLECTIONS.includes(type) ? own.Iterable : [])];
+  const found = new Map();
+  for (const entry of [...(own[type] || []), ...shared]) if (!found.has(entry[0])) found.set(entry[0], entry);
+  // A Map's items are pairs, which have no sum.
+  if (type === 'Map') for (const name of ['sum', 'product']) found.delete(name);
+  members[type] = [...found.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+}
+
 const output = { module: 'builtins', modules, functions, constructors, statics, methods, fields };
-const target = path.join(root, 'editors/jupyter/kestrel_kernel/builtins_metadata.json');
-const text = `${JSON.stringify(output, null, 2)}\n`;
-if (process.argv.includes('--check')) {
-  const current = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
-  if (current !== text) {
+const rows = Object.entries(members).map(([type, list]) =>
+  `${JSON.stringify(type)}: [\n${list.map(entry => `  ${JSON.stringify(entry)}`).join(',\n')}\n]`);
+const files = [
+  ['editors/jupyter/kestrel_kernel/builtins_metadata.json', `${JSON.stringify(output, null, 2)}\n`],
+  ['src/builtin_members.json', `{\n${rows.join(',\n')}\n}\n`]
+];
+for (const [name, text] of files) {
+  const target = path.join(root, name);
+  if (!process.argv.includes('--check')) {
+    fs.writeFileSync(target, text);
+    console.log(`Wrote ${target}`);
+  } else if (!fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== text) {
     console.error(`${target} is stale; run node tools/export_builtins_metadata.js`);
-    process.exit(1);
+    process.exitCode = 1;
+  } else {
+    console.log(`${target} is up to date`);
   }
-  console.log(`${target} is up to date`);
-} else {
-  fs.writeFileSync(target, text);
-  console.log(`Wrote ${target}`);
 }

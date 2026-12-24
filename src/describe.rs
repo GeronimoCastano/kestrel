@@ -664,7 +664,19 @@ impl Snapshot {
             .class
             .clone()
             .or_else(|| checked.environment.names.get(&receiver.written).cloned())?;
-        let declared = self.inherited_member(&class, name)?;
+        let Some(declared) = self.inherited_member(&class, name) else {
+            let row = crate::hover::builtin_members(&class)
+                .iter()
+                .find(|row| row[0] == name)?;
+            return Some(Description {
+                span: Span::new(0, 0),
+                code: format!("function {class}.{}", row[1]),
+                documentation: row[2].clone(),
+                name: name.to_owned(),
+                file: None,
+                builtin: None,
+            });
+        };
         Some(Description {
             span: Span::new(0, 0),
             code: headline(declared)?,

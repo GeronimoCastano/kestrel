@@ -84,7 +84,7 @@ native('std.args','read',[],'T or Error',true); native('std.args','decode',['wor
 function method(receiver,name,parameters,result) { add({receiver,name,parameters,signature:`${receiver}.${name}(${parameters.join(', ')}) : ${result}`,module:'std.core'}); }
 for(const [name,params,result] of [['slice',['start : Int','end : Int'],'String'],['reversed',[],'String'],['ord',[],'Int'],['byteLength',[],'Int'],['byteAt',['at : Int'],'Int'],['byteSlice',['start : Int','end : Int'],'String'],['lines',[],'List[String]'],['words',[],'List[String]'],['padStart',['width : Int','fill : String = " "'],'String'],['padEnd',['width : Int','fill : String = " "'],'String'],['bytes',[],'Bytes'],['nextCharBoundary',['at : Int'],'Int'],['nextGraphemeBoundary',['at : Int'],'Int']]) method('String',name,params,result);
 for(const [name,params,result] of [['length',[],'Int'],['isEmpty',[],'Bool'],['get',['at : Int'],'Option[Int]'],['at',['at : Int'],'Int'],['slice',['start : Int','end : Int'],'Bytes'],['concat',['other : Bytes'],'Bytes'],['toList',[],'List[Int]'],['toHex',[],'String'],['decodeUtf8',[],'String or Error']]) method('Bytes',name,params,result);
-method('Error','context',['message : String'],'Error'); method('Error','cause',[],'Option[Error]');
+method('Error','message',[],'String'); method('Error','text',[],'String'); method('Error','context',['words : String'],'Error'); method('Error','cause',[],'Option[Error]');
 add({name:'Bytes',type:true,module:'std.core',signature:'Bytes(values : List[Int]) : Bytes or Error'});
 const output = { entries, modules: [...moduleMap].map(([path,names])=>({path,names:[...names].sort()})) };
 const target = path.join(root, 'editors/vscode-kestrel/out/library_metadata.json');

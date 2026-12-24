@@ -1041,7 +1041,7 @@ fn hover_on_an_http_call_shows_its_signature() {
 }
 
 #[test]
-fn std_sql_and_std_redis_complete_their_functions_and_methods() {
+fn library_modules_and_errors_complete_their_functions_and_methods() {
     let directory = root();
     let mut client = Client::start(directory.path());
     client.initialize();
@@ -1077,6 +1077,16 @@ fn std_sql_and_std_redis_complete_their_functions_and_methods() {
             "redis-reply.kes",
             format!("{store}let reply := cache.command([\"PING\"])?\nreply."),
             vec!["string", "int", "list", "isNull"],
+        ),
+        (
+            "mcp-module.kes",
+            "import std.mcp\n\nmcp.".to_owned(),
+            vec!["tool", "serve", "Tool", "Server", "Content"],
+        ),
+        (
+            "error.kes",
+            "function f() : Int or Error = 1\nmatch f() {\n    n => print(n),\n    Error(e) => print(e.".to_owned(),
+            vec!["message", "text", "context", "cause"],
         ),
     ]
     .into_iter()
@@ -2836,4 +2846,46 @@ theorem small(s : Set[Int], h : forall x ∈ s, x < 3, m : 2 ∈ s) : exists x �
     let value = hover["result"]["contents"]["value"].as_str().unwrap();
     assert!(value.contains("quotient Week = Int by near"), "{value}");
     assert_eq!(client.finish(), 0);
+}
+
+/// The table behind the suggestions for `List`, `Error` and the other built-in types is written
+/// by a tool, so each of its rows is checked against the compiler.
+#[test]
+fn every_built_in_member_that_the_server_offers_exists() {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../src/builtin_members.json")).unwrap();
+    let values = [
+        ("Int", "7"),
+        ("Nat", "(() : Nat => 7)()"),
+        ("BigInt", "7.toBigInt()"),
+        ("double", "7.5"),
+        ("String", "\"a\""),
+        ("Bytes", "\"a\".bytes()"),
+        ("Error", "Error(\"no\")"),
+        ("Option", "Some(1)"),
+        ("List", "[1, 2]"),
+        ("Array", "Array.generate(2, i => i)"),
+        ("Set", "Set(1, 2)"),
+        ("SortedSet", "SortedSet(1, 2)"),
+        ("Map", "Map(1 => 2)"),
+    ];
+    let mut wrong = vec![];
+    for (class, value) in values {
+        let mut source = format!("let value := {value}\n");
+        let good = kestrel::modules::check_source("value.kes", &source).checked;
+        assert!(good.is_ok(), "{class}: {:#?}", good.diagnostics);
+        for row in table[class].as_array().unwrap() {
+            source.push_str(&format!(
+                "let _{0} := value.{0}\n",
+                row[0].as_str().unwrap()
+            ));
+        }
+        let checked = kestrel::modules::check_source("members.kes", &source).checked;
+        let missing = checked
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code.contains("UNKNOWN"));
+        wrong.extend(missing.map(|diagnostic| diagnostic.message.clone()));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

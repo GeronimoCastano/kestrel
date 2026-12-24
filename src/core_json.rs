@@ -275,7 +275,7 @@ impl Builder<'_, '_> {
         // json.decode(text, ignoreUnknown): the flag is the last argument.
         let ignore = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
         let text = values.pop().unwrap_or_else(Value::unit);
-        let parsed = self.json_static_call("parse", text, node)?;
+        let parsed = self.json_static_call("parseExact", text, node)?;
         self.json_read(parsed, &target, ignore, node)
     }
 
@@ -1938,7 +1938,48 @@ impl Builder<'_, '_> {
     ) -> Result<Value> {
         let json_id = self.json_type(node)?.2;
         let case = self.json_case(json_id, "JNumber", node)?;
-        self.json_decode_scalar(json, "JNumber", case, Ty::Double, union, node)
+        let output = self.local(union.native, false, true);
+        let matched = self.json_is_case(json, case, node)?;
+        let store = |builder: &mut Self, json: &Value| {
+            let value = builder.json_payload(json, case, Ty::Double);
+            let succeeded = builder.json_succeed(union, value, node)?;
+            builder.code.push(Statement::Set(
+                output,
+                Rhs::Take(succeeded.atom),
+                builder.location(node),
+            ));
+            Ok(Value::unit())
+        };
+        let (_, number) = self.isolated(|builder| store(builder, json))?;
+        let (_, other) = self.isolated(|builder| {
+            // The parser keeps a whole number past the exact range as text, for an Int.
+            let near = builder.json_static_call("nearest", json.clone(), node)?;
+            let matched = builder.json_is_case(&near, case, node)?;
+            let (_, number) = builder.isolated(|builder| store(builder, &near))?;
+            let (_, mismatch) = builder.isolated(|builder| {
+                let failed =
+                    builder.json_mismatch(json, &Type::named("double"), union, node)?;
+                builder.code.push(Statement::Set(
+                    output,
+                    Rhs::Take(failed.atom),
+                    builder.location(node),
+                ));
+                Ok(Value::unit())
+            })?;
+            builder
+                .code
+                .push(Statement::If(matched.atom, number, mismatch));
+            Ok(Value::unit())
+        })?;
+        self.code.push(Statement::If(matched.atom, number, other));
+        Ok(Value {
+            keepalive: BTreeSet::new(),
+            atom: Atom::Slot(output),
+            native: union.native,
+            ty: Type::union(Type::named("double"), Type::named("Error")),
+            temporary: true,
+            callable: None,
+        })
     }
 
     fn json_decode_string(

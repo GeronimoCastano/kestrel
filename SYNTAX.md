@@ -683,7 +683,9 @@ function totalOrZero(a : String) : Int = match parse(a) {
 ```
 
 - `?` after a call means: if this gave an error, return that error from the current function now.
-- The current function's return type must include `Error`, or the compiler refuses the `?`. At the top level of a script, `?` prints the Error on standard error and ends the program with exit status 1.
+- The current function's return type must include `Error`, or the compiler refuses the `?`. At the top level of a script, `?` prints the Error's message on standard error and ends the program with exit status 1.
+- `e.message()` gives the words of an Error for a person, such as `no such file`. An f-string shows its case too, as in `RuntimeError.Io("no such file")`. `e.context("saving")` puts words in front, and `e.cause()` gives the original back.
+- An arm or a branch that gives a value may leave the loop instead: `let line := match read() { Error(_) => break, text => text }`. `continue` and `return` work the same way.
 - A result that can be an Error cannot be thrown away. A call such as `save()` on its own line, when `save` returns `void or Error`, reports E_UNUSED_ERROR. Pass it on with `?`, handle it with `match`, or discard it on purpose with `let _ := save()`.
 - `?` after an `Option` gives the value inside `Some`. If the value is `None`, the current function returns `None` at once, so it must return `Option`. Inside a class method, `this.left?` reads the field as a borrow, the same as a match.
 - `T?` abbreviates `Option[T]`. `user?.name` reads an optional member and `user?.greet()` calls a read-only method only when the receiver is present. Optional results are flattened. `value ?? fallback()` returns the present value or evaluates the fallback only for None. Optional access supports copyable results; use a match for owned values.

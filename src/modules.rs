@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 35] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 36] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -289,6 +289,7 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 35] = [
         "kestrel_std_redis.kes",
         include_str!("redis.kes"),
     ),
+    ("std.mcp", "kestrel_std_mcp.kes", include_str!("mcp.kes")),
 ];
 
 /// Checked results of the standard modules, kept for the life of the process.
@@ -2383,6 +2384,14 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             add(
                 "localOffset",
                 effectful(vec![Type::named("Int")], Type::named("Int")),
+            );
+        }
+        // The output behind std.mcp: replies reach the agent, and other prints do not.
+        "std.mcp.rt" => {
+            add("claimOutput", effectful(vec![], Type::named("void")));
+            add(
+                "send",
+                effectful(vec![Type::named("String")], Type::named("Bool")),
             );
         }
         // The HTTP transfer behind std.http: one request, run by http_runtime.c. Each call

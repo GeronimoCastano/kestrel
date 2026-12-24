@@ -102,3 +102,29 @@ fn a_function_that_may_fail_fixes_the_type_parameter() {
         "E_TYPE",
     );
 }
+
+#[test]
+fn a_lambda_picks_the_overload_that_takes_as_many_arguments() {
+    let tools = "function tool[I, O](name : String, run : I -> O or Error) : String = name\n\
+                 function tool[O](name : String, run : () -> O or Error) : String = name\n";
+    good(&format!(
+        "{tools}let a := tool(\"a\", (n : Int) => n + 1)\nlet b := tool(\"b\", () => 5)\nlet c := tool(\"c\", () => Error(\"no\"))"
+    ));
+    refuses(
+        &format!("{tools}let a := tool(\"a\", (n : Int, m : Int) => n + m)"),
+        "E_CALL_ARGUMENTS",
+    );
+}
+
+#[test]
+fn a_named_function_that_cannot_fail_gets_the_lambda_to_write() {
+    let checked = check(&parse_file(
+        "hint.kes",
+        "function attempt[T](work : Int -> T or Error) : T or Error = work(1)\nfunction twice(n : Int) : Int = n * 2\nlet a := attempt(twice)",
+    ));
+    let hints = format!("{:#?}", checked.diagnostics);
+    assert!(
+        hints.contains("Write `a => twice(a)`, whose result can become"),
+        "{hints}"
+    );
+}

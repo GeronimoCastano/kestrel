@@ -27,8 +27,9 @@ match value {
 | `JArray(List[Json])` | values | an array |
 | `JObject(List[(String, Json)])` | named values | an object |
 
-Numbers are stored as `double`. An integer beyond $2^{53}$ loses precision on the
-way in, so keep identifiers that large as strings.
+Numbers are stored as `double`. `parse` rounds an integer beyond $2^{53}$ to the nearest
+one. Read a larger identifier with `decode` into an `Int`, a `Nat` or a String, which keep
+every digit.
 
 An object keeps its fields in the order the text gives them, and `stringify`
 writes them in that order.
@@ -268,7 +269,9 @@ is called (`E_TRAIT_BOUND`).
 
 `Json` stores a number as `double`, which holds every integer up to
 $2^{53} - 1 = 9007199254740991$ exactly. An `Int` or `Nat` outside that range is
-written as a JSON string, and `decode` accepts both the number and the string.
+written as a JSON string, and `decode` reads both the number and the string without a
+loss. A String field and a `json.Json` field get the digits of such a number as text, and a
+`double` field gets the nearest `double`.
 
 ```kestrel
 print(json.encode(9007199254740992))

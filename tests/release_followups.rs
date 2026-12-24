@@ -890,3 +890,34 @@ fn an_item_view_keeps_its_list_borrowed() {
         "E_MOVE_BORROWED",
     );
 }
+
+#[test]
+fn an_error_has_words_for_a_person() {
+    let output = run(
+        r#"
+enum Shop extends Error { Empty(String), Closed }
+function f(n : Int) : Int or Error = match n {
+    0 => Error("plain \"words\""),
+    1 => Shop.Empty("milk"),
+    2 => Shop.Closed,
+    3 => RuntimeError.Io("no disk").context("saving").context("notes"),
+    _ => n,
+}
+for (i in 0..5) { match f(i) { Error(e) => print(e.message()), n => print(n) } }
+f(3)?
+"#,
+        &[],
+        "run",
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "plain \"words\"\nShop.Empty(\"milk\")\nShop.Closed\nnotes: saving: no disk\n4\n"
+    );
+    // A script that fails at its top level shows the same words.
+    assert_eq!(output.status.code(), Some(1));
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        errors.contains("error: notes: saving: no disk\n"),
+        "{errors}"
+    );
+}

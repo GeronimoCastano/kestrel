@@ -274,3 +274,39 @@ main()
         "(1, Some(2))\nSome(60)\n(1, None)\nNone\nstopped\n"
     );
 }
+
+#[test]
+fn a_value_may_leave_the_loop_that_computes_it() {
+    assert_eq!(
+        stdout(
+            r#"
+class Crate { public var n : Int; new(n : Int) { this.n = n } }
+function step(n : Int) : String or Error = if n == 1 then Error("no") else f"n{n}"
+function go() : void with Effects {
+    for (i in 0..6) {
+        let first := if i == 2 { continue } else { f"v{i}" }
+        let second := match step(i) {
+            Error(_) => { let words := f"skip {i}"
+                print(words)
+                continue },
+            text => text,
+        }
+        let held := match i { 4 => break, n => Crate(n) }
+        let tried := try { step(i)? } catch _e { break }
+        let found := if i == 0 then Some("some") else None
+        let third := match found { Some(x) => x, None => { if i == 5 { break } else { continue } } }
+        print(f"{first} {second} {held.n} {tried} {third}")
+    }
+    let mut left := ["a", "b", "stop", "c"]
+    while true {
+        let next := if let Some(x) := left.get(0) { if x == "stop" { break } else { x } } else { break }
+        left = left[1:]
+        print(next)
+    }
+}
+go()
+"#
+        ),
+        "v0 n0 0 n0 some\nskip 1\na\nb\n"
+    );
+}

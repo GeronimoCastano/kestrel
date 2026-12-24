@@ -3422,6 +3422,16 @@ pub(crate) fn ends_with_return(code: &[Statement]) -> bool {
         _ => false,
     }
 }
+/// Whether a branch goes elsewhere at its end, by `return`, `break` or `continue`, so it has no
+/// value to store.
+fn leaves(code: &[Statement]) -> bool {
+    match code.iter().rev().find(|s| !matches!(s, Statement::Drop(_))) {
+        Some(Statement::Break(..) | Statement::Continue(..)) => true,
+        Some(Statement::If(_, a, b)) => leaves(a) && leaves(b),
+        Some(Statement::Match(_, arms)) => arms.iter().all(|arm| leaves(&arm.body)),
+        _ => ends_with_return(code),
+    }
+}
 
 impl<'a, 'b> Builder<'a, 'b> {
     fn new(
@@ -7956,7 +7966,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     let value = builder.expression(&node.children[1])?;
                     let value = builder.box_branch(value, mixed, node)?;
                     let owners = value.keepalive.clone();
-                    if !ends_with_return(&builder.code)
+                    if !leaves(&builder.code)
                         && let Some(slot) = slot
                     {
                         builder.assign(slot, value, node)?;
@@ -7971,7 +7981,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                         let value = builder.expression(other)?;
                         let value = builder.box_branch(value, mixed, node)?;
                         owners = value.keepalive.clone();
-                        if !ends_with_return(&builder.code)
+                        if !leaves(&builder.code)
                             && let Some(slot) = slot
                         {
                             builder.assign(slot, value, node)?;
@@ -8522,7 +8532,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             .names
             .insert(name, resource.clone());
         let value = self.expression(node.children.last().unwrap())?;
-        if !ends_with_return(&self.code) {
+        if !leaves(&self.code) {
             if let Some(slot) = slot {
                 self.assign(slot, value, node)?;
             }
@@ -8865,7 +8875,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         let (right, absent) = self.isolated(|builder| {
             let fallback = builder.expression(&node.children[2])?;
             let owners = fallback.keepalive.clone();
-            if !ends_with_return(&builder.code)
+            if !leaves(&builder.code)
                 && let Some(slot) = slot
             {
                 builder.assign(slot, fallback, node)?;
@@ -8970,7 +8980,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.try_exits.push((id, depth, error, failed));
         let region = self.isolated(|builder| {
             let value = builder.expression(body)?;
-            if !ends_with_return(&builder.code) {
+            if !leaves(&builder.code) {
                 if let Some(slot) = success {
                     builder.assign(slot, value, body)?;
                 }
@@ -9020,7 +9030,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             } else {
                 error_value.clone()
             };
-            if !ends_with_return(&builder.code)
+            if !leaves(&builder.code)
                 && let Some(output) = output
             {
                 builder.assign(output, value, node)?;
@@ -9123,7 +9133,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     builder.abort_entry(error, node)?;
                 } else if builder.entry && builder.result == Ty::Unit {
                     // A script's top-level `?` reports the Error and exits with status 1.
-                    let text = builder.render(error, false, node)?;
+                    let text = builder.error_message(error, node)?;
                     builder.code.push(Statement::Evaluate(
                         Rhs::Builtin("scriptFail".into(), Ty::Unit, vec![text.atom]),
                         builder.location(node),
@@ -9857,7 +9867,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                         let result = builder.expression(expression)?;
                         let result = builder.box_branch(result, mixed, expression)?;
                         owners.extend(result.keepalive.iter().copied());
-                        if !ends_with_return(&builder.code)
+                        if !leaves(&builder.code)
                             && let Some(slot) = slot
                         {
                             builder.assign(slot, result, expression)?;
@@ -13201,6 +13211,17 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// A session entry that meets an Error with `?` at its top level prints the Error as a
     /// marked block, tells the host, and ends the entry.
+    /// The words of an Error for a person, as `e.message()` gives them.
+    fn error_message(&mut self, error: Value, node: &Node) -> Result<Value> {
+        if error.native != Ty::Error {
+            return self.render(error, false, node);
+        }
+        Ok(self.temporary(
+            Ty::String,
+            Rhs::Builtin("system.error.message".into(), Ty::Error, vec![error.atom]),
+            node,
+        ))
+    }
     fn abort_entry(&mut self, error: Value, node: &Node) -> Result<()> {
         self.print_marker("\u{1e}[error]");
         let text = self.render(error, false, node)?;
@@ -14082,7 +14103,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     node,
                 ));
             }
-            if short == "cause"
+            if matches!(short, "cause" | "message")
                 && values
                     .first()
                     .is_some_and(|value| self.compiler.is_error_type(&value.ty))
@@ -16004,6 +16025,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     "io.",
                     "time.",
                     "datetime.rt.",
+                    "mcp.rt.",
                     "process.",
                     "rx.",
                     "bytes.",

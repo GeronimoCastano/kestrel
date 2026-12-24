@@ -78,6 +78,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.http` | HTTP and HTTPS requests, and a server: `http.serve(8080, answer)`. | [documented](http.md) |
 | `std.sql` | SQLite and PostgreSQL: statements, rows, transactions and migrations. | [documented](sql.md) |
 | `std.redis` | Redis: a store shared by several copies of a server, and messages between them. | [documented](redis.md) |
+| `std.mcp` | Tools that an AI agent can call, over the Model Context Protocol. | [documented](mcp.md) |
 | `std.python` | Embedding Python and moving values across the boundary. | [documented](python.md) |
 | `std.c` | Calling C functions and passing structs. | [documented](c.md) |
 

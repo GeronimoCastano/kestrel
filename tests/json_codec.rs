@@ -645,3 +645,34 @@ print(mixed.text)
     );
     assert_eq!(mixed["properties"]["d"], serde_json::json!({}));
 }
+
+/// Identifiers from other systems often need more digits than a `double` keeps.
+#[test]
+fn whole_numbers_past_the_exact_range_keep_their_digits() {
+    let output = stdout(
+        r####"import std.json
+record Post(id : Int, serial : Nat, score : double, rest : json.Json)
+function show[T : Text](value : T or Error) : void with Effects {
+    match value { Error(e) => print(e.message()), v => print(v) }
+}
+let post : Post or Error := json.decode("{\"id\":9007199254740993,\"serial\":18446744073709551615,\"score\":9007199254740993,\"rest\":[9007199254740993,12]}")
+let p := post?
+print(f"{p.id} {p.serial} {p.score} {json.stringify(p.rest)}")
+for (text in ["-9223372036854775808", "9223372036854775807", "9223372036854775808", "1234567890123456"]) {
+    let n : List[Int] or Error := json.decode(f"[{text}]")
+    show(n)
+}
+let d : List[double] or Error := json.decode("[\"9007199254740993\", 1]")
+show(d)
+let e : List[double] or Error := json.decode("[\"12\"]")
+show(e)
+"####,
+    );
+    assert_eq!(
+        output,
+        "9007199254740993 18446744073709551615 9007199254740992.0 [\"9007199254740993\",12]\n\
+         [-9223372036854775808]\n[9223372036854775807]\n\
+         JSON: \"9223372036854775808\" is not an in-range Int.\n[1234567890123456]\n\
+         [9007199254740992.0, 1.0]\nJSON: expected double, found a string.\n"
+    );
+}

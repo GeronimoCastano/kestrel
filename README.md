@@ -137,7 +137,7 @@ print(divide(10, 0)?)
 
 ```text
 5
-error: RuntimeError.Message("cannot divide by zero")
+error: cannot divide by zero
 ```
 
 The compiler also refuses to let you ignore a failure: `divide(10, 0)` on its own

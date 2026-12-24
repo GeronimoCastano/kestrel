@@ -870,6 +870,16 @@
       ]
     },
     {
+      "path": "std.mcp",
+      "names": [
+        "Content",
+        "Server",
+        "Tool",
+        "serve",
+        "tool"
+      ]
+    },
+    {
       "path": "std.fs",
       "names": [
         "appendBytes",
@@ -3660,6 +3670,42 @@
       ],
       "documentation": "",
       "module": "std.redis"
+    },
+    {
+      "name": "tool",
+      "signature": "std.mcp.tool[I : json.Codable, O : json.Codable](name : String, about : String, run : (input : I) -> O or Error with Effects, readOnly : Bool) : Tool",
+      "parameters": [
+        "name : String",
+        "about : String",
+        "run : (input : I) -> O or Error with Effects",
+        "readOnly : Bool"
+      ],
+      "documentation": "",
+      "module": "std.mcp"
+    },
+    {
+      "name": "tool",
+      "signature": "std.mcp.tool[O : json.Codable](name : String, about : String, run : () -> O or Error with Effects, readOnly : Bool) : Tool",
+      "parameters": [
+        "name : String",
+        "about : String",
+        "run : () -> O or Error with Effects",
+        "readOnly : Bool"
+      ],
+      "documentation": "",
+      "module": "std.mcp"
+    },
+    {
+      "name": "serve",
+      "signature": "std.mcp.serve(name : String, version : String, tools : List[Tool], about : String) : void or Error with Effects",
+      "parameters": [
+        "name : String",
+        "version : String",
+        "tools : List[Tool]",
+        "about : String"
+      ],
+      "documentation": "",
+      "module": "std.mcp"
     },
     {
       "name": "readFile",
@@ -25639,6 +25685,26 @@
         "module": "std.redis"
       }
     ],
+    "Server": [
+      {
+        "name": "problem",
+        "receiver": "Server",
+        "signature": "Server.problem() : Option[String]",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.mcp"
+      },
+      {
+        "name": "answer",
+        "receiver": "Server",
+        "signature": "Server.answer(message : String) : Option[String] with Effects",
+        "parameters": [
+          "message : String"
+        ],
+        "documentation": "",
+        "module": "std.mcp"
+      }
+    ],
     "MutableIndexable": [
       {
         "name": "setAt",
@@ -26069,11 +26135,27 @@
     ],
     "Error": [
       {
+        "name": "message",
+        "receiver": "Error",
+        "signature": "Error.message() : String",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "text",
+        "receiver": "Error",
+        "signature": "Error.text() : String",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
         "name": "context",
         "receiver": "Error",
-        "signature": "Error.context(message : String) : Error",
+        "signature": "Error.context(words : String) : Error",
         "parameters": [
-          "message : String"
+          "words : String"
         ],
         "documentation": "",
         "module": "std.core"

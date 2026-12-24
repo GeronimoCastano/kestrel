@@ -125,9 +125,34 @@ print(t.toList())    // [1.0, 2.0, 3.0, 4.0]
 
 ## Error
 
-`Error` has `context()` and `cause()`, so a failure can be wrapped without losing
-the original. `RuntimeError` is the standard set of runtime failures:
-`RuntimeError.Io`, `RuntimeError.Python`, and the rest.
+| Method | Gives |
+|---|---|
+| `message()` | The words for a person: `cannot read notes.txt`. |
+| `text()`, and an Error in an f-string | The case with its words, for a log: `RuntimeError.Io("cannot read notes.txt")`. |
+| `context(words)` | The same failure with `words: ` in front. The original stays inside. |
+| `cause()` | `Some` with the original, when the Error has a context. |
+
+```kestrel
+function load() : String or Error = RuntimeError.Io("no such file")
+
+match load() {
+    Error(e) => {
+        let wrapped := e.context("opening the notes")
+        print(wrapped.message())
+        print(f"{wrapped}")
+    },
+    text => print(text),
+}
+```
+
+```text
+opening the notes: no such file
+opening the notes: RuntimeError.Io("no such file")
+```
+
+`RuntimeError` is the standard set of runtime failures: `RuntimeError.Io`,
+`RuntimeError.Python`, and the rest. `message()` leaves out its case. A case of your own enum
+keeps its name, as in `ShopError.SoldOut("milk")`; write a `match` to give it other words.
 
 ## Traits
 
