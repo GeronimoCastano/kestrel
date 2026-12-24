@@ -718,6 +718,15 @@ theorem onCircle(a b c : Point, h : rightAngle(a, c, b)) :
 }
 ```
 
+In a project of your own, use the package
+[kesmath](https://github.com/GeronimoCastano/kesmath), which holds the same files:
+
+```text
+depends kesmath from "https://github.com/GeronimoCastano/kesmath.git" at "main"
+```
+
+The import is then `import kesmath.geometry.{Point, middle, rightAngle, squared, thales}`.
+
 [std.real](docs/std/real.md) lists the theorems that the module exports.
 
 ## Vectors

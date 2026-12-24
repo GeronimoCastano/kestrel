@@ -5,6 +5,11 @@ Lean. The kernel checks every theorem; nothing here uses `sorry`, `axiom`,
 `opaque` or `smt`. The files about analysis, geometry and probability use the exact
 real numbers of [std.real](../docs/std/real.md).
 
+This folder is a copy of the package [kesmath](https://github.com/GeronimoCastano/kesmath),
+which is where the library grows. A program uses it with `depends kesmath`, and imports
+`kesmath.limits`. `PINNED` names the commit that this copy comes from, and
+`tools/pin_kesmath.sh` moves it.
+
 The library also tests the kernel. Each file targets the fragment the kernel can
 check, so a lemma that resists shows exactly where the checker still falls short.
 
@@ -150,17 +155,12 @@ calc a = b := h1
 
 ## Reading order
 
-`logic.kes`, `set.kes`, `nat.kes`, `order.kes`, `algebra.kes`, `list.kes`,
-`relation.kes`, `divisibility.kes`, `instances.kes`, `z2.kes`, `showcase.kes`.
+Start with `logic.kes`, `set.kes`, `nat.kes`, `order.kes`, `list.kes` and `showcase.kes`.
+Analysis starts at `limits.kes`, linear algebra at `linear.kes`.
 
 ## What is not here
 
-Division, gcd and Bezout still wait for a definition the kernel can unfold.
-Their natural definitions recurse on `subNat(a, b)`, which is smaller but not a
-structural piece of a match, so the kernel marks the function opaque. Strong
-induction proves properties about such a function only after the definition
-itself gets a `decreases` measure.
-
-Recursive predicates wait for proposition-mode match arms. `Int` order waits
-for a kernel decision, because `Int` has no induction principle and this
-library does not use `smt`.
+Linear algebra stops before determinants and eigenvalues. Groups stop at Lagrange's
+theorem, without quotient groups or Sylow's theorems. Polynomials have no
+factorization. Measures are finite, and the integral over one is for bounded functions
+that are never negative. Connected spaces have three theorems.

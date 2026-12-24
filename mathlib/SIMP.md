@@ -25,6 +25,6 @@ Not in the register, on purpose:
   assumption at every occurrence.
 - Injectivity laws. They are not oriented toward smaller terms.
 
-Adding a rule: prove the equality, mark it `@simp`, run
-`./tools/check_mathlib.sh`, and add a row here. If a proof that used an explicit
+Adding a rule: prove the equality, mark it `@simp`, check
+the whole library, and add a row here. If a proof that used an explicit
 `rw` now closes with plain `simp`, the rule is earning its place.

@@ -1,5 +1,4 @@
-// Acceptance examples. Each cites a checked library theorem; the file is the
-// one `check_mathlib.sh` reads for admitted proofs.
+// Examples that cite the library, one or more for each of the first files.
 
 import list.{filterAppend, filterList, sumList}
 import nat.{addAssoc, addComm}

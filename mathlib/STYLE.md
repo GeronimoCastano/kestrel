@@ -1,7 +1,6 @@
 # Style
 
-Idioms this library uses. Every example compiles
-against the v0.1 kernel.
+Idioms this library uses.
 
 ## 1. A definition matches the argument the proofs reduce first
 

@@ -153,6 +153,9 @@ bumps the minor number.
   integral, distributions, metric and connected spaces, and polynomials. It also has a
   verified search through a graph, greedy colouring, and steps with a state that can fail,
   with the three laws of a monad.
+- The mathematics library is a package of its own,
+  [kesmath](https://github.com/GeronimoCastano/kesmath). `mathlib/` is a copy of it that the
+  compiler's tests check.
 - `kestrel fmt` settles in one pass on a `match` written on one line inside another.
 - The editor shows types inside a function whose type parameters hold brackets, such as
   `[K : Field, V : VectorSpace[K]]`.

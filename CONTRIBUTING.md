@@ -39,6 +39,10 @@ Look for the operation before you add a name. Search `SYNTAX.md`, `docs/std/` an
 `src/*.kes` for what it does, since the existing name may differ from yours. When
 something close exists, extend it.
 
+A theorem of mathematics goes to [kesmath](https://github.com/GeronimoCastano/kesmath).
+`mathlib/` is a copy of it, and `tools/pin_kesmath.sh` brings a new commit here. When a
+change to the compiler breaks a proof, fix the proof in both.
+
 | You are adding | Put it in |
 |---|---|
 | An operation on one String, List, Map, Set, Option or number | a method in `src/methods.kes`, or in `src/checker.rs` when it needs the runtime |
