@@ -86,7 +86,7 @@ pub struct SourceFile {
     pub text: String,
     line_starts: Vec<usize>,
     /// Set when an earlier run checked these proofs, with the same imports. It
-    /// holds where the functions start whose promises that run proved.
+    /// holds where the theorems start whose assumptions presuppose something.
     pub(crate) proved: std::sync::OnceLock<Vec<usize>>,
 }
 

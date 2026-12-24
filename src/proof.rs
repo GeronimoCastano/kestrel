@@ -8477,7 +8477,10 @@ impl Kernel<'_> {
         ctx.hyps = laws_hold.clone();
         let mut params = vec![];
         let mut requires = vec![];
-        let mut presupposes = false;
+        // A file that checked before says which of its theorems presuppose something.
+        let known = self.parsed.source.proved.get();
+        let known = known.map(|kept| kept.contains(&node.span.start));
+        let mut presupposes = known.unwrap_or(false);
         for parameter in node
             .child(K::ParameterList)
             .map(|p| p.children.as_slice())
@@ -8491,9 +8494,7 @@ impl Kernel<'_> {
                 let claim = claim.children.first().unwrap_or(claim);
                 let prop = self.prop(claim, &ctx.scope)?;
                 self.transparent(&prop, claim.span)?;
-                presupposes |= self
-                    .with_runtime_bounds(|kernel| kernel.defined_prop(&prop, &ctx, claim.span))
-                    .is_err();
+                presupposes |= known.is_none() && self.presupposed(&prop, &ctx, claim.span);
                 ctx.hyps.push((pname.clone(), prop.clone()));
                 requires.push((pname, prop));
                 continue;
@@ -8524,9 +8525,7 @@ impl Kernel<'_> {
             self.transparent(&prop, requirement.span)?;
             // An assumption carries its own definedness (Q82): inside the proof,
             // `add(a, b) < m` also means add(a, b) succeeds.
-            presupposes |= self
-                .with_runtime_bounds(|kernel| kernel.defined_prop(&prop, &ctx, requirement.span))
-                .is_err();
+            presupposes |= known.is_none() && self.presupposed(&prop, &ctx, requirement.span);
             ctx.hyps.push((hname.clone(), prop.clone()));
             requires.push((hname, prop));
         }
@@ -8577,6 +8576,12 @@ impl Kernel<'_> {
             return Err(error);
         }
         Ok((name, theorem, ctx, statement))
+    }
+
+    /// Whether an assumption says more than its own claim: that a value exists.
+    fn presupposed(&self, prop: &Prop, ctx: &Context, span: Span) -> bool {
+        self.with_runtime_bounds(|kernel| kernel.defined_prop(prop, ctx, span))
+            .is_err()
     }
 
     pub(crate) fn theorem(&mut self, node: &Node) -> Found<()> {
@@ -11434,6 +11439,23 @@ pub struct TrustedTheorem {
     pub name: String,
     pub span: Span,
     pub reasons: Vec<String>,
+}
+
+/// Where the theorems of a checked file start whose assumptions presuppose something.
+pub(crate) fn presupposing(parsed: &Parsed, checked: &Checked) -> Vec<usize> {
+    let theorems = &checked.environment.proofs.theorems;
+    let nodes = parsed.root.children.iter();
+    nodes
+        .filter(|node| {
+            let id = DeclarationId {
+                file: parsed.source.name.clone(),
+                span: node.span,
+            };
+            let found = theorems.get(&id);
+            found.is_some_and(|found| found.theorem.presupposes)
+        })
+        .map(|node| node.span.start)
+        .collect()
 }
 
 pub fn trusted_theorems(parsed: &Parsed, checked: &Checked) -> Vec<TrustedTheorem> {

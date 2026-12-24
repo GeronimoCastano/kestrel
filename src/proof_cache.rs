@@ -76,8 +76,9 @@ pub(crate) fn mark<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>) -> O
     Some(folder.join(digest(parts)))
 }
 
-/// Marks a file whose proofs checked. `kept` says where the functions start
-/// whose promises are proved. A cache that cannot be written only costs time.
+/// Marks a file whose proofs checked. `kept` says where the theorems start whose
+/// assumptions presuppose something, since that takes long to work out. A cache
+/// that cannot be written only costs time.
 pub(crate) fn remember(mark: &Path, kept: &[usize]) {
     let lines = kept.iter().map(|start| format!("{start}\n"));
     let _ = fs::write(mark, lines.collect::<String>());

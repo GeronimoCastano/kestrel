@@ -193,3 +193,38 @@ public function count(xs : List[Nat]) : Nat decreases size(xs) = match xs { [] =
         assert!(!passed && text.contains("E_DECREASES"), "{text}");
     }
 }
+
+/// An assumption such as `n - 1 < 5` also says that `n - 1` exists, and no
+/// function may take that for granted. A mark remembers which theorems do so.
+#[test]
+fn a_mark_remembers_what_an_assumption_presupposes() {
+    let project = Project::new("cache-presupposes");
+    project.write(
+        "facts.kes",
+        "\
+public theorem plain(n : Nat) : n < 6 requires h : n < 5 { by { arith } }
+public theorem hidden(n : Nat) : 0 <= n requires h : n - 1 < 5 { by { arith } }
+public theorem larger(n : Int) : n < n + 2 requires h : n + 1 > n { by { arith } }
+",
+    );
+    let requires = |theorem: &str, of: &str| {
+        project.write(
+            "main.kes",
+            &format!("import facts.{{{theorem}}}\nfunction keep(n : {of}) : {of} requires {theorem}(n) {{ n }}\n"),
+        );
+        let first = project.check(&[]);
+        let marks = project.marks();
+        assert!(marks > 0, "{}", first.1);
+        // This run and the next read the mark, and say the same.
+        assert_eq!(project.check(&[]), first);
+        assert_eq!(project.check(&[]), first);
+        assert_eq!(project.marks(), marks);
+        first
+    };
+    let (passed, text) = requires("plain", "Nat");
+    assert!(passed, "{text}");
+    for (theorem, of) in [("hidden", "Nat"), ("larger", "Int")] {
+        let (passed, text) = requires(theorem, of);
+        assert!(!passed && text.contains("E_PROOF_UNDEFINED"), "{text}");
+    }
+}

@@ -1123,12 +1123,7 @@ impl Loader {
             && checked.diagnostics.is_empty()
             && crate::proof::trusted_theorems(&parsed, &checked).is_empty()
         {
-            let kept = checked
-                .promises
-                .iter()
-                .filter(|(_, promise)| promise.unproved.is_none())
-                .map(|(function, _)| function.start)
-                .collect::<Vec<_>>();
+            let kept = crate::proof::presupposing(&parsed, &checked);
             crate::proof_cache::remember(&mark, &kept);
         }
         checked.diagnostics.splice(0..0, diagnostics);
