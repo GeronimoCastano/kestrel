@@ -911,6 +911,37 @@ fn completion_inside_a_selective_import_lists_the_exports() {
 }
 
 #[test]
+fn completion_leaves_out_what_another_file_keeps_private() {
+    let directory = root();
+    let class = "public class Account {\n    public var name : String = \"\"\n    package var near : Int = 0\n    private var secret : Int = 0\n    var plain : Int = 0\n    new() {}\n    public function open() : Int = this.secret + this.plain\n    private function hash() : Int = 1\n    static function make() : Account = Account()\n    public static function guest() : Account = Account()\n}\n";
+    std::fs::create_dir(directory.path().join("bank")).unwrap();
+    std::fs::write(directory.path().join("bank/account.kes"), class).unwrap();
+    std::fs::write(directory.path().join("account.kes"), class).unwrap();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let mut ask = |id: u64, module: &str, line: &str| {
+        let uri = file_uri(&directory, &format!("use{id}.kes"));
+        client.open(
+            &uri,
+            &format!("import {module}.{{Account}}\nlet a := Account()\n{line}"),
+        );
+        labels(&client.request(
+            id,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 2, "character": line.len()},
+            }),
+        ))
+    };
+    assert_eq!(ask(2, "bank.account", "a."), ["name", "open"]);
+    // The same folder also sees `package`.
+    assert_eq!(ask(3, "account", "a."), ["name", "near", "open"]);
+    assert_eq!(ask(4, "bank.account", "Account."), ["guest"]);
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn completion_after_a_module_alias_lists_the_exports() {
     let directory = root();
     let mut client = Client::start(directory.path());

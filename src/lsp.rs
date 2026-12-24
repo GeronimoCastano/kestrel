@@ -1804,10 +1804,9 @@ impl Server {
                     .local_type(text, receiver, &found.written)
                     .filter(|_| !text[..receiver].ends_with('.'))
                     .map(|ty| hover::before_dot(ty, unwrapped));
-                if let Some((_, members)) = ty
-                    .as_ref()
-                    .and_then(|ty| hover::members_of_type(checked, ty))
-                    && !members.is_empty()
+                if let Some((_, members)) = ty.as_ref().and_then(|ty| {
+                    hover::members_of_type(checked, &snapshot.module.parsed.source, ty)
+                }) && !members.is_empty()
                 {
                     let ty = ty.map(|ty| ty.to_string());
                     return Ok((member_items(members, uri, &found), ty));
@@ -1824,7 +1823,7 @@ impl Server {
                 if members.is_empty()
                     && let Some(class) = &found.class
                 {
-                    members = hover::members_of(checked, class);
+                    members = hover::members_of(checked, &snapshot.module.parsed.source, class);
                 }
                 known = ty
                     .or_else(|| {
@@ -1862,7 +1861,7 @@ impl Server {
         // A type name lists what its class declares, and a value what its type has.
         let members = match &ty {
             Some(ty) if !matches!(ty, Type::Constructor(..) | Type::Namespace(_)) => {
-                hover::members_of_type(&module.checked, ty)
+                hover::members_of_type(&module.checked, &module.parsed.source, ty)
                     .map_or_else(Vec::new, |(_, found)| found)
             }
             _ => hover::members_at(&module.parsed, &module.checked, receiver),
@@ -1891,7 +1890,9 @@ impl Server {
             let ty = hover::value_ending_at(&module.parsed, &module.checked, end)
                 .filter(|ty| !matches!(ty, Type::Invalid))?;
             let ty = hover::before_dot(ty, unwrapped);
-            let (class, members) = hover::members_of_type(&module.checked, &ty).unwrap_or_default();
+            let (class, members) =
+                hover::members_of_type(&module.checked, &module.parsed.source, &ty)
+                    .unwrap_or_default();
             let receiver = Receiver {
                 written: class.clone(),
                 class: Some(class),

@@ -157,6 +157,7 @@ bumps the minor number.
   [kesmath](https://github.com/GeronimoCastano/kesmath). `mathlib/` is a copy of it that the
   compiler's tests check.
 - `kestrel fmt` settles in one pass on a `match` written on one line inside another.
+- The editor no longer suggests private members of a class from another file.
 - The editor shows types inside a function whose type parameters hold brackets, such as
   `[K : Field, V : VectorSpace[K]]`.
 - `kestrel fmt` keeps `apply (f(x)).left` as it is when the line is long. Before, it added a

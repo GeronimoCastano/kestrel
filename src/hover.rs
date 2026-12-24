@@ -8,9 +8,9 @@
 use crate::resolution::{Callable, DeclarationKind};
 use crate::{
     Parsed,
-    checker::{Checked, Definition},
+    checker::{Checked, Definition, Visibility},
     resolution::ResolvedCall,
-    source::Span,
+    source::{SourceFile, Span},
     syntax::{Node, SyntaxKind as K},
     types::Type,
 };
@@ -250,27 +250,27 @@ pub fn members_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Vec<Memb
                 .and_then(|id| checked.environment.definitions.get(id))
         })
     {
-        return static_members(definition);
+        return static_members(definition, &parsed.source);
     }
     if let Some(class) = expression.and_then(named_class) {
-        return instance_members(checked, &class);
+        return instance_members(checked, &parsed.source, &class);
     }
     if let Some(symbol) = checked.environment.values.get(name) {
         if let Type::Namespace(alias) = &symbol.ty {
             return namespace_members(checked, alias);
         }
         if let Some(class) = named_class(&symbol.ty) {
-            return instance_members(checked, &class);
+            return instance_members(checked, &parsed.source, &class);
         }
     }
     if let Some(id) = checked.environment.names.get(name)
         && let Some(definition) = checked.environment.definitions.get(id)
     {
-        return static_members(definition);
+        return static_members(definition, &parsed.source);
     }
     let mut members = extended_members(&checked.environment, name);
     for id in parameter_traits(parsed, &checked.environment, name, offset) {
-        for member in static_members(&checked.environment.definitions[&id]) {
+        for member in static_members(&checked.environment.definitions[&id], &parsed.source) {
             if !members.iter().any(|known| known.name == member.name) {
                 members.push(member);
             }
@@ -384,9 +384,13 @@ pub fn value_ending_at<'a>(parsed: &Parsed, checked: &'a Checked, end: usize) ->
 }
 
 /// The class whose members a value of this type has, and those members.
-pub fn members_of_type(checked: &Checked, ty: &Type) -> Option<(String, Vec<Member>)> {
+pub fn members_of_type(
+    checked: &Checked,
+    source: &SourceFile,
+    ty: &Type,
+) -> Option<(String, Vec<Member>)> {
     let class = named_class(ty)?;
-    let members = instance_members(checked, &class);
+    let members = instance_members(checked, source, &class);
     Some((class, members))
 }
 
@@ -417,11 +421,11 @@ pub fn before_dot(ty: &Type, unwrapped: bool) -> Type {
 /// visible-name table names the one the buffer can write. Functions from an
 /// `extend Class` block are stored in the environment as `Class.name` rather
 /// than in the definition, so both sources are read.
-pub fn members_of(checked: &Checked, class: &str) -> Vec<Member> {
-    instance_members(checked, class)
+pub fn members_of(checked: &Checked, source: &SourceFile, class: &str) -> Vec<Member> {
+    instance_members(checked, source, class)
 }
 
-fn instance_members(checked: &Checked, class: &str) -> Vec<Member> {
+fn instance_members(checked: &Checked, source: &SourceFile, class: &str) -> Vec<Member> {
     let definitions = &checked.environment.definitions;
     let definition = definitions.get(class).or_else(|| {
         checked
@@ -433,6 +437,9 @@ fn instance_members(checked: &Checked, class: &str) -> Vec<Member> {
     let mut members = vec![];
     if let Some(definition) = definition {
         for (name, ty) in &definition.fields {
+            if hidden(definition, source, name) {
+                continue;
+            }
             members.push(Member {
                 name: name.clone(),
                 text: ty.to_string(),
@@ -441,7 +448,7 @@ fn instance_members(checked: &Checked, class: &str) -> Vec<Member> {
         }
         for (name, overloads) in &definition.methods {
             // A static method is reached through the type name, not a value.
-            if definition.static_methods.contains(name) {
+            if definition.static_methods.contains(name) || hidden(definition, source, name) {
                 continue;
             }
             members.push(Member {
@@ -456,7 +463,10 @@ fn instance_members(checked: &Checked, class: &str) -> Vec<Member> {
         let Some(name) = key.strip_prefix(&prefix) else {
             continue;
         };
-        if name.contains('.') || members.iter().any(|member| member.name == name) {
+        if name.contains('.')
+            || members.iter().any(|member| member.name == name)
+            || definition.is_some_and(|definition| hidden(definition, source, name))
+        {
             continue;
         }
         members.push(Member {
@@ -470,6 +480,19 @@ fn instance_members(checked: &Checked, class: &str) -> Vec<Member> {
     }
     sort_members(&mut members);
     members
+}
+
+/// Whether another file declares `name` and keeps it from this one. In its own file a
+/// private member stays in the list, since the cursor may be inside the class.
+fn hidden(definition: &Definition, source: &SourceFile, name: &str) -> bool {
+    definition.file != source.name
+        && match definition.member_visibility.get(name) {
+            Some(Visibility::Private) => true,
+            Some(Visibility::Package) => {
+                std::path::Path::new(&definition.file).parent() != source.folder()
+            }
+            _ => false,
+        }
 }
 
 /// The names `alias` exports, from a `import std.module as alias` binding.
@@ -513,10 +536,10 @@ fn namespace_members(checked: &Checked, alias: &str) -> Vec<Member> {
 }
 
 /// The static methods and static fields a type name offers.
-fn static_members(definition: &Definition) -> Vec<Member> {
+fn static_members(definition: &Definition, source: &SourceFile) -> Vec<Member> {
     let mut members = vec![];
     for (name, overloads) in &definition.methods {
-        if !definition.static_methods.contains(name) {
+        if !definition.static_methods.contains(name) || hidden(definition, source, name) {
             continue;
         }
         members.push(Member {
@@ -526,6 +549,9 @@ fn static_members(definition: &Definition) -> Vec<Member> {
         });
     }
     for (name, ty) in &definition.static_fields {
+        if hidden(definition, source, name) {
+            continue;
+        }
         members.push(Member {
             name: name.clone(),
             text: ty.to_string(),
@@ -553,7 +579,7 @@ fn static_members(definition: &Definition) -> Vec<Member> {
         });
     }
     for name in &definition.static_vars {
-        if members.iter().any(|member| member.name == *name) {
+        if members.iter().any(|member| member.name == *name) || hidden(definition, source, name) {
             continue;
         }
         members.push(Member {
@@ -755,7 +781,7 @@ mod tests {
         let text = "class Point {\n    new(x : Int) {\n        final this.x : Int := x\n    }\n    public function get() : Int = this.x\n}\n";
         let module = check_source("-", text);
         assert!(module.checked.is_ok(), "{:?}", module.checked.diagnostics);
-        let members = members_of(&module.checked, "Point");
+        let members = members_of(&module.checked, &module.parsed.source, "Point");
         assert!(
             members
                 .iter()
