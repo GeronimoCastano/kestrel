@@ -842,10 +842,73 @@ fn generic_theorems_quantify_over_implicit_type_variables() {
 }
 
 #[test]
-fn generic_trait_method_calls_stay_opaque() {
+fn a_generic_function_reads_the_methods_of_its_trait() {
+    let source = "trait Shape {
+    function size() : Int
+    static function unit() : Int
+}
+record Sq(side : Int) {
+    has Shape
+    function size() : Int = this.side * this.side
+    static function unit() : Int = 1
+}
+record Li(side : Int) {
+    has Shape
+    function size() : Int = this.side
+    static function unit() : Int = 2
+}
+function twice[S : Shape](s : S) : Int = s.size() + s.size() + S.unit()
+function both[A : Shape, B : Shape](a : A, b : B) : Int = a.size() + 10 * b.size() + B.unit()
+function sumTo[S : Shape](n : Nat, s : S) : Int = match n { Zero => 0, Succ(k) => s.size() + sumTo(k, s) }
+function outer[T : Shape](t : T) : Int = twice(t) + both(t, t)
+";
+    good(&format!(
+        "{source}theorem a(x : Int) : twice(Sq(x)) = 2 * x * x + 1 by {{ algebra }}
+theorem b(x : Int) : twice(Li(x)) = 2 * x + 2 by {{ algebra }}
+theorem c[S : Shape](s : S) : twice(s) = 2 * s.size() + S.unit() by {{ algebra }}
+theorem d(x : Int) : sumTo(2, Li(x)) = 2 * x by {{ algebra }}
+theorem e(x : Int) : both(Sq(x), Li(x)) = x * x + 10 * x + 2 by {{ algebra }}
+theorem f(x : Int) : outer(Li(x)) = 13 * x + 4 by {{ algebra }}
+"
+    ));
+    for claim in [
+        "theorem no(x : Int) : twice(Sq(x)) = 2 * x + 2 by { algebra }",
+        "theorem no[S : Shape](s : S) : twice(s) = 2 * s.size() + 1 by { algebra }",
+        "theorem no(x : Int) : twice(Li(x)) = twice(Sq(x)) by { algebra }",
+        "theorem no(x : Int) : both(Sq(x), Li(x)) = both(Li(x), Sq(x)) by { algebra }",
+    ] {
+        refuses(&format!("{source}{claim}\n"), "E_PROOF_ALGEBRA");
+    }
+}
+
+#[test]
+fn a_trait_method_keeps_the_type_it_was_called_on() {
+    let source = "trait Mark { static function mark() : Int }
+extend Int { has Mark
+    static function mark() : Int = 1 }
+extend Nat { has Mark
+    static function mark() : Int = 3 }
+function of[T : Mark](x : T) : Int = T.mark()
+theorem one(x : Int) : of(x) = 1 by { rfl }
+theorem three(x : Nat) : of(x) = 3 by { rfl }
+";
+    good(source);
+    for claim in [
+        "theorem no(x : Nat) : of(x) = 1 by { rfl }",
+        "theorem no(x : Nat) : of(x) = 1 by { exact one(x) }",
+        "theorem no[T : Mark](x : T) : of(x) = 1 by { rfl }",
+    ] {
+        refuses(&format!("{source}{claim}\n"), "E_PROOF_MISMATCH");
+    }
+    // Proofs read BigInt as Int, so two instances would give one term two values.
     refuses(
-        "trait Sized { function size() : Nat }\nfunction measure[S : Sized](s : S) : Nat = s.size()\ntheorem t[S : Sized](s : S) : measure(s) = measure(s) { rfl }",
-        "E_PROOF_OPAQUE",
+        &format!(
+            "{source}extend BigInt {{ has Mark
+    static function mark() : Int = 2 }}
+theorem two(x : BigInt) : of(x) = 2 by {{ rfl }}
+"
+        ),
+        "E_PROOF_UNSUPPORTED",
     );
 }
 

@@ -6859,6 +6859,20 @@ impl<'a, 'b> Builder<'a, 'b> {
             let value = self.expression(node);
             self.boxing.remove(&node.span);
             let value = value?;
+            // A number type of a library converts the whole number itself.
+            if ty != Type::named("BigInt") {
+                if node.kind == K::Name && crate::checker::is_pi(self.text(node)) {
+                    return self.call_static(&ty, "pi", vec![], node);
+                }
+                let number = match value.native {
+                    Ty::Nat => {
+                        let whole = Rhs::Builtin("toInt".into(), Ty::Nat, vec![value.atom]);
+                        self.temporary(Ty::Int, whole, node)
+                    }
+                    _ => value,
+                };
+                return self.call_static(&ty, "fromInt", vec![number], node);
+            }
             let target = self.native_type(&self.mono.apply(&ty), node)?;
             let operation = match value.native {
                 Ty::Int => "bigint.fromInt",
@@ -6949,7 +6963,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                                 callable: None,
                             })
                         }
-                        Reference::Builtin(name) if name == "std.math.PI" || name == "std.math.E" => Ok(Value { keepalive: BTreeSet::new(), native: Ty::Double, atom: Atom::Double(if name.ends_with("PI") { std::f64::consts::PI } else { std::f64::consts::E }), ty: Type::named("double"), temporary: false, callable: None }),
+                        Reference::Builtin(name) if matches!(name.as_str(), "std.math.PI" | "std.math.E" | "std.math.π" | "std.math.pi") => Ok(Value { keepalive: BTreeSet::new(), native: Ty::Double, atom: Atom::Double(if name.ends_with('E') { std::f64::consts::E } else { std::f64::consts::PI }), ty: Type::named("double"), temporary: false, callable: None }),
                         Reference::Builtin(name) if name == "std.process.args" => {
                             let native = self.native_type(&self.ty(node), node)?;
                             let slot = *self.compiler.process_args.get_or_insert_with(|| {
@@ -12391,6 +12405,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     node,
                 )?,
             ),
+            "abs" => ("abs", Ty::Record(id)),
             "add" | "rightAdd" => ("add", Ty::Record(id)),
             "subtract" | "rightSubtract" => ("sub", Ty::Record(id)),
             "multiply" | "rightMultiply" => ("mul", Ty::Record(id)),
@@ -13456,17 +13471,151 @@ impl<'a, 'b> Builder<'a, 'b> {
             .unwrap_or_else(Value::unit))
     }
 
-    /// The written name of `T.of` or `T.raw`, which a quotient declares.
-    fn quotient_function(&self, id: &DeclarationId) -> Option<String> {
+    /// The quotient whose `T.of` or `T.raw` this is, and which one.
+    fn quotient_function(&self, id: &DeclarationId) -> Option<(String, bool, &'static str)> {
         let definitions = &self.checked().environment.definitions;
         definitions.iter().find_map(|(owner, definition)| {
             let quotient = definition.quotient.as_ref()?;
-            let owner = owner.rsplit('.').next().unwrap_or(owner);
-            match id {
-                id if *id == quotient.of => Some(format!("{owner}.of")),
-                id if *id == quotient.raw => Some(format!("{owner}.raw")),
-                _ => None,
+            let part = match id {
+                id if *id == quotient.of => "of",
+                id if *id == quotient.raw => "raw",
+                _ => return None,
+            };
+            Some((owner.clone(), quotient.runs, part))
+        })
+    }
+
+    /// Calls a static function of `owner` by its name.
+    fn call_static(
+        &mut self,
+        owner: &Type,
+        name: &str,
+        arguments: Vec<Value>,
+        node: &Node,
+    ) -> Result<Value> {
+        let owner = &self.mono.apply(owner);
+        let mut function = self.compiler.methods(owner, name).into_iter().next();
+        // A built-in type has the function through a trait.
+        if let (None, Type::Named(id, _)) = (&function, owner) {
+            let definitions = &self.checked().environment.definitions;
+            function = definitions
+                .iter()
+                .filter(|(_, definition)| definition.kind == K::Trait)
+                .filter_map(|(of, _)| crate::checker::trait_instance_of(definitions, id, of))
+                .find_map(|instance| instance.methods.get(name).cloned());
+        }
+        let Some((function, target)) =
+            function.and_then(|f| f.callable.clone().map(|target| (f, target)))
+        else {
+            return self.unsupported(node, &format!("`{name}` of this type"));
+        };
+        let call = ResolvedCall {
+            target,
+            callee: None,
+            overload: 0,
+            signature: function,
+            type_arguments: BTreeMap::new(),
+            arguments: vec![],
+            evaluation_order: vec![],
+            receiver: None,
+            partial: false,
+        };
+        self.invoke(&call, arguments, None, node, None)
+    }
+
+    /// `T.of(a)` and `T.raw(t)` for a quotient that runs. Its value holds the
+    /// one member of its class that `normal` picks.
+    fn quotient_call(
+        &mut self,
+        owner: &str,
+        part: &str,
+        mut arguments: Vec<Value>,
+        node: &Node,
+    ) -> Result<Value> {
+        let ty = Type::named(owner);
+        let argument = arguments.remove(0);
+        if part == "raw" {
+            let (Ty::Record(id) | Ty::Ref(id)) = argument.native else {
+                return self.unsupported(node, "this quotient value");
+            };
+            let native = self.compiler.layouts[id].fields[0].ty;
+            let mut keepalive = argument.keepalive.clone();
+            if let (true, Atom::Slot(slot)) = (argument.temporary, &argument.atom) {
+                keepalive.insert(*slot);
             }
+            let borrowed = matches!(argument.native, Ty::Ref(_));
+            let value = Value {
+                keepalive,
+                atom: Atom::Field(Box::new(argument.atom), 0, native),
+                ty: self.compiler.source_type(native),
+                native,
+                temporary: false,
+                callable: None,
+            };
+            return Ok(if borrowed {
+                self.borrow_value(value)
+            } else {
+                value
+            });
+        }
+        let found = self.call_static(
+            &ty,
+            crate::checker::QUOTIENT_NORMAL[0],
+            vec![argument],
+            node,
+        )?;
+        let shown = owner.rsplit('.').next().unwrap_or(owner);
+        let failure = Statement::Evaluate(
+            Rhs::Builtin(
+                "invariantFailed".into(),
+                Ty::Unit,
+                vec![Atom::Text(format!("No {shown} has this value"))],
+            ),
+            self.location(node),
+        );
+        let some = self.temporary(
+            Ty::Bool,
+            Rhs::Test(Test::Equal(
+                Ty::Int,
+                Atom::Tag(Box::new(found.atom.clone())),
+                Atom::Int(1),
+            )),
+            node,
+        );
+        self.code
+            .push(Statement::If(some.atom, vec![], vec![failure]));
+        let native = self.native_type(&ty, node)?;
+        let Ty::Record(id) = native else {
+            return self.unsupported(node, "this quotient");
+        };
+        let field = self.compiler.layouts[id].fields[0].ty;
+        let mut keepalive = found.keepalive.clone();
+        if let Atom::Slot(slot) = found.atom {
+            keepalive.insert(slot);
+        }
+        let member = Value {
+            keepalive,
+            atom: Atom::Payload(Box::new(found.atom), 0, 0, field),
+            ty: self.compiler.source_type(field),
+            native: field,
+            temporary: false,
+            callable: None,
+        };
+        let object = self.local(native, false, true);
+        let rhs = self.transfer(member, field, node)?;
+        self.code.push(Statement::Store(
+            Atom::Field(Box::new(Atom::Slot(object)), 0, field),
+            field,
+            rhs,
+            self.location(node),
+        ));
+        Ok(Value {
+            keepalive: BTreeSet::new(),
+            atom: Atom::Slot(object),
+            native,
+            ty,
+            temporary: true,
+            callable: None,
         })
     }
 
@@ -15963,6 +16112,9 @@ impl<'a, 'b> Builder<'a, 'b> {
         else {
             return self.unsupported(node, "this callable or dispatch mode");
         };
+        if let Some((owner, true, part)) = self.quotient_function(id) {
+            return self.quotient_call(&owner, part, arguments, node);
+        }
         if !self.compiler.definitions.contains_key(id)
             && let Some((module, declaration, _)) = self.compiler.local_functions.get(id).cloned()
         {
@@ -15979,12 +16131,17 @@ impl<'a, 'b> Builder<'a, 'b> {
                 .ok_or_else(|| LocatedDiagnostic {
                     module: self.module,
                     diagnostic: match self.quotient_function(id) {
-                        Some(name) => Diagnostic::new(
+                        Some((owner, _, part)) => Diagnostic::new(
                             "E_MATH_ONLY",
-                            format!("`{name}` exists only in proofs, so a program cannot run it."),
+                            format!(
+                                "`{}.{part}` exists only in proofs, so a program cannot run it.",
+                                owner.rsplit('.').next().unwrap_or(&owner)
+                            ),
                             node.span,
                         )
-                        .with_hint("Compute with a type that has values, such as Int or double."),
+                        .with_hint(
+                            "Compute with a type that has values, such as Int, double or Rat.",
+                        ),
                         None => Diagnostic::new(
                             "E_NATIVE_DECLARATION",
                             "This callable has no native declaration body.",

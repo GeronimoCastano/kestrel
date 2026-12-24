@@ -461,6 +461,16 @@ impl Kernel<'_> {
     /// The claim before the recorded rewrites, from a proof of the last one.
     pub(super) fn unwound(trace: Vec<Rewrite>, proof: Evidence) -> Evidence {
         let mut proof = proof?;
+        // `None = None` alone does not say of what type. The last rewrite does.
+        if let Pf::Compute(Tm::Eq(guessed, ..), _) = &proof
+            && let Some(Rewrite {
+                result: Ok((_, _, right, _, Tm::Lam(_, body))),
+            }) = trace.last()
+            && let Tm::Eq(ty, _, b) = body.open(right)
+            && ty != *guessed
+        {
+            proof = Pf::Same((*b).clone());
+        }
         for step in trace.into_iter().rev() {
             let (ty, left, _, equation, within) = step.result?;
             proof = Pf::Replace {

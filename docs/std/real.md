@@ -22,7 +22,10 @@ theorem middle(a b : Real, h : a < b) : exists m : Real, a < m and m < b by {
 | `+`, `-`, `*`, `/`, `**` | The operators. An exponent is a `Nat`. |
 | `<`, `<=`, `>`, `>=` | The order, as propositions. |
 | `abs()`, `inverse()` | The size of the number, and `1 / x`. |
+| `sqrt()` | The square root of a number that is not negative. |
+| `Real.pi()` | The circle constant. A proof can write `π` where the type is known. |
 | `Real.fromInt(n)` | The real number of a whole one. A proof can write `n` where the type is known. |
+| `Real.fromRat(x)` | The real number of a [fraction](rat.md). A proof can write `x`. |
 | `Real.archimedes(x)` | Some `n : Int` has `x <= n`. |
 
 `Real` has the trait [`OrderedField`](algebra.md), so `algebra` and `arith` work
@@ -35,6 +38,12 @@ on it. `x / 0` is a real number about which nothing is known.
 | `floorExists(x)` | Some `k : Int` has `k <= x` and `x < k + 1`. |
 | `boundedMultiples(u, c)(h)` | If `n * u <= c` for each `n >= 1`, then `u <= 0`. |
 | `complete(s)(some, above)` | A set with a member and an upper bound has a least upper bound. |
+| `rootSquare(x)(h)` | If `0 <= x`, then `0 <= x.sqrt()` and `x.sqrt() * x.sqrt() = x`. |
+| `rootOnly(...)` | The square root is the only such number. |
+| `piAbove()`, `piAtMost()` | `2 < π` and `π <= 4`. |
+| `piSeries()`, `piOnly(...)` | `π` is the least upper bound of the sums of `8 / ((4k + 1)(4k + 3))`, and no other number is. |
+| `ratAdd(x, y)`, `ratTimes(x, y)`, `ratWhole(n)` | `Real.fromRat` keeps sums, products and whole numbers. |
+| `ratAtMost(x, y)` | `x <= y iff Real.fromRat(x) <= Real.fromRat(y)`. |
 
 `complete` speaks of a set as a function `s : Real -> Prop`. `boundsAbove(s, b)`
 says that `b` is at least each member, and `leastBound(s, b)` that `b` is the least

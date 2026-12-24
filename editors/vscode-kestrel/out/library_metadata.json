@@ -12276,6 +12276,171 @@
       "documentation": ""
     },
     {
+      "name": "normal",
+      "signature": "Rat.normal(a : Fraction) : Option[Fraction]",
+      "parameters": [
+        "a : Fraction"
+      ],
+      "module": "std.rat",
+      "static": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "add",
+      "signature": "Rat.add(other : Rat) : Rat",
+      "parameters": [
+        "other : Rat"
+      ],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "negate",
+      "signature": "Rat.negate() : Rat",
+      "parameters": [],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "subtract",
+      "signature": "Rat.subtract(other : Rat) : Rat",
+      "parameters": [
+        "other : Rat"
+      ],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "multiply",
+      "signature": "Rat.multiply(other : Rat) : Rat",
+      "parameters": [
+        "other : Rat"
+      ],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "fromInt",
+      "signature": "Rat.fromInt(n : Int) : Rat",
+      "parameters": [
+        "n : Int"
+      ],
+      "module": "std.rat",
+      "static": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "power",
+      "signature": "Rat.power(exponent : Nat) : Rat",
+      "parameters": [
+        "exponent : Nat"
+      ],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "inverse",
+      "signature": "Rat.inverse() : Rat",
+      "parameters": [],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "divide",
+      "signature": "Rat.divide(other : Rat) : Rat",
+      "parameters": [
+        "other : Rat"
+      ],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "abs",
+      "signature": "Rat.abs() : Rat",
+      "parameters": [],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "atMost",
+      "signature": "Rat.atMost(other : Rat) : Prop",
+      "parameters": [
+        "other : Rat"
+      ],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "numerator",
+      "signature": "Rat.numerator() : BigInt",
+      "parameters": [],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "denominator",
+      "signature": "Rat.denominator() : BigInt",
+      "parameters": [],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "compare",
+      "signature": "Rat.compare(other : Rat) : Int",
+      "parameters": [
+        "other : Rat"
+      ],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "toDouble",
+      "signature": "Rat.toDouble() : double",
+      "parameters": [],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "text",
+      "signature": "Rat.text() : String",
+      "parameters": [],
+      "module": "std.rat",
+      "receiver": "Rat",
+      "documentation": ""
+    },
+    {
+      "name": "Fraction",
+      "type": true,
+      "module": "std.rat",
+      "gated": true,
+      "signature": "record Fraction",
+      "fields": [
+        {
+          "name": "top",
+          "type": "BigInt"
+        },
+        {
+          "name": "bottom",
+          "type": "BigInt"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "add",
       "signature": "Real.add(other : Real) : Real",
       "parameters": [
@@ -12324,6 +12489,16 @@
       "documentation": ""
     },
     {
+      "name": "fromRat",
+      "signature": "Real.fromRat(x : Rat) : Real",
+      "parameters": [
+        "x : Rat"
+      ],
+      "module": "std.real",
+      "static": "Real",
+      "documentation": ""
+    },
+    {
       "name": "power",
       "signature": "Real.power(exponent : Nat) : Real",
       "parameters": [
@@ -12360,6 +12535,22 @@
       "documentation": ""
     },
     {
+      "name": "sqrt",
+      "signature": "Real.sqrt() : Real",
+      "parameters": [],
+      "module": "std.real",
+      "receiver": "Real",
+      "documentation": ""
+    },
+    {
+      "name": "pi",
+      "signature": "Real.pi() : Real",
+      "parameters": [],
+      "module": "std.real",
+      "static": "Real",
+      "documentation": ""
+    },
+    {
       "name": "atMost",
       "signature": "Real.atMost(other : Real) : Prop",
       "parameters": [
@@ -12385,6 +12576,36 @@
       "signature": "std.real.leastBound(s : Real -> Prop, b : Real) : Prop",
       "parameters": [
         "s : Real -> Prop",
+        "b : Real"
+      ],
+      "module": "std.real",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "piTerm",
+      "signature": "std.real.piTerm(k : Nat) : Real",
+      "parameters": [
+        "k : Nat"
+      ],
+      "module": "std.real",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "piSum",
+      "signature": "std.real.piSum(n : Nat) : Real",
+      "parameters": [
+        "n : Nat"
+      ],
+      "module": "std.real",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "piBound",
+      "signature": "std.real.piBound(b : Real) : Prop",
+      "parameters": [
         "b : Real"
       ],
       "module": "std.real",
@@ -12453,6 +12674,16 @@
       "documentation": ""
     },
     {
+      "name": "sqrt",
+      "signature": "std.algebra.sqrt[T : Numeric](x : T) : T",
+      "parameters": [
+        "x : T"
+      ],
+      "module": "std.algebra",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "Group",
       "type": true,
       "module": "std.algebra",
@@ -12503,6 +12734,15 @@
       "module": "std.algebra",
       "gated": true,
       "signature": "trait OrderedField",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Numeric",
+      "type": true,
+      "module": "std.algebra",
+      "gated": true,
+      "signature": "trait Numeric",
       "parameters": [],
       "documentation": ""
     },
@@ -16639,6 +16879,12 @@
       ]
     },
     {
+      "path": "std.rat",
+      "names": [
+        "Fraction"
+      ]
+    },
+    {
       "path": "std.real",
       "names": [
         "archimedes",
@@ -16646,7 +16892,23 @@
         "boundsAbove",
         "complete",
         "floorExists",
-        "leastBound"
+        "leastBound",
+        "piAbove",
+        "piAtMost",
+        "piBound",
+        "piOnly",
+        "piSeries",
+        "piSum",
+        "piTerm",
+        "quotientPositive",
+        "quotientTimes",
+        "ratAdd",
+        "ratAtMost",
+        "ratTimes",
+        "ratWhole",
+        "rootExists",
+        "rootOnly",
+        "rootSquare"
       ]
     },
     {
@@ -16654,10 +16916,12 @@
       "names": [
         "CommutativeRing",
         "Group",
+        "Numeric",
         "OrderedField",
         "Ring",
         "Z2",
         "Z2Group",
+        "sqrt",
         "z2Distrib",
         "z2Neg",
         "z2Plus",

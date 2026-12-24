@@ -71,6 +71,19 @@ bumps the minor number.
   module `std.list` holds facts about them.
 - Tactics open `a && b` and `a || b` like `and` and `or`. `auto` splits on an `if`, and
   `apply` takes an argument from the assumptions when only one fits.
+- `std.rat` holds exact fractions. `Rat(1, 3) + Rat(1, 2)` prints `5/6`, a program can sort
+  them or use them as keys, and `algebra` and `arith` prove facts about them.
+- A quotient runs when its block has a function `normal` that picks one value for each
+  class, with proofs that it does. `new(...) = Name.of(...)` gives a quotient a constructor.
+- `Numeric` in `std.algebra` lets one function run on `double` and have theorems about the
+  real numbers. `Real` has `sqrt()`, and `π` and `pi` name the circle constant everywhere.
+- Proofs read a generic function whose type parameter has a trait, and a trait's method
+  means the one of the type at hand.
+- `arith` finds an absolute value or an inverse inside a function that it opens.
+- `kestrel fmt` keeps `apply (f(x)).left` as it is when the line is long. Before, it added a
+  comma that made the parentheses a tuple.
+- Proofs read `BigInt` as a whole number of any size.
+- A `BigInt` copies like an `Int`. Before, passing one on ended the use of its name.
 - `process.run(["git", "commit", "-m", message])` runs a program without a shell, so each
   argument arrives unchanged. `process.run(text)` still uses the shell.
 - `process.env(name)` returns `Option[String] or Error`, so write `process.env("HOME")?`.

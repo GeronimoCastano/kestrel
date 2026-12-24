@@ -1376,14 +1376,11 @@ fn named_calls_and_returned_wrappers_do_not_hide_captured_storage() {
 }
 
 #[test]
-fn bigint_values_follow_owned_moves_and_shared_read_borrows() {
+fn bigint_values_copy_like_other_numbers() {
     good(
-        "function consume(move value : BigInt) : void {}\nlet number : BigInt=1000000000000000000000\nconsume(number)",
-    );
-    refuses(
         "function consume(move value : BigInt) : void {}\nlet number : BigInt=1000000000000000000000\nconsume(number)\nprint(number)",
-        "E_USE_AFTER_MOVE",
     );
+    good("let a : BigInt=1000000000000000000000\nlet b := a\nlet both := [a, b, a]\nprint(both)");
     good(
         "function identity(value : BigInt) : BigInt=value\nlet number : BigInt=1000000000000000000000\nlet view:=identity(number)\nprint(view)\nprint(number)",
     );

@@ -1,0 +1,1102 @@
+// Exact fractions, for programs and proofs. A program holds each one in lowest
+// terms over a positive number, so 2/4 and 1/2 are one value. Nothing here is
+// assumed; every law is a theorem.
+
+import std.algebra.{CommutativeRing, OrderedField}
+
+/// Two whole numbers, before they are read as one fraction.
+public record Fraction(top : BigInt, bottom : BigInt)
+
+/// Whether two pairs are the same fraction. The bottom is positive.
+function near(a b : Fraction) : Prop =
+    (0 < a.bottom and 0 < b.bottom) and a.top * b.bottom = b.top * a.bottom
+
+/// The greatest common divisor, which is never negative.
+function gcd(a b : BigInt) : BigInt decreases b.abs() = if b == 0 { a.abs() } else { gcd(b, a % b) }
+
+function lowest(a : Fraction, g : BigInt) : Fraction = if g == 0 { a } else {
+    Fraction(a.top / g, a.bottom / g)
+}
+
+function reduced(a : Fraction) : Option[Fraction] = if a.bottom <= 0 { None } else {
+    Some(lowest(a, gcd(a.top, a.bottom)))
+}
+
+function signs(a b : BigInt) : Int = if a < b { -1 } else if a == b { 0 } else { 1 }
+
+theorem signLess(
+    a b : BigInt,
+) : ((signs(a, b) < 0) = true -> a < b) and (a < b -> (signs(a, b) < 0) = true) by {
+    byCases m : a < b
+    {
+        have e : signs(a, b) = -1 by { simp [signs, m] }
+        rw [e]
+        constructor
+        { intro i; exact m }
+        { intro i; rfl }
+    }
+    {
+        have e : 0 <= signs(a, b) by {
+            byCases n : a == b
+            {
+                have f : signs(a, b) = 0 by { simp [signs, m, n] }; arith
+            }
+            {
+                have f : signs(a, b) = 1 by { simp [signs, m, n] }; arith
+            }
+        }
+        constructor
+        { intro i; exfalso; arith }
+        { intro i; exfalso; arith }
+    }
+}
+
+theorem gcdStep(a b : BigInt, h : b != 0) : gcd(a, b) = gcd(b, a % b) by { simp [gcd] }
+
+theorem gcdEnd(a : BigInt) : gcd(a, 0) = a.abs() by { rw [gcd]; rfl }
+
+theorem parts(a b : BigInt, h : b != 0) : a = b * (a / b) + a % b by { arith }
+
+theorem smaller(a b : BigInt, h : b != 0) : (a % b).abs() < b.abs() by { arith }
+
+function divides(d a : BigInt) : Prop = exists k : BigInt, a = d * k
+
+function good(a b : BigInt) : Prop =
+    (divides(gcd(a, b), a) and divides(gcd(a, b), b)) and
+        exists x : BigInt, exists y : BigInt, gcd(a, b) =
+    a * x + b * y
+
+theorem gcdGood(n : Nat) : forall a b : BigInt, b.abs() < n.toInt() -> good(a, b) by {
+    induction n {
+        Zero => { intro a; intro b; intro h; exfalso; arith }
+        Succ(k) ih => {
+            intro a
+            intro b
+            intro h
+            byCases z : b == 0
+            {
+                have e : b = 0 by { arith }
+                have g := gcdEnd(a)
+                rw [e]
+                byCases s : a < 0
+                {
+                    constructor
+                    {
+                        constructor; { exists -1; arith }; { exists 0; arith }
+                    }
+                    exists -1; exists 0; arith
+                }
+                {
+                    constructor
+                    {
+                        constructor; { exists 1; arith }; { exists 0; arith }
+                    }
+                    exists 1; exists 0; arith
+                }
+            }
+            {
+                have nz : b != 0 by { arith }
+                have r := smaller(a, b)(nz)
+                have small : (a % b).abs() < k.toInt() by { arith }
+                let ((left, right), sum) := ih(b, a % b)(small)
+                let (p, hp) := left
+                let (q, hq) := right
+                let (x, sum1) := sum
+                let (y, hy) := sum1
+                have e := gcdStep(a, b)(nz)
+                have w := parts(a, b)(nz)
+                rw [e]
+                constructor
+                {
+                    constructor
+                    {
+                        exists p * (a / b) + q
+                        algebra [w, hp, hq]
+                    }
+                    { exists p; exact hp }
+                }
+                exists y
+                exists x - y * (a / b)
+                algebra [w, hy]
+            }
+        }
+    }
+}
+
+theorem gcdLaws(a b : BigInt) : good(a, b) by { apply gcdGood(b.abs() + 1); arith }
+
+theorem gcdNotNegative(n : Nat) : forall a b : BigInt, b.abs() < n.toInt() -> 0 <= gcd(a, b) by {
+    induction n {
+        Zero => { intro a; intro b; intro h; exfalso; arith }
+        Succ(k) ih => {
+            intro a
+            intro b
+            intro h
+            byCases z : b == 0
+            {
+                have e : b = 0 by { arith }
+                rw [e, gcdEnd]
+                arith
+            }
+            {
+                have nz : b != 0 by { arith }
+                have r := smaller(a, b)(nz)
+                rw [gcdStep(a, b)(nz)]
+                apply ih
+                arith
+            }
+        }
+    }
+}
+
+theorem exactly(g t : BigInt, h : g != 0) : g * t / g = t by { arith }
+
+theorem signs(a b : BigInt, h : 0 < a, k : 0 < a * b) : 0 < b by {
+    byContra n
+    have q : 0 <= a * -b by { arith }
+    arith
+}
+
+theorem cancel(a b c : BigInt, h : c != 0, k : c * a = c * b) : a = b by {
+    calc a = c * a / c := by { symm; exact exactly(c, a)(h) }
+    _ = c * b / c := by { rw [k]; rfl }
+    _ = b := exactly(c, b)(h)
+}
+
+theorem gcdSome(a b : BigInt, h : b != 0) : 0 < gcd(a, b) by {
+    let ((left, right), sum) := gcdLaws(a, b)
+    let (s, hs) := right
+    have low := gcdNotNegative(b.abs() + 1)(a, b)(
+        by { arith },
+    )
+    byContra n
+    have z : gcd(a, b) = 0 by { arith }
+    rw [z] at hs
+    arith
+}
+
+theorem reducedTo(
+    a : Fraction,
+    h : 0 < a.bottom,
+) : exists t : BigInt, exists s : BigInt, exists x : BigInt, exists y : BigInt,
+((reduced(a) = Some(Fraction(t, s)) and a.top * s = t * a.bottom) and 0 < s) and t * x + s * y =
+    1 by {
+        have some := gcdSome(a.top, a.bottom)(
+            by { arith },
+        )
+        let ((left, right), sum) := gcdLaws(a.top, a.bottom)
+        let (t, ht) := left
+        let (s, hs) := right
+        let (x, sum1) := sum
+        let (y, hy) := sum1
+        exists t; exists s; exists x; exists y
+        constructor
+        {
+            constructor
+            {
+                constructor
+                {
+                    have n : (a.bottom <= 0) = false by { arith }
+                    have m : (gcd(a.top, a.bottom) == 0) = false by { arith }
+                    have p := exactly(gcd(a.top, a.bottom), t)(
+                        by { arith },
+                    )
+                    have q := exactly(gcd(a.top, a.bottom), s)(
+                        by { arith },
+                    )
+                    rw [← ht] at p
+                    rw [← hs] at q
+                    have e : lowest(a, gcd(a.top, a.bottom)) = Fraction(t, s) by { simp [m, p, q] }
+                    have f : reduced(a) = Some(lowest(a, gcd(a.top, a.bottom))) by { simp [n] }
+                    rw [f, e]
+                    rfl
+                }
+                calc a.top * s = gcd(a.top, a.bottom) * t * s := by { rw [← ht]; rfl }
+                _ = t * (gcd(a.top, a.bottom) * s) := by { algebra }
+                _ = t * a.bottom := by { rw [← hs]; rfl }
+            }
+            apply signs(gcd(a.top, a.bottom), s)
+            exact some
+            arith
+        }
+        apply cancel(t * x + s * y, 1, gcd(a.top, a.bottom))
+        arith
+        calc gcd(a.top, a.bottom) * (t * x + s * y) =
+            gcd(a.top, a.bottom) * t * x + gcd(a.top, a.bottom) * s * y := by { algebra }
+        _ = a.top * x + a.bottom * y := by { rw [← ht, ← hs]; rfl }
+        _ = gcd(a.top, a.bottom) * 1 := by { rw [← hy]; algebra }
+    }
+
+theorem reducedKept(a c : Fraction, h : reduced(a) = Some(c)) : near(c, a) by {
+    byCases z : a.bottom <= 0
+    {
+        exfalso
+        have n : reduced(a) = None by { simp [z] }
+        rw [n] at h
+        contradiction
+    }
+    {
+        have some : 0 < a.bottom by { arith }
+        let (t, s1) := reducedTo(a)(some)
+        let (s, s2) := s1
+        let (x, s3) := s2
+        let (y, (((e, k), low), one)) := s3
+        rw [e] at h
+        have top : c.top = t by { symm; simp [h] }
+        have bottom : c.bottom = s by { symm; simp [h] }
+        rw [top, bottom]
+        constructor
+        {
+            constructor; { exact low }; { exact some }
+        }
+        symm
+        exact k
+    }
+}
+
+theorem atLeast(s m b : BigInt, h : 0 < s, k : 0 < b, e : b = s * m) : s <= b by {
+    have p : 0 < s * m by { arith }
+    have q := signs(s, m)(h, p)
+    have r : 0 <= s * (m - 1) by { arith }
+    arith
+}
+
+theorem oneWay(
+    t s x y p q : BigInt,
+    one : t * x + s * y = 1,
+    e : t * q = p * s,
+    h : 0 < s,
+    k : 0 < q,
+) : s <= q by {
+    apply atLeast(s, p * x + q * y, q)
+    exact h
+    exact k
+    calc q = q * (t * x + s * y) := by { rw [one]; algebra }
+    _ = t * q * x + s * q * y := by { algebra }
+    _ = p * s * x + s * q * y := by { rw [e]; rfl }
+    _ = s * (p * x + q * y) := by { algebra }
+}
+
+theorem crossed(
+    a b c d t s p q : BigInt,
+    ha : b != 0,
+    hb : d != 0,
+    e : a * d = c * b,
+    k : a * s = t * b,
+    m : c * q = p * d,
+) : t * q = p * s by {
+    apply cancel(t * q, p * s, b)
+    exact ha
+    apply cancel(b * (t * q), b * (p * s), d)
+    exact hb
+    calc d * (b * (t * q)) = t * b * (q * d) := by { algebra }
+    _ = a * s * (q * d) := by { rw [k]; rfl }
+    _ = a * d * (s * q) := by { algebra }
+    _ = c * b * (s * q) := by { rw [e]; rfl }
+    _ = c * q * (b * s) := by { algebra }
+    _ = p * d * (b * s) := by { rw [m]; rfl }
+    _ = d * (b * (p * s)) := by { algebra }
+}
+
+theorem reducedSame(a b : Fraction, h : near(a, b)) : reduced(a) = reduced(b) by {
+    let ((ha, hb), e) := h
+    let (t, s1) := reducedTo(a)(ha)
+    let (s, s2) := s1
+    let (x, s3) := s2
+    let (y, (((ea, ka), la), oa)) := s3
+    let (p, r1) := reducedTo(b)(hb)
+    let (q, r2) := r1
+    let (z, r3) := r2
+    let (w, (((eb, kb), lb), ob)) := r3
+    have c := crossed(a.top, a.bottom, b.top, b.bottom, t, s, p, q)(
+        by { arith },
+        by { arith },
+        e,
+        ka,
+        kb,
+    )
+    have less := oneWay(t, s, x, y, p, q)(oa, c, la, lb)
+    have more := oneWay(p, q, z, w, t, s)(
+        ob,
+        by { symm; exact c },
+        lb,
+        la,
+    )
+    have f : q = s by { arith }
+    rw [f] at c
+    have same : t = p by {
+        apply cancel(t, p, s); { arith }; { arith }
+    }
+    rw [ea, eb, f, same]
+    rfl
+}
+
+theorem positive(a b : BigInt, h : 0 < a, k : 0 < b) : 0 < a * b by { arith }
+
+theorem sumSame(
+    t s p q a b c d : BigInt,
+    h : a * s = t * b,
+    k : c * q = p * d,
+) : (a * d + c * b) * (s * q) = (t * q + p * s) * (b * d) by {
+    calc (a * d + c * b) * (s * q) = a * s * (d * q) + c * q * (b * s) := by { algebra }
+    _ = t * b * (d * q) + p * d * (b * s) := by { rw [h, k]; rfl }
+    _ = (t * q + p * s) * (b * d) := by { algebra }
+}
+
+theorem productSame(
+    t s p q a b c d : BigInt,
+    h : a * s = t * b,
+    k : c * q = p * d,
+) : a * c * (s * q) = t * p * (b * d) by {
+    calc a * c * (s * q) = a * s * (c * q) := by { algebra }
+    _ = t * b * (p * d) := by { rw [h, k]; rfl }
+    _ = t * p * (b * d) := by { algebra }
+}
+
+function flipped(a : Fraction) : Fraction = Fraction(
+    if a.top < 0 { -a.bottom } else { a.bottom },
+    a.top.abs(),
+)
+
+theorem timesAtMost(k a b : BigInt, h : 0 < k, i : a <= b) : k * a <= k * b by {
+    have p : 0 <= k * (b - a) by { arith }
+    arith
+}
+
+theorem cancelAtMost(k a b : BigInt, h : 0 < k, i : k * a <= k * b) : a <= b by {
+    byContra n
+    have p := timesAtMost(k, b + 1, a)(
+        h,
+        by { arith },
+    )
+    arith
+}
+
+theorem crossAtMost(
+    t s p q a b c d : BigInt,
+    hs : 0 < s,
+    hq : 0 < q,
+    hb : 0 < b,
+    hd : 0 < d,
+    h : a * s = t * b,
+    k : c * q = p * d,
+) : (a * d <= c * b -> t * q <= p * s) and (t * q <= p * s -> a * d <= c * b) by {
+    have bd := positive(b, d)(hb, hd)
+    have sq := positive(s, q)(hs, hq)
+    have e : s * q * (a * d) = b * d * (t * q) by {
+        calc s * q * (a * d) = a * s * (d * q) := by { algebra }
+        _ = b * d * (t * q) := by { rw [h]; algebra }
+    }
+    have f : s * q * (c * b) = b * d * (p * s) by {
+        calc s * q * (c * b) = c * q * (b * s) := by { algebra }
+        _ = b * d * (p * s) := by { rw [k]; algebra }
+    }
+    constructor
+    {
+        intro i
+        apply cancelAtMost(b * d, t * q, p * s)
+        exact bd
+        rw [← e, ← f]
+        exact timesAtMost(s * q, a * d, c * b)(sq, i)
+    }
+    {
+        intro i
+        apply cancelAtMost(s * q, a * d, c * b)
+        exact sq
+        rw [e, f]
+        exact timesAtMost(b * d, t * q, p * s)(bd, i)
+    }
+}
+
+theorem sizeSame(
+    t s a b : BigInt,
+    h : 0 < s,
+    k : 0 < b,
+    e : a * s = t * b,
+) : a.abs() * s = t.abs() * b by {
+    byCases n : t < 0
+    {
+        have low : 0 < -t * b by { apply positive; arith; exact k }
+        have p : a < 0 by {
+            byContra m; have q : 0 <= a * s by { arith }; arith
+        }
+        have c : t.abs() = -t by { arith }
+        have d : a.abs() = -a by { arith }
+        rw [c, d]
+        algebra [e]
+    }
+    {
+        have low : 0 <= t * b by { arith }
+        have p : 0 <= a by {
+            byContra m; have q := positive(-a, s)(
+                by { arith },
+                h,
+            ); arith
+        }
+        have c : t.abs() = t by { arith }
+        have d : a.abs() = a by { arith }
+        rw [c, d]
+        exact e
+    }
+}
+
+theorem flippedNear(
+    f g : Fraction,
+    h : 0 < f.bottom,
+    k : 0 < g.bottom,
+    n : f.top != 0,
+    e : g.top * f.bottom = f.top * g.bottom,
+) : near(flipped(g), flipped(f)) by {
+    byCases m : f.top < 0
+    {
+        have low := positive(-f.top, g.bottom)(
+            by { arith },
+            k,
+        )
+        have p : g.top < 0 by {
+            byContra q; have r : 0 <= g.top * f.bottom by { arith }; arith
+        }
+        have a : f.top.abs() = -f.top by { arith }
+        have pp : (g.top < 0) = true by { arith }
+        have b : g.top.abs() = -g.top by { arith }
+        rw [a, b, m, pp]
+        constructor
+        { constructor; arith; arith }
+        arith
+    }
+    {
+        have low := positive(f.top, g.bottom)(
+            by { arith },
+            k,
+        )
+        have p : 0 < g.top by {
+            byContra q; have r : 0 <= -g.top * f.bottom by { arith }; arith
+        }
+        have a : f.top.abs() = f.top by { arith }
+        have pp : (g.top < 0) = false by { arith }
+        have b : g.top.abs() = g.top by { arith }
+        rw [a, b, m, pp]
+        constructor
+        { constructor; arith; arith }
+        arith
+    }
+}
+
+function nearest(n : BigInt) : double = match n.checkedToDouble() { Error(_) => 0.0, x => x }
+
+/// An exact fraction, such as `Rat(1, 3)`. `Rat(1, 0)` stops the program.
+public quotient Rat = Fraction by near {
+    theorem symmetric(a b : Fraction, h : near(a, b)) : near(b, a) by {
+        let ((p, q), r) := h
+        constructor
+        { constructor; exact q; exact p }
+        symm; exact r
+    }
+    theorem transitive(a b c : Fraction, h : near(a, b), i : near(b, c)) : near(a, c) by {
+        let ((p, q), r) := h
+        let ((s, t), u) := i
+        constructor
+        { constructor; exact p; exact t }
+        apply cancel(a.top * c.bottom, c.top * a.bottom, b.bottom)
+        arith
+        calc b.bottom * (a.top * c.bottom) = a.top * b.bottom * c.bottom := by { algebra }
+        _ = b.top * a.bottom * c.bottom := by { rw [r]; rfl }
+        _ = b.top * c.bottom * a.bottom := by { algebra }
+        _ = c.top * b.bottom * a.bottom := by { rw [u]; rfl }
+        _ = b.bottom * (c.top * a.bottom) := by { algebra }
+    }
+    theorem inhabited() : exists a : Fraction, near(a, a) by {
+        exists Fraction(0, 1)
+        constructor
+        { constructor; arith; arith }
+        rfl
+    }
+    public static function normal(a : Fraction) : Option[Fraction] = reduced(a)
+    theorem normalKept(a c : Fraction, h : Rat.normal(a) = Some(c)) : near(c, a) by {
+        exact reducedKept(a, c)(h)
+    }
+    theorem normalSame(a b : Fraction, h : near(a, b)) : Rat.normal(a) = Rat.normal(b) by {
+        exact reducedSame(a, b)(h)
+    }
+
+    has OrderedField, Comparable, Text
+
+    /// The fraction `top / bottom`.
+    new(top bottom : BigInt) = Rat.of(
+        Fraction(
+            if bottom < 0 { -top } else { top },
+            bottom.abs(),
+        ),
+    )
+
+    public function add(other : Rat) : Rat =
+        Rat.of(
+            Fraction(
+                Rat.raw(this).top * Rat.raw(other).bottom +
+                    Rat.raw(other).top * Rat.raw(this).bottom,
+                Rat.raw(this).bottom * Rat.raw(other).bottom,
+            ),
+        )
+    public function negate() : Rat = Rat.of(Fraction(-Rat.raw(this).top, Rat.raw(this).bottom))
+    public function subtract(other : Rat) : Rat = this + -other
+    public function multiply(other : Rat) : Rat =
+        Rat.of(
+            Fraction(
+                Rat.raw(this).top * Rat.raw(other).top,
+                Rat.raw(this).bottom * Rat.raw(other).bottom,
+            ),
+        )
+    /// The fraction with a whole number on top and 1 below.
+    public static function fromInt(n : Int) : Rat = Rat.of(Fraction(n, 1))
+    /// `this ** exponent`.
+    public function power(exponent : Nat) : Rat =
+        match exponent { Zero => Rat.fromInt(1), Succ(k) => this * this.power(k) }
+    /// The fraction upside down. The inverse of 0 stops the program.
+    public function inverse() : Rat = Rat.of(flipped(Rat.raw(this)))
+    public function divide(other : Rat) : Rat = this * other.inverse()
+    /// The size of this number, without its sign.
+    public function abs() : Rat = Rat.of(Fraction(Rat.raw(this).top.abs(), Rat.raw(this).bottom))
+    /// What `this <= other` means.
+    public function atMost(other : Rat) : Prop =
+        Rat.raw(this).top * Rat.raw(other).bottom <= Rat.raw(other).top * Rat.raw(this).bottom
+
+    /// The whole number above the line, in lowest terms. It has the sign.
+    public function numerator() : BigInt = Rat.raw(this).top
+    /// The whole number below the line, in lowest terms. It is positive.
+    public function denominator() : BigInt = Rat.raw(this).bottom
+    /// Less than 0, 0 or more than 0 as this number is less than, equal to or more than `other`.
+    public function compare(other : Rat) : Int =
+        signs(Rat.raw(this).top * Rat.raw(other).bottom, Rat.raw(other).top * Rat.raw(this).bottom)
+    /// The nearest double, give or take the last bit.
+    public function toDouble() : double {
+        let mut top := this.numerator()
+        let mut bottom := this.denominator()
+        let step : BigInt := 18446744073709551616 // 2 ** 64
+        let limit := step ** 15
+        while (top.abs() >= limit || bottom >= limit) {
+            top = top / step
+            bottom = bottom / step
+        }
+        nearest(top) / nearest(bottom)
+    }
+    /// The fraction as text, such as `1/3`, or `2` for a whole number.
+    public function text() : String {
+        let bottom := this.denominator()
+        if bottom == 1 { this.numerator().text() } else { f"{this.numerator()}/{bottom}" }
+    }
+
+    theorem shape(
+        x : Rat,
+    ) : exists t : BigInt, exists s : BigInt, 0 < s and x = Rat.of(Fraction(t, s)) by {
+        exists Rat.raw(x).top
+        exists Rat.raw(x).bottom
+        constructor
+        exact Rat.related(x).left.left
+        symm
+        exact Rat.made(x)
+    }
+
+    theorem denominatorPositive(x : Rat) : 0 < x.denominator() by {
+        exact Rat.related(x).left.left
+    }
+
+    theorem equal(
+        t s p q : BigInt,
+        h : 0 < s,
+        k : 0 < q,
+        e : t * q = p * s,
+    ) : Rat.of(Fraction(t, s)) = Rat.of(Fraction(p, q)) by {
+        apply Rat.same
+        constructor
+        { constructor; exact h; exact k }
+        exact e
+    }
+
+    theorem unpacked(
+        t s : BigInt,
+        h : 0 < s,
+    ) : 0 < Rat.raw(Rat.of(Fraction(t, s))).bottom and Rat.raw(Rat.of(Fraction(t, s))).top * s =
+        t * Rat.raw(Rat.of(Fraction(t, s))).bottom by {
+            have b := Rat.back(Fraction(t, s))(
+                by {
+                    constructor; { constructor; exact h; exact h }; rfl
+                },
+            )
+            constructor
+            exact b.left.left
+            exact b.right
+        }
+
+    theorem addOf(
+        t s p q : BigInt,
+        h : 0 < s,
+        k : 0 < q,
+    ) : Rat.of(Fraction(t, s)) + Rat.of(Fraction(p, q)) = Rat.of(Fraction(t * q + p * s, s * q)) by {
+        let (a, b) := Rat.unpacked(t, s)(h)
+        let (c, d) := Rat.unpacked(p, q)(k)
+        apply Rat.equal
+        { apply positive; exact a; exact c }
+        { apply positive; exact h; exact k }
+        exact sumSame(
+            t,
+            s,
+            p,
+            q,
+            Rat.raw(Rat.of(Fraction(t, s))).top,
+            Rat.raw(Rat.of(Fraction(t, s))).bottom,
+            Rat.raw(Rat.of(Fraction(p, q))).top,
+            Rat.raw(Rat.of(Fraction(p, q))).bottom,
+        )(b, d)
+    }
+
+    theorem timesOf(
+        t s p q : BigInt,
+        h : 0 < s,
+        k : 0 < q,
+    ) : Rat.of(Fraction(t, s)) * Rat.of(Fraction(p, q)) = Rat.of(Fraction(t * p, s * q)) by {
+        let (a, b) := Rat.unpacked(t, s)(h)
+        let (c, d) := Rat.unpacked(p, q)(k)
+        apply Rat.equal
+        { apply positive; exact a; exact c }
+        { apply positive; exact h; exact k }
+        exact productSame(
+            t,
+            s,
+            p,
+            q,
+            Rat.raw(Rat.of(Fraction(t, s))).top,
+            Rat.raw(Rat.of(Fraction(t, s))).bottom,
+            Rat.raw(Rat.of(Fraction(p, q))).top,
+            Rat.raw(Rat.of(Fraction(p, q))).bottom,
+        )(b, d)
+    }
+
+    theorem negateOf(t s : BigInt, h : 0 < s) : -Rat.of(Fraction(t, s)) = Rat.of(Fraction(-t, s)) by {
+        let (a, b) := Rat.unpacked(t, s)(h)
+        apply Rat.equal
+        exact a
+        exact h
+        algebra [b]
+    }
+
+    theorem atMostOf(
+        t s p q : BigInt,
+        h : 0 < s,
+        k : 0 < q,
+    ) : (Rat.of(Fraction(t, s)) <= Rat.of(Fraction(p, q)) -> t * q <= p * s) and
+        (t * q <= p * s -> Rat.of(Fraction(t, s)) <= Rat.of(Fraction(p, q))) by {
+            let (a, b) := Rat.unpacked(t, s)(h)
+            let (c, d) := Rat.unpacked(p, q)(k)
+            exact crossAtMost(
+                t,
+                s,
+                p,
+                q,
+                Rat.raw(Rat.of(Fraction(t, s))).top,
+                Rat.raw(Rat.of(Fraction(t, s))).bottom,
+                Rat.raw(Rat.of(Fraction(p, q))).top,
+                Rat.raw(Rat.of(Fraction(p, q))).bottom,
+            )(h, k, a, c, b, d)
+        }
+
+    theorem wholeIs(a : Int) : Rat.fromInt(a) = Rat.of(Fraction(a, 1)) by { rfl }
+
+    theorem addComm(x y : Rat) : x + y = y + x by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        rw [ex, ey, Rat.addOf(t, s, p, q)(hs, hq), Rat.addOf(p, q, t, s)(hq, hs)]
+        apply Rat.equal
+        { apply positive; exact hs; exact hq }
+        { apply positive; exact hq; exact hs }
+        algebra
+    }
+
+    theorem timesComm(x y : Rat) : x * y = y * x by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        rw [ex, ey, Rat.timesOf(t, s, p, q)(hs, hq), Rat.timesOf(p, q, t, s)(hq, hs)]
+        apply Rat.equal
+        { apply positive; exact hs; exact hq }
+        { apply positive; exact hq; exact hs }
+        algebra
+    }
+
+    theorem addAssoc(x y z : Rat) : x + y + z = x + (y + z) by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        let (m, (n, (hn, ez))) := Rat.shape(z)
+        have sq := positive(s, q)(hs, hq)
+        have qn := positive(q, n)(hq, hn)
+        rw [ex, ey, ez, Rat.addOf(t, s, p, q)(hs, hq), Rat.addOf(p, q, m, n)(hq, hn)]
+        rw [
+            Rat.addOf(t * q + p * s, s * q, m, n)(sq, hn),
+            Rat.addOf(t, s, p * n + m * q, q * n)(hs, qn),
+        ]
+        apply Rat.equal
+        { apply positive; exact sq; exact hn }
+        { apply positive; exact hs; exact qn }
+        algebra
+    }
+
+    theorem timesAssoc(x y z : Rat) : x * y * z = x * (y * z) by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        let (m, (n, (hn, ez))) := Rat.shape(z)
+        have sq := positive(s, q)(hs, hq)
+        have qn := positive(q, n)(hq, hn)
+        rw [ex, ey, ez, Rat.timesOf(t, s, p, q)(hs, hq), Rat.timesOf(p, q, m, n)(hq, hn)]
+        rw [Rat.timesOf(t * p, s * q, m, n)(sq, hn), Rat.timesOf(t, s, p * m, q * n)(hs, qn)]
+        apply Rat.equal
+        { apply positive; exact sq; exact hn }
+        { apply positive; exact hs; exact qn }
+        algebra
+    }
+
+    theorem zeroAdd(x : Rat) : Rat.fromInt(0) + x = x by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        rw [
+            ex,
+            Rat.wholeIs(0),
+            Rat.addOf(0, 1, t, s)(
+                by { arith },
+                hs,
+            ),
+        ]
+        apply Rat.equal
+        { arith }
+        exact hs
+        algebra
+    }
+
+    theorem addNegate(x : Rat) : x + -x = Rat.fromInt(0) by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        rw [ex, Rat.negateOf(t, s)(hs), Rat.addOf(t, s, -t, s)(hs, hs), Rat.wholeIs(0)]
+        apply Rat.equal
+        { apply positive; exact hs; exact hs }
+        { arith }
+        algebra
+    }
+
+    theorem subtractIs(x y : Rat) : x - y = x + -y by { rfl }
+
+    theorem oneTimes(x : Rat) : Rat.fromInt(1) * x = x by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        rw [
+            ex,
+            Rat.wholeIs(1),
+            Rat.timesOf(1, 1, t, s)(
+                by { arith },
+                hs,
+            ),
+        ]
+        apply Rat.equal
+        { arith }
+        exact hs
+        algebra
+    }
+
+    theorem distribute(x y z : Rat) : (x + y) * z = x * z + y * z by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        let (m, (n, (hn, ez))) := Rat.shape(z)
+        have sq := positive(s, q)(hs, hq)
+        have sn := positive(s, n)(hs, hn)
+        have qn := positive(q, n)(hq, hn)
+        rw [
+            ex,
+            ey,
+            ez,
+            Rat.addOf(t, s, p, q)(hs, hq),
+            Rat.timesOf(t, s, m, n)(hs, hn),
+            Rat.timesOf(p, q, m, n)(hq, hn),
+        ]
+        rw [
+            Rat.timesOf(t * q + p * s, s * q, m, n)(sq, hn),
+            Rat.addOf(t * m, s * n, p * m, q * n)(sn, qn),
+        ]
+        apply Rat.equal
+        { apply positive; exact sq; exact hn }
+        { apply positive; exact sn; exact qn }
+        algebra
+    }
+
+    theorem fromAdd(a b : Int) : Rat.fromInt(a + b) = Rat.fromInt(a) + Rat.fromInt(b) by {
+        rw [Rat.wholeIs(a), Rat.wholeIs(b), Rat.wholeIs(a + b)]
+        rw [
+            Rat.addOf(a, 1, b, 1)(
+                by { arith },
+                by { arith },
+            )
+        ]
+        apply Rat.equal
+        { arith }
+        { arith }
+        algebra
+    }
+
+    theorem fromTimes(a b : Int) : Rat.fromInt(a * b) = Rat.fromInt(a) * Rat.fromInt(b) by {
+        rw [Rat.wholeIs(a), Rat.wholeIs(b), Rat.wholeIs(a * b)]
+        rw [
+            Rat.timesOf(a, 1, b, 1)(
+                by { arith },
+                by { arith },
+            )
+        ]
+        apply Rat.equal
+        { arith }
+        { arith }
+        algebra
+    }
+
+    theorem powerZero(x : Rat) : x ** 0 = 1 by { rfl }
+    theorem powerNext(x : Rat, n : Nat) : x ** Succ(n) = x * x ** n by { rfl }
+
+    theorem atMostTrans(x y z : Rat, h : x <= y, i : y <= z) : x <= z by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        let (m, (n, (hn, ez))) := Rat.shape(z)
+        rw [ex, ey] at h
+        rw [ey, ez] at i
+        rw [ex, ez]
+        have a := (Rat.atMostOf(t, s, p, q)(hs, hq)).left(h)
+        have b := (Rat.atMostOf(p, q, m, n)(hq, hn)).left(i)
+        apply (Rat.atMostOf(t, s, m, n)(hs, hn)).right
+        apply cancelAtMost(q, t * n, m * s)
+        exact hq
+        have c := timesAtMost(n, t * q, p * s)(hn, a)
+        have d := timesAtMost(s, p * n, m * q)(hs, b)
+        arith
+    }
+
+    theorem atMostTotal(x y : Rat) : x <= y or y <= x by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        rw [ex, ey]
+        byCases c : t * q <= p * s
+        { left; apply (Rat.atMostOf(t, s, p, q)(hs, hq)).right; arith }
+        { right; apply (Rat.atMostOf(p, q, t, s)(hq, hs)).right; arith }
+    }
+
+    theorem atMostBoth(x y : Rat, h : x <= y, i : y <= x) : x = y by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        rw [ex, ey] at h
+        rw [ex, ey] at i
+        rw [ex, ey]
+        have a := (Rat.atMostOf(t, s, p, q)(hs, hq)).left(h)
+        have b := (Rat.atMostOf(p, q, t, s)(hq, hs)).left(i)
+        apply Rat.equal
+        exact hs
+        exact hq
+        arith
+    }
+
+    theorem addAtMost(x y z : Rat, h : x <= y) : x + z <= y + z by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        let (m, (n, (hn, ez))) := Rat.shape(z)
+        have sn := positive(s, n)(hs, hn)
+        have qn := positive(q, n)(hq, hn)
+        have nn := positive(n, n)(hn, hn)
+        rw [ex, ey] at h
+        have a := (Rat.atMostOf(t, s, p, q)(hs, hq)).left(h)
+        rw [ex, ey, ez, Rat.addOf(t, s, m, n)(hs, hn), Rat.addOf(p, q, m, n)(hq, hn)]
+        apply (Rat.atMostOf(t * n + m * s, s * n, p * n + m * q, q * n)(sn, qn)).right
+        have b := timesAtMost(n * n, t * q, p * s)(nn, a)
+        arith
+    }
+
+    theorem nonnegative(
+        t s : BigInt,
+        h : 0 < s,
+    ) : (0 <= Rat.of(Fraction(t, s)) -> 0 <= t) and (0 <= t -> 0 <= Rat.of(Fraction(t, s))) by {
+        have a := Rat.atMostOf(0, 1, t, s)(
+            by { arith },
+            h,
+        )
+        constructor
+        { intro i; have b := a.left(i); arith }
+        { intro i; apply a.right; arith }
+    }
+
+    theorem timesNonnegative(x y : Rat, h : 0 <= x, i : 0 <= y) : 0 <= x * y by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        let (p, (q, (hq, ey))) := Rat.shape(y)
+        rw [ex] at h
+        rw [ey] at i
+        have a := (Rat.nonnegative(t, s)(hs)).left(h)
+        have b := (Rat.nonnegative(p, q)(hq)).left(i)
+        rw [ex, ey, Rat.timesOf(t, s, p, q)(hs, hq)]
+        apply (Rat.nonnegative(t * p, s * q)(positive(s, q)(hs, hq))).right
+        arith
+    }
+
+    theorem fromAtMost(a b : Int, h : a <= b) : Rat.fromInt(a) <= Rat.fromInt(b) by {
+        apply (
+            Rat.atMostOf(a, 1, b, 1)(
+                by { arith },
+                by { arith },
+            )
+        ).right
+        arith
+    }
+
+    theorem fromLess(a b : Int, h : a < b) : Rat.fromInt(a) < Rat.fromInt(b) by {
+        intro i
+        have c := (
+            Rat.atMostOf(b, 1, a, 1)(
+                by { arith },
+                by { arith },
+            )
+        ).left(i)
+        arith
+    }
+
+    theorem divideIs(x y : Rat) : x / y = x * y.inverse() by { rfl }
+
+    theorem positiveOf(
+        t s : BigInt,
+        h : 0 < s,
+    ) : (0 < Rat.of(Fraction(t, s)) -> 0 < t) and (0 < t -> 0 < Rat.of(Fraction(t, s))) by {
+        have a := Rat.atMostOf(t, s, 0, 1)(
+            h,
+            by { arith },
+        )
+        constructor
+        { intro i; byContra n; apply i; apply a.right; arith }
+        { intro i; intro j; have b := a.left(j); arith }
+    }
+
+    theorem absOf(
+        t s : BigInt,
+        h : 0 < s,
+    ) : Rat.of(Fraction(t, s)).abs() = Rat.of(Fraction(t.abs(), s)) by {
+        let (a, b) := Rat.unpacked(t, s)(h)
+        apply Rat.equal
+        exact a
+        exact h
+        exact sizeSame(
+            t,
+            s,
+            Rat.raw(Rat.of(Fraction(t, s))).top,
+            Rat.raw(Rat.of(Fraction(t, s))).bottom,
+        )(h, a, b)
+    }
+
+    theorem absSame(x : Rat, h : 0 <= x) : x.abs() = x by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        rw [ex] at h
+        have a := (Rat.nonnegative(t, s)(hs)).left(h)
+        have b : t.abs() = t by { arith }
+        rw [ex, Rat.absOf(t, s)(hs), b]
+        rfl
+    }
+
+    theorem absNegate(x : Rat, h : x <= 0) : x.abs() = -x by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        rw [ex] at h
+        have a := (
+            Rat.atMostOf(t, s, 0, 1)(
+                hs,
+                by { arith },
+            )
+        ).left(h)
+        have b : t.abs() = -t by { arith }
+        rw [ex, Rat.absOf(t, s)(hs), Rat.negateOf(t, s)(hs), b]
+        rfl
+    }
+
+    theorem inverseOf(
+        t s : BigInt,
+        h : 0 < s,
+        k : t != 0,
+    ) : Rat.of(Fraction(t, s)).inverse() = Rat.of(flipped(Fraction(t, s))) by {
+        let (a, b) := Rat.unpacked(t, s)(h)
+        exact Rat.same(flipped(Rat.raw(Rat.of(Fraction(t, s)))), flipped(Fraction(t, s)))(
+            flippedNear(Fraction(t, s), Rat.raw(Rat.of(Fraction(t, s))))(h, a, k, b),
+        )
+    }
+
+    theorem timesInverse(x : Rat, h : x != 0) : x * x.inverse() = 1 by {
+        let (t, (s, (hs, ex))) := Rat.shape(x)
+        have k : t != 0 by {
+            byContra m
+            have z : t = 0 by { arith }
+            apply h
+            rw [ex, Rat.wholeIs(0)]
+            apply Rat.equal
+            exact hs
+            { arith }
+            rw [z]
+            arith
+        }
+        rw [ex, Rat.inverseOf(t, s)(hs, k)]
+        byCases n : t < 0
+        {
+            have z : t.abs() = -t by { arith }
+            have f : flipped(Fraction(t, s)) = Fraction(-s, -t) by { simp [n, z] }
+            have low : 0 < -t by { arith }
+            rw [f, Rat.timesOf(t, s, -s, -t)(hs, low), Rat.wholeIs(1)]
+            apply Rat.equal
+            { apply positive; exact hs; exact low }
+            { arith }
+            algebra
+        }
+        {
+            have z : t.abs() = t by { arith }
+            have f : flipped(Fraction(t, s)) = Fraction(s, t) by { simp [n, z] }
+            have low : 0 < t by { arith }
+            rw [f, Rat.timesOf(t, s, s, t)(hs, low), Rat.wholeIs(1)]
+            apply Rat.equal
+            { apply positive; exact hs; exact low }
+            { arith }
+            algebra
+        }
+    }
+
+    /// What `a < b` gives in a program.
+    theorem compareLess(a b : Rat) : (a.compare(b) < 0) = true iff a < b by {
+        have s := signLess(Rat.raw(a).top * Rat.raw(b).bottom, Rat.raw(b).top * Rat.raw(a).bottom)
+        constructor
+        { intro i; have l := s.left(i); intro j; arith }
+        { intro i; apply s.right; byContra n; apply i; arith }
+    }
+
+    /// `Rat(top, bottom)` is the quotient of its two whole numbers.
+    theorem newIs(
+        top bottom : Int,
+        h : bottom != 0,
+    ) : Rat(top.toBigInt(), bottom.toBigInt()) = Rat.fromInt(top) / Rat.fromInt(bottom) by {
+        have one : 0 < 1 by { arith }
+        have q : Rat.fromInt(top) / Rat.fromInt(bottom) =
+            Rat.of(Fraction(top, 1)) * Rat.of(Fraction(bottom, 1)).inverse() by { rfl }
+        have w : Rat(top.toBigInt(), bottom.toBigInt()) = Rat.of(
+            Fraction(
+                if bottom < 0 { -top } else { top },
+                bottom.abs(),
+            ),
+        ) by { rfl }
+        rw [q, Rat.inverseOf(bottom, 1)(one, h)]
+        byCases n : bottom < 0
+        {
+            have z : bottom.abs() = -bottom by { arith }
+            have f : flipped(Fraction(bottom, 1)) = Fraction(-1, -bottom) by { simp [n, z] }
+            have low : 0 < -bottom by { arith }
+            rw [f, w, n, z, Rat.timesOf(top, 1, -1, -bottom)(one, low)]
+            apply Rat.equal
+            { exact low }
+            { arith }
+            algebra
+        }
+        {
+            have z : bottom.abs() = bottom by { arith }
+            have f : flipped(Fraction(bottom, 1)) = Fraction(1, bottom) by { simp [n, z] }
+            have low : 0 < bottom by { arith }
+            rw [f, w, n, z, Rat.timesOf(top, 1, 1, bottom)(one, low)]
+            apply Rat.equal
+            { exact low }
+            { arith }
+            algebra
+        }
+    }
+}

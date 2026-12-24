@@ -23,6 +23,13 @@ pub(crate) struct Operation {
     pub ty: Type,
 }
 
+impl Operation {
+    /// The parameter of a generic function that takes this operation.
+    pub fn hidden(&self) -> String {
+        format!("{}:{}", self.owner, self.method)
+    }
+}
+
 /// A law of a trait, about the operations of one type variable.
 #[derive(Clone, Debug)]
 pub(crate) struct Law {
@@ -131,6 +138,20 @@ impl Kernel<'_> {
         let each = bounds.iter();
         each.flat_map(|(owner, bounds)| self.operations(owner, bounds))
             .collect()
+    }
+
+    /// The operations that a generic function takes, one hidden parameter each.
+    pub(super) fn function_operations(&self, id: &DeclarationId) -> Vec<Operation> {
+        if self.method_infos.contains_key(id) {
+            return vec![];
+        }
+        let mut bounds: BTreeMap<String, Vec<Type>> = BTreeMap::new();
+        for (subject, bound) in self.constraints.get(id).into_iter().flatten() {
+            if let Type::Parameter(name) | Type::Rigid(name) = subject {
+                bounds.entry(name.clone()).or_default().push(bound.clone());
+            }
+        }
+        self.bounded_operations(&bounds)
     }
 
     pub(super) fn bounded_laws(&mut self, bounds: &BTreeMap<String, Vec<Type>>) -> Found<Vec<Law>> {

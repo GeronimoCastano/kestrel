@@ -978,7 +978,37 @@ theorem wrap() : Week.of(8) = Week.of(1) by { apply Week.same; exists 1; rfl }
 - `Week.of(a)` is the value that `a` stands for, and `Week.raw(w)` is an `Int` that stands for `w`.
 - Four theorems come with the type: `Week.related` and `Week.back` go from the new type to the relation, `Week.same` proves that two values are equal, and `Week.made(w)` says that `Week.of(Week.raw(w)) = w`.
 - The relation must be a function with a name. The block can hold methods, operators, traits and more theorems.
-- A quotient exists in proofs only, so a program that runs one does not compile.
+- A program can run a quotient that names one value for each class. See the next section.
+
+### Quotients that run
+
+A quotient with a function `normal` runs. `normal` takes a value of the base type and
+returns the one that stands for its class, or `None` when no class holds the value.
+The block proves two facts about it: `normalKept`, that the relation holds between a
+value and its normal form, and `normalSame`, that related values have the same one.
+
+```kestrel
+function sameSize(a b : Int) : Prop = a.abs() = b.abs()
+
+quotient Size = Int by sameSize {
+    theorem symmetric(a b : Int, h : sameSize(a, b)) : sameSize(b, a) by { arith }
+    theorem transitive(a b c : Int, h : sameSize(a, b), i : sameSize(b, c)) : sameSize(a, c) by { arith }
+    theorem inhabited() : exists a : Int, sameSize(a, a) by { exists 0; rfl }
+
+    public static function normal(a : Int) : Option[Int] = Some(a.abs())
+    theorem normalKept(a c : Int, h : Size.normal(a) = Some(c)) : sameSize(c, a) by { auto }
+    theorem normalSame(a b : Int, h : sameSize(a, b)) : Size.normal(a) = Size.normal(b) by { simp [h] }
+
+    new(n : Int) = Size.of(n)
+}
+
+print(Size(-3) == Size(3))   // true
+```
+
+- `E_QUOTIENT_NORMAL` reports a program that runs a quotient without these proofs.
+- `new(...) = Name.of(...)` gives the type a constructor.
+- `Name.of(a)` stops the program when `normal(a)` is `None`.
+- `std.rat` holds the exact fractions, written this way.
 
 `choose x : T, P(x)` names a value with a property, and `chosen(h)` proves the
 property from a proof that some value has it.
@@ -1186,7 +1216,7 @@ print([3, 1, 2].isEmpty())             // false
 - Strings have trim, toUpper, toLower, isEmpty, contains, startsWith, endsWith and split. Numbers have abs, min and max, plus isEven and isOdd for Int, and sqrt, pow, floor, ceil, round and isFinite for double.
 - Any Iterable (List, Array, Set, Map, or a lazy sequence) has isEmpty, any and all (which take a test), and first, last, min and max, which return Option. An item that cannot be copied comes out as a view, Option[&T], as peek does. min and max need Comparable items.
 - An Option has isSome and isNone.
-- The math functions max, min, abs, pow, sqrt, floor, ceil and round, and the constants PI and E, are available in every program without an import. A declaration of your own with the same name wins.
+- The math functions max, min, abs, pow, sqrt, floor, ceil and round, and the constants `PI`, `π`, `pi` and `E`, are available in every program without an import. A declaration of your own with the same name wins.
 
 ## Standard data structures
 
@@ -1752,7 +1782,8 @@ let values : SortedSet[BigInt]=SortedSet(huge,2,-3,2)
 for (value in values) {print(value)}
 ```
 
-- Integer literals take the BigInt type from annotations, numeric operands and unambiguous call parameters. An Int value widens to BigInt where a BigInt is expected, so no conversion is written. `toBigInt()` spells the same conversion when a method form is wanted. BigInt does not narrow to Int. BigInt values move when transferred; ordinary parameters borrow them.
+- Integer literals take the BigInt type from annotations, numeric operands and unambiguous call parameters. An Int value widens to BigInt where a BigInt is expected, so no conversion is written. `toBigInt()` spells the same conversion when a method form is wanted. BigInt does not narrow to Int. A BigInt copies like an Int, and both names stay usable.
+- A proof reads a BigInt as a whole number of any size, so `arith` and `algebra` work on it. A theorem about Int does not cover BigInt overloads: `E_PROOF_UNSUPPORTED` reports a function or a trait that treats the two types apart.
 - BigInt arithmetic has no fixed overflow bound. Division truncates toward zero, and the remainder keeps the dividend's sign. Plain zero division and negative integral powers stop. checkedDivide exposes zero division as Error.
 - checkedToInt checks the Int range. checkedToDouble rounds to the nearest finite double, ties to even, or returns Error. parseBigInt accepts whole decimal text with an optional sign; invalid text returns RuntimeError.Parse.
 

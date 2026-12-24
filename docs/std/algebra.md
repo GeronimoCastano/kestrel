@@ -51,7 +51,8 @@ The trait asks for these laws: `addAssoc`, `addComm`, `zeroAdd`, `addNegate`,
 ### `OrderedField`
 
 A `CommutativeRing` with division and an order. A type that proves its laws can
-use the tactic `arith`. `Real` in [std.real](real.md) is one.
+use the tactic `arith`. `Real` in [std.real](real.md) and `Rat` in
+[std.rat](rat.md) are two.
 
 | Member | Meaning |
 |---|---|
@@ -62,6 +63,24 @@ use the tactic `arith`. `Real` in [std.real](real.md) is one.
 Its laws are `atMostTrans`, `atMostTotal`, `atMostBoth`, `addAtMost`,
 `timesNonnegative`, `divideIs`, `timesInverse`, `fromAtMost`, `fromLess`,
 `absSame` and `absNegate`.
+
+### `Numeric`
+
+The operations of numbers, without laws: `+`, `-`, `*`, `/`, the sign, `abs()`,
+`sqrt()`, `T.fromInt(n)` and `T.pi()`. `double` and `Real` have it. A function of a
+`Numeric` type runs on `double`, and a theorem says what it computes on `Real`.
+
+```kestrel
+import std.algebra.{Numeric, sqrt}
+
+function hypotenuse[T : Numeric](a b : T) : T = sqrt(a * a + b * b)
+
+print(hypotenuse(3.0, 4.0))   // 5.0
+```
+
+Whole numbers and `π` in such a function stand for `T.fromInt(n)` and `T.pi()`.
+`sqrt` from this module takes any `Numeric` type; the one in every program takes a
+`double` or a tensor. Decimal literals and `**` need a `double`.
 
 ## The example: integers modulo two
 

@@ -36,6 +36,9 @@ struct CustomOperator {
 
 struct Parser<'a> {
     text: &'a str,
+    /// The name of the quotient whose block is read, where `new` is a function
+    /// that `T(...)` calls.
+    quotient: Option<Span>,
     tokens: Vec<Token>,
     /// Every token, trivia included, so a `///` block can be read before an item.
     raw_tokens: Vec<Token>,
@@ -99,6 +102,7 @@ impl<'a> Parser<'a> {
             raw_tokens: tokens.to_vec(),
             pos: 0,
             diagnostics: vec![],
+            quotient: None,
             depth,
             proposition: false,
             proving: false,
@@ -896,9 +900,15 @@ impl<'a> Parser<'a> {
 
     fn function_inner(&mut self, constructor: bool) -> PResult {
         let start = self.start();
+        let word = self.tokens[self.pos].span;
         self.bump();
         let mut children = vec![];
-        if !constructor {
+        let quotient = self.quotient.filter(|_| constructor);
+        if quotient.is_some() {
+            children.push(Node::leaf(K::Name, word));
+        }
+        let constructor = constructor && quotient.is_none();
+        if !constructor && quotient.is_none() {
             children.push(self.name()?);
         }
         if self.at("[") {
@@ -919,6 +929,9 @@ impl<'a> Parser<'a> {
             let ty = ty?;
             proposition_result = ty.kind == K::TypeName && &self.text[ty.span.range()] == "Prop";
             children.push(self.node(K::ReturnType, start, vec![ty]));
+        } else if let Some(name) = quotient {
+            let result = Node::new(K::TypeName, name, vec![Node::leaf(K::Name, name)]);
+            children.push(Node::new(K::ReturnType, name, vec![result]));
         }
         if self.eat("with") {
             let start = self.tokens[self.pos - 1].span.start;
@@ -981,7 +994,9 @@ impl<'a> Parser<'a> {
 
     fn class(&mut self) -> PResult {
         let saved_values = self.value_names.mark();
+        let quotient = self.quotient.take();
         let result = self.class_inner();
+        self.quotient = quotient;
         self.value_names.restore(saved_values);
         result
     }
@@ -1003,6 +1018,7 @@ impl<'a> Parser<'a> {
             self.expect("by")?;
             let relation = self.name()?;
             children.push(self.node(K::Quotient, start, vec![base, relation]));
+            self.quotient = Some(children[0].span);
         }
         let primary = kind == K::Class && self.at("(");
         let constructor = if primary {
@@ -3811,7 +3827,8 @@ impl<'a> Parser<'a> {
     }
 
     /// `h : p(3)` and `h : p` are claims when `p` is an earlier parameter, and
-    /// so is `h : even(n)`: a type that takes a value starts with a capital.
+    /// so are `h : even(n)` and `h : numbers.even(n)`: a type that takes a value
+    /// starts with a capital.
     fn claim_ahead(&self, params: &[Node]) -> bool {
         let mut words = self.tokens[self.pos.min(self.tokens.len())..]
             .iter()
@@ -3824,10 +3841,19 @@ impl<'a> Parser<'a> {
             .iter()
             .filter_map(|param| param.child(K::Name))
             .any(|name| &self.text[name.span.range()] == first);
+        let mut last = first;
+        let mut next = words.next();
+        while let Some((_, ".")) = next {
+            let Some((TokenKind::Word, member)) = words.next() else {
+                return named;
+            };
+            last = member;
+            next = words.next();
+        }
         named
-            || (first.starts_with(char::is_lowercase)
+            || (last.starts_with(char::is_lowercase)
                 && !reserved(first)
-                && words.next().is_some_and(|(_, word)| word == "("))
+                && next.is_some_and(|(_, word)| word == "("))
     }
 
     /// Looks ahead to the end of the current parameter for a propositional

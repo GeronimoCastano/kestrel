@@ -23,7 +23,7 @@ check, so a lemma that resists shows exactly where the checker still falls short
 | `instances.kes` | audit instances: `Nat` addition and multiplication monoids, the set lattice | 3 |
 | `z2.kes` | the two-element field Z2: definitions, fourteen ring laws and their conjunction | 15 |
 | `limits.kes` | limits of real sequences: uniqueness, sums, products, inverses, order, squeezing, subsequences | 22 |
-| `sequences.kes` | monotone convergence, Bolzano-Weierstrass, Cauchy sequences | 11 |
+| `sequences.kes` | monotone convergence, Bolzano-Weierstrass, Cauchy sequences | 13 |
 | `series.kes` | partial sums, comparison, absolute convergence, geometric series | 19 |
 | `continuity.kes` | limits of functions, continuity, sums, products, composition, powers, sequences, the intermediate value theorem | 16 |
 | `derivative.kes` | slopes of real functions: sums, products, the chain rule, powers | 17 |
@@ -33,7 +33,7 @@ check, so a lemma that resists shows exactly where the checker still falls short
 | `integral.kes` | the Riemann integral: existence for continuous functions, uniqueness, uniform limits | 17 |
 | `showcase.kes` | acceptance examples that cite the library | examples |
 
-338 theorems and 56 functions.
+340 theorems and 56 functions.
 
 ## Build and check
 

@@ -4475,8 +4475,8 @@ fn emit_layouts(program: &Program, output: &mut String) {
 }
 
 fn emit_aggregate_copies(program: &Program, output: &mut String) {
-    // Lists, maps and closures write their own copy; arrays, resources, traits, tensors and
-    // BigInts never copy. Every other copyable layout, boxed ones included, needs one here.
+    // Lists, maps and closures write their own copy; arrays, resources, traits and
+    // tensors never copy. Every other copyable layout, boxed ones included, needs one here.
     let ids: Vec<usize> = program
         .copyable_layouts
         .iter()
@@ -4492,7 +4492,6 @@ fn emit_aggregate_copies(program: &Program, output: &mut String) {
                     | LayoutKind::Resource(_)
                     | LayoutKind::Trait(_)
                     | LayoutKind::Tensor
-                    | LayoutKind::BigInt
                     | LayoutKind::Step(_)
             )
         })
@@ -4511,6 +4510,14 @@ fn emit_aggregate_copies(program: &Program, output: &mut String) {
             "static KRecord_{id} k_record_{id}_copy(KRecord_{id} value) {{"
         )
         .unwrap();
+        if matches!(layout.kind, LayoutKind::BigInt) {
+            writeln!(
+                output,
+                "    value.value = k_bigint_copy(value.value);\n    return value;\n}}"
+            )
+            .unwrap();
+            continue;
+        }
         let cases: Vec<Vec<Ty>> = match layout.kind.cases() {
             Some(cases) => cases.iter().map(|case| case.fields.clone()).collect(),
             None => vec![layout.fields.iter().map(|field| field.ty).collect()],

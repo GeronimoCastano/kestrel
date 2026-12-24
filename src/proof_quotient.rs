@@ -4,7 +4,7 @@
 //! facts about `T.of` and `T.raw`, which proofs cite as theorems of `T`.
 use super::*;
 use crate::{
-    checker::{QUOTIENT_FACTS, QUOTIENT_LAWS, Quotient, quotient_part},
+    checker::{QUOTIENT_FACTS, QUOTIENT_LAWS, QUOTIENT_NORMAL, Quotient, quotient_part},
     kernel::{
         Pf, Theory,
         term::{Tm, Ty},
@@ -135,22 +135,17 @@ impl Kernel<'_> {
         let own = params.iter().cloned().map(Type::Parameter).collect();
         let own = Type::Named(id.to_owned(), own);
         let base = self.type_here(&quotient.base)?;
-        let relates = |a: Term, b: Term| {
-            Prop::Atom(Term::Call {
-                function: quotient.relation.1.clone(),
-                name: quotient.relation.0.clone(),
-                args: vec![a, b],
-                dispatch: None,
-            })
-        };
         // The relation as a function, which the claims below apply.
         let mut scope = Context::default();
         for name in ["a", "b"] {
-            let ty = quotient.base.clone();
-            scope.scope.bind(name, Term::Var(name.into()), ty);
+            self.bind_class_parameter(&mut scope.scope, name, &quotient.base);
         }
-        let var = |name: &str| Term::Var(name.to_owned());
-        let applied = self.claim(&relates(var("a"), var("b")), &scope)?;
+        // A record is read through its fields, so its variable stands for those.
+        let var = |name: &str| {
+            let known = scope.scope.terms.iter().find(|(n, _, _)| n == name);
+            known.map_or_else(|| Term::Var(name.to_owned()), |(_, value, _)| value.clone())
+        };
+        let applied = self.claim(&self.relates(&quotient, var("a"), var("b")), &scope)?;
         let relation = Tm::lam("a", base.clone(), &Tm::lam("b", base.clone(), &applied));
         let laws = Theory::quotient_laws(&base, &relation);
         let mut proofs = vec![];
@@ -192,20 +187,19 @@ impl Kernel<'_> {
         let class = self
             .quotient_class(owner)
             .ok_or("its declaration was lost")?;
-        let two = relates(var("a"), var("b"));
-        let itself = relates(var("a"), var("a"));
+        let two = self.relates(&quotient, var("a"), var("b"));
+        let itself = self.relates(&quotient, var("a"), var("a"));
         type Stated<'a> = (Vec<(&'a str, &'a Type)>, Option<Prop>, Prop);
+        // A proof writes a record by its fields, and so does this fact.
+        let whole = self.written_record(&raw(var("t")), base);
+        let written = whole.clone().unwrap_or_else(|| raw(var("t")));
         let stated: [Stated; 4] = [
             (
                 vec![("t", &own)],
                 None,
-                relates(raw(var("t")), raw(var("t"))),
+                self.relates(&quotient, raw(var("t")), raw(var("t"))),
             ),
-            (
-                vec![("t", &own)],
-                None,
-                Prop::Eq(of(raw(var("t"))), var("t")),
-            ),
+            (vec![("t", &own)], None, Prop::Eq(of(written), var("t"))),
             (
                 vec![("a", base), ("b", base)],
                 Some(two),
@@ -214,7 +208,7 @@ impl Kernel<'_> {
             (
                 vec![("a", base)],
                 Some(itself),
-                relates(raw(of(var("a"))), var("a")),
+                self.relates(&quotient, raw(of(var("a"))), var("a")),
             ),
         ];
         // The facts hold as far as the three laws do.
@@ -235,12 +229,22 @@ impl Kernel<'_> {
             let requires = requires.collect::<Vec<_>>();
             ctx.hyps = requires.clone();
             let types = params.iter().map(|p| Ty::Var(p.as_str().into()));
-            let terms = values.iter().map(|(name, _)| Tm::free(name));
+            // The kernel has no rule that a record is made of its fields, so its
+            // facts are taken at the record that the statement writes.
+            let mut terms = vec![];
+            for (name, ty) in &values {
+                let known = ctx.scope.get(name).map(|(_, value, _)| value.clone());
+                let value = known.unwrap_or_else(|| Term::Var((*name).to_owned()));
+                terms.push(self.value(&value, Some(*ty), &ctx)?.0);
+            }
             let given = match requires.first() {
                 Some((_, premise)) => vec![known(&self.claim(premise, &ctx)?)],
                 None => vec![],
             };
-            let proof = rule(&format!("{id}#{fact}"), types.collect(), terms, given);
+            let mut proof = rule(&format!("{id}#{fact}"), types.collect(), terms, given);
+            if whole.is_some() && *fact == "made" {
+                proof = self.made_of_fields(&raw(var("t")), base, &of, proof, &ctx)?;
+            }
             let proof = compute(self.claim(&statement, &ctx)?, proof);
             let mut theorem = Theorem {
                 params: values
@@ -277,6 +281,189 @@ impl Kernel<'_> {
         Ok(())
     }
 
+    /// A record as its constructor at the fields of `value`, or `None` for a
+    /// type that has no such form.
+    fn written_record(&self, value: &Term, ty: &Type) -> Option<Term> {
+        self.plain_class(ty).ok()?;
+        let Term::Ctor { ty: id, case, args } = self.symbolic_value("a", ty)? else {
+            return None;
+        };
+        let specs = self.projection_specs(ty, "a");
+        let fields = args.iter().map(|arg| {
+            let Term::Var(name) = arg else {
+                return None;
+            };
+            let (_, _, path) = specs.iter().find(|(found, _, _)| found == name)?;
+            let shown = name.strip_prefix("a.").unwrap_or(name);
+            Some(self.project_path_value(value.clone(), path, shown))
+        });
+        let args = fields.collect::<Option<Vec<_>>>()?;
+        Some(Term::Ctor { ty: id, case, args })
+    }
+
+    /// From a proof that `T.of(value)` is `t`, the same for the record that has
+    /// the fields of `value`. Each record is one its constructor makes, so the
+    /// claim follows for every value by cases.
+    fn made_of_fields(
+        &mut self,
+        value: &Term,
+        base: &Type,
+        of: &dyn Fn(Term) -> Term,
+        proof: Pf,
+        ctx: &Context,
+    ) -> Result<Pf, String> {
+        let mut inner = ctx.clone();
+        let any = Term::Var("r".into());
+        inner.scope.bind("r", any.clone(), base.clone());
+        let written = self.written_record(&any, base).ok_or("it has no fields")?;
+        let t = Term::Var("t".into());
+        let from = self.claim(&Prop::Eq(of(any), t.clone()), &inner)?;
+        let to = self.claim(&Prop::Eq(of(written), t), &inner)?;
+        let ty = self.type_here(base)?;
+        let motive = Tm::lam("r", ty.clone(), &Tm::imp(from.clone(), to.clone()));
+        let theory = self.record.theory.clone();
+        let (case, fields) = certify::case_types(&theory, &ty, 0).ok_or("it has no constructor")?;
+        let Ty::Con(name, args) = &ty else {
+            return Err("it is no record".into());
+        };
+        let names = (0..fields.len()).map(|i| format!("r{i}"));
+        let names = names.collect::<Vec<_>>();
+        let made = Tm::app(
+            Tm::Const(case, args.clone()),
+            names.iter().map(|name| Tm::free(name)),
+        );
+        let at_made = |claim: &Tm| {
+            let claim = Tm::lam("r", ty.clone(), claim);
+            match &claim {
+                Tm::Lam(_, body) => body.open(&made),
+                _ => claim.clone(),
+            }
+        };
+        let step = compute(at_made(&to), known(&at_made(&from)));
+        let mut step = certify::suppose(&at_made(&from), step);
+        for (field, ty) in names.iter().zip(&fields).rev() {
+            step = rules::take(field, ty.clone(), step);
+        }
+        let fact = Pf::Fact(format!("{name}#induction").into(), args.clone());
+        let all = rules::apply(rules::at(fact, [motive]), [step]);
+        let value = self.value(value, Some(base), ctx)?.0;
+        Ok(rules::apply(rules::at(all, [value]), [proof]))
+    }
+
+    /// The claim that the relation holds between two values. A function that
+    /// reads a record takes its fields as well.
+    fn relates(&self, quotient: &Quotient, a: Term, b: Term) -> Prop {
+        let (name, function) = quotient.relation.clone();
+        Prop::Atom(self.called(quotient, name, function, vec![a, b]))
+    }
+
+    /// A call of a function that takes values of the base.
+    fn called(
+        &self,
+        quotient: &Quotient,
+        name: String,
+        function: DeclarationId,
+        values: Vec<Term>,
+    ) -> Term {
+        let names = self.functions.get(&function).map(|f| f.params.as_slice());
+        let visible = values
+            .into_iter()
+            .zip(names.unwrap_or_default())
+            .map(|(value, name)| (name.clone(), quotient.base.clone(), value))
+            .collect::<Vec<_>>();
+        let hidden = self.hidden_arguments(&function, &visible, &Scope::default());
+        let args = visible.into_iter().map(|(_, _, value)| value);
+        Term::Call {
+            function,
+            name,
+            args: args.chain(hidden).collect(),
+            dispatch: None,
+        }
+    }
+
+    /// Checks what the block of a quotient that runs proves about `normal`:
+    /// its result is in the class of the value, and it is one value for a class.
+    /// The program would otherwise compute with a value that the proofs do not
+    /// speak of.
+    fn check_normal(&mut self, owner: &str, id: &str) -> Result<(), String> {
+        let definition = self.checked.environment.definitions[id].clone();
+        let quotient = definition.quotient.as_ref().ok_or("it is no quotient")?;
+        let [normal, kept, same] = QUOTIENT_NORMAL;
+        let base = &quotient.base;
+        let signature = &definition.methods[normal][0];
+        let option = Type::applied("Option", vec![base.clone()]);
+        let takes = matches!(signature.parameters.as_slice(), [a] if a.ty == *base);
+        let Some(Callable::Declaration { id: function, .. }) = &signature.callable else {
+            return Err("`normal` has no body".into());
+        };
+        if !takes || *signature.result != option {
+            return Err(format!(
+                "`normal` is not a function from {base} to {option}"
+            ));
+        }
+        let mut scope = Context::default();
+        for name in ["a", "b"] {
+            self.bind_class_parameter(&mut scope.scope, name, base);
+        }
+        let var = |name: &str| {
+            let known = scope.scope.terms.iter().find(|(n, _, _)| n == name);
+            known.map_or_else(|| Term::Var(name.to_owned()), |(_, value, _)| value.clone())
+        };
+        let (a, b) = (var("a"), var("b"));
+        let name = self.signatures.get(function);
+        let name = name.map_or_else(|| normal.to_owned(), |(name, _, _)| name.clone());
+        let of = |value: Term| self.called(quotient, name.clone(), function.clone(), vec![value]);
+        let some = Term::Ctor {
+            ty: "Option".into(),
+            case: "Some".into(),
+            args: vec![b.clone()],
+        };
+        let implies = |a, b| Prop::Implies(Box::new(a), Box::new(b));
+        let wanted = [
+            (
+                kept,
+                implies(
+                    Prop::Eq(of(a.clone()), some),
+                    self.relates(quotient, b.clone(), a.clone()),
+                ),
+            ),
+            (
+                same,
+                implies(
+                    self.relates(quotient, a.clone(), b.clone()),
+                    Prop::Eq(of(a), of(b)),
+                ),
+            ),
+        ];
+        let ty = self.type_here(base)?;
+        for (law, claim) in wanted {
+            let theorem = self
+                .theorems
+                .get(&format!("{owner}.{law}"))
+                .ok_or(format!("its block does not prove `{law}`"))?;
+            let fact = theorem.fact.clone().ok_or_else(|| {
+                let why = theorem.unchecked.clone().unwrap_or_default();
+                format!("the kernel has not checked `{law}` ({why})")
+            })?;
+            let body = self.claim(&claim, &scope)?;
+            let claim = Tm::all("a", ty.clone(), &Tm::all("b", ty.clone(), &body));
+            let known = self.record.theory.fact(&fact).ok_or("a law was lost")?;
+            if !self.record.theory.converts(&known.claim, &claim) {
+                return Err(match law {
+                    law if law == kept => format!(
+                        "`{law}` must take `a c : {base}` and `h : normal(a) = Some(c)` and prove `{}(c, a)`",
+                        quotient.relation.0
+                    ),
+                    _ => format!(
+                        "`{law}` must take `a b : {base}` and `h : {}(a, b)` and prove `normal(a) = normal(b)`",
+                        quotient.relation.0
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn opened(&mut self, prop: &Prop) -> Prop {
         let Prop::Atom(term) = prop else {
             return prop.clone();
@@ -288,7 +475,7 @@ impl Kernel<'_> {
     }
 
     /// A quotient whose block leaves a law out.
-    pub(super) fn check_quotients(&self) -> Vec<Diagnostic> {
+    pub(super) fn check_quotients(&mut self) -> Vec<Diagnostic> {
         let mut errors = vec![];
         for node in &self.parsed.root.children {
             let (Some(_), Some(name)) = (node.child(K::Quotient), node.child(K::Name)) else {
@@ -298,6 +485,24 @@ impl Kernel<'_> {
             let missing = QUOTIENT_LAWS
                 .iter()
                 .find(|law| !self.theorems.contains_key(&format!("{owner}.{law}")));
+            let owner = owner.to_owned();
+            let id = self.checked.environment.names.get(&owner).cloned();
+            let runs = id.filter(|id| {
+                let definition = self.checked.environment.definitions.get(id);
+                (definition.and_then(|d| d.quotient.as_ref())).is_some_and(|q| q.runs)
+            });
+            if let (None, Some(id)) = (missing, runs)
+                && let Err(why) = self.check_normal(&owner, &id)
+            {
+                errors.push(
+                    Diagnostic::new(
+                        "E_QUOTIENT_NORMAL",
+                        format!("No program can run `{owner}`: {why}."),
+                        name.span,
+                    )
+                    .with_hint("Prove `normalKept` and `normalSame` in the block, or remove `normal` to keep the type in proofs."),
+                );
+            }
             if let Some(law) = missing {
                 errors.push(
                     Diagnostic::new(

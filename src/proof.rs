@@ -77,6 +77,8 @@ mod simplification;
 mod smt;
 #[path = "proof_tactic.rs"]
 mod tactics;
+#[path = "proof_whole.rs"]
+mod whole;
 use generic::{Holes, compatible, instantiate, settle, unify};
 use measure::Recursion;
 pub use tactics::{GoalReport, ProofGoal, goals_at};
@@ -3632,6 +3634,11 @@ impl<'a> Kernel<'a> {
                 }
             }
         }
+        for operation in self.function_operations(&span) {
+            let hidden = operation.hidden();
+            scope.bind(&operation.name, Term::Var(hidden.clone()), operation.ty);
+            definition_params.push(hidden);
+        }
         let mut requires = vec![];
         let mut preconditions = vec![];
         for requirement in node.children.iter().filter(|n| n.kind == K::Requires) {
@@ -4557,7 +4564,11 @@ impl<'a> Kernel<'a> {
         expected: Option<&Type>,
         scope: &Scope,
     ) -> Found<((Term, Type), (Term, Type))> {
-        let literal = |node: &Node| matches!(node.kind, K::Literal | K::List | K::SetLiteral);
+        // `π` takes the type of the other side, as a written number does.
+        let pi = |node: &Node| node.kind == K::Name && crate::checker::is_pi(self.text(node));
+        let pi = |node: &Node| pi(node) && scope.get(self.text(node)).is_none();
+        let literal =
+            |node: &Node| matches!(node.kind, K::Literal | K::List | K::SetLiteral) || pi(node);
         if literal(left) && !literal(right) {
             let right = self.term(right, expected, scope)?;
             return Ok((self.term(left, Some(&right.1), scope)?, right));
@@ -4580,6 +4591,13 @@ impl<'a> Kernel<'a> {
             && self.embeds(&second.1, scope)
         {
             return Ok((self.term(left, Some(&second.1), scope)?, second));
+        }
+        // So is `x + r` with a fraction x.
+        if second.is_err()
+            && let Ok(second) = self.term(right, None, scope)
+            && let Some(wide) = self.widened_fraction(first.0.clone(), &first.1, &second.1)
+        {
+            return Ok(((wide, second.1.clone()), second));
         }
         Ok((first, second?))
     }
@@ -4642,6 +4660,40 @@ impl<'a> Kernel<'a> {
             function,
             name: EMBED.into(),
             args: vec![number],
+            dispatch: None,
+        })
+    }
+
+    /// A fraction as a number of a larger type, which has a static `fromRat`.
+    fn widened_fraction(&self, fraction: Term, from: &Type, to: &Type) -> Option<Term> {
+        self.quotient_of(from).and(self.quotient_of(to))?;
+        let method = crate::checker::FROM_FRACTION;
+        let (function, true) = self.own_method(to, method, 1)? else {
+            return None;
+        };
+        let (_, params, _) = self.signatures.get(&function)?;
+        (params.first()?.1 == *from).then(|| Term::Call {
+            function: function.clone(),
+            name: method.into(),
+            args: vec![fraction],
+            dispatch: None,
+        })
+    }
+
+    /// The value of `π` in a type of numbers.
+    fn own_pi(&self, ty: &Type, scope: &Scope) -> Option<Term> {
+        if let Type::Parameter(owner) | Type::Rigid(owner) = ty {
+            return scope
+                .get(&format!("{owner}.pi"))
+                .map(|(_, pi, _)| pi.clone());
+        }
+        let (function, true) = self.own_method(ty, "pi", 0)? else {
+            return None;
+        };
+        Some(Term::Call {
+            function,
+            name: "pi".into(),
+            args: vec![],
             dispatch: None,
         })
     }
@@ -4710,6 +4762,55 @@ impl<'a> Kernel<'a> {
         }
     }
 
+    /// A comparison as a program computes it: the order asks `compare`, and `==`
+    /// compares the values that the two sides hold.
+    fn computed_comparison(&self, op: &str, (a, b): (&Term, &Term), ty: &Type) -> Option<Term> {
+        let quotient = self.quotient_of(ty).filter(|quotient| quotient.runs)?;
+        if matches!(op, "<" | "<=" | ">" | ">=") {
+            let (function, false) = self.own_method(ty, "compare", 1)? else {
+                return None;
+            };
+            let found = Term::Call {
+                function,
+                name: "compare".into(),
+                args: vec![a.clone(), b.clone()],
+                dispatch: Some(Box::new(ty.clone())),
+            };
+            return Some(Term::Op(op.into(), vec![found, Term::int(0)]));
+        }
+        if !matches!(op, "==" | "!=") {
+            return None;
+        }
+        let name = self.quotient_constant(&quotient.raw)?;
+        let raw = |value: &Term| Term::Opaque {
+            name: name.clone(),
+            args: vec![value.clone()],
+        };
+        let same = |a: Term, b: Term| Term::Op("==".into(), vec![a, b]);
+        let plain = |ty: &Type| ["Int", "Nat", "Bool"].iter().any(|n| *ty == Type::named(n));
+        let equal = if plain(&quotient.base) {
+            same(raw(a), raw(b))
+        } else {
+            let specs = self.projection_specs(&quotient.base, "a");
+            if specs.is_empty() || !specs.iter().all(|(_, ty, _)| plain(ty)) {
+                return None;
+            }
+            let part = |value: &Term, name: &str, path: &[usize]| {
+                let shown = name.strip_prefix("a.").unwrap_or(name);
+                self.project_path_value(raw(value), path, shown)
+            };
+            let parts = specs
+                .iter()
+                .map(|(name, _, path)| same(part(a, name, path), part(b, name, path)));
+            parts.reduce(|p, q| Term::Op("&&".into(), vec![p, q]))?
+        };
+        Some(if op == "==" {
+            equal
+        } else {
+            Term::Op("!".into(), vec![equal])
+        })
+    }
+
     /// `a <= b` where the order is a proposition.
     fn ordered(&self, a: Term, b: Term, ty: &Type, scope: &Scope) -> Option<Prop> {
         if let Type::Parameter(owner) | Type::Rigid(owner) = ty {
@@ -4775,6 +4876,9 @@ impl<'a> Kernel<'a> {
             {
                 return Ok((number, expected.clone()));
             }
+            if let Some(number) = self.widened_fraction(term, &ty, expected) {
+                return Ok((number, expected.clone()));
+            }
             return fail(
                 node.span,
                 "E_PROOF_TYPE",
@@ -4837,6 +4941,20 @@ impl<'a> Kernel<'a> {
                 }
                 if let Some(found) = self.function_value(name, expected, scope) {
                     return Ok(found);
+                }
+                if crate::checker::is_pi(name) {
+                    let own = expected.and_then(|ty| Some((self.own_pi(ty, scope)?, ty.clone())));
+                    return own.map_or_else(
+                        || {
+                            fail(
+                                node.span,
+                                "E_PROOF_TYPE",
+                                format!("Nothing here says which type of number `{name}` is."),
+                                "Name it with its type, such as Real.pi().",
+                            )
+                        },
+                        Ok,
+                    );
                 }
                 fail(
                     node.span,
@@ -5042,6 +5160,18 @@ impl<'a> Kernel<'a> {
                 {
                     return Ok((Term::int(i64::MIN), Type::named("Int")));
                 }
+                // `-1` where a real goes is the real number of -1.
+                if op == "-"
+                    && let Some(number) = expected
+                    && self.embeds(number, scope)
+                    && let Ok((whole, ty)) =
+                        self.term(&node.children[1], Some(&Type::named("Int")), scope)
+                    && ty == Type::named("Int")
+                    && let Some(own) =
+                        self.embedded(Term::Op(op.clone(), vec![whole]), number, scope)
+                {
+                    return Ok((own, number.clone()));
+                }
                 let (value, ty) = self.term(&node.children[1], expected, scope)?;
                 let method = match op.as_str() {
                     "-" => Some("negate"),
@@ -5114,10 +5244,19 @@ impl<'a> Kernel<'a> {
                     }
                     return Ok((Term::Op(op, vec![left, right]), left_type));
                 }
-                let operand_type =
-                    expected.filter(|_| matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "**"));
+                let operand_type = expected.filter(|_| {
+                    matches!(
+                        op.as_str(),
+                        "+" | "-" | "*" | "/" | "%" | "**" | "&&" | "||"
+                    )
+                });
                 let sides = (&node.children[0], &node.children[2]);
                 let ((left, lt), (right, rt)) = self.two_sides(sides, operand_type, scope)?;
+                if expected == Some(&Type::named("Bool"))
+                    && let Some(test) = self.computed_comparison(&op, (&left, &right), &lt)
+                {
+                    return Ok((test, Type::named("Bool")));
+                }
                 if let Some(claim) = self.comparison(&op, (&left, &right), &lt, scope) {
                     return Ok((Term::Prop(Box::new(claim)), Type::named("Prop")));
                 }
@@ -5637,7 +5776,10 @@ impl<'a> Kernel<'a> {
                     "Use the result type the method declares.",
                 );
             }
-            result = expected.clone();
+            // A type still to be found says less than the method does.
+            if !matches!(expected, Type::Parameter(name) if name.starts_with('?')) {
+                result = expected.clone();
+            }
         }
         if let Some(name) = self.quotient_constant(&id) {
             let args = actual_terms;
@@ -5970,9 +6112,20 @@ impl<'a> Kernel<'a> {
                     DeclarationKind::Method
                     | DeclarationKind::StaticMethod
                     | DeclarationKind::TraitMethod,
+                owner,
                 ..
             } = resolved.target.clone()
         {
+            let definitions = &self.checked.environment.definitions;
+            let of_trait = owner.and_then(|owner| definitions.get(&owner));
+            if of_trait.is_some_and(|d| d.kind == K::Trait)
+                && let [receiver, method] = callee.children.as_slice()
+            {
+                let method = self.text(method).to_owned();
+                if let Some(found) = self.operation_call(node, receiver, &method, &args, scope)? {
+                    return Ok(found);
+                }
+            }
             return self.method_call(node, callee, &args, expected, scope, &resolved);
         }
         if callee.kind == K::Member && callee.children.len() == 2 {
@@ -5984,6 +6137,14 @@ impl<'a> Kernel<'a> {
                 && ty == nat()
             {
                 return Ok((as_int(value), Type::named("Int")));
+            }
+            // The same number, without the limit that a proof does not have.
+            if method == "toBigInt"
+                && args.is_empty()
+                && let Ok((value, ty)) = self.term(&callee.children[0], None, scope)
+                && ty == Type::named("Int")
+            {
+                return Ok((value, ty));
             }
             if method == "abs"
                 && args.is_empty()
@@ -6185,9 +6346,10 @@ impl<'a> Kernel<'a> {
                 }
                 let mut last_error = None;
                 for constructor in &class.constructors {
+                    // `new` in a quotient is a static function.
                     let Some(Callable::Declaration {
                         id,
-                        kind: DeclarationKind::Constructor,
+                        kind: DeclarationKind::Constructor | DeclarationKind::StaticMethod,
                         ..
                     }) = &constructor.callable
                     else {
@@ -6361,6 +6523,25 @@ impl<'a> Kernel<'a> {
                 }
                 let result = settle(&instantiate(&result, &variables), &holes);
                 terms.extend(self.hidden_arguments(&span, &visible, scope));
+                if !self.declared_opaque.contains(&span) {
+                    let mut given = vec![];
+                    for operation in self.function_operations(&span) {
+                        let owner = Type::Parameter(operation.owner.clone());
+                        let ty = settle(&instantiate(&owner, &variables), &holes);
+                        let Some(own) = self.operation_at(&operation, &ty, scope) else {
+                            return fail(
+                                node.span,
+                                "E_PROOF_BOUND",
+                                format!("Proofs cannot read `{}` of {ty}.", operation.method),
+                                "Use a type whose methods the kernel can read.",
+                            );
+                        };
+                        given.push(own);
+                    }
+                    let known = self.functions.get(&span).map_or(0, |_| given.len());
+                    terms.truncate(terms.len() - known);
+                    terms.extend(given);
+                }
                 let widens = |t: &Term| matches!(t, Term::Op(op, _) if op == AS_INT);
                 let widens = several && terms.iter().any(widens);
                 let made = if self.declared_opaque.contains(&span) {
@@ -6583,6 +6764,10 @@ fn total_functions(
         match t {
             Term::Var(_) | Term::Nat(_) | Term::Int(_) | Term::Bool(_) => true,
             Term::Lam(_, body) => safe(body, me, total, whole),
+            Term::Op(op, args) if math && op == CHOOSE => match &args[..] {
+                [Term::Builder { body, .. }] => safe(&Term::Prop(body.clone()), me, total, whole),
+                _ => false,
+            },
             Term::Prop(prop) => {
                 let mut all_safe = true;
                 prop.map(&mut |term| {
@@ -6607,8 +6792,9 @@ fn total_functions(
                     "<" | "<=" | ">" | ">=" | "==" | "!=" | "&&" | "||" | "!" | "seq"
                 ) || op.starts_with("$list.") && !PLACES.contains(&op.as_str())
                     || op.starts_with("$option.")
+                    || field_marker_parts(op).is_some()
                     || math
-                        && (matches!(op.as_str(), "+" | "*" | CHOOSE)
+                        && (matches!(op.as_str(), "+" | "*" | AS_INT)
                             || op == "-" && args.len() == 1)
                     || math
                         && matches!(op.as_str(), "/" | "%")
@@ -7253,7 +7439,7 @@ impl Kernel<'_> {
                 let name = self.text(node);
                 match name {
                     "Nat" => Ok(nat()),
-                    "Int" => Ok(Type::named("Int")),
+                    "Int" | "BigInt" => Ok(Type::named("Int")),
                     "Bool" => Ok(Type::named("Bool")),
                     "Prop" => Ok(Type::named("Prop")),
                     _ if scope.bounds.contains_key(name) => Ok(Type::Parameter(name.to_owned())),
@@ -9677,7 +9863,7 @@ impl Kernel<'_> {
                 node.span,
                 "E_PROOF_SHAPE",
                 format!("`{shown}` is an iff, which has two directions, not two sides."),
-                "Split it with `cases`, then use the forward and backward hypotheses.",
+                "Write `let (forward, back) := h`, then use the direction you need.",
             ),
             ("left" | "right", Prop::Exists { .. }) => fail(
                 node.span,
@@ -10665,7 +10851,9 @@ fn head(t: &Term) -> (String, Option<String>) {
 /// Checks every theorem in a well-typed file, in source order, so a theorem can
 /// cite only those before it, and itself on smaller values.
 pub(crate) fn check(parsed: &Parsed, checked: &Checked) -> Outcome {
-    on_proof_stack(|| check_module(parsed, checked))
+    // Another file may prove something about the functions of this one.
+    let view = whole::view(checked);
+    on_proof_stack(|| check_module(parsed, view.as_ref().unwrap_or(checked)))
 }
 
 type Outcome = (

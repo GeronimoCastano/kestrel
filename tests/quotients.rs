@@ -161,7 +161,7 @@ theorem out(a b : Int, h : a < b) : Bad.of(a) = Bad.of(b) by { apply Bad.same; e
 #[test]
 fn a_quotient_has_no_fields_and_no_heirs() {
     refuses(&week("n : Int", ""), "E_MEMBER");
-    refuses(&week("new() { }", ""), "E_QUOTIENT_MEMBER");
+    refuses(&week("new() { }", ""), "E_TYPE");
     refuses(&week("", "class Day extends Week { }"), "E_QUOTIENT_MEMBER");
     refuses(
         &week("", "function make() : Week = Week()"),

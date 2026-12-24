@@ -172,7 +172,7 @@ public theorem oftenPicks(
 }
 
 /// Every later term is smaller.
-function peak(a : Nat -> Real, n : Nat) : Prop = forall k : Nat, n < k -> a(k) < a(n)
+public function peak(a : Nat -> Real, n : Nat) : Prop = forall k : Nat, n < k -> a(k) < a(n)
 
 /// A later index with a term that is not smaller, if there is one.
 function rise(a : Nat -> Real, n : Nat) : Nat = choose k : Nat, n < k and a(n) <= a(k)
@@ -198,33 +198,37 @@ public theorem stepsGrow(a : Nat -> Real, h : forall n : Nat, a(n) <= a(Succ(n))
     }
 }
 
-/// Every sequence has a subsequence that grows or one that falls.
-public theorem monotonePart(
+/// Each point with many peaks after it gives a part that falls.
+public theorem peaksFall(
     a : Nat -> Real,
-) : exists s : Nat -> Nat, picks(s) and (growing(n => a(s(n))) or falling(n => a(s(n)))) by {
-    byCases many : often(n => peak(a, n))
+    many : often(n => peak(a, n)),
+) : exists s : Nat -> Nat, picks(s) and falling(n => a(s(n))) by {
+    let (s, (hs, ps)) := oftenPicks(n => peak(a, n))(many)
+    exists s
+    constructor
+    exact hs
+    intro m n hm
+    byCases same : m = n
+    { rw [same]; arith }
     {
-        let (s, (hs, ps)) := oftenPicks(n => peak(a, n))(many)
-        exists s
-        constructor
-        exact hs
-        right
-        intro m n hm
-        byCases same : m = n
-        { rw [same]; arith }
-        {
-            have p := ps(m)
-            have q := p(s(n))(
-                hs(m, n)(
-                    by { arith },
-                ),
-            )
-            arith
-        }
+        have p := ps(m)
+        have q := p(s(n))(
+            hs(m, n)(
+                by { arith },
+            ),
+        )
+        arith
     }
+}
+
+/// A sequence whose peaks end has a part that grows.
+public theorem fewPeaksGrow(
+    a : Nat -> Real,
+    end : not often(n => peak(a, n)),
+) : exists s : Nat -> Nat, picks(s) and growing(n => a(s(n))) by {
     have few : exists n : Nat, forall k : Nat, n < k -> not peak(a, k) by {
         byContra none
-        apply many
+        apply end
         intro n
         byContra no
         apply none
@@ -275,11 +279,31 @@ public theorem monotonePart(
         have p := step(n)
         exact p.left
     }
-    left
     apply stepsGrow(n => a(iterate(m => rise(a, m), n, b + 1)))
     intro n
     have p := step(n)
     exact p.right
+}
+
+/// Every sequence has a subsequence that grows or one that falls.
+public theorem monotonePart(
+    a : Nat -> Real,
+) : exists s : Nat -> Nat, picks(s) and (growing(n => a(s(n))) or falling(n => a(s(n)))) by {
+    byCases many : often(n => peak(a, n))
+    {
+        let (s, (hs, down)) := peaksFall(a)(many)
+        exists s
+        constructor
+        exact hs
+        right
+        exact down
+    }
+    let (s, (hs, up)) := fewPeaksGrow(a)(many)
+    exists s
+    constructor
+    exact hs
+    left
+    exact up
 }
 
 public theorem cauchyBounded(a : Nat -> Real, h : cauchy(a)) : bounded(a) by {

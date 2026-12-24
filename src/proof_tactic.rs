@@ -3382,7 +3382,8 @@ fn read_goals(parsed: &Parsed, checked: &Checked, offset: usize) -> GoalReport {
     else {
         return GoalReport::default();
     };
-    let mut kernel = Kernel::new(parsed, checked);
+    let view = super::whole::view(checked);
+    let mut kernel = Kernel::new(parsed, view.as_ref().unwrap_or(checked));
     kernel.reading = true;
     for earlier in &nodes[..index] {
         let _ = kernel.theorem(earlier);

@@ -203,7 +203,13 @@ pub(crate) struct Quotient {
     pub relation: (String, DeclarationId),
     pub of: DeclarationId,
     pub raw: DeclarationId,
+    /// Whether the block has `normal`, which picks one value of each class. A
+    /// program then holds that value.
+    pub runs: bool,
 }
+
+/// The one field of a quotient that runs. No program can write this name.
+pub(crate) const QUOTIENT_VALUE: &str = "$value";
 
 /// What a quotient says about its two functions. `T.of(a)` is the class of a
 /// value and `T.raw(t)` picks a value of a class.
@@ -211,6 +217,10 @@ pub(crate) const QUOTIENT_FACTS: [&str; 4] = ["related", "made", "same", "back"]
 
 /// What the block of a quotient proves about its relation.
 pub(crate) const QUOTIENT_LAWS: [&str; 3] = ["symmetric", "transitive", "inhabited"];
+
+/// The function that picks a value of each class, and what the block proves
+/// about it.
+pub(crate) const QUOTIENT_NORMAL: [&str; 3] = ["normal", "normalKept", "normalSame"];
 
 /// The identity of a function or a fact that a quotient declares without
 /// writing it. No node has an empty span inside the word `quotient`.
@@ -1301,6 +1311,8 @@ struct Checker<'a> {
     references: BTreeMap<Span, Reference>,
     local_references: BTreeMap<Span, Span>,
     argument_modes: BTreeMap<Span, Passing>,
+    /// How many claims surround the expression here.
+    claiming: usize,
     retained_reads: BTreeSet<Span>,
     mutated_receivers: BTreeSet<Span>,
     mutation_roots: BTreeMap<Span, BTreeSet<String>>,
@@ -1462,6 +1474,7 @@ impl<'a> Checker<'a> {
                 .or_insert_with(|| name.into());
         }
         let mut checker = Self {
+            claiming: 0,
             binding_types: BTreeMap::new(),
             to_array_results: Vec::new(),
             source,
@@ -2811,19 +2824,40 @@ impl<'a> Checker<'a> {
             .any(|f| f.parameters.len() == 1 && *f.result == Type::named("Prop"))
     }
 
-    /// Whether the function here returns a claim or a number that no program
-    /// holds, so it never runs. A Nat becomes the same Int there, as in a theorem.
+    /// Whether no program runs this place: a claim, or a function that returns a
+    /// claim or a number that no program holds. A Nat becomes the same Int
+    /// there, as in a theorem.
     fn only_in_proofs(&self) -> bool {
-        self.return_type
-            .as_ref()
-            .is_some_and(|ty| *ty == Type::named("Prop") || self.holds_whole_numbers(ty))
+        self.claiming > 0
+            || self.return_type.as_ref().is_some_and(|ty| {
+                *ty == Type::named("Prop") || self.holds_whole_numbers(ty) && !self.runs(ty)
+            })
+    }
+
+    /// Whether this is a type variable with the trait `Numeric`.
+    fn numeric_parameter(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Parameter(_) | Type::Rigid(_))
+            && self
+                .environment
+                .definitions
+                .iter()
+                .filter(|(id, d)| d.kind == K::Trait && id.rsplit('.').next() == Some("Numeric"))
+                .any(|(id, _)| self.implements(ty, &Type::named(id), &mut BTreeSet::new()))
+    }
+
+    /// Whether this is a number of a library that a program can hold, or a type
+    /// variable that stands for one.
+    fn runs(&self, ty: &Type) -> bool {
+        self.numeric_parameter(ty)
+            || matches!(ty, Type::Named(name, _) if self.environment.definitions.get(name)
+            .and_then(|d| d.quotient.as_ref()).is_some_and(|q| q.runs))
     }
 
     /// Whether proofs read a whole number as a value of this type. That is so
-    /// for a quotient that is a ring, and no program can run one.
+    /// for a quotient that is a ring. A program converts the number there.
     fn holds_whole_numbers(&self, ty: &Type) -> bool {
         let Type::Named(name, _) = ty else {
-            return false;
+            return self.numeric_parameter(ty);
         };
         self.environment
             .definitions
@@ -2837,6 +2871,28 @@ impl<'a> Checker<'a> {
             })
     }
 
+    /// Whether proofs read a fraction as a number of this type, which has a
+    /// static `fromRat`.
+    fn converts_fraction(&self, expected: &Type, found: &Type) -> bool {
+        let (Type::Named(name, _), Type::Named(from, _)) = (
+            self.inference.resolve(expected),
+            self.inference.resolve(found),
+        ) else {
+            return false;
+        };
+        let definitions = &self.environment.definitions;
+        from != name
+            && !self.runs(&Type::named(&name))
+            && definitions.get(&from).is_some_and(|d| d.quotient.is_some())
+            && definitions.get(&name).is_some_and(|definition| {
+                let forms = definition.methods.get(crate::checker::FROM_FRACTION);
+                definition.quotient.is_some()
+                    && forms.into_iter().flatten().any(|form| {
+                        matches!(form.parameters.as_slice(), [only] if only.ty == Type::named(&from))
+                    })
+            })
+    }
+
     /// The type of an operator between numbers that exist only in proofs, or
     /// between one of them and a whole number.
     fn proof_number_binary(&self, operator: &str, left: &Type, right: &Type) -> Option<Type> {
@@ -2845,13 +2901,17 @@ impl<'a> Checker<'a> {
             return raised.then(|| left.clone());
         }
         let whole = |ty: &Type| *ty == Type::named("Int") || *ty == Type::named("Nat");
-        let ty = if whole(left) { right } else { left };
-        if left != right && !(whole(left) || whole(right)) {
+        let smaller = |ty: &Type, other: &Type| whole(ty) || self.converts_fraction(other, ty);
+        let ty = if smaller(left, right) { right } else { left };
+        if left != right && !smaller(left, right) && !smaller(right, left) {
             return None;
         }
+        let claims = self.claiming > 0 || !self.runs(ty);
         match operator {
-            "<" | "<=" | ">" | ">=" if self.ordered_by_claim(ty) => Some(Type::named("Prop")),
-            "==" | "!=" if self.holds_whole_numbers(ty) => Some(Type::named("Prop")),
+            "<" | "<=" | ">" | ">=" if claims && self.ordered_by_claim(ty) => {
+                Some(Type::named("Prop"))
+            }
+            "==" | "!=" if claims && self.holds_whole_numbers(ty) => Some(Type::named("Prop")),
             "+" | "-" | "*" | "/" if left != right && self.holds_whole_numbers(ty) => {
                 Some(ty.clone())
             }
@@ -2864,6 +2924,10 @@ impl<'a> Checker<'a> {
         if (whole == Type::named("Int") || whole == Type::named("Nat"))
             && self.holds_whole_numbers(&self.inference.resolve(expected))
         {
+            let expected = self.inference.resolve(expected);
+            if self.runs(&expected) {
+                self.widened.insert(node.span, expected);
+            }
             return;
         }
         if self.widens(expected, found) {
@@ -2943,7 +3007,15 @@ impl<'a> Checker<'a> {
     ) -> bool {
         let expected = self.inference.resolve(expected);
         let found = self.inference.resolve(found);
-        if expected == Type::named("Int") && found == Type::named("Nat") && self.only_in_proofs() {
+        // Proofs read each type of whole numbers as the integers.
+        if expected == Type::named("Int")
+            && (found == Type::named("Nat") || found == Type::named("BigInt"))
+            && self.only_in_proofs()
+            || (found == Type::named("Int") || found == Type::named("Nat"))
+                && self.holds_whole_numbers(&expected)
+                && !self.runs(&expected)
+            || self.converts_fraction(&expected, &found)
+        {
             return true;
         }
         if matches!(&expected, Type::Named(name, args) if name == "DynTensor" && args == &[Type::named("double")])
@@ -3098,6 +3170,10 @@ impl<'a> Checker<'a> {
         node.children
             .iter()
             .any(|n| n.kind == K::Modifier && self.text(n) == name)
+            // `new` in a quotient has no `this`. Elsewhere it is no function.
+            || name == "static"
+                && node.kind == K::Function
+                && node.child(K::Name).is_some_and(|n| self.text(n) == "new")
     }
 
     /// Whether a declaration writes `Self` as its direct result type.
@@ -5022,7 +5098,7 @@ impl<'a> Checker<'a> {
                     member,
                     "E_QUOTIENT_MEMBER",
                     "A quotient holds only functions, theorems and `has`.",
-                    "Its values come from `of`, so it has no fields, constructor or parent class.",
+                    "Its values come from `of`, so it has no fields and no parent class. `new(...) = Name.of(...)` gives it a constructor.",
                 );
             }
         }
@@ -5062,8 +5138,19 @@ impl<'a> Checker<'a> {
         for (index, fact) in QUOTIENT_FACTS.iter().enumerate() {
             definition.theorems.insert((*fact).into(), part(index + 2));
         }
+        let runs = node.children.iter().any(|member| {
+            member.kind == K::Function
+                && self.modifier(member, "static")
+                && self.named_child(member) == QUOTIENT_NORMAL[0]
+        });
+        if runs {
+            definition
+                .fields
+                .insert(QUOTIENT_VALUE.into(), base.clone());
+        }
         definition.quotient = Some(Quotient {
             base,
+            runs,
             // `quotient_relations` finds the function once the file's are known.
             relation: (String::new(), part(0)),
             of: part(0),
@@ -5375,6 +5462,9 @@ impl<'a> Checker<'a> {
                             "A different return type cannot create an overload.",
                         );
                     } else {
+                        if name == "new" && definition.quotient.is_some() {
+                            definition.constructors.push(signature.clone());
+                        }
                         methods.push(signature);
                     }
                     if is_static {
@@ -6061,6 +6151,14 @@ impl<'a> Checker<'a> {
             }
         }
     }
+}
+
+/// The static method that reads a fraction as a number of a larger type.
+pub(crate) const FROM_FRACTION: &str = "fromRat";
+
+/// Both spellings of the circle constant.
+pub(crate) fn is_pi(name: &str) -> bool {
+    matches!(name, "π" | "pi")
 }
 
 impl Checker<'_> {
@@ -7364,7 +7462,9 @@ impl Checker<'_> {
             && let Type::Named(name, args) = &ty
             && let Some(definition) = self.environment.definitions.get(name)
             && (definition.kind == K::Enum && definition.parent.is_none() && name != "Nat"
-                || definition.kind == K::Class && definition.record)
+                || definition.kind == K::Class && definition.record
+                || trait_name != "Comparable"
+                    && definition.quotient.as_ref().is_some_and(|q| q.runs))
             && !self
                 .expanded_traits(&definition.traits)
                 .iter()
@@ -7382,6 +7482,8 @@ impl Checker<'_> {
                     .iter()
                     .flat_map(|variant| variant.fields.iter().cloned())
                     .collect()
+            } else if let Some(quotient) = &definition.quotient {
+                vec![quotient.base.clone()]
             } else {
                 definition
                     .constructors
@@ -8291,7 +8393,7 @@ impl Checker<'_> {
         let mut copies: BTreeSet<String> = signature
             .bounds
             .iter()
-            .filter(|(_, bounds)| bounds.contains(&Type::named("Copy")))
+            .filter(|(_, bounds)| self.expanded_traits(bounds).contains(&Type::named("Copy")))
             .map(|(name, _)| name.clone())
             .collect();
         if let Some(definition) = owner
@@ -8302,7 +8404,9 @@ impl Checker<'_> {
                 definition
                     .bounds
                     .iter()
-                    .filter(|(_, bounds)| bounds.contains(&Type::named("Copy")))
+                    .filter(|(_, bounds)| {
+                        self.expanded_traits(bounds).contains(&Type::named("Copy"))
+                    })
                     .map(|(name, _)| name.clone()),
             );
         }
@@ -8323,12 +8427,12 @@ impl Checker<'_> {
         self.effects_allowed = allowed;
         self.receiver_mutable = receiver;
         self.borrowed_parameters = parameters;
-        let number = [Type::named("Nat"), Type::named("Int"), Type::Invalid];
-        if !number.contains(&found) {
+        let number = ["Nat", "Int", "BigInt"].map(Type::named);
+        if found != Type::Invalid && !number.contains(&found) {
             self.error(
                 measure,
                 "E_DECREASES",
-                format!("decreases needs a Nat or an Int, not {found}."),
+                format!("decreases needs a Nat, an Int or a BigInt, not {found}."),
                 "Write a number that gets smaller at each call, such as n or xs.length().",
             );
         }
@@ -8921,6 +9025,12 @@ impl Checker<'_> {
     }
 
     fn check_prop_value(&mut self, node: &Node) {
+        self.claiming += 1;
+        self.check_claim(node);
+        self.claiming -= 1;
+    }
+
+    fn check_claim(&mut self, node: &Node) {
         match node.kind {
             K::Proposition | K::Group => {
                 if let Some(inner) = node.children.first() {
@@ -9836,7 +9946,11 @@ impl Checker<'_> {
                 if name == "this" && self.member_receiver != Some(node.span) {
                     self.require_initialized_this(node);
                 }
-                self.lookup(node, &name, expected)
+                let found = self.lookup(node, &name, expected);
+                if is_pi(&name) {
+                    return self.pi_type(node, found, expected);
+                }
+                found
             }
             K::One => {
                 let resolved = self.value_expected(expected);
@@ -11540,13 +11654,56 @@ impl Checker<'_> {
         );
     }
 
+    /// `π` is the nearest double, or the exact number where the place needs a
+    /// type of numbers that has its own.
+    fn pi_type(&mut self, node: &Node, found: Type, expected: Option<&Type>) -> Type {
+        let builtin = matches!(
+            self.references.get(&node.span),
+            Some(Reference::Builtin(target)) if target.strip_prefix("std.math.").is_some_and(is_pi)
+        );
+        if !builtin {
+            return found;
+        }
+        self.widened.remove(&node.span);
+        match self.value_expected(expected) {
+            Some(ty) if self.holds_whole_numbers(&ty) => {
+                self.widened.insert(node.span, ty.clone());
+                ty
+            }
+            _ => found,
+        }
+    }
+
+    /// The type of the other side of an operator with `π` on one side.
+    fn beside_pi(&mut self, node: &Node, expected: Option<&Type>) -> Option<Type> {
+        let [left, _, right] = node.children.as_slice() else {
+            return None;
+        };
+        let pi = |node: &Node| node.kind == K::Name && is_pi(self.text(node));
+        let other = match (pi(ungroup(left)), pi(ungroup(right))) {
+            (true, false) => right,
+            (false, true) => left,
+            _ => return None,
+        };
+        let ty = self.infer(other, expected);
+        let ty = self.inference.resolve(&ty);
+        self.holds_whole_numbers(&ty).then_some(ty)
+    }
+
     fn binary(&mut self, node: &Node, expected: Option<&Type>) -> Type {
+        let beside = self.beside_pi(node, expected);
+        let expected = beside.as_ref().or(expected);
         let operator = self.text(&node.children[1]).to_owned();
         let bigint = Type::named("BigInt");
         let double = Type::named("double");
         let value_expected = self.value_expected(expected);
         let expected_double = value_expected.as_ref() == Some(&double);
-        let wanted = value_expected.as_ref().filter(|ty| bigint_context(ty));
+        let library = value_expected
+            .as_ref()
+            .is_some_and(|ty| self.holds_whole_numbers(ty));
+        let wanted = value_expected
+            .as_ref()
+            .filter(|ty| bigint_context(ty) || library);
         let mut left = self.infer(
             &node.children[0],
             if expected_double {
@@ -11568,6 +11725,8 @@ impl Checker<'_> {
                 Some(&bigint)
             } else if right_double {
                 Some(&double)
+            } else if library {
+                wanted
             } else {
                 nat_wanted.as_ref()
             },
@@ -11620,6 +11779,30 @@ impl Checker<'_> {
             true if self.holds_whole_numbers(&l) => Type::named("Nat"),
             _ => r,
         };
+        // A program converts the whole number beside a value of such a type.
+        let (runs, r_runs) = (self.runs(&l), self.runs(&r));
+        let whole = |ty: &Type| *ty == Type::named("Int") || *ty == Type::named("Nat");
+        if operator == "**" && runs && whole(&r) && self.holds_whole_numbers(&l) {
+            let nat = Type::named("Nat");
+            if r != nat {
+                self.require(&node.children[2], &nat, &r);
+            }
+            self.infer(&node.children[2], Some(&nat));
+            self.record_operator(node, &l, &nat, l.clone(), ("Powerable", "power"), false);
+            return l;
+        }
+        let (mut left, mut right) = (left, r.clone());
+        if runs && whole(&r) && self.holds_whole_numbers(&l) {
+            self.require(&node.children[2], &l, &r);
+            right = l.clone();
+        } else if r_runs && whole(&l) && self.holds_whole_numbers(&r) {
+            self.require(&node.children[0], &r, &l);
+            left = r.clone();
+        }
+        let (l, r) = (
+            self.inference.resolve(&left),
+            self.inference.resolve(&right),
+        );
         if let Some(ty) = self.proof_number_binary(&operator, &l, &r) {
             return ty;
         }
@@ -15594,6 +15777,7 @@ impl Checker<'_> {
         }
         if ty == "BigInt" {
             match name {
+                "abs" => return function(vec![], receiver.clone()),
                 "checkedToInt" => {
                     return function(
                         vec![],

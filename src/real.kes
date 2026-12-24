@@ -3,7 +3,8 @@
 // close to n times the real. Two maps that stay a bounded distance apart are one
 // real. Nothing here is assumed; every law is a theorem.
 
-import std.algebra.{CommutativeRing, OrderedField}
+import std.algebra.{CommutativeRing, Numeric, OrderedField}
+import std.rat.{Fraction, Rat}
 
 theorem timesLess(k a b : Int, h : 0 <= k, i : a <= b) : k * a <= k * b by { smt }
 
@@ -760,13 +761,16 @@ public quotient Real = (Int -> Int) by near {
         { constructor; exact additiveMap(0); exact additiveMap(0) }
         exact closeSelf(n => 0 * n)
     }
-    has OrderedField
+    has OrderedField, Numeric
     public function add(other : Real) : Real = Real.of(n => Real.raw(this)(n) + Real.raw(other)(n))
     public function negate() : Real = Real.of(n => -Real.raw(this)(n))
     public function subtract(other : Real) : Real = this + -other
     public function multiply(other : Real) : Real = Real.of(n => Real.raw(this)(Real.raw(other)(n)))
     /// The real number of a whole one.
     public static function fromInt(n : Int) : Real = Real.of(m => n * m)
+    /// The same number as a fraction.
+    public static function fromRat(x : Rat) : Real =
+        Real.fromInt(x.numerator()) / Real.fromInt(x.denominator())
     /// `this ** exponent`.
     public function power(exponent : Nat) : Real =
         match exponent { Zero => Real.fromInt(1), Succ(k) => this * this.power(k) }
@@ -777,6 +781,12 @@ public quotient Real = (Int -> Int) by near {
     public function abs() : Real =
         choose y : Real, (Real.fromInt(0) <= this -> y = this) and
             (this <= Real.fromInt(0) -> y = -this)
+    /// The number at least 0 whose square is this one. Nothing is known about the root of a
+    /// negative number.
+    public function sqrt() : Real = choose y : Real, Real.fromInt(0) <= y and y * y = this
+    /// The circle constant: the least number that no sum of `8/(1*3) + 8/(5*7) + 8/(9*11) + ...`
+    /// passes.
+    public static function pi() : Real = choose y : Real, piBound(y)
     /// What `this <= other` means.
     public function atMost(other : Real) : Prop = below(Real.raw(this), Real.raw(other))
 
@@ -1771,4 +1781,490 @@ public theorem complete(
         have t := boundedMultiples(Real.of(n => mirrored(k => top(s, k), n)) - d, c)(small)
         arith
     }
+}
+
+/// Dividing by a positive number and multiplying back changes nothing.
+public theorem quotientTimes(a c : Real, h : 0 < c) : a / c * c = a by {
+    have i := Real.timesInverse(c)(
+        by { arith },
+    )
+    calc a / c * c = a * (c * c.inverse()) := by { rw [Real.divideIs(a, c)]; algebra }
+    _ = a := by { rw [i]; algebra }
+}
+
+public theorem quotientPositive(a c : Real, h : 0 < a, i : 0 < c) : 0 < a / c by {
+    byContra no
+    have b := quotientTimes(a, c)(i)
+    have p := Real.timesNonnegative(-(a / c), c)(
+        by { arith },
+        by { arith },
+    )
+    arith
+}
+
+theorem wholePositive(a b : Int, h : 0 < a, k : 0 < b) : 0 < a * b by { arith }
+
+theorem fromPositive(s : Int, h : 0 < s) : 0 < Real.fromInt(s) by {
+    apply Real.fromLess
+    exact h
+}
+
+theorem ratRaw(
+    x : Rat,
+) : 0 < x.denominator() and Real.fromRat(x) * Real.fromInt(x.denominator()) =
+    Real.fromInt(x.numerator()) by {
+        have low := Rat.denominatorPositive(x)
+        constructor
+        { exact low }
+        exact quotientTimes(Real.fromInt(x.numerator()), Real.fromInt(x.denominator()))(
+            fromPositive(x.denominator())(low),
+        )
+    }
+
+theorem cancelReal(x y s : Real, h : 0 < s, e : x * s = y * s) : x = y by {
+    have i := Real.timesInverse(s)(
+        by { arith },
+    )
+    calc x = x * (s * s.inverse()) := by { rw [i]; algebra }
+    _ = x * s * s.inverse() := by { algebra }
+    _ = y * s * s.inverse() := by { rw [e]; rfl }
+    _ = y * (s * s.inverse()) := by { algebra }
+    _ = y := by { rw [i]; algebra }
+}
+
+theorem ratCross(
+    x : Rat,
+    t s : Int,
+    up : 0 < x.denominator(),
+    e : x.numerator() * s = t * x.denominator(),
+) : Real.fromRat(x) * Real.fromInt(s) = Real.fromInt(t) by {
+    have back := (ratRaw(x)).right
+    apply cancelReal(
+        Real.fromRat(x) * Real.fromInt(s),
+        Real.fromInt(t),
+        Real.fromInt(x.denominator()),
+    )
+    { exact fromPositive(x.denominator())(up) }
+    calc Real.fromRat(x) * Real.fromInt(s) * Real.fromInt(x.denominator()) =
+        Real.fromRat(x) * Real.fromInt(x.denominator()) * Real.fromInt(s) := by { algebra }
+    _ = Real.fromInt(x.numerator() * s) := by { rw [back, Real.fromTimes(x.numerator(), s)]; rfl }
+    _ = Real.fromInt(t) * Real.fromInt(x.denominator()) := by {
+        rw [e, Real.fromTimes(t, x.denominator())]
+        rfl
+    }
+}
+
+theorem ratBack(
+    t s : Int,
+    h : 0 < s,
+) : Real.fromRat(Rat.of(Fraction(t.toBigInt(), s.toBigInt()))) * Real.fromInt(s) =
+    Real.fromInt(t) by {
+        let (low, cross) := Rat.unpacked(t.toBigInt(), s.toBigInt())(h)
+        exact ratCross(Rat.of(Fraction(t.toBigInt(), s.toBigInt())), t, s)(low, cross)
+    }
+
+/// Reading a fraction as a real number keeps sums, products and the order.
+public theorem ratAdd(x y : Rat) : Real.fromRat(x + y) = Real.fromRat(x) + Real.fromRat(y) by {
+    let (t, (s, (hs, ex))) := Rat.shape(x)
+    let (p, (q, (hq, ey))) := Rat.shape(y)
+    have a := ratBack(t, s)(hs)
+    have b := ratBack(p, q)(hq)
+    have low : 0 < s * q by { exact wholePositive(s, q)(hs, hq) }
+    have c := ratBack(t * q + p * s, s * q)(low)
+    rw [ex, ey, Rat.addOf(t, s, p, q)(hs, hq)]
+    apply cancelReal(
+        Real.fromRat(Rat.of(Fraction(t * q + p * s, s * q))),
+        Real.fromRat(Rat.of(Fraction(t, s))) + Real.fromRat(Rat.of(Fraction(p, q))),
+        Real.fromInt(s * q),
+    )
+    { exact fromPositive(s * q)(low) }
+    rw [c]
+    rw [
+        Real.fromAdd(t * q, p * s),
+        Real.fromTimes(t, q),
+        Real.fromTimes(p, s),
+        Real.fromTimes(s, q),
+        ← a,
+        ← b,
+    ]
+    algebra
+}
+
+public theorem ratTimes(x y : Rat) : Real.fromRat(x * y) = Real.fromRat(x) * Real.fromRat(y) by {
+    let (t, (s, (hs, ex))) := Rat.shape(x)
+    let (p, (q, (hq, ey))) := Rat.shape(y)
+    have a := ratBack(t, s)(hs)
+    have b := ratBack(p, q)(hq)
+    have low : 0 < s * q by { exact wholePositive(s, q)(hs, hq) }
+    have c := ratBack(t * p, s * q)(low)
+    rw [ex, ey, Rat.timesOf(t, s, p, q)(hs, hq)]
+    apply cancelReal(
+        Real.fromRat(Rat.of(Fraction(t * p, s * q))),
+        Real.fromRat(Rat.of(Fraction(t, s))) * Real.fromRat(Rat.of(Fraction(p, q))),
+        Real.fromInt(s * q),
+    )
+    { exact fromPositive(s * q)(low) }
+    rw [c]
+    rw [Real.fromTimes(t, p), Real.fromTimes(s, q), ← a, ← b]
+    algebra
+}
+
+public theorem ratWhole(n : Int) : Real.fromRat(Rat.fromInt(n)) = Real.fromInt(n) by {
+    have a := ratBack(n, 1)(
+        by { arith },
+    )
+    have e : Rat.fromInt(n) = Rat.of(Fraction(n.toBigInt(), 1)) by { rfl }
+    rw [e]
+    have one : Real.fromInt(1) = 1 by { rfl }
+    rw [one] at a
+    arith
+}
+
+public theorem ratAtMost(x y : Rat) : x <= y iff Real.fromRat(x) <= Real.fromRat(y) by {
+    let (t, (s, (hs, ex))) := Rat.shape(x)
+    let (p, (q, (hq, ey))) := Rat.shape(y)
+    have a := ratBack(t, s)(hs)
+    have b := ratBack(p, q)(hq)
+    have o := Rat.atMostOf(t, s, p, q)(hs, hq)
+    have low :=
+        OrderedField.timesPositive(Real.fromInt(s), Real.fromInt(q))(
+            fromPositive(s)(hs),
+            fromPositive(q)(hq),
+        )
+    have l : Real.fromInt(t * q) = Real.fromRat(x) * (Real.fromInt(s) * Real.fromInt(q)) by {
+        rw [ex, Real.fromTimes(t, q), ← a]; algebra
+    }
+    have r : Real.fromInt(p * s) = Real.fromRat(y) * (Real.fromInt(s) * Real.fromInt(q)) by {
+        rw [ey, Real.fromTimes(p, s), ← b]; algebra
+    }
+    constructor
+    {
+        intro h
+        rw [ex, ey] at h
+        have m := Real.fromAtMost(t * q, p * s)(o.left(h))
+        rw [l, r] at m
+        byContra far
+        have z :=
+            OrderedField.timesPositive(
+                Real.fromRat(x) - Real.fromRat(y),
+                Real.fromInt(s) * Real.fromInt(q),
+            )(
+                by { arith },
+                low,
+            )
+        arith
+    }
+    {
+        intro h
+        have z :=
+            Real.timesNonnegative(
+                Real.fromRat(y) - Real.fromRat(x),
+                Real.fromInt(s) * Real.fromInt(q),
+            )(
+                by { arith },
+                by { arith },
+            )
+        have m : Real.fromInt(t * q) <= Real.fromInt(p * s) by { rw [l, r]; arith }
+        rw [ex, ey]
+        apply o.right
+        exact Real.fromAtMostBack(t * q, p * s)(m)
+    }
+}
+
+theorem squareUp(y z : Real, h : 0 <= y, i : y <= z) : y * y <= z * z by {
+    have p := Real.timesNonnegative(z - y, z)(
+        by { arith },
+        by { arith },
+    )
+    have q := Real.timesNonnegative(z - y, y)(
+        by { arith },
+        h,
+    )
+    arith
+}
+
+/// Every number at least 0 has a square root.
+public theorem rootExists(x : Real, h : 0 <= x) : exists y : Real, 0 <= y and y * y = x by {
+    have some : exists y : Real, 0 <= y and y * y <= x by {
+        exists Real.fromInt(0)
+        constructor
+        { arith }
+        have z : Real.fromInt(0) * Real.fromInt(0) = 0 by { algebra }
+        rw [z]
+        exact h
+    }
+    have above : exists b : Real, boundsAbove(y => 0 <= y and y * y <= x, b) by {
+        exists x + 1
+        rw [boundsAbove]
+        intro y hy
+        byContra far
+        have p := squareUp(x + 1, y)(
+            by { arith },
+            by { arith },
+        )
+        have q := Real.timesNonnegative(x, x)(h, h)
+        have r := hy.right
+        arith
+    }
+    let (b, (top, least)) := complete(y => 0 <= y and y * y <= x)(some, above)
+    rw [boundsAbove] at top
+    have low : 0 <= b by {
+        apply top(Real.fromInt(0))
+        constructor
+        { arith }
+        have z : Real.fromInt(0) * Real.fromInt(0) = 0 by { algebra }
+        rw [z]
+        exact h
+    }
+    exists b
+    constructor
+    { exact low }
+    apply Real.atMostBoth
+    {
+        byContra big
+        have pos : 0 < b by {
+            byContra no
+            have zero : b = 0 by { arith }
+            rw [zero] at big
+            have z : Real.fromInt(0) * Real.fromInt(0) = 0 by { algebra }
+            arith
+        }
+        have gap := quotientPositive(b * b - x, 2 * b)(
+            by { arith },
+            by { arith },
+        )
+        have back := quotientTimes(b * b - x, 2 * b)(
+            by { arith },
+        )
+        have bound : boundsAbove(y => 0 <= y and y * y <= x, b - (b * b - x) / (2 * b)) by {
+            rw [boundsAbove]
+            intro y hy
+            byContra far
+            have room : 0 <= b - (b * b - x) / (2 * b) by {
+                byContra no
+                have p := Real.timesNonnegative((b * b - x) / (2 * b) - b, 2 * b)(
+                    by { arith },
+                    by { arith },
+                )
+                have q := Real.timesNonnegative(b, b)(low, low)
+                arith
+            }
+            have p := squareUp(b - (b * b - x) / (2 * b), y)(
+                room,
+                by { arith },
+            )
+            have q :=
+                OrderedField.timesPositive((b * b - x) / (2 * b), (b * b - x) / (2 * b))(gap, gap)
+            have r := hy.right
+            arith
+        }
+        have p := least(b - (b * b - x) / (2 * b))(bound)
+        arith
+    }
+    {
+        byContra small
+        have gap := quotientPositive(x - b * b, 2 * b + 1)(
+            by { arith },
+            by { arith },
+        )
+        have back := quotientTimes(x - b * b, 2 * b + 1)(
+            by { arith },
+        )
+        byCases one : (x - b * b) / (2 * b + 1) <= 1
+        {
+            have p :=
+                Real.timesNonnegative((x - b * b) / (2 * b + 1), 1 - (x - b * b) / (2 * b + 1))(
+                    by { arith },
+                    by { arith },
+                )
+            have q := top(b + (x - b * b) / (2 * b + 1))(
+                by { constructor; arith; arith },
+            )
+            arith
+        }
+        {
+            have p := Real.timesNonnegative((x - b * b) / (2 * b + 1) - 1, 2 * b + 1)(
+                by { arith },
+                by { arith },
+            )
+            have q := top(b + 1)(
+                by { constructor; arith; arith },
+            )
+            arith
+        }
+    }
+}
+
+/// The root of a number at least 0 is at least 0, and its square is the number.
+public theorem rootSquare(x : Real, h : 0 <= x) : 0 <= x.sqrt() and x.sqrt() * x.sqrt() = x by {
+    exact chosen(rootExists(x)(h))
+}
+
+/// The root is the only such number.
+public theorem rootOnly(x y : Real, h : 0 <= y, e : y * y = x) : x.sqrt() = y by {
+    have sq := Real.timesNonnegative(y, y)(h, h)
+    let (low, back) := rootSquare(x)(
+        by { arith },
+    )
+    apply Real.atMostBoth
+    {
+        byContra far
+        have p := OrderedField.timesPositive(x.sqrt() - y, x.sqrt() - y)(
+            by { arith },
+            by { arith },
+        )
+        have q := Real.timesNonnegative(x.sqrt() - y, y)(
+            by { arith },
+            h,
+        )
+        arith
+    }
+    {
+        byContra far
+        have p := OrderedField.timesPositive(y - x.sqrt(), y - x.sqrt())(
+            by { arith },
+            by { arith },
+        )
+        have q := Real.timesNonnegative(y - x.sqrt(), x.sqrt())(
+            by { arith },
+            low,
+        )
+        arith
+    }
+}
+
+/// One term of the series for `π`.
+public function piTerm(k : Nat) : Real =
+    Real.fromInt(8) / (Real.fromInt(4 * k + 1) * Real.fromInt(4 * k + 3))
+
+/// The sum of the first `n` terms of the series for `π`.
+public function piSum(n : Nat) : Real =
+    match n { Zero => Real.fromInt(0), Succ(k) => piSum(k) + piTerm(k) }
+
+/// Whether `b` is the least number that no sum of the series passes.
+public function piBound(b : Real) : Prop =
+    (forall n : Nat, piSum(n) <= b) and forall c : Real, (forall n : Nat, piSum(n) <= c) -> b <= c
+
+theorem piStep(a : Real, h : 1 <= a) : 8 / (a * (a + 2)) + 4 / (a + 4) <= 4 / a by {
+    have ab := OrderedField.timesPositive(a, a + 2)(
+        by { arith },
+        by { arith },
+    )
+    have p := quotientTimes(8, a * (a + 2))(ab)
+    have q := quotientTimes(4, a + 4)(
+        by { arith },
+    )
+    have r := quotientTimes(4, a)(
+        by { arith },
+    )
+    byContra no
+    have abc := OrderedField.timesPositive(a * (a + 2), a + 4)(
+        ab,
+        by { arith },
+    )
+    have s :=
+        OrderedField.timesPositive(8 / (a * (a + 2)) + 4 / (a + 4) - 4 / a, a * (a + 2) * (a + 4))(
+            by { arith },
+            abc,
+        )
+    have e : (8 / (a * (a + 2)) + 4 / (a + 4) - 4 / a) * (a * (a + 2) * (a + 4)) =
+        8 / (a * (a + 2)) * (a * (a + 2)) * (a + 4) +
+            4 / (a + 4) * (a + 4) * (a * (a + 2)) - 4 / a * a * ((a + 2) * (a + 4)) by { algebra }
+    rw [e, p, q, r] at s
+    arith
+}
+
+theorem piUnder(n : Nat) : piSum(n) + 4 / Real.fromInt(4 * n + 1) <= 4 by {
+    induction n {
+        Zero => {
+            have one : Real.fromInt(4 * 0 + 1) = 1 by { rfl }
+            have q := quotientTimes(4, 1)(
+                by { arith },
+            )
+            have z : piSum(0) = 0 by { rfl }
+            arith
+        }
+        Succ(k) ih => {
+            have p := piStep(Real.fromInt(4 * k + 1))(
+                by { apply Real.fromAtMost; arith },
+            )
+            have two : Real.fromInt(4 * k + 1) + 2 = Real.fromInt(4 * k + 3) by { arith }
+            have five : Real.fromInt(4 * k + 1) + 4 = Real.fromInt(4 * Succ(k) + 1) by { arith }
+            rw [two, five] at p
+            have s : piSum(Succ(k)) = piSum(k) + piTerm(k) by { rfl }
+            have t : piTerm(k) = 8 / (Real.fromInt(4 * k + 1) * Real.fromInt(4 * k + 3)) by { rfl }
+            rw [s, t]
+            arith
+        }
+    }
+}
+
+theorem piSumBelow(n : Nat) : piSum(n) <= 4 by {
+    have a := piUnder(n)
+    have b := quotientPositive(4, Real.fromInt(4 * n + 1))(
+        by { arith },
+        by {
+            apply Real.fromLess; arith
+        },
+    )
+    arith
+}
+
+theorem piExists() : exists b : Real, piBound(b) by {
+    have some : exists x : Real, exists n : Nat, x = piSum(n) by { exists piSum(0); exists 0; rfl }
+    have above : exists b : Real, boundsAbove(x => exists n : Nat, x = piSum(n), b) by {
+        exists Real.fromInt(4)
+        rw [boundsAbove]
+        intro x hx
+        let (n, e) := hx
+        rw [e]
+        exact piSumBelow(n)
+    }
+    let (b, (top, least)) := complete(x => exists n : Nat, x = piSum(n))(some, above)
+    rw [boundsAbove] at top
+    exists b
+    rw [piBound]
+    constructor
+    { intro n; apply top(piSum(n)); exists n; rfl }
+    intro c hc
+    apply least(c)
+    rw [boundsAbove]
+    intro x hx
+    let (n, e) := hx
+    rw [e]
+    exact hc(n)
+}
+
+/// `π` is the sum of its series.
+public theorem piSeries() : piBound(π) by { exact chosen(piExists()) }
+
+/// No other number is the sum of that series.
+public theorem piOnly(b : Real, h : piBound(b)) : b = π by {
+    have p := piSeries()
+    rw [piBound] at p
+    rw [piBound] at h
+    apply Real.atMostBoth
+    { apply h.right; exact p.left }
+    { apply p.right; exact h.left }
+}
+
+public theorem piAtMost() : Real.pi() <= 4 by {
+    have p := piSeries()
+    rw [piBound] at p
+    apply p.right
+    intro n
+    exact piSumBelow(n)
+}
+
+public theorem piAbove() : 2 < Real.pi() by {
+    have p := piSeries()
+    rw [piBound] at p
+    have one := p.left(1)
+    have three : Real.fromInt(4 * 0 + 1) * Real.fromInt(4 * 0 + 3) = 3 by { arith }
+    have s : piSum(1) = 0 + 8 / (Real.fromInt(4 * 0 + 1) * Real.fromInt(4 * 0 + 3)) by { rfl }
+    rw [three] at s
+    have q := quotientTimes(8, 3)(
+        by { arith },
+    )
+    arith
 }

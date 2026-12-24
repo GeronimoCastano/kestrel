@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 32] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 33] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -219,6 +219,7 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 32] = [
         "kestrel_std_kesplot.kes",
         include_str!("kesplot.kes"),
     ),
+    ("std.rat", "kestrel_std_rat.kes", include_str!("rat.kes")),
     ("std.real", "kestrel_std_real.kes", include_str!("real.kes")),
     (
         "std.algebra",
@@ -2441,7 +2442,7 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     Type::function(vec![Type::named("double")], Type::named("double")),
                 );
             }
-            for name in ["PI", "E"] {
+            for name in ["PI", "E", "π", "pi"] {
                 add(name, Type::named("double"));
             }
             add(
@@ -2806,7 +2807,18 @@ fn merge_prelude(environment: &mut Environment, prelude: &Environment) {
         for (name, symbol) in math.values {
             if matches!(
                 name.as_str(),
-                "sqrt" | "abs" | "min" | "max" | "pow" | "floor" | "ceil" | "round" | "PI" | "E"
+                "sqrt"
+                    | "abs"
+                    | "min"
+                    | "max"
+                    | "pow"
+                    | "floor"
+                    | "ceil"
+                    | "round"
+                    | "PI"
+                    | "E"
+                    | "π"
+                    | "pi"
             ) {
                 environment.implicit.entry(name).or_insert(symbol);
             }

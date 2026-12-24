@@ -1,15 +1,26 @@
-/* Signed integers in little-endian base 2^32. Zero has no allocation. */
+/* Signed integers in little-endian base 2^32. Zero has no allocation. Copies share
+   the limbs, whose reference count comes before them. */
 typedef struct { uint32_t *limbs; size_t length; int sign; } KBigInt;
+typedef struct { atomic_size_t references; uint32_t limbs[]; } KBigIntOwner;
+static KBigIntOwner *k_bigint_owner(uint32_t *limbs) {
+    return (KBigIntOwner *)((char *)limbs - offsetof(KBigIntOwner, limbs));
+}
 static KBigInt k_bigint_allocate(size_t length) {
-    if (length > SIZE_MAX / sizeof(uint32_t)) k_fatal("BigInt is too large");
+    if (length > (SIZE_MAX - sizeof(KBigIntOwner)) / sizeof(uint32_t)) k_fatal("BigInt is too large");
     if (!length) return (KBigInt){0};
-    uint32_t *limbs = calloc(length, sizeof *limbs);
-    if (!limbs) k_fatal("Out of memory");
-    return (KBigInt){limbs, length, 1};
+    KBigIntOwner *owner = calloc(1, sizeof *owner + length * sizeof *owner->limbs);
+    if (!owner) k_fatal("Out of memory");
+    atomic_init(&owner->references, 1);
+    return (KBigInt){owner->limbs, length, 1};
 }
 static void k_bigint_drop(KBigInt *value) {
-    free(value->limbs);
+    if (value->limbs && k_release(&k_bigint_owner(value->limbs)->references)) free(k_bigint_owner(value->limbs));
     *value = (KBigInt){0};
+}
+static KBigInt k_bigint_copy(KBigInt value) {
+    if (value.limbs && atomic_fetch_add_explicit(&k_bigint_owner(value.limbs)->references, 1, memory_order_relaxed) == SIZE_MAX)
+        k_fatal("BigInt reference count overflow");
+    return value;
 }
 static void k_bigint_normalize(KBigInt *value) {
     while (value->length && !value->limbs[value->length - 1]) --value->length;

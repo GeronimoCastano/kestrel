@@ -173,14 +173,18 @@ pub(crate) fn copy_definitions(
     let values = definitions
         .iter()
         .filter(|(_, d)| {
-            d.kind == crate::syntax::SyntaxKind::Enum && d.parent.is_none() || d.record
+            d.kind == crate::syntax::SyntaxKind::Enum && d.parent.is_none()
+                || d.record
+                || d.quotient.is_some()
         })
         .map(|(name, d)| {
             (
                 name.clone(),
                 Arc::new((
                     d.parameters.clone(),
-                    if d.record {
+                    if let Some(quotient) = &d.quotient {
+                        vec![quotient.base.clone()]
+                    } else if d.record {
                         d.fields.values().cloned().collect()
                     } else {
                         d.variants.iter().flat_map(|v| v.fields.clone()).collect()
@@ -316,7 +320,7 @@ fn builtin_copies(ty: &Type) -> bool {
         || matches!(ty, Type::LiteralStrings(_))
         || matches!(ty, Type::Rigid(name) | Type::Parameter(name) if copy_parameter(name))
         || matches!(ty,Type::Named(name,_) if matches!(name.as_str(),"CPointer"|"CConstPointer"|"ArenaRef") || crate::interop::C_TYPES.contains(&name.as_str()) || name.starts_with(crate::interop::HANDLE_PREFIX) || name.starts_with(crate::interop::CALLBACK_PREFIX))
-        || matches!(ty, Type::Named(name, _) if matches!(name.as_str(), "String" | "Bytes" | "List" | "Map" | "Set" | "SortedSet" | "Variable"))
+        || matches!(ty, Type::Named(name, _) if matches!(name.as_str(), "String" | "Bytes" | "BigInt" | "List" | "Map" | "Set" | "SortedSet" | "Variable"))
         // A resource is a compile-time index into the table of declared paths.
         || matches!(ty, Type::Named(name, _) if name == "std.fs.Resource")
         // A closure that changes what it captured moves; other closures share their storage (Q40).

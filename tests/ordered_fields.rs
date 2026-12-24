@@ -234,3 +234,66 @@ theorem c(x : Real) : square(x) = x * x by {{ rw [square]; algebra }}
         ],
     );
 }
+
+#[test]
+fn arith_reads_a_size_or_an_inverse_inside_a_function() {
+    let source = "import std.real.{Real}
+function size(a : Real) : Real = a.abs()
+function over(a : Real) : Real = 1 / a
+";
+    proves(&format!(
+        "{source}theorem a(x y : Real) : size(x + y) <= size(x) + size(y) by {{ arith }}
+theorem b(x : Real) : size(size(x)) = size(x) by {{ arith }}
+theorem c(x : Real, h : 1 < size(x)) : x != 0 by {{ arith }}
+theorem d(x : Real, h : 0 < x) : over(x) * x = 1 by {{ arith }}
+theorem e(x : Real, h : 0 < x) : 0 < over(x) by {{ arith }}
+"
+    ));
+    refuses(
+        source,
+        "E_PROOF_ARITH",
+        &[
+            "theorem no(x : Real) : size(x) = x by { arith }",
+            "theorem no(x : Real) : 0 < size(x) by { arith }",
+            "theorem no(x : Real) : over(x) * x = 1 by { arith }",
+        ],
+    );
+}
+
+#[test]
+fn a_negative_number_stands_where_a_real_goes() {
+    proves(&format!(
+        "{REAL}theorem a(x : Real, h : x = -1) : x + 1 = 0 by {{ arith }}
+theorem b(x : Real, n : Nat, h : x < -n) : x < 0 by {{ arith }}
+theorem c(x : Real) : -x = -1 * x by {{ algebra }}
+"
+    ));
+    refuses(
+        REAL,
+        "E_PROOF_ARITH",
+        &["theorem no(x : Real, h : x = -1) : x = 1 by { arith }"],
+    );
+}
+
+#[test]
+fn a_property_after_choose_reads_as_a_claim() {
+    proves(&format!(
+        "{REAL}function past(x : Real) : Nat = choose n : Nat, x < Real.fromInt(n)
+theorem a(x : Real, h : exists n : Nat, x < Real.fromInt(n)) : x < Real.fromInt(past(x)) by {{
+    exact chosen(h)
+}}
+"
+    ));
+}
+
+#[test]
+fn a_premise_can_name_its_module() {
+    proves(
+        "import std.real
+import std.real.{Real}
+theorem a(s : Real -> Prop, c : Real, h : real.leastBound(s, c)) : real.boundsAbove(s, c) by {
+    exact h.left
+}
+",
+    );
+}

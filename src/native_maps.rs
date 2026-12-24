@@ -129,7 +129,7 @@ pub(super) fn emit(program: &Program, out: &mut String) {
             Ty::Double => "k_hash_mix(key==0.0 ? 0 : k_double_bits(key))".into(),
             Ty::String => "k_hash_string(key)".into(),
             Ty::Record(id) if matches!(program.layouts[id].kind, LayoutKind::BigInt) => {
-                "k_bigint_hash(&key->value)".into()
+                "k_bigint_hash(&key.value)".into()
             }
             Ty::ArenaRef(_) => "k_hash_mix(key.arena ^ k_hash_mix((uint64_t)key.slot))".into(),
             // Tuple, enum and record keys hash their parts (REVIEW 1.3).

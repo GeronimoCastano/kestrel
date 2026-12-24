@@ -2456,6 +2456,12 @@ impl Ring<'_> {
                 }
                 None => self.power(head, &arg(0), &arg(1), term),
             },
+            // The facts about a size or an inverse go by how the term starts.
+            1 if of.order.as_ref().is_some_and(|own| own[2..].contains(head)) => {
+                let (out, found) = self.atom(&shown);
+                let to = found.right.clone();
+                Ok((out, found.read(term.clone(), to)))
+            }
             _ => Ok(self.atom(term)),
         }
     }

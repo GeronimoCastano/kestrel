@@ -269,6 +269,20 @@ const entries = [
     documentation: 'The ratio of a circle’s circumference to its diameter.'
   },
   {
+    name: 'π',
+    module: 'std.math',
+    signature: 'π : double',
+    parameters: [],
+    documentation: 'The ratio of a circle’s circumference to its diameter. In a proof, or in a function of a Numeric type, it has the type of the numbers beside it.'
+  },
+  {
+    name: 'pi',
+    module: 'std.math',
+    signature: 'pi : double',
+    parameters: [],
+    documentation: 'The same constant as π.'
+  },
+  {
     name: 'E',
     module: 'std.math',
     signature: 'E : double',
@@ -443,6 +457,7 @@ const entries = [
   { name: 'toBin', receiver: 'Int', signature: 'Int.toBin() : String', parameters: [], documentation: 'The binary digits, with no prefix. A negative number keeps its minus sign.' },
   { name: 'toHex', receiver: 'Int', signature: 'Int.toHex() : String', parameters: [], documentation: 'The lowercase hexadecimal digits, with no prefix. A negative number keeps its minus sign.' },
   { name: 'isOdd', receiver: 'Int', signature: 'Int.isOdd() : Bool', parameters: [], documentation: 'Whether the number is not divisible by two.' },
+  { name: 'abs', receiver: 'BigInt', signature: 'BigInt.abs() : BigInt', parameters: [], documentation: 'The absolute value.' },
   { name: 'abs', receiver: 'double', signature: 'double.abs() : double', parameters: [], documentation: 'The absolute value.' },
   { name: 'sqrt', receiver: 'double', signature: 'double.sqrt() : double', parameters: [], documentation: 'The square root.' },
   { name: 'pow', receiver: 'double', signature: 'double.pow(exponent : double) : double', parameters: ['exponent : double'], documentation: 'This number raised to the exponent.' },

@@ -609,7 +609,8 @@ sketch. `src/game.rs` holds them, and `src/game.html` is the client.
 | `std.real` | The exact real numbers with their laws, the archimedean property and completeness. Proofs only. |
 | `std.complex` | The existing double-precision complex class. |
 | `std.numeric.linalg` | The existing dot, norms, solves, decompositions and matrix operations over `Tensor`. |
-| `std.math` | Scalar functions and the constants `PI` and `E`. |
+| `std.rat` | The exact fractions with their laws. They run, and a proof reads one as a `Real` where it expects one. |
+| `std.math` | Scalar functions and the constants `PI`, `π` and `E`. |
 
 `testdata/language/math.kes` exercises the first three modules together, with the methods of `Set`.
 
@@ -617,7 +618,27 @@ sketch. `src/game.rs` holds them, and `src/game.html` is the client.
 
 `std.real` builds the real numbers from maps `Int -> Int`, with no axiom. `algebra`
 and `arith` work on them, and a whole number in a proof is a `Real` where one is
-expected.
+expected. So is a `Rat` from `std.rat`.
+
+A program computes with `double`, which has no exact laws. To state what a formula
+means, write it once for any `Numeric` type. The program runs it on `double`, and
+theorems speak of `Real`:
+
+```kestrel
+import std.algebra.{Numeric, sqrt}
+import std.real.{Real}
+
+function circleArea[T : Numeric](r : T) : T = π * r * r
+function hypotenuse[T : Numeric](a b : T) : T = sqrt(a * a + b * b)
+
+theorem area(r : Real) : circleArea(r) = π * r ** 2 by { algebra }
+
+print(circleArea(2.0))      // 12.566370614359172
+print(hypotenuse(3.0, 4.0)) // 5.0
+```
+
+The theorems say nothing about the rounding of `double`. `Real.sqrt()` has the facts
+`rootExists`, `rootSquare` and `rootOnly`, and `piAbove` and `piAtMost` bound `π`.
 
 ```kestrel
 import std.real.{Real}

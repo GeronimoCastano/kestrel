@@ -2139,11 +2139,15 @@ impl Kernel<'_> {
 
     /// What a function says, in the kernel's terms.
     fn read_function(&mut self, id: &DeclarationId, name: &str) -> Result<Read, String> {
-        let (_, params, result) = self
+        let (_, mut params, result) = self
             .signatures
             .get(id)
             .cloned()
             .ok_or("it has no signature")?;
+        if self.functions.contains_key(id) {
+            let hidden = self.function_operations(id).into_iter();
+            params.extend(hidden.map(|operation| (operation.hidden(), operation.ty)));
+        }
         let mut s = Session::default();
         let mut args: Vec<(Name, Ty)> = vec![];
         for (param, ty) in &params {

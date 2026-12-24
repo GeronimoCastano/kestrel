@@ -462,6 +462,11 @@ impl<'a, 'p> Verifier<'a, 'p> {
     }
 
     fn lemma(&mut self, term: &Term, depth: usize) -> bool {
+        // The laws of a number type rewrite each other without end, so a value
+        // rests on a short chain of theorems or on its own parts.
+        if self.active.len() >= 2 {
+            return false;
+        }
         for (name, theorem) in &self.kernel.theorems {
             if theorem.admitted || self.active.contains(name) {
                 continue;
@@ -497,11 +502,11 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 else {
                     continue;
                 };
-                if theorem
-                    .params
-                    .iter()
-                    .any(|(name, _)| self.term(&map[name], depth + 1).is_err())
-                {
+                self.active.insert(name.clone());
+                let mut params = theorem.params.iter();
+                let undefined = params.any(|(name, _)| self.term(&map[name], depth + 1).is_err());
+                self.active.remove(name);
+                if undefined {
                     continue;
                 }
                 let requires = theorem

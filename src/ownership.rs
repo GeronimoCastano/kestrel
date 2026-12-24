@@ -1407,7 +1407,8 @@ impl Pass<'_> {
         // Only proofs hold a value of a quotient, so nothing owns or frees it.
         if let Some(Type::Named(name, _)) = self.type_of(span)
             && (self.checked.environment.definitions.get(name))
-                .is_some_and(|d| d.quotient.is_some())
+                .and_then(|d| d.quotient.as_ref())
+                .is_some_and(|q| !q.runs)
         {
             return;
         }
@@ -1643,6 +1644,28 @@ impl Pass<'_> {
         }
     }
 
+    /// Whether a bound is `Copy` or a trait that has it.
+    fn copy_bound(&self, name: &str) -> bool {
+        let environment = &self.checked.environment;
+        let mut pending = vec![name];
+        let mut seen = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if name == "Copy" {
+                return true;
+            }
+            let id = environment.names.get(name).map_or(name, String::as_str);
+            if seen.insert(id)
+                && let Some(definition) = environment.definitions.get(id)
+            {
+                pending.extend(definition.traits.iter().filter_map(|ty| match ty {
+                    Type::Named(name, _) => Some(name.as_str()),
+                    _ => None,
+                }));
+            }
+        }
+        false
+    }
+
     fn function(&mut self, node: &Node, owner: Option<&str>) {
         // `T : Copy` parameters copy inside this body.
         let copies = node
@@ -1656,7 +1679,7 @@ impl Pass<'_> {
                                 && bound
                                     .children
                                     .first()
-                                    .is_some_and(|ty| self.text(ty) == "Copy")
+                                    .is_some_and(|ty| self.copy_bound(self.text(ty)))
                         })
                     })
                     .filter_map(|parameter| {
@@ -1674,7 +1697,11 @@ impl Pass<'_> {
                 definition
                     .bounds
                     .iter()
-                    .filter(|(_, bounds)| bounds.contains(&Type::named("Copy")))
+                    .filter(|(_, bounds)| {
+                        bounds.iter().any(
+                            |bound| matches!(bound, Type::Named(name, _) if self.copy_bound(name)),
+                        )
+                    })
                     .map(|(name, _)| name.clone()),
             );
         }

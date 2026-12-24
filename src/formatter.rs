@@ -1118,7 +1118,10 @@ fn elements_doc_inner(elements: &[Element], allow_force: bool) -> Doc {
                     && previous.as_ref().is_some_and(|prev| {
                         prev.kind == PrevKind::Close
                             || prev.postfix
-                            || (is_word_like(prev) && !is_space_keyword(&prev.text))
+                            || (is_word_like(prev)
+                                && !is_space_keyword(&prev.text)
+                                // `apply (f(x)).left` groups and does not call.
+                                && !(group.space_before && TACTICS.contains(&prev.text.as_str())))
                     });
                 let force = force_parameter_break && parameter_group == Some(index);
                 let block_context = group.open == '{' && follows_block_header(previous.as_ref());
@@ -2223,6 +2226,20 @@ mod construct_tests {
             !formatted.replace([' ', '\n'], "").contains(",)"),
             "{formatted}"
         );
+    }
+
+    #[test]
+    fn parentheses_after_a_tactic_are_no_tuple() {
+        let fact =
+            "aLongFactAboutNumbers(first, second, theThirdNumber)(firstPremise, secondPremise)";
+        for tactic in ["apply", "exact", "exists"] {
+            let source =
+                format!("theorem a() : p by {{\n    {tactic} ({fact} + theLast).left\n}}\n");
+            let formatted = format(&source);
+            assert!(formatted.lines().count() > 3, "{formatted}");
+            let joined = formatted.replace([' ', '\n'], "");
+            assert!(joined.contains("theLast).left"), "{formatted}");
+        }
     }
 
     #[test]
