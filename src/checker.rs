@@ -3929,6 +3929,14 @@ impl<'a> Checker<'a> {
                     "Write an explicit return type.",
                 );
             }
+            if let Some(condition) = function.child(K::Requires) {
+                self.error(
+                    condition,
+                    "E_OPAQUE",
+                    "An opaque function has a value everywhere, so it takes no `requires`.",
+                    "Put the condition in the axioms that say what the function does.",
+                );
+            }
             self.add_function(function, &name, signature);
         }
         for node in nodes {
@@ -6210,6 +6218,9 @@ impl<'a> Checker<'a> {
 
 /// The static method that reads a fraction as a number of a larger type.
 pub(crate) const FROM_FRACTION: &str = "fromRat";
+
+/// The exact real numbers of `std.real`.
+pub(crate) const REAL: &str = "std.real.Real";
 
 /// Both spellings of the circle constant.
 pub(crate) fn is_pi(name: &str) -> bool {
@@ -15855,6 +15866,13 @@ impl Checker<'_> {
                 "isEven" | "isOdd" => return function(vec![], Type::named("Bool")),
                 _ => {}
             }
+        }
+        if ty == "double"
+            && name == "toReal"
+            && self.only_in_proofs()
+            && self.environment.definitions.contains_key(REAL)
+        {
+            return function(vec![], Type::named(REAL));
         }
         if ty == "double" && args.is_empty() {
             match name {

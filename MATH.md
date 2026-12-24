@@ -671,6 +671,20 @@ program runs, and exactly `1 / 2` in a proof. `x ** n` takes a `Nat` as exponent
 The theorems say nothing about the rounding of `double`. `Real.sqrt()` has the facts
 `rootExists`, `rootSquare` and `rootOnly`, and `piAbove` and `piAtMost` bound `π`.
 
+A finite `double` holds one exact number, and `x.toReal()` names it. The proof has to know
+`x.isFinite()`, because infinity and NaN hold none:
+
+```kestrel
+import std.real.{Real}
+
+theorem swap(x : double, r : Real, h : x.isFinite()) : r + x.toReal() = x.toReal() + r by {
+    algebra
+}
+```
+
+`x + y`, `x < y` and `x == y` on a `double` stay outside proofs. They round, and `NaN == NaN`
+is false.
+
 ```kestrel
 import std.real.{Real}
 
@@ -830,7 +844,8 @@ is proved with `intro P` and applies at any proposition.
 An `opaque` declaration names a symbol the kernel never unfolds. When its result
 type may have no values, as in `opaque function pick[T]() : T`, the declaration
 assumes there is one: it warns, and `--trusted` lists the theorems that use it.
-Its type is checked, it may return `Prop`, and `axiom` statements give its laws:
+It takes no `requires`. Its type is checked, it may return `Prop`, and `axiom`
+statements give its laws:
 
 ```kestrel
 opaque type Point

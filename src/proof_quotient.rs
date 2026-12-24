@@ -56,6 +56,28 @@ impl Kernel<'_> {
         }
     }
 
+    /// Declares what a proof knows of a `double`: whether it is finite, and then
+    /// the real number it stands for. Its arithmetic rounds and its `==` is not
+    /// equality, so proofs read neither.
+    pub(super) fn double_functions(&mut self) {
+        let double = || vec![("value".to_owned(), Type::named("double"))];
+        let definitions = &self.checked.environment.definitions;
+        let real = definitions
+            .contains_key(REAL)
+            .then(|| (TO_REAL, Type::named(REAL)));
+        let finite = (IS_FINITE, Type::named("Bool"));
+        for (name, result) in [finite].into_iter().chain(real) {
+            let id = DeclarationId {
+                file: name.into(),
+                span: Span::default(),
+            };
+            self.signatures
+                .insert(id.clone(), (name.to_owned(), double(), result));
+            self.declared_opaque.insert(id);
+            self.declared_opaque_names.insert(name.to_owned());
+        }
+    }
+
     /// Whether a term's name is `T.of` or `T.raw`, which the kernel declares.
     pub(super) fn names_quotient(&self, name: &str) -> bool {
         let definitions = &self.checked.environment.definitions;

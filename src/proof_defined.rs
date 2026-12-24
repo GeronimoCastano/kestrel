@@ -608,6 +608,12 @@ impl<'a, 'p> Verifier<'a, 'p> {
                 for arg in args {
                     self.term(arg, depth + 1)?;
                 }
+                if name == TO_REAL {
+                    let name = IS_FINITE.to_owned();
+                    let args = args.clone();
+                    let finite = Prop::Holds(Term::Opaque { name, args });
+                    self.preconditions(term, &[finite], &BTreeMap::new())?;
+                }
             }
             Term::Call {
                 function,

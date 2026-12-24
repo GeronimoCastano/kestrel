@@ -62,6 +62,7 @@ theorem supremum(s : Real -> Prop, a b : Real, h : s(a), i : forall x : Real, s(
 
 ## Notes
 
+- `x.toReal()` is the number that a finite `double` holds. A proof needs `x.isFinite()` for it.
 - A program cannot run a `Real`. The compiler reports a function that needs one at run time.
 - `kestrel check --trusted FILE` lists no theorem of this module, because none rests on an axiom.
 - Limits, derivatives, integrals, `exp`, `sin` and `cos` are in [mathlib](../../mathlib/README.md).

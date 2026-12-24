@@ -8,7 +8,7 @@
 //! `add(n, Zero)` remains `add(n, Zero)` until a proof splits `n` into cases.
 use crate::{
     Parsed,
-    checker::Checked,
+    checker::{Checked, REAL},
     diagnostic::Diagnostic,
     resolution::{Callable, DeclarationId, DeclarationKind},
     source::Span,
@@ -383,6 +383,9 @@ const CHOOSE: &str = "$choose";
 
 /// A Nat as the same Int, and the size of an Int as a Nat.
 const AS_INT: &str = "$int";
+/// Whether a `double` is a number, and the real number that a finite one is.
+const IS_FINITE: &str = "double.isFinite";
+const TO_REAL: &str = "double.toReal";
 /// The operations on a list that take a place in it.
 const PLACES: [&str; 4] = ["$list.at", "$list.take", "$list.drop", "$list.set"];
 const SIZE: &str = "$size";
@@ -613,6 +616,9 @@ impl fmt::Display for Term {
                 }
             }
             // `T.of`, without the module that declares T.
+            Term::Opaque { name, args } if [IS_FINITE, TO_REAL].contains(&name.as_str()) => {
+                write!(f, "{}.{}()", args[0], name.trim_start_matches("double."))
+            }
             Term::Opaque { name, args } => {
                 let shown = match name.rmatch_indices('.').nth(1) {
                     Some((at, _)) => &name[at + 1..],
@@ -3264,6 +3270,7 @@ impl<'a> Kernel<'a> {
             }
         }
         kernel.quotient_functions();
+        kernel.double_functions();
         // Imported theorems precede every local one, so any local proof may cite them.
         for (name, id) in &checked.environment.theorems {
             if let Some(exported) = kernel.exported.get(id) {
@@ -4498,6 +4505,7 @@ impl<'a> Kernel<'a> {
         fn opaque(kernel: &Kernel<'_>, term: &Term) -> Option<String> {
             if let Term::Opaque { name, .. } = term
                 && !kernel.names_quotient(name)
+                && ![IS_FINITE, TO_REAL].contains(&name.as_str())
             {
                 return Some(name.clone());
             }
@@ -5131,7 +5139,11 @@ impl<'a> Kernel<'a> {
                 node.span,
                 "E_PROOF_TYPE",
                 format!("This term needs {expected}, but has {ty}."),
-                "Use a term of the required type.",
+                if ty == Type::named("double") && *expected == Type::named(REAL) {
+                    "A double rounds. Write `x.toReal()` for the exact number that a finite `x` holds."
+                } else {
+                    "Use a term of the required type."
+                },
             );
         }
         Ok((term, ty))
@@ -6451,6 +6463,21 @@ impl<'a> Kernel<'a> {
             {
                 return Ok((as_int(value), Type::named("Int")));
             }
+            if args.is_empty()
+                && let Some((name, result)) = match method.as_str() {
+                    "isFinite" => Some((IS_FINITE, "Bool")),
+                    "toReal" if self.checked.environment.definitions.contains_key(REAL) => {
+                        Some((TO_REAL, REAL))
+                    }
+                    _ => None,
+                }
+                && let Ok((value, ty)) = self.term(&callee.children[0], None, scope)
+                && ty == Type::named("double")
+            {
+                let name = name.to_owned();
+                let args = vec![value];
+                return Ok((Term::Opaque { name, args }, Type::named(result)));
+            }
             // The same number, without the limit that a proof does not have.
             if method == "toBigInt"
                 && args.is_empty()
@@ -7097,7 +7124,7 @@ fn total_functions(
             }
             Term::App(function, args) => safe(function, me, total, whole) && all(args),
             Term::Opaque { name, args } => {
-                whole.is_some_and(|names| names.contains(name)) && all(args)
+                name != TO_REAL && whole.is_some_and(|names| names.contains(name)) && all(args)
             }
             Term::Ctor { ty, case, args } => {
                 (math || !(ty == "Nat" && case == "Succ")) && all(args)
@@ -7777,7 +7804,7 @@ impl Kernel<'_> {
                     "Nat" => Ok(nat()),
                     "Int" | "BigInt" => Ok(Type::named("Int")),
                     "Bool" => Ok(Type::named("Bool")),
-                    "Prop" => Ok(Type::named("Prop")),
+                    "Prop" | "double" => Ok(Type::named(name)),
                     _ if scope.bounds.contains_key(name) => Ok(Type::Parameter(name.to_owned())),
                     _ => {
                         let id = self
@@ -8333,7 +8360,7 @@ impl Kernel<'_> {
                 .cloned()
                 .unwrap_or(Type::Invalid);
             self.admissible(&ty, parameter.span)?;
-            if !self.readable(&ty) {
+            if !self.readable(&ty) && ty != Type::named("double") {
                 return fail(
                     parameter.span,
                     "E_PROOF_UNSUPPORTED",

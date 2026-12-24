@@ -40,6 +40,9 @@ bumps the minor number.
 - `std.real` holds the exact real numbers for proofs, built without an axiom: their laws,
   the archimedean property and least upper bounds. The `std.real` that 0.11.0 removed was
   a module over `double`; this one cannot run.
+- A theorem can speak of a `double`. `x.toReal()` is the `Real` that it holds, where the proof
+  knows `x.isFinite()`. Proofs still read no arithmetic, order or `==` of a `double`.
+- `requires` on an `opaque function` is an error. Before, it had no effect.
 - `CommutativeRing` and `OrderedField` in `std.algebra` list the laws of numbers. A type
   that proves them can use `algebra` and `arith`, with literals, `/`, `**` and `abs()`.
 - `Field` in `std.algebra` is a `CommutativeRing` with division, where 1 is not 0, and

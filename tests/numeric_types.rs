@@ -270,7 +270,7 @@ print(line(1.5))
                 "theorem no[T : Numeric](x y : T) : x + y = y + x by { algebra }",
             ),
             (
-                "E_PROOF_UNSUPPORTED",
+                "E_PROOF_BOUND",
                 "theorem no(b : double) : circleArea(b) = b by { rfl }",
             ),
         ],
@@ -492,5 +492,100 @@ print(k * one)
                 "theorem no[R : CommutativeRing](y : R) : (1 / 2) * y = 0 by { algebra }",
             ),
         ],
+    );
+}
+
+#[test]
+fn a_finite_double_stands_for_a_real_number() {
+    proves(
+        "import std.real.{Real}
+function near(x : double, r : Real) : Prop = x.toReal() <= r
+theorem swap(x : double, r : Real, h : x.isFinite()) : r + x.toReal() = x.toReal() + r by {
+    algebra
+}
+theorem up(x : double, r s : Real, f : x.isFinite(), h : near(x, r), i : r <= s) : near(x, s) by {
+    rw [near] at h
+    rw [near]
+    arith
+}
+theorem same(x y : double, h : x = y, f : x.isFinite()) : y.isFinite() by { rw [← h]; exact f }
+theorem all() : forall x : double, x.isFinite() -> x.toReal() - x.toReal() = 0 by {
+    intro x h
+    algebra
+}
+",
+    );
+}
+
+/// `==` on a double is false for NaN and true for 0.0 and -0.0, and its
+/// arithmetic rounds, so no proof reads either.
+#[test]
+fn a_double_has_no_laws_in_a_proof() {
+    refuses(
+        "import std.real.{Real}
+record Reading(value : double, at : Int)
+enum Holder { One(x : double) }
+",
+        &[
+            (
+                "E_PROOF_PRECONDITION",
+                "theorem t(x : double, r : Real) : r + x.toReal() = x.toReal() + r by { algebra }",
+            ),
+            (
+                "E_PROOF_PRECONDITION",
+                "theorem t(x : double) : x.toReal() = x.toReal() by { rfl }",
+            ),
+            (
+                "E_PROOF_MISMATCH",
+                "theorem t(x : double) : x.isFinite() by { simp }",
+            ),
+            (
+                "E_PROOF_UNSUPPORTED",
+                "theorem t(x : double) : x == x by { rfl }",
+            ),
+            (
+                "E_PROOF_UNSUPPORTED",
+                "theorem t(x y : double) : x + y = y + x by { algebra }",
+            ),
+            (
+                "E_PROOF_UNSUPPORTED",
+                "theorem t(x y : double, h : x < y) : not (y < x) by { arith }",
+            ),
+            (
+                "E_PROOF_TYPE",
+                "theorem t(x : double, r : Real) : r + x = x + r by { algebra }",
+            ),
+            (
+                "E_PROOF_AUTO",
+                "theorem t(x y : double, h : x.isFinite(), i : y.isFinite(), \
+                 j : x.toReal() = y.toReal()) : x = y by { auto }",
+            ),
+            (
+                "E_PROOF_UNSUPPORTED",
+                "theorem t(r : Reading) : r == r by { rfl }",
+            ),
+            (
+                "E_PROOF_UNSUPPORTED",
+                "theorem t(b : Holder) : b == b by { rfl }",
+            ),
+            (
+                "E_PROOF_UNSUPPORTED",
+                "theorem t(xs : List[double]) : xs == xs by { rfl }",
+            ),
+            ("E_UNKNOWN_MEMBER", "print(1.5.toReal())"),
+        ],
+    );
+}
+
+/// The kernel gives an opaque function a value everywhere, so a condition on it
+/// would have no effect.
+#[test]
+fn an_opaque_function_takes_no_condition() {
+    refuses(
+        "",
+        &[(
+            "E_OPAQUE",
+            "opaque function root(x : Int) : Int requires x >= 0",
+        )],
     );
 }

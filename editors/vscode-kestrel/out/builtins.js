@@ -467,6 +467,7 @@ const entries = [
   { name: 'min', receiver: 'double', signature: 'double.min(other : double) : double', parameters: ['other : double'], documentation: 'The smaller of the two numbers.' },
   { name: 'max', receiver: 'double', signature: 'double.max(other : double) : double', parameters: ['other : double'], documentation: 'The larger of the two numbers.' },
   { name: 'isFinite', receiver: 'double', signature: 'double.isFinite() : Bool', parameters: [], documentation: 'Whether the number is neither infinite nor NaN.' },
+  { name: 'toReal', module: 'std.real', gated: true, receiver: 'double', signature: 'double.toReal() : Real', parameters: [], documentation: 'In a proof, the exact number that a finite double holds.' },
   { name: 'first', receiver: 'Iterable[T]', signature: 'Iterable[T].first() : Option[T]', parameters: [], documentation: 'The first item, or None when there is none. An item that cannot be copied comes out as a read-only view, Option[&T].' },
   { name: 'last', receiver: 'Iterable[T]', signature: 'Iterable[T].last() : Option[T]', parameters: [], documentation: 'The last item, or None when there is none. An item that cannot be copied comes out as a read-only view, Option[&T].' },
   { name: 'min', receiver: 'Iterable[T]', signature: 'Iterable[T].min() : Option[T]', parameters: [], documentation: 'The smallest item by compare, or None when there is none. Items implement Comparable; one that cannot be copied comes out as a read-only view.' },
