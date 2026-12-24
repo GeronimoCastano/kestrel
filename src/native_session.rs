@@ -844,6 +844,19 @@ mod tests {
         ));
     }
     #[test]
+    fn windows_exports_the_http_parser_where_it_declares_it() {
+        // Clang refuses an export that a plain declaration came before.
+        let (_, body) = runtime_parts(&super::super::http_parser(), true);
+        for name in ["int phr_parse_request(", "ssize_t phr_decode_chunked("] {
+            let marked = body.split("__declspec(dllexport) ").skip(1);
+            let marked = marked.filter(|part| {
+                let code = part.split(['{', ';']).next().unwrap();
+                code.contains(name)
+            });
+            assert_eq!(marked.count(), 2, "{name}");
+        }
+    }
+    #[test]
     fn msvc_exports_list_c_names_and_mark_data() {
         let listing = "0000000000000000 T next\n0000000000000008 B count\n0000000000000000 R __real@4010000000000000\n0000000000000010 D table_2\n";
         let symbols = parse_symbols(listing);

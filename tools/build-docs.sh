@@ -16,6 +16,14 @@ cp KESNET.md .site-src/kesnet.md
 cp CHANGELOG.md .site-src/changelog.md
 # The manual links to example programs; ship them so the links work on the site.
 cp -R testdata .site-src/
+# Links that work on GitHub point at the places above. The library is not on the
+# site, so its links go to the repository.
+find .site-src -name '*.md' -exec perl -pi -e '
+  s{\]\((?:\.\./)*mathlib/}{](https://github.com/GeronimoCastano/kestrel/blob/main/mathlib/}g;
+  s{\]\(docs/}{](}g;
+  s{\]\((?:\.\./)?((?:\.\./)*)SYNTAX\.md}{]($1manual.md}g;
+  s{\]\((?:\.\./)?((?:\.\./)*)MATH\.md}{]($1math.md}g;
+' {} +
 
 case "${1:-build}" in
   build)

@@ -547,7 +547,7 @@ fn a_client_reads_messages_and_learns_why_the_connection_ended() {
         let (out, _) = call(ok, &frames);
         assert!(out.contains(expected), "{out}");
     }
-    for (reply, expected) in [
+    let refused: &[(&str, &str)] = &[
         (
             "HTTP/1.1 401 No\r\nContent-Length: 0\r\n\r\n",
             "answered 401",
@@ -557,7 +557,8 @@ fn a_client_reads_messages_and_learns_why_the_connection_ended() {
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: AAAAAAAAAAAAAAAAAAAAAAAAAAA=\r\n\r\n",
             "does not speak WebSocket",
         ),
-    ] {
+    ];
+    for (reply, expected) in refused {
         let (out, _) = call(reply, b"");
         assert!(out.contains(expected), "{out}");
     }

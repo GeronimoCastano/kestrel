@@ -2712,8 +2712,14 @@ fn http_parser() -> String {
     ] {
         writeln!(text, "#define {name} k_{name}").unwrap();
     }
-    let header = include_str!("picohttpparser.h");
-    text + &include_str!("picohttpparser.c").replace("#include \"picohttpparser.h\"\n", header)
+    // Static and without a C++ block, like the rest of the runtime: a session reads the
+    // top-level declarations to tell what to export.
+    let header = include_str!("picohttpparser.h")
+        .replace("#ifdef __cplusplus\nextern \"C\" {\n#endif\n", "")
+        .replace("#ifdef __cplusplus\n}\n#endif\n", "")
+        .replace("\nint phr_", "\nstatic int phr_")
+        .replace("\nssize_t phr_", "\nstatic ssize_t phr_");
+    text + &include_str!("picohttpparser.c").replace("#include \"picohttpparser.h\"\n", &header)
 }
 
 fn emit(program: &Program, session: bool) -> Result<String, String> {
