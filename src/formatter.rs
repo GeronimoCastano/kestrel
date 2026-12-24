@@ -773,7 +773,7 @@ fn import_doc(spec: &ImportSpec) -> Doc {
                         trailing: None,
                     })
                     .collect();
-                parts.push(comma_group_doc('{', '}', rows, false, true, false));
+                parts.push(comma_group_doc('{', '}', rows, false, true, false, false));
             }
         }
     }
@@ -813,6 +813,8 @@ enum Doc {
     Outside(Box<Doc>),
     HardGroup(Box<Doc>),
     /// Makes the enclosing group break; renders nothing.
+    /// An item that leaves room for the comma after it.
+    Item(Box<Doc>),
     BreakParent,
 }
 
@@ -833,7 +835,9 @@ fn flat_width(doc: &Doc) -> Option<usize> {
             }
             Some(width)
         }
-        Doc::Nest(_, inner) | Doc::Group(inner) | Doc::AlignToLine(inner) => flat_width(inner),
+        Doc::Nest(_, inner) | Doc::Group(inner) | Doc::AlignToLine(inner) | Doc::Item(inner) => {
+            flat_width(inner)
+        }
         Doc::IfBreak { flat, .. } => Some(flat.chars().count()),
     }
 }
@@ -861,7 +865,8 @@ impl Renderer {
         }
     }
 
-    fn render(&mut self, doc: &Doc, indent: usize, mode: Mode) {
+    /// `after` is the width of the comma that follows the last line of `doc`.
+    fn render(&mut self, doc: &Doc, indent: usize, mode: Mode, after: usize) {
         match doc {
             Doc::Text(value) => {
                 self.output.push_str(value);
@@ -882,31 +887,35 @@ impl Renderer {
             }
             Doc::HardLine => self.newline(indent),
             Doc::Concat(parts) => {
-                for part in parts {
-                    self.render(part, indent, mode);
+                for (index, part) in parts.iter().enumerate() {
+                    let after = if index + 1 == parts.len() { after } else { 0 };
+                    self.render(part, indent, mode, after);
                 }
             }
-            Doc::Nest(extra, inner) => self.render(inner, indent + extra, mode),
+            Doc::Nest(extra, inner) => self.render(inner, indent + extra, mode, after),
             Doc::AlignToLine(inner) => {
                 let line = self.line_indent;
-                self.render(inner, line, mode);
+                self.render(inner, line, mode, after);
             }
             Doc::Group(inner) => {
                 let flat = mode == Mode::Flat
-                    || flat_width(inner)
-                        .is_some_and(|width| self.column.saturating_add(width) <= self.width);
-                self.render(inner, indent, if flat { Mode::Flat } else { Mode::Break });
+                    || flat_width(inner).is_some_and(|width| {
+                        self.column.saturating_add(width + after) <= self.width
+                    });
+                let mode = if flat { Mode::Flat } else { Mode::Break };
+                self.render(inner, indent, mode, after);
             }
             Doc::IfBreak { broken, flat } => {
                 let value = if mode == Mode::Break { broken } else { flat };
                 self.output.push_str(value);
                 self.column += value.chars().count();
             }
-            Doc::HardGroup(inner) => self.render(inner, indent, Mode::Break),
+            Doc::HardGroup(inner) => self.render(inner, indent, Mode::Break, after),
             Doc::Outside(inner) => {
                 self.line_indent = indent;
-                self.render(inner, indent, Mode::Break);
+                self.render(inner, indent, Mode::Break, after);
             }
+            Doc::Item(inner) => self.render(inner, indent, mode, 1),
             Doc::BreakParent => {}
         }
     }
@@ -931,7 +940,7 @@ fn render_doc(doc: &Doc, indent: usize) -> String {
     }
     renderer.column = indent;
     renderer.line_indent = indent;
-    renderer.render(doc, indent, Mode::Break);
+    renderer.render(doc, indent, Mode::Break, 0);
     let rendered = renderer
         .output
         .split('\n')
@@ -1627,7 +1636,15 @@ fn group_doc(group: &Group, call_like: bool, force_break: bool, block_context: b
             let trailing = rows.len() > 1
                 || rows.last().is_some_and(|row| row.comma)
                 || (group.open == '(' && call_like);
-            comma_group_doc(group.open, group.close, rows, false, trailing, force_break)
+            comma_group_doc(
+                group.open,
+                group.close,
+                rows,
+                false,
+                trailing,
+                force_break,
+                false,
+            )
         }
         _ => {
             if only_newlines(&group.children) {
@@ -1635,14 +1652,16 @@ fn group_doc(group: &Group, call_like: bool, force_break: bool, block_context: b
             }
             if is_match_like(group) {
                 let rows = split_rows(&group.children);
-                return comma_group_doc('{', '}', rows, true, true, false);
+                return comma_group_doc('{', '}', rows, true, true, false, false);
             }
             if group.multiline {
                 return Doc::HardGroup(Box::new(block_doc(group)));
             }
             let rows = split_rows(&group.children);
             let trailing = rows.len() > 1 || rows.last().is_some_and(|row| row.comma);
-            let inner = comma_group_doc('{', '}', rows, true, trailing, false);
+            // Once these items have their own lines, their commas count as part
+            // of them. They count here too, so a second pass changes nothing.
+            let inner = comma_group_doc('{', '}', rows, true, trailing, false, true);
             if block_context || is_statement_block(group) {
                 Doc::HardGroup(Box::new(inner))
             } else {
@@ -1843,6 +1862,7 @@ fn comma_group_doc(
     padded: bool,
     trailing: bool,
     force_break: bool,
+    count_commas: bool,
 ) -> Doc {
     if rows.is_empty() {
         return text(format!("{open}{close}"));
@@ -1854,7 +1874,13 @@ fn comma_group_doc(
         if index > 0 {
             body.push(Doc::Line);
         }
-        body.push(item_doc(&row.elements));
+        let item = item_doc(&row.elements);
+        let comma = count_commas && !is_comment_row(row) && (Some(index) != last_code || trailing);
+        body.push(if comma {
+            Doc::Item(Box::new(item))
+        } else {
+            item
+        });
         if Some(index) == last_code {
             if rows.len() == 1 && row.comma {
                 body.push(text(","));
@@ -2001,6 +2027,19 @@ mod tests {
             "{formatted}"
         );
         assert_eq!(format(&formatted), formatted);
+    }
+
+    #[test]
+    fn an_arm_leaves_room_for_its_comma() {
+        // The last arm fills the line, and the comma after it does not fit.
+        let list = "[valueAtsss(rest, a), ..quotientBy(rest, a)]";
+        let source = format!(
+            "function quotientBy(p : List[Int], a : Int) : List[Int] = match p {{ [] => [], \
+             [b, ..rest] => match rest {{\n    [] => [],\n    [c, ..more] => {list},\n}} }}\n"
+        );
+        let once = format(&source);
+        assert!(once.lines().all(|line| line.len() <= MAX_WIDTH), "{once}");
+        assert_eq!(format(&once), once);
     }
 
     #[test]
