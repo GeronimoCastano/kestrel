@@ -44,7 +44,7 @@ assert(!seriesMembers.includes('col'), 'a column does not offer frame members');
 
 // The name is listed as a plain completion with its type, and hover shows it.
 assert(labels(typed, 'sal').includes('sales'), 'a name bound above completes in the next cell');
-const hover = providers.hover.provideHover(members, { line: 0, character: 2 });
+const hover = providers.hover.provideHover(members, at(members, 'sa'));
 assert(hover && /sales : DataFrame/.test(hover.contents.value || ''), 'hover knows the type from the cell above');
 
 // Signature help reads the receiver's type the same way.

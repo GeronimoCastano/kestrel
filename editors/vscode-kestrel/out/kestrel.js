@@ -1189,6 +1189,7 @@ function parseDocument(text) {
       bodyText: text.slice(body.start, body.end),
       async: /\basync\b/.test(modifiers),
       result,
+      typeParameters: typeParameters(clean, nameIndex + name.length),
       typeBounds: typeBounds(clean, nameIndex + name.length),
       parameters
     });

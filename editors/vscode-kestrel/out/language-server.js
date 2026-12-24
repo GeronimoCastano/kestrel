@@ -395,8 +395,10 @@ function setupLanguageServer(context, options = {}) {
           triggerCharacter: context && context.triggerCharacter
         }
       });
-      const items = Array.isArray(result) ? result : (result && result.items) || [];
-      return items.length ? items.map(completionItem) : null;
+      const items = (Array.isArray(result) ? result : (result && result.items) || []).map(completionItem);
+      // The type before a dot, which picks the methods that the compiler defines itself.
+      items.receiver = (result && result.receiver) || '';
+      return items.length || items.receiver ? items : null;
     } catch (error) {
       return null;
     }
@@ -419,13 +421,18 @@ function setupLanguageServer(context, options = {}) {
 
   // The parameter each positional argument fills, from the checker's own
   // resolution of the call, or null when the server cannot say.
-  async function argumentNames(document) {
+  const argumentNames = document => wholeFile('kestrel/argumentNames', document);
+
+  // The type of every name declared without one, or null when the server cannot say.
+  const bindingTypes = document => wholeFile('kestrel/bindingTypes', document);
+
+  async function wholeFile(method, document) {
     if (!active(document)) return null;
     try {
-      const names = await client.request('kestrel/argumentNames', {
+      const found = await client.request(method, {
         textDocument: { uri: document.uri.toString() }
       });
-      return Array.isArray(names) ? names : null;
+      return Array.isArray(found) ? found : null;
     } catch (error) {
       // An older compiler has no such request.
       return null;
@@ -617,6 +624,7 @@ function setupLanguageServer(context, options = {}) {
     completion,
     resolveCompletion,
     argumentNames,
+    bindingTypes,
     signatureHelp,
     onChecked(listener) {
       checkedListeners.add(listener);

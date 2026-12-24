@@ -22,8 +22,8 @@ class Range {
       this.start = startLine;
       this.end = startCharacter;
     } else {
-      this.start = { line: startLine, character: startCharacter };
-      this.end = { line: endLine, character: endCharacter };
+      this.start = new Position(startLine, startCharacter);
+      this.end = new Position(endLine, endCharacter);
     }
   }
 }
@@ -295,7 +295,11 @@ function documentFor(text, name = 'test.kes', notebook = false) {
     starts.push(offset);
     offset += line.length + 1;
   }
-  const offsetOf = position => (starts[position.line] || 0) + position.character;
+  const offsetOf = position => {
+    // VS Code refuses a plain object here, so the server's JSON must become a Position first.
+    if (!(position instanceof Position)) throw new Error('Invalid argument');
+    return (starts[position.line] || 0) + position.character;
+  };
   return {
     uri: {
       toString: () => `${notebook ? 'vscode-notebook-cell' : 'file'}://${fsPath}`,
@@ -313,7 +317,7 @@ function documentFor(text, name = 'test.kes', notebook = false) {
     positionAt: value => {
       let line = 0;
       while (line + 1 < starts.length && starts[line + 1] <= value) line += 1;
-      return { line, character: value - starts[line] };
+      return new Position(line, value - starts[line]);
     },
     getWordRangeAtPosition: position => {
       const base = offsetOf(position);
@@ -329,7 +333,7 @@ function documentFor(text, name = 'test.kes', notebook = false) {
   function positionOf(value) {
     let line = 0;
     while (line + 1 < starts.length && starts[line + 1] <= value) line += 1;
-    return { line, character: value - starts[line] };
+    return new Position(line, value - starts[line]);
   }
 }
 

@@ -135,11 +135,14 @@ function openerOf(text, closeIndex) {
   return -1;
 }
 
-function expressionEnd(clean, start) {
+// `code` is the source without comments. `clean` also blanks the strings, so a bracket in one
+// does not count.
+function expressionEnd(clean, code, start) {
   let round = 0;
   let square = 0;
   let curly = 0;
-  let i = start;
+  // The value may begin on the next line.
+  let i = start + /^\s*/.exec(code.slice(start, start + 400))[0].length;
   while (i < clean.length) {
     const current = clean[i];
     if (current === '(') round += 1;
@@ -148,16 +151,25 @@ function expressionEnd(clean, start) {
     else if (current === ']') square -= 1;
     else if (current === '{') curly += 1;
     else if (current === '}') curly -= 1;
-    else if (round === 0 && square === 0 && curly === 0 && (current === '\n' || current === ';')) break;
+    else if (round === 0 && square === 0 && curly === 0 && (current === ';' || current === '\n' && !continues(code, i))) break;
+    if (round < 0 || square < 0 || curly < 0) break;
     i += 1;
   }
   return i;
+}
+
+// Whether an expression goes on after a line's end: the line ends with an operator, or the
+// next one starts with a member or a branch.
+function continues(code, newline) {
+  return /(?:\|\||&&|\?\?|\|>|==|!=|<=|>=|\*\*|[+\-*\/%@=|^&])\s*$/.test(code.slice(Math.max(0, newline - 40), newline))
+    || /^\s*(?:\.(?!\.)|(?:then|else)\b|\|>|\?\?)/.test(code.slice(newline, newline + 400));
 }
 
 function bindings(text) {
   const hit = cached(bindingCache, text);
   if (hit !== undefined) return hit;
   const clean = kestrel.sanitize(text);
+  const code = stripComments(text);
   const pattern = /\b(let|var)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^=;\n]+?))?\s*(:=|=)/g;
   const found = [];
   let match;
@@ -169,7 +181,7 @@ function bindings(text) {
     const nameStart = match.index + head.length;
     const nameEnd = nameStart + name.length;
     const rhsStart = match.index + match[0].length;
-    const rhsEnd = expressionEnd(clean, rhsStart);
+    const rhsEnd = expressionEnd(clean, code, rhsStart);
     found.push({
       name,
       nameStart,
@@ -185,7 +197,7 @@ function bindings(text) {
     const names = splitTopLevel(match[2]).map(part => part.trim()).filter(Boolean);
     if (names.length < 2 || names.some(name => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) continue;
     const rhsStart = match.index + match[0].length;
-    const rhsEnd = expressionEnd(clean, rhsStart);
+    const rhsEnd = expressionEnd(clean, code, rhsStart);
     const namesStart = match.index + match[0].indexOf(match[2]);
     const namePattern = /[A-Za-z_][A-Za-z0-9_]*/g;
     let index = 0;
@@ -333,14 +345,17 @@ const MAX_DEPTH = 24;
 const NUMERIC = ['Int', 'double', 'BigInt'];
 const ITERABLE_TYPES = ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Lazy'];
 const NAMED_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*\s*=(?![=>])\s*/;
-const OPERATOR_TOKENS = ['..=', '..', '??', '|>', '||', '&&', '==', '!=', '<=', '>=', '**', '=>', '->', '<', '>', '+', '-', '*', '/', '%', '@'];
+const OPERATOR_TOKENS = ['..=', '..', '??', '|>', '||', '&&', '<<', '>>', '==', '!=', '<=', '>=', '**', '=>', '->', '<', '>', '+', '-', '*', '/', '%', '@', '|', '^', '&'];
 // Lowest precedence first. `pick` chooses the split point: left-associative operators split at the last one.
 const BINARY_LEVELS = [
   { ops: ['|>'], pick: 'last' },
   { ops: ['||', '??'], pick: 'last' },
   { ops: ['&&'], pick: 'last' },
+  { ops: ['|'], pick: 'last' },
+  { ops: ['^'], pick: 'last' },
+  { ops: ['&'], pick: 'last' },
   { ops: ['==', '!=', '<=', '>=', '<', '>'], pick: 'first' },
-  { ops: ['..', '..='], pick: 'first' },
+  { ops: ['..', '..=', '<<', '>>'], pick: 'first' },
   { ops: ['+', '-'], pick: 'last' },
   { ops: ['*', '/', '%', '@'], pick: 'last' },
   { ops: ['**'], pick: 'first' }
@@ -420,6 +435,70 @@ function itemTypes(item, model, scope, depth) {
   if (item.startsWith('..')) return [elementType(infer(item.slice(2), model, scope, depth))];
   const branches = conditionalBranches(item, model, scope, depth);
   return branches ? branches.map(branch => infer(branch.text, model, branch.scope, depth)) : [infer(item, model, scope, depth)];
+}
+
+// The one type of several branches. An empty list or a branch the reader does not know
+// takes the type of the others, because the checker requires them to agree.
+function branchType(types) {
+  const known = [...new Set(types.filter(Boolean))].filter(type => !unresolved(type));
+  return known.length === 1 ? known[0] : '';
+}
+
+// The two results of `if c then a else b`, or null. An `if` inside either one has its own
+// `then` and `else`.
+function conditionalParts(value) {
+  if (!/^if\b/.test(value)) return null;
+  let depth = 0;
+  let open = 0;
+  let then = -1;
+  for (let i = 0; i < value.length; i += 1) {
+    if (value[i] === '"') {
+      i = skipString(value, i) - 1;
+      continue;
+    }
+    if ('([{'.includes(value[i])) depth += 1;
+    else if (')]}'.includes(value[i])) depth -= 1;
+    if (depth !== 0 || !/[a-z]/.test(value[i]) || /[A-Za-z0-9_.]/.test(value[i - 1] || '')) continue;
+    const word = /^\w+/.exec(value.slice(i, i + 12))[0];
+    if (word === 'then') {
+      open += 1;
+      if (then < 0) then = i;
+    } else if (word === 'else' && open > 0) {
+      open -= 1;
+      if (open === 0) return [value.slice(then + 4, i), value.slice(i + 4)];
+    }
+    i += word.length - 1;
+  }
+  return null;
+}
+
+// The type of each arm of `match value { pattern => result, ... }`, or null for another expression.
+function matchArms(value, model, scope, depth) {
+  if (!/^match\b/.test(value)) return null;
+  const open = topLevelBrace(value);
+  if (open < 0 || closerOf(value, open) !== value.length - 1) return null;
+  const subject = infer(value.slice(5, open), model, scope, depth);
+  return splitTopLevel(value.slice(open + 1, -1)).map(arm => {
+    const arrow = topLevelArrow(arm);
+    if (arrow < 0) return '';
+    const names = new Map(scope || []);
+    const pattern = arm.slice(0, arrow).replace(/\s+if\s[\s\S]*$/, '').trim();
+    const whole = /^([a-z_]\w*)$/.exec(pattern);
+    const part = /^(?:\w+\.)?([A-Z]\w*)\(([\s\S]*)\)$/.exec(pattern);
+    if (whole) names.set(whole[1], subject.replace(/\s+or\s+Error$/, ''));
+    else if (part) {
+      const inner = part[1] === 'Some' && baseName(subject) === 'Option' ? typeArguments(subject)
+        : part[1] === 'Error' ? ['Error']
+        : model.classesByName.get(baseName(subject))?.cases?.find(item => item.name === part[1])?.fields || [];
+      splitTopLevel(part[2]).forEach((name, index) => {
+        if (/^\s*[a-z_]\w*\s*$/.test(name)) names.set(name.trim(), inner[index] || '');
+      });
+    }
+    const body = arm.slice(arrow + 2).trim();
+    // An arm that leaves the function gives no value.
+    if (/^(?:return|break|continue|throw|panic)\b/.test(body)) return '';
+    return body.startsWith('{') ? '' : infer(body, model, names, depth);
+  });
 }
 
 // The branches of `if c { a } else if d { b } else { e }`, each with the names it can see, or null.
@@ -750,13 +829,10 @@ function seriesOperator(op, left, right) {
 function combineBinary(split, model, scope, depth) {
   const { op, left, right } = split;
   if (op === '|>') return pipeResult(left, right, model, scope, depth);
-  if (op === '||' || op === '&&') {
-    return infer(left, model, scope, depth + 1) === 'Bool' && infer(right, model, scope, depth + 1) === 'Bool'
-      ? 'Bool'
-      : '';
-  }
+  // No type gives these two another meaning.
+  if (op === '||' || op === '&&') return 'Bool';
   if (['==', '!=', '<=', '>=', '<', '>'].includes(op)) {
-    return infer(left, model, scope, depth + 1) && infer(right, model, scope, depth + 1) ? 'Bool' : '';
+    return infer(left, model, scope, depth + 1) || infer(right, model, scope, depth + 1) ? 'Bool' : '';
   }
   const leftType = infer(left, model, scope, depth + 1);
   const rightType = infer(right, model, scope, depth + 1);
@@ -765,6 +841,7 @@ function combineBinary(split, model, scope, depth) {
     return inner && !unresolved(inner) ? inner : rightType;
   }
   if (!leftType || !rightType) return '';
+  if (['<<', '>>', '|', '^', '&'].includes(op) && leftType === 'Int' && rightType === 'Int') return 'Int';
   if (op === '..' || op === '..=') return leftType === 'Int' && rightType === 'Int' ? 'Lazy[Int]' : '';
   if (leftType === 'Variable' || rightType === 'Variable') {
     if (op === '@' || op === '**' || ['+', '-', '*', '/'].includes(op)) return 'Variable';
@@ -1294,7 +1371,10 @@ function callResult(name, args, model, scope, depth) {
     args, model, scope, depth,
     parameter => parameter.type
   );
-  if (fn) return inferredResult(fn, model, depth);
+  if (fn) {
+    const result = genericResult(fn, args, model, scope, depth);
+    return fn.async && result ? `Task[${result}]` : result;
+  }
   const declared = model.classes.find(type => type.name === name);
   if (declared) return constructedType(declared, model, args, scope, depth);
   const candidate = chooseOverload(
@@ -1313,6 +1393,24 @@ function callResult(name, args, model, scope, depth) {
     if (fallback) return fallback;
   }
   return '';
+}
+
+// The result of a call with the function's type parameters replaced by what the arguments
+// give them. A parameter that no argument settles leaves the result unknown.
+function genericResult(fn, args, model, scope, depth) {
+  const result = inferredResult(fn, model, depth);
+  const names = (fn.typeParameters || []).filter(name => new RegExp(`\\b${name}\\b`).test(result));
+  if (names.length === 0) return result;
+  const found = {};
+  (fn.parameters || []).forEach((parameter, index) => {
+    const type = parameter.type || '';
+    if (args[index] === undefined || !names.some(name => new RegExp(`\\b${name}\\b`).test(type)) || /->/.test(type)) return;
+    const actual = infer(args[index], model, scope, depth + 1);
+    if (!actual) return;
+    const parts = names.includes(type) ? { [type]: actual } : receiverBindings(actual, type) || {};
+    for (const [name, value] of Object.entries(parts)) if (names.includes(name) && !(name in found)) found[name] = value;
+  });
+  return names.every(name => name in found) ? result.replace(/\b\w+\b/g, word => found[word] || word) : '';
 }
 
 // `Stack[String]()` and `Queue[Int]()` name their type arguments, so the type is known without a binding.
@@ -1674,12 +1772,10 @@ function infer(expression, model, scope, depth = 0) {
   if (value === 'None') return 'Option[T]';
   const lambda = parseLambda(value);
   if (lambda) return lambdaType(lambda, model, scope, depth);
-  const conditional = /^if\s+([\s\S]+?)\s+then\s+([\s\S]+?)\s+else\s+([\s\S]+)$/.exec(value);
-  if (conditional) {
-    const left = infer(conditional[2], model, scope, depth + 1);
-    const right = infer(conditional[3], model, scope, depth + 1);
-    return left && left === right ? left : '';
-  }
+  const conditional = conditionalParts(value);
+  if (conditional) return branchType(conditional.map(branch => infer(branch, model, scope, depth + 1)));
+  const arms = matchArms(value, model, scope, depth + 1);
+  if (arms) return branchType(arms);
   const branches = conditionalBranches(value, model, scope, depth + 1);
   if (branches) {
     const types = branches.map(branch => infer(branch.text, model, branch.scope, depth + 1));
@@ -1734,6 +1830,12 @@ function infer(expression, model, scope, depth = 0) {
     if (NUMERIC.includes(inner) || isTensorType(inner) || inner === 'Complex' || inner === 'Series') return inner;
     return operatorMethod('negate', inner, [], model, scope, depth);
   }
+  const task = /^(await|async)\s+([\s\S]+)$/.exec(value);
+  if (task) {
+    const inner = infer(task[2], model, scope, depth + 1);
+    if (task[1] === 'await') return baseName(inner) === 'Task' ? typeArguments(inner)[0] || '' : '';
+    return !inner || baseName(inner) === 'Task' ? inner : `Task[${inner}]`;
+  }
   if (value.startsWith('!')) return infer(value.slice(1), model, scope, depth + 1) === 'Bool' ? 'Bool' : '';
   if (value.endsWith('?')) {
     const inner = infer(value.slice(0, -1), model, scope, depth + 1);
@@ -1770,16 +1872,14 @@ function loopBindings(text, clean) {
   const hit = cached(loopBindingCache, text);
   if (hit !== undefined) return hit;
   const found = [];
-  const pattern = /\bfor\s*\(\s*(?:(?:let|var)\s+(?:mut\s+)?)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^=;()]+?))?\s+in\s+/g;
+  const pattern = /\bfor\s*\(\s*(?:(?:let|var)\s+(?:mut\s+)?)?(?:([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^=;()]+?))?|\(([^()]*)\))\s+in\s+/g;
   let match;
   while ((match = pattern.exec(clean)) !== null) {
     const open = clean.indexOf('(', match.index);
     const close = closerOf(clean, open);
     if (close < 0) continue;
-    const name = match[1];
     const head = /^\bfor\s*\(\s*(?:(?:let|var)\s+(?:mut\s+)?)?/.exec(match[0])[0];
-    const nameStart = match.index + head.length;
-    found.push({
+    const add = (name, nameStart, component) => found.push({
       name,
       nameStart,
       nameEnd: nameStart + name.length,
@@ -1787,8 +1887,15 @@ function loopBindings(text, clean) {
       rhsEnd: close,
       annotation: match[2] ? match[2].trim() : '',
       kind: 'loop',
+      component,
       text: text.slice(match.index + match[0].length, close)
     });
+    if (match[1]) add(match[1], match.index + head.length, undefined);
+    // `for ((key, value) in pairs)` names the parts of each tuple.
+    else for (const [component, part] of [...match[3].matchAll(/[^,]+/g)].entries()) {
+      const name = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(part[0]);
+      if (name) add(name[1], match.index + head.length + 1 + part.index + part[0].indexOf(name[1]), component);
+    }
   }
   remember(loopBindingCache, text, found);
   return found;
@@ -1841,6 +1948,13 @@ function stripComments(text) {
   return result;
 }
 
+// The parts of a tuple type such as `(String, Int)`, or none for another type.
+function tupleParts(type) {
+  return type.startsWith('(') && type.endsWith(')') && balanced(type.slice(1, -1))
+    ? splitTopLevel(type.slice(1, -1)).map(part => part.trim())
+    : [];
+}
+
 function inferredBindings(text, model, until = Infinity) {
   // Asking through the end of the file is a full pass, so it can be cached and
   // every later provider call becomes a filter.
@@ -1863,18 +1977,14 @@ function inferredBindings(text, model, until = Infinity) {
     let inferred = '';
     if (!binding.annotation) {
       if (binding.kind === 'loop') {
-        const iterable = infer(binding.text, model, local);
-        inferred = elementType(iterable);
+        const element = elementType(infer(binding.text, model, local));
+        inferred = binding.component === undefined ? element : tupleParts(element)[binding.component] || '';
       } else {
-        const end = expressionEnd(clean, binding.rhsStart);
+        const end = expressionEnd(clean, code, binding.rhsStart);
         const source = code.slice(binding.rhsStart, end);
         if (binding.component !== undefined) {
           // `let (a, b) := pair` names the components of the right side's tuple type.
-          const tuple = infer(source, model, local);
-          const parts = tuple.startsWith('(') && tuple.endsWith(')') && balanced(tuple.slice(1, -1))
-            ? splitTopLevel(tuple.slice(1, -1)).map(part => part.trim())
-            : [];
-          inferred = parts[binding.component] || '';
+          inferred = tupleParts(infer(source, model, local))[binding.component] || '';
         } else {
           inferred = infer(source, model, local);
         }
@@ -1883,7 +1993,9 @@ function inferredBindings(text, model, until = Infinity) {
     const type = binding.annotation || inferred;
     const { text: _text, ...entry } = binding;
     result.push({ ...entry, type });
+    // An unknown type must not leave an older name's type in place.
     if (type) scope.set(binding.name, type);
+    else scope.delete(binding.name);
   }
   // A prefix is not the whole answer, so only a full pass is cached.
   if (until === Infinity) remember(inferredCache, text, result);

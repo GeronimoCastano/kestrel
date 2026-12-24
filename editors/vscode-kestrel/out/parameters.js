@@ -143,4 +143,24 @@ function parameterUses(text, model) {
   return uses;
 }
 
-module.exports = { parameterUses, lambdaParameters, bodyEnd };
+// The named arguments that begin a line inside a call, such as `gap = 12.0,`. The grammar
+// reads one line at a time, so it cannot tell them from an assignment.
+function argumentNames(text) {
+  const clean = kestrel.sanitize(text);
+  const found = [];
+  const open = [];
+  const name = /[ \t]*([a-z_][A-Za-z0-9_]*)[ \t]*=(?![=>])/y;
+  for (let i = 0; i < clean.length; i += 1) {
+    const current = clean[i];
+    if ('([{'.includes(current)) open.push(current);
+    else if (')]}'.includes(current)) open.pop();
+    else if (current === '\n' && open[open.length - 1] === '(') {
+      name.lastIndex = i + 1;
+      const match = name.exec(clean);
+      if (match) found.push({ start: i + 1 + match[0].indexOf(match[1]), length: match[1].length });
+    }
+  }
+  return found;
+}
+
+module.exports = { parameterUses, argumentNames, lambdaParameters, bodyEnd };

@@ -65,14 +65,17 @@ file has one set of diagnostics.
 ### Writing
 
 - Completion for functions, classes, traits, enums, constants, keywords, built-in
-  types and nearby names. After a dot it filters by the receiver's inferred type,
-  including chains that end in `T or Error`.
+  types and nearby names. After a dot it lists the members of the value's type, also
+  after a call, an index, a literal or a field. A `T or Error` offers `?`, `withContext`
+  and `mapError`.
 - Snippets for `function`, `class`, `test`, `match`, `if`, `@property` and
   `@bench`, plus Kestrel UI snippets for a new app, a view, a scrollable list,
   a styled button and an eased transition.
 - Find references and rename across the open file, project modules and imported
   KUI declarations. Rename includes the import specifier, declaration and uses.
-- Inlay hints for inferred `let` and `var` types, such as `tree : Node[Int]`.
+- Inlay hints for the types of `let`, `var` and `for` names, such as `tree : Node[Int]`.
+  They come from the compiler. A type of more than 60 characters is cut short, and the
+  hint shows all of it on hover.
 - Hovers for KUI declarations link to their generated reference page. For
   rendered controls such as `button`, `scroll`, `toggle`, `slider`, the layout
   example and `TextBinding.input`, the hover also embeds the example poster
@@ -110,7 +113,11 @@ KUI discovery as checking, including `kestrel.uiPath`.
   block. It lists the variables, hypotheses and target of every open goal,
   updates as you type, and turns green when the kernel accepts the proof. A
   proof that still uses `sorry`, or leans on a trusted `smt` result, shows an
-  amber badge; linear certificates checked by the kernel count as proved.
+  amber badge; linear certificates checked by the kernel count as proved. Click a
+  case to move the cursor there.
+- After a compiler update, the first file that imports a large library shows its goals at
+  once with the badge **checking imports**, while the proofs of the imports check in the
+  background. That can take a minute, and the next files start without it.
 - Tactic completion offers the shape of each tactic, and the proof constructors
   `And`, `OrLeft`, `OrRight`, `Iff`, `Exists` and `True` complete inside a proof.
 - A theorem call shows its parameters in signature help, and a theorem name in a
@@ -215,10 +222,10 @@ script takes `--check` and fails when the committed output is stale.
 ## Limits
 
 - The language server owns diagnostics, hover, completion, signature help,
-  formatting and document symbols while it is running. Go to definition, inlay
-  hints, quick fixes, color swatches and the proof state still run in the
-  extension, so a language-server-only feature is not available from another
-  language client without those parts.
+  formatting, document symbols, inline types and argument names while it is running.
+  The extension draws the inlay hints and holds the table of built-in methods. Go to
+  definition, quick fixes, color swatches and the proof state also run in the
+  extension, so another language client does not have them.
 - Quick fixes need the warm checker (`kestrel.useServer`). An older compiler
   without the `actions` operation reports errors but offers no light bulb.
 - A namespace import, such as `import facts`, adds the qualifier but not its
@@ -236,6 +243,8 @@ npm ci
 npm run build          # bundle the MathJax renderer
 npm test               # unit tests
 npm run test:vscode    # drive a separate VS Code instance with an isolated profile
+npm run test:proof     # the proof state, the inline types and the suggestions in a window
+npm run test:editing   # typing in a Kestrel UI app (set KESTREL_UI_PATH)
 ```
 
 `../package-vscode-extension.sh` builds the VSIX without installing it.

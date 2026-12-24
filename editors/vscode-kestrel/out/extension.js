@@ -214,6 +214,13 @@ function receiverType(text, offset, model) {
   return receiverTypeAt(text, offset, model);
 }
 
+// A type without the modules its names come from: `std.kesdas.DataFrame` is `DataFrame`.
+function plainType(type) {
+  return String(type || '')
+    .replace(/^lazy sequence of (.*)$/, 'Lazy[$1]')
+    .replace(/\b(?:[a-z]\w*\.)+(?=[A-Za-z])/g, '');
+}
+
 function receiverMatches(actual, formal) {
   // Never offer the success branch's members on `T or Error`; the user must write `?`.
   if (/\bor\s+Error\b/.test(actual || '')) return false;
@@ -221,13 +228,13 @@ function receiverMatches(actual, formal) {
   const formalBase = baseType(formal);
   if (!actualBase || !formalBase) return false;
   if (actualBase === formalBase) return true;
-  if (formalBase === 'Iterable' && ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Map', 'MutMap', 'Lazy'].includes(actualBase)) {
+  if (formalBase === 'Iterable' && ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Map', 'MutMap', 'Lazy', 'String'].includes(actualBase)) {
     return true;
   }
-  if (formalBase === 'Text' && ['String', 'Int', 'Nat', 'BigInt', 'double', 'Bool', 'List', 'Set', 'SortedSet', 'Map', 'Option'].includes(actualBase)) {
+  if (formalBase === 'Text' && ['String', 'Int', 'Nat', 'BigInt', 'double', 'Bool', 'List', 'Array', 'Set', 'SortedSet', 'Map', 'Option', 'Error'].includes(actualBase)) {
     return true;
   }
-  if (formalBase === 'Comparable' && ['Int', 'Nat', 'BigInt', 'double', 'String'].includes(actualBase)) {
+  if (formalBase === 'Comparable' && ['Int', 'Nat', 'BigInt', 'double', 'String', 'Bool', 'Bytes'].includes(actualBase)) {
     return true;
   }
   return false;
@@ -386,7 +393,7 @@ function sessionText(document, position) {
   };
 }
 
-function propertyCompletionItems(document, text, offset, model, localTypes, shift = 0) {
+function propertyCompletionItems(document, text, offset, model, localTypes, shift = 0, known = '') {
   const items = [];
   const seen = new Set();
   const add = (key, item) => {
@@ -408,11 +415,21 @@ function propertyCompletionItems(document, text, offset, model, localTypes, shif
     }
     return items;
   }
-  const type = receiverTypeAt(text, offset, model, localTypes);
+  const type = known || receiverTypeAt(text, offset, model, localTypes);
   const base = baseType(type);
   // `T or Error` has no members until `?` unwraps it. Offer the one token that
-  // turns the chain into a valid one, instead of members the compiler rejects.
+  // turns the chain into a valid one, and the two methods that change the Error.
   if (/\bor\s+Error\b/.test(type)) {
+    for (const [name, parameter, documentation] of [
+      ['withContext', 'message : String', 'Adds a message to the Error, and keeps a value as it is.'],
+      ['mapError', 'transform : (move Error) -> Error', 'Replaces the Error, and keeps a value as it is.']
+    ]) {
+      const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Method);
+      item.detail = `${name}(${parameter}) : ${type}`;
+      item.documentation = markdownString(documentation);
+      item.sortText = `1_${name}`;
+      items.push(item);
+    }
     if (prefix !== '' || !tail) return items;
     const dot = offset - tail[0].length + tail[0].indexOf('.');
     const item = new vscode.CompletionItem('?', vscode.CompletionItemKind.Operator || vscode.CompletionItemKind.Keyword);
@@ -530,9 +547,11 @@ class KestrelCompletionProvider {
     const opened = ['(', ',', '=', '{'].includes(trigger);
     if (this.languageServer && this.languageServer.active(document)) {
       return this.languageServer.completion(document, position, context).then(items => {
-        if (items && items.length) return this.withBuiltinMembers(document, position, items);
+        const receiver = plainType(items && items.receiver);
+        const found = items && !/\bor\s+Error\b/.test(receiver) ? this.withBuiltinMembers(document, position, items, receiver) : [];
+        if (found.length) return found;
         if (opened && !kestrel.importContext(document.getText(), document.offsetAt(position))) return null;
-        return this.compilerCompletion(document, position);
+        return this.compilerCompletion(document, position, receiver);
       });
     }
     if (opened && !kestrel.importContext(document.getText(), document.offsetAt(position))) return null;
@@ -547,12 +566,11 @@ class KestrelCompletionProvider {
 
   // The server lists the members a file declares. Those the compiler defines
   // itself, such as `List.map`, come from the metadata beside this extension.
-  withBuiltinMembers(document, position, items) {
+  withBuiltinMembers(document, position, items, receiver) {
     const before = document.getText().slice(0, document.offsetAt(position));
     if (!/\.[ \t]*[A-Za-z0-9_]*$/.test(before)) return items;
-    const owner = items[0].server && items[0].server.data && items[0].server.data.class;
-    if (!owner) return items;
-    const base = String(owner).split('.').pop();
+    const base = receiver || plainType(items[0] && items[0].server && items[0].server.data && items[0].server.data.class);
+    if (!base) return items;
     const known = new Map(items.map(item => [item.label, item]));
     for (const entry of builtins.methods()) {
       if (!receiverMatches(base, entry.receiver)) continue;
@@ -574,7 +592,8 @@ class KestrelCompletionProvider {
     return items;
   }
 
-  compilerCompletion(document, position) {
+  // `receiver` is the type before the dot, when the server knows it.
+  compilerCompletion(document, position, receiver = '') {
     // An import is a statement of this cell and its edit lands in the cell, so the
     // context stays cell-relative even when the cell has earlier cells above it.
     const importContext = kestrel.importContext(document.getText(), document.offsetAt(position));
@@ -585,7 +604,7 @@ class KestrelCompletionProvider {
     const model = documentModel(document, text);
     if (/\.[ \t]*[A-Za-z0-9_]*$/.test(text.slice(0, offset))) {
       return propertyCompletionItems(
-        document, text, offset, model, infer.localTypes(text, offset, model), session.shift
+        document, text, offset, model, infer.localTypes(text, offset, model), session.shift, receiver
       );
     }
     const context = kestrel.callContext(text, offset);
@@ -1363,6 +1382,18 @@ function inlaySettings() {
   };
 }
 
+// The editor would drop the hints of a long line, so the extension lifts that limit and
+// shortens a long type itself. The whole type shows when the pointer rests on the hint.
+const LONGEST_TYPE = 60;
+
+function typeHint(position, type) {
+  const label = type.length > LONGEST_TYPE ? `${type.slice(0, LONGEST_TYPE - 1).trimEnd()}…` : type;
+  const hint = new vscode.InlayHint(position, `: ${label}`, vscode.InlayHintKind.Type);
+  if (label !== type) hint.tooltip = markdownString(`\`\`\`kestrel\n${type}\n\`\`\``);
+  hint.paddingLeft = true;
+  return hint;
+}
+
 function parameterHint(position, name, options) {
   const hint = new vscode.InlayHint(
     position,
@@ -1373,14 +1404,22 @@ function parameterHint(position, name, options) {
   return hint;
 }
 
+// The server's positions are plain JSON, and VS Code reads only its own class.
+function offsetOf(document, position) {
+  return document.offsetAt(new vscode.Position(position.line, position.character));
+}
+
 function namedHints(document, text, names, start, end, options) {
   if (options.parameterNames === 'off') return [];
   const hints = [];
   for (const { position, name, count } of names) {
     if (count < options.minimumArguments) continue;
-    const offset = document.offsetAt(position);
+    const offset = offsetOf(document, position);
     if (offset < start || offset > end) continue;
     if (options.parameterNames === 'cursorLine' && position.line !== options.cursorLine) continue;
+    // The compiler gives the place of the value, and `name = value` already says the name.
+    const named = /([A-Za-z_][A-Za-z0-9_]*)\s*=\s*$/.exec(text.slice(Math.max(0, offset - 120), offset));
+    if (named && named[1] === name) continue;
     const written = /^[A-Za-z_][A-Za-z0-9_]*/.exec(text.slice(offset, offset + 80));
     if (written) {
       const after = text.slice(offset + written[0].length, offset + written[0].length + 8);
@@ -1520,15 +1559,16 @@ class KestrelInlayHintsProvider {
 
   provideInlayHints(document, range) {
     if (this.languageServer && this.languageServer.active(document)) {
-      return this.languageServer.argumentNames(document)
-        .then(names => this.hintsIn(document, range, names));
+      return Promise.all([this.languageServer.argumentNames(document), this.languageServer.bindingTypes(document)])
+        .then(([names, types]) => this.hintsIn(document, range, names, types));
     }
-    return this.hintsIn(document, range, null);
+    return this.hintsIn(document, range, null, null);
   }
 
-  // `names` is the server's answer for every call of the file. Without it the
-  // extension matches each call to a declaration itself.
-  hintsIn(document, range, names) {
+  // `names` and `types` are the server's answers for the whole file. Without them the
+  // extension matches each call to a declaration and works out each type itself. It also
+  // does so for a declaration the checker has not read yet, such as one being typed.
+  hintsIn(document, range, names, types) {
     const text = document.getText();
     const model = documentModel(document, text);
     const start = document.offsetAt(range.start);
@@ -1540,16 +1580,16 @@ class KestrelInlayHintsProvider {
     const parameterNameHints = names
       ? namedHints(document, text, names, start, end, options)
       : parameterHints(document, text, model, start, end, options);
+    const typed = new Map();
     for (const binding of options.types ? infer.inferredBindings(text, model, end) : []) {
-      if (!binding.type || binding.annotation) continue;
-      if (binding.nameEnd < start || binding.nameEnd > end) continue;
-      const hint = new vscode.InlayHint(
-        document.positionAt(binding.nameEnd),
-        `: ${binding.type}`,
-        vscode.InlayHintKind.Type
-      );
-      hint.paddingLeft = true;
-      hints.push(hint);
+      // A name that throws its value away needs no type, and a type needs no module before it.
+      if (!binding.type || binding.annotation || binding.name === '_') continue;
+      typed.set(binding.nameEnd, plainType(binding.type));
+    }
+    for (const { position, type } of options.types && types ? types : []) typed.set(offsetOf(document, position), type);
+    for (const [at, type] of typed) {
+      if (at < start || at > end) continue;
+      hints.push(typeHint(document.positionAt(at), type));
     }
     // A function that writes no result type shows the one its body gives, the
     // way the compiler reads it.
@@ -1559,13 +1599,7 @@ class KestrelInlayHintsProvider {
       if (position < start || position > end) continue;
       const result = infer.inferredResult(fn, model, 0);
       if (!result) continue;
-      const hint = new vscode.InlayHint(
-        document.positionAt(position),
-        `: ${result}`,
-        vscode.InlayHintKind.Type
-      );
-      hint.paddingLeft = true;
-      hints.push(hint);
+      hints.push(typeHint(document.positionAt(position), result));
     }
     hints.push(...parameterNameHints);
     return hints;
@@ -1630,7 +1664,7 @@ class KestrelSemanticTokensProvider {
     const model = kestrel.parseDocument(text);
     const tokens = new Map(values.valueUses(text, model).map(token => [token.start, { ...token, type: 1 }]));
     // Parameters retain their existing color, including when their names are uppercase.
-    for (const token of parameters.parameterUses(text, model)) tokens.set(token.start, { ...token, type: 0 });
+    for (const token of [...parameters.parameterUses(text, model), ...parameters.argumentNames(text)]) tokens.set(token.start, { ...token, type: 0 });
     for (const token of [...tokens.values()].sort((a, b) => a.start - b.start)) {
       const start = document.positionAt(token.start);
       builder.push(start.line, start.character, token.length, token.type, 0);
@@ -1643,6 +1677,7 @@ class KestrelSemanticTokensProvider {
 // that are live at the current offset, so a `by { ... }` block behaves like a
 // Lean infoview: each tactic updates the context and the target underneath it.
 const PROOF_PAUSE_MS = 80;
+const IMPORTS_PAUSE_MS = 1500;
 
 function escapeHtml(value) {
   return String(value == null ? '' : value)
@@ -1675,7 +1710,8 @@ function mathRenderer() {
   return proofMath;
 }
 
-function proofStateHtml(state, settings) {
+// The part of the page that changes with the cursor.
+function proofStateBody(state, settings) {
   const options = settings || {};
   const typeset = Boolean(options.math) && Boolean(mathRenderer());
 
@@ -1689,10 +1725,10 @@ function proofStateHtml(state, settings) {
     return highlightProposition(value);
   };
 
-  const title = state && state.theorem ? escapeHtml(state.theorem) : 'Kestrel';
   const goals = (state && state.goals) || [];
   const cases = (state && state.cases) || [];
-  const complete = Boolean(state && state.complete);
+  // A finished proof that no longer parses is not finished, so only its goals stay.
+  const complete = Boolean(state && state.complete && !state.stale);
   const admitted = Boolean(state && state.admitted);
   const trusted = Boolean(state && state.trusted);
   const unchecked = Boolean(state && (state.trustReasons || []).some((reason) => reason.startsWith('not checked by the proof kernel')));
@@ -1702,7 +1738,9 @@ function proofStateHtml(state, settings) {
     ? (admitted
       ? '<span class="badge admitted">sorry</span>'
       : unchecked ? '<span class="badge admitted">not checked</span>'
-      : trusted ? '<span class="badge admitted">trusted SMT</span>' : '<span class="badge complete">proved</span>')
+      : trusted ? '<span class="badge admitted">trusted SMT</span>'
+      : state.unproved ? '<span class="badge">checking imports</span>' : '<span class="badge complete">proved</span>')
+    : error && !count ? '<span class="badge failed">error</span>'
     : `<span class="badge">${count === 1 ? '1 goal' : `${count} goals`}</span>`;
   let body = '';
   if (state && state.disabled) {
@@ -1710,13 +1748,16 @@ function proofStateHtml(state, settings) {
       <div class="empty-title">Proof state is off</div>
       <div class="hint">Enable <code>kestrel.proofState.enabled</code> to follow the cursor through a theorem.</div>
     </div>`;
+  } else if (error && !state.theorem) {
+    body = `<div class="error">${escapeHtml(error)}</div>`;
   } else if (!state || !state.theorem) {
     body = `<div class="empty">
       <div class="empty-title">No theorem here</div>
       <div class="hint">Put the cursor inside a theorem with a <code>by { ... }</code> proof.</div>
     </div>`;
   } else {
-    if (state && state.stale) body += `<div class="stale-note">Showing the last proof state. The current text has a parse error.</div>`;
+    if (state.stale) body += `<div class="stale-note">${count ? 'Showing the last proof state. ' : ''}The current text has a parse error.</div>`;
+    if (state.unproved) body += '<div class="stale-note">The proofs of the imported files are still being checked. This can take a minute after an update.</div>';
     if (error) body += `<div class="error">${escapeHtml(error)}</div>`;
     if (trusted && !unchecked && !complete) body += `<div class="admitted-note">This theorem relies on a trusted SMT result. See <code>kestrel check --trusted</code>.</div>`;
     if (cases.length) {
@@ -1731,7 +1772,7 @@ function proofStateHtml(state, settings) {
       if (complete && admitted) body += `<div class="admitted-note">No goals, but this proof uses <code>sorry</code>. It cannot discharge a function requirement.</div>`;
       else if (complete && unchecked) body += `<div class="admitted-note">No goals, but the proof kernel could not check this proof. See <code>kestrel check --trusted</code>.</div>`;
       else if (complete && trusted) body += `<div class="admitted-note">No goals. This proof relies on a solver result without an independently checked certificate. See <code>kestrel check --trusted</code>.</div>`;
-      else if (complete) body += `<div class="qed">No goals. The proof is complete.</div>`;
+      else if (complete) body += `<div class="qed">No goals. ${state.unproved ? 'This proof is complete.' : 'The proof is complete.'}</div>`;
     } else {
       body += goals.map((goal, index) => {
         const variables = (goal.variables || []).map(([name, type]) =>
@@ -1748,8 +1789,15 @@ function proofStateHtml(state, settings) {
         </section>`;
       }).join('');
     }
-    if (state.path) body += `<div class="source">${escapeHtml(state.path)}</div>`;
+    if (state.path) body += `<div class="source" title="${escapeHtml(state.path)}">${escapeHtml(state.place || state.path)}</div>`;
   }
+  if (!state || !state.theorem) return body;
+  return `<header><span class="theorem">${escapeHtml(state.theorem)}</span>${badge}</header>\n${body}`;
+}
+
+// The page loads once. Later states replace what is inside `main`, so moving the cursor
+// neither flickers nor loses the place in a long list of goals.
+function proofStateHtml(state, settings) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1771,6 +1819,7 @@ function proofStateHtml(state, settings) {
     flex: none; padding: 1px 7px; border-radius: 10px; font-size: 0.78em;
     background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
   }
+  .badge.failed { background: var(--vscode-inputValidation-errorBorder, #f14c4c); color: #fff; }
   .badge.complete { background: var(--vscode-testing-iconPassed, #2ea043); color: #fff; }
   .badge.admitted { background: var(--vscode-editorWarning-foreground, #d19a66); color: #1b1405; }
   .admitted-note { color: var(--vscode-editorWarning-foreground, #d19a66); padding: 10px 2px; line-height: 1.45; }
@@ -1830,6 +1879,7 @@ function proofStateHtml(state, settings) {
   .k-math .k-call { color: var(--vscode-symbolIcon-functionForeground, #dcdcaa); }
   .k-math .k-lit { color: var(--vscode-symbolIcon-booleanForeground, #569cd6); }
   .k-math .k-type { color: var(--vscode-typeForeground, #4ec9b0); }
+  .vscode-light .entry .type, .vscode-light .k-math .k-type { color: var(--vscode-typeForeground, #267f99); }
   .error {
     border-left: 3px solid var(--vscode-inputValidation-errorBorder, #f14c4c);
     background: var(--vscode-inputValidation-errorBackground, #f14c4c22);
@@ -1845,19 +1895,26 @@ function proofStateHtml(state, settings) {
 </style>
 </head>
 <body>
-<header><span class="theorem">${title}</span>${state && state.theorem ? badge : ''}</header>
-${body}
+<main>${proofStateBody(state, settings)}</main>
 <script>
   const api = acquireVsCodeApi();
-  for (const button of document.querySelectorAll('button.case')) {
-    button.addEventListener('click', () => {
-      api.postMessage({
-        type: 'focusCase',
-        line: Number(button.dataset.line),
-        column: Number(button.dataset.column)
-      });
+  const main = document.querySelector('main');
+  const theorem = () => (main.querySelector('.theorem') || {}).textContent;
+  main.addEventListener('click', event => {
+    const button = event.target.closest('button.case');
+    if (!button) return;
+    api.postMessage({
+      type: 'focusCase',
+      line: Number(button.dataset.line),
+      column: Number(button.dataset.column)
     });
-  }
+  });
+  window.addEventListener('message', event => {
+    const before = theorem();
+    main.innerHTML = event.data.body;
+    if (theorem() !== before) window.scrollTo(0, 0);
+  });
+  api.postMessage({ type: 'ready' });
 </script>
 </body>
 </html>`;
@@ -1892,8 +1949,11 @@ class ProofStateView {
   resolveWebviewView(view) {
     this.view = view;
     view.webview.options = { enableScripts: true };
-    this.show(null);
-    view.onDidReceiveMessage?.(message => {
+    view.webview.html = proofStateHtml(null, this.settings());
+    this.body = null;
+    view.webview.onDidReceiveMessage?.(message => {
+      // A page starts empty, also when VS Code shows the hidden panel again.
+      if (message?.type === 'ready' && this.body !== null) this.send();
       if (message?.type !== 'focusCase') return;
       const editor = vscode.window.activeTextEditor;
       if (!editor) return;
@@ -1950,7 +2010,14 @@ class ProofStateView {
 
   show(state) {
     if (!this.view) return;
-    this.view.webview.html = proofStateHtml(state, this.settings());
+    const body = proofStateBody(state, this.settings());
+    if (body === this.body) return;
+    this.body = body;
+    this.send();
+  }
+
+  send() {
+    this.view.webview.postMessage({ body: this.body });
   }
 
   schedule(editor) {
@@ -1973,16 +2040,23 @@ class ProofStateView {
     const text = document.getText();
     const version = document.version;
     const sequence = ++this.sequence;
+    clearTimeout(this.imports);
     const root = this.rootOf(document);
     const sourcePath = document.uri.fsPath || path.join(root, 'untitled.kes');
+    const offset = document.offsetAt(position);
+    const place = `${vscode.workspace.asRelativePath(document.uri)}:${position.line + 1}`;
     try {
       const result = await this.daemonFor(root).goals({
         path: sourcePath,
         text,
-        offset: document.offsetAt(position)
+        offset
       });
       if (!result || result.cancelled || sequence !== this.sequence) return;
       if (document.version !== undefined && document.version !== version) return;
+      // The compiler answers before the proofs of the imports are checked, so ask again.
+      if (result.unproved) {
+        this.imports = setTimeout(() => this.update(vscode.window.activeTextEditor), IMPORTS_PAUSE_MS);
+      }
       if (result.inTheorem === false) {
         this.last.delete(sourcePath);
         this.show(null);
@@ -1991,20 +2065,25 @@ class ProofStateView {
       const hasState = result.theorem && (result.goals.length > 0 || result.complete);
       if (hasState) {
         this.last.set(sourcePath, result);
-        this.show({ ...result, path: sourcePath });
+        this.show({ ...result, path: sourcePath, place });
         return;
       }
+      // Text that does not parse has no theorem. The last state helps only while the
+      // cursor is still in the theorem that it came from.
+      const written = [...text.slice(0, offset).matchAll(/\btheorem\s+([A-Za-z_][\w.]*)/g)].pop();
+      result.theorem = result.theorem || (written ? written[1] : '');
       const previous = this.last.get(sourcePath);
-      if (previous) {
+      if (previous && previous.theorem === result.theorem) {
         this.show({
           ...previous,
           path: sourcePath,
+          place,
           stale: true,
           error: result.error || previous.error
         });
         return;
       }
-      this.show({ ...result, path: sourcePath });
+      this.show({ ...result, path: sourcePath, place });
     } catch (error) {
       if (sequence !== this.sequence) return;
       this.log.appendLine(`Proof state unavailable: ${error.message}`);
@@ -2014,6 +2093,7 @@ class ProofStateView {
 
   dispose() {
     clearTimeout(this.timer);
+    clearTimeout(this.imports);
     for (const entry of this.daemons.values()) entry.daemon.dispose();
     this.daemons.clear();
   }

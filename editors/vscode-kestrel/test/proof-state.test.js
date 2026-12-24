@@ -64,6 +64,12 @@ assert(solved.includes('addZeroR'));
 assert(solved.includes('proved'));
 assert(solved.includes('No goals'));
 
+// A proof can cite imports whose own proofs are still being checked.
+const waiting = proofStateHtml({ theorem: 'addZeroR', goals: [], complete: true, unproved: true });
+assert(waiting.includes('checking imports') && waiting.includes('still being checked'));
+assert(!waiting.includes('badge complete'));
+assert(!solved.includes('still being checked'));
+
 const admitted = proofStateHtml({ theorem: 'sketch', goals: [], complete: true, admitted: true });
 assert(admitted.includes('sorry'));
 assert(admitted.includes('cannot discharge a function requirement'));
@@ -71,6 +77,9 @@ assert(!admitted.includes('badge complete'));
 
 const stale = proofStateHtml({ theorem: 't', goals: [{ variables: [], hypotheses: [], target: 'P' }], complete: false, stale: true });
 assert(stale.includes('Showing the last proof state'));
+
+const broken = proofStateHtml({ theorem: 't', goals: [], complete: true, stale: true, error: 'E_X: no' });
+assert(!broken.includes('proof is complete') && !broken.includes('badge complete') && broken.includes('parse error'));
 
 const branches = proofStateHtml({
   theorem: 'split',
@@ -133,6 +142,44 @@ assert(hostile.includes('&lt;script&gt;'));
 const bare = proofStateHtml({ theorem: 't', goals: [{ variables: [], hypotheses: [], target: 'True' }], complete: false });
 assert(bare.includes('⊢'));
 assert(bare.includes('True'));
+
+// An error without a theorem is still shown, and an empty panel names no theorem.
+const unavailable = proofStateHtml({ theorem: '', goals: [], error: 'The checker is unavailable: gone' });
+assert(unavailable.includes('The checker is unavailable'));
+assert(!unavailable.includes('No theorem here'));
+assert(!empty.includes('<header>'));
+assert(proofStateHtml({ theorem: 't', goals: [], error: 'E_X: no' }).includes('badge failed'));
+
+// The footer shows the short place and keeps the whole path for a hover.
+const placed = proofStateHtml({ theorem: 't', goals: [], complete: true, path: '/work/a/nat.kes', place: 'a/nat.kes:3' });
+assert(placed.includes('title="/work/a/nat.kes">a/nat.kes:3<'));
+
+// The page loads once, takes each state as a message, and a click on a case moves the cursor.
+{
+  const sent = [];
+  let receive = null;
+  const webview = {
+    set html(value) { sent.push('page'); },
+    onDidReceiveMessage: handler => { receive = handler; return { dispose() {} }; },
+    postMessage: message => sent.push(message.body)
+  };
+  const view = new extension.ProofStateView({ subscriptions: [] });
+  view.resolveWebviewView({ webview, visible: true });
+  clearTimeout(view.timer);
+  assert(receive, 'the page can answer');
+  const first = { theorem: 'one', goals: [], complete: true };
+  view.show(first);
+  view.show({ ...first });
+  assert.strictEqual(sent.length, 2, 'an unchanged state is not drawn again');
+  view.show({ theorem: 'two', goals: [], complete: true });
+  assert.strictEqual(sent.filter(item => item === 'page').length, 1, 'the page loads once');
+  receive({ type: 'ready' });
+  assert(sent[sent.length - 1].includes('two'), 'a page that VS Code loads again gets the current state');
+  vscode.window.activeTextEditor = {};
+  receive({ type: 'focusCase', line: 4, column: 9 });
+  assert(vscode.window.activeTextEditor.selection, 'a click on a case moves the cursor');
+  vscode.window.activeTextEditor = undefined;
+}
 
 console.log('kestrel proof-state tests pass');
 

@@ -39,3 +39,9 @@ console.log('kestrel parameter use tests pass');
 
 assert.deepStrictEqual(uses('let A := Array.generate(2, Index => Index + 1)\n'), ['Index', 'Index']);
 assert.deepStrictEqual(uses('function head(X_c : Int) : Int = X_c + 1\n'), ['X_c', 'X_c']);
+
+// A named argument that begins a line has the color of one that follows a comma. An
+// assignment, a comparison and a lambda look alike and are none.
+const names = source => parameters.argumentNames(source).map(token => source.slice(token.start, token.start + token.length));
+assert.deepStrictEqual(names('column(width = 1.0,\n       gap = 2.0, align = 3,\n  children = [\n  a = 1,\n  text("(",\n    size = 4.0)])\n'), ['gap', 'children', 'size']);
+assert.deepStrictEqual(names('run(t => {\n    total = total + 1\n},\n    ok == true,\n    x => x)\nvalue = 3\n'), []);

@@ -52,6 +52,24 @@ test('the argument hint steps aside while an argument is being named', () => {
     .then(help => assert.strictEqual(help.signatures.length, 1));
 });
 
+test('the type that the server names before a dot picks the built-in methods', async () => {
+  const labels = async receiver => {
+    const items = [];
+    items.receiver = receiver;
+    const provider = new extension.KestrelCompletionProvider({ active: () => true, completion: async () => items });
+    const [document, position] = at('call()[0].');
+    const found = await provider.provideCompletionItems(document, position, null, { triggerCharacter: '.' });
+    return found.map(item => item.label);
+  };
+  assert((await labels('String')).includes('split'));
+  assert((await labels('List[Int]')).includes('filter'));
+  assert(!(await labels('Int')).includes('split'));
+  // A result that may be an Error has no members of the value until `?`.
+  const failed = await labels('String or Error');
+  assert.deepStrictEqual(['?', 'mapError', 'withContext'].filter(name => !failed.includes(name)), []);
+  assert(!failed.includes('split'));
+});
+
 test('a member list joins the names the server and the compiler define', async () => {
   const provider = new extension.KestrelCompletionProvider({
     active: () => true,
@@ -78,19 +96,42 @@ test('a compiler function has documentation under its internal name', () => {
 test('argument names come from the server, except where the code already says them', async () => {
   const text = 'run("Button", 480, width = 3, view)';
   const names = ['title', 'width', 'width', 'view'];
-  const offsets = [4, 14, 19, 30];
+  // The server gives the place of each value, also after a name.
+  const offsets = [4, 14, 27, 30];
   const { providers } = loadExtension({});
   const document = documentFor(text);
   providers.inlay.languageServer = {
     active: () => true,
     argumentNames: async () => offsets.map((offset, index) => ({
       position: document.positionAt(offset), name: names[index], count: 4
-    }))
+    })),
+    // As the server's JSON has it.
+    bindingTypes: async () => [{ position: { line: 0, character: 3 }, type: 'Probe' }]
   };
   const hints = await providers.inlay.provideInlayHints(document, {
     start: document.positionAt(0), end: document.positionAt(text.length)
   });
   assert.deepStrictEqual(hints.filter(hint => hint.kind === 2).map(hint => hint.label), ['title =', 'width =']);
+  assert(hints.some(hint => hint.kind === 1 && hint.label === ': Probe'), 'the type the server gives');
+});
+
+test('a very long type is shortened in the hint and whole on hover', async () => {
+  const type = `(${Array(12).fill('List[String]').join(', ')})`;
+  const { providers } = loadExtension({});
+  const document = documentFor('let parts := build()');
+  providers.inlay.languageServer = {
+    active: () => true, argumentNames: async () => [],
+    bindingTypes: async () => [{ position: { line: 0, character: 9 }, type }]
+  };
+  const [hint] = await providers.inlay.provideInlayHints(document, {
+    start: document.positionAt(0), end: document.positionAt(20)
+  });
+  assert.strictEqual(hint.label.length, 62);
+  assert(hint.label.endsWith('…'));
+  assert(hint.tooltip.value.includes(type));
+  // The editor counts the hints of a whole line and drops the rest of them.
+  const defaults = require('../package.json').contributes.configurationDefaults['[kestrel]'];
+  assert.strictEqual(defaults['editor.inlayHints.maximumLength'], 0);
 });
 
 test('an edit to the document does not read its imports again', () => {

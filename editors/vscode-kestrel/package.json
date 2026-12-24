@@ -194,7 +194,8 @@
         "editor.suggest.showTypeParameters": true,
         "editor.suggest.showMethods": true,
         "editor.inlayHints.enabled": "on",
-        "editor.inlayHints.padding": true
+        "editor.inlayHints.padding": true,
+        "editor.inlayHints.maximumLength": 0
       }
     },
     "commands": [
@@ -331,6 +332,7 @@
     "test:live-preview": "node build/test-live-preview.js",
     "test:preview": "node build/test-vscode-preview.js",
     "test:editing": "node build/test-vscode-editing.js",
+    "test:proof": "node build/test-vscode-proof.js",
     "vscode:prepublish": "npm run build"
   },
   "repository": {

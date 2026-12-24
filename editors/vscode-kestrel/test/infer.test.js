@@ -558,3 +558,34 @@ const weekModel = kestrel.parseDocument(weekText);
 const weekTypes = Object.fromEntries(infer.inferredBindings(weekText, weekModel).map(item => [item.name, item.type]));
 assert.deepStrictEqual(weekTypes, { monday: 'Week', tuesday: 'Week', quotient: 'Int', less: 'Int' });
 assert.strictEqual(kestrel.proofScriptAt(weekText, weekText.indexOf('rfl')), true);
+
+// Shapes that real files use. The compiler's own hint for each one is the expected type.
+{
+  const source = `async function identity[T](x : T) : T { x }
+function pairUp[A, B](move a : A, move b : B) : List[(A, B)] = [(a, b)]
+scope {
+    let later := identity("a")
+    let settled := await later
+    print(settled)
+}
+let paired := pairUp(1, "b")
+let below :=
+    paired.length() * 2
+let wide := below > 1 ||
+    below == 7
+let picked := if wide then (if below > 3 then "a" else "b") else "c"
+let empty := if wide then [] else [1]
+let bits := (below >> 1) & 3 | below << 2
+for ((number, text) in paired) { print(number) }
+let unwrapped := match paired.first() { Some(pair) => pair, None => (0, "") }
+let word := "plus"
+let after := word.length()
+`;
+  const model = kestrel.parseDocument(source);
+  const types = Object.fromEntries(infer.inferredBindings(source, model).map(binding => [binding.name, binding.type]));
+  assert.deepStrictEqual(types, {
+    later: 'Task[String]', settled: 'String', paired: 'List[(Int, String)]', below: 'Int', wide: 'Bool',
+    picked: 'String', empty: 'List[Int]', bits: 'Int', number: 'Int', text: 'String',
+    unwrapped: '(Int, String)', word: 'String', after: 'Int'
+  });
+}
