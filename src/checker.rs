@@ -1409,7 +1409,7 @@ struct Checker<'a> {
     static_fields: BTreeMap<(String, String), StaticFieldInfo>,
     /// Calls to `json.encode` and `json.decode`: the call, whether it encodes,
     /// and the value type the traversal works on.
-    json_calls: Vec<(Span, bool, Type)>,
+    json_calls: Vec<JsonCall>,
     /// The value type of each accepted JSON call, by call span.
     json_targets: BTreeMap<Span, Type>,
     /// The `args` builtin calls: the call, which builtin it is, and the record type it reads.
@@ -1431,6 +1431,61 @@ struct Checker<'a> {
     /// Each record pattern, by the span of its `P(...)` node.
     record_patterns: BTreeMap<Span, RecordPattern>,
     pattern_names: BTreeMap<Span, (String, Option<String>)>,
+}
+
+/// The bound of a type parameter whose values have a JSON form, and the type of `json.schema()`.
+const CODABLE: &str = "std.json.Codable";
+const SCHEMA: &str = "std.json.JsonSchema";
+
+/// The type of one `json` builtin, with the JSON type as the parameter `T`. An import of
+/// `std.json` offers these under its alias, so completion and hover list them.
+pub(crate) fn json_builtin_type(name: &str) -> Type {
+    let parameter = |name: &str, ty: Type| Parameter {
+        name: Some(name.into()),
+        ty,
+        default: false,
+        passing: Passing::Borrow,
+    };
+    let (parameters, result) = if name == "schema" {
+        (
+            vec![],
+            Type::applied(SCHEMA, vec![Type::Parameter("T".into())]),
+        )
+    } else if name == "encode" {
+        (
+            vec![parameter("value", Type::Parameter("T".into()))],
+            Type::named("String"),
+        )
+    } else {
+        // `ignoreUnknown` is optional: false refuses a key that no field has.
+        let ignore_unknown = Parameter {
+            name: Some("ignoreUnknown".into()),
+            ty: Type::named("Bool"),
+            default: true,
+            passing: Passing::Borrow,
+        };
+        (
+            vec![parameter("text", Type::named("String")), ignore_unknown],
+            Type::union(Type::Parameter("T".into()), Type::named("Error")),
+        )
+    };
+    let mut function =
+        match Type::function(parameters.iter().map(|p| p.ty.clone()).collect(), result) {
+            Type::Function(function) => function,
+            _ => unreachable!(),
+        };
+    function.parameters = parameters;
+    function.callable = Some(Callable::Builtin(format!("std.json.{name}")));
+    Type::Function(function)
+}
+
+/// A `json.encode`, `json.decode` or `json.schema` call, checked once the file's inference settles.
+struct JsonCall {
+    span: Span,
+    name: &'static str,
+    ty: Type,
+    /// The type parameters that `json.Codable` bounds where the call is written.
+    codable: BTreeSet<String>,
 }
 
 impl<'a> Checker<'a> {
@@ -7477,6 +7532,11 @@ impl Checker<'_> {
         // Set and closures that change nothing (REVIEW2 section 4).
         if trait_name == "Copy" && wanted.is_empty() && crate::types::plain_copy(&ty) {
             return Some(plain);
+        }
+        // `T : json.Codable` accepts the types that json.encode and json.decode take.
+        if trait_name == CODABLE {
+            let form = self.json_form(&ty, false, &self.codable_parameters(), &mut BTreeSet::new());
+            return (wanted.is_empty() && form.is_ok()).then_some(plain);
         }
         // A tensor prints its entries, so it satisfies Text.
         if trait_name == "Text" && wanted.is_empty() && crate::types::is_tensor(&ty) {
@@ -14430,28 +14490,6 @@ impl Checker<'_> {
         plain
     }
 
-    /// Whether this imported namespace is the `std.json` module. An import stores
-    /// each member as `alias.name`, so the module shows through its declarations.
-    fn json_namespace(&self, namespace: &str) -> bool {
-        let prefix = format!("{namespace}.");
-        self.environment.values.iter().any(|(name, symbol)| {
-            name.starts_with(&prefix)
-                && match &symbol.ty {
-                    Type::Function(function) => matches!(
-                        &function.callable,
-                        Some(Callable::Declaration { id, .. }) if id.file == "std.json"
-                    ),
-                    Type::Overloaded(functions) => functions.iter().any(|function| {
-                        matches!(
-                            &function.callable,
-                            Some(Callable::Declaration { id, .. }) if id.file == "std.json"
-                        )
-                    }),
-                    _ => false,
-                }
-        })
-    }
-
     /// `json.encode` and `json.decode` are compiler builtins: the compiler writes
     /// their bodies from the value's static type, which no Kestrel declaration can
     /// express. `decode` takes its target type from the expected type.
@@ -14461,42 +14499,11 @@ impl Checker<'_> {
                 node,
                 "E_JSON_CALL",
                 format!("json.{name} is written by the compiler and must be called directly."),
-                "Call it as json.encode(value) or json.decode(text).",
+                "Call it as json.encode(value), json.decode(text) or json.schema().",
             );
             return Type::Invalid;
         }
-        let parameter = |name: &str, ty: Type| Parameter {
-            name: Some(name.into()),
-            ty,
-            default: false,
-            passing: Passing::Borrow,
-        };
-        let (parameters, result) = if name == "encode" {
-            (
-                vec![parameter("value", Type::Parameter("T".into()))],
-                Type::named("String"),
-            )
-        } else {
-            // `ignoreUnknown` is optional: false refuses a key that no field has.
-            let ignore_unknown = Parameter {
-                name: Some("ignoreUnknown".into()),
-                ty: Type::named("Bool"),
-                default: true,
-                passing: Passing::Borrow,
-            };
-            (
-                vec![parameter("text", Type::named("String")), ignore_unknown],
-                Type::union(Type::Parameter("T".into()), Type::named("Error")),
-            )
-        };
-        let mut function =
-            match Type::function(parameters.iter().map(|p| p.ty.clone()).collect(), result) {
-                Type::Function(function) => function,
-                _ => unreachable!(),
-            };
-        function.parameters = parameters;
-        function.callable = Some(Callable::Builtin(format!("std.json.{name}")));
-        Type::Function(function)
+        json_builtin_type(name)
     }
 
     /// Records the value type of a `json.encode` or `json.decode` call. It is
@@ -14505,12 +14512,15 @@ impl Checker<'_> {
         let Some(call) = self.resolved_calls.get(&node.span) else {
             return;
         };
-        let (encode, ty) = match &call.target {
+        let (name, ty) = match &call.target {
             Callable::Builtin(name) if name == "std.json.encode" => {
-                (true, call.type_arguments.get("T").cloned())
+                ("encode", call.type_arguments.get("T").cloned())
             }
             Callable::Builtin(name) if name == "std.json.decode" => {
-                (false, call.type_arguments.get("T").cloned())
+                ("decode", call.type_arguments.get("T").cloned())
+            }
+            Callable::Builtin(name) if name == "std.json.schema" => {
+                ("schema", call.type_arguments.get("T").cloned())
             }
             // A hot-reload call keeps the fields of its state that have a JSON form, so it is
             // checked field by field in `finish_hot_calls` rather than as a whole.
@@ -14525,8 +14535,21 @@ impl Checker<'_> {
             }
             _ => return,
         };
-        self.json_calls
-            .push((node.span, encode, ty.unwrap_or(Type::Invalid)));
+        self.json_calls.push(JsonCall {
+            span: node.span,
+            name,
+            ty: ty.unwrap_or(Type::Invalid),
+            codable: self.codable_parameters(),
+        });
+    }
+
+    /// The type parameters in scope that are bound by `json.Codable`.
+    fn codable_parameters(&self) -> BTreeSet<String> {
+        self.bounds
+            .iter()
+            .filter(|(_, bounds)| self.expanded_traits(bounds).contains(&Type::named(CODABLE)))
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// `fs.resource(path)` is a compile-time checked file. Its argument must be a
@@ -14605,37 +14628,41 @@ impl Checker<'_> {
     /// Rejects a JSON call whose value type has no JSON form, and keeps the target
     /// type for lowering. A record with a class field is refused here too.
     fn finish_json(&mut self) {
-        for (span, encode, ty) in std::mem::take(&mut self.json_calls) {
+        for call in std::mem::take(&mut self.json_calls) {
+            let JsonCall {
+                span,
+                name,
+                ty,
+                codable,
+            } = call;
             let ty = self.inference.resolve(&ty);
             if ty == Type::Invalid {
                 continue;
             }
-            let unknown = type_is_open(&ty);
-            if unknown {
-                let name = if encode { "encode" } else { "decode" };
+            if type_is_open(&ty) {
                 self.diagnostics.push(
                     Diagnostic::new(
                         "E_JSON_TARGET",
                         format!("json.{name} needs a concrete type, and this one is not known yet."),
                         span,
                     )
-                    .with_hint(if encode {
-                        "Annotate the value, for example `let n : Int := 1`."
-                    } else {
-                        "Annotate the result, for example `let p : Point or Error := json.decode(text)`."
+                    .with_hint(match name {
+                        "encode" => "Annotate the value, for example `let n : Int := 1`.",
+                        "schema" => "Annotate the result, for example `let s : JsonSchema[Point] := json.schema()`.",
+                        _ => "Annotate the result, for example `let p : Point or Error := json.decode(text)`.",
                     }),
                 );
                 continue;
             }
-            if let Err(reason) = self.json_form(&ty, encode, &mut BTreeSet::new()) {
-                let name = if encode { "encode" } else { "decode" };
+            let form = self.json_form(&ty, name == "encode", &codable, &mut BTreeSet::new());
+            if let Err(reason) = form {
                 self.diagnostics.push(
                     Diagnostic::new(
                         "E_JSON_TYPE",
                         format!("json.{name} does not support {reason}."),
                         span,
                     )
-                    .with_hint("Supported: Int, Nat, double, Bool, String, Option, List, Set, a Map with String keys, tuples, and records and enums of these."),
+                    .with_hint("Supported: Int, Nat, double, Bool, String, Option, List, Set, a Map with String keys, tuples, records and enums of these, and a type parameter with the bound json.Codable."),
                 );
                 continue;
             }
@@ -14673,7 +14700,7 @@ impl Checker<'_> {
                 .into_iter()
                 .map(|(field, field_ty)| {
                     let reason = self
-                        .json_form(&field_ty, !restores, &mut BTreeSet::new())
+                        .json_form(&field_ty, !restores, &BTreeSet::new(), &mut BTreeSet::new())
                         .err();
                     (field, reason)
                 })
@@ -14732,17 +14759,18 @@ impl Checker<'_> {
         &self,
         ty: &Type,
         encode: bool,
+        codable: &BTreeSet<String>,
         seen: &mut BTreeSet<String>,
     ) -> std::result::Result<(), String> {
         match ty {
             Type::Named(name, args) => match name.as_str() {
                 "Int" | "Nat" | "double" | "Bool" | "String" if args.is_empty() => Ok(()),
                 "Option" | "List" | "Set" if args.len() == 1 => {
-                    self.json_form(&args[0], encode, seen)
+                    self.json_form(&args[0], encode, codable, seen)
                 }
                 // A hot build also keeps an Array, which a normal program's JSON refuses.
                 "Array" if args.len() == 1 && crate::hot::enabled() => {
-                    self.json_form(&args[0], encode, seen)
+                    self.json_form(&args[0], encode, codable, seen)
                 }
                 "Map" if args.len() == 2 => {
                     if args[0] != Type::named("String") {
@@ -14750,13 +14778,13 @@ impl Checker<'_> {
                             "`{ty}`, because a Map becomes an object only with String keys"
                         ));
                     }
-                    self.json_form(&args[1], encode, seen)
+                    self.json_form(&args[1], encode, codable, seen)
                 }
-                _ => self.json_named(ty, name, args, encode, seen),
+                _ => self.json_named(ty, name, args, encode, codable, seen),
             },
             Type::Tuple(parts) => {
                 for part in parts {
-                    self.json_form(part, encode, seen)?;
+                    self.json_form(part, encode, codable, seen)?;
                 }
                 Ok(())
             }
@@ -14764,11 +14792,13 @@ impl Checker<'_> {
                 if !encode {
                     return Err(format!("`{ty}`"));
                 }
-                self.json_form(inner, encode, seen)
+                self.json_form(inner, encode, codable, seen)
             }
-            Type::Parameter(_) | Type::Rigid(_) | Type::Variable(_) => {
-                Err("a type that is not known yet".into())
-            }
+            Type::Parameter(name) | Type::Rigid(name) if codable.contains(name) => Ok(()),
+            Type::Parameter(name) | Type::Rigid(name) => Err(format!(
+                "`{name}`, which can be any type here; write `[{name} : json.Codable]`"
+            )),
+            Type::Variable(_) => Err("a type that is not known yet".into()),
             Type::Function(_) | Type::Overloaded(_) => Err("a function value".into()),
             other => Err(format!("`{other}`")),
         }
@@ -14780,6 +14810,7 @@ impl Checker<'_> {
         name: &str,
         args: &[Type],
         encode: bool,
+        codable: &BTreeSet<String>,
         seen: &mut BTreeSet<String>,
     ) -> std::result::Result<(), String> {
         if !seen.insert(ty.to_string()) {
@@ -14802,13 +14833,23 @@ impl Checker<'_> {
         if definition.kind == K::Enum {
             for variant in &definition.variants {
                 for field in &variant.fields {
-                    self.json_form(&field.replace_parameters(&substitutions), encode, seen)?;
+                    self.json_form(
+                        &field.replace_parameters(&substitutions),
+                        encode,
+                        codable,
+                        seen,
+                    )?;
                 }
             }
             return Ok(());
         }
         for field in definition.fields.values() {
-            self.json_form(&field.replace_parameters(&substitutions), encode, seen)?;
+            self.json_form(
+                &field.replace_parameters(&substitutions),
+                encode,
+                codable,
+                seen,
+            )?;
         }
         Ok(())
     }
@@ -14901,19 +14942,22 @@ impl Checker<'_> {
         let receiver = self.inference.resolve(&receiver);
         if let Type::Namespace(namespace) = &receiver {
             let qualified = format!("{namespace}.{name}");
-            // The args builtins are listed under the alias for completion, but a use of one
-            // must still be a direct call, so they are checked before the lookup.
-            if matches!(name.as_str(), "read" | "decode" | "help") && self.args_namespace(namespace)
+            // The compiler writes the body of these, so each use must be a direct call.
+            if let Some(Type::Function(function)) =
+                self.environment.values.get(&qualified).map(|v| &v.ty)
+                && let Some(Callable::Builtin(builtin)) = &function.callable
             {
-                return self.args_member(node, &name);
+                if builtin.starts_with("std.args.") {
+                    return self.args_member(node, &name);
+                }
+                if builtin.starts_with("std.json.") {
+                    return self.json_member(node, &name);
+                }
             }
             if self.environment.values.contains_key(&qualified)
                 || self.environment.names.contains_key(&qualified)
             {
                 return self.lookup(node, &qualified, self.member_expected.clone().as_ref());
-            }
-            if matches!(name.as_str(), "encode" | "decode") && self.json_namespace(namespace) {
-                return self.json_member(node, &name);
             }
             self.error(
                 node,

@@ -22,6 +22,9 @@ bumps the minor number.
   The compiler looks for a number that gets smaller at each call. When it finds none, write
   the number: `function gcd(a : Nat, b : Nat) : Nat decreases b = ...`. `rw [gcd]` replaces a
   call by the function's body, and `simp [gcd]` does so where the facts decide its tests.
+- Library code can read and write its caller's types as JSON. `T : json.Codable` accepts every
+  type with a JSON form, and `json.schema()` gives the JSON Schema of a type, with its `///`
+  text as descriptions.
 - A trait can state laws. `theorem assoc(a b c : Self) : (a * b) * c = a * (b * c)` inside a
   trait has no proof, and each class with the trait proves it. A theorem about every
   `M : Monoid` can use the laws, and then holds for each class. `algebra` uses them too.

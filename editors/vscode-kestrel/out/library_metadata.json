@@ -698,6 +698,30 @@
       "documentation": ""
     },
     {
+      "name": "Codable",
+      "type": true,
+      "module": "std.json",
+      "gated": true,
+      "signature": "trait Codable",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "JsonSchema",
+      "type": true,
+      "module": "std.json",
+      "gated": true,
+      "signature": "record JsonSchema[T]",
+      "fields": [
+        {
+          "name": "text",
+          "type": "String"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "fileName",
       "signature": "std.path.fileName(path : String) : String",
       "parameters": [
@@ -17076,6 +17100,64 @@
       "documentation": ""
     },
     {
+      "module": "std.json",
+      "name": "encode",
+      "gated": true,
+      "parameters": [
+        "value : T"
+      ],
+      "signature": "std.json.encode(value : T) : String",
+      "documentation": ""
+    },
+    {
+      "module": "std.json",
+      "name": "decode",
+      "gated": true,
+      "parameters": [
+        "text : String",
+        "ignoreUnknown : Bool = false"
+      ],
+      "signature": "std.json.decode(text : String, ignoreUnknown : Bool = false) : T or Error",
+      "documentation": ""
+    },
+    {
+      "module": "std.json",
+      "name": "schema",
+      "gated": true,
+      "parameters": [],
+      "signature": "std.json.schema() : JsonSchema[T]",
+      "documentation": ""
+    },
+    {
+      "module": "std.args",
+      "name": "read",
+      "gated": true,
+      "parameters": [],
+      "signature": "std.args.read() : T or Error with Effects",
+      "documentation": ""
+    },
+    {
+      "module": "std.args",
+      "name": "decode",
+      "gated": true,
+      "parameters": [
+        "words : List[String]"
+      ],
+      "signature": "std.args.decode(words : List[String]) : T or Error",
+      "documentation": ""
+    },
+    {
+      "module": "std.args",
+      "name": "help",
+      "gated": true,
+      "parameters": [
+        "value : T",
+        "program : String = \"\""
+      ],
+      "signature": "std.args.help(value : T, program : String = \"\") : String",
+      "documentation": ""
+    },
+    {
       "receiver": "String",
       "name": "slice",
       "parameters": [
@@ -17372,9 +17454,14 @@
     {
       "path": "std.json",
       "names": [
+        "Codable",
         "Json",
+        "JsonSchema",
+        "decode",
+        "encode",
         "parse",
         "pretty",
+        "schema",
         "stringify"
       ]
     },
@@ -17413,7 +17500,10 @@
       "path": "std.args",
       "names": [
         "Parsed",
-        "parse"
+        "decode",
+        "help",
+        "parse",
+        "read"
       ]
     },
     {

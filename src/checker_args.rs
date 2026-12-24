@@ -297,27 +297,6 @@ pub(crate) fn args_builtin_type(name: &str) -> Type {
 }
 
 impl Checker<'_> {
-    /// Whether this imported namespace is the `std.args` module, found through its exports.
-    fn args_namespace(&self, namespace: &str) -> bool {
-        let prefix = format!("{namespace}.");
-        self.environment.values.iter().any(|(name, symbol)| {
-            name.starts_with(&prefix)
-                && match &symbol.ty {
-                    Type::Function(function) => matches!(
-                        &function.callable,
-                        Some(Callable::Declaration { id, .. }) if id.file == "std.args"
-                    ),
-                    Type::Overloaded(functions) => functions.iter().any(|function| {
-                        matches!(
-                            &function.callable,
-                            Some(Callable::Declaration { id, .. }) if id.file == "std.args"
-                        )
-                    }),
-                    _ => false,
-                }
-        })
-    }
-
     /// `args.read`, `args.decode` and `args.help` are compiler builtins, like the JSON codec.
     /// Their bodies come from the record's fields, which no Kestrel declaration can express.
     fn args_member(&mut self, node: &Node, name: &str) -> Type {

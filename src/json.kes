@@ -15,6 +15,13 @@ public enum Json {
     JObject(List[(String, Json)])
 }
 
+/// The types with a JSON form: Int, Nat, double, Bool, String, Option, List, Set, a Map with String
+/// keys, tuples, and records and enums of these. Such a type has it without a declaration.
+public trait Codable {}
+
+/// The JSON Schema (2020-12) of the values of `T`, as `json.schema()` returns it.
+public record JsonSchema[T](text : String)
+
 class JsonReader {
     public final text : String
     public var at : Int

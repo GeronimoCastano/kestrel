@@ -513,3 +513,135 @@ print(json.encode(whole?))
         "JObject([(q, JArray([JNumber(1.0), JNull]))])\n{\"kind\":\"a\",\"data\":{\"q\":[1,null]},\"extra\":null,\"many\":[1,\"b\",{\"c\":true}]}\n[1]\n"
     );
 }
+
+#[test]
+fn a_generic_function_reads_and_writes_the_type_its_caller_picks() {
+    assert_eq!(
+        stdout(
+            r#"
+import std.json
+
+record Point(x : Int, y : Int = 7)
+enum Shape { Dot, Circle(double) }
+
+function read[T : json.Codable](text : String) : T or Error = json.decode(text)
+function write[T : json.Codable](value : T) : String = json.encode(value)
+function again[T : json.Codable](value : T) : T or Error = read(json.encode(value))
+class Shelf[T : json.Codable] {
+    var items : List[T] = []
+    public mut function load(text : String) : void or Error { this.items = read(text)? }
+    public function text() : String = json.encode(this.items)
+}
+
+let p : Point or Error := read("{\"x\":1}")
+print(write(p?))
+print(write(again(Shape.Circle(1.5))?))
+let shelf := Shelf[(Int, String)]()
+shelf.load("[[1,\"a\"]]")?
+print(shelf.text())
+"#
+        ),
+        "{\"x\":1,\"y\":7}\n{\"Circle\":[1.5]}\n[[1,\"a\"]]\n"
+    );
+}
+
+#[test]
+fn codable_refuses_types_without_a_json_form() {
+    let bound = "import std.json\nclass Door { public var n : Int = 1; new() {} }\nfunction write[T : json.Codable](value : T) : String = json.encode(value)\n";
+    for value in ["Door()", "(n : Int) => n", "[Door()]", "Map(1 => 2)"] {
+        refuses(&format!("{bound}print(write({value}))"), "E_TRAIT_BOUND");
+    }
+    let messages = refuses(
+        "import std.json\nfunction read[T](text : String) : T or Error = json.decode(text)",
+        "E_JSON_TYPE",
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("[T : json.Codable]")),
+        "{messages:#?}"
+    );
+    refuses(
+        "import std.json\nfunction read[T](text : String) : JsonSchema[T] = json.schema()",
+        "E_JSON_TYPE",
+    );
+    refuses("import std.json\nlet s := json.schema()", "E_JSON_TARGET");
+}
+
+#[test]
+fn a_schema_says_what_decode_accepts() {
+    let text = stdout(
+        r#"
+import std.json
+
+/// Where to look.
+record Place(
+    /// Its name, such as "Berlin".
+    city : String,
+    radius : double = 5.0,
+    kind : Kind = Kind.Town,
+    note : Option[String],
+)
+/// What sort of place.
+enum Kind { Town, Village, Other(String) }
+record Tree(name : String, children : List[Tree] = [])
+record Mixed(a : (Int, Nat), b : Set[Bool], c : Map[String, Int], d : json.Json)
+
+let place : JsonSchema[Place] := json.schema()
+print(place.text)
+let tree : JsonSchema[List[Tree]] := json.schema()
+print(tree.text)
+let mixed : JsonSchema[Mixed] := json.schema()
+print(mixed.text)
+"#,
+    );
+    let mut schemas = text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+    assert_eq!(
+        schemas.next().unwrap(),
+        serde_json::json!({
+            "description": "Where to look.",
+            "type": "object",
+            "properties": {
+                "city": {"description": "Its name, such as \"Berlin\".", "type": "string"},
+                "radius": {"default": 5.0, "type": "number"},
+                "kind": {
+                    "description": "What sort of place.",
+                    "default": "Town",
+                    "anyOf": [
+                        {"type": "string", "enum": ["Town", "Village"]},
+                        {
+                            "type": "object",
+                            "properties": {"Other": {
+                                "type": "array",
+                                "prefixItems": [{"type": "string"}],
+                                "minItems": 1,
+                                "maxItems": 1
+                            }},
+                            "required": ["Other"],
+                            "additionalProperties": false
+                        }
+                    ]
+                },
+                "note": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+            },
+            "required": ["city"],
+            "additionalProperties": false
+        })
+    );
+    let tree = schemas.next().unwrap();
+    assert_eq!(tree["items"]["$ref"], "#/$defs/Tree");
+    assert_eq!(
+        tree["$defs"]["Tree"]["properties"]["children"]["items"]["$ref"],
+        "#/$defs/Tree"
+    );
+    let mixed = schemas.next().unwrap();
+    assert_eq!(mixed["properties"]["a"]["prefixItems"][1]["minimum"], 0);
+    assert_eq!(mixed["properties"]["b"]["uniqueItems"], true);
+    assert_eq!(
+        mixed["properties"]["c"]["additionalProperties"]["type"],
+        "integer"
+    );
+    assert_eq!(mixed["properties"]["d"], serde_json::json!({}));
+}

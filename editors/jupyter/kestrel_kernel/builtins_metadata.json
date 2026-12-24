@@ -27,7 +27,13 @@
         "z2PlusZeroL",
         "z2PlusNeg",
         "z2TimesAssoc",
-        "z2Distrib"
+        "z2Distrib",
+        "CommutativeRing",
+        "Field",
+        "Numeric",
+        "OrderedField",
+        "VectorSpace",
+        "sqrt"
       ]
     },
     {
@@ -615,9 +621,14 @@
     {
       "path": "std.json",
       "names": [
+        "Codable",
         "Json",
+        "JsonSchema",
+        "decode",
+        "encode",
         "parse",
         "pretty",
+        "schema",
         "stringify"
       ]
     },
@@ -656,7 +667,10 @@
       "path": "std.args",
       "names": [
         "Parsed",
-        "parse"
+        "decode",
+        "help",
+        "parse",
+        "read"
       ]
     },
     {
@@ -667,6 +681,39 @@
         "degrees",
         "duration",
         "radians"
+      ]
+    },
+    {
+      "path": "std.rat",
+      "names": [
+        "Fraction"
+      ]
+    },
+    {
+      "path": "std.real",
+      "names": [
+        "archimedes",
+        "boundedMultiples",
+        "boundsAbove",
+        "complete",
+        "floorExists",
+        "leastBound",
+        "piAbove",
+        "piAtMost",
+        "piBound",
+        "piOnly",
+        "piSeries",
+        "piSum",
+        "piTerm",
+        "quotientPositive",
+        "quotientTimes",
+        "ratAdd",
+        "ratAtMost",
+        "ratTimes",
+        "ratWhole",
+        "rootExists",
+        "rootOnly",
+        "rootSquare"
       ]
     },
     {
@@ -695,6 +742,23 @@
         "grad",
         "gradient",
         "jacobian"
+      ]
+    },
+    {
+      "path": "std.list",
+      "names": [
+        "dropNone",
+        "filterJoined",
+        "joinedAgain",
+        "joinedNone",
+        "lengthJoined",
+        "lengthMapped",
+        "lengthPositive",
+        "mapJoined",
+        "sumJoined",
+        "takeNext",
+        "takeNone",
+        "takeWhole"
       ]
     },
     {
@@ -966,6 +1030,20 @@
       "signature": "PI : double",
       "parameters": [],
       "documentation": "The ratio of a circle’s circumference to its diameter.",
+      "module": "std.math"
+    },
+    {
+      "name": "π",
+      "signature": "π : double",
+      "parameters": [],
+      "documentation": "The ratio of a circle’s circumference to its diameter. In a proof, or in a function of a Numeric type, it has the type of the numbers beside it.",
+      "module": "std.math"
+    },
+    {
+      "name": "pi",
+      "signature": "pi : double",
+      "parameters": [],
+      "documentation": "The same constant as π.",
       "module": "std.math"
     },
     {
@@ -2827,6 +2905,53 @@
       "module": "std.kesplot"
     },
     {
+      "name": "boundsAbove",
+      "signature": "std.real.boundsAbove(s : Real -> Prop, b : Real) : Prop",
+      "parameters": [
+        "s : Real -> Prop",
+        "b : Real"
+      ],
+      "documentation": "",
+      "module": "std.real"
+    },
+    {
+      "name": "leastBound",
+      "signature": "std.real.leastBound(s : Real -> Prop, b : Real) : Prop",
+      "parameters": [
+        "s : Real -> Prop",
+        "b : Real"
+      ],
+      "documentation": "",
+      "module": "std.real"
+    },
+    {
+      "name": "piTerm",
+      "signature": "std.real.piTerm(k : Nat) : Real",
+      "parameters": [
+        "k : Nat"
+      ],
+      "documentation": "",
+      "module": "std.real"
+    },
+    {
+      "name": "piSum",
+      "signature": "std.real.piSum(n : Nat) : Real",
+      "parameters": [
+        "n : Nat"
+      ],
+      "documentation": "",
+      "module": "std.real"
+    },
+    {
+      "name": "piBound",
+      "signature": "std.real.piBound(b : Real) : Prop",
+      "parameters": [
+        "b : Real"
+      ],
+      "documentation": "",
+      "module": "std.real"
+    },
+    {
       "name": "z2Plus",
       "signature": "std.algebra.z2Plus(a : Z2, b : Z2) : Z2",
       "parameters": [
@@ -2851,6 +2976,15 @@
       "parameters": [
         "a : Z2",
         "b : Z2"
+      ],
+      "documentation": "",
+      "module": "std.algebra"
+    },
+    {
+      "name": "sqrt",
+      "signature": "std.algebra.sqrt[T : Numeric](x : T) : T",
+      "parameters": [
+        "x : T"
       ],
       "documentation": "",
       "module": "std.algebra"
@@ -3795,6 +3929,58 @@
       ],
       "documentation": "",
       "module": "std.test"
+    },
+    {
+      "name": "encode",
+      "signature": "std.json.encode(value : T) : String",
+      "parameters": [
+        "value : T"
+      ],
+      "documentation": "",
+      "module": "std.json"
+    },
+    {
+      "name": "decode",
+      "signature": "std.json.decode(text : String, ignoreUnknown : Bool = false) : T or Error",
+      "parameters": [
+        "text : String",
+        "ignoreUnknown : Bool = false"
+      ],
+      "documentation": "",
+      "module": "std.json"
+    },
+    {
+      "name": "schema",
+      "signature": "std.json.schema() : JsonSchema[T]",
+      "parameters": [],
+      "documentation": "",
+      "module": "std.json"
+    },
+    {
+      "name": "read",
+      "signature": "std.args.read() : T or Error with Effects",
+      "parameters": [],
+      "documentation": "",
+      "module": "std.args"
+    },
+    {
+      "name": "decode",
+      "signature": "std.args.decode(words : List[String]) : T or Error",
+      "parameters": [
+        "words : List[String]"
+      ],
+      "documentation": "",
+      "module": "std.args"
+    },
+    {
+      "name": "help",
+      "signature": "std.args.help(value : T, program : String = \"\") : String",
+      "parameters": [
+        "value : T",
+        "program : String = \"\""
+      ],
+      "documentation": "",
+      "module": "std.args"
     }
   ],
   "constructors": {
@@ -8295,6 +8481,58 @@
         "module": "std.kesplot"
       }
     ],
+    "Rat": [
+      {
+        "name": "normal",
+        "receiver": "",
+        "signature": "Rat.normal(a : Fraction) : Option[Fraction]",
+        "parameters": [
+          "a : Fraction"
+        ],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "fromInt",
+        "receiver": "",
+        "signature": "Rat.fromInt(n : Int) : Rat",
+        "parameters": [
+          "n : Int"
+        ],
+        "documentation": "",
+        "module": "std.rat"
+      }
+    ],
+    "Real": [
+      {
+        "name": "fromInt",
+        "receiver": "",
+        "signature": "Real.fromInt(n : Int) : Real",
+        "parameters": [
+          "n : Int"
+        ],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "fromRat",
+        "receiver": "",
+        "signature": "Real.fromRat(x : Rat) : Real",
+        "parameters": [
+          "x : Rat"
+        ],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "pi",
+        "receiver": "",
+        "signature": "Real.pi() : Real",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.real"
+      }
+    ],
     "Tokenizer": [
       {
         "name": "train",
@@ -9218,6 +9456,25 @@
         "module": ""
       },
       {
+        "name": "reversed",
+        "receiver": "List[T]",
+        "signature": "List[T].reversed() : List[T]",
+        "parameters": [],
+        "documentation": "A new List with the items in the opposite order.",
+        "module": ""
+      },
+      {
+        "name": "slice",
+        "receiver": "List[T]",
+        "signature": "List[T].slice(start : Int, end : Int) : List[T]",
+        "parameters": [
+          "start : Int",
+          "end : Int"
+        ],
+        "documentation": "The items from start up to but not including end, the same as `xs[start:end]`.",
+        "module": ""
+      },
+      {
         "name": "sorted",
         "receiver": "List[T]",
         "signature": "List[T].sorted() : List[T]",
@@ -10087,6 +10344,16 @@
         "module": ""
       },
       {
+        "name": "remove",
+        "receiver": "Map[K, V]",
+        "signature": "Map[K, V].remove(key : K) : Map[K, V]",
+        "parameters": [
+          "key : K"
+        ],
+        "documentation": "A new map without the key.",
+        "module": ""
+      },
+      {
         "name": "get",
         "receiver": "Map[K, V]",
         "signature": "Map[K, V].get(key : K, default : V) : V",
@@ -10480,6 +10747,26 @@
         "module": ""
       },
       {
+        "name": "minBy",
+        "receiver": "Iterable[T]",
+        "signature": "Iterable[T].minBy(key : (T) -> K) : Option[T]",
+        "parameters": [
+          "key : (T) -> K"
+        ],
+        "documentation": "The item with the smallest key, or None when there is none. The key must be Comparable, and the first such item wins a tie.",
+        "module": ""
+      },
+      {
+        "name": "maxBy",
+        "receiver": "Iterable[T]",
+        "signature": "Iterable[T].maxBy(key : (T) -> K) : Option[T]",
+        "parameters": [
+          "key : (T) -> K"
+        ],
+        "documentation": "The item with the largest key, or None when there is none. The key must be Comparable, and the first such item wins a tie.",
+        "module": ""
+      },
+      {
         "name": "fold",
         "receiver": "Iterable[T]",
         "signature": "Iterable[T].fold(initial : R, step : (R, T) -> R) : R",
@@ -10685,6 +10972,79 @@
         "module": ""
       },
       {
+        "name": "clamp",
+        "receiver": "Int",
+        "signature": "Int.clamp(low : Int, high : Int) : Int",
+        "parameters": [
+          "low : Int",
+          "high : Int"
+        ],
+        "documentation": "The nearest value from low through high.",
+        "module": ""
+      },
+      {
+        "name": "sign",
+        "receiver": "Int",
+        "signature": "Int.sign() : Int",
+        "parameters": [],
+        "documentation": "-1 for a negative number, 0 for zero and 1 for a positive number.",
+        "module": ""
+      },
+      {
+        "name": "gcd",
+        "receiver": "Int",
+        "signature": "Int.gcd(other : Int) : Int",
+        "parameters": [
+          "other : Int"
+        ],
+        "documentation": "The greatest common divisor, never negative.",
+        "module": ""
+      },
+      {
+        "name": "lcm",
+        "receiver": "Int",
+        "signature": "Int.lcm(other : Int) : Int",
+        "parameters": [
+          "other : Int"
+        ],
+        "documentation": "The least common multiple.",
+        "module": ""
+      },
+      {
+        "name": "mod",
+        "receiver": "Int",
+        "signature": "Int.mod(divisor : Int) : Int",
+        "parameters": [
+          "divisor : Int"
+        ],
+        "documentation": "The remainder with the sign of the divisor: `(-7).mod(3)` is 2, while `-7 % 3` is -1.",
+        "module": ""
+      },
+      {
+        "name": "isqrt",
+        "receiver": "Int",
+        "signature": "Int.isqrt() : Int",
+        "parameters": [],
+        "documentation": "The square root, rounded down to an Int.",
+        "module": ""
+      },
+      {
+        "name": "isPrime",
+        "receiver": "Int",
+        "signature": "Int.isPrime() : Bool",
+        "parameters": [],
+        "documentation": "Whether the number is prime.",
+        "module": ""
+      },
+      {
+        "name": "chr",
+        "receiver": "Int",
+        "signature": "Int.chr() : String",
+        "parameters": [],
+        "documentation": "The character with this Unicode code point.",
+        "module": ""
+      },
+      {
         "name": "toDouble",
         "receiver": "Int",
         "signature": "Int.toDouble() : double",
@@ -10738,6 +11098,42 @@
           "value : Int"
         ],
         "documentation": "Division that reports a zero divisor or overflow.",
+        "module": ""
+      }
+    ],
+    "BigInt": [
+      {
+        "name": "abs",
+        "receiver": "BigInt",
+        "signature": "BigInt.abs() : BigInt",
+        "parameters": [],
+        "documentation": "The absolute value.",
+        "module": ""
+      },
+      {
+        "name": "checkedToInt",
+        "receiver": "BigInt",
+        "signature": "BigInt.checkedToInt() : Int or Error",
+        "parameters": [],
+        "documentation": "Converts a BigInt to Int when it fits.",
+        "module": ""
+      },
+      {
+        "name": "checkedToDouble",
+        "receiver": "BigInt",
+        "signature": "BigInt.checkedToDouble() : double or Error",
+        "parameters": [],
+        "documentation": "Converts a BigInt to a finite double when it fits.",
+        "module": ""
+      },
+      {
+        "name": "checkedDivide",
+        "receiver": "BigInt",
+        "signature": "BigInt.checkedDivide(value : BigInt) : BigInt or Error",
+        "parameters": [
+          "value : BigInt"
+        ],
+        "documentation": "Division that reports a zero divisor.",
         "module": ""
       }
     ],
@@ -10818,6 +11214,77 @@
         "signature": "double.isFinite() : Bool",
         "parameters": [],
         "documentation": "Whether the number is neither infinite nor NaN.",
+        "module": ""
+      },
+      {
+        "name": "toReal",
+        "receiver": "double",
+        "signature": "double.toReal() : Real",
+        "parameters": [],
+        "documentation": "In a proof, the exact number that a finite double holds.",
+        "module": "std.real"
+      },
+      {
+        "name": "clamp",
+        "receiver": "double",
+        "signature": "double.clamp(low : double, high : double) : double",
+        "parameters": [
+          "low : double",
+          "high : double"
+        ],
+        "documentation": "The nearest value from low through high.",
+        "module": ""
+      },
+      {
+        "name": "sign",
+        "receiver": "double",
+        "signature": "double.sign() : double",
+        "parameters": [],
+        "documentation": "-1.0 for a negative number and 1.0 for a positive number.",
+        "module": ""
+      },
+      {
+        "name": "trunc",
+        "receiver": "double",
+        "signature": "double.trunc() : double",
+        "parameters": [],
+        "documentation": "The number without its fraction, rounded towards zero.",
+        "module": ""
+      },
+      {
+        "name": "cbrt",
+        "receiver": "double",
+        "signature": "double.cbrt() : double",
+        "parameters": [],
+        "documentation": "The cube root.",
+        "module": ""
+      },
+      {
+        "name": "hypot",
+        "receiver": "double",
+        "signature": "double.hypot(other : double) : double",
+        "parameters": [
+          "other : double"
+        ],
+        "documentation": "The length of the hypotenuse of a right triangle with these two sides.",
+        "module": ""
+      },
+      {
+        "name": "atan2",
+        "receiver": "double",
+        "signature": "double.atan2(x : double) : double",
+        "parameters": [
+          "x : double"
+        ],
+        "documentation": "The angle of the point (x, this), in radians.",
+        "module": ""
+      },
+      {
+        "name": "isNaN",
+        "receiver": "double",
+        "signature": "double.isNaN() : Bool",
+        "parameters": [],
+        "documentation": "Whether this is the NaN value, which no comparison equals.",
         "module": ""
       },
       {
@@ -11243,35 +11710,15 @@
         "module": ""
       }
     ],
-    "BigInt": [
-      {
-        "name": "checkedToInt",
-        "receiver": "BigInt",
-        "signature": "BigInt.checkedToInt() : Int or Error",
-        "parameters": [],
-        "documentation": "Converts a BigInt to Int when it fits.",
-        "module": ""
-      },
-      {
-        "name": "checkedToDouble",
-        "receiver": "BigInt",
-        "signature": "BigInt.checkedToDouble() : double or Error",
-        "parameters": [],
-        "documentation": "Converts a BigInt to a finite double when it fits.",
-        "module": ""
-      },
-      {
-        "name": "checkedDivide",
-        "receiver": "BigInt",
-        "signature": "BigInt.checkedDivide(value : BigInt) : BigInt or Error",
-        "parameters": [
-          "value : BigInt"
-        ],
-        "documentation": "Division that reports a zero divisor.",
-        "module": ""
-      }
-    ],
     "Nat": [
+      {
+        "name": "toInt",
+        "receiver": "Nat",
+        "signature": "Nat.toInt() : Int",
+        "parameters": [],
+        "documentation": "The same number as an Int. The program stops when it is above the largest Int.",
+        "module": ""
+      },
       {
         "name": "checkedAdd",
         "receiver": "Nat",
@@ -23000,6 +23447,228 @@
         "module": "std.kesplot"
       }
     ],
+    "Rat": [
+      {
+        "name": "add",
+        "receiver": "Rat",
+        "signature": "Rat.add(other : Rat) : Rat",
+        "parameters": [
+          "other : Rat"
+        ],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "negate",
+        "receiver": "Rat",
+        "signature": "Rat.negate() : Rat",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "subtract",
+        "receiver": "Rat",
+        "signature": "Rat.subtract(other : Rat) : Rat",
+        "parameters": [
+          "other : Rat"
+        ],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "multiply",
+        "receiver": "Rat",
+        "signature": "Rat.multiply(other : Rat) : Rat",
+        "parameters": [
+          "other : Rat"
+        ],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "power",
+        "receiver": "Rat",
+        "signature": "Rat.power(exponent : Nat) : Rat",
+        "parameters": [
+          "exponent : Nat"
+        ],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "inverse",
+        "receiver": "Rat",
+        "signature": "Rat.inverse() : Rat",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "divide",
+        "receiver": "Rat",
+        "signature": "Rat.divide(other : Rat) : Rat",
+        "parameters": [
+          "other : Rat"
+        ],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "abs",
+        "receiver": "Rat",
+        "signature": "Rat.abs() : Rat",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "atMost",
+        "receiver": "Rat",
+        "signature": "Rat.atMost(other : Rat) : Prop",
+        "parameters": [
+          "other : Rat"
+        ],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "numerator",
+        "receiver": "Rat",
+        "signature": "Rat.numerator() : BigInt",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "denominator",
+        "receiver": "Rat",
+        "signature": "Rat.denominator() : BigInt",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "compare",
+        "receiver": "Rat",
+        "signature": "Rat.compare(other : Rat) : Int",
+        "parameters": [
+          "other : Rat"
+        ],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "toDouble",
+        "receiver": "Rat",
+        "signature": "Rat.toDouble() : double",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.rat"
+      },
+      {
+        "name": "text",
+        "receiver": "Rat",
+        "signature": "Rat.text() : String",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.rat"
+      }
+    ],
+    "Real": [
+      {
+        "name": "add",
+        "receiver": "Real",
+        "signature": "Real.add(other : Real) : Real",
+        "parameters": [
+          "other : Real"
+        ],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "negate",
+        "receiver": "Real",
+        "signature": "Real.negate() : Real",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "subtract",
+        "receiver": "Real",
+        "signature": "Real.subtract(other : Real) : Real",
+        "parameters": [
+          "other : Real"
+        ],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "multiply",
+        "receiver": "Real",
+        "signature": "Real.multiply(other : Real) : Real",
+        "parameters": [
+          "other : Real"
+        ],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "power",
+        "receiver": "Real",
+        "signature": "Real.power(exponent : Nat) : Real",
+        "parameters": [
+          "exponent : Nat"
+        ],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "inverse",
+        "receiver": "Real",
+        "signature": "Real.inverse() : Real",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "divide",
+        "receiver": "Real",
+        "signature": "Real.divide(other : Real) : Real",
+        "parameters": [
+          "other : Real"
+        ],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "abs",
+        "receiver": "Real",
+        "signature": "Real.abs() : Real",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "sqrt",
+        "receiver": "Real",
+        "signature": "Real.sqrt() : Real",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.real"
+      },
+      {
+        "name": "atMost",
+        "receiver": "Real",
+        "signature": "Real.atMost(other : Real) : Prop",
+        "parameters": [
+          "other : Real"
+        ],
+        "documentation": "",
+        "module": "std.real"
+      }
+    ],
     "Z2Group": [
       {
         "name": "op",
@@ -23641,7 +24310,7 @@
       {
         "name": "toBytes",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.toBytes() : Byt",
+        "signature": "BinaryWriter.toBytes() : Bytes",
         "parameters": [],
         "documentation": "",
         "module": "std.binary"
@@ -23649,7 +24318,7 @@
       {
         "name": "u8",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.u8(value : Int) : vo",
+        "signature": "BinaryWriter.u8(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23659,7 +24328,7 @@
       {
         "name": "i8",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.i8(value : Int) : vo",
+        "signature": "BinaryWriter.i8(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23669,7 +24338,7 @@
       {
         "name": "u16le",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.u16le(value : Int) : vo",
+        "signature": "BinaryWriter.u16le(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23679,7 +24348,7 @@
       {
         "name": "u16be",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.u16be(value : Int) : vo",
+        "signature": "BinaryWriter.u16be(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23689,7 +24358,7 @@
       {
         "name": "u32le",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.u32le(value : Int) : vo",
+        "signature": "BinaryWriter.u32le(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23699,7 +24368,7 @@
       {
         "name": "u32be",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.u32be(value : Int) : vo",
+        "signature": "BinaryWriter.u32be(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23709,7 +24378,7 @@
       {
         "name": "u64le",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.u64le(value : Int) : vo",
+        "signature": "BinaryWriter.u64le(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23719,7 +24388,7 @@
       {
         "name": "u64be",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.u64be(value : Int) : vo",
+        "signature": "BinaryWriter.u64be(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23729,7 +24398,7 @@
       {
         "name": "i16le",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.i16le(value : Int) : vo",
+        "signature": "BinaryWriter.i16le(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23739,7 +24408,7 @@
       {
         "name": "i16be",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.i16be(value : Int) : vo",
+        "signature": "BinaryWriter.i16be(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23749,7 +24418,7 @@
       {
         "name": "i32le",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.i32le(value : Int) : vo",
+        "signature": "BinaryWriter.i32le(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23759,7 +24428,7 @@
       {
         "name": "i32be",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.i32be(value : Int) : vo",
+        "signature": "BinaryWriter.i32be(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23789,7 +24458,7 @@
       {
         "name": "f32le",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.f32le(value : double) : vo",
+        "signature": "BinaryWriter.f32le(value : double) : void",
         "parameters": [
           "value : double"
         ],
@@ -23799,7 +24468,7 @@
       {
         "name": "f32be",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.f32be(value : double) : vo",
+        "signature": "BinaryWriter.f32be(value : double) : void",
         "parameters": [
           "value : double"
         ],
@@ -23829,7 +24498,7 @@
       {
         "name": "varint",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.varint(value : Int) : vo",
+        "signature": "BinaryWriter.varint(value : Int) : void",
         "parameters": [
           "value : Int"
         ],
@@ -23839,7 +24508,7 @@
       {
         "name": "zigzag",
         "receiver": "BinaryWriter",
-        "signature": "BinaryWriter.zigzag(value : Int) : vo",
+        "signature": "BinaryWriter.zigzag(value : Int) : void",
         "parameters": [
           "value : Int"
         ],

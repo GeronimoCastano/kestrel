@@ -1827,6 +1827,25 @@ fn a_record_pattern_with_the_wrong_arity_is_reported_and_completion_still_answer
 }
 
 #[test]
+fn completion_after_json_lists_what_the_compiler_writes() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "json_completion.kes");
+    client.open(&uri, "import std.json\n\nlet text := json.\n");
+    let response = client.request(
+        2,
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 17}}),
+    );
+    let text = response.to_string();
+    for wanted in ["encode", "decode", "schema", "stringify", "Codable"] {
+        assert!(text.contains(&format!("\"label\":\"{wanted}\"")), "{text}");
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn completion_after_args_lists_the_command_line_functions() {
     let directory = root();
     let mut client = Client::start(directory.path());

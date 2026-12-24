@@ -73,50 +73,13 @@ impl Builder<'_, '_> {
                 return self.error(node, "E_ARGS_TYPE", problem.message);
             }
         };
-        // The definition names the file that declares the record, which may be an import. The
-        // same lookup gives the record's defaults, as record_field_default does.
-        let Some((file, field_defaults)) =
-            self.compiler.project.modules.iter().find_map(|checked| {
-                let definition = checked.checked.environment.definitions.get(record)?;
-                Some((definition.file.clone(), definition.field_defaults.clone()))
-            })
-        else {
+        let Some(written) = self.record_text(record) else {
             return self.unsupported(node, "this args record");
         };
-        let Some(declaring) = self
-            .compiler
-            .project
-            .modules
-            .iter()
-            .find(|checked| checked.parsed.source.name == file)
-        else {
-            return self.unsupported(node, "this args record");
-        };
-        let parsed = &declaring.parsed;
-        // The record's declaration holds each field's `///` block.
-        let short = record.rsplit('.').next().unwrap_or(record);
-        let declaration = parsed.root.children.iter().find(|child| {
-            child.kind == K::Class
-                && child
-                    .child(K::Name)
-                    .is_some_and(|name| parsed.source.slice(name.span) == short)
-        });
         let mut entries = vec![];
         for field in &fields {
-            let binding = declaration.and_then(|declaration| {
-                declaration.children.iter().find(|child| {
-                    child.kind == K::Binding
-                        && child
-                            .child(K::Name)
-                            .is_some_and(|name| parsed.source.slice(name.span) == field.name)
-                })
-            });
-            let description = binding
-                .and_then(|binding| crate::hover::doc_block(parsed, binding))
-                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-                .filter(|text| !text.is_empty());
-            let default = field_defaults.get(&field.name).map(|expression| {
-                let text = parsed.source.slice(expression.span).to_owned();
+            let description = written.field_doc(&field.name);
+            let default = written.default_text(&field.name).map(|text| {
                 // A default that names an enum case is written as the case's option word.
                 match &field.scalar {
                     crate::checker::ArgScalar::Choice(cases) => {

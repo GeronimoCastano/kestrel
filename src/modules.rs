@@ -2060,23 +2060,33 @@ fn bind_namespace(
             .values
             .insert(format!("{alias}.{name}"), value.clone());
     }
-    // The command-line builtins have no declaration in std.args, so the alias offers them here.
-    if path == "std.args" {
-        for name in ["read", "decode", "help"] {
-            environment.values.insert(
-                format!("{alias}.{name}"),
-                Symbol {
-                    ty: crate::checker::args_builtin_type(name),
-                    quantified: BTreeSet::new(),
-                    mutable: false,
-                    visibility: Visibility::Public,
-                    access: None,
-                    origin: None,
-                    reference: None,
-                    declared: None,
-                },
-            );
-        }
+    // The compiler writes these functions, so their modules do not declare them.
+    type Builtins = (&'static [&'static str], fn(&str) -> Type);
+    let (names, ty): Builtins = match path.as_str() {
+        "std.args" => (
+            &["read", "decode", "help"],
+            crate::checker::args_builtin_type,
+        ),
+        "std.json" => (
+            &["encode", "decode", "schema"],
+            crate::checker::json_builtin_type,
+        ),
+        _ => (&[], crate::checker::json_builtin_type),
+    };
+    for name in names {
+        environment.values.insert(
+            format!("{alias}.{name}"),
+            Symbol {
+                ty: ty(name),
+                quantified: BTreeSet::new(),
+                mutable: false,
+                visibility: Visibility::Public,
+                access: None,
+                origin: None,
+                reference: None,
+                declared: None,
+            },
+        );
     }
     for (name, ty) in &imported.names {
         environment

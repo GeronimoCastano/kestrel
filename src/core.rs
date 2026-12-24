@@ -14013,6 +14013,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             if name == "std.json.encode" || name == "std.json.decode" {
                 return self.json_call(name == "std.json.encode", values, result_type, node);
             }
+            if name == "std.json.schema" {
+                return self.json_schema_call(&result_type, node);
+            }
             if let Some(kind) = name.strip_prefix("std.args.") {
                 return self.args_call(kind, values, node);
             }
@@ -17303,4 +17306,5 @@ include!("core_variable.rs");
 include!("core_numerical.rs");
 include!("core_json.rs");
 include!("core_args.rs");
+include!("core_schema.rs");
 include!("core_hot.rs");

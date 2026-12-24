@@ -199,6 +199,55 @@ print(json.encode(event?.data))
 {"n":1}
 ```
 
+### `schema() : JsonSchema[T]`
+
+The [JSON Schema](https://json-schema.org) (2020-12) of the values that `decode` accepts for
+`T`. The type comes from the annotation, and the compiler writes the text, so reading `text`
+costs nothing at run time. Use it to describe a type to a tool, a form or another service.
+
+```kestrel
+/// Where to look.
+record Place(
+    /// The city's name, such as Berlin.
+    city : String,
+    /// How far around it, in kilometres.
+    radius : double = 5.0,
+)
+
+let place : JsonSchema[Place] := json.schema()
+print(place.text)
+```
+
+```text
+{"description":"Where to look.","type":"object","properties":{"city":{"description":"The city's name, such as Berlin.","type":"string"},"radius":{"description":"How far around it, in kilometres.","default":5.0,"type":"number"}},"required":["city"],"additionalProperties":false}
+```
+
+The `///` text of a record, an enum or a field becomes its description. A field is required
+unless it has a default or is an `Option`. A type that contains itself is written under
+`$defs`.
+
+## Codable: any type with a JSON form
+
+`json.Codable` bounds a type parameter by the types in the table below. A function with that
+bound can encode, decode and describe the type its caller picks.
+
+```kestrel
+import std.fs
+
+function load[T : json.Codable](path : String) : T or Error with Effects =
+    json.decode(fs.readFile(path)?)
+```
+
+```kestrel
+record Settings(theme : String = "dark", size : Int = 14)
+
+let settings : Settings or Error := load("settings.json")
+```
+
+A type has the bound when its values have a JSON form, so there is nothing to declare or
+implement. A class, a function value or a `Map` with other keys is refused where the function
+is called (`E_TRAIT_BOUND`).
+
 ## The JSON form of each type
 
 | Kestrel type | JSON |

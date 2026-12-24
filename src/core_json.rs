@@ -256,13 +256,15 @@ impl Builder<'_, '_> {
         _result: Type,
         node: &Node,
     ) -> Result<Value> {
-        let Some(target) = self.checked().json_targets.get(&node.span).cloned() else {
+        let Some(target) = self.checked().json_targets.get(&node.span) else {
             return self.error(
                 node,
                 "E_NATIVE_JSON",
                 "This JSON call has no checked target type.",
             );
         };
+        // In a generic function the target names its type parameters.
+        let target = self.mono.apply(target);
         if encode {
             let Some(value) = values.pop() else {
                 return self.error(node, "E_NATIVE_JSON", "json.encode needs one argument.");
