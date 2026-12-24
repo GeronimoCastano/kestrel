@@ -18902,6 +18902,29 @@ impl Checker<'_> {
             &mut 10_000,
             0,
         ) {
+            // The parameter of a lambda is a match without arms of its own to add to.
+            Ok(true) if !self.source.text[node.span.range()].starts_with("match") => {
+                let pattern = node.children[1].children.first().unwrap_or(node);
+                let value = self.inference.resolve(&value);
+                if pattern.kind == K::PatternTuple
+                    && !matches!(value, Type::Tuple(_) | Type::Invalid)
+                {
+                    let names = self.text(pattern);
+                    self.error(
+                        pattern,
+                        "E_LAMBDA_TUPLE",
+                        format!("`{names}` takes a tuple apart, but this lambda gets a `{value}`."),
+                        &format!("Write `{names} => ...` for a lambda with several parameters."),
+                    );
+                } else {
+                    self.error(
+                        pattern,
+                        "E_REFUTABLE_LAMBDA",
+                        "A lambda gets every value, so the pattern of its parameter cannot fail.",
+                        "Name the whole parameter, then test the part you need with match.",
+                    );
+                }
+            }
             Ok(true) => {
                 let missing = self.missing_top_level_cases(&rows, &value);
                 let fixes = crate::actions::match_fixes(self.source, node, &value, &missing);

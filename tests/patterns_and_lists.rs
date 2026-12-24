@@ -420,12 +420,18 @@ print((ignore(1, 2), [1, 2].map(_ => 3).toList()))
 fn a_pattern_in_a_lambda_covers_every_value() {
     refuses(
         "print([Some(1)].map((Some(a)) => a).toList())\n",
-        "E_MATCH_EXHAUSTIVE",
+        "E_REFUTABLE_LAMBDA",
     );
     refuses(
         "print([(1, 2)].map(((1, b)) => b).toList())\n",
-        "E_MATCH_EXHAUSTIVE",
+        "E_REFUTABLE_LAMBDA",
     );
+    refuses(
+        "print([Some(1)].map((Some(a)) => { a + 1 }).toList())\n",
+        "E_REFUTABLE_LAMBDA",
+    );
+    let found = checked("print([1].map(((a, b)) => { a }).toList())\n").render_diagnostics();
+    assert!(found.contains("this lambda gets a `Int`"), "{found}");
     refuses("print([(1, 2)].map(((a, a)) => a).toList())\n", "E_");
     refuses("let f := (_ : Int) => _\n", "E_");
     let found = checked("print([(1, 2)].map((a, b) => a + b).toList())\n").render_diagnostics();
