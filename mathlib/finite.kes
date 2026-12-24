@@ -1,0 +1,98 @@
+// Lists as finite collections: which values they hold, and lists that repeat
+// nothing.
+
+/// Whether `a` is in the list.
+public function member[T](a : T, l : List[T]) : Prop =
+    match l { [] => false, [b, ..rest] => a = b or member(a, rest) }
+
+/// Whether the list repeats nothing.
+public function distinct[T](l : List[T]) : Prop =
+    match l { [] => true, [a, ..rest] => not member(a, rest) and distinct(rest) }
+
+/// Two lists have a union that repeats nothing.
+public theorem distinctUnion[T](
+    s t : List[T],
+    h : distinct(t),
+) : exists u : List[T], distinct(u) and forall b : T, member(b, u) ↔ member(b, s) or member(b, t) by {
+    induction s {
+        [] => {
+            exists t
+            constructor
+            exact h
+            intro b
+            auto
+        }
+        [a, ..rest] ih => {
+            let (u, hu) := ih
+            let (du, mu) := hu
+            byCases c : member(a, u)
+            exists u
+            constructor
+            exact du
+            intro b
+            let (forward, back) := mu(b)
+            constructor
+            auto
+            intro p
+            apply back
+            cases p {
+                Left(x) => {
+                    cases x {
+                        Left(e) => { rw [e]; let (k, _) := mu(a); exact k(c) }
+                        Right(y) => { left; exact y }
+                    }
+                }
+                Right(x) => { right; exact x }
+            }
+            exists [a, ..u]
+            constructor
+            constructor
+            exact c
+            exact du
+            intro b
+            let (forward, back) := mu(b)
+            auto
+        }
+    }
+}
+
+/// A member can be taken out of a list that repeats nothing.
+public theorem distinctWithout[T](
+    a : T,
+    l : List[T],
+    h : distinct(l),
+) : exists w : List[T], distinct(w) and forall b : T, member(b, w) ↔ member(b, l) and b != a by {
+    induction l {
+        [] => { exists []; constructor; trivial; intro b; auto }
+        [c, ..rest] ih => {
+            let (n, d) := h
+            let (w, hw) := ih(d)
+            let (dw, mw) := hw
+            byCases e : c = a
+            exists w
+            constructor
+            exact dw
+            intro b
+            let (forward, back) := mw(b)
+            rw [e]
+            auto
+            exists [c, ..w]
+            constructor
+            constructor
+            intro p
+            let (forward, back) := mw(c)
+            have q := forward(p)
+            exact n(q.left)
+            exact dw
+            intro b
+            let (forward, back) := mw(b)
+            constructor
+            intro p
+            cases p {
+                Left(x) => { rw [x]; constructor; left; rfl; exact e }
+                Right(x) => { auto }
+            }
+            auto
+        }
+    }
+}

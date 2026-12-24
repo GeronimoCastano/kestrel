@@ -87,9 +87,8 @@ public theorem classReflMem[U](r : (U, U) -> Prop, a : U) :
 }
 ```
 
-A predicate with a `match` body is not supported yet: the arms parse as value
-expressions, not propositions. `dvd` and `prime` are nonrecursive and unfold;
-`Sorted` needs the next round.
+A predicate may match and call itself, as `member` and `distinct` in
+`finite.kes` do. `left`, `right`, `cases`, `constructor` and `trivial` open it.
 
 ## 5. Induction
 

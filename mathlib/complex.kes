@@ -1,0 +1,87 @@
+// Complex numbers over an ordered field. `Complex[Real]` is the usual one.
+
+import std.algebra.{Field, OrderedField}
+
+/// The number `re + im * i`.
+public class Complex[K : OrderedField + Copy] {
+    has Field
+    public final re : K
+    public final im : K
+    new(move re : K, move im : K) { this.re = re; this.im = im }
+    public function add(other : Complex[K]) : Complex[K] =
+        Complex(this.re + other.re, this.im + other.im)
+    public function subtract(other : Complex[K]) : Complex[K] =
+        Complex(this.re - other.re, this.im - other.im)
+    public function multiply(other : Complex[K]) : Complex[K] =
+        Complex(this.re * other.re - this.im * other.im, this.re * other.im + this.im * other.re)
+    public function negate() : Complex[K] = Complex(-this.re, -this.im)
+    public static function fromInt(n : Int) : Complex[K] = Complex(K.fromInt(n), K.fromInt(0))
+    public function power(exponent : Nat) : Complex[K] =
+        match exponent {
+            Zero => Complex(K.fromInt(1), K.fromInt(0)),
+            Succ(k) => this.multiply(this.power(k)),
+        }
+    /// The complex conjugate, `re - im * i`.
+    public function conjugate() : Complex[K] = Complex(this.re, -this.im)
+    /// The square of the distance from zero.
+    public function normSquared() : K = this.re * this.re + this.im * this.im
+    public function inverse() : Complex[K] =
+        Complex(this.re * this.normSquared().inverse(), -this.im * this.normSquared().inverse())
+    public function divide(other : Complex[K]) : Complex[K] = this.multiply(other.inverse())
+    theorem addAssoc(a b c : Complex[K]) : a + b + c = a + (b + c) by { algebra }
+    theorem addComm(a b : Complex[K]) : a + b = b + a by { algebra }
+    theorem zeroAdd(a : Complex[K]) : Complex.fromInt(0) + a = a by { algebra }
+    theorem addNegate(a : Complex[K]) : a + -a = Complex.fromInt(0) by { algebra }
+    theorem subtractIs(a b : Complex[K]) : a - b = a + -b by { algebra }
+    theorem timesAssoc(a b c : Complex[K]) : a * b * c = a * (b * c) by { algebra }
+    theorem timesComm(a b : Complex[K]) : a * b = b * a by { algebra }
+    theorem oneTimes(a : Complex[K]) : Complex.fromInt(1) * a = a by { algebra }
+    theorem distribute(a b c : Complex[K]) : (a + b) * c = a * c + b * c by { algebra }
+    theorem fromAdd(a b : Int) : Complex.fromInt(a + b) = Complex.fromInt(a) + Complex.fromInt(b) by {
+        algebra
+    }
+    theorem fromTimes(a b : Int) : Complex.fromInt(a * b) =
+        Complex.fromInt(a) * Complex.fromInt(b) by { algebra }
+    theorem powerZero(a : Complex[K]) : a ** 0 = 1 by { rfl }
+    theorem powerNext(a : Complex[K], n : Nat) : a ** Succ(n) = a * a ** n by { rfl }
+    theorem divideIs(a b : Complex[K]) : a / b = a * b.inverse() by { rfl }
+    theorem oneNotZero() : Complex.fromInt(1) != Complex.fromInt(0) by {
+        intro e
+        have q : K.fromInt(1) = K.fromInt(0) by { arith }
+        exact K.oneNotZero()(q)
+    }
+    theorem timesInverse(a : Complex[K], h : a != 0) : a * a.inverse() = 1 by {
+        have n : a.normSquared() != 0 by {
+            intro e
+            apply h
+            have r : a.re = 0 by { arith }
+            have i : a.im = 0 by { arith }
+            algebra [r, i]
+        }
+        algebra [n]
+    }
+}
+
+public theorem conjugateAdd[K : OrderedField + Copy](
+    a b : Complex[K],
+) : (a + b).conjugate() = a.conjugate() + b.conjugate() by { algebra }
+
+public theorem conjugateTimes[K : OrderedField + Copy](
+    a b : Complex[K],
+) : (a * b).conjugate() = a.conjugate() * b.conjugate() by { algebra }
+
+public theorem conjugateTwice[K : OrderedField + Copy](
+    a : Complex[K],
+) : a.conjugate().conjugate() = a by { algebra }
+
+public theorem timesConjugate[K : OrderedField + Copy](
+    a : Complex[K],
+) : a * a.conjugate() = Complex(a.normSquared(), 0) by { algebra }
+
+public theorem normSquaredTimes[K : OrderedField + Copy](
+    a b : Complex[K],
+) : (a * b).normSquared() = a.normSquared() * b.normSquared() by { algebra }
+
+public theorem normSquaredPositive[K : OrderedField + Copy](
+    a : Complex[K],
+) : 0 <= a.normSquared() by { arith }

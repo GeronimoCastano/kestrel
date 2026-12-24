@@ -1,0 +1,285 @@
+// Finite sums in a field, and matrices. A matrix is the function that gives the
+// entry at a row and a column; the operations say how many entries they read.
+
+import std.algebra.{Field}
+
+/// `f(0) + f(1) + ... + f(n - 1)`.
+public function total[K : Field](n : Nat, f : Nat -> K) : K =
+    match n { Zero => K.fromInt(0), Succ(k) => total(k, f) + f(k) }
+
+public theorem totalSame[K : Field](
+    n : Nat,
+    f g : Nat -> K,
+    h : forall k : Nat, k < n -> f(k) = g(k),
+) : total(n, f) = total(n, g) by {
+    induction n {
+        Zero => { rfl }
+        Succ(m) ih => {
+            have p : total(m, f) = total(m, g) by { apply ih; intro k l; apply h; arith }
+            have q := h(m)(
+                by { arith },
+            )
+            algebra [p, q]
+        }
+    }
+}
+
+public theorem totalAdd[K : Field](
+    n : Nat,
+    f g : Nat -> K,
+) : total(n, k => f(k) + g(k)) = total(n, f) + total(n, g) by {
+    induction n {
+        Zero => { algebra } Succ(m) ih => { algebra [ih] }
+    }
+}
+
+public theorem totalScale[K : Field](
+    n : Nat,
+    f : Nat -> K,
+    x : K,
+) : total(n, k => x * f(k)) = x * total(n, f) by {
+    induction n {
+        Zero => { algebra } Succ(m) ih => { algebra [ih] }
+    }
+}
+
+public theorem totalZero[K : Field](
+    n : Nat,
+    f : Nat -> K,
+    h : forall k : Nat, k < n -> f(k) = 0,
+) : total(n, f) = 0 by {
+    induction n {
+        Zero => { rfl }
+        Succ(m) ih => {
+            have p : total(m, f) = 0 by { apply ih; intro k l; apply h; arith }
+            have q := h(m)(
+                by { arith },
+            )
+            algebra [p, q]
+        }
+    }
+}
+
+/// Rows can be added before columns.
+public theorem totalSwap[K : Field](
+    m n : Nat,
+    f : (Nat, Nat) -> K,
+) : total(m, i => total(n, j => f(i, j))) = total(n, j => total(m, i => f(i, j))) by {
+    induction m {
+        Zero => { symm; apply totalZero; intro k l; rfl }
+        Succ(m) ih => {
+            have p : total(n, j => total(Succ(m), i => f(i, j))) =
+                total(n, j => total(m, i => f(i, j))) + total(n, j => f(m, j)) by {
+                    exact totalAdd(n, j => total(m, i => f(i, j)), j => f(m, j))
+                }
+            algebra [p, ih]
+        }
+    }
+}
+
+/// The numbers that are not `p`, in order.
+public function skip(p k : Nat) : Nat = if k < p { k } else { Succ(k) }
+
+/// Takes one term out of a sum.
+public theorem totalSkip[K : Field](
+    n : Nat,
+    f : Nat -> K,
+    p : Nat,
+    h : p <= n,
+) : total(Succ(n), f) = total(n, k => f(skip(p, k))) + f(p) by {
+    induction n {
+        Zero => {
+            have e : p = 0 by { arith }
+            rw [e]
+            rfl
+        }
+        Succ(m) ih => {
+            byCases e : p = Succ(m)
+            have same : total(Succ(m), k => f(skip(p, k))) = total(Succ(m), f) by {
+                apply totalSame
+                intro k l
+                have q : skip(p, k) = k by {
+                    have o : k < p by { arith }; auto [skip]
+                }
+                rw [q]
+                rfl
+            }
+            rw [e]
+            rw [e] at same
+            algebra [same]
+            have q := ih(
+                by { arith },
+            )
+            have o : skip(p, m) = Succ(m) by {
+                have o : not (m < p) by { arith }; auto [skip]
+            }
+            have r : total(Succ(m), k => f(skip(p, k))) =
+                total(m, k => f(skip(p, k))) + f(skip(p, m)) by { rfl }
+            have t : f(skip(p, m)) = f(Succ(m)) by { rw [o]; rfl }
+            algebra [q, r, t]
+        }
+    }
+}
+
+/// The entry at `i` and `j` of the product of two matrices, whose inner size is `n`.
+public function product[K : Field](n : Nat, a b : (Nat, Nat) -> K, i j : Nat) : K =
+    total(n, k => a(i, k) * b(k, j))
+
+/// The entries of the identity matrix.
+public function identity[K : Field](i j : Nat) : K = if i == j { K.fromInt(1) } else {
+    K.fromInt(0)
+}
+
+/// The sum of the diagonal.
+public function trace[K : Field](n : Nat, a : (Nat, Nat) -> K) : K = total(n, i => a(i, i))
+
+public theorem productAssoc[K : Field](
+    m n : Nat,
+    a b c : (Nat, Nat) -> K,
+    i j : Nat,
+) : product(n, (i, l) => product(m, a, b, i, l), c, i, j) =
+    product(m, a, (k, j) => product(n, b, c, k, j), i, j) by {
+        have left : product(n, (i, l) => product(m, a, b, i, l), c, i, j) =
+            total(n, l => total(m, k => a(i, k) * b(k, l) * c(l, j))) by {
+                apply totalSame
+                intro l h
+                have p := totalScale(m, k => a(i, k) * b(k, l), c(l, j))
+                have q :=
+                    totalSame(
+                        m,
+                        k => c(l, j) * (a(i, k) * b(k, l)),
+                        k => a(i, k) * b(k, l) * c(l, j),
+                    )(
+                        by { intro k o; algebra },
+                    )
+                algebra [p, q]
+            }
+        have right : product(m, a, (k, j) => product(n, b, c, k, j), i, j) =
+            total(m, k => total(n, l => a(i, k) * b(k, l) * c(l, j))) by {
+                apply totalSame
+                intro k h
+                have p := totalScale(n, l => b(k, l) * c(l, j), a(i, k))
+                have q :=
+                    totalSame(
+                        n,
+                        l => a(i, k) * (b(k, l) * c(l, j)),
+                        l => a(i, k) * b(k, l) * c(l, j),
+                    )(
+                        by { intro l o; algebra },
+                    )
+                algebra [p, q]
+            }
+        rw [left, right]
+        exact totalSwap(n, m, (l, k) => a(i, k) * b(k, l) * c(l, j))
+    }
+
+public theorem productAdd[K : Field](
+    n : Nat,
+    a b c : (Nat, Nat) -> K,
+    i j : Nat,
+) : product(n, a, (i, j) => b(i, j) + c(i, j), i, j) =
+    product(n, a, b, i, j) + product(n, a, c, i, j) by {
+        have p := totalAdd(n, k => a(i, k) * b(k, j), k => a(i, k) * c(k, j))
+        have q :=
+            totalSame(
+                n,
+                k => a(i, k) * (b(k, j) + c(k, j)),
+                k => a(i, k) * b(k, j) + a(i, k) * c(k, j),
+            )(
+                by { intro k o; algebra },
+            )
+        algebra [p, q]
+    }
+
+/// A sum with one term that is not zero.
+public theorem totalOne[K : Field](
+    n : Nat,
+    f : Nat -> K,
+    p : Nat,
+    h : p < n,
+    z : forall k : Nat, k < n -> k != p -> f(k) = 0,
+) : total(n, f) = f(p) by {
+    induction n {
+        Zero => { exfalso; arith }
+        Succ(m) ih => {
+            byCases e : p = m
+            have q := totalZero(m, f)(
+                by { intro k l; apply z; arith; arith },
+            )
+            rw [e]
+            algebra [q]
+            have q : total(m, f) = f(p) by { apply ih; arith; intro k l d; apply z; arith; exact d }
+            have r := z(m)(
+                by { arith },
+            )(
+                by { intro x; apply e; rw [x]; rfl },
+            )
+            algebra [q, r]
+        }
+    }
+}
+
+public theorem identityProduct[K : Field](
+    n : Nat,
+    a : (Nat, Nat) -> K,
+    i j : Nat,
+    h : i < n,
+) : product(n, (i, j) => identity(i, j), a, i, j) = a(i, j) by {
+    have p : product(n, (i, j) => identity(i, j), a, i, j) = identity(i, i) * a(i, j) by {
+        apply totalOne(n, k => identity(i, k) * a(k, j), i)
+        exact h
+        intro k l d
+        have z : identity(i, k) = K.fromInt(0) by { auto [identity] }
+        algebra [z]
+    }
+    have o : identity(i, i) = K.fromInt(1) by { auto [identity] }
+    algebra [p, o]
+}
+
+public theorem productIdentity[K : Field](
+    n : Nat,
+    a : (Nat, Nat) -> K,
+    i j : Nat,
+    h : j < n,
+) : product(n, a, (i, j) => identity(i, j), i, j) = a(i, j) by {
+    have p : product(n, a, (i, j) => identity(i, j), i, j) = a(i, j) * identity(j, j) by {
+        apply totalOne(n, k => a(i, k) * identity(k, j), j)
+        exact h
+        intro k l d
+        have z : identity(k, j) = K.fromInt(0) by { auto [identity] }
+        algebra [z]
+    }
+    have o : identity(j, j) = K.fromInt(1) by { auto [identity] }
+    algebra [p, o]
+}
+
+/// The transpose of a product is the product of the transposes, the other way round.
+public theorem productTranspose[K : Field](
+    n : Nat,
+    a b : (Nat, Nat) -> K,
+    i j : Nat,
+) : product(n, a, b, j, i) = product(n, (i, k) => b(k, i), (k, j) => a(j, k), i, j) by {
+    apply totalSame
+    intro k l
+    algebra
+}
+
+public theorem traceProduct[K : Field](
+    m n : Nat,
+    a b : (Nat, Nat) -> K,
+) : trace(m, (i, j) => product(n, a, b, i, j)) = trace(n, (i, j) => product(m, b, a, i, j)) by {
+    have p := totalSwap(m, n, (i, k) => a(i, k) * b(k, i))
+    have q :=
+        totalSame(n, k => total(m, i => a(i, k) * b(k, i)), k => total(m, i => b(k, i) * a(i, k)))(
+            by {
+                intro k l
+                apply totalSame
+                intro i o
+                algebra
+            },
+        )
+    have r : trace(m, (i, j) => product(n, a, b, i, j)) =
+        total(n, k => total(m, i => a(i, k) * b(k, i))) := p
+    rw [r, q]
+    rfl
+}

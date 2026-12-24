@@ -1,0 +1,288 @@
+// Inner product spaces over the complex numbers: length, right angles, the theorem
+// of Pythagoras, and the Cauchy-Schwarz and triangle inequalities.
+
+import complex.{Complex, normSquaredPositive}
+import std.algebra.{Field, OrderedField, VectorSpace}
+import std.real.{Real, rootOnly, rootSquare}
+
+/// Vectors with complex numbers and an inner product, linear in its first vector.
+public trait InnerProduct {
+    has VectorSpace[Complex[Real]]
+    function inner(other : Self) : Complex[Real]
+    theorem innerAdd(a b c : Self) : (a + b).inner(c) = a.inner(c) + b.inner(c)
+    theorem innerScale(a b : Self, x : Complex[Real]) : a.scale(x).inner(b) = x * a.inner(b)
+    theorem innerSwap(a b : Self) : a.inner(b) = b.inner(a).conjugate()
+    theorem innerPositive(a : Self) : 0 <= a.inner(a).re
+    theorem innerZero(a : Self, h : a.inner(a).re = 0) : a = Self.zero()
+}
+
+/// The length of a vector.
+public function norm[V : InnerProduct](v : V) : Real = v.inner(v).re.sqrt()
+
+/// Whether two vectors are at a right angle.
+public function orthogonal[V : InnerProduct](u v : V) : Prop = u.inner(v) = Complex.fromInt(0)
+
+public theorem zeroInner[V : InnerProduct](v : V) : V.zero().inner(v) = 0 by {
+    have p := V.innerScale(V.zero(), v, 0)
+    have e : V.zero().scale(0) = V.zero() by { algebra }
+    rw [e] at p
+    rw [p]
+    algebra
+}
+
+public theorem innerZeroRight[V : InnerProduct](v : V) : v.inner(V.zero()) = 0 by {
+    have s := V.innerSwap(v, V.zero())
+    have z := zeroInner(v)
+    rw [s, z]
+    algebra
+}
+
+public theorem innerAddRight[V : InnerProduct](
+    a b c : V,
+) : a.inner(b + c) = a.inner(b) + a.inner(c) by {
+    rw [V.innerSwap(a, b + c), V.innerAdd, V.innerSwap(b, a), V.innerSwap(c, a)]
+    algebra
+}
+
+public theorem innerScaleRight[V : InnerProduct](
+    a b : V,
+    x : Complex[Real],
+) : a.inner(b.scale(x)) = x.conjugate() * a.inner(b) by {
+    rw [V.innerSwap(a, b.scale(x)), V.innerScale, V.innerSwap(b, a)]
+    algebra
+}
+
+/// The inner product of a vector with itself is a real number.
+public theorem innerSelf[V : InnerProduct](v : V) : v.inner(v).im = 0 by {
+    have s := V.innerSwap(v, v)
+    arith
+}
+
+public theorem normPositive[V : InnerProduct](v : V) : 0 <= norm(v) by {
+    let (low, square) := rootSquare(v.inner(v).re)(V.innerPositive(v))
+    exact low
+}
+
+public theorem normSquare[V : InnerProduct](v : V) : norm(v) * norm(v) = v.inner(v).re by {
+    let (low, square) := rootSquare(v.inner(v).re)(V.innerPositive(v))
+    exact square
+}
+
+public theorem normZero[V : InnerProduct](v : V) : norm(v) = 0 ↔ v = V.zero() by {
+    have square := normSquare(v)
+    constructor
+    {
+        intro h
+        apply V.innerZero
+        rw [← square, h]
+        algebra
+    }
+    {
+        intro h
+        have z : v.inner(v) = 0 by { rw [h]; exact zeroInner(V.zero()) }
+        have r : v.inner(v).re = 0 by { rw [z]; rfl }
+        apply rootOnly(v.inner(v).re, 0)
+        arith
+        arith
+    }
+}
+
+public theorem orthogonalSwap[V : InnerProduct](u v : V, h : orthogonal(u, v)) : orthogonal(v, u) by {
+    have s := V.innerSwap(v, u)
+    have z : u.inner(v) = 0 := h
+    have g : v.inner(u) = 0 by { rw [s, z]; algebra }
+    exact g
+}
+
+/// Only zero is at a right angle to itself.
+public theorem orthogonalSelf[V : InnerProduct](v : V) : orthogonal(v, v) ↔ v = V.zero() by {
+    constructor
+    {
+        intro h
+        have z : v.inner(v) = 0 := h
+        apply V.innerZero
+        rw [z]
+        rfl
+    }
+    { intro h; rw [h]; exact zeroInner(V.zero()) }
+}
+
+/// The theorem of Pythagoras.
+public theorem pythagoras[V : InnerProduct](
+    u v : V,
+    h : orthogonal(u, v),
+) : norm(u + v) ** 2 = norm(u) ** 2 + norm(v) ** 2 by {
+    have a := normSquare(u + v)
+    have b := normSquare(u)
+    have c := normSquare(v)
+    have x : u.inner(v) = 0 := h
+    have y : v.inner(u) = 0 := orthogonalSwap(u, v)(h)
+    have e : (u + v).inner(u + v) = u.inner(u) + v.inner(v) by {
+        rw [V.innerAdd, innerAddRight, innerAddRight, x, y]
+        algebra
+    }
+    have r : (u + v).inner(u + v).re = u.inner(u).re + v.inner(v).re by { rw [e]; rfl }
+    arith
+}
+
+/// `u` less its part along `v` is at a right angle to `v`.
+public theorem orthogonalPart[V : InnerProduct](
+    u v : V,
+    h : v != V.zero(),
+) : orthogonal(u - v.scale(u.inner(v) / v.inner(v)), v) by {
+    have n : v.inner(v) != 0 by {
+        intro z
+        apply h
+        apply V.innerZero
+        rw [z]
+        rfl
+    }
+    have less : forall x : Complex[Real], (u - v.scale(x)).inner(v) = u.inner(v) - x * v.inner(v) by {
+        intro x
+        have s : u - v.scale(x) = u + v.scale(-x) by { algebra }
+        rw [s, V.innerAdd, V.innerScale]
+        algebra
+    }
+    have q : u.inner(v) - u.inner(v) / v.inner(v) * v.inner(v) = 0 by { algebra [n] }
+    have p := less(u.inner(v) / v.inner(v))
+    have g : (u - v.scale(u.inner(v) / v.inner(v))).inner(v) = 0 by {
+        rw [p]
+        exact q
+    }
+    exact g
+}
+
+/// Numbers at least 0 are in the order of their squares.
+public theorem atMostSquares(x y : Real, h : 0 <= y, s : x * x <= y * y) : x <= y by {
+    byContra far
+    have p := OrderedField.timesPositive(x - y, x + y)(
+        by { arith },
+        by { arith },
+    )
+    arith
+}
+
+/// The distance of a complex number from zero.
+public function modulus(z : Complex[Real]) : Real = z.normSquared().sqrt()
+
+public theorem modulusSquare(
+    z : Complex[Real],
+) : 0 <= modulus(z) and modulus(z) * modulus(z) = z.normSquared() by {
+    exact rootSquare(z.normSquared())(normSquaredPositive(z))
+}
+
+public theorem realModulus(z : Complex[Real]) : z.re <= modulus(z) by {
+    let (low, square) := modulusSquare(z)
+    have p := OrderedField.square(z.im)
+    apply atMostSquares(z.re, modulus(z))
+    exact low
+    rw [square]
+    arith
+}
+
+public theorem normScale[V : InnerProduct](
+    v : V,
+    x : Complex[Real],
+) : norm(v.scale(x)) = modulus(x) * norm(v) by {
+    let (low, square) := modulusSquare(x)
+    have own := normSquare(v)
+    have positive := normPositive(v)
+    have flat := innerSelf(v)
+    have e : v.scale(x).inner(v.scale(x)) = x * (x.conjugate() * v.inner(v)) by {
+        rw [V.innerScale, innerScaleRight]; rfl
+    }
+    apply rootOnly(v.scale(x).inner(v.scale(x)).re, modulus(x) * norm(v))
+    exact Real.timesNonnegative(modulus(x), norm(v))(low, positive)
+    have r : v.scale(x).inner(v.scale(x)).re = x.normSquared() * v.inner(v).re by {
+        rw [e]; algebra [flat]
+    }
+    rw [r]
+    algebra [own, square]
+}
+
+/// The Cauchy-Schwarz inequality, with squares.
+public theorem innerSquare[V : InnerProduct](
+    u v : V,
+) : u.inner(v).normSquared() <= u.inner(u).re * v.inner(v).re by {
+    byCases z : v.inner(v).re = 0
+    {
+        have e := V.innerZero(v)(z)
+        have i : u.inner(v) = 0 by { rw [e]; exact innerZeroRight(u) }
+        rw [i, z]
+        arith
+    }
+    {
+        have b := V.innerPositive(v)
+        have own : forall p q : Complex[Real], (u.scale(p) - v.scale(q)).inner(
+            u.scale(p) - v.scale(q),
+        ) =
+            p * p.conjugate() * u.inner(u) -
+                p * q.conjugate() * u.inner(v) -
+                q * p.conjugate() * v.inner(u) + q * q.conjugate() * v.inner(v) by {
+                    intro p q
+                    have s : u.scale(p) - v.scale(q) = u.scale(p) + v.scale(-q) by { algebra }
+                    rw [s, V.innerAdd, innerAddRight, innerScaleRight, V.innerScale]
+                    algebra
+                }
+        have low := V.innerPositive(u.scale(v.inner(v)) - v.scale(u.inner(v)))
+        have e := own(v.inner(v), u.inner(v))
+        have turn := V.innerSwap(v, u)
+        have fu := innerSelf(u)
+        have fv := innerSelf(v)
+        have real : (u.scale(v.inner(v)) - v.scale(u.inner(v))).inner(
+            u.scale(v.inner(v)) - v.scale(u.inner(v)),
+        ).re =
+            v.inner(v).re * (u.inner(u).re * v.inner(v).re - u.inner(v).normSquared()) by {
+                rw [e, turn]
+                algebra [fu, fv]
+            }
+        byContra far
+        have p :=
+            OrderedField.timesPositive(
+                v.inner(v).re,
+                u.inner(v).normSquared() - u.inner(u).re * v.inner(v).re,
+            )(
+                by { arith },
+                by { arith },
+            )
+        arith
+    }
+}
+
+/// The Cauchy-Schwarz inequality.
+public theorem cauchySchwarz[V : InnerProduct](
+    u v : V,
+) : modulus(u.inner(v)) <= norm(u) * norm(v) by {
+    let (low, square) := modulusSquare(u.inner(v))
+    have a := normSquare(u)
+    have b := normSquare(v)
+    have both := innerSquare(u, v)
+    apply atMostSquares(modulus(u.inner(v)), norm(u) * norm(v))
+    exact Real.timesNonnegative(norm(u), norm(v))(normPositive(u), normPositive(v))
+    have e : norm(u) * norm(v) * (norm(u) * norm(v)) = u.inner(u).re * v.inner(v).re by {
+        algebra [a, b]
+    }
+    rw [e, square]
+    exact both
+}
+
+/// The triangle inequality.
+public theorem normAdd[V : InnerProduct](u v : V) : norm(u + v) <= norm(u) + norm(v) by {
+    have a := normSquare(u)
+    have b := normSquare(v)
+    have whole := normSquare(u + v)
+    have low := normPositive(u)
+    have next := normPositive(v)
+    have most := cauchySchwarz(u, v)
+    have part := realModulus(u.inner(v))
+    have turn := V.innerSwap(v, u)
+    have e : (u + v).inner(u + v) = u.inner(u) + u.inner(v) + (v.inner(u) + v.inner(v)) by {
+        rw [V.innerAdd, innerAddRight, innerAddRight]; rfl
+    }
+    have r : (u + v).inner(u + v).re = u.inner(u).re + 2 * u.inner(v).re + v.inner(v).re by {
+        rw [e, turn]; algebra
+    }
+    apply atMostSquares(norm(u + v), norm(u) + norm(v))
+    arith
+    arith
+}

@@ -1,0 +1,488 @@
+// Families of vectors: independence, spans, bases and dimension.
+
+import matrix.{skip, total, totalAdd, totalSame, totalScale, totalSkip, totalZero}
+import std.algebra.{Field, VectorSpace}
+
+/// Undoes `skip(p, k)`.
+function unskip(p k : Nat) : Nat = if k < p { k } else { match k { Zero => Zero, Succ(m) => m } }
+
+theorem unskipSkip(p k : Nat) : unskip(p, skip(p, k)) = k by { auto [skip, unskip] }
+
+theorem skipOther(p k : Nat) : skip(p, k) != p by { auto [skip] }
+
+theorem skipBelow(p k n : Nat, h : k < n) : skip(p, k) < Succ(n) by { auto [skip] }
+
+/// The value `c` at `p`, and the values of `y` elsewhere in order.
+function insert[K](p : Nat, c : K, y : Nat -> K, k : Nat) : K = if k == p { c } else {
+    y(unskip(p, k))
+}
+
+theorem insertAt[K](p : Nat, c : K, y : Nat -> K) : insert(p, c, y, p) = c by { auto [insert] }
+
+theorem insertSkip[K](p : Nat, c : K, y : Nat -> K, k : Nat) : insert(p, c, y, skip(p, k)) = y(k) by {
+    have a := skipOther(p, k)
+    have b := unskipSkip(p, k)
+    have e : insert(p, c, y, skip(p, k)) = y(unskip(p, skip(p, k))) by { auto [insert] }
+    rw [e, b]
+    rfl
+}
+
+/// Puts back the unknown that an elimination took out.
+theorem unknownBack[K : Field](
+    n p : Nat,
+    h : p <= n,
+    r w y : Nat -> K,
+    z : total(n, j => (r(skip(p, j)) - r(p) * w(j)) * y(j)) = 0,
+) : total(Succ(n), k => r(k) * insert(p, -total(n, j => w(j) * y(j)), y, k)) = 0 by {
+    have s := totalSkip(n, k => r(k) * insert(p, -total(n, j => w(j) * y(j)), y, k), p)(h)
+    have a := insertAt(p, -total(n, j => w(j) * y(j)), y)
+    have b : total(n, k => r(skip(p, k)) * insert(p, -total(n, j => w(j) * y(j)), y, skip(p, k))) =
+        total(n, j => r(skip(p, j)) * y(j)) by {
+            apply totalSame
+            intro k l
+            have q := insertSkip(p, -total(n, j => w(j) * y(j)), y, k)
+            algebra [q]
+        }
+    have c := totalScale(n, j => w(j) * y(j), r(p))
+    have d := totalAdd(n, j => (r(skip(p, j)) - r(p) * w(j)) * y(j), j => r(p) * (w(j) * y(j)))
+    have e : total(n, j => r(skip(p, j)) * y(j)) =
+        total(n, j => (r(skip(p, j)) - r(p) * w(j)) * y(j) + r(p) * (w(j) * y(j))) by {
+            apply totalSame; intro k l; algebra
+        }
+    algebra [s, a, b, c, d, e, z]
+}
+
+/// A system with more unknowns than equations has a solution that is not zero.
+public theorem solution[K : Field](
+    n : Nat,
+) : forall a : (Nat, Nat) ->
+        K, exists x : Nat ->
+        K, (exists k : Nat, k < Succ(n) and x(k) != 0) and forall i : Nat, i < n ->
+        total(Succ(n), j => a(i, j) * x(j)) =
+    0 by {
+        induction n {
+            Zero => {
+                intro a
+                exists k => 1
+                constructor
+                exists 0
+                constructor
+                arith
+                exact K.oneNotZero()
+                intro i h
+                exfalso
+                arith
+            }
+            Succ(n) ih => {
+                intro a
+                have pivot : exists p : Nat, exists w : Nat ->
+                        K, p <= Succ(n) and forall j : Nat, j < Succ(n) -> a(n, skip(p, j)) =
+                    a(n, p) * w(j) by {
+                        byCases z : exists p : Nat, p < Succ(Succ(n)) and a(n, p) != 0
+                        let (p, hp) := z
+                        let (low, other) := hp
+                        exists p
+                        exists j => a(n, skip(p, j)) / a(n, p)
+                        constructor
+                        arith
+                        intro j l
+                        algebra [other]
+                        exists 0
+                        exists j => 0
+                        constructor
+                        arith
+                        intro j l
+                        byContra far
+                        apply z
+                        exists skip(0, j)
+                        constructor
+                        exact skipBelow(0, j, Succ(n))(l)
+                        intro e
+                        apply far
+                        algebra [e]
+                    }
+                let (p, hw) := pivot
+                let (w, hp) := hw
+                let (low, last) := hp
+                let (y, hy) := ih((i, j) => a(i, skip(p, j)) - a(i, p) * w(j))
+                let (some, solves) := hy
+                let (k, hk) := some
+                let (kl, ky) := hk
+                exists k => insert(p, -total(Succ(n), j => w(j) * y(j)), y, k)
+                constructor
+                exists skip(p, k)
+                constructor
+                exact skipBelow(p, k, Succ(n))(kl)
+                have q := insertSkip(p, -total(Succ(n), j => w(j) * y(j)), y, k)
+                intro e
+                apply ky
+                algebra [q, e]
+                intro i l
+                apply unknownBack(Succ(n), p, k => a(i, k), w, y)
+                exact low
+                byCases e : i = n
+                apply totalZero
+                intro j jl
+                have q := last(j)(jl)
+                rw [e]
+                algebra [q]
+                apply solves
+                arith
+            }
+        }
+    }
+
+/// `v(0) + v(1) + ... + v(n - 1)` for vectors.
+public function sumOf[K : Field, V : VectorSpace[K]](n : Nat, v : Nat -> V) : V =
+    match n { Zero => V.zero(), Succ(k) => sumOf(k, v) + v(k) }
+
+/// Whether only zero coefficients give zero.
+public function independentList[K : Field, V : VectorSpace[K]](n : Nat, v : Nat -> V) : Prop =
+    forall x : Nat -> K, sumOf(n, k => v(k).scale(x(k))) =
+    V.zero() -> forall k : Nat, k < n -> x(k) = 0
+
+/// Whether the first `n` vectors reach every vector.
+public function spanning[K : Field, V : VectorSpace[K]](n : Nat, v : Nat -> V) : Prop =
+    forall u : V, exists x : Nat -> K, u = sumOf(n, k => v(k).scale(x(k)))
+
+/// Whether the first `n` vectors are a basis.
+public function basis[K : Field, V : VectorSpace[K]](n : Nat, v : Nat -> V) : Prop =
+    independentList(n, v) and spanning(n, v)
+
+public theorem sumSame[K : Field, V : VectorSpace[K]](
+    n : Nat,
+    u v : Nat -> V,
+    h : forall k : Nat, k < n -> u(k) = v(k),
+) : sumOf(n, u) = sumOf(n, v) by {
+    induction n {
+        Zero => { rfl }
+        Succ(m) ih => {
+            have p : sumOf(m, u) = sumOf(m, v) by { apply ih; intro k l; apply h; arith }
+            have q := h(m)(
+                by { arith },
+            )
+            algebra [p, q]
+        }
+    }
+}
+
+public theorem sumAdd[K : Field, V : VectorSpace[K]](
+    n : Nat,
+    u v : Nat -> V,
+) : sumOf(n, k => u(k) + v(k)) = sumOf(n, u) + sumOf(n, v) by {
+    induction n {
+        Zero => { algebra } Succ(m) ih => { algebra [ih] }
+    }
+}
+
+public theorem sumScale[K : Field, V : VectorSpace[K]](
+    n : Nat,
+    v : Nat -> V,
+    x : K,
+) : sumOf(n, k => v(k).scale(x)) = sumOf(n, v).scale(x) by {
+    induction n {
+        Zero => { algebra } Succ(m) ih => { algebra [ih] }
+    }
+}
+
+public theorem scaleSum[K : Field, V : VectorSpace[K]](
+    n : Nat,
+    x : Nat -> K,
+    v : V,
+) : sumOf(n, k => v.scale(x(k))) = v.scale(total(n, x)) by {
+    induction n {
+        Zero => { algebra } Succ(m) ih => { algebra [ih] }
+    }
+}
+
+public theorem sumSwap[K : Field, V : VectorSpace[K]](
+    m n : Nat,
+    f : (Nat, Nat) -> V,
+) : sumOf(m, i => sumOf(n, j => f(i, j))) = sumOf(n, j => sumOf(m, i => f(i, j))) by {
+    induction m {
+        Zero => {
+            have z : sumOf(n, j => V.zero()) = V.zero() by {
+                induction n {
+                    Zero => { rfl } Succ(k) ih => { algebra [ih] }
+                }
+            }
+            symm
+            exact z
+        }
+        Succ(m) ih => {
+            have p : sumOf(n, j => sumOf(Succ(m), i => f(i, j))) =
+                sumOf(n, j => sumOf(m, i => f(i, j))) + sumOf(n, j => f(m, j)) by {
+                    exact sumAdd(n, j => sumOf(m, i => f(i, j)), j => f(m, j))
+                }
+            algebra [p, ih]
+        }
+    }
+}
+
+theorem sumZero[K : Field, V : VectorSpace[K]](
+    n : Nat,
+    v : Nat -> V,
+    h : forall k : Nat, k < n -> v(k) = V.zero(),
+) : sumOf(n, v) = V.zero() by {
+    induction n {
+        Zero => { rfl }
+        Succ(m) ih => {
+            have p : sumOf(m, v) = V.zero() by { apply ih; intro k l; apply h; arith }
+            have q := h(m)(
+                by { arith },
+            )
+            algebra [p, q]
+        }
+    }
+}
+
+/// Fewer of the same vectors stay independent.
+theorem independentNext[K : Field, V : VectorSpace[K]](
+    m : Nat,
+    u : Nat -> V,
+    i : independentList(Succ(m), u),
+) : independentList(m, u) by {
+    intro x e k l
+    have p : sumOf(
+        m,
+        j => u(j).scale(
+            if j < m { x(j) } else { K.fromInt(0) },
+        ),
+    ) = sumOf(m, j => u(j).scale(x(j))) by {
+        apply sumSame
+        intro j jl
+        have c : (
+            if j < m { x(j) } else { K.fromInt(0) }
+        ) = x(j) by { auto }
+        rw [c]
+        rfl
+    }
+    have q := i(
+        j => if j < m { x(j) } else { K.fromInt(0) },
+    )
+    have r : sumOf(
+        Succ(m),
+        j => u(j).scale(
+            if j < m { x(j) } else { K.fromInt(0) },
+        ),
+    ) = V.zero() by {
+        have z : (
+            if m < m { x(m) } else { K.fromInt(0) }
+        ) = 0 by { auto }
+        algebra [p, e, z]
+    }
+    have t := q(r)(k)(
+        by { arith },
+    )
+    have w : (
+        if k < m { x(k) } else { K.fromInt(0) }
+    ) = x(k) by { auto }
+    algebra [t, w]
+}
+
+public theorem independentFewer[K : Field, V : VectorSpace[K]](
+    n d : Nat,
+    u : Nat -> V,
+    i : independentList(n + d, u),
+) : independentList(n, u) by {
+    induction d {
+        Zero => {
+            have e : n + 0 = n by { arith }
+            rw [e] at i
+            exact i
+        }
+        Succ(d) ih => {
+            have e : n + Succ(d) = Succ(n + d) by { arith }
+            rw [e] at i
+            apply ih
+            exact independentNext(n + d, u)(i)
+        }
+    }
+}
+
+/// The coefficients that reach `u` from the first `n` vectors.
+function coefficients[K : Field, V : VectorSpace[K]](n : Nat, v : Nat -> V, u : V) : Nat -> K =
+    choose x : Nat -> K, u = sumOf(n, i => v(i).scale(x(i)))
+
+/// Independent vectors in the reach of `n` vectors are at most `n`.
+public theorem independentAtMost[K : Field, V : VectorSpace[K]](
+    m n : Nat,
+    u v : Nat -> V,
+    i : independentList(m, u),
+    s : spanning(n, v),
+) : m <= n by {
+    byContra far
+    have few : independentList(Succ(n), u) by {
+        have same : forall a : Nat, a = m -> independentList(a, u) by { intro a e; rw [e]; exact i }
+        apply independentFewer(Succ(n), m - Succ(n), u)
+        exact same(Succ(n) + (m - Succ(n)))(
+            by { arith },
+        )
+    }
+    have reach : forall k : Nat, u(k) = sumOf(n, i => v(i).scale(coefficients(n, v, u(k))(i))) by {
+        intro k; exact chosen(s(u(k)))
+    }
+    have some : exists x : Nat ->
+            K, (exists k : Nat, k < Succ(n) and x(k) != 0) and forall i : Nat, i < n ->
+            total(Succ(n), k => coefficients(n, v, u(k))(i) * x(k)) =
+        0 by { apply solution(n) }
+    let (x, hx) := some
+    let (some, solves) := hx
+    let (k, hk) := some
+    let (kl, kx) := hk
+    apply kx
+    apply few(x)
+    have a : sumOf(Succ(n), k => u(k).scale(x(k))) =
+        sumOf(Succ(n), k => sumOf(n, i => v(i).scale(coefficients(n, v, u(k))(i)).scale(x(k)))) by {
+            apply sumSame
+            intro k l
+            have p := reach(k)
+            have q := sumScale(n, i => v(i).scale(coefficients(n, v, u(k))(i)), x(k))
+            rw [q, ← p]
+            rfl
+        }
+    have b := sumSwap(Succ(n), n, (k, i) => v(i).scale(coefficients(n, v, u(k))(i)).scale(x(k)))
+    have c : sumOf(n, i => sumOf(Succ(n), k => v(i).scale(coefficients(n, v, u(k))(i)).scale(x(k)))) =
+        V.zero() by {
+            apply sumZero
+            intro i l
+            have p : sumOf(Succ(n), k => v(i).scale(coefficients(n, v, u(k))(i)).scale(x(k))) =
+                sumOf(Succ(n), k => v(i).scale(coefficients(n, v, u(k))(i) * x(k))) by {
+                    apply sumSame
+                    intro k l
+                    algebra
+                }
+            have q := scaleSum(Succ(n), k => coefficients(n, v, u(k))(i) * x(k), v(i))
+            have r := solves(i)(l)
+            rw [p, q, r]
+            algebra
+        }
+    rw [a, b, c]
+    rfl
+    exact kl
+}
+
+/// Every basis has the same size, the dimension of the space.
+public theorem dimensionUnique[K : Field, V : VectorSpace[K]](
+    m n : Nat,
+    u v : Nat -> V,
+    a : basis(m, u),
+    b : basis(n, v),
+) : m = n by {
+    let (free, reach) := a
+    let (free2, reach2) := b
+    have p := independentAtMost(m, n, u, v)(free, reach2)
+    have q := independentAtMost(n, m, v, u)(free2, reach)
+    arith
+}
+
+/// Takes the vector `v(p)` out of a sum.
+theorem sumSkip[K : Field, V : VectorSpace[K]](
+    n : Nat,
+    v : Nat -> V,
+    p : Nat,
+    h : p <= n,
+) : sumOf(Succ(n), v) = sumOf(n, k => v(skip(p, k))) + v(p) by {
+    induction n {
+        Zero => {
+            have e : p = 0 by { arith }
+            rw [e]
+            rfl
+        }
+        Succ(l) ih => {
+            byCases c : p = Succ(l)
+            {
+                have q : sumOf(Succ(l), k => v(skip(p, k))) = sumOf(Succ(l), v) by {
+                    apply sumSame
+                    intro k kl
+                    have s : skip(p, k) = k by { auto [skip] }
+                    rw [s]
+                    rfl
+                }
+                rw [q, c]
+                rfl
+            }
+            {
+                have low : p <= l by { arith }
+                have r := ih(low)
+                have s : skip(p, l) = Succ(l) by { auto [skip] }
+                have t : v(skip(p, l)) = v(Succ(l)) by { rw [s]; rfl }
+                have o : sumOf(Succ(Succ(l)), v) = sumOf(Succ(l), v) + v(Succ(l)) by { rfl }
+                have w : sumOf(Succ(l), k => v(skip(p, k))) =
+                    sumOf(l, k => v(skip(p, k))) + v(skip(p, l)) by { rfl }
+                algebra [r, t, o, w]
+            }
+        }
+    }
+}
+
+/// A vector that the others reach is not needed.
+theorem spanningWithout[K : Field, V : VectorSpace[K]](
+    n p : Nat,
+    v : Nat -> V,
+    x : Nat -> K,
+    h : p <= n,
+    z : sumOf(Succ(n), k => v(k).scale(x(k))) = V.zero(),
+    d : x(p) != 0,
+    s : spanning(Succ(n), v),
+) : spanning(n, k => v(skip(p, k))) by {
+    intro u
+    let (y, e) := s(u)
+    exists k => y(skip(p, k)) - y(p) / x(p) * x(skip(p, k))
+    have a := sumSkip(n, k => v(k).scale(y(k) - y(p) / x(p) * x(k)), p)(h)
+    have b : sumOf(Succ(n), k => v(k).scale(y(k) - y(p) / x(p) * x(k))) =
+        sumOf(Succ(n), k => v(k).scale(y(k)) + v(k).scale(x(k)).scale(-(y(p) / x(p)))) by {
+            apply sumSame
+            intro k l
+            algebra
+        }
+    have c := sumAdd(Succ(n), k => v(k).scale(y(k)), k => v(k).scale(x(k)).scale(-(y(p) / x(p))))
+    have f := sumScale(Succ(n), k => v(k).scale(x(k)), -(y(p) / x(p)))
+    have g : y(p) - y(p) / x(p) * x(p) = 0 by { algebra [d] }
+    rw [g] at a
+    rw [b, c, f, z, ← e] at a
+    algebra [a]
+}
+
+/// A space that finitely many vectors reach has a basis.
+public theorem basisExists[K : Field, V : VectorSpace[K]](
+    n : Nat,
+) : forall v : Nat -> V, spanning(n, v) -> exists m : Nat, exists u : Nat -> V, basis(m, u) by {
+    induction n {
+        Zero => {
+            intro v s
+            exists 0
+            exists v
+            constructor
+            intro x e k l
+            exfalso
+            arith
+            exact s
+        }
+        Succ(n) ih => {
+            intro v s
+            byCases free : independentList(Succ(n), v)
+            {
+                exists Succ(n)
+                exists v
+                constructor
+                exact free
+                exact s
+            }
+            {
+                byContra none
+                apply free
+                intro x e k l
+                byContra d
+                apply none
+                have r := spanningWithout(n, k, v, x)(
+                    by { arith },
+                    e,
+                    d,
+                    s,
+                )
+                exact ih(j => v(skip(k, j)))(r)
+            }
+        }
+    }
+}

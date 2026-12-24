@@ -29,11 +29,19 @@ check, so a lemma that resists shows exactly where the checker still falls short
 | `derivative.kes` | slopes of real functions: sums, products, the chain rule, powers | 17 |
 | `alternating.kes` | series whose signs alternate, telescoping sums, sums of inverse squares | 12 |
 | `rearrange.kes` | an absolutely convergent series added in any order | 18 |
+| `conditional.kes` | Riemann's rearrangement theorem: a series that converges, but not absolutely, adds up to any number in some order | 30 |
 | `uniform.kes` | uniform limits, uniform continuity, compact and closed sets | 11 |
-| `integral.kes` | the Riemann integral: existence for continuous functions, uniqueness, uniform limits | 17 |
+| `integral.kes` | the Riemann integral: existence for continuous functions, uniqueness, uniform limits | 18 |
+| `finite.kes` | lists as finite collections: membership, lists without repeats, removing a value, union | 2 |
+| `group.kes` | groups: subgroups, normal subgroups, homomorphisms, kernels, Lagrange's theorem | 22 |
+| `linear.kes` | vector spaces over any field: subspaces, linear maps, null space and range, combinations, spans, independent sets | 28 |
+| `matrix.kes` | sums over a field and matrices as functions of two numbers: products, the identity, the transpose and the trace | 13 |
+| `basis.kes` | independent families, families that span, and bases: a system with more unknowns than equations, a basis inside each finite spanning family, and the one size that all bases have | 20 |
+| `complex.kes` | complex numbers over any ordered field, which are a field; the conjugate and the squared distance from zero | 22 |
+| `inner.kes` | inner products: the norm, right angles, the theorem of Pythagoras, the Cauchy-Schwarz and triangle inequalities | 24 |
 | `showcase.kes` | acceptance examples that cite the library | examples |
 
-340 theorems and 56 functions.
+503 theorems and 116 functions.
 
 ## Build and check
 

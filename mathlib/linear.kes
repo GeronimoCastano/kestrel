@@ -1,0 +1,745 @@
+// Vector spaces over any field: subspaces, linear maps with their null space and
+// range, finite combinations, spans and independent sets.
+
+import finite.{distinct, distinctUnion, distinctWithout, member}
+import std.algebra.{Field, VectorSpace}
+
+/// Whether a set of vectors holds zero and is closed under sums and multiples.
+public function subspace[K : Field, V : VectorSpace[K]](s : Set[V]) : Prop =
+    V.zero() ∈ s and
+            (forall a b : V, a ∈ s -> b ∈ s -> a + b ∈ s) and forall a : V, forall x : K, a ∈ s ->
+        a.scale(x) ∈ s
+
+public theorem subspaceNegate[K : Field, V : VectorSpace[K]](
+    s : Set[V],
+    h : subspace(s),
+    a : V,
+    i : a ∈ s,
+) : -a ∈ s by {
+    let (rest, scale) := h
+    have p := scale(a, -1)(i)
+    have e : a.scale(-1) = -a by { algebra }
+    rw [e] at p
+    exact p
+}
+
+public theorem subspaceSubtract[K : Field, V : VectorSpace[K]](
+    s : Set[V],
+    h : subspace(s),
+    a b : V,
+    i : a ∈ s,
+    j : b ∈ s,
+) : a - b ∈ s by {
+    let (rest, scale) := h
+    let (zero, add) := rest
+    have p := add(a, -b)(i)(subspaceNegate(s, b)(h, j))
+    have e : a + -b = a - b by { algebra }
+    rw [e] at p
+    exact p
+}
+
+/// Whether `f` keeps sums and multiples.
+public function linear[K : Field, V : VectorSpace[K], W : VectorSpace[K]](f : V -> W) : Prop =
+    (forall a b : V, f(a + b) = f(a) + f(b)) and forall a : V, forall x : K, f(a.scale(x)) =
+    f(a).scale(x)
+
+/// What `f` takes to zero.
+public function nullSpace[K : Field, V : VectorSpace[K], W : VectorSpace[K]](f : V -> W) : Set[V] =
+    { a : V | f(a) = W.zero() }
+
+/// What `f` reaches.
+public function range[V, W](f : V -> W) : Set[W] = { b : W | exists a : V, f(a) = b }
+
+public function injective[V, W](f : V -> W) : Prop = forall a b : V, f(a) = f(b) -> a = b
+
+public function surjective[V, W](f : V -> W) : Prop = forall b : W, exists a : V, f(a) = b
+
+/// Whether `f` is linear and matches the two spaces one to one.
+public function isomorphism[K : Field, V : VectorSpace[K], W : VectorSpace[K]](f : V -> W) : Prop =
+    linear(f) and injective(f) and surjective(f)
+
+public theorem linearZero[K : Field, V : VectorSpace[K], W : VectorSpace[K]](
+    f : V -> W,
+    h : linear(f),
+) : f(V.zero()) = W.zero() by {
+    let (add, scale) := h
+    have p := scale(V.zero(), 0)
+    rw [V.scaleZero, W.zeroScale] at p
+    exact p
+}
+
+public theorem nullSubspace[K : Field, V : VectorSpace[K], W : VectorSpace[K]](
+    f : V -> W,
+    h : linear(f),
+) : subspace(nullSpace(f)) by {
+    let (add, scale) := h
+    constructor
+    constructor
+    exact linearZero(f)(h)
+    intro a b p q
+    have e := add(a, b)
+    algebra [e, p, q]
+    intro a x p
+    have e := scale(a, x)
+    rw [p, W.scaleZero] at e
+    exact e
+}
+
+public theorem linearNegate[K : Field, V : VectorSpace[K], W : VectorSpace[K]](
+    f : V -> W,
+    h : linear(f),
+    a : V,
+) : f(-a) = -f(a) by {
+    let (add, scale) := h
+    have p := scale(a, -1)
+    have q : a.scale(-1) = -a by { algebra }
+    rw [q] at p
+    algebra [p]
+}
+
+public theorem linearSubtract[K : Field, V : VectorSpace[K], W : VectorSpace[K]](
+    f : V -> W,
+    h : linear(f),
+    a b : V,
+) : f(a - b) = f(a) - f(b) by {
+    let (add, scale) := h
+    have p := add(a, -b)
+    have q := linearNegate(f, b)(h)
+    have r : a + -b = a - b by { algebra }
+    rw [r] at p
+    algebra [p, q]
+}
+
+public theorem rangeSubspace[K : Field, V : VectorSpace[K], W : VectorSpace[K]](
+    f : V -> W,
+    h : linear(f),
+) : subspace(range(f)) by {
+    let (add, scale) := h
+    constructor
+    constructor
+    exists V.zero()
+    exact linearZero(f)(h)
+    intro a b p q
+    let (x, hx) := p
+    let (y, hy) := q
+    exists x + y
+    have e := add(x, y)
+    algebra [e, hx, hy]
+    intro a x p
+    let (y, hy) := p
+    exists y.scale(x)
+    have e := scale(y, x)
+    algebra [e, hy]
+}
+
+public theorem surjectiveRange[V, W](f : V -> W) : surjective(f) ↔ forall b : W, b ∈ range(f) by {
+    constructor
+    intro h b
+    exact h(b)
+    intro h b
+    exact h(b)
+}
+
+/// A linear map is injective when only zero goes to zero.
+public theorem injectiveNull[K : Field, V : VectorSpace[K], W : VectorSpace[K]](
+    f : V -> W,
+    h : linear(f),
+) : injective(f) ↔ nullSpace(f) = { V.zero() } by {
+    have z := linearZero(f)(h)
+    constructor
+    intro i
+    ext a
+    constructor
+    intro p
+    apply i
+    rw [p, z]
+    rfl
+    intro p
+    rw [p]
+    exact z
+    intro n a b p
+    have e := linearSubtract(f, a, b)(h)
+    have m : a - b ∈ nullSpace(f) by { algebra [e, p] }
+    rw [n] at m
+    algebra [m]
+}
+
+public theorem linearCombination[K : Field, V : VectorSpace[K], W : VectorSpace[K]](
+    f : V -> W,
+    h : linear(f),
+    a b : V,
+    x y : K,
+) : f(a.scale(x) + b.scale(y)) = f(a).scale(x) + f(b).scale(y) by {
+    let (add, scale) := h
+    rw [add, scale, scale]
+    rfl
+}
+
+/// Linear maps compose.
+public theorem linearCompose[K : Field, U : VectorSpace[K], V : VectorSpace[K], W : VectorSpace[K]](
+    f : U -> V,
+    g : V -> W,
+    h : linear(f),
+    i : linear(g),
+) : linear((a : U) => g(f(a))) by {
+    let (add, scale) := h
+    let (add2, scale2) := i
+    constructor
+    intro a b
+    rw [add, add2]
+    rfl
+    intro a x
+    rw [scale, scale2]
+    rfl
+}
+
+/// The sum of `f(a)` times `a` over a list.
+public function combination[K : Field, V : VectorSpace[K]](l : List[V], f : V -> K) : V =
+    match l { [] => V.zero(), [a, ..rest] => a.scale(f(a)) + combination(rest, f) }
+
+/// The vectors that finite combinations of `s` reach.
+public function span[K : Field, V : VectorSpace[K]](s : Set[V]) : Set[V] = {
+    x : V | exists l : List[V], exists f : V ->
+            K, distinct(l) and (forall a : V, member(a, l) -> a ∈ s) and x =
+        combination(l, f)
+}
+
+/// Whether only zero coefficients give zero.
+public function independent[K : Field, V : VectorSpace[K]](s : Set[V]) : Prop =
+    forall l : List[V], forall f : V ->
+        K, distinct(l) -> (forall a : V, member(a, l) -> a ∈ s) -> combination(l, f) =
+    V.zero() -> forall a : V, member(a, l) -> f(a) = 0
+
+/// Coefficients that agree on the list give the same combination.
+public theorem combinationSame[K : Field, V : VectorSpace[K]](
+    l : List[V],
+    f g : V -> K,
+    h : forall a : V, member(a, l) -> f(a) = g(a),
+) : combination(l, f) = combination(l, g) by {
+    induction l {
+        [] => { rfl }
+        [a, ..rest] ih => {
+            have p : f(a) = g(a) by { apply h; left; rfl }
+            have q : combination(rest, f) = combination(rest, g) by {
+                apply ih; intro b m; apply h; right; exact m
+            }
+            algebra [p, q]
+        }
+    }
+}
+
+public theorem combinationAdd[K : Field, V : VectorSpace[K]](
+    l : List[V],
+    f g : V -> K,
+) : combination(l, x => f(x) + g(x)) = combination(l, f) + combination(l, g) by {
+    induction l {
+        [] => { algebra }
+        [a, ..rest] ih => { algebra [ih] }
+    }
+}
+
+public theorem combinationScale[K : Field, V : VectorSpace[K]](
+    l : List[V],
+    f : V -> K,
+    y : K,
+) : combination(l, x => f(x) * y) = combination(l, f).scale(y) by {
+    induction l {
+        [] => { algebra }
+        [a, ..rest] ih => { algebra [ih] }
+    }
+}
+
+public theorem combinationZero[K : Field, V : VectorSpace[K]](
+    l : List[V],
+    f : V -> K,
+    h : forall a : V, member(a, l) -> f(a) = 0,
+) : combination(l, f) = V.zero() by {
+    induction l {
+        [] => { rfl }
+        [a, ..rest] ih => {
+            have p : f(a) = 0 by { apply h; left; rfl }
+            have q : combination(rest, f) = V.zero() by {
+                apply ih; intro b m; apply h; right; exact m
+            }
+            algebra [p, q]
+        }
+    }
+}
+
+/// One member can be taken out of a combination.
+public theorem combinationWithout[K : Field, V : VectorSpace[K]](
+    a : V,
+    l : List[V],
+    d : distinct(l),
+    i : member(a, l),
+) : exists w : List[V], distinct(w) and
+            (forall b : V, member(b, w) ↔ member(b, l) and b != a) and forall f : V ->
+        K, combination(l, f) =
+    a.scale(f(a)) + combination(w, f) by {
+        induction l {
+            [] => { exfalso; exact i }
+            [c, ..rest] ih => {
+                let (n, dr) := d
+                byCases e : a = c
+                exists rest
+                constructor
+                constructor
+                exact dr
+                intro b
+                constructor
+                intro p
+                constructor
+                right
+                exact p
+                intro z
+                rw [z, e] at p
+                exact n(p)
+                rw [e]
+                auto
+                intro f
+                rw [e]
+                rfl
+                have ir : member(a, rest) by {
+                    cases i {
+                        Left(x) => { exfalso; exact e(x) } Right(x) => { exact x }
+                    }
+                }
+                let (w, hw) := ih(dr, ir)
+                let (dm, sum) := hw
+                let (dw, m) := dm
+                exists [c, ..w]
+                constructor
+                constructor
+                constructor
+                intro p
+                let (go, back) := m(c)
+                have q := go(p)
+                exact n(q.left)
+                exact dw
+                intro b
+                let (go, back) := m(b)
+                constructor
+                intro p
+                cases p {
+                    Left(x) => { constructor; left; exact x; rw [x]; intro z; exact e(symm(z)) }
+                    Right(x) => { auto }
+                }
+                auto
+                intro f
+                have s := sum(f)
+                algebra [s]
+            }
+        }
+    }
+
+/// Zero coefficients may be left out: a longer list gives the same combination.
+public theorem combinationWithin[K : Field, V : VectorSpace[K]](
+    s u : List[V],
+    f : V -> K,
+) : distinct(s) ->
+        distinct(u) ->
+        (forall a : V, member(a, s) -> member(a, u)) ->
+        (forall a : V, member(a, u) -> not member(a, s) -> f(a) = 0) -> combination(s, f) =
+    combination(u, f) by {
+        induction s generalizing u {
+            [] => {
+                intro u ds du inside zero
+                symm
+                apply combinationZero(u, f)
+                intro a m
+                apply zero
+                exact m
+                intro z
+                exact z
+            }
+            [a, ..rest] ih => {
+                intro u ds du inside zero
+                let (n, dr) := ds
+                have i : member(a, u) by { apply inside; left; rfl }
+                let (w, hw) := combinationWithout(a, u)(du, i)
+                let (dm, sum) := hw
+                let (dw, m) := dm
+                have same : combination(rest, f) = combination(w, f) by {
+                    apply ih
+                    exact dr
+                    exact dw
+                    intro b p
+                    let (go, back) := m(b)
+                    apply back
+                    constructor
+                    apply inside
+                    right
+                    exact p
+                    intro z
+                    rw [z] at p
+                    exact n(p)
+                    intro b p q
+                    let (go, back) := m(b)
+                    have r := go(p)
+                    apply zero
+                    exact r.left
+                    intro z
+                    cases z {
+                        Left(e) => { exact r.right(e) }
+                        Right(e) => { exact q(e) }
+                    }
+                }
+                have t := sum(f)
+                algebra [same, t]
+            }
+        }
+    }
+
+/// `f` on the members of a list, and 0 elsewhere.
+public function within[K : Field, V : VectorSpace[K]](l : List[V], f : V -> K, a : V) : K =
+    choose y : K, (member(a, l) -> y = f(a)) and (not member(a, l) -> y = 0)
+
+public theorem withinIs[K : Field, V : VectorSpace[K]](
+    l : List[V],
+    f : V -> K,
+    a : V,
+) : (member(a, l) -> within(l, f, a) = f(a)) and (not member(a, l) -> within(l, f, a) = 0) by {
+    have h : exists y : K, (member(a, l) -> y = f(a)) and (not member(a, l) -> y = 0) by {
+        byCases m : member(a, l)
+        exists f(a)
+        constructor
+        intro p
+        rfl
+        intro p
+        exfalso
+        exact p(m)
+        exists 0
+        constructor
+        intro p
+        exfalso
+        exact m(p)
+        intro p
+        rfl
+    }
+    exact chosen(h)
+}
+
+/// Any two combinations have one list that serves both.
+public theorem combinationsJoin[K : Field, V : VectorSpace[K]](
+    s t : List[V],
+    f g : V -> K,
+    ds : distinct(s),
+    dt : distinct(t),
+) : exists u : List[V], distinct(u) and
+        (forall b : V, member(b, u) ↔ member(b, s) or member(b, t)) and combination(s, f) =
+    combination(u, x => within(s, f, x)) and combination(t, g) =
+    combination(u, x => within(t, g, x)) by {
+        let (u, hu) := distinctUnion(s, t)(dt)
+        let (du, m) := hu
+        exists u
+        constructor
+        constructor
+        constructor
+        exact du
+        exact m
+        trans(combination(s, x => within(s, f, x)))
+        apply combinationSame
+        intro a p
+        let (yes, _) := withinIs(s, f, a)
+        exact symm(yes(p))
+        apply combinationWithin
+        exact ds
+        exact du
+        intro a p
+        let (go, back) := m(a)
+        apply back
+        left
+        exact p
+        intro a p q
+        let (_, no) := withinIs(s, f, a)
+        exact no(q)
+        trans(combination(t, x => within(t, g, x)))
+        apply combinationSame
+        intro a p
+        let (yes, _) := withinIs(t, g, a)
+        exact symm(yes(p))
+        apply combinationWithin
+        exact dt
+        exact du
+        intro a p
+        let (go, back) := m(a)
+        apply back
+        right
+        exact p
+        intro a p q
+        let (_, no) := withinIs(t, g, a)
+        exact no(q)
+    }
+
+public theorem spanMember[K : Field, V : VectorSpace[K]](
+    s : Set[V],
+    a : V,
+    i : a ∈ s,
+) : a ∈ span(s) by {
+    exists [a]
+    exists x => 1
+    constructor
+    constructor
+    constructor
+    intro p
+    exact p
+    trivial
+    intro b p
+    cases p {
+        Left(e) => { rw [e]; exact i }
+        Right(q) => { exfalso; exact q }
+    }
+    algebra
+}
+
+public theorem spanMono[K : Field, V : VectorSpace[K]](
+    s t : Set[V],
+    h : s ⊆ t,
+) : span(s) ⊆ span(t) by {
+    intro a p
+    let (l, hl) := p
+    let (f, hf) := hl
+    let (hd, e) := hf
+    let (d, inside) := hd
+    exists l
+    exists f
+    constructor
+    constructor
+    exact d
+    intro b m
+    exact h(inside(b)(m))
+    exact e
+}
+
+public theorem spanSubspace[K : Field, V : VectorSpace[K]](s : Set[V]) : subspace(span(s)) by {
+    constructor
+    constructor
+    exists []
+    exists x => 0
+    constructor
+    constructor
+    trivial
+    intro a m
+    exfalso
+    exact m
+    rfl
+    intro a b p q
+    let (l, hl) := p
+    let (f, hf) := hl
+    let (hd, e) := hf
+    let (dl, il) := hd
+    let (t, ht) := q
+    let (g, hg) := ht
+    let (hd2, e2) := hg
+    let (dt, it) := hd2
+    let (u, hu) := combinationsJoin(l, t, f, g)(dl, dt)
+    let (hu1, j2) := hu
+    let (hu2, j1) := hu1
+    let (du, m) := hu2
+    exists u
+    exists x => within(l, f, x) + within(t, g, x)
+    constructor
+    constructor
+    exact du
+    intro c n
+    let (go, back) := m(c)
+    have o := go(n)
+    cases o {
+        Left(x) => { exact il(c)(x) }
+        Right(x) => { exact it(c)(x) }
+    }
+    have p := combinationAdd(u, x => within(l, f, x), x => within(t, g, x))
+    algebra [e, e2, j1, j2, p]
+    intro a x p
+    let (l, hl) := p
+    let (f, hf) := hl
+    let (hd, e) := hf
+    let (dl, il) := hd
+    exists l
+    exists y => f(y) * x
+    constructor
+    constructor
+    exact dl
+    exact il
+    have q := combinationScale(l, f, x)
+    algebra [e, q]
+}
+
+/// A combination of members of a subspace stays in it.
+public theorem subspaceCombination[K : Field, V : VectorSpace[K]](
+    t : Set[V],
+    h : subspace(t),
+    l : List[V],
+    f : V -> K,
+) : (forall a : V, member(a, l) -> a ∈ t) -> combination(l, f) ∈ t by {
+    let (rest, scale) := h
+    let (zero, add) := rest
+    induction l {
+        [] => { intro i; exact zero }
+        [a, ..more] ih => {
+            intro i
+            apply add
+            apply scale
+            apply i
+            left
+            rfl
+            apply ih
+            intro b m
+            apply i
+            right
+            exact m
+        }
+    }
+}
+
+/// The span is the least subspace that holds the set.
+public theorem spanLeast[K : Field, V : VectorSpace[K]](
+    s t : Set[V],
+    h : subspace(t),
+    i : s ⊆ t,
+) : span(s) ⊆ t by {
+    intro a p
+    let (l, hl) := p
+    let (f, hf) := hl
+    let (hd, e) := hf
+    let (d, inside) := hd
+    rw [e]
+    apply subspaceCombination(t, l, f)(h)
+    intro b m
+    exact i(inside(b)(m))
+}
+
+public theorem emptyIndependent[K : Field, V : VectorSpace[K]](
+    s : Set[V],
+    h : s = ∅,
+) : independent(s) by {
+    intro l f d inside zero a p
+    exfalso
+    have q := inside(a)(p)
+    rw [h] at q
+    exact q
+}
+
+public theorem independentMono[K : Field, V : VectorSpace[K]](
+    s t : Set[V],
+    h : s ⊆ t,
+    i : independent(t),
+) : independent(s) by {
+    intro l f d inside zero a p
+    apply i(l, f)
+    exact d
+    intro b m
+    exact h(inside(b)(m))
+    exact zero
+    exact p
+}
+
+/// Coefficients over an independent set are the only ones for their vector.
+public theorem independentUnique[K : Field, V : VectorSpace[K]](
+    s : Set[V],
+    l t : List[V],
+    f g : V -> K,
+) : independent(s) ->
+        distinct(l) ->
+        distinct(t) ->
+        (forall a : V, member(a, l) -> a ∈ s) ->
+        (forall a : V, member(a, t) -> a ∈ s) ->
+        (forall a : V, not member(a, l) -> f(a) = 0) ->
+        (forall a : V, not member(a, t) -> g(a) = 0) -> combination(l, f) =
+    combination(t, g) -> f = g by {
+        intro h dl dt il it zf zg e
+        let (u, hu) := distinctUnion(l, t)(dt)
+        let (du, m) := hu
+        have p : combination(l, f) = combination(u, f) by {
+            apply combinationWithin
+            exact dl
+            exact du
+            intro a n
+            let (go, back) := m(a)
+            apply back
+            left
+            exact n
+            intro a n q
+            exact zf(a)(q)
+        }
+        have q : combination(t, g) = combination(u, g) by {
+            apply combinationWithin
+            exact dt
+            exact du
+            intro a n
+            let (go, back) := m(a)
+            apply back
+            right
+            exact n
+            intro a n q
+            exact zg(a)(q)
+        }
+        have r := combinationAdd(u, f, x => g(x) * -1)
+        have r2 := combinationScale(u, g, -1)
+        have z : combination(u, x => f(x) + g(x) * -1) = V.zero() by { algebra [r, r2, p, q, e] }
+        ext a
+        byCases n : member(a, u)
+        have inside : forall b : V, member(b, u) -> b ∈ s by {
+            intro b k
+            let (go, back) := m(b)
+            have o := go(k)
+            cases o {
+                Left(x) => { exact il(b)(x) } Right(x) => { exact it(b)(x) }
+            }
+        }
+        have w := h(u, x => f(x) + g(x) * -1)(du)(inside)(z)(a)(n)
+        algebra [w]
+        let (go, back) := m(a)
+        have a1 : f(a) = 0 by { apply zf; intro k; apply n; apply back; left; exact k }
+        have a2 : g(a) = 0 by { apply zg; intro k; apply n; apply back; right; exact k }
+        algebra [a1, a2]
+    }
+
+/// A vector outside the span of an independent set can join the set.
+public theorem independentInsert[K : Field, V : VectorSpace[K]](
+    s : Set[V],
+    v : V,
+) : independent(s) -> v ∉ span(s) -> independent(s ∪ { v }) by {
+    intro h out l f dl il zero a n
+    byCases i : member(v, l)
+    let (w, hw) := combinationWithout(v, l)(dl, i)
+    let (hw1, sum) := hw
+    let (dw, m) := hw1
+    have iw : forall b : V, member(b, w) -> b ∈ s by {
+        intro b k
+        let (go, back) := m(b)
+        have r := go(k)
+        have o := il(b)(r.left)
+        cases o {
+            Left(x) => { exact x } Right(x) => { exfalso; exact r.right(x) }
+        }
+    }
+    have t := sum(f)
+    have fv : f(v) = 0 by {
+        byContra e
+        apply out
+        exists w
+        exists x => f(x) * -f(v).inverse()
+        constructor
+        constructor
+        exact dw
+        exact iw
+        have c := combinationScale(w, f, -f(v).inverse())
+        algebra [e, c, t, zero]
+    }
+    have rest : combination(w, f) = V.zero() by { algebra [t, zero, fv] }
+    byCases e : a = v
+    rw [e]
+    exact fv
+    let (go, back) := m(a)
+    have k : member(a, w) by { apply back; constructor; exact n; exact e }
+    exact h(w, f)(dw)(iw)(rest)(a)(k)
+    have is : forall b : V, member(b, l) -> b ∈ s by {
+        intro b k
+        have o := il(b)(k)
+        cases o {
+            Left(x) => { exact x } Right(x) => { exfalso; apply i; rw [← x]; exact k }
+        }
+    }
+    exact h(l, f)(dl)(is)(zero)(a)(n)
+}

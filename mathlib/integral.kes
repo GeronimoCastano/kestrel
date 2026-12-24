@@ -66,7 +66,7 @@ theorem sameTerms(c : Real, n : Nat) : partial(i => c, n) = Real.fromInt(n) * c 
 }
 
 /// A sum of `n * k` terms as `n` sums of `k` terms.
-theorem blocks(
+public theorem blocks(
     p : Nat -> Real,
     n k : Nat,
 ) : partial(p, n * k) = partial(i => partial(j => p(i * k + j), k), n) by {
@@ -96,6 +96,57 @@ theorem restOf(m n : Nat, h : m < n) : exists r : Nat, n = m + 1 + r by {
     }
 }
 
+/// The `j`th thin rectangle in the `i`th wide one: both read `f` inside the
+/// whole stretch, at most one wide rectangle apart.
+public theorem placement(
+    a t : Real,
+    n k i j : Nat,
+    small : 0 <= t,
+    place : i < n,
+    inside : j < k,
+) : (
+    a <= a + Real.fromInt(i + 1) * (Real.fromInt(k) * t) and
+        a + Real.fromInt(i + 1) * (Real.fromInt(k) * t) <=
+            a + Real.fromInt(n) * (Real.fromInt(k) * t)
+) and
+    (
+        a <= a + Real.fromInt((i * k + j).toInt() + 1) * t and
+            a + Real.fromInt((i * k + j).toInt() + 1) * t <=
+                a + Real.fromInt(n) * (Real.fromInt(k) * t)
+    ) and
+    (
+        a +
+            Real.fromInt((i * k + j).toInt() + 1) * t -
+            (a + Real.fromInt(i + 1) * (Real.fromInt(k) * t))
+    ).abs() <=
+        Real.fromInt(k) * t by {
+            let (r, hr) := restOf(j, k)(inside)
+            let (s, hs) := restOf(i, n)(place)
+            have rt : 0 <= Real.fromInt(r) * t by { arith }
+            have jt : 0 <= Real.fromInt(j) * t by { arith }
+            have kt : 0 <= Real.fromInt(k) * t by { arith }
+            have it : 0 <= Real.fromInt(i) * (Real.fromInt(k) * t) by { arith }
+            have st : 0 <= Real.fromInt(s) * (Real.fromInt(k) * t) by { arith }
+            have wide : Real.fromInt(k) * t = Real.fromInt(j) * t + t + Real.fromInt(r) * t by {
+                rw [hr]; algebra
+            }
+            have all : Real.fromInt(n) * (Real.fromInt(k) * t) =
+                Real.fromInt(i) * (Real.fromInt(k) * t) +
+                    Real.fromInt(k) * t + Real.fromInt(s) * (Real.fromInt(k) * t) by {
+                        rw [hs]; algebra
+                    }
+            have x : Real.fromInt((i * k + j).toInt() + 1) * t =
+                Real.fromInt(i) * (Real.fromInt(k) * t) + Real.fromInt(j) * t + t by { algebra }
+            have y : Real.fromInt(i + 1) * (Real.fromInt(k) * t) =
+                Real.fromInt(i) * (Real.fromInt(k) * t) + Real.fromInt(k) * t by { algebra }
+            rw [x, y]
+            constructor
+            {
+                constructor; { constructor; arith; arith }; { constructor; arith; arith }
+            }
+            arith
+        }
+
 /// One wide rectangle against the `k` thin ones in the same place.
 theorem blockClose(
     f : Real -> Real,
@@ -119,31 +170,12 @@ theorem blockClose(
             k,
         )
         intro j inside
-        let (r, hr) := restOf(j, k)(inside)
-        let (s, hs) := restOf(i, n)(place)
-        have rt : 0 <= Real.fromInt(r) * t by { arith }
-        have jt : 0 <= Real.fromInt(j) * t by { arith }
-        have kt : 0 <= Real.fromInt(k) * t by { arith }
-        have it : 0 <= Real.fromInt(i) * (Real.fromInt(k) * t) by { arith }
-        have st : 0 <= Real.fromInt(s) * (Real.fromInt(k) * t) by { arith }
-        have wide : Real.fromInt(k) * t = Real.fromInt(j) * t + t + Real.fromInt(r) * t by {
-            rw [hr]; algebra
-        }
-        have all : Real.fromInt(n) * (Real.fromInt(k) * t) =
-            Real.fromInt(i) * (Real.fromInt(k) * t) +
-                Real.fromInt(k) * t + Real.fromInt(s) * (Real.fromInt(k) * t) by {
-                    rw [hs]; algebra
-                }
+        let ((wide, thin), near) := placement(a, t, n, k, i, j)(small, place, inside)
         rw [height, height]
-        have x : Real.fromInt((i * k + j).toInt() + 1) * t =
-            Real.fromInt(i) * (Real.fromInt(k) * t) + Real.fromInt(j) * t + t by { algebra }
-        have y : Real.fromInt(i + 1) * (Real.fromInt(k) * t) =
-            Real.fromInt(i) * (Real.fromInt(k) * t) + Real.fromInt(k) * t by { algebra }
         apply close
-        { rw [y]; constructor; arith; arith }
-        { rw [x]; constructor; arith; arith }
-        rw [x, y]
-        arith
+        { exact wide }
+        { exact thin }
+        exact near
     }
 
 /// Thinner rectangles change the sum little when `f` changes little over one wide rectangle.
@@ -208,7 +240,8 @@ public theorem thinner(
         exact up
     }
 
-theorem widths(
+/// How wide the rectangles are after each is cut into `k`.
+public theorem widths(
     d : Real,
     n k : Nat,
     h : 0 < n,

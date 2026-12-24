@@ -1,0 +1,477 @@
+// Groups. A type with the trait `LawfulGroup` proves the three laws, and every
+// theorem here then holds for it.
+
+import finite.{distinct, distinctWithout, member}
+
+/// A group, written with `*`. `a.inverse()` undoes `a`.
+public trait LawfulGroup {
+    function multiply(other : Self) : Self
+    function inverse() : Self
+    static function one() : Self
+    theorem timesAssoc(a b c : Self) : a * b * c = a * (b * c)
+    theorem oneTimes(a : Self) : Self.one() * a = a
+    theorem inverseTimes(a : Self) : a.inverse() * a = Self.one()
+    theorem cancelLeft(a b c : Self, h : a * b = a * c) : b = c by {
+        have p : a.inverse() * (a * b) = a.inverse() * (a * c) by { rw [h]; rfl }
+        rw [← Self.timesAssoc, ← Self.timesAssoc, Self.inverseTimes, Self.oneTimes, Self.oneTimes] at p
+        exact p
+    }
+    theorem timesInverse(a : Self) : a * a.inverse() = Self.one() by {
+        apply Self.cancelLeft(a.inverse())
+        rw [← Self.timesAssoc, Self.inverseTimes, Self.oneTimes]
+        have p : a.inverse() * Self.one() = a.inverse() by {
+            apply Self.cancelLeft(a.inverse().inverse())
+            rw [← Self.timesAssoc, Self.inverseTimes, Self.oneTimes]
+            rfl
+        }
+        exact symm(p)
+    }
+    theorem timesOne(a : Self) : a * Self.one() = a by {
+        rw [← Self.inverseTimes(a), ← Self.timesAssoc, Self.timesInverse, Self.oneTimes]
+        rfl
+    }
+    theorem cancelRight(a b c : Self, h : a * c = b * c) : a = b by {
+        have p : a * c * c.inverse() = b * c * c.inverse() by { rw [h]; rfl }
+        rw [Self.timesAssoc, Self.timesAssoc, Self.timesInverse, Self.timesOne, Self.timesOne] at p
+        exact p
+    }
+    theorem inverseOne() : Self.one().inverse() = Self.one() by {
+        rw [← Self.timesOne(Self.one().inverse())]
+        exact Self.inverseTimes(Self.one())
+    }
+}
+
+public theorem inverseUnique[G : LawfulGroup](a b : G, h : a * b = G.one()) : b = a.inverse() by {
+    apply G.cancelLeft(a)
+    rw [h, G.timesInverse]
+    rfl
+}
+
+public theorem inverseInverse[G : LawfulGroup](a : G) : a.inverse().inverse() = a by {
+    symm
+    apply inverseUnique
+    exact G.inverseTimes(a)
+}
+
+public theorem inverseProduct[G : LawfulGroup](
+    a b : G,
+) : (a * b).inverse() = b.inverse() * a.inverse() by {
+    symm
+    apply inverseUnique
+    algebra
+}
+
+/// A set with 1, closed under `*` and inverses.
+public function subgroup[G : LawfulGroup](H : Set[G]) : Prop =
+    G.one() ∈ H and (forall a b : G, a ∈ H -> b ∈ H -> a * b ∈ H) and forall a : G, a ∈ H ->
+        a.inverse() ∈ H
+
+/// A subgroup that keeps its elements when another element goes around them.
+public function normal[G : LawfulGroup](H : Set[G]) : Prop =
+    subgroup(H) and forall a g : G, a ∈ H -> g * a * g.inverse() ∈ H
+
+/// Whether `f` keeps products.
+public function homomorphism[G : LawfulGroup, H : LawfulGroup](f : G -> H) : Prop =
+    forall a b : G, f(a * b) = f(a) * f(b)
+
+public function kernel[G : LawfulGroup, H : LawfulGroup](f : G -> H) : Set[G] =
+    { a : G | f(a) = H.one() }
+
+public function image[G : LawfulGroup, H : LawfulGroup](f : G -> H) : Set[H] = {
+    b : H | exists a : G, f(a) = b
+}
+
+public theorem homOne[G : LawfulGroup, H : LawfulGroup](
+    f : G -> H,
+    h : homomorphism(f),
+) : f(G.one()) = H.one() by {
+    have p := h(G.one(), G.one())
+    rw [G.oneTimes] at p
+    apply H.cancelLeft(f(G.one()))
+    rw [← p, H.timesOne]
+    rfl
+}
+
+public theorem homInverse[G : LawfulGroup, H : LawfulGroup](
+    f : G -> H,
+    h : homomorphism(f),
+    a : G,
+) : f(a.inverse()) = f(a).inverse() by {
+    apply inverseUnique
+    have p := h(a, a.inverse())
+    have q := homOne(f)(h)
+    rw [G.timesInverse, q] at p
+    exact symm(p)
+}
+
+public theorem kernelNormal[G : LawfulGroup, H : LawfulGroup](
+    f : G -> H,
+    h : homomorphism(f),
+) : normal(kernel(f)) by {
+    constructor
+    constructor
+    constructor
+    exact homOne(f)(h)
+    intro a b ha hb
+    have p : f(a) = H.one() by { exact ha }
+    have q : f(b) = H.one() by { exact hb }
+    have r : f(a * b) = H.one() by { rw [h, p, q, H.oneTimes]; rfl }
+    exact r
+    intro a ha
+    have p : f(a) = H.one() by { exact ha }
+    have r : f(a.inverse()) = H.one() by { rw [homInverse(f, a)(h), p, H.inverseOne]; rfl }
+    exact r
+    intro a g ha
+    have p : f(a) = H.one() by { exact ha }
+    have r : f(g * a * g.inverse()) = H.one() by {
+        rw [h, h, homInverse(f, g)(h), p]
+        algebra
+    }
+    exact r
+}
+
+/// A homomorphism sends no two elements to one exactly when only 1 goes to 1.
+public theorem injectiveKernel[G : LawfulGroup, H : LawfulGroup](
+    f : G -> H,
+    h : homomorphism(f),
+    k : forall a : G, f(a) = H.one() -> a = G.one(),
+) : forall a b : G, f(a) = f(b) -> a = b by {
+    intro a b e
+    apply G.cancelRight(a, b, b.inverse())
+    rw [G.timesInverse]
+    apply k
+    rw [h, e, homInverse(f, b)(h), H.timesInverse]
+    rfl
+}
+
+/// How many values a list has.
+public function size[T](l : List[T]) : Nat = match l { [] => 0, [_, ..rest] => size(rest) + 1 }
+
+/// Taking a member out makes a list one shorter.
+theorem sizeWithout[T](
+    a : T,
+    l : List[T],
+    d : distinct(l),
+    m : member(a, l),
+) : exists w : List[T], distinct(w) and size(l) =
+    size(w) + 1 and forall b : T, member(b, w) ↔ member(b, l) and b != a by {
+        induction l {
+            [] => { exfalso; exact m }
+            [c, ..rest] ih => {
+                let (n, dr) := d
+                byCases e : c = a
+                {
+                    exists rest
+                    constructor
+                    constructor
+                    exact dr
+                    rfl
+                    intro b
+                    constructor
+                    intro mb
+                    constructor
+                    right
+                    exact mb
+                    intro be
+                    apply n
+                    rw [e, ← be]
+                    exact mb
+                    intro both
+                    let (mb, ne) := both
+                    cases mb {
+                        Left(x) => { exfalso; apply ne; rw [x]; exact e }
+                        Right(y) => { exact y }
+                    }
+                }
+                {
+                    have mr : member(a, rest) by {
+                        cases m {
+                            Left(x) => { exfalso; exact e(symm(x)) } Right(y) => { exact y }
+                        }
+                    }
+                    let (w, hw) := ih(dr, mr)
+                    let (first, mw) := hw
+                    let (dw, sw) := first
+                    exists [c, ..w]
+                    constructor
+                    constructor
+                    constructor
+                    intro cw
+                    let (to, from) := mw(c)
+                    let (cr, _) := to(cw)
+                    exact n(cr)
+                    exact dw
+                    simp [size, sw]
+                    intro b
+                    let (to, from) := mw(b)
+                    constructor
+                    intro mb
+                    cases mb {
+                        Left(x) => { constructor; left; exact x; rw [x]; exact e }
+                        Right(y) => { let (r, ne) := to(y); constructor; right; exact r; exact ne }
+                    }
+                    intro both
+                    let (mb, ne) := both
+                    cases mb {
+                        Left(x) => { left; exact x }
+                        Right(y) => { right; apply from; constructor; exact y; exact ne }
+                    }
+                }
+            }
+        }
+    }
+
+/// Taking the members of `t` out of `s`.
+theorem sizeMinus[T](
+    t : List[T],
+) : forall s : List[T], distinct(s) ->
+        distinct(t) ->
+        (forall b : T, member(b, t) -> member(b, s)) ->
+        exists w : List[T], distinct(w) and size(s) =
+    size(t) + size(w) and forall b : T, member(b, w) ↔ member(b, s) and not member(b, t) by {
+        induction t {
+            [] => {
+                intro s ds dt inside
+                exists s
+                constructor
+                constructor
+                exact ds
+                simp [size]
+                intro b
+                auto
+            }
+            [a, ..rest] ih => {
+                intro s ds dt inside
+                let (n, dr) := dt
+                have ms : member(a, s) by { apply inside; left; rfl }
+                let (u, hu) := sizeWithout(a, s)(ds, ms)
+                let (first, mu) := hu
+                let (du, su) := first
+                have sub : forall b : T, member(b, rest) -> member(b, u) by {
+                    intro b mb
+                    let (to, from) := mu(b)
+                    apply from
+                    constructor
+                    apply inside
+                    right
+                    exact mb
+                    intro e
+                    apply n
+                    rw [← e]
+                    exact mb
+                }
+                let (w, hw) := ih(u)(du, dr, sub)
+                let (second, mw) := hw
+                let (dw, sw) := second
+                exists w
+                constructor
+                constructor
+                exact dw
+                have sz : size([a, ..rest]) = size(rest) + 1 by { rfl }
+                arith
+                intro b
+                let (to, from) := mw(b)
+                let (toU, fromU) := mu(b)
+                constructor
+                intro mb
+                let (inU, notRest) := to(mb)
+                let (inS, ne) := toU(inU)
+                constructor
+                exact inS
+                intro x
+                cases x {
+                    Left(e) => { exact ne(e) } Right(y) => { exact notRest(y) }
+                }
+                intro both
+                let (inS, out) := both
+                apply from
+                constructor
+                apply fromU
+                constructor
+                exact inS
+                intro e
+                apply out
+                left
+                exact e
+                intro y
+                apply out
+                right
+                exact y
+            }
+        }
+    }
+
+/// `[a * h for h in hs]`
+function coset[G : LawfulGroup](a : G, hs : List[G]) : List[G] =
+    match hs { [] => [], [h, ..rest] => [a * h, ..coset(a, rest)] }
+
+theorem cosetSize[G : LawfulGroup](a : G, hs : List[G]) : size(coset(a, hs)) = size(hs) by {
+    induction hs {
+        [] => { rfl }[h, ..rest] ih => { auto [size, coset, ih] }
+    }
+}
+
+theorem cosetMember[G : LawfulGroup](
+    a b : G,
+    hs : List[G],
+) : member(b, coset(a, hs)) ↔ exists h : G, member(h, hs) and b = a * h by {
+    induction hs {
+        [] => {
+            constructor; intro x; exfalso; exact x; intro x; let (h, hh) :=
+                x; let (m, _) := hh; exfalso; exact m
+        }
+        [c, ..rest] ih => {
+            let (to, from) := ih
+            constructor
+            intro x
+            cases x {
+                Left(e) => { exists c; constructor; left; rfl; exact e }
+                Right(m) => {
+                    let (h, hh) :=
+                        to(m); let (mh, e) := hh; exists h; constructor; right; exact mh; exact e
+                }
+            }
+            intro x
+            let (h, hh) := x
+            let (mh, e) := hh
+            cases mh {
+                Left(q) => { left; rw [e, q]; rfl }
+                Right(m) => { right; apply from; exists h; constructor; exact m; exact e }
+            }
+        }
+    }
+}
+
+theorem cosetDistinct[G : LawfulGroup](
+    a : G,
+    hs : List[G],
+    d : distinct(hs),
+) : distinct(coset(a, hs)) by {
+    induction hs {
+        [] => { trivial }
+        [c, ..rest] ih => {
+            let (n, dr) := d
+            constructor
+            intro m
+            let (to, _) := cosetMember(a, a * c, rest)
+            let (h, hh) := to(m)
+            let (mh, e) := hh
+            apply n
+            rw [G.cancelLeft(a, c, h)(e)]
+            exact mh
+            exact ih(dr)
+        }
+    }
+}
+
+/// A finite set that right products with a subgroup keep splits into cosets.
+theorem splitCosets[G : LawfulGroup](
+    n : Nat,
+    hs : List[G],
+    d : distinct(hs),
+    o : member(G.one(), hs),
+    p : forall a b : G, member(a, hs) -> member(b, hs) -> member(a * b, hs),
+    i : forall a : G, member(a, hs) -> member(a.inverse(), hs),
+) : forall l : List[G], size(l) <= n ->
+        distinct(l) ->
+        (forall b h : G, member(b, l) -> member(h, hs) -> member(b * h, l)) ->
+        exists k : Nat, size(l) =
+    k * size(hs) by {
+        induction n {
+            Zero => { intro l small dl closed; exists 0; arith }
+            Succ(n) ih => {
+                intro l small dl closed
+                cases l {
+                    [] => { exists 0; simp [size] }
+                    [a, ..rest] => {
+                        have inside : forall b : G, member(b, coset(a, hs)) ->
+                            member(b, [a, ..rest]) by {
+                                intro b m
+                                let (to, _) := cosetMember(a, b, hs)
+                                let (h, hh) := to(m)
+                                let (mh, e) := hh
+                                rw [e]
+                                apply closed
+                                left
+                                rfl
+                                exact mh
+                            }
+                        let (w, hw) :=
+                            sizeMinus(coset(a, hs))([a, ..rest])(
+                                dl,
+                                cosetDistinct(a, hs)(d),
+                                inside,
+                            )
+                        let (first, mw) := hw
+                        let (dw, sw) := first
+                        have positive : 1 <= size(hs) by {
+                            cases hs {
+                                [] => { exfalso; exact o }[x, ..r] => {
+                                    have z : size([x, ..r]) = size(r) + 1 by { rfl }; arith
+                                }
+                            }
+                        }
+                        have sc := cosetSize(a, hs)
+                        have less : size(w) <= n by { arith }
+                        have keeps : forall b h : G, member(b, w) ->
+                            member(h, hs) -> member(b * h, w) by {
+                                intro b h mb mh
+                                let (to, _) := mw(b)
+                                let (inL, out) := to(mb)
+                                let (_, from) := mw(b * h)
+                                apply from
+                                constructor
+                                exact closed(b, h)(inL, mh)
+                                intro x
+                                let (go, _) := cosetMember(a, b * h, hs)
+                                let (_, back) := cosetMember(a, b, hs)
+                                let (g, hg) := go(x)
+                                let (mg, e) := hg
+                                apply out
+                                apply back
+                                exists g * h.inverse()
+                                constructor
+                                exact p(g, h.inverse())(mg, i(h)(mh))
+                                rw [← G.timesAssoc, ← e]
+                                algebra
+                            }
+                        let (k, e) := ih(w)(less, dw, keeps)
+                        exists k + 1
+                        have q : (k + 1) * size(hs) = k * size(hs) + size(hs) by { algebra }
+                        arith
+                    }
+                }
+            }
+        }
+    }
+
+/// Lagrange's theorem: the size of a subgroup divides the size of a finite group.
+public theorem lagrange[G : LawfulGroup](
+    H : Set[G],
+    s : subgroup(H),
+    all hs : List[G],
+    da : distinct(all),
+    every : forall a : G, member(a, all),
+    dh : distinct(hs),
+    same : forall a : G, member(a, hs) ↔ a ∈ H,
+) : exists k : Nat, size(all) = k * size(hs) by {
+    let (first, inverses) := s
+    let (one, products) := first
+    apply splitCosets(size(all), hs)
+    exact dh
+    let (_, from) := same(G.one())
+    exact from(one)
+    intro a b ma mb
+    let (ta, _) := same(a)
+    let (tb, _) := same(b)
+    let (_, from) := same(a * b)
+    exact from(products(a, b)(ta(ma), tb(mb)))
+    intro a ma
+    let (ta, _) := same(a)
+    let (_, from) := same(a.inverse())
+    exact from(inverses(a)(ta(ma)))
+    arith
+    exact da
+    intro b h mb mh
+    exact every(b * h)
+}

@@ -1,0 +1,925 @@
+// Riemann's rearrangement theorem: a series that converges, while its absolute
+// values do not, reaches any sum in some other order.
+import limits.{converges, growing, sameLimit}
+import rearrange.{rearrangement}
+import sequences.{growingConverges, stepsGrow}
+import series.{partial, partialNext, sums, sumsAdd, sumsScale, termsVanish}
+import std.real.{Real}
+
+/// A term where it is above zero, and 0 elsewhere.
+function above(a : Nat -> Real, k : Nat) : Real = (a(k).abs() + a(k)) / 2
+
+/// The sum of the terms above zero among the first `n`.
+function ups(a : Nat -> Real, n : Nat) : Real = partial(k => above(a, k), n)
+
+theorem upsNext(a : Nat -> Real, n : Nat) : ups(a, n + 1) = ups(a, n) + (a(n).abs() + a(n)) / 2 by {
+    have p := partialNext(k => above(a, k), n)
+    have q : n + 1 = Succ(n) by { arith }
+    rw [q]
+    exact p
+}
+
+theorem sameSums(
+    a b : Nat -> Real,
+    s : Real,
+    h : sums(a, s),
+    i : forall k : Nat, b(k) = a(k),
+) : sums(b, s) by {
+    apply sameLimit(n => partial(a, n), n => partial(b, n), s)
+    { exact h }
+    intro n
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => {
+            rw [partialNext(a, k), partialNext(b, k), ih, i(k)]
+            rfl
+        }
+    }
+}
+
+theorem upsGrow(a : Nat -> Real) : growing(n => ups(a, n)) by {
+    apply stepsGrow(n => ups(a, n))
+    intro n
+    have p := upsNext(a, n)
+    have q : n + 1 = Succ(n) by { arith }
+    rw [q] at p
+    arith
+}
+
+/// The terms above zero add up to more than any number.
+theorem unbounded(
+    a : Nat -> Real,
+    s : Real,
+    h : sums(a, s),
+    i : not exists t : Real, sums(k => a(k).abs(), t),
+) : forall b : Real, exists n : Nat, b < ups(a, n) by {
+    intro b
+    byContra none
+    have top : forall n : Nat, ups(a, n) <= b by {
+        intro n
+        byContra more
+        apply none
+        exists n
+        arith
+    }
+    let (l, both) := growingConverges(n => ups(a, n), b)(upsGrow(a), top)
+    have own : sums(k => above(a, k), l) by { exact both.left }
+    have twice := sumsScale(k => above(a, k), 2, l)(own)
+    have less := sumsScale(a, -1, s)(h)
+    have all := sumsAdd(k => 2 * above(a, k), k => -1 * a(k), 2 * l, -1 * s)(twice, less)
+    apply i
+    exists 2 * l + -1 * s
+    apply sameSums(k => 2 * above(a, k) + -1 * a(k), k => a(k).abs(), 2 * l + -1 * s)
+    { exact all }
+    intro k
+    arith
+}
+
+/// Nothing is added where no term is above zero.
+theorem flat(
+    a : Nat -> Real,
+    k n : Nat,
+    h : forall j : Nat, k <= j -> j < k + n -> a(j) <= 0,
+) : ups(a, k + n) = ups(a, k) by {
+    induction n {
+        Zero => {
+            have p : k + 0 = k by { arith }; rw [p]; rfl
+        }
+        Succ(m) ih => {
+            have p := upsNext(a, k + m)
+            have q : k + Succ(m) = k + m + 1 by { arith }
+            have r := h(k + m)(
+                by { arith },
+                by { arith },
+            )
+            have t := ih(
+                by {
+                    intro j low less; exact h(j)(
+                        low,
+                        by { arith },
+                    )
+                },
+            )
+            rw [q]
+            arith
+        }
+    }
+}
+
+theorem more(
+    a : Nat -> Real,
+    h : forall b : Real, exists n : Nat, b < ups(a, n),
+    k : Nat,
+) : exists m : Nat, k <= m and 0 < a(m) by {
+    byContra none
+    have low : forall j : Nat, k <= j -> a(j) <= 0 by {
+        intro j later
+        byContra p
+        apply none
+        exists j
+        constructor
+        { exact later }
+        arith
+    }
+    let (n, hn) := h(ups(a, k))
+    have p := flat(a, k, n)(
+        by { intro j x y; exact low(j)(x) },
+    )
+    have q := upsGrow(a)(n, k + n)(
+        by { arith },
+    )
+    arith
+}
+
+/// `m` is the first number from `k` on with the property.
+function first(p : Nat -> Prop, k m : Nat) : Prop =
+    (k <= m and p(m)) and forall j : Nat, k <= j -> j < m -> not p(j)
+
+theorem firstWithin(
+    p : Nat -> Prop,
+    k n : Nat,
+) : (exists m : Nat, (k <= m and m <= k + n) and p(m)) -> exists m : Nat, first(p, k, m) by {
+    induction n {
+        Zero => {
+            intro some
+            let (m, ((low, high), own)) := some
+            exists m
+            constructor
+            { constructor; exact low; exact own }
+            intro j x y
+            arith
+        }
+        Succ(i) ih => {
+            intro some
+            byCases sooner : exists m : Nat, (k <= m and m <= k + i) and p(m)
+            { exact ih(sooner) }
+            let (m, ((low, high), own)) := some
+            exists m
+            constructor
+            { constructor; exact low; exact own }
+            intro j x y z
+            apply sooner
+            exists j
+            constructor
+            { constructor; exact x; arith }
+            exact z
+        }
+    }
+}
+
+theorem firstExists(
+    p : Nat -> Prop,
+    k : Nat,
+    h : exists m : Nat, k <= m and p(m),
+) : exists m : Nat, first(p, k, m) by {
+    let (m, (low, own)) := h
+    apply firstWithin(p, k, m)
+    exists m
+    constructor
+    { constructor; exact low; arith }
+    exact own
+}
+
+function nextUp(a : Nat -> Real, k : Nat) : Nat = choose m : Nat, first(i => 0 <= a(i), k, m)
+
+function nextDown(a : Nat -> Real, k : Nat) : Nat = choose m : Nat, first(i => a(i) < 0, k, m)
+
+/// The sum of the terms taken so far: those that are not below zero among the
+/// first `u`, and those below zero among the first `d`.
+function level(a : Nat -> Real, u d : Nat) : Real = ups(a, u) - ups(k => -a(k), d)
+
+/// The next term: one that is not below zero while the sum is at most `l`, and
+/// one below zero after that.
+function choice(a : Nat -> Real, l : Real, u d : Nat, i : Nat) : Prop =
+    level(a, u, d) <= l and i = nextUp(a, u) or l < level(a, u, d) and i = nextDown(a, d)
+
+function take(a : Nat -> Real, l : Real, u d : Nat) : Nat = choose i : Nat, choice(a, l, u, d, i)
+
+/// 1 for a step up and 0 for a step down.
+function turn(a : Nat -> Real, l : Real, u d : Nat) : Nat = choose r : Nat,
+level(a, u, d) <= l and r = 1 or l < level(a, u, d) and r = 0
+
+/// Where the terms not below zero continue after the step, and with `w = 1`
+/// where those below zero do.
+function moved(a : Nat -> Real, l : Real, u d w : Nat) : Nat = match turn(a, l, u, d) {
+    Zero => match w { Zero => u, Succ(_) => take(a, l, u, d) + 1 },
+    Succ(_) => match w { Zero => take(a, l, u, d) + 1, Succ(_) => d },
+}
+
+/// Both the terms above zero and those below add up to more than any number.
+function wild(a : Nat -> Real) : Prop =
+    (forall b : Real, exists n : Nat, b < ups(a, n)) and
+        forall b : Real, exists n : Nat, b < ups(k => -a(k), n)
+
+theorem choiceExists(a : Nat -> Real, l : Real, u d : Nat) : choice(a, l, u, d, take(a, l, u, d)) by {
+    have some : exists i : Nat, choice(a, l, u, d, i) by {
+        byCases low : level(a, u, d) <= l
+        { exists nextUp(a, u); left; constructor; exact low; rfl }
+        { exists nextDown(a, d); right; constructor; arith; rfl }
+    }
+    exact chosen(some)
+}
+
+theorem turnExists(
+    a : Nat -> Real,
+    l : Real,
+    u d : Nat,
+) : level(a, u, d) <= l and turn(a, l, u, d) = 1 or l < level(a, u, d) and turn(a, l, u, d) = 0 by {
+    have some : exists r : Nat, level(a, u, d) <= l and r = 1 or l < level(a, u, d) and r = 0 by {
+        byCases low : level(a, u, d) <= l
+        { exists 1; left; constructor; exact low; rfl }
+        { exists 0; right; constructor; arith; rfl }
+    }
+    exact chosen(some)
+}
+
+/// A step up.
+theorem goesUp(
+    a : Nat -> Real,
+    l : Real,
+    u d : Nat,
+    h : wild(a),
+    low : level(a, u, d) <= l,
+) : first(i => 0 <= a(i), u, take(a, l, u, d)) and
+    (moved(a, l, u, d, 0) = take(a, l, u, d) + 1 and moved(a, l, u, d, 1) = d) by {
+        have some : exists m : Nat, u <= m and 0 <= a(m) by {
+            let (m, (x, y)) := more(a, u)(h.left)
+            exists m
+            constructor
+            { exact x }
+            arith
+        }
+        have own : first(i => 0 <= a(i), u, nextUp(a, u)) by {
+            exact chosen(firstExists(i => 0 <= a(i), u)(some))
+        }
+        have same : take(a, l, u, d) = nextUp(a, u) by {
+            have p := choiceExists(a, l, u, d)
+            cases p {
+                Left(x) => { exact x.right } Right(x) => { have z := x.left; arith }
+            }
+        }
+        constructor
+        { rw [same]; exact own }
+        have q := turnExists(a, l, u, d)
+        have up : turn(a, l, u, d) = 1 by {
+            cases q {
+                Left(x) => { exact x.right } Right(x) => { have z := x.left; arith }
+            }
+        }
+        constructor
+        { rw [moved, up]; rfl }
+        { rw [moved, up]; rfl }
+    }
+
+theorem goesDown(
+    a : Nat -> Real,
+    l : Real,
+    u d : Nat,
+    h : wild(a),
+    high : l < level(a, u, d),
+) : first(i => a(i) < 0, d, take(a, l, u, d)) and
+    (moved(a, l, u, d, 0) = u and moved(a, l, u, d, 1) = take(a, l, u, d) + 1) by {
+        have some : exists m : Nat, d <= m and a(m) < 0 by {
+            let (m, (x, y)) := more(k => -a(k), d)(h.right)
+            exists m
+            constructor
+            { exact x }
+            arith
+        }
+        have own : first(i => a(i) < 0, d, nextDown(a, d)) by {
+            exact chosen(firstExists(i => a(i) < 0, d)(some))
+        }
+        have same : take(a, l, u, d) = nextDown(a, d) by {
+            have p := choiceExists(a, l, u, d)
+            cases p {
+                Left(x) => { have z := x.left; arith } Right(x) => { exact x.right }
+            }
+        }
+        constructor
+        { rw [same]; exact own }
+        have q := turnExists(a, l, u, d)
+        have down : turn(a, l, u, d) = 0 by {
+            cases q {
+                Left(x) => { have z := x.left; arith } Right(x) => { exact x.right }
+            }
+        }
+        constructor
+        { rw [moved, down]; rfl }
+        { rw [moved, down]; rfl }
+    }
+
+/// The sum moves by the term that is taken.
+theorem levelNext(
+    a : Nat -> Real,
+    l : Real,
+    u d : Nat,
+    h : wild(a),
+) : level(a, moved(a, l, u, d, 0), moved(a, l, u, d, 1)) = level(a, u, d) + a(take(a, l, u, d)) by {
+    byCases low : level(a, u, d) <= l
+    {
+        let (((far, sign), least), (one, two)) := goesUp(a, l, u, d)(h, low)
+        have p := flat(a, u, take(a, l, u, d) - u)(
+            by {
+                intro j x y; have q := least(j)(x)(
+                    by { arith },
+                ); arith
+            },
+        )
+        have e : u + (take(a, l, u, d) - u) = take(a, l, u, d) by { arith }
+        rw [e] at p
+        have q := upsNext(a, take(a, l, u, d))
+        rw [one, two, level, level]
+        arith
+    }
+    {
+        let (((far, sign), least), (one, two)) := goesDown(a, l, u, d)(
+            h,
+            by { arith },
+        )
+        have p := flat(k => -a(k), d, take(a, l, u, d) - d)(
+            by {
+                intro j x y; have q := least(j)(x)(
+                    by { arith },
+                ); arith
+            },
+        )
+        have e : d + (take(a, l, u, d) - d) = take(a, l, u, d) by { arith }
+        rw [e] at p
+        have q := upsNext(k => -a(k), take(a, l, u, d))
+        rw [one, two, level, level]
+        arith
+    }
+}
+
+/// After `n` steps: with `w = 0`, where the terms not below zero continue, and
+/// with `w = 1` where those below zero do.
+function place(a : Nat -> Real, l : Real, n w : Nat) : Nat =
+    match n { Zero => 0, Succ(k) => moved(a, l, place(a, l, k, 0), place(a, l, k, 1), w) }
+
+/// The number of the term that comes at place `n` in the new order.
+function pick(a : Nat -> Real, l : Real, n : Nat) : Nat =
+    take(a, l, place(a, l, n, 0), place(a, l, n, 1))
+
+function height(a : Nat -> Real, l : Real, n : Nat) : Real =
+    level(a, place(a, l, n, 0), place(a, l, n, 1))
+
+theorem placeNext(
+    a : Nat -> Real,
+    l : Real,
+    n w : Nat,
+) : place(a, l, n + 1, w) = moved(a, l, place(a, l, n, 0), place(a, l, n, 1), w) by {
+    have p : n + 1 = Succ(n) by { arith }
+    rw [p]
+    rfl
+}
+
+theorem up(
+    a : Nat -> Real,
+    l : Real,
+    n : Nat,
+    h : wild(a),
+    low : height(a, l, n) <= l,
+) : first(i => 0 <= a(i), place(a, l, n, 0), pick(a, l, n)) and
+    (place(a, l, n + 1, 0) = pick(a, l, n) + 1 and place(a, l, n + 1, 1) = place(a, l, n, 1)) by {
+        let (own, (one, two)) := goesUp(a, l, place(a, l, n, 0), place(a, l, n, 1))(h, low)
+        constructor
+        { exact own }
+        constructor
+        { rw [placeNext(a, l, n, 0), one]; rfl }
+        { rw [placeNext(a, l, n, 1), two]; rfl }
+    }
+
+theorem down(
+    a : Nat -> Real,
+    l : Real,
+    n : Nat,
+    h : wild(a),
+    high : l < height(a, l, n),
+) : first(i => a(i) < 0, place(a, l, n, 1), pick(a, l, n)) and
+    (place(a, l, n + 1, 0) = place(a, l, n, 0) and place(a, l, n + 1, 1) = pick(a, l, n) + 1) by {
+        let (own, (one, two)) := goesDown(a, l, place(a, l, n, 0), place(a, l, n, 1))(h, high)
+        constructor
+        { exact own }
+        constructor
+        { rw [placeNext(a, l, n, 0), one]; rfl }
+        { rw [placeNext(a, l, n, 1), two]; rfl }
+    }
+
+theorem heightNext(
+    a : Nat -> Real,
+    l : Real,
+    n : Nat,
+    h : wild(a),
+) : height(a, l, n + 1) = height(a, l, n) + a(pick(a, l, n)) by {
+    have p := levelNext(a, l, place(a, l, n, 0), place(a, l, n, 1))(h)
+    rw [← placeNext(a, l, n, 0), ← placeNext(a, l, n, 1)] at p
+    exact p
+}
+
+theorem heightIsSum(
+    a : Nat -> Real,
+    l : Real,
+    n : Nat,
+    h : wild(a),
+) : partial(k => a(pick(a, l, k)), n) = height(a, l, n) by {
+    induction n {
+        Zero => {
+            have p : partial(k => a(pick(a, l, k)), 0) = 0 by { rfl }
+            have q : height(a, l, 0) = ups(a, 0) - ups(k => -a(k), 0) by { rfl }
+            have r : ups(a, 0) = 0 by { rfl }
+            have s : ups(k => -a(k), 0) = 0 by { rfl }
+            rw [p, q, r, s]
+            arith
+        }
+        Succ(k) ih => {
+            have p := partialNext(k => a(pick(a, l, k)), k)
+            have q := heightNext(a, l, k)(h)
+            have r : k + 1 = Succ(k) by { arith }
+            rw [r] at q
+            rw [p, ih, q]
+            rfl
+        }
+    }
+}
+
+/// Neither place ever goes back.
+theorem onward(
+    a : Nat -> Real,
+    l : Real,
+    n m : Nat,
+    h : wild(a),
+) : place(a, l, n, 0) <= place(a, l, n + m, 0) and place(a, l, n, 1) <= place(a, l, n + m, 1) by {
+    induction m {
+        Zero => {
+            have p : n + 0 = n by { arith }; rw [p]; constructor; arith; arith
+        }
+        Succ(k) ih => {
+            have p : n + Succ(k) = n + k + 1 by { arith }
+            rw [p]
+            byCases low : height(a, l, n + k) <= l
+            {
+                let (((x, y), z), (one, two)) := up(a, l, n + k)(h, low)
+                constructor
+                arith
+                arith
+            }
+            {
+                let (((x, y), z), (one, two)) := down(a, l, n + k)(
+                    h,
+                    by { arith },
+                )
+                constructor
+                arith
+                arith
+            }
+        }
+    }
+}
+
+/// The sum is at most `l` again and again.
+theorem lowAgain(
+    a : Nat -> Real,
+    l : Real,
+    n : Nat,
+    h : wild(a),
+) : exists m : Nat, n <= m and height(a, l, m) <= l by {
+    byContra none
+    have high : forall m : Nat, n <= m -> l < height(a, l, m) by {
+        intro m later
+        byContra p
+        apply none
+        exists m
+        constructor
+        { exact later }
+        arith
+    }
+    have steps : forall k : Nat, place(a, l, n + k, 0) =
+        place(a, l, n, 0) and k <= place(a, l, n + k, 1) by {
+            intro k
+            induction k {
+                Zero => {
+                    have p : n + 0 = n by { arith }; rw [p]; constructor; rfl; arith
+                }
+                Succ(j) ih => {
+                    let (same, far) := ih
+                    have p : n + Succ(j) = n + j + 1 by { arith }
+                    let (((x, y), z), (one, two)) := down(a, l, n + j)(
+                        h,
+                        high(n + j)(
+                            by { arith },
+                        ),
+                    )
+                    rw [p]
+                    constructor
+                    { rw [one]; exact same }
+                    arith
+                }
+            }
+        }
+    let (k, hk) := h.right(ups(a, place(a, l, n, 0)) - l)
+    let (same, far) := steps(k)
+    have p : ups(j => -a(j), k) <= ups(j => -a(j), place(a, l, n + k, 1)) by {
+        exact upsGrow(j => -a(j))(k, place(a, l, n + k, 1))(far)
+    }
+    have q := high(n + k)(
+        by { arith },
+    )
+    have r : height(a, l, n + k) =
+        ups(a, place(a, l, n, 0)) - ups(j => -a(j), place(a, l, n + k, 1)) by {
+            rw [← same]
+            rfl
+        }
+    arith
+}
+
+/// The sum is above `l` again and again.
+theorem highAgain(
+    a : Nat -> Real,
+    l : Real,
+    n : Nat,
+    h : wild(a),
+) : exists m : Nat, n <= m and l < height(a, l, m) by {
+    byContra none
+    have low : forall m : Nat, n <= m -> height(a, l, m) <= l by {
+        intro m later
+        byContra p
+        apply none
+        exists m
+        constructor
+        { exact later }
+        arith
+    }
+    have steps : forall k : Nat, place(a, l, n + k, 1) =
+        place(a, l, n, 1) and k <= place(a, l, n + k, 0) by {
+            intro k
+            induction k {
+                Zero => {
+                    have p : n + 0 = n by { arith }; rw [p]; constructor; rfl; arith
+                }
+                Succ(j) ih => {
+                    let (same, far) := ih
+                    have p : n + Succ(j) = n + j + 1 by { arith }
+                    let (((x, y), z), (one, two)) := up(a, l, n + j)(
+                        h,
+                        low(n + j)(
+                            by { arith },
+                        ),
+                    )
+                    rw [p]
+                    constructor
+                    { rw [two]; exact same }
+                    arith
+                }
+            }
+        }
+    let (k, hk) := h.left(l + ups(j => -a(j), place(a, l, n, 1)))
+    let (same, far) := steps(k)
+    have p : ups(a, k) <= ups(a, place(a, l, n + k, 0)) by {
+        exact upsGrow(a)(k, place(a, l, n + k, 0))(far)
+    }
+    have q := low(n + k)(
+        by { arith },
+    )
+    have r : height(a, l, n + k) =
+        ups(a, place(a, l, n + k, 0)) - ups(j => -a(j), place(a, l, n, 1)) by {
+            rw [← same]
+            rfl
+        }
+    arith
+}
+
+theorem upFar(
+    a : Nat -> Real,
+    l : Real,
+    k : Nat,
+    h : wild(a),
+) : exists n : Nat, k <= place(a, l, n, 0) by {
+    induction k {
+        Zero => { exists 0; arith }
+        Succ(j) ih => {
+            let (n, hn) := ih
+            let (m, (later, low)) := lowAgain(a, l, n)(h)
+            let (((x, y), z), (one, two)) := up(a, l, m)(h, low)
+            have p := onward(a, l, n, m - n)(h).left
+            have e : n + (m - n) = m by { arith }
+            rw [e] at p
+            exists m + 1
+            arith
+        }
+    }
+}
+
+theorem downFar(
+    a : Nat -> Real,
+    l : Real,
+    k : Nat,
+    h : wild(a),
+) : exists n : Nat, k <= place(a, l, n, 1) by {
+    induction k {
+        Zero => { exists 0; arith }
+        Succ(j) ih => {
+            let (n, hn) := ih
+            let (m, (later, high)) := highAgain(a, l, n)(h)
+            let (((x, y), z), (one, two)) := down(a, l, m)(h, high)
+            have p := onward(a, l, n, m - n)(h).right
+            have e : n + (m - n) = m by { arith }
+            rw [e] at p
+            exists m + 1
+            arith
+        }
+    }
+}
+
+/// A count that starts at `k` or below and gets past it does so at some step.
+theorem crossing(
+    f : Nat -> Nat,
+    k n : Nat,
+    h : f(0) <= k,
+) : k < f(n) -> exists m : Nat, f(m) <= k and k < f(m + 1) by {
+    induction n {
+        Zero => { intro past; arith }
+        Succ(j) ih => {
+            intro past
+            byCases sooner : k < f(j)
+            { exact ih(sooner) }
+            exists j
+            have p : j + 1 = Succ(j) by { arith }
+            rw [p]
+            constructor
+            { arith }
+            exact past
+        }
+    }
+}
+
+/// A sum that starts at `l` or below and gets past it does so at some step.
+theorem rises(
+    f : Nat -> Real,
+    l : Real,
+    m n : Nat,
+    h : f(m) <= l,
+) : l < f(m + n) -> exists k : Nat, m <= k and (f(k) <= l and l < f(k + 1)) by {
+    induction n {
+        Zero => {
+            intro past
+            have p : m + 0 = m by { arith }
+            rw [p] at past
+            arith
+        }
+        Succ(j) ih => {
+            intro past
+            byCases sooner : l < f(m + j)
+            { exact ih(sooner) }
+            exists m + j
+            have p : m + Succ(j) = m + j + 1 by { arith }
+            rw [p] at past
+            constructor
+            { arith }
+            constructor
+            { arith }
+            exact past
+        }
+    }
+}
+
+theorem once(
+    a : Nat -> Real,
+    l : Real,
+    i n : Nat,
+    h : wild(a),
+) : pick(a, l, i) != pick(a, l, i + 1 + n) by {
+    let (goes, falls) := onward(a, l, i + 1, n)(h)
+    byCases low : height(a, l, i) <= l
+    {
+        let (((x, y), z), (one, two)) := up(a, l, i)(h, low)
+        byCases later : height(a, l, i + 1 + n) <= l
+        { let (((s, t), u), rest) := up(a, l, i + 1 + n)(h, later); arith }
+        {
+            let (((s, t), u), rest) := down(a, l, i + 1 + n)(
+                h,
+                by { arith },
+            )
+            byContra same
+            have e : pick(a, l, i) = pick(a, l, i + 1 + n) by { arith }
+            rw [← e] at t
+            arith
+        }
+    }
+    {
+        let (((x, y), z), (one, two)) := down(a, l, i)(
+            h,
+            by { arith },
+        )
+        byCases later : height(a, l, i + 1 + n) <= l
+        {
+            let (((s, t), u), rest) := up(a, l, i + 1 + n)(h, later)
+            byContra same
+            have e : pick(a, l, i) = pick(a, l, i + 1 + n) by { arith }
+            rw [← e] at t
+            arith
+        }
+        {
+            let (((s, t), u), rest) := down(a, l, i + 1 + n)(
+                h,
+                by { arith },
+            ); arith
+        }
+    }
+}
+
+theorem everyTerm(
+    a : Nat -> Real,
+    l : Real,
+    k : Nat,
+    h : wild(a),
+) : exists n : Nat, pick(a, l, n) = k by {
+    byCases sign : 0 <= a(k)
+    {
+        let (n, far) := upFar(a, l, k + 1)(h)
+        let (m, (before, past)) := crossing(j => place(a, l, j, 0), k, n)(
+            by { arith },
+        )(
+            by { arith },
+        )
+        exists m
+        byCases low : height(a, l, m) <= l
+        {
+            let (((x, y), z), (one, two)) := up(a, l, m)(h, low)
+            byContra other
+            have q := z(k)(before)(
+                by { arith },
+            )
+            arith
+        }
+        {
+            let (rest, (one, two)) := down(a, l, m)(
+                h,
+                by { arith },
+            ); arith
+        }
+    }
+    {
+        let (n, far) := downFar(a, l, k + 1)(h)
+        let (m, (before, past)) := crossing(j => place(a, l, j, 1), k, n)(
+            by { arith },
+        )(
+            by { arith },
+        )
+        exists m
+        byCases low : height(a, l, m) <= l
+        { let (rest, (one, two)) := up(a, l, m)(h, low); arith }
+        {
+            let (((x, y), z), (one, two)) := down(a, l, m)(
+                h,
+                by { arith },
+            )
+            byContra other
+            have q := z(k)(before)(
+                by { arith },
+            )
+            arith
+        }
+    }
+}
+
+theorem wildSeries(
+    a : Nat -> Real,
+    s : Real,
+    h : sums(a, s),
+    i : not exists t : Real, sums(k => a(k).abs(), t),
+) : wild(a) by {
+    constructor
+    { exact unbounded(a, s)(h, i) }
+    have down : sums(k => -a(k), -s) by {
+        have p := sumsScale(a, -1, s)(h)
+        have q : -1 * s = -s by { arith }
+        rw [q] at p
+        apply sameSums(k => -1 * a(k), k => -a(k), -s)
+        { exact p }
+        intro k
+        arith
+    }
+    apply unbounded(k => -a(k), -s)
+    { exact down }
+    intro some
+    let (t, ht) := some
+    apply i
+    exists t
+    apply sameSums(k => (-a(k)).abs(), k => a(k).abs(), t)
+    { exact ht }
+    intro k
+    arith
+}
+
+theorem reaches(
+    a : Nat -> Real,
+    s l : Real,
+    h : wild(a),
+    i : sums(a, s),
+) : converges(n => height(a, l, n), l) by {
+    intro e pos
+    let (m, hm) := termsVanish(a, s)(i)(e)(pos)
+    let (n1, far1) := upFar(a, l, m)(h)
+    let (n2, far2) := downFar(a, l, m)(h)
+    have small : forall k : Nat, n1 + n2 <= k -> a(pick(a, l, k)).abs() < e by {
+        intro k later
+        have p := onward(a, l, n1, k - n1)(h).left
+        have q := onward(a, l, n2, k - n2)(h).right
+        have x : n1 + (k - n1) = k by { arith }
+        have y : n2 + (k - n2) = k by { arith }
+        rw [x] at p
+        rw [y] at q
+        have r : m <= pick(a, l, k) by {
+            byCases low : height(a, l, k) <= l
+            { let (((x, y), z), rest) := up(a, l, k)(h, low); arith }
+            {
+                let (((x, y), z), rest) := down(a, l, k)(
+                    h,
+                    by { arith },
+                ); arith
+            }
+        }
+        have t := hm(pick(a, l, k))(r)
+        arith
+    }
+    let (m1, (late, under)) := lowAgain(a, l, n1 + n2)(h)
+    let (m2, (later, over)) := highAgain(a, l, m1)(h)
+    have e2 : m1 + (m2 - m1) = m2 by { arith }
+    rw [← e2] at over
+    let (k, (start, (before, past))) := rises(j => height(a, l, j), l, m1, m2 - m1)(under)(over)
+    exists k + 1
+    intro j after
+    have stays : forall x : Nat, (height(a, l, k + 1 + x) - l).abs() < e by {
+        intro x
+        induction x {
+            Zero => {
+                have p : k + 1 + 0 = k + 1 by { arith }
+                have q := heightNext(a, l, k)(h)
+                have r := small(k)(
+                    by { arith },
+                )
+                rw [p]
+                arith
+            }
+            Succ(y) ih => {
+                have p : k + 1 + Succ(y) = k + 1 + y + 1 by { arith }
+                have q := heightNext(a, l, k + 1 + y)(h)
+                have r := small(k + 1 + y)(
+                    by { arith },
+                )
+                rw [p]
+                byCases low : height(a, l, k + 1 + y) <= l
+                { let (((s, t), u), rest) := up(a, l, k + 1 + y)(h, low); arith }
+                {
+                    let (((s, t), u), rest) := down(a, l, k + 1 + y)(
+                        h,
+                        by { arith },
+                    ); arith
+                }
+            }
+        }
+    }
+    have z := stays(j - (k + 1))
+    have e3 : k + 1 + (j - (k + 1)) = j by { arith }
+    rw [e3] at z
+    exact z
+}
+
+/// Riemann's rearrangement theorem: some order of the terms adds up to `l`,
+/// whatever `l` is.
+public theorem anySum(
+    a : Nat -> Real,
+    s l : Real,
+    h : sums(a, s),
+    i : not exists t : Real, sums(k => a(k).abs(), t),
+) : exists p : Nat -> Nat, rearrangement(p) and sums(k => a(p(k)), l) by {
+    have w := wildSeries(a, s)(h, i)
+    exists n => pick(a, l, n)
+    constructor
+    {
+        constructor
+        {
+            intro x y same
+            byContra other
+            byCases first : x < y
+            {
+                have p := once(a, l, x, y - (x + 1))(w)
+                have q : x + 1 + (y - (x + 1)) = y by { arith }
+                rw [q] at p
+                arith
+            }
+            {
+                have p := once(a, l, y, x - (y + 1))(w)
+                have q : y + 1 + (x - (y + 1)) = x by { arith }
+                rw [q] at p
+                arith
+            }
+        }
+        intro k
+        exact everyTerm(a, l, k)(w)
+    }
+    apply sameLimit(n => height(a, l, n), n => partial(k => a(pick(a, l, k)), n), l)
+    { exact reaches(a, s, l)(w, h) }
+    intro n
+    exact heightIsSum(a, l, n)(w)
+}
