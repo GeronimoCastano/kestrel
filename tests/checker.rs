@@ -740,11 +740,8 @@ fn arrays_index_with_brackets_and_need_mut_to_change() {
         "let m := Map(\"a\" => 1)\nlet v := m[\"a\"]",
         "E_INDEX_TYPE",
     );
-    // sorted() needs a List or Array of Comparable items, and sort() needs a mutable Array (Q123).
-    refuses(
-        "let s := Set(1, 2)\nlet t := s.sorted()",
-        "E_UNKNOWN_MEMBER",
-    );
+    // sorted() needs Comparable items, and sort() needs a mutable Array.
+    good("let s := Set(1, 2)\nlet t : List[Int] = s.sorted()");
     refuses("let xs := [1, 2]\nxs.sort()", "E_UNKNOWN_MEMBER");
     refuses(
         "function f(a : Array[Int]) : void { a.sort() }",
