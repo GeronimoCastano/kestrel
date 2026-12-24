@@ -129,6 +129,8 @@ pub enum SyntaxKind {
     For,
     ForBinding,
     While,
+    /// The condition of a `while let`, which leaves its loop from inside.
+    Always,
     Return,
     Break,
     Continue,

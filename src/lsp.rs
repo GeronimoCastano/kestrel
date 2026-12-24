@@ -2922,6 +2922,7 @@ fn member_receiver(text: &str, offset: usize) -> Option<usize> {
     let before =
         before.trim_end_matches(|character: char| character.is_alphanumeric() || character == '_');
     let before = before.trim_end_matches([' ', '\t']).strip_suffix('.')?;
+    let before = describe::chain_before(before);
     // `value?.` unwraps before the dot reaches a member.
     let before = before.strip_suffix('?').unwrap_or(before);
     let start = before
@@ -2942,6 +2943,7 @@ fn value_receiver(text: &str, offset: usize) -> Option<usize> {
     let before =
         before.trim_end_matches(|character: char| character.is_alphanumeric() || character == '_');
     let before = before.trim_end_matches([' ', '\t']).strip_suffix('.')?;
+    let before = describe::chain_before(before);
     let before = before.strip_suffix('?').unwrap_or(before);
     let literal = before.ends_with(['"', '}']) && !inside_text(before, before.len());
     let number = || {

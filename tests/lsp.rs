@@ -2969,3 +2969,109 @@ fn every_built_in_member_that_the_server_offers_exists() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[test]
+fn patterns_in_lambdas_and_while_let_have_types_and_a_chain_completes_on_its_own_line() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "forms.kes");
+    let text = concat!(
+        "let mut waiting := Stack[String]()\n",
+        "waiting.push(\"a\")\n",
+        "while let Some(name) := waiting.pop() { print(name) }\n",
+        "let sizes := [(1, 2.5)].map(((n, size)) => size).toList()\n",
+        "print(sizes)\n",
+    );
+    client.open(&uri, text);
+    let mut types = |line: u64, character: u64| {
+        let response = client.request(
+            2,
+            "textDocument/hover",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character},
+            }),
+        );
+        response["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{response}"))
+            .to_owned()
+    };
+    assert!(types(2, 16).contains("name : String"), "{}", types(2, 16));
+    assert!(types(2, 47).contains("name : String"), "{}", types(2, 47));
+    assert!(types(3, 30).contains("n : Int"), "{}", types(3, 30));
+    assert!(types(3, 34).contains("size : double"), "{}", types(3, 34));
+    let response = client.request(
+        3,
+        "kestrel/bindingTypes",
+        json!({"textDocument": {"uri": uri}}),
+    );
+    let mut found = response["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| format!("{} {}", entry["position"], entry["type"]))
+        .collect::<Vec<_>>();
+    found.sort();
+    let expected = [
+        "{\"character\":15,\"line\":0} \"Stack[String]\"",
+        "{\"character\":9,\"line\":3} \"List[double]\"",
+    ];
+    assert_eq!(found, expected);
+    // A pattern is not a name, so only the names inside it can be renamed.
+    let mut renamed = |character: u64| {
+        let response = client.request(
+            4,
+            "textDocument/rename",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 3, "character": character},
+                "newName": "width",
+            }),
+        );
+        let edits = response["result"]["changes"][&uri].as_array();
+        edits.map_or(0, Vec::len)
+    };
+    assert_eq!((renamed(28), renamed(34)), (0, 2));
+
+    let before = "let words := [\"b\", \"a\"]\n    // in order\n    .sorted()\n";
+    for line in ["    .", "    .ma"] {
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": uri, "version": 2},
+                "contentChanges": [{"text": format!("{before}{line}")}],
+            }),
+        );
+        let response = client.request(
+            7,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 3, "character": line.len()},
+            }),
+        );
+        assert!(labels(&response).contains(&"map".to_owned()), "{response}");
+    }
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 3},
+            "contentChanges": [{"text": format!("{before}    .fold(")}],
+        }),
+    );
+    let response = client.request(
+        8,
+        "textDocument/signatureHelp",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 3, "character": 10},
+        }),
+    );
+    let label = response["result"]["signatures"][0]["label"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(label.contains("fold"), "{response}");
+    assert_eq!(client.finish(), 0);
+}

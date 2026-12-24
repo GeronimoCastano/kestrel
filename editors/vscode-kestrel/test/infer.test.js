@@ -122,13 +122,19 @@ let words := [
 let branch := if shown { 1 } else { 2 }
 let half := if shown { 1 }
 let last := rows[0] + 1
+let names := [("a", 2.5)]
+    // the second part
+    .map(((name, size)) => size)
+    .toList()
+let ones := rows.map(_ => "x").toList()
 `;
 const formTypes = Object.fromEntries(infer.inferredBindings(forms, kestrel.parseDocument(forms)).map(b => [b.name, b.type]));
 assert.deepStrictEqual(formTypes, {
   shown: 'Bool', rows: 'List[Int]', open: 'Lazy[Int]', closed: 'Lazy[Int]', doubled: 'List[Int]', tail: 'List[Int]',
   word: 'String', data: 'Bytes', items: 'List[Int]', chain: 'List[String]', maybe: 'Option[Int]', bound: 'List[Int]', words: 'List[String]',
   mixed: '', note: 'String', path: 'String', nested: 'String', bits: 'Int', cards: 'List[Card]', height: 'double',
-  area: 'double', status: 'Int', kind: 'String', squares: 'List[Int]', branch: 'Int', half: '', last: 'Int'
+  area: 'double', status: 'Int', kind: 'String', squares: 'List[Int]', branch: 'Int', half: '', last: 'Int',
+  names: 'List[double]', ones: 'List[String]'
 });
 // A database's rows keep their types through the calls and the loop.
 const database = `import std.sql

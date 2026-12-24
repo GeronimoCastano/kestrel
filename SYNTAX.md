@@ -373,10 +373,15 @@ A restricted string type contains only its listed literals. A matching literal o
 let twice := x => x * 2.0
 let area := (w : double, h : double) => w * h
 let scale := (x : Int) : Int => x * 1000
+let totals := [("tea", 2, 1.5), ("cake", 1, 3.0)]
+    .map(((_, count, price)) => count.toDouble() * price)
+    .toList()
 ```
 
 - Types are optional. Write them when they help.
 - A lambda borrows the outside values it uses. Write `move` in front of it when it must keep them after it is created.
+- `_` takes an argument that the lambda does not use, as in `(_, b) => b`.
+- A pattern in the place of a parameter takes the argument apart: `((i, name)) => ...` gets one pair, and `(i, name) => ...` gets two arguments. `(sum, (a, b)) => sum + a * b` and `(Point(x, _)) => x` work too. The pattern must cover every value of its type.
 
 ## Decisions and loops
 
@@ -407,6 +412,7 @@ function firstNegative(xs : List[double]) : double {
 }
 ```
 
+- A line that starts with `.` goes on with the expression above it, so each step of a chain can have its own line. A comment may stand between the steps, and `kestrel fmt` keeps the lines.
 - `if` has two forms: `if c then a else b` for one line, and `if c { ... } else { ... }` for blocks.
 - A long `if` expression may break before `then` or `else`, or after `then`, `else` or an operator. Any other line break ends the expression.
 - `for`, `while`, `break`, `continue`, and `return` are statements.
@@ -697,6 +703,7 @@ function totalOrZero(a : String) : Int = match parse(a) {
 - Existing Error propagation followed by a member, such as `parse()?.length()`, keeps its meaning when the receiver is an Error union. Use `(option?).member` to explicitly propagate None before accessing a member.
 
 - `if let Some(child) := this.left { child.size() } else { 0 }` is an expression. It works like a `match` with two arms, and `child` exists only in the first branch. Without an `else` it does nothing when the pattern does not match, and it gives no value, like a plain `if`: `if let Some(name) := user { print(name) }`.
+- `while let Some(job) := waiting.pop() { run(job) }` goes on for as long as the pattern matches. It takes every pattern that `if let` takes. An `invariant` at the start of its body holds before each try, so it cannot use the names of the pattern.
 - `while h : s.size() > 0 { print(s.pop(h)) }` binds `h` as a proof that the stack is not empty. `pop(proof h : this.size() > 0)` takes that proof and returns the value, with no `Option`. `pop()` without a proof still returns `Option`, so the two overloads sit side by side. A proof parameter takes no argument at run time.
 - The claim of a proof parameter must follow from the facts on the caller's path. A `while` loop's condition is a fact in its body until a call changes the stack, so a second `pop(h)` in the same body is refused.
 - `match` handles both cases. A name pattern catches the value case.

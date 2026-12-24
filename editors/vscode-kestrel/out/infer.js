@@ -602,9 +602,18 @@ function parseLambda(text) {
   const body = value.slice(arrow + 2).trim();
   // One named parameter only: `(a, b) => ...` has no single annotation to show.
   if (!body || splitTopLevel(head).length !== 1) return null;
-  const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([\s\S]+))?$/.exec(head);
+  const match = /^([A-Za-z_][A-Za-z0-9_]*|\([^()]*\))\s*(?::\s*([\s\S]+))?$/.exec(head);
   if (!match) return null;
   return { name: match[1], annotation: match[2] ? match[2].trim() : '', body };
+}
+
+// The scope inside a lambda. `((key, value)) => ...` names the parts of its one argument.
+function lambdaScope(lambda, type, scope) {
+  const inner = new Map(scope || []);
+  if (!lambda.name.startsWith('(')) return inner.set(lambda.name, type);
+  const parts = tupleParts(type);
+  splitTopLevel(lambda.name.slice(1, -1)).forEach((name, index) => inner.set(name.trim(), parts[index] || ''));
+  return inner;
 }
 
 // Argument text with any `name =` prefix removed, so named calls infer like positional ones.
@@ -939,8 +948,7 @@ function bindArguments(entry, initial, args, model, scope, depth) {
       const inputText = declared.slice(0, arrow).trim().replace(/^\((.*)\)$/, '$1').trim();
       const input = (lambda.annotation || substitute(inputText, bindings)).trim();
       if (!input || unresolved(input)) return;
-      const inner = new Map(scope || []);
-      inner.set(lambda.name, input);
+      const inner = lambdaScope(lambda, input, scope);
       const body = infer(lambda.body, model, inner, depth + 1);
       const output = declared.slice(arrow + 2).trim();
       // `U`, or a type that holds it, as the `List[U]` that flatMap reads.
@@ -1156,8 +1164,7 @@ function tensorMethodResult(receiver, name, raw, model, scope, depth) {
     if (!args || args.length !== 1) return '';
     const lambda = parseLambda(args[0]);
     if (lambda) {
-      const inner = new Map(scope || []);
-      inner.set(lambda.name, 'double');
+      const inner = lambdaScope(lambda, 'double', scope);
       const result = infer(lambda.body, model, inner, depth + 1);
       // The checker lets an exact integer literal expression adopt double here,
       // so `map(x => 1)` and `map(x => 1 + 1)` keep the tensor type.
@@ -1773,8 +1780,7 @@ function postfixResult(value, model, scope, depth) {
 // `x : Int => x * 2` has the type `(Int) -> Int`. A lambda without an annotation has no type of its own.
 function lambdaType(lambda, model, scope, depth) {
   if (!lambda.annotation) return '';
-  const inner = new Map(scope || []);
-  inner.set(lambda.name, lambda.annotation);
+  const inner = lambdaScope(lambda, lambda.annotation, scope);
   const body = infer(lambda.body, model, inner, depth + 1);
   return body ? `(${lambda.annotation}) -> ${body}` : '';
 }

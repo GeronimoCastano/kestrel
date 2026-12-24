@@ -64,6 +64,8 @@ struct Parser<'a> {
     /// The `=>` that ends the guard being parsed, so a bare name there is not
     /// read as a lambda parameter.
     guard_arrow: Option<usize>,
+    /// The patterns among the parameters of the lambda that is read, each beside its place.
+    lambda_patterns: Option<Vec<Node>>,
     custom_operators: std::collections::BTreeMap<String, CustomOperator>,
     /// Set by a leading `boundary` line: this file may write C.
     boundary: bool,
@@ -117,6 +119,7 @@ impl<'a> Parser<'a> {
             binding_pattern: false,
             irrefutable: false,
             guard_arrow: None,
+            lambda_patterns: None,
             custom_operators: Default::default(),
             boundary: false,
             member_theorems: vec![],
@@ -773,6 +776,21 @@ impl<'a> Parser<'a> {
 
     /// Function, method, constructor and lambda parameters. Names before one
     /// colon share the annotation: `(a b : Nat)` means `(a : Nat, b : Nat)`.
+    /// A parameter's name. A lambda can also take its argument apart, as in
+    /// `((index, item)) => ...`: the text of the pattern is then the parameter's name.
+    fn parameter_name(&mut self) -> PResult {
+        if self.lambda_patterns.is_none()
+            || !(self.at("(") || self.token().kind == TokenKind::Word && self.peek_word(1) == "(")
+        {
+            return self.name();
+        }
+        let pattern = self.value_pattern()?;
+        // The pattern inside the name leads the editor to the names that it binds.
+        let name = Node::new(K::Name, pattern.span, vec![pattern.clone()]);
+        self.lambda_patterns.as_mut().unwrap().push(pattern);
+        Ok(name)
+    }
+
     fn parameters(&mut self) -> PResult {
         let start = self.start();
         self.expect("(")?;
@@ -784,7 +802,7 @@ impl<'a> Parser<'a> {
             if matches!(self.word(), "move" | "mut") || self.proof_modifier() {
                 modifiers.push(Node::leaf(K::Modifier, self.bump().span));
             }
-            let mut names = vec![self.name()?];
+            let mut names = vec![self.parameter_name()?];
             self.value_names
                 .insert(self.text[names[0].span.range()].into());
             while self.token().kind == TokenKind::Word
@@ -1567,6 +1585,9 @@ impl<'a> Parser<'a> {
             }
             "while" => {
                 self.bump();
+                if self.at("let") {
+                    return self.while_let(start);
+                }
                 let proof = self.proof_name();
                 let cond = self.expr(0, false)?;
                 self.soft();
@@ -1888,13 +1909,27 @@ impl<'a> Parser<'a> {
         self.nested(|p| p.expr_inner(min_bp, records))
     }
 
+    /// Whether the next line that is not empty starts with `.`, and so belongs to this
+    /// expression. Moves to it then.
+    fn chain_goes_on(&mut self) -> bool {
+        let mut next = self.pos;
+        while self.tokens[next].kind == TokenKind::Newline {
+            next += 1;
+        }
+        let goes_on = matches!(&self.text[self.tokens[next].span.range()], "." | "?.");
+        if goes_on {
+            self.pos = next;
+        }
+        goes_on
+    }
+
     fn expr_inner(&mut self, min_bp: u8, records: bool) -> PResult {
         self.soft();
         let start = self.start();
         let mut lhs = self.prefix(records)?;
         let mut steps = 0;
         loop {
-            if self.newline() {
+            if self.newline() && !self.chain_goes_on() {
                 break;
             }
             steps += 1;
@@ -2340,13 +2375,17 @@ impl<'a> Parser<'a> {
         let saved = self.pos;
         let diagnostics = self.diagnostics.len();
         let start = self.start();
+        let mut patterns = vec![];
         let parsed = (|| -> PResult {
             let mut children = vec![];
             if self.at("move") {
                 children.push(Node::leaf(K::Modifier, self.bump().span));
             }
             if self.at("(") {
-                let mut params = self.parameters()?;
+                let outer = self.lambda_patterns.replace(vec![]);
+                let params = self.parameters();
+                patterns = std::mem::replace(&mut self.lambda_patterns, outer).unwrap_or_default();
+                let mut params = params?;
                 params.kind = K::LambdaParameters;
                 children.push(params);
             } else {
@@ -2369,10 +2408,17 @@ impl<'a> Parser<'a> {
         })();
         match parsed {
             Ok(mut lambda) => {
-                let body = match self.expr(0, true) {
+                let mut body = match self.expr(0, true) {
                     Ok(body) => body,
                     Err(()) => return Some(Err(())),
                 };
+                // `((a, b)) => body` is a match on the argument with one arm.
+                for pattern in patterns.into_iter().rev() {
+                    let argument = Node::leaf(K::Name, pattern.span);
+                    let whole = crate::source::Span::new(pattern.span.start, body.span.end);
+                    let arm = Node::new(K::MatchArm, whole, vec![pattern, body]);
+                    body = Node::new(K::Match, whole, vec![argument, arm]);
+                }
                 lambda.span.end = body.span.end;
                 lambda.children.push(body);
                 Some(Ok(lambda))
@@ -2807,6 +2853,40 @@ impl<'a> Parser<'a> {
 
     fn modifier_is(&self, node: &Node, word: &str) -> bool {
         node.kind == K::Modifier && &self.text[node.span.range()] == word
+    }
+
+    /// `while let Some(v) := s.pop() { body }`: a loop around a match that binds the pattern, or
+    /// leaves the loop.
+    fn while_let(&mut self, start: usize) -> PResult {
+        let always = Node::leaf(K::Always, self.bump().span);
+        let arm_start = self.start();
+        let pattern = self.pattern()?;
+        self.expect(":=")?;
+        let scrutinee = self.expr(0, false)?;
+        self.soft();
+        let mut body = self.block()?;
+        let end = body.span.end;
+        // An invariant holds at the start of each round, before the pattern is tried.
+        let first = body
+            .children
+            .iter()
+            .position(|step| step.kind != K::Invariant)
+            .unwrap_or(body.children.len());
+        let mut steps: Vec<Node> = body.children.drain(..first).collect();
+        let nothing = crate::source::Span::new(end, end);
+        let found = self.node(K::MatchArm, arm_start, vec![pattern, body]);
+        let rest = Node::new(
+            K::MatchArm,
+            nothing,
+            vec![
+                Node::leaf(K::PatternWildcard, crate::source::Span::new(end - 1, end)),
+                Node::leaf(K::Break, nothing),
+            ],
+        );
+        let choice = self.node(K::Match, arm_start, vec![scrutinee, found, rest]);
+        steps.push(choice);
+        let round = self.node(K::Block, always.span.start, steps);
+        Ok(self.node(K::While, start, vec![always, round]))
     }
 
     /// `if let Some(v) := m { a } else { b }`: a match with two arms. The first binds the pattern,

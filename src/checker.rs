@@ -3615,6 +3615,10 @@ impl<'a> Checker<'a> {
             );
             return;
         }
+        // A lambda's parameter can be a pattern, whose own names are checked where they are bound.
+        if name.ends_with(')') {
+            return;
+        }
         if !crate::identifiers::valid(name, form) {
             self.error(
                 node,
@@ -9347,7 +9351,9 @@ impl Checker<'_> {
         self.binding_types.insert(node.span, ty.clone());
         // The declaration names itself, so the editor finds it from any use.
         let declared = declared_name_span(node, name, self.source);
-        if name != "this" {
+        // A lambda's parameter can be a pattern, whose names are declared where they are bound.
+        let is_name = name != "this" && !name.ends_with(')');
+        if is_name {
             self.local_references.insert(declared, declared);
         }
         if name == "this" {
@@ -9434,7 +9440,7 @@ impl Checker<'_> {
                     span: node.span,
                 })
             }),
-            declared: (name != "this").then_some(declared),
+            declared: is_name.then_some(declared),
         };
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.into(), symbol);
@@ -10239,6 +10245,7 @@ impl Checker<'_> {
                     Type::named("Int")
                 }
             }
+            K::Always => Type::named("Bool"),
             K::Literal => {
                 let text = self.text(node);
                 let resolved = self.value_expected(expected);
@@ -11749,6 +11756,27 @@ impl Checker<'_> {
         } else {
             None
         };
+        // `(a, b) => ...` names two arguments, and `((a, b)) => ...` takes one pair apart.
+        if let Some(list) = node.child(K::LambdaParameters)
+            && let Some(fun) = &expected
+            && let [only] = &fun.parameters[..]
+            && let Type::Tuple(items) = self.inference.resolve(&only.ty)
+            && items.len() == list.children.len()
+            && items.len() > 1
+        {
+            let names = self.text(list);
+            self.error(
+                list,
+                "E_LAMBDA_TUPLE",
+                format!(
+                    "This lambda takes {} arguments, but it gets one tuple with {} items.",
+                    items.len(),
+                    items.len()
+                ),
+                &format!("Write `({names}) => ...` to take the tuple apart."),
+            );
+            return Type::Invalid;
+        }
         let mut parameters = vec![];
         let old_parameters = self.borrowed_parameters.clone();
         self.lambda_mutations.push((self.scopes.len(), false));
@@ -11783,10 +11811,15 @@ impl Checker<'_> {
                 {
                     function.receiver_mutates = true;
                 }
-                self.bind(parameter, &name, ty.clone(), false, false);
-                if passing != Passing::Move {
-                    self.borrowed_parameters
-                        .insert(name.clone(), passing == Passing::Mut);
+                // `_` takes an argument that the body does not use, so it binds nothing.
+                if name == "_" {
+                    self.binding_types.insert(parameter.span, ty.clone());
+                } else {
+                    self.bind(parameter, &name, ty.clone(), false, false);
+                    if passing != Passing::Move {
+                        self.borrowed_parameters
+                            .insert(name.clone(), passing == Passing::Mut);
+                    }
                 }
                 parameters.push(Parameter {
                     name: Some(name),

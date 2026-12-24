@@ -792,12 +792,17 @@ fn newlines_continue_only_at_grammar_positions_that_need_more_input() {
         3
     );
     assert!(!parse_file("test", "let x := a\nthen 1").is_ok());
+    // No value starts with `.`, so that line goes on with a chain. A range has its own dots.
+    for text in ["first\n.second", "first // one\n// two\n\n  ?.second"] {
+        assert_eq!(good(text).root.children.len(), 1, "{text}");
+    }
+    assert_eq!(good("first\n..second").root.children.len(), 2);
     let parsed = good("first\n+second");
     assert_eq!(parsed.root.children.len(), 2);
     assert_eq!(parsed.root.children[1].kind, K::Unary);
     let parsed = good("function stop() : void {return\n7}");
     assert!(has(&parsed, K::Return).children.is_empty());
-    for text in ["(1\n+2)", "f(1\n2)", "first.\nsecond", "first\n.second"] {
+    for text in ["(1\n+2)", "f(1\n2)", "first.\nsecond"] {
         assert!(!parse_file("test", text).is_ok(), "{text}");
     }
 }

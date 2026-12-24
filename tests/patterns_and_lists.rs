@@ -36,6 +36,13 @@ fn text(output: Output) -> String {
 fn stdout(source: &str) -> String {
     text(execute(&checked(source)))
 }
+/// What a program prints that uses methods written in the library.
+fn printed_by_file(source: &str) -> String {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("app.kes");
+    fs::write(&file, source).unwrap();
+    text(execute(&check_path(&file, dir.path()).unwrap()))
+}
 fn refuses(source: &str, code: &str) {
     let found = checked(source).render_diagnostics();
     assert!(found.contains(code), "{code} expected:\n{found}\n{source}");
@@ -380,4 +387,114 @@ print(kind(either(("x", "x".bytes()), true)) + " " + kind(either(("x", "x".bytes
 "#,
     );
     assert_eq!(output, "(4, 4)\ntext bytes\n");
+}
+
+#[test]
+fn a_lambda_takes_its_argument_apart() {
+    let output = stdout(
+        r#"record P(x : Int, y : Int)
+print([(1, (2, "a"))].map(((a, (b, c))) => f"{a}{b}{c}").toList())
+print(["a", "b"].enumerate().map(((i, s)) => f"{i}{s}").toList())
+print([(1, 2), (3, 4)].filter(((_, b)) => b > 2).toList())
+print([3, 4].zip([5, 6]).fold(0, (sum, (a, b)) => sum + a * b))
+print([P(1, 2)].map((P(x, y)) => x * 10 + y).toList())
+let f := ((a, b) : (Int, Int), c : Int) => a + b + c
+let k := 5
+let kept := [move ((a, b) : (Int, Int)) => a + b + k]
+print((f((1, 2), 3), kept[0]((1, 1))))
+let ignore : (Int, Int) -> Int = (_, _) => 1
+print((ignore(1, 2), [1, 2].map(_ => 3).toList()))
+"#,
+    );
+    assert_eq!(
+        output,
+        "[12a]\n[0a, 1b]\n[(3, 4)]\n39\n[12]\n(6, 7)\n(1, [3, 3])\n"
+    );
+    let output = stdout(&format!(
+        "{CLASS}let xs := [(C(4), 1)]\nprint(xs.map(((c, k)) => c.n + k).toList())\nprint(xs.length())\n"
+    ));
+    assert_eq!(output, "[5]\n1\n");
+}
+
+#[test]
+fn a_pattern_in_a_lambda_covers_every_value() {
+    refuses(
+        "print([Some(1)].map((Some(a)) => a).toList())\n",
+        "E_MATCH_EXHAUSTIVE",
+    );
+    refuses(
+        "print([(1, 2)].map(((1, b)) => b).toList())\n",
+        "E_MATCH_EXHAUSTIVE",
+    );
+    refuses("print([(1, 2)].map(((a, a)) => a).toList())\n", "E_");
+    refuses("let f := (_ : Int) => _\n", "E_");
+    let found = checked("print([(1, 2)].map((a, b) => a + b).toList())\n").render_diagnostics();
+    assert!(
+        found.contains("E_LAMBDA_TUPLE") && found.contains("Write `((a, b)) => ...`"),
+        "{found}"
+    );
+    assert_eq!(found.matches("error[").count(), 1, "{found}");
+}
+
+#[test]
+fn while_let_goes_on_for_as_long_as_the_pattern_matches() {
+    let output = printed_by_file(
+        r#"function f(xs : List[Option[Int]]) : Int with Effects {
+    let mut i := 0
+    while let Some(n) := xs[i] {
+        invariant i < 4
+        i += 1
+        if n == 2 { continue }
+        if n == 9 { return 99 }
+        if n == 5 { break }
+        print(n)
+    }
+    return i
+}
+print((f([Some(1), Some(2), Some(3), None]), f([Some(5)]), f([Some(9)])))
+let waiting := Stack[String]()
+waiting.push("b")
+waiting.push("a")
+while let Some(name) := waiting.pop() {
+    while let Some(y) := Some(1) { if y == 1 { break } }
+    print(name)
+}
+"#,
+    );
+    assert_eq!(output, "1\n3\n(3, 1, 99)\na\nb\n");
+    let output = printed_by_file(&format!(
+        "{CLASS}let mut s := Stack[C]()\ns.push(C(1))\ns.push(C(2))\nwhile let Some(c) := s.pop() {{ print(c.n) }}\n"
+    ));
+    assert_eq!(output, "2\n1\n");
+    refuses(
+        "while let Some(x) := Some(1) { break }\nprint(x)\n",
+        "E_UNKNOWN_NAME",
+    );
+    refuses(
+        "while let Some(x) := Some(1) {\n    print(x)\n    invariant 1 < 2\n}\n",
+        "E_INVARIANT_CONTEXT",
+    );
+}
+
+#[test]
+fn a_chain_goes_on_in_a_line_that_starts_with_a_dot() {
+    let output = stdout(
+        r#"let xs := ["a", "b"] // letters
+    // in capitals
+    .map(s => s.upper())
+
+    .toList()
+print(xs)
+let o : Option[String] = Some("abc")
+print((o
+    ?.length()) ?? 0)
+let n := 3 +
+    [1, 2]
+        .length()
+if xs
+    .contains("A") { print(n) }
+"#,
+    );
+    assert_eq!(output, "[A, B]\n3\n5\n");
+    refuses("let a := 1\n..5\n", "E_RANGE_OPEN");
 }

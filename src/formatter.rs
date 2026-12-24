@@ -8,8 +8,9 @@
 //! form of `x++`, `x += 1` and `(a b : Nat)` intact.
 //!
 //! A line may only be broken after an operator, or inside brackets. The parser
-//! stops an expression at a newline, and a member access cannot cross one, so
-//! the formatter never breaks before an operator or a `.`.
+//! stops an expression at a newline, unless the next line starts with `.`. The
+//! formatter keeps the lines of a chain that is written that way, one step in,
+//! and never breaks before an operator.
 
 use crate::{
     diagnostic::Diagnostic,
@@ -338,6 +339,9 @@ fn split_items(elements: &[Element]) -> Vec<Item> {
                 blank += count;
                 continue;
             }
+            if keep_chain(&mut current, elements, &mut at) {
+                continue;
+            }
             if continues(&current, elements.get(at)) {
                 continue;
             }
@@ -483,6 +487,75 @@ fn clauses_doc(elements: &[Element]) -> Option<Doc> {
     ];
     if let Some(body) = body {
         parts.extend([text(" "), Doc::Outside(Box::new(body))]);
+    }
+    Some(Doc::Concat(parts))
+}
+
+/// Whether the lines from `at` go on with a chain of `current`, as in
+///
+/// ```text
+/// let names := people
+///     .map(p => p.name)
+/// ```
+///
+/// Moves the comments between the two lines to `current` then, each behind its line break.
+fn keep_chain(current: &mut Vec<Element>, elements: &[Element], at: &mut usize) -> bool {
+    let quiet = |element: &Element| {
+        matches!(
+            element,
+            Element::Newline
+                | Element::Atom(Atom {
+                    kind: TokenKind::Comment,
+                    ..
+                })
+        )
+    };
+    let between = elements[*at..].iter().take_while(|e| quiet(e)).count();
+    if current.is_empty() || !elements.get(*at + between).is_some_and(is_dot) {
+        return false;
+    }
+    for element in &elements[*at..*at + between] {
+        if !matches!(element, Element::Newline) {
+            current.extend([Element::Newline, element.clone()]);
+        }
+    }
+    current.push(Element::Newline);
+    *at += between;
+    true
+}
+
+fn is_dot(element: &Element) -> bool {
+    matches!(element, Element::Atom(atom) if matches!(atom.text.as_str(), "." | "?."))
+}
+
+/// A chain whose links have their own lines, which stay one step in.
+fn chain_doc(elements: &[Element]) -> Option<Doc> {
+    let link = elements
+        .windows(2)
+        .position(|pair| matches!(pair[0], Element::Newline) && is_dot(&pair[1]))?;
+    // Comments above the first link belong to the links.
+    let mut start = link;
+    while start >= 2
+        && matches!(&elements[start - 1], Element::Atom(atom) if atom.kind == TokenKind::Comment)
+        && matches!(elements[start - 2], Element::Newline)
+    {
+        start -= 2;
+    }
+    let mut parts = vec![item_doc(&elements[..start])];
+    for line in elements[start + 1..].split(|element| matches!(element, Element::Newline)) {
+        // The block after the last link belongs to the statement, as in `if xs.any(f) {`.
+        let body = line
+            .iter()
+            .position(|e| matches!(e, Element::Group(group) if group.open == '{'))
+            .unwrap_or(line.len());
+        parts.push(Doc::Nest(
+            4,
+            Box::new(Doc::Concat(vec![Doc::HardLine, item_doc(&line[..body])])),
+        ));
+        if body < line.len() {
+            parts.push(text(" "));
+            parts.push(Doc::Outside(Box::new(item_doc(&line[body..]))));
+        }
     }
     Some(Doc::Concat(parts))
 }
@@ -975,6 +1048,9 @@ fn render_doc(doc: &Doc, indent: usize) -> String {
 }
 
 fn item_doc(elements: &[Element]) -> Doc {
+    if let Some(chain) = chain_doc(elements) {
+        return chain;
+    }
     if let Some(attributes) = leading_attributes(elements) {
         let mut parts = vec![];
         for (index, attribute) in attributes.iter().enumerate() {
@@ -1570,6 +1646,9 @@ fn split_rows(elements: &[Element]) -> Vec<Row> {
     while at < elements.len() {
         match &elements[at] {
             Element::Newline => {
+                if keep_chain(&mut current, elements, &mut at) {
+                    continue;
+                }
                 let comment_last = matches!(
                     current.last(),
                     Some(Element::Atom(Atom {
@@ -2176,6 +2255,23 @@ mod construct_tests {
         let once = format(source);
         assert_eq!(once, expected);
         assert_eq!(format(&once), expected, "formatting is not idempotent");
+    }
+
+    #[test]
+    fn a_chain_keeps_its_lines() {
+        same(
+            "let y := xs   // the start\n  // big ones\n      .filter(x => x > 1)\n\n  .toList() // done\nprint(y)\n",
+            "let y := xs // the start\n    // big ones\n    .filter(x => x > 1)\n    .toList() // done\nprint(y)\n",
+        );
+        same(
+            "if xs\n  .any(f) {\n print(1)\n}\n",
+            "if xs\n    .any(f) {\n    print(1)\n}\n",
+        );
+        same(
+            "print(xs\n?.length())\n",
+            "print(\n    xs\n        ?.length(),\n)\n",
+        );
+        same("let g := (_, (a, b)) => a\n", "let g := (_, (a, b)) => a\n");
     }
 
     #[test]

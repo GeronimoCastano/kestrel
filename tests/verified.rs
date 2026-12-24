@@ -291,3 +291,15 @@ fn invariants_and_marks_have_their_place() {
         "E_VERIFY_UNSUPPORTED",
     );
 }
+
+#[test]
+fn a_loop_that_a_pattern_ends_is_not_a_proof() {
+    for promise in ["result == 5", "result == 4"] {
+        refuses(
+            &format!(
+                "@verified\nfunction f(n : Int) : Int ensures {promise} {{\n    let mut k := 0\n    while let Some(x) := Some(k) {{\n        invariant k >= 0\n        break\n    }}\n    4\n}}\n"
+            ),
+            "E_VERIFY_UNSUPPORTED",
+        );
+    }
+}

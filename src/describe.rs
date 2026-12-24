@@ -510,6 +510,7 @@ impl Snapshot {
         // The type of a call or an index that the names follow, from a check that read it.
         let mut value = None;
         while let Some(before) = text[..chain[chain.len() - 1]].strip_suffix('.') {
+            let before = chain_before(before);
             let start = before
                 .char_indices()
                 .rev()
@@ -1208,6 +1209,28 @@ pub struct WrittenCall {
     pub named: Vec<String>,
     /// Whether the cursor is where a new argument's name could start.
     pub at_start: bool,
+}
+
+/// The text that ends with the value before a dot. In a chain with a line for each step, the
+/// line breaks and comments above the dot are left out.
+pub fn chain_before(text: &str) -> &str {
+    let mut text = text;
+    loop {
+        let trimmed = text.trim_end();
+        let line = trimmed.rfind('\n').map_or(0, |at| at + 1);
+        // Only a dot at the start of its line has a comment before it.
+        let comment = (text.len() > trimmed.len() && trimmed[line..].contains("//"))
+            .then(|| lex(&trimmed[line..]).tokens)
+            .and_then(|tokens| {
+                tokens
+                    .into_iter()
+                    .find(|token| token.kind == TokenKind::Comment)
+            });
+        match comment {
+            Some(comment) => text = &text[..line + comment.span.start],
+            None => return trimmed,
+        }
+    }
 }
 
 pub fn written_call(text: &str, offset: usize) -> Option<WrittenCall> {

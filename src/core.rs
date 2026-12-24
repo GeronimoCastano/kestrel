@@ -7135,6 +7135,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             return Ok(self.temporary(target, rhs, node));
         }
         match node.kind {
+            K::Always => Ok(Value {
+                native: Ty::Bool,
+                atom: Atom::Bool(true),
+                ty: Type::named("Bool"),
+                ..Value::unit()
+            }),
             K::Literal => self.literal(node),
             K::One => self.one(node),
             K::Name => {

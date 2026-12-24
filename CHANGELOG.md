@@ -44,7 +44,11 @@ bumps the minor number.
 - `datetime.zone("Europe/Berlin")` knows the clocks of a place, with the operating system's own
   rules: `berlin.toUnix(...)`, `berlin.at(...)` and `berlin.format(...)` follow each change
   between winter and summer time. `datetime.localZone()` is the computer's zone.
-- `if let Some(name) := user { print(name) }` needs no `else`.
+- `if let Some(name) := user { print(name) }` needs no `else`, and
+  `while let Some(job) := waiting.pop() { run(job) }` loops for as long as the pattern matches.
+- A lambda can take its argument apart, as in `pairs.map(((name, size)) => size)`, and `_` takes
+  an argument that it does not use.
+- A chain of calls can go on in a line that starts with `.`, and `kestrel fmt` keeps such lines.
 - Bytes taken out of a tuple can be returned as `Bytes or Error`.
 - Suggestions and argument help in VS Code and Jupyter show the default of each library parameter.
 - `std.mcp` offers a program's functions to AI agents over the Model Context Protocol.
