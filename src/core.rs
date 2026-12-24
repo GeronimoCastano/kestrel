@@ -9328,6 +9328,21 @@ impl<'a, 'b> Builder<'a, 'b> {
                             ),
                         })?)
                     }
+                    Ty::Nat => {
+                        let text = text.replace('_', "");
+                        let number = match crate::lexer::based_digits(&text) {
+                            Some((radix, digits)) => u64::from_str_radix(digits, radix),
+                            None => text.parse(),
+                        };
+                        Atom::Nat(number.map_err(|_| LocatedDiagnostic {
+                            module: self.module,
+                            diagnostic: Diagnostic::new(
+                                "E_INTEGER_LITERAL_RANGE",
+                                "This pattern literal does not fit Nat.",
+                                pattern.span,
+                            ),
+                        })?)
+                    }
                     Ty::Int => {
                         let text = text.replace('_', "");
                         let negative = text.starts_with('-');
@@ -14287,7 +14302,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let receiver = values.pop().unwrap();
                 return self.method_call(receiver, short, vec![], result_type, node);
             }
-            if matches!(short, "both" | "either" | "eq")
+            // `x * v` for a vector of a type variable is `v.scale(x)`.
+            if (matches!(short, "both" | "either" | "eq") || name == "std.core.VectorSpace.scale")
                 && values.len() == 2
                 && matches!(values[0].native, Ty::Record(_) | Ty::Ref(_))
             {

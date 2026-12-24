@@ -138,6 +138,24 @@ bumps the minor number.
 - `arith` finds an absolute value or an inverse inside a function that it opens.
 - `arith` handles sums with several fractions such as `x ** 2 / 8 + 7 / 256 * x ** 5`.
 - A proof may write `m - n` for two naturals as soon as the facts around it give `n <= m`.
+- `x * v` scales a vector of a `VectorSpace`, in programs and in proofs. It means
+  `v.scale(x)`, and `2 * v` and `0.5 * v` work for any field.
+- A `match` on a `Nat` takes written numbers: `0`, `1` and `Succ(Succ(k))` cover every case.
+  Before, a program with such a match failed to build.
+- In a proof, `k + 1` is `Succ(k)`, so `rfl`, `rw [f]` and `simp [f]` open `f(k + 1)`.
+- Proofs read tuples of up to eight parts, in statements, in functions and with `cases`.
+- `decreases` can rest on a theorem above the function that says why the number gets smaller.
+- `cases h : f(x) { ... }` splits a value and says in each case what it equals.
+- `simp [..] at h` and `pushNeg at h` change an assumption, as `rw [..] at h` does.
+- `contradiction` closes a goal from `P` and `not P`, and `auto` uses an equation between
+  two values of an enum.
+- mathlib has the slopes of functions of a complex variable, finite measures and their
+  integral, distributions, metric and connected spaces, and polynomials. It also has a
+  verified search through a graph, greedy colouring, and steps with a state that can fail,
+  with the three laws of a monad.
+- `kestrel fmt` settles in one pass on a `match` written on one line inside another.
+- The editor shows types inside a function whose type parameters hold brackets, such as
+  `[K : Field, V : VectorSpace[K]]`.
 - `kestrel fmt` keeps `apply (f(x)).left` as it is when the line is long. Before, it added a
   comma that made the parentheses a tuple.
 - Proofs read `BigInt` as a whole number of any size.

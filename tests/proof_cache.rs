@@ -150,3 +150,46 @@ fn a_trusted_check_reads_no_mark() {
     assert!(passed, "{text}");
     assert_eq!(project.marks(), 0);
 }
+
+#[test]
+fn a_theorem_that_shows_a_call_stops_works_from_the_cache() {
+    let project = Project::new("cache-descent");
+    project.write(
+        "base.kes",
+        "\
+public function size[V](xs : List[V]) : Nat = match xs { [] => 0, [_, ..rest] => 1 + size(rest) }
+public function dropped(xs : List[Nat]) : List[Nat] = match xs { [] => [], [_, ..rest] => rest }
+public theorem droppedLess(x : Nat, xs : List[Nat]) : size(dropped([x, ..xs])) < size([x, ..xs]) by { rw [dropped]; rw [size]; arith }
+",
+    );
+    project.write(
+        "facts.kes",
+        "\
+import base.{size, dropped, droppedLess}
+public theorem shorter(x : Nat, xs : List[Nat]) : size(dropped([x, ..xs])) < size([x, ..xs]) by { exact droppedLess(x, xs) }
+public function count(xs : List[Nat]) : Nat decreases size(xs) = match xs { [] => 0, [x, ..rest] => 1 + count(dropped([x, ..rest])) }
+public theorem none() : count([]) = 0 by { rw [count]; rfl }
+",
+    );
+    project.write(
+        "main.kes",
+        "import facts.{count, none}\ntheorem again() : count([]) = 0 by { exact none() }\n",
+    );
+    // The first check proves everything, and the others read the marks.
+    for _ in 0..3 {
+        let (passed, text) = project.check(&[]);
+        assert!(passed, "{text}");
+    }
+    project.write(
+        "facts.kes",
+        "\
+import base.{size, dropped, droppedLess}
+public function count(xs : List[Nat]) : Nat decreases size(xs) = match xs { [] => 0, [x, ..rest] => 1 + count([x, ..rest]) }
+",
+    );
+    project.write("main.kes", "import facts.{count}\nprint(1)\n");
+    for _ in 0..2 {
+        let (passed, text) = project.check(&[]);
+        assert!(!passed && text.contains("E_DECREASES"), "{text}");
+    }
+}

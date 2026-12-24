@@ -2008,7 +2008,7 @@ fn definition_follows_the_names_a_proof_gives_to_parts_of_a_fact() {
     let mut client = Client::start(directory.path());
     client.initialize();
     let uri = file_uri(&directory, "parts.kes");
-    let text = "theorem parts(p q : Nat -> Prop, h : (exists n : Nat, p(n) and q(n)) or q(0)) : exists n : Nat, q(n) by {\n    cases h {\n        Left(both) => {\n            let (n, _, hq) := both\n            exists n\n            exact hq\n        }\n        Right(hq) => { exists 0; exact hq }\n    }\n}\n\ntheorem place(a b : Nat, h : a = b, k : a = 5) : b = 5 by {\n    rw [h] at k\n    exact k\n}\n";
+    let text = "theorem parts(p q : Nat -> Prop, h : (exists n : Nat, p(n) and q(n)) or q(0)) : exists n : Nat, q(n) by {\n    cases h {\n        Left(both) => {\n            let (n, _, hq) := both\n            exists n\n            exact hq\n        }\n        Right(hq) => { exists 0; exact hq }\n    }\n}\n\ntheorem place(a b : Nat, h : a = b, k : a = 5) : b = 5 by {\n    rw [h] at k\n    exact k\n}\n\nfunction half(n : Nat) : Option[Nat] = if n > 9 then Some(n) else None\ntheorem split(n : Nat) : half(n) = None or exists m : Nat, half(n) = Some(m) by {\n    cases e : half(n) {\n        None => { left; exact e }\n        Some(m) => { right; exists m; exact e }\n    }\n}\n";
     client.open(&uri, text);
     let mut id = 1;
     let mut definition = |needle: &str, offset: usize| {
@@ -2025,6 +2025,11 @@ fn definition_follows_the_names_a_proof_gives_to_parts_of_a_fact() {
     assert_eq!(definition("exact hq\n", 6), (3, 23));
     assert_eq!(definition("exact hq }", 6), (7, 14));
     assert_eq!(definition("at k", 3), (11, 36));
+    assert_eq!(definition("half(n) {", 0), (16, 9));
+    assert_eq!(definition("half(n) {", 5), (17, 14));
+    assert_eq!(definition("exact e }\n        Some", 6), (18, 10));
+    assert_eq!(definition("exists m; exact e", 7), (20, 13));
+    assert_eq!(definition("exists m; exact e", 16), (18, 10));
     assert_eq!(client.finish(), 0);
 }
 

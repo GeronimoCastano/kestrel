@@ -287,6 +287,15 @@ impl Snapshot {
             .children
             .first()
             .map_or("", |word| source.slice(word.span));
+        // `cases h : f(x) { ... }` names `h` for its branches and not after them.
+        if let ("cases", [_, name, value, branches]) = (keyword, tactic.children.as_slice()) {
+            self.resolve_names(value, scope, found);
+            let outer = scope.len();
+            self.resolve_binders(name, scope, found);
+            self.resolve_script(branches, scope, found);
+            scope.truncate(outer);
+            return;
+        }
         // `have h` and `let (a, b)` bind their second word, and `intro` binds every
         // word after it. A `have` or `let` is in scope after its own proof.
         let binders = match keyword {

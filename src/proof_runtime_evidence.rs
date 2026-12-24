@@ -34,6 +34,9 @@ fn check_evidence(
     // declarations are not ordinary values and must not shadow imported names.
     for node in &parsed.root.children {
         if node.kind != K::Theorem {
+            if node.kind == K::Function {
+                kernel.settle_late(node);
+            }
             continue;
         }
         let Some(name) = node.child(K::Name) else {

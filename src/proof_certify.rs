@@ -42,7 +42,7 @@ pub(super) struct Record {
     pub unnamed: BTreeMap<String, Type>,
     /// Functions being defined: their constant and its type.
     defining: BTreeMap<String, (Vec<Name>, Ty)>,
-    undefinable: BTreeMap<String, String>,
+    pub undefinable: BTreeMap<String, String>,
     /// The rewrites `simp` or `rw` made, first to last.
     pub trace: Vec<Rewrite>,
     /// Where the rewriter is inside the goal, outermost first.
@@ -916,6 +916,22 @@ fn pushed_family(theory: &Theory, ty: &Ty, family: &Tm, next: &mut usize) -> (Tm
     (last, equation)
 }
 
+/// The patterns that a pattern with alternatives, or a short range, stands for.
+fn alternatives(pattern: &Pat, out: &mut Vec<Pat>) {
+    match pattern {
+        Pat::Alt(options) => options.iter().for_each(|option| alternatives(option, out)),
+        Pat::Range {
+            low,
+            high,
+            inclusive,
+        } if *low >= 0 && high.saturating_sub(*low) <= crate::checker::NAT_PATTERN_LIMIT => {
+            let end = if *inclusive { *high + 1 } else { *high };
+            out.extend((*low..end).map(|n| Pat::Lit(Term::nat(n as u64))));
+        }
+        other => out.push(other.clone()),
+    }
+}
+
 /// A claim in a few words, for the reason a proof has no certificate.
 fn brief(claim: &Tm) -> String {
     let text = write_term(claim, 0);
@@ -999,6 +1015,21 @@ impl Prover<'_> {
         for (claim, proof) in facts {
             if let Some(proof) = self.refuted(claim, proof.clone(), &mut equations) {
                 return Ok(rule("absurd", vec![], [goal.clone()], [proof]));
+            }
+        }
+        // `P` and `not P` are both here.
+        for (claim, denies) in facts {
+            let View::Not(p) = view(theory, claim) else {
+                continue;
+            };
+            let held = facts
+                .iter()
+                .find(|(q, _)| *q == p)
+                .or_else(|| facts.iter().find(|(q, _)| theory.converts(q, &p)));
+            if let Some((_, holds)) = held {
+                let denies = compute(Tm::imp(p.clone(), constant("false")), denies.clone());
+                let nothing = apply(denies, [compute(p, holds.clone())]);
+                return Ok(rule("absurd", vec![], [goal.clone()], [nothing]));
             }
         }
         let proof = match shown {
@@ -1895,6 +1926,19 @@ impl Kernel<'_> {
         let Ty::Con(type_name, args) = &ty else {
             return Err("a match on a value of unknown type".into());
         };
+        // An arm with alternatives is one arm for each of them.
+        let arms = arms
+            .into_iter()
+            .flat_map(|arm| {
+                let mut options = vec![];
+                alternatives(&arm.patterns[column], &mut options);
+                options.into_iter().map(move |option| {
+                    let mut arm = arm.clone();
+                    arm.patterns[column] = option;
+                    arm
+                })
+            })
+            .collect::<Vec<_>>();
         let count = self.record.theory.cases(type_name).map_or(0, <[_]>::len);
         let mut branches = vec![];
         for index in 0..count {
@@ -2112,6 +2156,7 @@ impl Kernel<'_> {
             result: read.result,
             body,
             witness,
+            lemmas: self.lemmas.clone(),
         };
         // A function that recurses on a piece of a value keeps that definition.
         let keeps = self.functions[id].recursion == Recursion::Structural;
@@ -2725,6 +2770,10 @@ impl Kernel<'_> {
                 return;
             }
         };
+        let plain = match &proof {
+            Ok(body) if !theorem.laws.is_empty() && !self.waiting.is_empty() => Some(body.clone()),
+            _ => None,
+        };
         let checked = proof.and_then(|body| {
             let body = premises
                 .iter()
@@ -2771,8 +2820,40 @@ impl Kernel<'_> {
             if self.theory().assume(&fact, params, claim).is_err() {
                 return;
             }
+        } else if let Some(body) = plain {
+            self.without_laws(&fact, theorem, ctx, &premises, body);
         }
         theorem.fact = Some(fact);
+    }
+
+    /// States a theorem without the laws of its traits, if its proof uses none. A
+    /// function has no such laws, so only this form can show that it ends.
+    fn without_laws(
+        &mut self,
+        fact: &str,
+        theorem: &Theorem,
+        ctx: &Context,
+        premises: &[Tm],
+        body: Pf,
+    ) {
+        let kept = &premises[theorem.laws.len()..];
+        let mut plain = theorem.clone();
+        plain.laws.clear();
+        let Ok((params, claim, variables, _)) = self.theorem_claim(&mut plain, ctx) else {
+            return;
+        };
+        let body = kept
+            .iter()
+            .rev()
+            .fold(body, |body, premise| suppose(premise, body));
+        let body = variables
+            .iter()
+            .rev()
+            .fold(body, |body, (name, ty)| take(name, ty.clone(), body));
+        // The kernel refuses a proof that does use a law.
+        let _ = self
+            .theory()
+            .prove(&super::descent::lawless(fact), params, claim, &body);
     }
 
     /// Records a theorem of the library without its proof.

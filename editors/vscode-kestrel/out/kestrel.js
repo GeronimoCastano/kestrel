@@ -79,7 +79,7 @@ const TACTICS = [
     signature: 'cases h',
     insert: 'cases ${1:h}',
     summary: 'Split a value or hypothesis into cases.',
-    body: '`cases h` on an `and` adds `<name>l` and `<name>r`, so `cases h` gives `hl : P` and `hr : Q`. On an `or` it leaves one goal per side, named `<name>l` and `<name>r`. On an `iff` it adds `<name>mp` and `<name>mpr`; on an `exists` it names the witness and adds `<name>w`. `cases h { Left(hp) => { ... } Right(hq) => { ... } }` proves both sides of an `or` with names you choose. `cases n { ... }` splits a `Nat` or enum parameter and needs one branch per constructor.',
+    body: '`cases h` on an `and` adds `<name>l` and `<name>r`, so `cases h` gives `hl : P` and `hr : Q`. On an `or` it leaves one goal per side, named `<name>l` and `<name>r`. On an `iff` it adds `<name>mp` and `<name>mpr`; on an `exists` it names the witness and adds `<name>w`. `cases h { Left(hp) => { ... } Right(hq) => { ... } }` proves both sides of an `or` with names you choose. `cases n { ... }` splits a `Nat` or enum parameter and needs one branch per constructor. `cases h : f(x) { ... }` splits the value `f(x)`, and in each case `h` says what it equals.',
     example: 'cases n {\n    Zero => { rfl }\n    Succ(k) => { simp }\n}'
   },
   {
@@ -124,7 +124,7 @@ const TACTICS = [
     signature: 'simp [rule]',
     insert: 'simp [${1:rule}]',
     summary: 'Rewrite with the simplifier and close simple goals.',
-    body: '`simp` unfolds definitions and applies `@simp` lemmas. `simp [rule, ...]` adds checked equalities for this step. Put `←` before a rule, as in `simp [← h]`, to use it from right to left. It fails when the goal does not reduce to `true` or to a reflexive equality.',
+    body: '`simp` unfolds definitions and applies `@simp` lemmas. `simp [rule, ...]` adds checked equalities for this step. Put `←` before a rule, as in `simp [← h]`, to use it from right to left. It fails when the goal does not reduce to `true` or to a reflexive equality. `simp [rule] at h` simplifies the hypothesis `h` instead.',
     example: 'simp [ih]'
   },
   {
@@ -133,7 +133,7 @@ const TACTICS = [
     signature: 'rw [rule]',
     insert: 'rw [${1:rule}]',
     summary: 'Rewrite the goal with a cited equality.',
-    body: '`rw [rule]` rewrites with a cited checked equality, plus the `@simp` lemmas, throughout the goal. Put `←` before a rule, as in `rw [← h]`, to use it from right to left. It leaves the rewritten goal and fails when nothing changes. `rw [rule] at k` rewrites the hypothesis `k` instead.',
+    body: '`rw [rule]` rewrites with a cited checked equality, plus the `@simp` lemmas, throughout the goal. Put `←` before a rule, as in `rw [← h]`, to use it from right to left. It leaves the rewritten goal and fails when nothing changes. `rw [rule] at k` rewrites the hypothesis `k` instead. `rw [f, f]` unfolds the function `f` twice.',
     example: 'rw [addZero]'
   },
   {
@@ -187,7 +187,7 @@ const TACTICS = [
     signature: 'contradiction',
     insert: 'contradiction',
     summary: 'Close the goal from contradictory hypotheses.',
-    body: 'Closes the goal when a hypothesis is `false`, or when two hypotheses give an equality between different constructor values.',
+    body: 'Closes the goal when a hypothesis is `false`, when one hypothesis is `P` and another is `not P`, or when a hypothesis equates different constructor values.',
     example: 'contradiction'
   },
   {
@@ -205,7 +205,7 @@ const TACTICS = [
     signature: 'rfl',
     insert: 'rfl',
     summary: 'Prove an equality by computation.',
-    body: 'Closes `a = b` when both sides reduce to the same term. When they do not, split the variable with `cases` or `induction` so the definitions can unfold.',
+    body: 'Closes `a = b` when both sides reduce to the same term. When they do not, split the variable with `cases` or `induction` so the definitions can unfold. A sum with a written number counts, so `f(k + 1)` computes as `f(Succ(k))`.',
     example: 'rfl'
   },
   {
@@ -250,7 +250,7 @@ const TACTICS = [
     signature: 'pushNeg',
     insert: 'pushNeg',
     summary: 'Push negations inward.',
-    body: '`pushNeg` rewrites the goal using negated connectives: `not (not P)` becomes `P`, `not (P and Q)` becomes `not P or not Q`, and `not (P or Q)` becomes `not P and not Q`. It also moves negations through `->`, `forall` and `exists`. It is classical, like `byContra`.',
+    body: '`pushNeg` rewrites the goal using negated connectives: `not (not P)` becomes `P`, `not (P and Q)` becomes `not P or not Q`, and `not (P or Q)` becomes `not P and not Q`. It also moves negations through `->`, `forall` and `exists`. It is classical, like `byContra`. `pushNeg at h` changes the hypothesis `h` instead.',
     example: 'pushNeg'
   },
   {
@@ -704,6 +704,12 @@ function typeParameters(clean, from) {
     .filter(name => /^[A-Z][A-Za-z0-9_]*$/.test(name));
 }
 
+// `[K : Field, V : VectorSpace[K]]`: brackets may hold brackets, three deep.
+const TYPE_PARAMETERS = [1, 2, 3].reduce(
+  inner => String.raw`\[(?:[^\[\]]|${inner})*\]`,
+  String.raw`\[[^\[\]]*\]`
+);
+
 // The traits that bound each type parameter: `[M : Monoid]` gives { M: ['Monoid'] }.
 function typeBounds(clean, from) {
   const open = from + /^\s*/.exec(clean.slice(from))[0].length;
@@ -1148,11 +1154,11 @@ function parseDocument(text) {
 
   const functions = [];
   const constructors = [];
-  const functionPattern = /\bfunction\s+([a-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*\(/g;
+  const functionPattern = new RegExp(String.raw`\bfunction\s+([a-z_][A-Za-z0-9_]*)\s*(?:${TYPE_PARAMETERS})?\s*\(`, 'g');
   while ((match = functionPattern.exec(clean)) !== null) {
     const name = match[1];
     const nameIndex = clean.indexOf(name, match.index);
-    const open = clean.indexOf('(', match.index);
+    const open = match.index + match[0].length - 1;
     const close = matching(clean, open, '(', ')');
     if (open < 0 || close < 0) continue;
     const rawParameters = text.slice(open + 1, close);
@@ -1236,12 +1242,12 @@ function parseDocument(text) {
   }
 
   const theorems = [];
-  const theoremPattern = /\b(theorem|axiom|example)\b\s*(?:([A-Za-z_][A-Za-z0-9_]*)\s*)?(?:\[[^\]]*\])?\s*\(/g;
+  const theoremPattern = new RegExp(String.raw`\b(theorem|axiom|example)\b\s*(?:([A-Za-z_][A-Za-z0-9_]*)\s*)?(?:${TYPE_PARAMETERS})?\s*\(`, 'g');
   while ((match = theoremPattern.exec(clean)) !== null) {
     const kind = match[1];
     const name = match[2] || '';
     const nameIndex = name ? clean.indexOf(name, match.index) : match.index + kind.length;
-    const open = clean.indexOf('(', match.index);
+    const open = match.index + match[0].length - 1;
     const close = matching(clean, open, '(', ')');
     if (close < 0) continue;
     let result = theoremStatement(text, clean, close + 1, kind === 'theorem');

@@ -153,6 +153,31 @@ impl Kernel<'_> {
         ctx: &Context,
         rules: &[Rule],
     ) -> Found<()> {
+        let plain = self.simplify_sides(node, goal, ctx, rules);
+        if plain.is_ok() || self.counting || !has_counted(goal) {
+            return plain;
+        }
+        // `k + 1` does not compute, and `Succ(k)` does.
+        self.counting = true;
+        let found = self.simplify_sides(node, goal, ctx, rules);
+        self.counting = false;
+        if found.is_ok() { found } else { plain }
+    }
+
+    /// Closes an equation that computes once its sums are written from `Succ`.
+    pub(super) fn same_when_counted(&mut self, node: &Node, goal: &Prop, ctx: &Context) -> bool {
+        matches!(goal, Prop::Eq(..))
+            && has_counted(goal)
+            && self.simplify_with(node, goal, ctx, &[]).is_ok()
+    }
+
+    fn simplify_sides(
+        &mut self,
+        node: &Node,
+        goal: &Prop,
+        ctx: &Context,
+        rules: &[Rule],
+    ) -> Found<()> {
         let Prop::Eq(left, right) = goal else {
             return fail(
                 node.span,
@@ -593,6 +618,48 @@ impl Kernel<'_> {
         }
     }
 
+    /// The calls that `rw [f]` need not unfold, since they compute by themselves, such
+    /// as `size([x, ..rest])`. Each one takes a turn, so the call that its body makes
+    /// stays.
+    fn computed_calls(&mut self, goal: &Prop, rules: &[Rule]) -> Vec<(Term, Term)> {
+        fn calls(term: &Term, id: &DeclarationId, out: &mut Vec<Term>) {
+            if let Term::Call { function, .. } = term
+                && function.id == *id
+                && !out.contains(term)
+            {
+                out.push(term.clone());
+            }
+            term.each_child(&mut |child| calls(child, id, out));
+        }
+        let mut taken: Vec<(Term, Term)> = vec![];
+        for rule in rules.iter().filter(|rule| rule.definition) {
+            let Term::Call { function, .. } = &rule.left else {
+                continue;
+            };
+            let mut found = vec![];
+            let _ = goal.map(&mut |term| {
+                calls(term, &function.id, &mut found);
+                term.clone()
+            });
+            let mut reducer = self.reducer();
+            let done = found.into_iter().find(|call| {
+                let next = reducer.whnf(call);
+                // A call that waits for a value comes back, perhaps with its arguments computed.
+                let mut waiting = call.clone();
+                if let Term::Call { args, .. } = &mut waiting {
+                    args.iter_mut().for_each(|arg| *arg = reducer.nf(arg));
+                }
+                next != *call
+                    && reducer.nf(&next) != waiting
+                    && !taken.iter().any(|(_, other)| other == call)
+            });
+            if let Some(call) = done {
+                taken.push((rule.left.clone(), call));
+            }
+        }
+        taken
+    }
+
     pub(super) fn rewrite(
         &mut self,
         node: &Node,
@@ -609,7 +676,7 @@ impl Kernel<'_> {
         // the second side would undo the first.
         let mut current = goal.clone();
         let mut seen = BTreeSet::new();
-        self.unfolding = None;
+        self.unfolding = self.computed_calls(goal, &rules);
         self.grown.clear();
         // A goal that `rfl` already closes needs no rewrite; the next tactic
         // finishes it. This also makes a redundant `rw` harmless.
@@ -1150,15 +1217,30 @@ impl Kernel<'_> {
             if requires.iter().any(|p| !self.holds_here(p, ctx, span)) {
                 continue;
             }
-            let next = specialize_term_types(&rule.right, &types).subst(&map, &mut self.fresh);
+            let mut next = specialize_term_types(&rule.right, &types).subst(&map, &mut self.fresh);
             if next != normal {
                 // `rw [f]` unfolds the first call it meets, wherever that call
-                // stands. The calls its body makes stay as they are.
+                // stands, and `rw [f, f]` the first two. The calls that a body
+                // makes stay as they are.
                 if rule.definition {
-                    if self.unfolding.as_ref().is_some_and(|call| *call != normal) {
-                        continue;
+                    let call = (rule.left.clone(), normal.clone());
+                    if !self.unfolding.contains(&call) {
+                        let own = |left: &Term| *left == rule.left;
+                        let turns = rules.iter().filter(|r| r.definition && own(&r.left));
+                        let taken = self.unfolding.iter().filter(|(left, _)| own(left));
+                        if taken.count() >= turns.count() {
+                            continue;
+                        }
+                        self.unfolding.push(call);
                     }
-                    self.unfolding = Some(normal.clone());
+                    if !rule.reverse
+                        && let Some((counted, body)) =
+                            self.counted_call(rule, &normal, &next, &types, ctx)
+                    {
+                        self.count_arguments(&normal, &counted, ctx);
+                        map = body.0;
+                        next = body.1;
+                    }
                 }
                 // `rw [← made(x)]` turns x into `of(raw(x))`, which has x in it.
                 // The x that the rule wrote stays.
@@ -1391,6 +1473,15 @@ impl Kernel<'_> {
                 term = normal;
                 continue;
             }
+            if self.counting
+                && let Some(changed) = counted(&term)
+            {
+                let stated = Prop::Eq(term.clone(), changed.clone());
+                let proof = self.by_arithmetic(&stated, ctx, false);
+                self.rewrote(proof, &stated, false, ctx);
+                term = changed;
+                continue;
+            }
             let mut rewritten = None;
             for rule in rules {
                 let mut map = BTreeMap::new();
@@ -1430,6 +1521,11 @@ impl Kernel<'_> {
                 if rule.definition && !rule.reverse {
                     let body = specialize_term_types(&rule.right, &types);
                     let body = body.subst(&map, &mut self.fresh);
+                    if let Some((counted, _)) = self.counted_call(rule, &term, &body, &types, ctx) {
+                        self.count_arguments(&term, &counted, ctx);
+                        rewritten = Some(counted);
+                        break;
+                    }
                     let proof = self.rule_proof(rule, &map, &types, ctx).0;
                     let Some((next, proof)) = self.unfolded_call(&term, &body, proof, ctx) else {
                         continue;
@@ -1474,6 +1570,83 @@ impl Kernel<'_> {
             if *budget == 0 {
                 return Self::simp_limit(span);
             }
+        }
+    }
+
+    /// A call whose body waits for the shape of a sum, such as `f(k + 1)`, with that
+    /// sum written as `Succ(k)`. Also the values that this gives the rule, and what the
+    /// call then becomes. `None` when the shape does not help.
+    #[allow(clippy::type_complexity)]
+    fn counted_call(
+        &mut self,
+        rule: &Rule,
+        call: &Term,
+        body: &Term,
+        types: &Holes,
+        ctx: &Context,
+    ) -> Option<(Term, (BTreeMap<String, Term>, Term))> {
+        let Term::Call { args, .. } = call else {
+            return None;
+        };
+        let sums = args
+            .iter()
+            .enumerate()
+            .filter_map(|(index, arg)| Some((index, counted(arg)?)))
+            .collect::<Vec<_>>();
+        if sums.is_empty() || !matches!(self.reducer().whnf(body), Term::Match(..)) {
+            return None;
+        }
+        // One argument is enough most of the time; otherwise all of them.
+        let ways = sums.iter().map(|sum| vec![sum.clone()]);
+        let ways = ways.chain([sums.clone()]).collect::<Vec<_>>();
+        ways.into_iter().find_map(|way| {
+            let mut whole = call.clone();
+            let Term::Call { args, .. } = &mut whole else {
+                return None;
+            };
+            for (index, changed) in way {
+                args[index] = changed;
+            }
+            let mut map = BTreeMap::new();
+            let (params, general) = (&rule.matching_params, rule.general);
+            if !self.simp_match(&rule.left, &whole, params, general, ctx, &mut map)
+                || !self.complete_class_arguments(&rule.theorem, &mut map)
+            {
+                return None;
+            }
+            let body = specialize_term_types(&rule.right, types).subst(&map, &mut self.fresh);
+            let stuck = matches!(self.reducer().whnf(&body), Term::Match(..));
+            (!stuck).then_some((whole, (map, body)))
+        })
+    }
+
+    /// Records that the arguments of `call` change to those of `counted`.
+    fn count_arguments(&mut self, call: &Term, counted: &Term, ctx: &Context) {
+        let mut whole = call.clone();
+        let Term::Call { args: changed, .. } = counted else {
+            return;
+        };
+        for (index, changed) in changed.iter().enumerate() {
+            let Term::Call { args, .. } = &mut whole else {
+                return;
+            };
+            let before = std::mem::replace(&mut args[index], changed.clone());
+            if before == *changed {
+                continue;
+            }
+            let around = whole.clone();
+            let frame = Frame::Term(Rc::new(move |t| {
+                let mut whole = around.clone();
+                if let Term::Call { args, .. } = &mut whole {
+                    args[index] = t;
+                }
+                whole
+            }));
+            let stated = Prop::Eq(before, changed.clone());
+            let proof = self.by_arithmetic(&stated, ctx, false);
+            self.inside(&frame, &[], |kernel| {
+                kernel.rewrote(proof, &stated, false, ctx);
+            });
         }
     }
 
@@ -1596,5 +1769,65 @@ impl Kernel<'_> {
 fn holds_term(whole: &Term, part: &Term) -> bool {
     let mut found = whole == part;
     whole.each_child(&mut |child| found = found || holds_term(child, part));
+    found
+}
+
+/// A Nat sum with a known part, written from its `Succ`: `k + 2` as `Succ(Succ(k))`.
+/// Addition computes on its first operand, so `k + 2` alone does not reduce.
+fn counted(sum: &Term) -> Option<Term> {
+    let next = |inner: Term| Term::Ctor {
+        ty: "Nat".into(),
+        case: "Succ".into(),
+        args: vec![inner],
+    };
+    let below = |t: &Term| match t {
+        Term::Nat(n) => n.pred().map(Term::Nat),
+        Term::Ctor { ty, case, args } if ty == "Nat" && case == "Succ" => Some(args[0].clone()),
+        _ => None,
+    };
+    match sum {
+        Term::Ctor { ty, case, args } if ty == "Nat" && case == "Succ" => {
+            counted(&args[0]).map(next)
+        }
+        Term::Op(op, args) if op == "+" && args.len() == 2 => {
+            let (a, b) = (&args[0], &args[1]);
+            if matches!(b, Term::Nat(n) if n.is_zero()) {
+                return Some(a.clone());
+            }
+            let add = |a: &Term, b: Term| Term::Op("+".into(), vec![a.clone(), b]);
+            let mut shown = 0;
+            let mut rest = counted(b).unwrap_or_else(|| b.clone());
+            while shown < crate::checker::NAT_PATTERN_LIMIT
+                && let Some(inner) = below(&rest)
+            {
+                rest = inner;
+                shown += 1;
+            }
+            if shown == 0 {
+                return None;
+            }
+            let inner = match &rest {
+                Term::Nat(n) if n.is_zero() => a.clone(),
+                _ => add(a, rest),
+            };
+            let inner = counted(&inner).unwrap_or(inner);
+            Some((0..shown).fold(inner, |t, _| next(t)))
+        }
+        _ => None,
+    }
+}
+
+/// Whether a claim has a sum that `counted` would write in another way.
+fn has_counted(claim: &Prop) -> bool {
+    fn within(term: &Term) -> bool {
+        let mut found = counted(term).is_some();
+        term.each_child(&mut |child| found = found || within(child));
+        found
+    }
+    let mut found = false;
+    let _ = claim.map(&mut |term| {
+        found = found || within(term);
+        term.clone()
+    });
     found
 }

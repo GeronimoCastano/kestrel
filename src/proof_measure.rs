@@ -40,6 +40,8 @@ pub(super) struct Recursive<'a> {
     pub body: Tm,
     /// Some value of the function's type.
     pub witness: Tm,
+    /// Theorems that may show a number getting smaller.
+    pub lemmas: Vec<String>,
 }
 
 impl Kernel<'_> {
@@ -90,6 +92,7 @@ impl Kernel<'_> {
             }
         }
         let mut failed = false;
+        let whole = self.functions.clone();
         for id in order {
             let clause = clauses.get(&id);
             let pending = waits(&self.functions[&id]);
@@ -125,7 +128,21 @@ impl Kernel<'_> {
             }
         }
         if failed {
+            let refused = |id: &DeclarationId| {
+                clauses.contains_key(id) && whole[id].recursion == Recursion::Pending
+            };
             self.reject_opaque_dependencies();
+            // A theorem above the function may still show it.
+            let lost = whole
+                .iter()
+                .filter(|(id, _)| !self.functions.contains_key(id));
+            self.waiting = lost
+                .map(|(id, definition)| descent::Waiting {
+                    id: id.clone(),
+                    definition: definition.clone(),
+                    refused: refused(id),
+                })
+                .collect();
         }
         // A clause on a function that no proof can read has not been checked.
         for (id, span) in &clauses {
@@ -528,13 +545,25 @@ pub(super) fn written_equation(
     if theory.fact(&turned).is_some() {
         return Ok(turned);
     }
-    let (args, result, here, body) = theory.written(name).ok_or("it has no body")?;
-    let params = theory.constant(name).ok_or("it has no body")?.0.to_vec();
+    // The proved equation, since a function with a measure is defined by its steps.
+    let known = theory.fact(&fact).ok_or("it has no equation")?;
+    let params = known.params.clone();
+    let mut claim = known.claim.clone();
+    let mut args: Vec<(Name, Ty)> = vec![];
+    while let Tm::All(ty, body) = &claim {
+        let name = Name::from(format!("arg%{}", args.len()));
+        let next = body.open(&Tm::Free(name.clone()));
+        args.push((name, ty.clone()));
+        claim = next;
+    }
+    if hidden > args.len() {
+        return Err("it has fewer arguments".into());
+    }
     let types = params.iter().map(|p| Ty::Var(p.clone())).collect();
     let proof = at(Pf::Fact(fact.as_str().into(), types), frees(&args));
     let mut order = args;
     order.rotate_left(hidden);
-    let claim = alls(&order, Tm::eq(result, here, body));
+    let claim = alls(&order, claim);
     theory.prove(&turned, params, claim, &takes(&order, proof))?;
     Ok(turned)
 }
@@ -838,7 +867,15 @@ fn integer_rules(theory: &mut Theory) -> Result<(), String> {
     let proof = rule("Int#induction", vec![], [motive], outer);
     let whole_claim = Tm::all("x", int(), &Tm::all("y", int(), &claim(v("x"), v("y"))));
     theory.prove("Int.whole.less", vec![], whole_claim, &proof)?;
+    list_sign(theory)
+}
 
+/// A list has a length of zero or more.
+pub(super) fn list_sign(theory: &mut Theory) -> Result<(), String> {
+    if theory.fact("List.length.sign").is_some() {
+        return Ok(());
+    }
+    let zero = || call("Int.ofNat", [Tm::Nat(0.into())]);
     let item = Ty::Var("T".into());
     let list = Ty::con("List", vec![item.clone()]);
     let length = |xs: Tm| Tm::app(Tm::Const("List.length".into(), vec![item.clone()]), [xs]);
@@ -887,6 +924,7 @@ struct Agree<'t> {
     /// Over the arguments, a Nat or an Int.
     measure: &'t Tm,
     integer: bool,
+    lemmas: &'t [String],
     vars: Vec<(Name, Ty)>,
     next: usize,
 }
@@ -1256,7 +1294,17 @@ impl Agree<'_> {
             }
         }
         let mut proof = arith::arith_in(self.theory, &goal, &facts, &[], false)
-            .or_else(|_| arith::arith_in(self.theory, &goal, &facts, &[], true))?;
+            .or_else(|_| arith::arith_in(self.theory, &goal, &facts, &[], true));
+        if proof.is_err() && !self.lemmas.is_empty() {
+            facts.extend(descent::consequences(
+                self.theory,
+                self.lemmas,
+                &goal,
+                &facts,
+            ));
+            proof = arith::arith_in(self.theory, &goal, &facts, &[], false);
+        }
+        let mut proof = proof?;
         for (ty, within, there) in back.into_iter().rev() {
             proof = Pf::Replace {
                 equation: Box::new(there),
@@ -1349,6 +1397,7 @@ impl Recursive<'_> {
             args: self.args.clone(),
             measure,
             integer,
+            lemmas: &self.lemmas,
             vars,
             next: 0,
         };

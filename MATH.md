@@ -441,6 +441,7 @@ Lean users expect.
 | `byCases h : c` | Splits the proof on a Bool condition: `h : c = true` in the first goal, `h : c = false` in the second. The condition must have a value. With a proposition, as in `byCases h : a <= b` over `Real`, the cases are `h : P` and `h : not P`. |
 | `cases h` | Splits an `and`, `or`, `iff` or `exists` hypothesis. The new names come from the split fact: `cases h3` on an `and` adds `h3l` and `h3r`; `or` gives two goals, one with `h3l` and one with `h3r`; `iff` adds `h3mp` and `h3mpr`; `exists` adds `h3w`. `cases h` still gives `hl`, `hr`, `hmp`/`hmpr` and `hw`. |
 | `cases h { Left(hp) => { ... } Right(hq) => { ... } }` | Proves both sides of an `or`, each with its own name for what holds. |
+| `cases h : f(x) { None => { ... } Some(v) => { ... } }` | Splits the value `f(x)`. In each case `h` says what the value equals, such as `h : f(x) = Some(v)`. |
 | `let (a, b) := h` | Names the two sides of an `and` or an `iff`. For an `exists`, `let (k, hk) := h` names a value `k` that works and the fact `hk` about it. Tuples nest, a longer one takes more parts, as in `let (k, hp, hq) := h`, and `_` skips a part. |
 | `cases n { ... }` | Splits a `Nat` or enum into one tactic block per constructor. |
 | `induction n { ... }` | Splits a value and adds one hypothesis per direct recursive field. Write `Succ(k) ih => { ... }` or `Add(a, b) iha ihb => { ... }`. |
@@ -449,15 +450,16 @@ Lean users expect.
 | `calc a = b := p` | Chains steps, one line for each. A later line starts with `_`, as in `_ <= c := q`. Steps may mix `=`, `<` and `<=` (or `>` and `>=`), and the goal must follow from the whole chain. A chain of `iff` steps proves an `iff`. |
 | `simp` / `simp [rules]` | Rewrites with `@simp` theorems, named theorems, local equalities and `↔` facts, then closes the goal. It handles equality goals and logical goals, and closes by a hypothesis when the rewritten goal matches one. A rule written `← h` is used from right to left. |
 | `rw [rules]` | Rewrites the goal with equalities and `↔` facts, without requiring it to close. A rule written `← h` is used from right to left. |
-| `rw [rules] at k` | Rewrites the assumption `k` instead of the goal. `at k, l` rewrites several. |
+| `rw [rules] at k` | Rewrites the assumption `k` instead of the goal. `at k, l` rewrites several. `simp` and `pushNeg` take `at k` too. |
+| `rw [f]` | Opens the first call of the function `f`, also at `k + 1`. `rw [f, f]` opens two. |
 | `have h := p` | Adds a checked local proof and infers its statement from `p`. |
 | `have h : P := p` | Adds a checked local proof with an explicit statement. |
 | `have h : P by { ... }` | Proves `P` in a nested script and adds it as a hypothesis. |
 | `symm` | Swaps an equality goal. |
 | `trans m` | Replaces `a = c` with `a = m` and `m = c`. |
 | `exfalso` | Replaces the goal with `false`, keeping the hypotheses. |
-| `contradiction` | Closes a goal from a false hypothesis or an equation between different constructors. |
-| `rfl` | Closes an equality or an iff whose sides reduce to the same term. |
+| `contradiction` | Closes a goal from a false hypothesis, from two hypotheses `P` and `not P`, or from an equation between different constructors. |
+| `rfl` | Closes an equality or an iff whose sides reduce to the same term. A sum with a written number counts, so `k + 1` and `Succ(k)` are the same term. |
 | `decide` | Computes a closed proposition. |
 | `trivial` | Tries reflexivity, `true`, a hypothesis and structural conjunction/disjunction. |
 | `algebra` / `algebra [h]` | Proves an equation that follows from the laws of `+`, `-` and `*`, such as `(a + b) * (a + b) = a * a + 2 * a * b + b * b`. It uses an assumption only when you name it. In a type that proves the laws of `Field` it also divides, and `algebra [h]` with `h : b != 0` cancels `b`. It proves equations between vectors of a `VectorSpace`. |
@@ -727,14 +729,18 @@ and independent sets, `basis.kes` has bases and dimension, `matrix.kes` has matr
 
 ```kestrel
 import mathlib.inner.{InnerProduct, cauchySchwarz, modulus, norm}
-import std.algebra.{Field, VectorSpace}
+import std.algebra.{VectorSpace}
+import std.real.{Real}
 
-theorem mean[K : Field, V : VectorSpace[K]](a b : V) : a + (b - a).scale(1) = b by { algebra }
+theorem mean[V : VectorSpace[Real]](a b : V) : a + 0.5 * (b - a) = 0.5 * (a + b) by { algebra }
 
 theorem bound[V : InnerProduct](u v : V) : modulus(u.inner(v)) <= norm(u) * norm(v) by {
     exact cauchySchwarz(u, v)
 }
 ```
+
+`x * v` is `v.scale(x)`, in programs and in proofs. The number goes first, and a class of
+vectors writes `scale` alone.
 
 Two bases of one space have the same size:
 
@@ -782,11 +788,12 @@ them.
 
 ## Kernel scope
 
-The proof kernel reads `Nat`, `Int`, `Bool`, enums, functions, immutable classes,
-`Set[U]` and type variables.
+The proof kernel reads `Nat`, `Int`, `Bool`, enums, functions, immutable classes, tuples
+of up to eight parts, `Set[U]` and type variables.
 It unfolds pure functions whose calls to themselves come to an end: each call
 passes a piece of a value, or makes a number smaller. `decreases` names that
-number when the compiler does not find it. Members of `Set[U]` are
+number when the compiler does not find it, and a theorem above the function can show that
+it gets smaller. Members of `Set[U]` are
 proof objects with `∈`, `⊆`, `∪`, `∩` and `ᶜ`; the runtime hash set's
 `contains` is a separate computation. Proofs do not read tensors, or the `Complex` of
 `std.complex`, which computes with `double`.

@@ -33,6 +33,8 @@ mod certify;
 mod class_bindings;
 #[path = "proof_defined.rs"]
 mod definedness;
+#[path = "proof_descent.rs"]
+mod descent;
 #[path = "proof_evidence.rs"]
 mod evidence;
 #[path = "proof_field.rs"]
@@ -592,6 +594,7 @@ impl fmt::Display for Term {
                     write!(f, "[{}, ..{}]", args[0], args[1])
                 }
             }
+            Term::Ctor { ty, args, .. } if whole::is_tuple(ty) => write!(f, "({})", list(args)),
             Term::Ctor { case, args, .. } if args.is_empty() => write!(f, "{case}"),
             Term::Ctor { ty, case, args } if case == "new" => {
                 write!(f, "{}", laws::shown_object(ty, args))
@@ -3109,8 +3112,10 @@ pub(crate) struct Kernel<'a> {
     /// their preconditions hold: for 64-bit numbers, and for all numbers.
     whole_bodies: [BTreeSet<DeclarationId>; 2],
     fresh: usize,
-    /// The call that `rw [f]` is unfolding.
-    unfolding: Option<Term>,
+    /// The calls that `rw [f, g]` is unfolding, each with the left side of its rule.
+    unfolding: Vec<(Term, Term)>,
+    /// Whether `simp` writes `k + 1` as `Succ(k)`, which computes.
+    counting: bool,
     /// What `rw` wrote where the result has the rewritten term in it.
     grown: Vec<(simplification::Rule, Term)>,
     /// Counts the types a proof names only because nothing determined them.
@@ -3148,6 +3153,10 @@ pub(crate) struct Kernel<'a> {
     record: certify::Record,
     /// What functions promise, and whether it is proved.
     promises: Promises,
+    /// Functions whose `decreases` clause needs a theorem, and those that call them.
+    waiting: Vec<descent::Waiting>,
+    /// The theorems that the clause being checked may use.
+    lemmas: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -3195,7 +3204,8 @@ impl<'a> Kernel<'a> {
             total_math: BTreeSet::new(),
             whole_bodies: Default::default(),
             fresh: 0,
-            unfolding: None,
+            unfolding: vec![],
+            counting: false,
             grown: vec![],
             unknown_types: std::cell::Cell::new(0),
             warnings: vec![],
@@ -3213,6 +3223,8 @@ impl<'a> Kernel<'a> {
             assumed_values: BTreeSet::new(),
             uses_assumed_value: std::cell::Cell::new(false),
             promises: Promises::new(),
+            waiting: vec![],
+            lemmas: vec![],
             record: certify::Record::new(
                 checked
                     .environment
@@ -4812,6 +4824,74 @@ impl<'a> Kernel<'a> {
         Ok((first, second?))
     }
 
+    /// The numbers that scale the vectors of a type with `VectorSpace`.
+    fn scalars(&self, ty: &Type, scope: &Scope) -> Vec<Type> {
+        let traits = match ty {
+            Type::Parameter(owner) | Type::Rigid(owner) => {
+                self.all_traits(scope.bounds.get(owner).map_or(&[], Vec::as_slice))
+            }
+            _ => {
+                let Some((id, args)) = Self::class_type(ty) else {
+                    return vec![];
+                };
+                let Some(definition) = self.checked.environment.definitions.get(id) else {
+                    return vec![];
+                };
+                let given = definition.parameters.iter().cloned();
+                let given = given.zip(args.iter().cloned()).collect();
+                let traits = definition.traits.iter();
+                self.all_traits(
+                    &traits
+                        .map(|ty| ty.replace_parameters(&given))
+                        .collect::<Vec<_>>(),
+                )
+            }
+        };
+        let traits = traits.into_iter();
+        let spaces = traits.filter(|(id, _)| crate::checker::vector_space(id));
+        spaces.flat_map(|(_, args)| args).collect()
+    }
+
+    /// `x * v` for a vector `v`, which is `v.scale(x)`.
+    fn scaled_vector(
+        &mut self,
+        node: &Node,
+        expected: Option<&Type>,
+        scope: &Scope,
+    ) -> Found<Option<(Term, Type)>> {
+        let (number, vector) = (&node.children[0], &node.children[2]);
+        // Reading the right side first costs time, so look for vectors at all.
+        let bounds = scope.bounds.values().flatten();
+        let definitions = self.checked.environment.definitions.values();
+        let classes = definitions.filter(|d| d.kind != K::Trait);
+        let mut traits = bounds.chain(classes.flat_map(|d| &d.traits));
+        let space = |ty: &Type| {
+            let all = self.all_traits(std::slice::from_ref(ty));
+            all.iter().any(|(id, _)| crate::checker::vector_space(id))
+        };
+        if vector.kind == K::Literal || !traits.any(space) {
+            return Ok(None);
+        }
+        let Ok((_, ty)) = self.term(vector, expected, scope) else {
+            return Ok(None);
+        };
+        // An operator that the vector declares comes first, as in a program.
+        if self.scalars(&ty, scope).is_empty()
+            || !self
+                .proof_method_candidates(&ty, "rightMultiply")
+                .is_empty()
+        {
+            return Ok(None);
+        }
+        // So does one of the left side, which may be a vector too.
+        if let Ok((_, own)) = self.term(number, None, scope)
+            && own == ty
+        {
+            return Ok(None);
+        }
+        self.operator_call(node, Some("scale"), vector, &[number], expected, scope)
+    }
+
     /// A function by its name alone, where a value of a function type goes:
     /// `f` there means `x => f(x)`.
     fn function_value(
@@ -4829,19 +4909,21 @@ impl<'a> Kernel<'a> {
             if !unify(wanted, &ty, &mut Holes::new()) {
                 continue;
             }
+            let declared = params.iter().map(|(name, _)| name.clone());
+            let declared = declared.collect::<Vec<_>>();
             let params = params
                 .into_iter()
                 .map(|(name, ty)| (self.fresh(&name), ty))
                 .collect::<Vec<_>>();
             let args = params.iter().map(|(name, _)| Term::Var(name.clone()));
-            let args = args.collect::<Vec<_>>();
-            let visible = params.iter().zip(&args);
-            let visible = visible.map(|((name, ty), arg)| (name.clone(), ty.clone(), arg.clone()));
+            let mut args = args.collect::<Vec<_>>();
+            // An object goes with its fields, which the body names by the
+            // parameters that the function declares.
+            let visible = declared.into_iter().zip(&params).zip(&args);
+            let visible = visible.map(|((name, (_, ty)), arg)| (name, ty.clone(), arg.clone()));
             let visible = visible.collect::<Vec<_>>();
-            if !self.hidden_arguments(&id, &visible, scope).is_empty()
-                || !self.function_operations(&id).is_empty()
-                || self.declared_opaque.contains(&id)
-            {
+            args.extend(self.hidden_arguments(&id, &visible, scope));
+            if !self.function_operations(&id).is_empty() || self.declared_opaque.contains(&id) {
                 continue;
             }
             let call = Term::Call {
@@ -5158,6 +5240,24 @@ impl<'a> Kernel<'a> {
         match node.kind {
             K::Group => self.term(&node.children[0], expected, scope),
             K::List => self.list_literal(node, expected, scope),
+            K::Tuple if node.children.len() > 1 => {
+                let wanted = match expected {
+                    Some(Type::Named(id, parts)) if whole::is_tuple(id) => parts.as_slice(),
+                    _ => &[],
+                };
+                let mut args = vec![];
+                let mut types = vec![];
+                for (index, item) in node.children.iter().enumerate() {
+                    let (arg, ty) = self.term(item, wanted.get(index), scope)?;
+                    args.push(arg);
+                    types.push(ty);
+                }
+                let ty = whole::tuple(types);
+                let Type::Named(id, _) = &ty else {
+                    unreachable!("a tuple has a name in proofs")
+                };
+                Ok((self.ctor(id, whole::PARTS, args), ty))
+            }
             K::Index => self.list_index(node, scope),
             K::SetBuilder => self.set_builder(node, expected, scope),
             K::Choose => self.choose_term(node, scope),
@@ -5539,6 +5639,11 @@ impl<'a> Kernel<'a> {
                     {
                         return Ok((raised, ty.clone()));
                     }
+                }
+                if op == "*"
+                    && let Some(scaled) = self.scaled_vector(node, expected, scope)?
+                {
+                    return Ok(scaled);
                 }
                 let ((left, lt), (right, rt)) = self.two_sides(sides, operand_type, scope)?;
                 if expected == Some(&Type::named("Bool"))
@@ -6943,6 +7048,14 @@ impl<'a> Kernel<'a> {
                     .0;
                 Ok(match literal {
                     Term::Bool(value) => Pat::Ctor(value.to_string(), vec![]),
+                    // `2` is `Succ(Succ(Zero))`, so it reads as those cases do.
+                    Term::Nat(_)
+                        if let Some(number) = integer_literal(self.text(node))
+                            && (0..=crate::checker::NAT_PATTERN_LIMIT).contains(&number) =>
+                    {
+                        let zero = Pat::Ctor("Zero".into(), vec![]);
+                        (0..number).fold(zero, |below, _| Pat::Ctor("Succ".into(), vec![below]))
+                    }
                     other => Pat::Lit(other),
                 })
             }
@@ -6963,6 +7076,28 @@ impl<'a> Kernel<'a> {
                     high,
                     inclusive: node.kind == K::PatternRangeInclusive,
                 })
+            }
+            K::PatternTuple if node.children.len() > 1 => {
+                let parts = match ty {
+                    Type::Named(id, parts) if whole::is_tuple(id) => parts.as_slice(),
+                    _ => &[],
+                };
+                if parts.len() != node.children.len() {
+                    return fail(
+                        node.span,
+                        "E_PROOF_TYPE",
+                        format!(
+                            "This pattern has {} parts, and the value is {ty}.",
+                            node.children.len()
+                        ),
+                        "Name each part of the tuple once.",
+                    );
+                }
+                let mut pats = vec![];
+                for (child, part) in node.children.iter().zip(parts) {
+                    pats.push(self.pattern(child, part, scope)?);
+                }
+                Ok(Pat::Ctor(whole::PARTS.into(), pats))
             }
             K::PatternAlt => {
                 let mut pats = vec![];
@@ -7155,8 +7290,10 @@ fn total_functions(
                 safe(value, me, total, whole)
                     && arms.iter().all(|(_, body)| safe(body, me, total, whole))
             }
-            // Proof-only set forms have no run-time evaluation, so they never
-            // make a function total.
+            // In a proof, a set has a value when its condition has one. No
+            // program evaluates a set, so there it makes no function total.
+            Term::Builder { body, .. } if math => safe(&Term::Prop(body.clone()), me, total, whole),
+            Term::Finite(items) if math => all(items),
             Term::FamilyUnion { .. }
             | Term::FamilyInter { .. }
             | Term::Builder { .. }
@@ -7798,6 +7935,14 @@ impl Kernel<'_> {
     fn read_quantified_type(&self, node: &Node, scope: &Scope) -> Found<Type> {
         match node.kind {
             K::Group => self.quantified_type(&node.children[0], scope),
+            K::TupleType if node.children.len() == 1 => {
+                self.quantified_type(&node.children[0], scope)
+            }
+            K::TupleType if node.children.len() > 1 => {
+                let parts = node.children.iter();
+                let parts = parts.map(|part| self.quantified_type(part, scope));
+                Ok(whole::tuple(parts.collect::<Found<Vec<_>>>()?))
+            }
             K::TypeName => {
                 let name = self.text(node);
                 match name {
@@ -7954,7 +8099,7 @@ impl Kernel<'_> {
                         "Use a readable generic class or record type.",
                     );
                 };
-                if definition.kind != K::Class
+                if !matches!(definition.kind, K::Class | K::Enum)
                     || definition.parameters.len() != node.children.len() - 1
                 {
                     return fail(
@@ -7969,7 +8114,7 @@ impl Kernel<'_> {
                     .map(|arg| self.quantified_type(arg, scope))
                     .collect::<Found<Vec<_>>>()?;
                 let ty = Type::Named(id.to_owned(), args);
-                if self.quotient_of(&ty).is_some() {
+                if definition.kind == K::Enum || self.quotient_of(&ty).is_some() {
                     return Ok(ty);
                 }
                 self.plain_class(&ty).map(|_| ty.clone()).map_err(|reason| {
@@ -8510,7 +8655,9 @@ impl Kernel<'_> {
                 "Write the proof in braces after the statement.",
             );
         }
-        if self.carried && body.is_some() {
+        // A function further down may need this theorem in a form that only its proof gives.
+        let wanted = self.waiting.iter().any(|w| w.refused);
+        if self.carried && body.is_some() && !wanted {
             let id = DeclarationId {
                 file: self.parsed.source.name.clone(),
                 span: node.span,
@@ -9425,6 +9572,9 @@ impl Kernel<'_> {
                     &Prop::Eq(a.clone(), b.clone()),
                 ) {
                     return self.defined_prop(goal, ctx, node.span);
+                }
+                if self.same_when_counted(node, goal, ctx) {
+                    return Ok(());
                 }
                 let Prop::Eq(left, right) = self.normal(goal) else {
                     unreachable!()
@@ -11252,6 +11402,9 @@ fn check_module(parsed: &Parsed, checked: &Checked) -> Outcome {
     let mut kernel = Kernel::new(parsed, checked);
     let mut errors = vec![];
     for node in &parsed.root.children {
+        if node.kind == K::Function {
+            kernel.settle_late(node);
+        }
         match node.kind {
             K::Theorem | K::Example | K::Axiom => errors.extend(kernel.theorem(node).err()),
             K::Function if promises(node) => errors.extend(kernel.promise(node)),

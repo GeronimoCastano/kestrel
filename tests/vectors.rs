@@ -220,3 +220,101 @@ fn choose_gives_the_numbers_of_a_sum() {
     proves(REACH, &with("k"));
     refuses(REACH, "E_PROOF_MISMATCH", &[&with("l")]);
 }
+
+const TIMES: &str = "class Shift {
+    has VectorSpace[Rat], Text
+    public final x : Rat
+    public final y : Rat
+    new(x : Rat, y : Rat) { this.x = x; this.y = y }
+    public function add(other : Shift) : Shift = Shift(this.x + other.x, this.y + other.y)
+    public function subtract(other : Shift) : Shift = Shift(this.x - other.x, this.y - other.y)
+    public function negate() : Shift = Shift(-this.x, -this.y)
+    public function scale(by : Rat) : Shift = Shift(by * this.x, by * this.y)
+    public static function zero() : Shift = Shift(Rat.fromInt(0), Rat.fromInt(0))
+    public function text() : String = f\"{this.x} {this.y}\"
+    theorem addAssoc(a b c : Shift) : a + b + c = a + (b + c) by { algebra }
+    theorem addComm(a b : Shift) : a + b = b + a by { algebra }
+    theorem addZero(a : Shift) : a + Shift.zero() = a by { algebra }
+    theorem addNegate(a : Shift) : a + -a = Shift.zero() by { algebra }
+    theorem subtractIs(a b : Shift) : a - b = a + -b by { algebra }
+    theorem scaleAdd(a b : Shift, x : Rat) : (a + b).scale(x) = a.scale(x) + b.scale(x) by { algebra }
+    theorem addScale(a : Shift, x y : Rat) : a.scale(x + y) = a.scale(x) + a.scale(y) by { algebra }
+    theorem scaleScale(a : Shift, x y : Rat) : a.scale(x).scale(y) = a.scale(x * y) by { algebra }
+    theorem scaleOne(a : Shift) : a.scale(Rat.fromInt(1)) = a by { algebra }
+}
+";
+
+#[test]
+fn a_number_times_a_vector_scales_it() {
+    proves(
+        "",
+        "theorem t1[F : Field, V : VectorSpace[F]](x : F, v : V) : x * v = v.scale(x) by { rfl }
+theorem t2[F : Field, V : VectorSpace[F]](x y : F, u v : V) : (x + y) * (u - v) = x * u + y * u - x * v - y * v by { algebra }
+theorem t3[F : Field, V : VectorSpace[F]](x y : F, v : V) : x * (y * v) = (x * y) * v by { algebra }
+theorem t4[F : Field, V : VectorSpace[F]](v : V) : 2 * v = v + v by { algebra }
+theorem t5[F : Field, V : VectorSpace[F]](v : V) : -1 * v = -v by { algebra }
+theorem t6[V : VectorSpace[Real]](v : V) : (1 / 2) * v + 0.5 * v = v by { algebra }
+theorem t7[F : Field, V : VectorSpace[F]](x : F, u v : V, h : u = v) : x * u = x * v by { rw [h]; rfl }
+",
+    );
+    refuses(
+        "",
+        "E_PROOF_ALGEBRA",
+        &[
+            "theorem t[F : Field, V : VectorSpace[F]](x : F, v : V) : x * v = v by { algebra }",
+            "theorem t[F : Field, V : VectorSpace[F]](v : V) : 2 * v = v by { algebra }",
+            "theorem t[V : VectorSpace[Real]](v : V) : (1 / 2) * v = 0 * v by { algebra }",
+        ],
+    );
+    refuses(
+        "",
+        "E_PROOF_TYPE",
+        &[
+            "theorem t[F : Field, V : VectorSpace[F]](x : F, v : V) : v * x = x * v by { algebra }",
+            "theorem t[F : Field, L : Field, V : VectorSpace[F]](x : L, v : V) : x * v = x * v by { rfl }",
+        ],
+    );
+    let header = format!("import std.algebra.{{VectorSpace}}\nimport std.rat.{{Rat}}\n{TIMES}");
+    for line in [
+        "function f(v : Shift, x : Rat) : Shift = v * x",
+        "function f(u v : Shift) : Shift = u * v",
+        "function f(v : Shift, x : double) : Shift = x * v",
+        "function f(v : Shift) : Shift = \"2\" * v",
+    ] {
+        let found = check_source("vectors.kes", format!("{header}{line}"));
+        assert!(!found.checked.is_ok(), "{line}");
+    }
+}
+
+#[test]
+fn a_program_scales_by_the_number_a_proof_reads() {
+    use kestrel::native;
+    let source = format!(
+        "import std.algebra.{{Field, VectorSpace}}\nimport std.rat.{{Rat}}\n{TIMES}
+function twice[F : Field, V : VectorSpace[F]](x : F, v : V) : V = x * v + x * v
+let v := Shift(Rat.fromInt(3), Rat.fromInt(6))
+let third : Rat = 1 / 3
+let n := 4
+print(third * v)
+print((1 / 2) * v)
+print(0.5 * v)
+print(-2 * v)
+print(n * v)
+print(third * (third * v) - v)
+print(twice(third, v))
+"
+    );
+    let dir = native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    std::fs::write(dir.path().join("main.kes"), source).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["run", "main.kes"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        printed,
+        "1 2\n3/2 3\n3/2 3\n-6 -12\n12 24\n-8/3 -16/3\n2 4\n"
+    );
+}

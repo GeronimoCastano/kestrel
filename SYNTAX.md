@@ -471,6 +471,7 @@ let scores := xs.filter(x => x > 0.0).map(x => x * 2.0)   // list steps are meth
 
 - A tuple type is written `(Int, String)`.
 - A tuple's parts are read by destructuring, so each part gets a name at once.
+- A theorem can speak of tuples of up to eight parts. `cases p { (a, b) => { ... } }` names the parts of `p`, and `cases h` turns `h : (a, b) = (c, d)` into `a = c` and `b = d`.
 - A `let` whose pattern can fail takes an `otherwise` block, which runs when the pattern does not match:
 
 ```kestrel
@@ -743,6 +744,7 @@ function describe(s : Shape) : String = match s {
 ```
 
 - `match` checks a value against each pattern in order, and runs the first one that fits.
+- `0` and `Succ(k)` cover every `Nat`, and so do `0`, `1` and `Succ(Succ(k))`. A written number up to 64 counts as a case. Above that, add a `_` arm.
 - The compiler checks that every case is covered.
 
 A record matches by its fields:
@@ -948,8 +950,38 @@ theorem atLeastOne(n : Nat) : digits(n) >= 1 by {
 - A proof can use a function only when its calls to itself come to an end. A call that passes a piece a `match` took out of a parameter always does. For any other call, a number must get smaller and stay at zero or above.
 - The compiler tries the numbers and the list lengths among the parameters, their sums and their differences. `digits` needs no clause.
 - `decreases` states the number when the compiler finds none, or for the reader. It is a Nat or an Int over the parameters, and it follows `requires` and `ensures`. The kernel checks it, and `E_DECREASES` reports a clause that it cannot confirm.
+- A theorem above the function can show that the number gets smaller, as `fewer` does below. It must be proved, and it may not use the function.
 - The clause has no effect on the running program. A function that no proof uses needs none.
 - `rw [f]` replaces the first call of `f` in the goal by the body of `f`. `simp [f]` does so for each call whose tests the facts decide. A call on known values computes by itself.
+
+```kestrel
+function without(x : Int, xs : List[Int]) : List[Int] = match xs {
+    [] => [],
+    [y, ..rest] => if y == x then without(x, rest) else [y, ..without(x, rest)],
+}
+
+theorem fewer(x : Int, xs : List[Int]) : without(x, xs).length() <= xs.length() by {
+    induction xs {
+        [] => { rfl }
+        [y, ..rest] ih => {
+            rw [without]
+            byCases h : (y == x)
+            { rw [h]; arith }
+            rw [h]
+            arith
+        }
+    }
+}
+
+function distinct(xs : List[Int]) : Int decreases xs.length() = match xs {
+    [] => 0,
+    [x, ..rest] => 1 + distinct(without(x, rest)),
+}
+
+theorem three() : distinct([1, 2, 1, 3, 2]) = 3 by { decide }
+
+print(distinct([1, 2, 1, 3, 2]))
+```
 
 ## Types equal by a relation
 
@@ -1131,6 +1163,7 @@ let bits := 1 << 3                      // a shift count runs from 0 to 63
 - For Bool, `&&` and `||` skip the right side when the left side already decides the answer. A declared `Andable` or `Orable` operator is an ordinary method call and evaluates both operands.
 - The pipe `|>` binds loosest of all.
 - The left operand decides which operator form runs. A class can declare a right-side form, such as `RightMultipliable[double]`, so that `2.0 * v` works.
+- `x * v` scales a vector: where `v` has `VectorSpace[K]` and `x` is a `K`, it means `v.scale(x)`. In `2 * v` and `0.5 * v` the written number is a `K`. An operator that either type declares comes first.
 - A class gets `+`, `-`, `*`, `/` and `**` by naming the trait and writing the method: `has Addable` with `add(other : Vector) : Vector`, and likewise `Subtractable`/`subtract`, `Multipliable`/`multiply`, `Divisible`/`divide`, `Powerable`/`power`. Unary `-` uses `Negatable`/`negate`; `&&` uses `Andable`/`both`; `||` uses `Orable`/`either`; `==` uses `Equatable`/`eq` and `!=` negates that result; and unary `!` uses `Notable`/`invert`. Binary operator methods take one borrowed operand; `negate` and `invert` take none. Their result supplies `Output`.
 - `Equatable` may return a mask instead of Bool and may take an operand of another type, such as a scalar. Without an `Equatable` implementation for the operands, `==` continues to call `Equals.equals`.
 - `infixl 10 "⊕" = add` maps a new binary operator to an existing function. The declaration is syntax, not a proof; a use is an ordinary call. Add `as \oplus` to give the glyph a portable backslash spelling: `infixl 10 "⊕" as \oplus = add`. `infixr` groups to the right and `infix` groups to the left. Precedence runs from 1 (loosest) to 13 (tightest). The declaration is file-local for now.

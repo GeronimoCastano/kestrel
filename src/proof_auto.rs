@@ -303,6 +303,9 @@ impl Kernel<'_> {
         }) {
             return Some(answer);
         }
+        if let Some(answer) = self.use_equation(search, goal, ctx, current, choices) {
+            return Some(answer);
+        }
         let choices = choices.checked_sub(1)?;
         if let Some(open) = self.stuck_claim(goal) {
             return self.by_condition(search, &open, goal, ctx, current, choices);
@@ -688,6 +691,73 @@ impl Kernel<'_> {
                     return Some(self.one(search, build, &word, goal, &rest, current, choices));
                 }
                 _ => {}
+            }
+        }
+        None
+    }
+
+    /// Uses up an equation: a name gives way to what it equals, and equal values
+    /// of one case have equal fields.
+    fn use_equation(
+        &mut self,
+        search: &mut Search,
+        goal: &Prop,
+        ctx: &Context,
+        current: &mut Current,
+        choices: usize,
+    ) -> Option<Answer> {
+        for index in (0..ctx.hyps.len()).rev() {
+            let (name, fact) = ctx.hyps[index].clone();
+            if name.is_empty() || ctx.hyps[index + 1..].iter().any(|(n, _)| *n == name) {
+                continue;
+            }
+            let Prop::Eq(left, right) = &fact else {
+                continue;
+            };
+            let others = ctx.hyps.iter().enumerate().filter(|(i, _)| *i != index);
+            let others = others.map(|(_, (_, p))| p).collect::<Vec<_>>();
+            let mut reducer = self.reducer();
+            let shapes = (reducer.whnf(left), reducer.whnf(right));
+            let helps = match (&shapes.0, &shapes.1) {
+                (Term::Ctor { ty, .. }, Term::Ctor { .. }) => ty != "Nat",
+                (Term::Var(v), other) | (other, Term::Var(v)) => {
+                    let mut inside = BTreeSet::new();
+                    other.free(&mut inside);
+                    !inside.contains(v)
+                        && (goal.mentions(v) || others.iter().any(|p| p.mentions(v)))
+                }
+                _ => false,
+            };
+            if !helps {
+                continue;
+            }
+            let found = self.tried(current, |kernel, current| {
+                let proof = kernel.held(&fact, ctx);
+                let start = TacticGoal::new(ctx.clone(), goal.clone(), search.node.span);
+                let sides = (left.clone(), right.clone());
+                let next = kernel
+                    .split_equation(&name, sides, proof, &start, true, search.node.span)
+                    .ok()?;
+                let build = std::mem::replace(&mut kernel.record.build, Err(String::new()));
+                let word = format!("cases {name}");
+                match next.first() {
+                    None => Some(Answer {
+                        proof: build.and_then(|build| build(vec![])),
+                        script: vec![word],
+                    }),
+                    Some(next) => kernel.one(
+                        search,
+                        build,
+                        &word,
+                        &next.target,
+                        &next.ctx,
+                        current,
+                        choices,
+                    ),
+                }
+            });
+            if found.is_some() {
+                return found;
             }
         }
         None

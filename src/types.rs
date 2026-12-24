@@ -1367,6 +1367,9 @@ impl fmt::Display for Type {
             Self::Named(name, args) if name == "$Task" && args.len() == 2 => {
                 write!(f, "Task[{}]", args[0])
             }
+            Self::Named(name, args) if name.starts_with("$Tuple") => {
+                write!(f, "({})", joined(args, ", "))
+            }
             Self::Named(name, args) | Self::Constructor(name, args) => {
                 write!(f, "{}", name.rsplit('.').next().unwrap_or(name))?;
                 if !args.is_empty() {

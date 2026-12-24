@@ -10,6 +10,7 @@ pub(super) fn case_label(case: &str) -> &str {
     match case {
         NIL => "[]",
         CONS => "[x, ..rest]",
+        super::whole::PARTS => "the tuple",
         other => other,
     }
 }

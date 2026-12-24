@@ -408,5 +408,5 @@ fn mathlib_checks_and_uses_no_trusted_construct() {
         }
     });
     let checked = files.len();
-    assert!(checked >= 41, "the library has {checked} checked files");
+    assert!(checked >= 52, "the library has {checked} checked files");
 }

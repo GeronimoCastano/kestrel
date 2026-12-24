@@ -119,7 +119,9 @@ pub(super) fn arith_in(
     if found.is_ok() || !search.divides {
         return found;
     }
-    super::ring::with_divisions(Arc::make_mut(theory))?;
+    let laws = Arc::make_mut(theory);
+    super::ring::with_divisions(laws)?;
+    super::measure::list_sign(laws)?;
     arith(theory, goal, facts, numbers, nonlinear)
 }
 
@@ -736,6 +738,24 @@ impl Search<'_> {
     fn signs(&mut self, state: &mut State) {
         for (index, atom) in state.atoms.clone().into_iter().enumerate() {
             if !state.signed.insert(index) {
+                continue;
+            }
+            let (head, args) = atom.spine();
+            if let (Tm::Const(name, items), [list]) = (head, &args[..])
+                && &**name == "List.length"
+            {
+                match self.theory.fact("List.length.sign") {
+                    None => self.divides = true,
+                    Some(fact) => {
+                        let item = items[0].clone();
+                        let claim = fact.claim.subst_types(&|_| Some(item.clone()));
+                        if let Tm::All(_, body) = &claim {
+                            let list = (**list).clone();
+                            let proof = rule("List.length.sign", items.clone(), [list.clone()], []);
+                            state.todo.push((body.open(&list), proof));
+                        }
+                    }
+                }
                 continue;
             }
             let shown = self.theory.expose(&atom, &super::ring::KEPT);

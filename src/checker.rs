@@ -11679,6 +11679,56 @@ impl Checker<'_> {
         );
     }
 
+    /// The type of `x * v` where `v` is a vector and `x` one of its numbers. It
+    /// is `v.scale(x)`, and an operator that either type declares comes first.
+    fn scaled_vector(&mut self, node: &Node, number: &Type, vector: &Type) -> Option<Type> {
+        let known = |ty: &Type| !matches!(ty, Type::Variable(_) | Type::Invalid);
+        if !known(vector) || !known(number) {
+            return None;
+        }
+        let space = self.environment.definitions.keys();
+        let space = space.map(String::as_str).find(|id| vector_space(id))?;
+        let space = space.to_owned();
+        let whole = |ty: &Type| *ty == Type::named("Int") || *ty == Type::named("Nat");
+        let mut scalar = number.clone();
+        if !self.satisfy_trait(vector, &Type::applied(&space, vec![scalar.clone()])) {
+            let decimal = *number == Type::named("double") && node.children[0].kind == K::Literal;
+            if !whole(number) && !decimal {
+                return None;
+            }
+            // In `2 * v` the vector says which numbers these are.
+            let own = self.inference.fresh();
+            if !self.satisfy_trait(vector, &Type::applied(&space, vec![own.clone()])) {
+                return None;
+            }
+            scalar = self.inference.resolve(&own);
+            if decimal && !self.holds_decimals(&scalar) {
+                return None;
+            }
+        }
+        for (own, name, operand) in [
+            (number, "Multipliable", vector),
+            (vector, "RightMultipliable", number),
+        ] {
+            if self.satisfy_trait(own, &Type::applied(name, vec![operand.clone()])) {
+                return None;
+            }
+        }
+        if scalar != *number {
+            let found = self.infer(&node.children[0], Some(&scalar));
+            self.require(&node.children[0], &scalar, &found);
+        }
+        self.record_operator(
+            node,
+            vector,
+            &scalar,
+            vector.clone(),
+            ("VectorSpace", "scale"),
+            true,
+        );
+        Some(vector.clone())
+    }
+
     fn record_operator(
         &mut self,
         node: &Node,
@@ -11889,6 +11939,11 @@ impl Checker<'_> {
             true if self.holds_whole_numbers(&l) => Type::named("Nat"),
             _ => r,
         };
+        if operator == "*"
+            && let Some(vector) = self.scaled_vector(node, &l, &r)
+        {
+            return vector;
+        }
         // A program converts the whole number beside a value of such a type.
         let (runs, r_runs) = (self.runs(&l), self.runs(&r));
         let whole = |ty: &Type| *ty == Type::named("Int") || *ty == Type::named("Nat");
@@ -12237,9 +12292,19 @@ impl Checker<'_> {
                     );
                     return output;
                 }
-                let hint = format!(
-                    "Declare has {left_trait} and write {left_method}(other). The right-side form {right_trait} with {right_method}(left) is used only when the left operand is a built-in value."
-                );
+                let space = self.environment.definitions.keys();
+                let space = space.map(String::as_str).find(|id| vector_space(id));
+                let vector = space.is_some_and(|space| {
+                    let space = Type::applied(space, vec![operand.clone()]);
+                    self.implements(receiver, &space, &mut BTreeSet::new())
+                });
+                let hint = if operator == "*" && vector {
+                    "Write the number first, as in x * v.".to_owned()
+                } else {
+                    format!(
+                        "Declare has {left_trait} and write {left_method}(other). The right-side form {right_trait} with {right_method}(left) is used only when the left operand is a built-in value."
+                    )
+                };
                 self.error(
                     node,
                     "E_OPERATOR_TRAIT",
@@ -17132,6 +17197,9 @@ fn integer_literal(text: &str) -> Option<i64> {
     }
 }
 
+/// A larger Nat literal in a pattern counts as one value that covers nothing else.
+pub(crate) const NAT_PATTERN_LIMIT: i64 = 64;
+
 #[derive(Clone, Debug)]
 enum Pattern {
     Any,
@@ -17223,6 +17291,16 @@ impl Checker<'_> {
                 };
                 self.check_integer_literal(node, &found);
                 self.require(node, &ty, &found);
+                // `0` is `Zero` and `2` is `Succ(Succ(Zero))`, so `0` and `Succ(k)` cover Nat.
+                if found == Type::named("Nat")
+                    && let Some(number) = integer_literal(&text)
+                    && (0..=NAT_PATTERN_LIMIT).contains(&number)
+                {
+                    let zero = Pattern::Case("Nat.Zero".into(), vec![]);
+                    return (0..number).fold(zero, |below, _| {
+                        Pattern::Case("Nat.Succ".into(), vec![below])
+                    });
+                }
                 let label = if let Type::LiteralStrings(values) = found {
                     format!("literal-string:{}", values.iter().next().unwrap())
                 } else {
@@ -18381,6 +18459,19 @@ impl Checker<'_> {
             }
             Pattern::Any => {
                 if let Some(constructors) = self.constructors(&types[0]) {
+                    let named = rows
+                        .iter()
+                        .any(|row| matches!(row.first(), Some(Pattern::Case(..))));
+                    if !named && !constructors.is_empty() {
+                        // No row looks at this value, so its cases do not matter. Going
+                        // through them would never end for a type such as Nat.
+                        let rest = rows.iter().map(|row| row[1..].to_vec()).collect::<Vec<_>>();
+                        let found =
+                            self.useful(&rest, &query[1..], &types[1..], budget, depth + 1)?;
+                        if !found || !matches!(types[0], Type::Indexed(..)) {
+                            return Ok(found);
+                        }
+                    }
                     for (key, arguments) in constructors {
                         let specialized = specialize(rows, &key, arguments.len());
                         let query = std::iter::repeat_n(Pattern::Any, arguments.len())
@@ -18553,6 +18644,11 @@ fn arithmetic_operator_trait(name: &str) -> bool {
     OPERATOR_TRAITS
         .iter()
         .any(|(_, left, _, right, _)| name == *left || name == *right)
+}
+
+/// Whether this is the trait of `std.algebra` for vectors.
+pub(crate) fn vector_space(id: &str) -> bool {
+    id == "std.algebra.VectorSpace"
 }
 
 /// The trait and method a logical operator calls on its left operand.

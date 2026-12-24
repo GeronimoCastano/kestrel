@@ -791,7 +791,22 @@ function combineBinary(split, model, scope, depth) {
   const method = OPERATOR_METHODS[op];
   const declared = method && operatorMethod(method, leftType, [right], model, scope, depth);
   if (declared) return declared;
+  if (op === '*' && isVector(rightType, model, scope)) return rightType;
   return numericResult(leftType, rightType);
+}
+
+// `x * v` scales a vector: a value of a class or type parameter with `VectorSpace`.
+function isVector(type, model, scope) {
+  const waiting = [...(scope?.get(`[${type}]`) || []), ...kestrel.classChain(model, type).flatMap(owner => traitsOf(owner, model))];
+  const seen = new Set();
+  while (waiting.length > 0) {
+    const trait = /^[\w.]*/.exec(waiting.shift())[0].split('.').pop();
+    if (trait === 'VectorSpace') return true;
+    if (seen.has(trait)) continue;
+    seen.add(trait);
+    waiting.push(...traitsOf(trait, model));
+  }
+  return false;
 }
 
 // `value |> name` calls the named function with the value, so its result type is the function's.

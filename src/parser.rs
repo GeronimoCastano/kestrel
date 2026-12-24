@@ -2969,7 +2969,10 @@ impl<'a> Parser<'a> {
                         // Keep a tactic node so a half-written line still
                         // leaves the checker enough structure to report the
                         // goal. The kernel reports the malformed tactic.
-                        p.diagnostics.truncate(diagnostics);
+                        // What a block inside it reported still stands.
+                        let mut said = p.diagnostics.split_off(diagnostics);
+                        said.retain(|d| d.code.starts_with("E_TACTIC_"));
+                        p.diagnostics.append(&mut said);
                         let token = p.tokens.get(before).copied();
                         if let Some(token) = token {
                             let keyword = Node::leaf(K::Name, token.span);
@@ -3011,6 +3014,26 @@ impl<'a> Parser<'a> {
         self.tactic_script()
     }
 
+    /// `cases f(x) { ... }`, which has no name for what it learns. Reads the whole
+    /// tactic, so the lines after it are still understood.
+    fn cases_of_call(&mut self, start: usize, keyword: Node, value: usize) -> PResult {
+        self.pos = value;
+        let value = self.expr(0, false)?;
+        let written = self.text[value.span.range()].to_owned();
+        self.diagnostics.push(
+            Diagnostic::new(
+                "E_TACTIC_ARGUMENT",
+                format!("`cases` needs a name for what `{written}` turns out to be."),
+                value.span,
+            )
+            .with_hint("To split a value, write `cases h : f(x) { ... }`. To split a proof, write `have h := f(x)` and then `cases h { ... }`."),
+        );
+        if self.at("{") {
+            self.tactic_branches()?;
+        }
+        Ok(self.node(K::Tactic, start, vec![keyword]))
+    }
+
     fn tactic_names(&mut self) -> Result<Vec<Node>, ()> {
         let mut names = vec![];
         while self.token().kind == TokenKind::Word
@@ -3046,10 +3069,15 @@ impl<'a> Parser<'a> {
                 Ok(self.node(K::Tactic, start, children))
             }
             "intros" | "constructor" | "left" | "right" | "assumption" | "contradiction"
-            | "exfalso" | "rfl" | "symm" | "decide" | "trivial" | "skip" | "done" | "sorry"
-            | "pushNeg" => {
+            | "exfalso" | "rfl" | "symm" | "decide" | "trivial" | "skip" | "done" | "sorry" => {
                 self.bump();
                 Ok(self.node(K::Tactic, start, vec![keyword_node]))
+            }
+            "pushNeg" => {
+                self.bump();
+                let mut children = vec![keyword_node];
+                children.extend(self.tactic_place()?);
+                Ok(self.node(K::Tactic, start, children))
             }
             // `ext x` names the point where two functions or sets are compared.
             "ext" => {
@@ -3122,15 +3150,7 @@ impl<'a> Parser<'a> {
                 }
                 let mut children = vec![keyword_node];
                 children.extend(rules);
-                if keyword == "rw" && !self.newline() && self.at("at") {
-                    let place = self.start();
-                    self.bump();
-                    let mut names = vec![self.name()?];
-                    while !self.newline() && self.eat(",") {
-                        names.push(self.name()?);
-                    }
-                    children.push(self.node(K::TacticPlace, place, names));
-                }
+                children.extend(self.tactic_place()?);
                 Ok(self.node(K::Tactic, start, children))
             }
             "let" => {
@@ -3191,7 +3211,16 @@ impl<'a> Parser<'a> {
                     let member = self.name()?;
                     name = self.node(K::Member, member_start, vec![name, member]);
                 }
+                if self.at("(") {
+                    return self.cases_of_call(start, keyword_node, saved);
+                }
                 let mut children = vec![keyword_node, name];
+                // `cases h : f(x) { ... }` splits a value and names what it equals.
+                if keyword == "cases" && self.eat(":") {
+                    children.push(self.expr(0, false)?);
+                    children.push(self.tactic_branches()?);
+                    return Ok(self.node(K::Tactic, start, children));
+                }
                 if keyword == "induction" && self.eat("generalizing") {
                     let group_start = self.start();
                     let mut names = vec![];
@@ -3276,6 +3305,20 @@ impl<'a> Parser<'a> {
         }
         children.extend(asks.map(|span| Node::leaf(K::Operator, span)));
         Ok(self.node(kind, start, children))
+    }
+
+    /// The facts that `rw`, `simp` and `pushNeg` change instead of the goal: `at h, k`.
+    fn tactic_place(&mut self) -> Result<Option<Node>, ()> {
+        if self.eof() || self.newline() || !self.at("at") {
+            return Ok(None);
+        }
+        let place = self.start();
+        self.bump();
+        let mut names = vec![self.name()?];
+        while !self.newline() && self.eat(",") {
+            names.push(self.name()?);
+        }
+        Ok(Some(self.node(K::TacticPlace, place, names)))
     }
 
     fn tactic_branches(&mut self) -> PResult {

@@ -692,7 +692,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                         Some(None) => {}
                         // A stuck scrutinee may match any later arm; check each one.
                         None => {
-                            self.cases(term, &value, &arms[index..], depth)?;
+                            self.cases(term, &value, arms, index, depth)?;
                             self.remember(term);
                             return Ok(());
                         }
@@ -859,17 +859,23 @@ impl<'a, 'p> Verifier<'a, 'p> {
         term: &Term,
         value: &Term,
         arms: &[(Pat, Term)],
+        from: usize,
         depth: usize,
     ) -> Found<()> {
         let ty = self.kernel.term_type(value, &self.ctx);
-        let mut expanded = vec![];
-        for (pat, body) in arms {
-            expand_alternatives(pat, body, &mut expanded);
-        }
-        let arms = expanded.as_slice();
-        if !self.exhaustive(&ty, arms) {
+        let expand = |arms: &[(Pat, Term)]| {
+            let mut expanded = vec![];
+            for (pat, body) in arms {
+                expand_alternatives(pat, body, &mut expanded);
+            }
+            expanded
+        };
+        // The arms before `from` do not fit this value, and still count as covered.
+        if !self.exhaustive(&ty, &expand(arms)) {
             return self.error(term);
         }
+        let arms = expand(&arms[from..]);
+        let arms = arms.as_slice();
         for (pat, body) in arms {
             let mut bound = BTreeSet::new();
             pat.binders(&mut bound);
@@ -905,19 +911,54 @@ impl<'a, 'p> Verifier<'a, 'p> {
 
     /// Whether the arms leave no case of `ty` unmatched.
     fn exhaustive(&self, ty: &Type, arms: &[(Pat, Term)]) -> bool {
-        if arms
-            .iter()
-            .any(|(p, _)| matches!(p, Pat::Bind(_) | Pat::Any))
-        {
+        let rows = arms.iter().map(|(pat, _)| vec![pat]).collect::<Vec<_>>();
+        self.covered(&rows, std::slice::from_ref(ty), &mut 10_000)
+    }
+
+    /// Whether every list of values of these types fits one of the rows.
+    fn covered(&self, rows: &[Vec<&Pat>], types: &[Type], budget: &mut usize) -> bool {
+        let open = |pat: &&Pat| matches!(pat, Pat::Bind(_) | Pat::Any);
+        if rows.iter().any(|row| row.iter().all(open)) {
             return true;
         }
-        let Some(variants) = self.kernel.value_cases(ty) else {
+        let Some((ty, others)) = types.split_first() else {
             return false;
         };
-        variants.iter().all(|(name, _)| {
-            arms.iter().any(
-                |(p, _)| matches!(p, Pat::Ctor(case, _) if case == name && Kernel::covers_case(p)),
-            )
+        if *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
+        let named = rows.iter().any(|row| matches!(row[0], Pat::Ctor(..)));
+        let cases = if named {
+            self.kernel.value_cases(ty)
+        } else {
+            None
+        };
+        let Some(cases) = cases else {
+            let rest = rows
+                .iter()
+                .filter(|row| open(&row[0]))
+                .map(|row| row[1..].to_vec())
+                .collect::<Vec<_>>();
+            return self.covered(&rest, others, budget);
+        };
+        cases.iter().all(|(name, fields)| {
+            let rest = rows
+                .iter()
+                .filter_map(|row| {
+                    let mut inner = match row[0] {
+                        Pat::Ctor(case, pats) if case == name && pats.len() == fields.len() => {
+                            pats.iter().collect::<Vec<_>>()
+                        }
+                        Pat::Bind(_) | Pat::Any => vec![&Pat::Any; fields.len()],
+                        _ => return None,
+                    };
+                    inner.extend(&row[1..]);
+                    Some(inner)
+                })
+                .collect::<Vec<_>>();
+            let types = [fields.as_slice(), others].concat();
+            self.covered(&rest, &types, budget)
         })
     }
 

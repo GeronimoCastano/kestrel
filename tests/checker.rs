@@ -1207,7 +1207,7 @@ fn numeric_mixing_requires_explicit_conversions_and_matching_literals() {
 fn recursive_empty_types_do_not_exhaust_the_checker_stack() {
     refuses(
         "enum Loop { Next(Loop) }\nfunction absurd(x : Loop) : Int = match x {}",
-        "E_MATCH_COMPLEX",
+        "E_MATCH_EXHAUSTIVE",
     );
 }
 

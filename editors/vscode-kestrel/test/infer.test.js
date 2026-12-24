@@ -510,6 +510,31 @@ let next := ["a", "b"].second()
 `;
 const extendedTypes = Object.fromEntries(infer.inferredBindings(extended, kestrel.parseDocument(extended)).map(item => [item.name, item.type]));
 assert.deepStrictEqual(extendedTypes, { unit: 'Int', part: 'double', next: 'Option[String]' });
+// A number times a vector is a vector. Two vectors have no product.
+const vectorText = `import std.algebra.{Field, VectorSpace}
+import std.rat.{Rat}
+class Shift {
+    has VectorSpace[Rat]
+    public final x : Rat
+    new(x : Rat) { this.x = x }
+    public function scale(by : Rat) : Shift = Shift(by * this.x)
+}
+function twice[K : Field, V : VectorSpace[K]](x : K, v : V) : V {
+    let once := x * v
+    let more := 2 * once
+    let none := v * x
+    return more
+}
+let third : Rat = 1 / 3
+let moved := third * Shift(third)
+let doubled := 2 * moved
+let plain := 2 * 3
+`;
+const vectorTypes = Object.fromEntries(infer.inferredBindings(vectorText, kestrel.parseDocument(vectorText)).map(item => [item.name, item.type]));
+assert.deepStrictEqual(vectorTypes, { once: 'V', more: 'V', none: '', third: 'Rat', moved: 'Shift', doubled: 'Shift', plain: 'Int' });
+// Brackets inside the type parameters do not hide a declaration.
+const nested = kestrel.parseDocument('theorem same[K : Field, V : Inner[Pair[K, List[K]]]](v : V) : v = v by { rfl }\n');
+assert.deepStrictEqual(nested.theorems.map(item => [item.name, item.parameters.map(parameter => parameter.type)]), [['same', ['V']]]);
 // A law ends with its statement, and a proof inside a class is still a proof.
 const law = lawModel.theorems.find(item => item.owner === 'Monoid' && item.name === 'assoc');
 assert.strictEqual(law.result, '(a * b) * c = a * (b * c)');

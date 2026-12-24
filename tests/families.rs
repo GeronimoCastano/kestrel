@@ -106,7 +106,7 @@ fn a_builder_predicate_must_be_a_proposition() {
 
 #[test]
 fn a_quantifier_over_an_unsupported_type_is_refused() {
-    let result = checked("theorem bad(n : Nat) : forall x : double, x = x by { sorry }\n");
+    let result = checked("theorem bad(n : Nat) : forall x : Array[Int], x = x by { sorry }\n");
     assert!(
         result
             .diagnostics

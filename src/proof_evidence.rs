@@ -819,11 +819,34 @@ impl Kernel<'_> {
     }
 
     /// The goal before `rw`, from the goal it left.
-    pub(super) fn by_rewriting(&mut self, goal: &Prop, ctx: &Context) -> Result<Build, String> {
+    pub(super) fn by_rewriting(
+        &mut self,
+        goal: &Prop,
+        left: &Prop,
+        ctx: &Context,
+    ) -> Result<Build, String> {
         let trace = std::mem::take(&mut self.record.trace);
         let goal = self.claim(goal, ctx)?;
+        let last = match trace.last() {
+            Some(Rewrite {
+                result: Ok((_, _, right, _, Tm::Lam(_, body))),
+            }) => body.open(right),
+            _ => goal.clone(),
+        };
+        // The reader reduces `n < Succ(n)` to `true`, which computation alone does not.
+        let left = self.claim(left, ctx)?;
+        let mut between = None;
+        if !self.record.theory.converts(&left, &last) {
+            let facts = [(left.clone(), known(&left))];
+            let theory = &mut self.record.theory;
+            between = super::arith::arith_in(theory, &last, &facts, &[], false).ok();
+        }
         Ok(Box::new(move |parts| {
-            Ok(compute(goal, Self::unwound(trace, only(parts))?))
+            let mut proof = only(parts);
+            if let Some(between) = between {
+                proof = proof.map(|proof| using(&left, proof, between));
+            }
+            Ok(compute(goal, Self::unwound(trace, proof)?))
         }))
     }
 
@@ -1040,6 +1063,25 @@ impl Kernel<'_> {
         }))
     }
 
+    /// What `pushNeg ... at` leaves of a fact, from a proof of the fact.
+    pub(super) fn pushed_fact(
+        &mut self,
+        fact: &Prop,
+        left: &Prop,
+        proof: Evidence,
+        ctx: &Context,
+    ) -> Evidence {
+        let (fact, left) = (self.claim(fact, ctx)?, self.claim(left, ctx)?);
+        let theory = self.record.theory.clone();
+        let (found, equation) = pushed(&theory, &fact, &mut 0);
+        let moved = Pf::Replace {
+            equation: Box::new(equation),
+            within: Tm::lam("claim%", Ty::Prop, &Tm::free("claim%")),
+            proof: Box::new(proof?),
+        };
+        adapt(&theory, moved, &found, &left)
+    }
+
     pub(super) fn by_fact(
         &mut self,
         fact: &Prop,
@@ -1159,6 +1201,26 @@ impl Kernel<'_> {
             let each = take(&witness, ty.clone(), suppose(&holds, only(parts)?));
             Ok(rule("exists.elim", vec![ty], [family, goal], [proof, each]))
         }))
+    }
+
+    /// Some value equals `term`: `term` itself.
+    pub(super) fn example_of_itself(
+        &mut self,
+        term: &Term,
+        bound: &str,
+        ty: &Type,
+        ctx: &Context,
+    ) -> Evidence {
+        let whole = Prop::Exists {
+            name: bound.to_owned(),
+            ty: ty.clone(),
+            body: Box::new(Prop::Eq(term.clone(), Term::Var(bound.to_owned()))),
+        };
+        let (kind, family) = self.family(&whole, ctx)?;
+        let (value, _) = self.value(term, Some(ty), ctx)?;
+        let holds = Tm::app(family.clone(), [value.clone()]);
+        let proof = compute(holds, Pf::Same(value.clone()));
+        Ok(rule("exists.intro", vec![kind], [family, value], [proof]))
     }
 
     /// Builds the proof under way from its parts, which `parts` collects.
