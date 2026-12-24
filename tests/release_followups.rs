@@ -921,3 +921,77 @@ f(3)?
         "{errors}"
     );
 }
+
+/// A generic function may get `void` for its type parameter. Nothing is passed for it, and the
+/// other arguments keep their own places.
+#[test]
+fn a_generic_function_takes_what_a_function_without_a_result_gives() {
+    let output = stdout(
+        r#"import std.json
+function id[T](value : T) : T = value
+function second[A, B](a : A, b : B) : B = b
+function twice[T](run : () -> T with Effects, use : (value : T) -> void with Effects) : void with Effects {
+    use(run())
+    use(run())
+}
+function say() : void with Effects = print("said")
+function text[T : json.Codable](value : T) : String = json.encode(value)
+function maybe[T](move value : T, fail : Bool) : T or Error = if fail then Error("no") else value
+class Crate[T] { var value : T
+    new(move value : T) { this.value = value }
+    public function get() : T = this.value }
+id(say())
+print(second(say(), 3))
+print(second(3, 4))
+second(5, say())
+print(text(say()))
+print(text(id(7)))
+match maybe(say(), false) { Error(e) => print(e.message()), _ => print("fine") }
+match maybe(say(), true) { Error(e) => print(e.message()), _ => print("fine") }
+twice(() => 4, value => print(value))
+"#,
+        &[],
+    );
+    assert_eq!(
+        output,
+        "said\nsaid\n3\n4\nsaid\nsaid\nnull\n7\nsaid\nfine\nsaid\nno\n4\n4\n"
+    );
+    let output = stdout(
+        r#"class Item { public var n : Int = 4 }
+class Shelf {
+    private var items : Array[Item]
+    new() { this.items = Array.empty() }
+    public function size() : Int = this.items.length()
+    public mut function add(move item : Item) : void { this.items.append(item) }
+    public mut function swap(proof ready : this.size() > 0, move item : Item) : Int {
+        let last := this.size() - 1
+        let old := this.items[last].n
+        this.items[last] = item
+        old
+    }
+    public function first() : Int = this.items[0].n
+}
+let mut shelf := Shelf()
+shelf.add(Item())
+let other := Item()
+other.n = 9
+if shelf.size() > 0 {
+    let known := proof shelf.size() > 0
+    print(shelf.swap(known, other))
+    print(shelf.first())
+}
+"#,
+        &[],
+    );
+    assert_eq!(output, "4\n9\n");
+    let refused = run(
+        "function say() : void with Effects = print(\"x\")\nlet o := Some(say())\n",
+        &[],
+        "run",
+    );
+    let refused = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        refused.contains("`void` has no value, so nothing can store it."),
+        "{refused}"
+    );
+}

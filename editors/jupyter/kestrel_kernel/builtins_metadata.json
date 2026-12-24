@@ -875,6 +875,8 @@
         "Content",
         "Server",
         "Tool",
+        "content",
+        "resultForm",
         "serve",
         "tool"
       ]
@@ -3691,6 +3693,24 @@
         "about : String",
         "run : () -> O or Error with Effects",
         "readOnly : Bool"
+      ],
+      "documentation": "",
+      "module": "std.mcp"
+    },
+    {
+      "name": "content",
+      "signature": "std.mcp.content[O : json.Codable](value : O) : List[Content]",
+      "parameters": [
+        "value : O"
+      ],
+      "documentation": "",
+      "module": "std.mcp"
+    },
+    {
+      "name": "resultForm",
+      "signature": "std.mcp.resultForm[O](schema : JsonSchema[O]) : Option[String]",
+      "parameters": [
+        "schema : JsonSchema[O]"
       ],
       "documentation": "",
       "module": "std.mcp"

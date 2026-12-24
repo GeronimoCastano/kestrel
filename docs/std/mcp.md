@@ -96,6 +96,16 @@ let picture := mcp.Tool("chart", "The sales chart of this month.", _text => [
 ], readOnly = true)
 ```
 
+Two functions give a `Tool` that you build the answers of `mcp.tool`:
+
+```kestrel
+content[O : json.Codable](value : O) : List[Content]
+resultForm[O](schema : JsonSchema[O]) : Option[String]
+```
+
+`content(value)` is what the agent reads for a value, and `resultForm(json.schema())` is the
+`output` for it.
+
 ## `Server`
 
 ```kestrel

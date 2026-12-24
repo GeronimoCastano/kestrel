@@ -47,17 +47,15 @@ public function tool[I : json.Codable, O : json.Codable](
 ) : Tool {
     let input : JsonSchema[I] := json.schema()
     let output : JsonSchema[O] := json.schema()
-    let form := output.text
     Tool(
         name,
         about,
         move (text : String) => {
             let given : I or Error := json.decode(text)
-            let made := run(given?)?
-            [answerPart(json.encode(made), form)?]
+            content(run(given?)?)
         },
         input.text,
-        objectForm(form),
+        resultForm(output),
         readOnly,
     )
 }
@@ -70,32 +68,34 @@ public function tool[O : json.Codable](
     readOnly : Bool = false,
 ) : Tool {
     let output : JsonSchema[O] := json.schema()
-    let form := output.text
     Tool(
         name,
         about,
-        move (_given : String) => {
-            let made := run()?
-            [answerPart(json.encode(made), form)?]
-        },
-        output = objectForm(form),
+        move (_given : String) => content(run()?),
+        output = resultForm(output),
         readOnly = readOnly,
     )
 }
 
-function answerPart(text : String, form : String) : Content or Error {
+// What an agent reads for a value, as `mcp.tool` answers with it. For a `Tool` that you build by
+// hand.
+public function content[O : json.Codable](value : O) : List[Content] {
+    let form : JsonSchema[O] := json.schema()
+    let text := json.encode(value)
     // An agent needs a word that a function without a result has run.
-    if form == "{\"type\":\"null\"}" { return Content.Text("Done.") }
-    if form != "{\"type\":\"string\"}" { return Content.Text(text) }
+    if form.text == "{\"type\":\"null\"}" { return [Content.Text("Done.")] }
+    if form.text != "{\"type\":\"string\"}" { return [Content.Text(text)] }
     let plain : String or Error := json.decode(text)
-    return Content.Text(plain?)
+    return [Content.Text(match plain { Error(_) => text, words => words })]
 }
 
-// The protocol gives an answer a form only when it is an object.
-function objectForm(form : String) : Option[String] = match json.parse(form) {
-    Error(_) => None,
-    schema => if word(schema, "type") == "object" then Some(form) else None,
-}
+// The `output` of a tool that answers with a value of this schema. The protocol gives an answer
+// a form only when it is an object.
+public function resultForm[O](schema : JsonSchema[O]) : Option[String] =
+    match json.parse(schema.text) {
+        Error(_) => None,
+        found => if word(found, "type") == "object" then Some(schema.text) else None,
+    }
 
 // The versions that open with a handshake. An agent of a later version sends its version with
 // each request.

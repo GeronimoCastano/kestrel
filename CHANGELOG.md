@@ -40,6 +40,8 @@ bumps the minor number.
   editors without the VS Code extension have them too.
 - A record of functions over a class, such as `Tool[S](run : (mut state : S) -> void)`, is a
   value like any other: it can be a final field and an item of a List.
+- A generic function takes `void` for its type parameter, so `log(save())` works when `save`
+  returns nothing. Storing `void`, as in `Some(save())`, gives a clear error at build time.
 - A lambda picks the overload whose function takes as many arguments, and a function that cannot
   fail gets a hint when it is passed where `T or Error` is expected.
 - A trait can state laws. `theorem assoc(a b c : Self) : (a * b) * c = a * (b * c)` inside a

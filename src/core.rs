@@ -2043,7 +2043,7 @@ impl<'a> Compiler<'a> {
         for (name, function) in methods {
             let mut parameters = vec![];
             for parameter in &function.parameters {
-                let native = match self.layout_type(&parameter.ty)? {
+                let native = match self.stored_type(&parameter.ty)? {
                     Ty::Record(id)
                         if parameter.passing != Passing::Move
                             && !crate::types::copies(&parameter.ty) =>
@@ -2066,6 +2066,13 @@ impl<'a> Compiler<'a> {
         };
         info.methods = lowered;
         Ok(id)
+    }
+    /// The layout of a value that a field, a case, a tuple or a stored function's parameter holds.
+    fn stored_type(&mut self, ty: &Type) -> std::result::Result<Ty, String> {
+        if *ty == Type::named("void") {
+            return Err("`void` has no value, so nothing can store it.".into());
+        }
+        self.layout_type(ty)
     }
     fn layout_type(&mut self, ty: &Type) -> std::result::Result<Ty, String> {
         if matches!(ty, Type::Named(name, args) if name == "$Task" && args.len() == 2) {
@@ -2099,6 +2106,15 @@ impl<'a> Compiler<'a> {
         }
         if let Some(primitive) = primitive(ty) {
             return Ok(primitive);
+        }
+        // The containers of the language. A class may name `void` without storing it.
+        if let Type::Named(name, args) = ty
+            && self
+                .definition(name)
+                .is_none_or(|definition| definition.fields.is_empty())
+        {
+            let empty = args.iter().find(|arg| **arg == Type::named("void"));
+            empty.map_or(Ok(Ty::Unit), |arg| self.stored_type(arg))?;
         }
         if let Type::Cursor(item, _) = ty {
             let requirement = Type::Associated(
@@ -2208,7 +2224,7 @@ impl<'a> Compiler<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, t)| {
-                    self.layout_type(t).map(|ty| Field {
+                    self.stored_type(t).map(|ty| Field {
                         name: i.to_string(),
                         ty,
                     })
@@ -2254,7 +2270,7 @@ impl<'a> Compiler<'a> {
         if let Type::Function(function) = ty {
             let mut parameters = vec![];
             for parameter in &function.parameters {
-                let native = match self.layout_type(&parameter.ty)? {
+                let native = match self.stored_type(&parameter.ty)? {
                     Ty::Record(id)
                         if parameter.passing != Passing::Move
                             && !crate::types::copies(&parameter.ty) =>
@@ -2557,7 +2573,7 @@ impl<'a> Compiler<'a> {
             for variant in &definition.variants {
                 let mut fields = vec![];
                 for ty in &variant.fields {
-                    let native = self.layout_type(&ty.replace_parameters(&substitutions))?;
+                    let native = self.stored_type(&ty.replace_parameters(&substitutions))?;
                     fields.push(
                         if let Ty::Record(child) = native
                             && self.building_layouts.contains(&child)
@@ -2640,7 +2656,7 @@ impl<'a> Compiler<'a> {
             if fields.iter().any(|field| field.name == *name) {
                 return Err("Shadowing inherited fields needs a language rule before it can have a native layout.".into());
             }
-            let ty = self.layout_type(&ty.replace_parameters(&substitutions))?;
+            let ty = self.stored_type(&ty.replace_parameters(&substitutions))?;
             if matches!(ty, Ty::Record(child) if self.building_layouts.contains(&child)) {
                 return Err(
                     "Recursive owned class fields need the unresolved cycle-layout rules in Q20."
@@ -2963,23 +2979,19 @@ impl<'a> Compiler<'a> {
         // An invariant reads `this` and top-level names only, never a parameter or
         // local that a predicate could shadow.
         builder.invariant_names = builder.scopes[0].names.clone();
-        // A proof parameter takes no argument. Its name is a unit local, so the body can pass it on (Q115).
+        // A proof or void parameter takes no argument. Its name is a unit value, so the body can
+        // pass it on (Q115).
         let mut natives = pending.native_parameters.iter();
         for parameter in pending.signature.parameters.iter() {
-            if is_proof_type(&parameter.ty) {
+            if carries_nothing(&builder.mono.apply(&parameter.ty)) {
                 if let Some(name) = &parameter.name {
-                    let slot = builder.local(Ty::Unit, true, false);
-                    builder.scopes.last_mut().unwrap().names.insert(
-                        name.clone(),
-                        Value {
-                            keepalive: BTreeSet::new(),
-                            native: Ty::Unit,
-                            atom: Atom::Slot(slot),
-                            ty: parameter.ty.clone(),
-                            temporary: false,
-                            callable: None,
-                        },
-                    );
+                    let ty = builder.mono.apply(&parameter.ty);
+                    let nothing = Value {
+                        ty,
+                        ..Value::unit()
+                    };
+                    let names = &mut builder.scopes.last_mut().unwrap().names;
+                    names.insert(name.clone(), nothing);
                 }
                 continue;
             }
@@ -16418,20 +16430,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                 .collect();
             result = self.borrowed_class_result(declared, sources, node)?;
         }
-        // A proof argument has no run-time value, so the call passes none (Q115).
-        let arguments: Vec<Value> = arguments
+        // A proof argument has no run-time value, so the call passes none (Q115). Neither has
+        // void, which a generic function may get for its type parameter.
+        let argument_types: Vec<Type> = arguments.iter().map(|value| value.ty.clone()).collect();
+        let (passed, arguments): (Vec<usize>, Vec<Value>) = arguments
             .into_iter()
             .enumerate()
             .filter(|(index, value)| {
                 !(value.native == Ty::Unit
-                    && selected
-                        .signature
-                        .parameters
-                        .get(*index)
-                        .is_some_and(|parameter| is_proof_type(&parameter.ty)))
+                    && (carries_nothing(&value.ty)
+                        || selected
+                            .signature
+                            .parameters
+                            .get(*index)
+                            .is_some_and(|parameter| is_proof_type(&parameter.ty))))
             })
-            .map(|(_, value)| value)
-            .collect();
+            .unzip();
         let native_parameters = arguments
             .iter()
             .map(|value| value.native)
@@ -16558,8 +16572,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 &self.mono.apply(&selected.signature.result),
             );
         }
-        for (parameter, argument) in definition.signature.parameters.iter().zip(&arguments) {
-            mono.bind(&parameter.ty, &argument.ty);
+        for (parameter, argument) in definition.signature.parameters.iter().zip(&argument_types) {
+            mono.bind(&parameter.ty, argument);
         }
         mono.bind(&definition.signature.result, &result_type);
         let mut signature = definition.signature.map(&mut |ty| match ty {
@@ -16568,9 +16582,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             _ => None,
         });
         signature.result = Box::new(result_type);
-        let modes = signature
-            .parameters
+        let modes = passed
             .iter()
+            .filter_map(|index| signature.parameters.get(*index))
             .map(|parameter| parameter.passing)
             .collect::<Vec<_>>();
         let index = if let Some(index) = self.compiler.instances.get(&key) {
@@ -17307,6 +17321,11 @@ fn protect(value: &Value, protected: &mut BTreeSet<Slot>) {
 /// A proof parameter has the type Proof. Proofs have no run-time value, so calls pass none (Q115).
 fn is_proof_type(ty: &Type) -> bool {
     matches!(ty, Type::Named(name, args) if name == "Proof" && args.is_empty())
+}
+
+/// A type whose values have no run-time form, so that calls pass none.
+fn carries_nothing(ty: &Type) -> bool {
+    is_proof_type(ty) || *ty == Type::named("void")
 }
 
 include!("core_tensor.rs");

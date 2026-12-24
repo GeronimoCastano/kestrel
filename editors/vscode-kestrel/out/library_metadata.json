@@ -16047,6 +16047,26 @@
       "documentation": ""
     },
     {
+      "name": "content",
+      "signature": "std.mcp.content[O : json.Codable](value : O) : List[Content]",
+      "parameters": [
+        "value : O"
+      ],
+      "module": "std.mcp",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "resultForm",
+      "signature": "std.mcp.resultForm[O](schema : JsonSchema[O]) : Option[String]",
+      "parameters": [
+        "schema : JsonSchema[O]"
+      ],
+      "module": "std.mcp",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "problem",
       "signature": "Server.problem() : Option[String]",
       "parameters": [],
@@ -18088,6 +18108,8 @@
         "Content",
         "Server",
         "Tool",
+        "content",
+        "resultForm",
         "serve",
         "tool"
       ]
