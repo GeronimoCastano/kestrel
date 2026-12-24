@@ -586,6 +586,7 @@ const entries = [
   { name: 'next', receiver: 'Iterator[T]', signature: 'Iterator[T].next() : Option[T]', parameters: [], documentation: 'Advances the cursor one step.' },
   { name: 'text', receiver: 'Text', signature: 'Text.text() : String', parameters: [], documentation: 'The value’s text.' },
   { name: 'debug', receiver: 'Text', signature: 'Text.debug() : String', parameters: [], documentation: 'The value’s debugging text.' },
+  { name: 'toInt', receiver: 'Nat', signature: 'Nat.toInt() : Int', parameters: [], documentation: 'The same number as an Int. The program stops when it is above the largest Int.' },
   { name: 'toDouble', receiver: 'Int', signature: 'Int.toDouble() : double', parameters: [], documentation: 'Converts an Int to a double.' },
   { name: 'toBigInt', receiver: 'Int', signature: 'Int.toBigInt() : BigInt', parameters: [], documentation: 'Converts an Int to a BigInt.' },
   { name: 'checkedToInt', receiver: 'double', signature: 'double.checkedToInt() : Int or Error', parameters: [], documentation: 'Converts a finite double to Int, or reports an Error.' },

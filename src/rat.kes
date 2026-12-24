@@ -952,6 +952,19 @@ public quotient Rat = Fraction by near {
         arith
     }
 
+    theorem oneNotZero() : Rat.fromInt(1) != Rat.fromInt(0) by {
+        intro e
+        have p := Rat.fromLess(0, 1)(
+            by { arith },
+        )
+        rw [e] at p
+        have q := Rat.atMostTotal(0, 0)
+        cases q {
+            Left(x) => { exact p(x) }
+            Right(x) => { exact p(x) }
+        }
+    }
+
     theorem divideIs(x y : Rat) : x / y = x * y.inverse() by { rfl }
 
     theorem positiveOf(

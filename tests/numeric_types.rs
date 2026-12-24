@@ -314,3 +314,26 @@ print(f(2))
     );
     prints("let π := 3\nprint(π)\n", "3\n");
 }
+
+#[test]
+fn a_nat_becomes_an_int_when_it_fits() {
+    prints(
+        "function next(n : Nat) : Int = n.toInt() + 1
+theorem same(n : Nat) : next(n) = n + 1 by { rfl }
+let top : Nat := 9223372036854775807
+print(next(41))
+print(top.toInt())
+",
+        "42\n9223372036854775807\n",
+    );
+    let large = "let large : Nat := 9223372036854775808\n";
+    stops(
+        &format!("{large}print(large.toInt())\n"),
+        "Nat too large for an Int",
+    );
+    stops(
+        &format!("import std.rat.{{Rat}}\n{large}let x : Rat := large\nprint(x)\n"),
+        "Nat too large for an Int",
+    );
+    refuses("", &[("E_TYPE", "function f(n : Nat) : Int = n")]);
+}

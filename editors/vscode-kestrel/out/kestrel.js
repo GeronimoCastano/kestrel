@@ -256,11 +256,11 @@ const TACTICS = [
   {
     name: 'ext',
     aliases: [],
-    signature: 'ext',
+    signature: 'ext x',
     insert: 'ext',
-    summary: 'Prove a set equality by extensionality.',
-    body: '`ext` replaces a goal `A = B` between sets with the two subset goals `A ⊆ B` and `B ⊆ A`.',
-    example: 'ext'
+    summary: 'Prove that two functions or two sets are equal, by extensionality.',
+    body: '`ext x` compares two functions at `x`: the goal `f = g` becomes `f(x) = g(x)`. For sets the goal becomes `x ∈ A ↔ x ∈ B`. `ext` without a name replaces `A = B` with the two goals `A ⊆ B` and `B ⊆ A`.',
+    example: 'ext x'
   },
   {
     name: 'byContra',
@@ -286,7 +286,7 @@ const TACTICS = [
     signature: 'algebra [equations]',
     insert: 'algebra',
     summary: 'Prove an equation from the laws of + and *.',
-    body: 'Proves an equation whose two sides are the same after multiplying out and sorting. It uses a hypothesis only when you name it, as in `algebra [h]`.',
+    body: 'Proves an equation whose two sides are the same after multiplying out and sorting. It uses a hypothesis only when you name it, as in `algebra [h]`. It works in every type with the laws of `CommutativeRing`, divides in a `Field`, and adds and scales the vectors of a `VectorSpace`.',
     example: 'algebra'
   },
   {

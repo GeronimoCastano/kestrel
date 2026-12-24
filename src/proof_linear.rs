@@ -149,12 +149,16 @@ struct Expression {
     value: Value,
     defined: Formula,
 }
-struct Reader<'a> {
+struct Reader<'a, 'p> {
+    /// Where it is given, a number that has no linear form stands for itself.
+    kernel: Option<&'a Kernel<'p>>,
+    atoms: Vec<Term>,
+    present: Vec<Formula>,
     ctx: &'a Context,
     math: bool,
     fuel: usize,
 }
-impl Reader<'_> {
+impl Reader<'_, '_> {
     fn numeric(
         &self,
         kind: Number,
@@ -205,6 +209,37 @@ impl Reader<'_> {
             .find_map(|(_, term, ty)| matches!(term, Term::Var(n) if n == name).then_some(ty))
     }
     fn term(&mut self, term: &Term, depth: usize) -> Option<Expression> {
+        self.linear(term, depth).or_else(|| self.atom(term))
+    }
+
+    /// A number whose parts do not matter, such as `f(x)` or `xs.length()`.
+    fn atom(&mut self, term: &Term) -> Option<Expression> {
+        let ty = self.kernel?.term_type(term, self.ctx);
+        let kind = match &ty {
+            Type::Named(name, args) if args.is_empty() => match name.as_str() {
+                "Int" => Number::Int,
+                "Nat" => Number::Nat,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let known = self.atoms.iter().position(|atom| atom == term);
+        let place = known.unwrap_or_else(|| {
+            self.atoms.push(term.clone());
+            self.atoms.len() - 1
+        });
+        let value = Linear::variable(&format!("%{place}"));
+        let when = Formula::Constant(true);
+        // It exists here, so its own check has passed.
+        let mut found = self.numeric(kind, vec![Piece { when, value }], vec![])?;
+        self.present.push(std::mem::replace(
+            &mut found.defined,
+            Formula::Constant(true),
+        ));
+        Some(found)
+    }
+
+    fn linear(&mut self, term: &Term, depth: usize) -> Option<Expression> {
         self.fuel = self.fuel.checked_sub(1)?;
         if depth >= 96 {
             return None;
@@ -567,6 +602,9 @@ pub(super) fn checked(
 ) -> bool {
     let result = || -> Option<bool> {
         let mut reader = Reader {
+            kernel: None,
+            atoms: vec![],
+            present: vec![],
             ctx,
             math,
             fuel: 8192,
@@ -595,6 +633,59 @@ pub(super) fn checked(
         }
         assumptions.push(Formula::and(conclusions).not());
         let branches = Formula::and(assumptions).branches(true, &mut 32768)?;
+        for branch in branches {
+            let certificate = search(&branch)?;
+            if !check_certificate(&branch, &certificate) {
+                return Some(false);
+            }
+        }
+        Some(true)
+    };
+    result().unwrap_or(false)
+}
+
+/// Whether a comparison of numbers follows from these facts. A fact without a
+/// linear form counts for nothing.
+pub(super) fn follows(goal: &Prop, facts: &[Prop], ctx: &Context, kernel: &Kernel) -> bool {
+    let mut wanted = BTreeSet::new();
+    goal.free(&mut wanted);
+    // The facts about the same names are few, and most often enough.
+    let near = facts.iter().filter(|fact| {
+        let mut names = BTreeSet::new();
+        fact.free(&mut names);
+        names.is_subset(&wanted)
+    });
+    let near = near.collect::<Vec<_>>();
+    let all = facts.iter().collect::<Vec<_>>();
+    follows_from(goal, &near, ctx, kernel) || follows_from(goal, &all, ctx, kernel)
+}
+
+fn follows_from(goal: &Prop, facts: &[&Prop], ctx: &Context, kernel: &Kernel) -> bool {
+    let result = || -> Option<bool> {
+        let mut reader = Reader {
+            kernel: Some(kernel),
+            atoms: vec![],
+            present: vec![],
+            ctx,
+            math: true,
+            fuel: 8192,
+        };
+        let (value, defined) = reader.prop(goal, 0)?;
+        let mut assumptions = vec![Formula::and(vec![value, defined]).not()];
+        for fact in facts {
+            if let Some((value, defined)) = reader.prop(fact, 0) {
+                assumptions.push(defined.implies(value));
+            }
+        }
+        for (_, term, ty) in &ctx.scope.terms {
+            if matches!(ty, Type::Named(n, a) if a.is_empty() && n == "Nat")
+                && let Some(found) = reader.linear(term, 0)
+            {
+                assumptions.push(found.defined);
+            }
+        }
+        assumptions.append(&mut reader.present);
+        let branches = Formula::and(assumptions).branches(true, &mut 4096)?;
         for branch in branches {
             let certificate = search(&branch)?;
             if !check_certificate(&branch, &certificate) {

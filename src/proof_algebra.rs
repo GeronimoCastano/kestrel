@@ -88,20 +88,46 @@ impl Equation {
             names.sort_unstable();
             names
         };
-        size(&self.left) == size(&self.right) && sorted(&self.left) == sorted(&self.right)
+        alike(&self.left, &self.right) && sorted(&self.left) == sorted(&self.right)
     }
 
-    /// Whether the right side multiplies the left side out.
+    /// Whether the right side multiplies the left side out, as in
+    /// `(a + b) * c = a * c + b * c` and `-(a + b) = -a + -b`.
     fn distributes(&self) -> bool {
-        let Some((f, [a, b])) = operation(&self.left) else {
+        let Some((f, args)) = operation(&self.left) else {
             return false;
         };
-        let Some((g, [x, y])) = operation(&self.right) else {
+        let Some((g, parts)) = operation(&self.right) else {
             return false;
         };
-        let made_of = |term: &Term, name| operation(term).is_some_and(|(f, _)| f == name);
-        f != g && (made_of(a, g) || made_of(b, g)) && made_of(x, f) && made_of(y, f)
+        let part = |term: &Term| operation(term).is_some_and(|(h, _)| h == f);
+        let split =
+            |arg: &Term| operation(arg).is_some_and(|(_, inner)| inner.len() == parts.len());
+        f != g && parts.len() > 1 && parts.iter().all(part) && args.iter().any(split)
     }
+
+    /// Whether this says what an operation is, as in `a - b = a + -b`.
+    fn defines(&self) -> bool {
+        let Some((f, args)) = operation(&self.left) else {
+            return false;
+        };
+        let plain = |i: usize| variables([&args[i]]) && !args[..i].contains(&args[i]);
+        operation(&self.right).is_some() && (0..args.len()).all(plain) && !uses(&self.right, f)
+    }
+}
+
+/// Whether two sides apply the same operations in the same places.
+fn alike(a: &Term, b: &Term) -> bool {
+    match (operation(a), operation(b)) {
+        (Some((f, xs)), Some((g, ys))) => {
+            f == g && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| alike(x, y))
+        }
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+fn uses(term: &Term, f: &str) -> bool {
+    operation(term).is_some_and(|(g, args)| g == f || args.iter().any(|arg| uses(arg, f)))
 }
 
 /// An operation of a type variable, and its operands.
@@ -189,10 +215,13 @@ impl Kernel<'_> {
         let mut found = vec![];
         for (owner, bounds) in ctx.scope.bounds.clone() {
             let own = Type::Parameter(owner.clone());
-            for (id, _) in self.all_traits(&bounds) {
-                let theorems = self.checked.environment.definitions[&id].theorems.clone();
+            for (id, args) in self.all_traits(&bounds) {
+                let definition = &self.checked.environment.definitions[&id];
+                let theorems = definition.theorems.clone();
+                let from = definition.parameters.iter().cloned().zip(args);
+                let from = from.collect::<Vec<_>>();
                 // The steps of polynomial arithmetic grow a term on purpose.
-                let steps = |law: &String| law.starts_with("poly");
+                let steps = |law: &String| law.starts_with("poly") || law.starts_with("combine");
                 for (law, declared) in theorems.into_iter().filter(|(law, _)| !steps(law)) {
                     let name = format!("{owner}.{law}");
                     let assumed = ctx.hyps.iter().find(|(known, _)| *known == name);
@@ -207,7 +236,7 @@ impl Kernel<'_> {
                     };
                     let usable = !theorem.admitted && theorem.requires.is_empty();
                     let form = usable
-                        .then(|| self.at_type(&theorem, "Self", &own, &ctx.scope))
+                        .then(|| self.at_trait(&theorem, &from, &own, &ctx.scope))
                         .flatten();
                     found.extend(form.and_then(|form| self.proved_equation(&form, ctx)));
                 }
@@ -402,9 +431,12 @@ impl Kernel<'_> {
             } else if law.reorders() {
                 // Both directions apply again and again, and the rules that sort
                 // operands already cover it.
-            } else if law.distributes() {
+            } else if law.distributes() || law.defines() && !flipped.defines() {
                 others.push(law);
-            } else if flipped.distributes() || size(&flipped.left) > size(&flipped.right) {
+            } else if flipped.distributes()
+                || flipped.defines() && !law.defines()
+                || size(&flipped.left) > size(&flipped.right)
+            {
                 others.push(flipped);
             } else {
                 others.push(law);

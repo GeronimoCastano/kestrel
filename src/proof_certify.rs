@@ -453,6 +453,35 @@ fn pick(
     Some(split(name, args, result.clone(), value, branches))
 }
 
+/// What `a = b` says of each field, for a type whose values are all built one way.
+pub(super) fn field_equations(theory: &Theory, claim: &Tm, proof: &Pf) -> Vec<(Tm, Pf)> {
+    let Tm::Eq(ty @ Ty::Con(name, _), a, b) = claim else {
+        return vec![];
+    };
+    if theory.cases(name).is_none_or(|cases| cases.len() != 1) {
+        return vec![];
+    }
+    let Some((_, types)) = case_types(theory, ty, 0) else {
+        return vec![];
+    };
+    let fields = types.iter().enumerate().filter_map(|(index, field)| {
+        let taken = |value: Tm| {
+            let chosen = |fields: &[Tm]| fields[index].clone();
+            pick(theory, ty, field, value, 0, &chosen, &constant("true"))
+        };
+        let left = taken((**a).clone())?;
+        let within = Tm::eq(field.clone(), left.clone(), taken(Tm::free("other%"))?);
+        let proof = Pf::Replace {
+            equation: Box::new(proof.clone()),
+            within: Tm::lam("other%", ty.clone(), &within),
+            proof: Box::new(Pf::Same(left.clone())),
+        };
+        let claim = Tm::eq(field.clone(), left, taken((**b).clone())?);
+        Some((claim, proof))
+    });
+    fields.collect()
+}
+
 /// Takes `a = b` apart while both sides are cases.
 pub(super) fn fields_of(theory: &Theory, ty: &Ty, a: &Tm, b: &Tm, proof: Pf, out: &mut Fields) {
     let (left, right) = (theory.case(a), theory.case(b));
@@ -719,6 +748,12 @@ pub(super) fn adapt(theory: &Theory, proof: Pf, from: &Tm, to: &Tm) -> Evidence 
         }
         _ if bool_parts(theory, from).is_some() || bool_parts(theory, to).is_some() => {
             Ok(opened(theory, proof, from, to))
+        }
+        // `a != b` on numbers is a test that answers `not (a = b)`.
+        (View::Not(..), View::Eq(ty, ..)) | (View::Eq(ty, ..), View::Not(..))
+            if ty == bool_type() =>
+        {
+            super::arith::arith(theory, to, &[(from.clone(), proof)], &[], false)
         }
         _ => Err(format!(
             "one claim does not give the next: {} from {}",
@@ -1451,9 +1486,10 @@ impl Kernel<'_> {
                 let own = self.functions.get(function).map(|d| d.params.clone());
                 let args = match own {
                     Some(names) if names.len() == args.len() => {
-                        let own = |name: &String| !name.contains('.');
-                        let kept = args.iter().zip(&names).filter(|(_, name)| own(name));
-                        kept.map(|(arg, _)| arg.clone()).collect()
+                        let mut kept = args.iter().zip(&names).collect::<Vec<_>>();
+                        kept.retain(|(_, name)| !name.contains('.'));
+                        kept.sort_by_key(|(_, name)| !name.contains(':'));
+                        kept.into_iter().map(|(arg, _)| arg.clone()).collect()
                     }
                     _ => args.clone(),
                 };
@@ -1607,6 +1643,7 @@ impl Kernel<'_> {
         claim: &Prop,
         proof: Evidence,
         result: &Prop,
+        default: Option<Term>,
         ctx: &Context,
     ) -> Evidence {
         let (element, test) = match self.claim(claim, ctx)? {
@@ -1616,7 +1653,10 @@ impl Kernel<'_> {
             },
             _ => return Err("an unreadable `exists`".into()),
         };
-        let default = self.some_value(&element)?;
+        let default = match default {
+            Some(term) => self.value(&term, None, ctx)?.0,
+            None => self.some_value(&element)?,
+        };
         let proof = rule(
             "choice",
             vec![element],
@@ -1643,11 +1683,15 @@ impl Kernel<'_> {
         }
         let values = self.terms(args, ctx, s)?;
         if op == CHOOSE {
-            let (test, ty) = values.into_iter().next().ok_or("an unreadable choice")?;
+            let mut values = values.into_iter();
+            let (test, ty) = values.next().ok_or("an unreadable choice")?;
             let Ty::Fun(element, _) = s.known(&ty) else {
                 return Err("an unreadable choice".into());
             };
-            let default = self.some_value(&element)?;
+            let default = match values.next() {
+                Some((default, _)) => default,
+                None => self.some_value(&element)?,
+            };
             let head = Tm::Const("choose".into(), vec![(*element).clone()]);
             return Ok((Tm::app(head, [default, test]), (*element).clone()));
         }
@@ -2099,31 +2143,47 @@ impl Kernel<'_> {
         };
         let definition = self.functions.get(&id)?.clone();
         let (shown, params, _) = self.signatures.get(&id)?.clone();
+        // What a bound such as `K : Field` gives follows the written parameters.
+        let operations = self.function_operations(&id);
+        let (written, hidden) = definition.params.split_at_checked(params.len())?;
         let plain = definition.requires.is_empty()
             && definition.preconditions.is_empty()
             && definition.recursion != Recursion::Pending
-            && definition.params.len() == params.len()
-            && definition.params.iter().all(|p| !p.contains('.'));
+            && hidden.len() == operations.len()
+            && written.iter().all(|p| !p.contains('.'));
         if !plain {
             return None;
         }
         let constant = self.ensure_function(&id, &shown).ok()?;
         measure::prove_equation(self.theory(), &constant).ok()?;
-        let params = definition.params.iter().cloned();
-        let params = params.zip(self.signatures[&id].1.iter().map(|(_, ty)| ty.clone()));
-        let params = params.collect::<Vec<_>>();
+        let fact = measure::written_equation(self.theory(), &constant, hidden.len()).ok()?;
+        let types = params.into_iter().map(|(_, ty)| ty);
+        let params = written.iter().cloned().zip(types).collect::<Vec<_>>();
+        let names = params.iter().map(|(name, _)| name);
+        let names = names.chain(operations.iter().map(|operation| &operation.name));
         let call = Term::Call {
-            function: id,
+            function: id.clone().into(),
             name: shown,
-            args: params.iter().map(|(n, _)| Term::Var(n.clone())).collect(),
+            args: names.map(|name| Term::Var(name.clone())).collect(),
             dispatch: None,
         };
+        let own = hidden.iter().zip(&operations);
+        let own = own.map(|(name, operation)| (name.clone(), Term::Var(operation.name.clone())));
+        let body = definition.body.subst(&own.collect(), &mut self.fresh);
+        let mut bounds: BTreeMap<String, Vec<Type>> = BTreeMap::new();
+        for (subject, bound) in self.constraints.get(&id).into_iter().flatten() {
+            if let Type::Parameter(name) | Type::Rigid(name) = subject
+                && !operations.is_empty()
+            {
+                bounds.entry(name.clone()).or_default().push(bound.clone());
+            }
+        }
         Some(Theorem {
             params,
-            bounds: BTreeMap::new(),
+            bounds,
             requires: vec![],
-            statement: Prop::Eq(call, definition.body),
-            operations: vec![],
+            statement: Prop::Eq(call, body),
+            operations,
             laws: vec![],
             given: BTreeMap::new(),
             fixed: BTreeSet::new(),
@@ -2131,7 +2191,7 @@ impl Kernel<'_> {
             presupposes: false,
             admitted: false,
             trusted_smt: false,
-            fact: Some(measure::equation_name(&constant)),
+            fact: Some(fact),
             unchecked: None,
             samples: vec![],
         })
@@ -2145,8 +2205,11 @@ impl Kernel<'_> {
             .cloned()
             .ok_or("it has no signature")?;
         if self.functions.contains_key(id) {
+            // The operations come first, so that `multiply` with those of
+            // `Real` is one function of two complex numbers.
             let hidden = self.function_operations(id).into_iter();
-            params.extend(hidden.map(|operation| (operation.hidden(), operation.ty)));
+            let hidden = hidden.map(|operation| (operation.hidden(), operation.ty));
+            params.splice(0..0, hidden);
         }
         let mut s = Session::default();
         let mut args: Vec<(Name, Ty)> = vec![];
@@ -2175,7 +2238,8 @@ impl Kernel<'_> {
             });
         };
         let names = definition.params.iter().filter(|p| !p.contains('.'));
-        let names = names.cloned().collect::<Vec<_>>();
+        let mut names = names.cloned().collect::<Vec<_>>();
+        names.sort_by_key(|name| !name.contains(':'));
         if names.len() != params.len() {
             return Err("its parameters are not the ones it declares".into());
         }

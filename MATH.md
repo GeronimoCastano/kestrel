@@ -134,7 +134,8 @@ theorem memCompl[U](A : Set[U], x : U) : x ∈ Aᶜ ↔ x ∉ A by {
 ```
 
 `ext` proves a set equality by extensionality: it replaces `A = B` with the two
-goals `A ⊆ B` and `B ⊆ A`. `byContra h` is the classical rule: to prove `P`,
+goals `A ⊆ B` and `B ⊆ A`. `ext x` leaves one goal instead, `x ∈ A ↔ x ∈ B`, and proves
+two functions equal at a point: `f(x) = g(x)`. `byContra h` is the classical rule: to prove `P`,
 it assumes `h : not P` and changes the goal to `false`. It is needed for results such as `Aᶜᶜ = A` and
 the De Morgan law for intersection. `pushNeg` rewrites negations inward when
 that is more convenient, for example `not (not (x ∈ A))` becomes `x ∈ A`.
@@ -188,7 +189,7 @@ definition unfolds one step:
 
 `intro`, `cases`, `exists`, `constructor`, `left`, `right`, `apply`, `simp`
 and `rw` therefore work on families exactly as they do on the logical forms
-above. `ext` still proves a set equality. Quantifiers may bind over sets:
+above. `ext` also proves an equality of families. Quantifiers may bind over sets:
 `forall A : Set[U], P` and `exists A : Set[U], P` check, including
 `Set[Set[U]]`.
 
@@ -279,6 +280,27 @@ method expressions in theorems, with no extra marker. Subclass overrides of a
 method used by a theorem are refused across the whole checked program. The same
 reading applies to theorem citations, simplification and executable proof
 arguments; see `testdata/language/classtheorems.kes`.
+
+An object equals the object made of its fields, so two objects are equal when their
+fields are. `algebra` compares objects of a class that has `Field` or `CommutativeRing`,
+and `arith` uses an equation between objects as one equation for each field:
+
+```kestrel
+class Pair {
+    public final a : Int
+    public final b : Int
+    new(a : Int, b : Int) { this.a = a; this.b = b }
+    public function swap() : Pair = Pair(this.b, this.a)
+}
+
+theorem whole(p : Pair) : p = Pair(p.a, p.b) by { rfl }
+theorem twice(p : Pair) : p.swap().swap() = p by { rfl }
+theorem parts(p q : Pair, h : p = q.swap()) : p.a + p.b = q.a + q.b by { arith }
+```
+
+A generic class can prove the laws of a trait for each type that fits its parameter.
+`Complex[K]` in [mathlib/complex.kes](mathlib/complex.kes) has `Field` for each ordered
+field `K`.
 
 A class value can be an element of a proof-level set;
 [classsets.kes](testdata/language/classsets.kes) proves a membership fact about
@@ -410,6 +432,7 @@ Lean users expect.
 | `assumption` | Closes the goal with a hypothesis of the same proposition. |
 | `apply thm` / `apply h` | Matches a theorem's conclusion against the goal and makes its premises new goals. Arguments may be explicit: `apply addZeroR(n)`. An argument that the goal does not show comes from the assumptions when only one fits. The premises become goals in the order in which the theorem lists them. |
 | `ext` | Proves a set equality `A = B` through the two subset goals `A ⊆ B` and `B ⊆ A`. |
+| `ext x` | Proves that two functions are equal by comparing `f(x)` with `g(x)`, and a set equality by `x ∈ A ↔ x ∈ B`. Write one name for each argument: `ext a b`. |
 | `byContra h` | Classical proof by contradiction: assumes `h : not P` and changes the goal `P` to `false`. |
 | `pushNeg` | Pushes negations inward: `not (not P)` becomes `P`, `not (P and Q)` becomes `not P or not Q`, `not (P or Q)` becomes `not P and not Q`, and negations move through `->`, `forall` and `exists`. |
 | `constructor` | Splits `P and Q` into two goals, or `P ↔ Q` into the two implications; closes `true`. A Bool `a && b` splits in the same way, also behind a function, and `a \|\| b` works with `left`, `right` and `cases`. |
@@ -437,7 +460,7 @@ Lean users expect.
 | `rfl` | Closes an equality or an iff whose sides reduce to the same term. |
 | `decide` | Computes a closed proposition. |
 | `trivial` | Tries reflexivity, `true`, a hypothesis and structural conjunction/disjunction. |
-| `algebra` / `algebra [h]` | Proves an equation that follows from the laws of `+`, `-` and `*`, such as `(a + b) * (a + b) = a * a + 2 * a * b + b * b`. It uses an assumption only when you name it. |
+| `algebra` / `algebra [h]` | Proves an equation that follows from the laws of `+`, `-` and `*`, such as `(a + b) * (a + b) = a * a + 2 * a * b + b * b`. It uses an assumption only when you name it. In a type that proves the laws of `Field` it also divides, and `algebra [h]` with `h : b != 0` cancels `b`. It proves equations between vectors of a `VectorSpace`. |
 | `arith` / `arith [h]` | Proves `=`, `<`, `<=`, `>`, `>=` and `false` about Nat and Int from the assumptions. It also proves them for a type that proves the laws of `OrderedField`, such as `Real`, with `/` and `abs()`. |
 | `auto` / `auto [thm]` | Looks for a short proof: it opens the goal and the facts, applies assumptions and the theorems you name, tries `arith` and `simp`, and splits on an `if` that the goal waits for. `auto?` prints the steps it found, and the editor can write them in place. |
 | `smt` | Proves a goal about whole numbers from the assumptions: `+`, `-`, `*`, `/`, `%`, comparisons, Bool logic and `if`. The proof kernel checks its answer. Z3 is asked only when the built-in arithmetic does not find a proof, and `kestrel check --trusted FILE` lists a result that rests on Z3 alone. It rejects a goal with a counterexample and a Nat subtraction that may go below zero. |
@@ -598,6 +621,11 @@ Those six start with an empty proof so the goal is visible; the solved proofs
 are in `testdata/language/sets.kes`. Use `sorry` only when you want to move on with a
 sketch. `src/game.rs` holds them, and `src/game.html` is the client.
 
+A game is a folder with `game.json`, `theory.kes` and one file for each level.
+Put a `kestrel.project` file beside them, and the theory may import other files
+of the game and the packages that the project file names. The server proves those
+files when it starts, and a check after that takes about half a second.
+
 ## Standard modules
 
 | Module | Contents |
@@ -658,6 +686,38 @@ theorem triangle(a b : Real) : (a + b).abs() <= a.abs() + b.abs() by { arith }
 [mathlib](mathlib/README.md) has limits, continuity and derivatives over `Real`.
 [std.real](docs/std/real.md) lists the theorems that the module exports.
 
+## Vectors
+
+`VectorSpace[K]` in `std.algebra` lists the laws of vectors with numbers from `K`.
+[mathlib](mathlib/README.md) builds on it: `linear.kes` has subspaces, linear maps, spans
+and independent sets, `basis.kes` has bases and dimension, `matrix.kes` has matrices, and
+`inner.kes` has inner products over `Complex[Real]`.
+
+```kestrel
+import mathlib.inner.{InnerProduct, cauchySchwarz, modulus, norm}
+import std.algebra.{Field, VectorSpace}
+
+theorem mean[K : Field, V : VectorSpace[K]](a b : V) : a + (b - a).scale(1) = b by { algebra }
+
+theorem bound[V : InnerProduct](u v : V) : modulus(u.inner(v)) <= norm(u) * norm(v) by {
+    exact cauchySchwarz(u, v)
+}
+```
+
+Two bases of one space have the same size:
+
+```kestrel
+import mathlib.basis.{basis, dimensionUnique}
+import std.algebra.{Field, VectorSpace}
+
+theorem size[K : Field, V : VectorSpace[K]](
+    n : Nat,
+    u v : Nat -> V,
+    h : basis(3, u),
+    k : basis(n, v),
+) : n = 3 by { symm; exact dimensionUnique(3, n, u, v)(h, k) }
+```
+
 ## Checked files
 
 `kestrel check`, `run`, `test` and `build` remember a file whose proofs all
@@ -669,13 +729,14 @@ them.
 
 ## Kernel scope
 
-The proof kernel reads `Nat`, `Int`, `Bool`, enums, `Set[U]` and type variables.
+The proof kernel reads `Nat`, `Int`, `Bool`, enums, functions, immutable classes,
+`Set[U]` and type variables.
 It unfolds pure functions whose calls to themselves come to an end: each call
 passes a piece of a value, or makes a number smaller. `decreases` names that
 number when the compiler does not find it. Members of `Set[U]` are
 proof objects with `∈`, `⊆`, `∪`, `∩` and `ᶜ`; the runtime hash set's
-`contains` is a separate computation. Functions, tensors, matrices and complex numbers remain values,
-not proof objects yet.
+`contains` is a separate computation. Proofs do not read tensors, or the `Complex` of
+`std.complex`, which computes with `double`.
 
 `double` rounds, so it has no laws and proofs do not compute with it. The exact
 real numbers are `Real` in `std.real`. Programs cannot run a `Real`.
@@ -777,8 +838,7 @@ theorem squareIsMax() : isMax((a : Int, b : Int) => max2(a, b)) by {
 Application is ordinary term syntax: `f(n)`, `f(n, m)`, and `f(n)(m)` for a
 curried type. `rfl` beta-reduces `((x : Nat) => x + 1)(n)` to `n + 1`. Function
 types ignore parameter names, so `(x : Nat) -> Nat` and `(Nat) -> Nat` are the
-same type. The kernel does not prove `f = g` from pointwise equality; add
-`funext` as an axiom in a theory when a game needs it. A function parameter has
+same type. `ext n` proves `f = g` from `f(n) = g(n)`. A function parameter has
 no run-time representation, so it exists only in proofs.
 
 A sequence is a function from `Nat`, which is enough for limits:

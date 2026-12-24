@@ -42,6 +42,15 @@ bumps the minor number.
   a module over `double`; this one cannot run.
 - `CommutativeRing` and `OrderedField` in `std.algebra` list the laws of numbers. A type
   that proves them can use `algebra` and `arith`, with literals, `/`, `**` and `abs()`.
+- `Field` in `std.algebra` is a `CommutativeRing` with division, where 1 is not 0, and
+  `algebra` divides in it.
+  `VectorSpace[K]` lists the laws of vectors, and `algebra` proves equations between them.
+  `[K : Field, V : VectorSpace[K]]` declares a space over any field, and a call finds `K`.
+- A proof can name a law by the type that has it, as in `V.addZero(a)`.
+- A function that returns `Prop` may match and call itself, as in
+  `function member[T](a : T, l : List[T]) : Prop = match l { ... }`.
+- `ext x` proves that two functions are equal from their values at `x`, and that two sets
+  are from `x ∈ A ↔ x ∈ B`.
 - `quotient Name = Base by relation { ... }` makes a type whose equality is a relation that
   you prove to be symmetric and transitive. `choose x : T, P(x)` names a value with a
   property, and `chosen(h)` proves the property. Both exist in proofs only.
@@ -53,7 +62,35 @@ bumps the minor number.
 - A function can return a set that a property describes, such as
   `{x : Real | a <= x and x <= b}`. Only proofs can read one.
 - mathlib covers real analysis: limits, series, rearrangements, continuity, derivatives,
-  compact sets and the Riemann integral.
+  compact sets and the Riemann integral. It proves that a series that converges, but not
+  absolutely, adds up to any number in some order.
+- A generic class can prove the laws of a trait, as `Complex[K : OrderedField + Copy]` does
+  for `Field`. Proofs read its operators, `!=` between its objects, and objects inside
+  objects. An object equals the object made of its fields.
+- `arith` uses an equation between two objects as one equation for each field. Messages
+  show an object as `Pair(a = 1, b = 2)`.
+- `rw [h, k]` applies `k` where `h` wrote something. Before, it skipped that place.
+- `apply h(x)` uses the values you give to an assumption `h`. Before, it ignored them.
+  `apply` also finds a value inside a function, so `h : forall i : Nat, sum(n, k => g(i, k)) = 0`
+  proves `sum(n, k => g(3, k)) = 0`.
+- In a proof, `a != b` between numbers means `not (a = b)`: `intro`, `exact` and `apply`
+  read one as the other.
+- A case may reuse a name, as in `Succ(m)` inside `induction m`. The new `m` is the smaller
+  value. Before, some tactics still read the old one.
+- `auto` proves an `if` from an order fact such as `k < m`, for values of any type.
+- In a function that returns `Prop`, `v(0) + n` and `v(0) <= n` may mix an `Int` and a `Nat`,
+  as in a theorem.
+- `choose` works for a function into a field or a vector space.
+- `rw [f]` and `simp [f]` open a function whose type variable has a bound, such as
+  `[K : Field]`. When two rules of a `rw` undo each other, each one has a turn in the order
+  you wrote them.
+- mathlib has groups: subgroups, homomorphisms, kernels and Lagrange's theorem.
+- mathlib covers vector spaces over any field: subspaces, linear maps, spans and
+  independent sets. It proves that a space with a finite spanning family has a basis and
+  that all its bases have the same size, and that matrix products associate. It also has
+  complex numbers over an ordered field, and inner
+  products with the Cauchy-Schwarz and triangle inequalities.
+- A game with a `kestrel.project` file may import its own modules and other packages.
 - `t(a, b)(h)` cites a theorem with proofs of its premises, `by { ... }` can stand where a
   proof is expected, and `byCases h : P` splits on a proposition.
 - A `Nat` stands where a proof or a function that returns `Prop` expects an `Int`.
@@ -79,7 +116,11 @@ bumps the minor number.
   real numbers. `Real` has `sqrt()`, and `π` and `pi` name the circle constant everywhere.
 - Proofs read a generic function whose type parameter has a trait, and a trait's method
   means the one of the type at hand.
+- `n.toInt()` turns a `Nat` into an `Int`. The program stops when the number is above the
+  largest `Int`.
 - `arith` finds an absolute value or an inverse inside a function that it opens.
+- `arith` handles sums with several fractions such as `x ** 2 / 8 + 7 / 256 * x ** 5`.
+- A proof may write `m - n` for two naturals as soon as the facts around it give `n <= m`.
 - `kestrel fmt` keeps `apply (f(x)).left` as it is when the line is long. Before, it added a
   comma that made the parentheses a tuple.
 - Proofs read `BigInt` as a whole number of any size.

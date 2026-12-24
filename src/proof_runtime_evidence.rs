@@ -345,7 +345,7 @@ impl Kernel<'_> {
                 terms.extend(self.hidden_arguments(id, &visible, scope));
                 (
                     Term::Call {
-                        function: id.clone(),
+                        function: id.clone().into(),
                         name,
                         args: terms,
                         dispatch,

@@ -290,10 +290,28 @@ theorem a(x : Real, h : exists n : Nat, x < Real.fromInt(n)) : x < Real.fromInt(
 fn a_premise_can_name_its_module() {
     proves(
         "import std.real
-import std.real.{Real}
 theorem a(s : Real -> Prop, c : Real, h : real.leastBound(s, c)) : real.boundsAbove(s, c) by {
     exact h.left
 }
 ",
+    );
+}
+
+#[test]
+fn arith_adds_fractions_with_different_denominators() {
+    proves(&format!(
+        "{REAL}theorem a(x : Real) : (1 + x / 2 - x ** 2 / 8) ** 2 - (1 + x) = x ** 4 / 64 - x ** 3 / 8 by {{ arith }}
+theorem b(x : Real) : (x / 2 + 7 / 256 * x ** 5) ** 2 = x ** 2 / 4 + 7 / 256 * x ** 6 + 49 / 65536 * x ** 10 by {{ arith }}
+theorem c(x : Real, h : 0 < x) : x / 9 < x / 6 + x / 18 by {{ arith }}
+"
+    ));
+    refuses(
+        REAL,
+        "E_PROOF_ARITH",
+        &[
+            "theorem no(x : Real) : (1 + x / 2 - x ** 2 / 8) ** 2 = 1 + x by { arith }",
+            "theorem no(x : Real) : (x / 8) ** 2 = x ** 2 / 65 by { arith }",
+            "theorem no(x : Real) : x ** 2 / 4 + x ** 2 / 6 = x ** 2 / 10 by { arith }",
+        ],
     );
 }

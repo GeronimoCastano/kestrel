@@ -613,6 +613,14 @@ impl Kernel<'_> {
         }))
     }
 
+    /// Whether the kernel computes both claims to the same one.
+    pub(super) fn computes_to(&mut self, found: &Prop, goal: &Prop, ctx: &Context) -> bool {
+        let (Ok(found), Ok(goal)) = (self.claim(found, ctx), self.claim(goal, ctx)) else {
+            return false;
+        };
+        self.record.theory.converts(&found, &goal)
+    }
+
     /// The goal by arithmetic from the assumptions here.
     pub(super) fn by_arithmetic(
         &mut self,
@@ -626,23 +634,47 @@ impl Kernel<'_> {
         for (_, fact) in ctx.hyps.iter().filter(|(name, _)| !name.contains('.')) {
             // An assumption the kernel cannot write is one it does without.
             if let Ok(claim) = self.claim(fact, ctx) {
+                // Equal objects have equal fields.
+                let same =
+                    matches!((&claim, &target), (Tm::Eq(ty, ..), Tm::Eq(own, ..)) if ty == own);
+                if !same {
+                    let theory = &self.record.theory;
+                    facts.extend(certify::field_equations(theory, &claim, &known(&claim)));
+                }
                 facts.push((claim.clone(), known(&claim)));
             }
         }
         let mut claims = vec![&target];
         claims.extend(facts.iter().map(|(claim, _)| claim));
-        let numbers = self.numbers(&claims, ctx);
-        if !numbers.is_empty() {
+        // A class that is still proving its laws cannot use them yet.
+        let mut early = BTreeSet::new();
+        loop {
+            let mut numbers = self.numbers(&claims, ctx);
+            numbers.retain(|(of, _)| !early.contains(&of.tag));
+            if numbers.is_empty() {
+                break;
+            }
             let (of, types): (Vec<_>, Vec<_>) = numbers.into_iter().unzip();
             let found = self.search_arithmetic(&target, &facts, &of, nonlinear);
-            let numbers = of.into_iter().zip(types).collect::<Vec<_>>();
-            let found = found.and_then(|proof| self.with_laws(&numbers, proof, ctx));
+            let used = of.into_iter().zip(types).map(|(of, ty)| {
+                let laws = of.used.into_inner().expect("no proof holds this lock");
+                (of.tag, laws, ty)
+            });
+            let used = used.collect::<Vec<_>>();
+            let found = found.and_then(|proof| self.with_laws(used.clone(), proof, ctx));
             if found.is_ok() {
                 return found;
             }
+            let count = early.len();
+            for (tag, laws, ty) in used {
+                let missing = laws.iter().any(|law| self.law_of(&ty, law, ctx).is_err());
+                early.extend(missing.then_some(tag));
+            }
+            if early.len() == count {
+                break;
+            }
         }
-        // A type that is still proving its laws has none to use, and the
-        // integers may be enough.
+        // The integers may be enough.
         self.search_arithmetic(&target, &facts, &[], nonlinear)
     }
 
@@ -684,7 +716,8 @@ impl Kernel<'_> {
         // Only the facts that `algebra [h]` cites have no name.
         ctx.hyps
             .retain(|(name, _)| name.is_empty() || name.contains('.'));
-        self.by_arithmetic(goal, &ctx, given)
+        let vectors = self.by_vectors(goal, &ctx);
+        vectors.or_else(|_| self.by_arithmetic(goal, &ctx, given))
     }
 
     /// `b = a` from `from`, the equation `a = b`.
@@ -858,6 +891,55 @@ impl Kernel<'_> {
                 sides,
                 both(parts)?,
             ))
+        }))
+    }
+
+    /// Two functions, or two sets, from what holds at each point.
+    pub(super) fn by_points(
+        &mut self,
+        goal: &Prop,
+        ctx: &Context,
+        points: Vec<String>,
+    ) -> Result<Build, String> {
+        fn agree(ty: Ty, f: Tm, g: Tm, each: Pf, points: &[String]) -> Evidence {
+            let Some((name, rest)) = points.split_first() else {
+                return Ok(each);
+            };
+            let Ty::Fun(from, to) = ty else {
+                return Err("an equation that is not about functions".into());
+            };
+            let x = Tm::free(name);
+            let each = super::rules::at(each, [x.clone()]);
+            let under = |f: &Tm| Tm::app(f.clone(), [x.clone()]);
+            let inner = agree((*to).clone(), under(&f), under(&g), each, rest)?;
+            let inner = take(name, (*from).clone(), inner);
+            let types = vec![(*from).clone(), (*to).clone()];
+            Ok(rule("funext", types, [f, g], [inner]))
+        }
+        let Tm::Eq(ty, a, b) = self.claim(goal, ctx)? else {
+            return Err("an equation that is not about functions".into());
+        };
+        let sets = matches!(&ty, Ty::Fun(_, to) if **to == Ty::Prop);
+        Ok(Box::new(move |parts| {
+            let each = only(parts)?;
+            let (a, b) = ((*a).clone(), (*b).clone());
+            if !sets {
+                return agree(ty, a, b, each, &points);
+            }
+            let Ty::Fun(element, _) = ty else {
+                return Err("an equation that is not about sets".into());
+            };
+            let x = Tm::free(&points[0]);
+            let sides = [a.clone(), b.clone()].map(|set| Tm::app(set, [x.clone()]));
+            let each = super::rules::at(each, [x.clone()]);
+            let one = |law: &str, from: usize| {
+                let there = rule(law, vec![], sides.clone(), [each.clone()]);
+                let there = apply(there, [given("one%")]);
+                let there = assume("one%", sides[from].clone(), there);
+                take(&points[0], (*element).clone(), there)
+            };
+            let parts = [one("iff.mp", 0), one("iff.mpr", 1)];
+            Ok(rule("set.ext", vec![(*element).clone()], [a, b], parts))
         }))
     }
 

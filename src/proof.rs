@@ -45,6 +45,8 @@ mod linear;
 mod runtime_evidence;
 #[path = "proof_sequences.rs"]
 mod sequences;
+#[path = "proof_vectors.rs"]
+mod vectors;
 pub(crate) use runtime_evidence::{check_runtime_evidence, runtime_theorem};
 #[path = "proof_project.rs"]
 mod project_dispatch;
@@ -112,6 +114,72 @@ fn on_proof_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
 /// many steps the operation stays stuck rather than expanding without bound.
 const NUMERAL_EXPANSION_LIMIT: u64 = 1024;
 
+/// The function of a call, with the types that its type variables have there.
+/// Two calls are the same when their functions and arguments are.
+#[derive(Clone, Debug)]
+pub(crate) struct Callee {
+    id: DeclarationId,
+    types: Option<Arc<Holes>>,
+}
+
+impl Callee {
+    fn with_types(id: DeclarationId, mut types: Holes) -> Self {
+        // A body calls its own type variable fixed; a theorem has one name for it.
+        for ty in types.values_mut() {
+            *ty = ty.map(&mut |part| match part {
+                Type::Rigid(name) => Some(Type::Parameter(name.clone())),
+                _ => None,
+            });
+        }
+        let types = (!types.is_empty()).then(|| Arc::new(types));
+        Self { id, types }
+    }
+
+    fn map_types(&self, change: &mut dyn FnMut(&Type) -> Type) -> Self {
+        let Some(types) = &self.types else {
+            return self.clone();
+        };
+        let types = types.iter().map(|(name, ty)| (name.clone(), change(ty)));
+        Self::with_types(self.id.clone(), types.collect())
+    }
+
+    /// The function's body, about the types of this call.
+    fn at_types(&self, body: &Term) -> Term {
+        let own = |(name, ty): (&String, &Type)| matches!(ty, Type::Parameter(n) if n == name);
+        match &self.types {
+            Some(types) if !types.iter().all(own) => specialize_term_types(body, types),
+            _ => body.clone(),
+        }
+    }
+}
+
+impl From<DeclarationId> for Callee {
+    fn from(id: DeclarationId) -> Self {
+        Self { id, types: None }
+    }
+}
+
+impl std::ops::Deref for Callee {
+    type Target = DeclarationId;
+    fn deref(&self) -> &DeclarationId {
+        &self.id
+    }
+}
+
+impl PartialEq<DeclarationId> for Callee {
+    fn eq(&self, other: &DeclarationId) -> bool {
+        self.id == *other
+    }
+}
+
+impl PartialEq for Callee {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for Callee {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Term {
     Var(String),
@@ -126,7 +194,7 @@ pub(crate) enum Term {
     },
     /// A call to a visible function; the identity includes its source file.
     Call {
-        function: DeclarationId,
+        function: Callee,
         name: String,
         args: Vec<Term>,
         /// The static receiver type for a method call. Keeping it in the term
@@ -522,21 +590,28 @@ impl fmt::Display for Term {
                 }
             }
             Term::Ctor { case, args, .. } if args.is_empty() => write!(f, "{case}"),
-            Term::Ctor { case, args, .. } => write!(f, "{case}({})", list(args)),
-            Term::Call { name, args, .. } if name == EMBED && args.len() == 1 => {
-                write!(f, "{}", args[0])
+            Term::Ctor { ty, case, args } if case == "new" => {
+                write!(f, "{}", laws::shown_object(ty, args))
             }
+            Term::Ctor { case, args, .. } => write!(f, "{case}({})", list(args)),
             Term::Call {
+                function,
                 name,
                 args,
-                dispatch: Some(_),
-                ..
-            } => match (method_symbol(name, args.len()), args.as_slice()) {
-                (Some(symbol), [a, b]) => write!(f, "({a} {symbol} {b})"),
-                (Some(symbol), [a]) => write!(f, "{symbol}{a}"),
-                _ => write!(f, "{name}({})", list(args)),
-            },
-            Term::Call { name, args, .. } => write!(f, "{name}({})", list(args)),
+                dispatch,
+            } => {
+                let args = laws::written(function, args);
+                let symbol = dispatch.as_ref().and(method_symbol(name, args.len()));
+                match (symbol, args) {
+                    (_, [number]) if name == EMBED => write!(f, "{number}"),
+                    (Some(symbol), [a, b]) => write!(f, "({a} {symbol} {b})"),
+                    (Some(symbol), [a]) => write!(f, "{symbol}{a}"),
+                    (_, [own, rest @ ..]) if dispatch.is_some() => {
+                        write!(f, "{own}.{name}({})", list(rest))
+                    }
+                    _ => write!(f, "{name}({})", list(args)),
+                }
+            }
             // `T.of`, without the module that declares T.
             Term::Opaque { name, args } => {
                 let shown = match name.rmatch_indices('.').nth(1) {
@@ -833,6 +908,31 @@ fn field_marker(path: &str, indices: &[usize]) -> String {
     )
 }
 
+/// The object whose fields these are, all of them and in order.
+fn whole_object(fields: &[Term]) -> Option<Term> {
+    let mut whole = None;
+    for (index, field) in fields.iter().enumerate() {
+        let Term::Op(op, args) = field else {
+            return None;
+        };
+        let (path, name) = field_marker_parts(op)?;
+        let [value] = &args[..] else { return None };
+        // `line.from.x` belongs to the object `line.from`.
+        let (last, path) = path.split_last()?;
+        let name = name.rsplit_once('.').map_or("?", |(owner, _)| owner);
+        let of = (value, path.to_vec(), name);
+        if *last != index || whole.as_ref().is_some_and(|whole| *whole != of) {
+            return None;
+        }
+        whole = Some(of);
+    }
+    let (value, path, name) = whole?;
+    Some(match path.is_empty() {
+        true => value.clone(),
+        false => Term::Op(field_marker(name, &path), vec![value.clone()]),
+    })
+}
+
 fn field_marker_parts(op: &str) -> Option<(Vec<usize>, &str)> {
     let rest = op.strip_prefix("$field:")?;
     let (indices, path) = rest.split_once('|')?;
@@ -1078,7 +1178,7 @@ fn map_term_types(term: &Term, change: &mut dyn FnMut(&Type) -> Type) -> Term {
             args,
             dispatch,
         } => Term::Call {
-            function: function.clone(),
+            function: function.map_types(change),
             name: name.clone(),
             args: args.iter().map(|t| map_term_types(t, change)).collect(),
             dispatch: dispatch.as_ref().map(|ty| Box::new(change(ty))),
@@ -1551,20 +1651,20 @@ impl Reducer<'_> {
     /// Reduces a structural field projection, expanding only calls needed to
     /// reveal the receiver's constructor. `seq` is kept around the projected
     /// value so constructor and method locals remain part of the checked work.
-    fn project(&mut self, value: &Term, path: &[usize]) -> Term {
+    fn project(&mut self, value: &Term, path: &[usize], name: &str) -> Term {
         if path.is_empty() {
             return value.clone();
         }
         if self.nesting >= NESTING_LIMIT || !self.spend() {
-            return Term::Op(field_marker("?", path), vec![value.clone()]);
+            return Term::Op(field_marker(name, path), vec![value.clone()]);
         }
         self.nesting += 1;
-        let result = self.project_step(value, path);
+        let result = self.project_step(value, path, name);
         self.nesting -= 1;
         result
     }
 
-    fn project_step(&mut self, value: &Term, path: &[usize]) -> Term {
+    fn project_step(&mut self, value: &Term, path: &[usize], name: &str) -> Term {
         match value {
             Term::Ctor { args, .. } => {
                 let Some(next) = args.get(path[0]) else {
@@ -1573,7 +1673,11 @@ impl Reducer<'_> {
                 let mut projected = if path.len() == 1 {
                     next.clone()
                 } else {
-                    self.project(next, &path[1..])
+                    // `line.start.x` is the field `start.x` of a line. A field
+                    // of its parent class is one step further in.
+                    let inner = name.split('.').count() == path.len();
+                    let inner = inner.then(|| name.split_once('.')).flatten();
+                    self.project(next, &path[1..], inner.map_or(name, |(_, rest)| rest))
                 };
                 // Constructor arguments are evaluated eagerly, including
                 // fields that the projection discards. Keep their checked
@@ -1585,14 +1689,15 @@ impl Reducer<'_> {
             }
             Term::Op(op, args) if op == "seq" && args.len() == 2 => Term::Op(
                 "seq".into(),
-                vec![args[0].clone(), self.project(&args[1], path)],
+                vec![args[0].clone(), self.project(&args[1], path, name)],
             ),
             Term::Op(op, args) if op.starts_with("$field:") && args.len() == 1 => {
                 let Some((mut nested, field)) = field_marker_parts(op) else {
                     return value.clone();
                 };
                 nested.extend_from_slice(path);
-                Term::Op(field_marker(field, &nested), vec![args[0].clone()])
+                let whole = format!("{field}.{name}");
+                Term::Op(field_marker(&whole, &nested), vec![args[0].clone()])
             }
             Term::Call { function, args, .. } => {
                 let open = |d: &&Definition| match d.recursion {
@@ -1601,18 +1706,29 @@ impl Reducer<'_> {
                     Recursion::Measured => args.iter().all(closed),
                 };
                 let Some(definition) = self.functions.get(function).filter(open) else {
-                    return Term::Op(field_marker("?", path), vec![value.clone()]);
+                    return Term::Op(field_marker(name, path), vec![value.clone()]);
                 };
+                // A call that waits for a variable would open again and again.
+                let mut calls = BTreeSet::new();
+                callees(&definition.body, &mut calls);
+                if calls.contains(&function.id) {
+                    let value = self.whnf(value);
+                    return match &value {
+                        Term::Call { .. } => Term::Op(field_marker(name, path), vec![value]),
+                        _ => self.project(&value, path, name),
+                    };
+                }
                 let map = definition
                     .params
                     .iter()
                     .cloned()
                     .zip(args.iter().cloned())
                     .collect();
-                let body = definition.body.subst(&map, &mut self.fresh);
-                self.project(&body, path)
+                let body = function.at_types(&definition.body);
+                let body = body.subst(&map, &mut self.fresh);
+                self.project(&body, path, name)
             }
-            _ => Term::Op(field_marker("?", path), vec![value.clone()]),
+            _ => Term::Op(field_marker(name, path), vec![value.clone()]),
         }
     }
 
@@ -1660,7 +1776,7 @@ impl Reducer<'_> {
     /// A call whose recursion a decreasing number ends. Unfolding it on unknown
     /// values would not stop, so it unfolds on known ones, or where its body
     /// needs no further call.
-    fn measured_step(&mut self, t: &Term, function: &DeclarationId, args: &[Term]) -> Step {
+    fn measured_step(&mut self, t: &Term, function: &Callee, args: &[Term]) -> Step {
         let definition = &self.functions[function];
         if definition.recursion == Recursion::Pending {
             return Step::Done(t.clone());
@@ -1668,7 +1784,8 @@ impl Reducer<'_> {
         let known = args.iter().all(closed);
         let args = args.iter().map(|arg| self.whnf(arg)).collect::<Vec<_>>();
         let map = definition.params.iter().cloned().zip(args).collect();
-        let body = definition.body.subst(&map, &mut self.fresh);
+        let body = function.at_types(&definition.body);
+        let body = body.subst(&map, &mut self.fresh);
         if known {
             return Step::Measured(body);
         }
@@ -1720,7 +1837,8 @@ impl Reducer<'_> {
                     .cloned()
                     .zip(args.iter().cloned())
                     .collect();
-                let mut body = definition.body.subst(&map, &mut self.fresh);
+                let mut body = function.at_types(&definition.body);
+                body = body.subst(&map, &mut self.fresh);
                 if let Term::Call {
                     dispatch: Some(receiver),
                     ..
@@ -1766,10 +1884,14 @@ impl Reducer<'_> {
             },
             Term::Op(op, args) if op == "seq" => return next(args[1].clone()),
             Term::Op(op, args) if op.starts_with("$field:") && args.len() == 1 => {
-                let Some((path, _)) = field_marker_parts(op) else {
+                let Some((path, name)) = field_marker_parts(op) else {
                     return Step::Done(t.clone());
                 };
-                self.project(&args[0], &path)
+                let found = self.project(&args[0], &path, name);
+                if found != *t {
+                    return next(found);
+                }
+                found
             }
             Term::Op(op, args) => {
                 let args = args.iter().map(|a| self.whnf(a)).collect::<Vec<_>>();
@@ -1950,8 +2072,11 @@ impl Reducer<'_> {
     fn nf_parts(&mut self, t: &Term) -> Term {
         match self.whnf(t) {
             Term::Ctor { ty, case, args } => {
-                let args = args.iter().map(|a| self.nf(a)).collect();
-                self.whnf(&Term::Ctor { ty, case, args })
+                let args = args.iter().map(|a| self.nf(a)).collect::<Vec<_>>();
+                match whole_object(&args) {
+                    Some(value) => value,
+                    None => self.whnf(&Term::Ctor { ty, case, args }),
+                }
             }
             Term::Call {
                 function,
@@ -2077,18 +2202,30 @@ impl Reducer<'_> {
     }
 }
 
-/// The order in which to read a theorem's arguments. A number such as `0` can
-/// have several types, so the other arguments say first which one it has.
-fn written_numbers_last(args: &[&Node]) -> Vec<usize> {
-    fn number(node: &Node) -> bool {
+/// `a != b` on numbers is a test. This is what it says: `not (a = b)`.
+fn denial(claim: &Prop) -> Option<Prop> {
+    let Prop::Holds(Term::Op(op, sides)) = claim else {
+        return None;
+    };
+    let ("!=", [a, b]) = (op.as_str(), sides.as_slice()) else {
+        return None;
+    };
+    Some(Prop::Not(Box::new(Prop::Eq(a.clone(), b.clone()))))
+}
+
+/// The order in which arguments settle the types of a call: a lambda takes them
+/// from the other arguments, and a written number fits whatever they are.
+fn settling_order(args: &[&Node]) -> Vec<usize> {
+    fn rank(node: &Node) -> u8 {
         match node.kind {
-            K::Literal => true,
-            K::Unary | K::Group => node.children.last().is_some_and(number),
-            _ => false,
+            K::Lambda => 1,
+            K::Literal => 2,
+            K::Unary | K::Group => node.children.last().map_or(0, rank),
+            _ => 0,
         }
     }
     let mut order = (0..args.len()).collect::<Vec<_>>();
-    order.sort_by_key(|index| number(args[*index]));
+    order.sort_by_key(|index| rank(args[*index]));
     order
 }
 
@@ -2148,6 +2285,21 @@ fn compute(op: &str, args: &[Term], bounded: bool) -> Option<Term> {
         ("-", [Term::Nat(a), Term::Nat(b)]) if a >= b => Term::Nat(a.sub(b)),
         ("&&", [Term::Bool(a), Term::Bool(b)]) => Term::Bool(*a && *b),
         ("||", [Term::Bool(a), Term::Bool(b)]) => Term::Bool(*a || *b),
+        // The left side alone decides, as when the program runs.
+        ("&&", [Term::Bool(a), b]) => {
+            if *a {
+                b.clone()
+            } else {
+                Term::Bool(false)
+            }
+        }
+        ("||", [Term::Bool(a), b]) => {
+            if *a {
+                Term::Bool(true)
+            } else {
+                b.clone()
+            }
+        }
         (op, [a, b]) if matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=") => {
             let ordering = match (a, b) {
                 (Term::Int(x), Term::Int(y)) => x.cmp(y),
@@ -2749,7 +2901,7 @@ fn specialize_trait_calls(
                         }
                         (specialized_args.len() == definition.params.len()).then(|| {
                             (
-                                implementation,
+                                implementation.into(),
                                 Some(Box::new(receiver.clone())),
                                 specialized_args,
                             )
@@ -2937,7 +3089,9 @@ pub(crate) struct Kernel<'a> {
     /// The form of a general theorem that `apply` is trying.
     chosen: Option<Theorem>,
     /// The laws each trait states, about `Self`.
-    laws: BTreeMap<String, Vec<(String, Prop)>>,
+    laws: BTreeMap<String, Vec<laws::Stated>>,
+    /// Theorems of traits that the current proof names after a type.
+    lent: Vec<String>,
     /// Checked theorems by declaration: those imported, then this module's own.
     exported: Table<Exported>,
     /// Functions whose every call is defined, so a proof need not unfold them to check.
@@ -2952,7 +3106,7 @@ pub(crate) struct Kernel<'a> {
     /// The call that `rw [f]` is unfolding.
     unfolding: Option<Term>,
     /// What `rw` wrote where the result has the rewritten term in it.
-    grown: Vec<Term>,
+    grown: Vec<(simplification::Rule, Term)>,
     /// Counts the types a proof names only because nothing determined them.
     unknown_types: std::cell::Cell<usize>,
     warnings: Vec<Diagnostic>,
@@ -2966,6 +3120,8 @@ pub(crate) struct Kernel<'a> {
     law_admitted: std::cell::Cell<bool>,
     /// Class whose body is currently being elaborated; private members are
     /// available there but never from a top-level theorem.
+    /// The function whose body is being read, with its parameters.
+    loading: Option<(DeclarationId, Vec<String>)>,
     access_owner: Option<String>,
     /// Proofs treat Int as the integers and Nat as the naturals, so a theorem
     /// carries no overflow conditions (REVIEW 2.8). Facts that reach run-time
@@ -3027,6 +3183,7 @@ impl<'a> Kernel<'a> {
             simp_theorems: vec![],
             chosen: None,
             laws: BTreeMap::new(),
+            lent: vec![],
             exported: checked.environment.proofs.theorems.clone(),
             total: BTreeSet::new(),
             total_math: BTreeSet::new(),
@@ -3041,6 +3198,7 @@ impl<'a> Kernel<'a> {
             record_tactics: false,
             smt_trusted: std::cell::Cell::new(false),
             law_admitted: std::cell::Cell::new(false),
+            loading: None,
             access_owner: None,
             runtime_bounds: std::cell::Cell::new(false),
             opening: false,
@@ -3321,7 +3479,13 @@ impl<'a> Kernel<'a> {
                         (name.clone(), params, signature.result.as_ref().clone()),
                     );
                     let mut constraints = signature.requirements.clone();
-                    for (parameter, bounds) in &signature.bounds {
+                    let mut bounds = signature.bounds.clone();
+                    if class.kind == K::Class {
+                        for (parameter, own) in &class.bounds {
+                            bounds.entry(parameter.clone()).or_insert(own.clone());
+                        }
+                    }
+                    for (parameter, bounds) in &bounds {
                         constraints.extend(
                             bounds
                                 .iter()
@@ -3509,6 +3673,7 @@ impl<'a> Kernel<'a> {
             });
         let previous = std::mem::replace(&mut self.access_owner, owner);
         self.load_inner(span);
+        self.loading = None;
         self.access_owner = previous;
     }
 
@@ -3639,6 +3804,7 @@ impl<'a> Kernel<'a> {
             scope.bind(&operation.name, Term::Var(hidden.clone()), operation.ty);
             definition_params.push(hidden);
         }
+        self.loading = Some((span.clone(), definition_params.clone()));
         let mut requires = vec![];
         let mut preconditions = vec![];
         for requirement in node.children.iter().filter(|n| n.kind == K::Requires) {
@@ -4273,8 +4439,14 @@ impl<'a> Kernel<'a> {
                 }
             }
         }
-        self.check_bounds(&constraints, &variables, &holes, scope, requirement.span)
-            .map_err(|error| error.message)?;
+        self.check_bounds(
+            &constraints,
+            &variables,
+            &mut holes,
+            scope,
+            requirement.span,
+        )
+        .map_err(|error| error.message)?;
         Ok((id, terms))
     }
 
@@ -4509,7 +4681,8 @@ impl<'a> Kernel<'a> {
         };
         let name = self.text(&binder.children[0]).to_owned();
         let element = self.quantified_type(&binder.children[1], scope)?;
-        if !self.has_value(&element) {
+        let default = self.known_value(&element, scope);
+        if default.is_none() && !self.has_value(&element) {
             return fail(
                 node.span,
                 "E_PROOF_CHOICE",
@@ -4524,7 +4697,29 @@ impl<'a> Kernel<'a> {
             element: element.clone(),
             body,
         };
-        Ok((Term::Op(CHOOSE.into(), vec![builder]), element))
+        let args = std::iter::once(builder).chain(default).collect();
+        Ok((Term::Op(CHOOSE.into(), args), element))
+    }
+
+    /// A value that every use of a type variable has, from the traits it names:
+    /// one that a trait declares, such as `V.zero()`, or the number 0.
+    fn known_value(&self, ty: &Type, scope: &Scope) -> Option<Term> {
+        if let Type::Function(function) = ty {
+            let value = self.known_value(&function.result, scope)?;
+            let params = function.parameters.iter().enumerate();
+            let params = params.map(|(i, p)| (format!("any{i}"), p.ty.clone()));
+            return Some(Term::Lam(params.collect(), Box::new(value)));
+        }
+        let (Type::Parameter(owner) | Type::Rigid(owner)) = ty else {
+            return None;
+        };
+        let own = |found: &Type| matches!(found, Type::Parameter(n) | Type::Rigid(n) if n == owner);
+        let operations = self.bounded_operations(&scope.bounds);
+        let declared = operations.iter().filter(|o| o.owner == *owner);
+        let declared = declared
+            .filter_map(|o| scope.get(&format!("{owner}.{}", o.method)))
+            .find_map(|(_, term, ty)| own(ty).then(|| term.clone()));
+        declared.or_else(|| self.embedded(Term::int(0), ty, scope))
     }
 
     /// `{a, b}`, `{a}` or `∅`. The elements supply the universe; the empty set
@@ -4573,7 +4768,14 @@ impl<'a> Kernel<'a> {
             let right = self.term(right, expected, scope)?;
             return Ok((self.term(left, Some(&right.1), scope)?, right));
         }
-        let first = self.term(left, expected, scope)?;
+        let first = match self.term(left, expected, scope) {
+            Err(error) if error.code == "E_PROOF_BOUND" && expected.is_none() => {
+                // The other side may say which type the call on this one has.
+                let second = self.term(right, None, scope).map_err(|_| error)?;
+                return Ok((self.term(left, Some(&second.1), scope)?, second));
+            }
+            first => first?,
+        };
         let second = self.term(right, Some(&first.1), scope);
         if first.1 == nat() && second.as_ref().is_ok_and(|(_, ty)| *ty == nat()) {
             return Ok((first, second?));
@@ -4629,12 +4831,13 @@ impl<'a> Kernel<'a> {
             let visible = visible.map(|((name, ty), arg)| (name.clone(), ty.clone(), arg.clone()));
             let visible = visible.collect::<Vec<_>>();
             if !self.hidden_arguments(&id, &visible, scope).is_empty()
+                || !self.function_operations(&id).is_empty()
                 || self.declared_opaque.contains(&id)
             {
                 continue;
             }
             let call = Term::Call {
-                function: id,
+                function: id.into(),
                 name: name.into(),
                 args,
                 dispatch: None,
@@ -4655,11 +4858,12 @@ impl<'a> Kernel<'a> {
             let (_, embed, _) = scope.get(&format!("{owner}.{EMBED}"))?;
             return Some(Term::App(Box::new(embed.clone()), vec![number]));
         }
-        let (function, _) = self.own_method(ty, EMBED, 1)?;
+        let (id, _) = self.own_method(ty, EMBED, 1)?;
+        let (function, given) = self.method_of(&id, ty, scope)?;
         Some(Term::Call {
             function,
             name: EMBED.into(),
-            args: vec![number],
+            args: std::iter::once(number).chain(given).collect(),
             dispatch: None,
         })
     }
@@ -4673,7 +4877,7 @@ impl<'a> Kernel<'a> {
         };
         let (_, params, _) = self.signatures.get(&function)?;
         (params.first()?.1 == *from).then(|| Term::Call {
-            function: function.clone(),
+            function: function.clone().into(),
             name: method.into(),
             args: vec![fraction],
             dispatch: None,
@@ -4687,13 +4891,14 @@ impl<'a> Kernel<'a> {
                 .get(&format!("{owner}.pi"))
                 .map(|(_, pi, _)| pi.clone());
         }
-        let (function, true) = self.own_method(ty, "pi", 0)? else {
+        let (id, true) = self.own_method(ty, "pi", 0)? else {
             return None;
         };
+        let (function, args) = self.method_of(&id, ty, scope)?;
         Some(Term::Call {
             function,
             name: "pi".into(),
-            args: vec![],
+            args,
             dispatch: None,
         })
     }
@@ -4707,15 +4912,28 @@ impl<'a> Kernel<'a> {
         ty: &Type,
         scope: &Scope,
     ) -> Option<Term> {
-        let args = vec![a.clone(), b.clone()];
+        let mut args = vec![a.clone(), b.clone()];
         if let Type::Parameter(owner) | Type::Rigid(owner) = ty {
             let (_, operation, _) = scope.get(&format!("{owner}.{method}"))?;
             return Some(Term::App(Box::new(operation.clone()), args));
         }
-        let (function, false) = self.own_method(ty, method, 1)? else {
+        let (id, false) = self.own_method(ty, method, 1)? else {
             return None;
         };
-        self.quotient_of(ty)?;
+        // A class can say itself what a number on the left means.
+        let right = crate::checker::OPERATOR_TRAITS.iter();
+        let right = right.filter(|(_, _, own, _, _)| *own == method);
+        let right = right.flat_map(|(_, _, _, _, name)| self.proof_method_candidates(ty, name));
+        if self.quotient_of(ty).is_none() && right.count() > 0 {
+            return None;
+        }
+        let (_, params, _) = self.signatures.get(&id)?;
+        let visible = params.iter().zip(&args);
+        let visible = visible.map(|((name, _), arg)| (name.clone(), ty.clone(), arg.clone()));
+        let visible = visible.collect::<Vec<_>>();
+        args.extend(self.hidden_arguments(&id, &visible, scope));
+        let (function, given) = self.method_of(&id, ty, scope)?;
+        args.extend(given);
         Some(Term::Call {
             function,
             name: method.into(),
@@ -4754,7 +4972,13 @@ impl<'a> Kernel<'a> {
             "<" => order(b, a).map(not),
             ">" => order(a, b).map(not),
             "!=" | "==" => {
-                let known = self.quotient_of(ty).is_some() || order(a, b).is_some();
+                let variable = matches!(ty, Type::Parameter(_) | Type::Rigid(_));
+                // `==` asks an `equals` that a class wrote itself.
+                let plain = || {
+                    let wrote = !self.proof_method_candidates(ty, "equals").is_empty();
+                    self.plain_class(ty).is_ok() && !wrote
+                };
+                let known = variable || self.quotient_of(ty).is_some() || plain();
                 let equal = Prop::Eq(a.clone(), b.clone());
                 known.then(|| if op == "==" { equal } else { not(equal) })
             }
@@ -4771,7 +4995,7 @@ impl<'a> Kernel<'a> {
                 return None;
             };
             let found = Term::Call {
-                function,
+                function: function.into(),
                 name: "compare".into(),
                 args: vec![a.clone(), b.clone()],
                 dispatch: Some(Box::new(ty.clone())),
@@ -4817,13 +5041,14 @@ impl<'a> Kernel<'a> {
             let (_, order, _) = scope.get(&format!("{owner}.{AT_MOST}"))?;
             return Some(Prop::Atom(Term::App(Box::new(order.clone()), vec![a, b])));
         }
-        let (function, false) = self.own_method(ty, AT_MOST, 1)? else {
+        let (id, false) = self.own_method(ty, AT_MOST, 1)? else {
             return None;
         };
+        let (function, given) = self.method_of(&id, ty, scope)?;
         Some(Prop::Atom(Term::Call {
             function,
             name: AT_MOST.into(),
-            args: vec![a, b],
+            args: [a, b].into_iter().chain(given).collect(),
             dispatch: Some(Box::new(ty.clone())),
         }))
     }
@@ -5624,7 +5849,7 @@ impl<'a> Kernel<'a> {
         }
         let result = resolved.signature.result.as_ref().clone();
         let result = if result == Type::Invalid {
-            raw_result
+            raw_result.clone()
         } else {
             result
         };
@@ -5766,6 +5991,32 @@ impl<'a> Kernel<'a> {
         }
         let hidden = self.hidden_arguments(&id, &visible, scope);
         actual_terms.extend(hidden);
+        // The class's own type variables, from what this call is about.
+        let mut own = raw_signature_params
+            .iter()
+            .map(|(_, ty)| ty)
+            .collect::<Vec<_>>();
+        own.push(&raw_result);
+        let variables = self.holes_for(&own);
+        let mut holes = Holes::new();
+        let found = visible.iter().map(|(_, ty, _)| ty).chain([&result]);
+        for (raw, ty) in own.iter().zip(found) {
+            unify(&instantiate(raw, &variables), ty, &mut holes);
+        }
+        if let Some(expected) = expected {
+            unify(&instantiate(&raw_result, &variables), expected, &mut holes);
+        }
+        let types = variables.iter();
+        let types = types.map(|(own, hole)| (own.clone(), settle(hole, &holes)));
+        let Some((function, given)) = self.method_uses(&id, types.collect(), scope) else {
+            return fail(
+                node.span,
+                "E_PROOF_BOUND",
+                format!("Proofs cannot read what `{method_name}` needs of its types."),
+                "Use types whose methods the kernel can read.",
+            );
+        };
+        actual_terms.extend(given);
         let mut result = result;
         if let Some(expected) = expected {
             if !compatible(&result, expected) {
@@ -5787,7 +6038,7 @@ impl<'a> Kernel<'a> {
         }
         Ok((
             Term::Call {
-                function: id,
+                function,
                 name: method_name,
                 args: actual_terms,
                 dispatch,
@@ -6407,7 +6658,7 @@ impl<'a> Kernel<'a> {
                     actual_terms.extend(hidden);
                     return Ok((
                         Term::Call {
-                            function: id.clone(),
+                            function: id.clone().into(),
                             name: type_name.to_owned(),
                             args: actual_terms,
                             dispatch: None,
@@ -6501,12 +6752,12 @@ impl<'a> Kernel<'a> {
             let mut terms = vec![];
             let mut visible = vec![];
             let mut fits = true;
-            for (arg, (parameter_name, pty)) in args.iter().zip(&params) {
+            for index in settling_order(&args) {
+                let (parameter_name, pty) = &params[index];
                 let want = generic::resolve(&instantiate(pty, &variables), &holes);
-                match self.term(arg, Some(&want), scope) {
+                match self.term(args[index], Some(&want), scope) {
                     Ok((term, ty)) if unify(&want, &ty, &mut holes) => {
-                        visible.push((parameter_name.clone(), want, term.clone()));
-                        terms.push(term);
+                        visible.push((index, (parameter_name.clone(), want, term)));
                     }
                     _ => {
                         fits = false;
@@ -6514,9 +6765,13 @@ impl<'a> Kernel<'a> {
                     }
                 }
             }
+            visible.sort_by_key(|(index, _)| *index);
+            let visible = visible.into_iter().map(|(_, value)| value);
+            let visible = visible.collect::<Vec<_>>();
+            terms.extend(visible.iter().map(|(_, _, term)| term.clone()));
             if fits {
                 if let Err(error) =
-                    self.check_bounds(&constraints, &variables, &holes, scope, node.span)
+                    self.check_bounds(&constraints, &variables, &mut holes, scope, node.span)
                 {
                     bound_failure = Some(error);
                     continue;
@@ -6538,8 +6793,6 @@ impl<'a> Kernel<'a> {
                         };
                         given.push(own);
                     }
-                    let known = self.functions.get(&span).map_or(0, |_| given.len());
-                    terms.truncate(terms.len() - known);
                     terms.extend(given);
                 }
                 let widens = |t: &Term| matches!(t, Term::Op(op, _) if op == AS_INT);
@@ -6553,8 +6806,10 @@ impl<'a> Kernel<'a> {
                         args: terms,
                     }
                 } else {
+                    let types = variables.iter();
+                    let types = types.map(|(own, hole)| (own.clone(), settle(hole, &holes)));
                     Term::Call {
-                        function: span,
+                        function: Callee::with_types(span, types.collect()),
                         name: name.clone(),
                         args: terms,
                         dispatch: None,
@@ -6765,7 +7020,9 @@ fn total_functions(
             Term::Var(_) | Term::Nat(_) | Term::Int(_) | Term::Bool(_) => true,
             Term::Lam(_, body) => safe(body, me, total, whole),
             Term::Op(op, args) if math && op == CHOOSE => match &args[..] {
-                [Term::Builder { body, .. }] => safe(&Term::Prop(body.clone()), me, total, whole),
+                [Term::Builder { body, .. }, ..] => {
+                    safe(&Term::Prop(body.clone()), me, total, whole)
+                }
                 _ => false,
             },
             Term::Prop(prop) => {
@@ -6846,7 +7103,7 @@ fn closed(t: &Term) -> bool {
 
 fn callees(t: &Term, out: &mut BTreeSet<DeclarationId>) {
     if let Term::Call { function, .. } = t {
-        out.insert(function.clone());
+        out.insert(function.id.clone());
     }
     t.each_child(&mut |child| callees(child, out));
 }
@@ -7087,7 +7344,7 @@ impl Kernel<'_> {
             Prop::Eq(test, Term::Bool(true)) | Prop::Eq(Term::Bool(true), test) => {
                 Prop::Holds(test)
             }
-            p => p,
+            p => denial(&p).unwrap_or(p),
         };
         let a = holding(self.normal(a));
         let b = holding(self.normal(b));
@@ -7166,6 +7423,16 @@ impl Kernel<'_> {
             Prop::Mem(value, set) => set_membership_head(value.clone(), set.clone()),
             // A claim that a function returned.
             Prop::Atom(Term::Prop(inner)) => self.unfold_head(inner),
+            // A predicate that matches on a value, once that value has a shape.
+            Prop::Atom(claim @ (Term::Call { .. } | Term::Match(..))) => {
+                let mut reducer = self.reducer();
+                let opened = reducer.whnf(claim);
+                self.fresh = reducer.fresh;
+                match opened {
+                    Term::Prop(inner) => self.unfold_head(&inner),
+                    _ => prop.clone(),
+                }
+            }
             // `a && b` holds when both parts do. A call shows its body for that.
             Prop::Holds(Term::Op(op, args)) if matches!(op.as_str(), "&&" | "||") => {
                 let [a, b] = args.as_slice() else {
@@ -7225,6 +7492,13 @@ impl Kernel<'_> {
             }
             K::Literal if self.text(node) == "false" => Ok(Prop::False),
             K::Literal if self.text(node) == "true" => Ok(Prop::True),
+            // A claim that depends on the shape of a value.
+            K::Match => {
+                let claim = Type::named("Prop");
+                Ok(Prop::Atom(
+                    self.elaborate_term(node, Some(&claim), scope)?.0,
+                ))
+            }
             K::Forall => self.quantified(node, true, scope),
             K::Exists => self.quantified(node, false, scope),
             K::Binary => {
@@ -7764,7 +8038,7 @@ impl Kernel<'_> {
                         let dependency = Dispatch {
                             receiver: receiver.as_ref().clone(),
                             method: name.clone(),
-                            function: function.clone(),
+                            function: function.id.clone(),
                         };
                         if !found.contains(&dependency) {
                             found.push(dependency);
@@ -7775,7 +8049,7 @@ impl Kernel<'_> {
                         .as_ref()
                         .map(ToString::to_string)
                         .unwrap_or_default();
-                    let key = (function.clone(), receiver);
+                    let key = (function.id.clone(), receiver);
                     if let Some(definition) = kernel.functions.get(function)
                         && seen.insert(key)
                     {
@@ -7873,7 +8147,7 @@ impl Kernel<'_> {
                         args.iter().for_each(|a| visit(a, kernel, problem, seen));
                         let receiver = dispatch.as_ref().map(ToString::to_string).unwrap_or_default();
                         if let Some(definition) = kernel.functions.get(function)
-                            && seen.insert((function.clone(), receiver))
+                            && seen.insert((function.id.clone(), receiver))
                         {
                             let map = definition.params.iter().cloned()
                                 .zip(args.iter().cloned()).collect();
@@ -7960,11 +8234,7 @@ impl Kernel<'_> {
             .cloned()
             .unwrap_or_default();
         ctx.scope.owner = self.theorem_class(node);
-        let operations = self.bounded_operations(&ctx.scope.bounds);
-        for operation in &operations {
-            let term = Term::Var(operation.name.clone());
-            ctx.scope.bind(&operation.name, term, operation.ty.clone());
-        }
+        let operations = self.bind_operations(&mut ctx.scope);
         let laws = self.bounded_laws(&ctx.scope.bounds.clone())?;
         let laws_hold = laws
             .iter()
@@ -8076,7 +8346,11 @@ impl Kernel<'_> {
     }
 
     pub(crate) fn theorem(&mut self, node: &Node) -> Found<()> {
-        self.stated_theorem(node)?;
+        let checked = self.stated_theorem(node);
+        for name in std::mem::take(&mut self.lent) {
+            self.theorems.remove(&name);
+        }
+        checked?;
         self.quotient_after(node)
     }
 
@@ -8097,6 +8371,7 @@ impl Kernel<'_> {
         }
         self.uses_assumed_value.set(false);
         let (name, mut theorem, ctx, statement) = self.theorem_parts(node)?;
+        self.lend_theorems(node, &ctx.scope);
         let simp = node.children.iter().any(|child| {
             child.kind == K::Attribute
                 && child.child(K::Name).is_some_and(|n| self.text(n) == "simp")
@@ -8384,6 +8659,13 @@ impl Kernel<'_> {
             .zip(args.iter().cloned())
             .collect::<BTreeMap<_, _>>();
         let names = own_field_names(definition);
+        if definition
+            .parent
+            .as_ref()
+            .is_none_or(|parent| *parent == Type::named("Object"))
+        {
+            laws::name_fields(id, &names);
+        }
         Ok(names
             .into_iter()
             .filter_map(|name| {
@@ -8570,6 +8852,10 @@ impl Kernel<'_> {
                         }
                         if definition.kind != K::Class {
                             return Err(format!("{id} is not a readable class or enum"));
+                        }
+                        // The values of a quotient have no parts to read.
+                        if kernel.quotient_of(ty).is_some() {
+                            return Ok(());
                         }
                         kernel.plain_class_inner(ty, seen).map(|_| ())
                     }
@@ -8869,14 +9155,17 @@ impl Kernel<'_> {
         visible: &[(String, Type, Term)],
         scope: &Scope,
     ) -> Vec<Term> {
-        let Some(definition) = self.functions.get(function) else {
-            return vec![];
+        // A function that calls itself is still being read.
+        let params = match (self.functions.get(function), &self.loading) {
+            (Some(definition), _) => &definition.params,
+            (None, Some((id, params))) if id == function => params,
+            _ => return vec![],
         };
         let visible_count = visible.len();
-        definition
-            .params
+        params
             .iter()
             .skip(visible_count)
+            .filter(|hidden| !hidden.contains(':'))
             .map(|hidden| {
                 for (root, ty, value) in visible {
                     let Some(suffix) = hidden.strip_prefix(&format!("{root}.")) else {
@@ -9355,7 +9644,7 @@ impl Kernel<'_> {
                     }
                     _ => {
                         let found = self.infer(node, ctx, current)?;
-                        if self.same(&found, goal) {
+                        if self.same(&found, goal) || self.computes_to(&found, goal, ctx) {
                             let proof = self.record.took();
                             self.record.proof = self.becomes(proof, &found, goal, ctx);
                             self.defined_from(goal, &found, ctx, node.span)
@@ -9369,7 +9658,7 @@ impl Kernel<'_> {
             K::Induction => self.split(node, goal, ctx, current, true),
             _ => {
                 let found = self.infer(node, ctx, current)?;
-                if self.same(&found, goal) {
+                if self.same(&found, goal) || self.computes_to(&found, goal, ctx) {
                     let proof = self.record.took();
                     self.record.proof = self.becomes(proof, &found, goal, ctx);
                     self.defined_from(goal, &found, ctx, node.span)
@@ -9464,6 +9753,10 @@ impl Kernel<'_> {
                     };
                     for arg in &args {
                         hypothesis = self.unfold_head(&hypothesis);
+                        if let Some(denied) = denial(&hypothesis) {
+                            proof = self.becomes(proof, &hypothesis, &denied, ctx);
+                            hypothesis = denied;
+                        }
                         match hypothesis {
                             Prop::Forall { name, ty, body } => {
                                 // Lean writes `h1 h2` where h1 : A ⊆ B and
@@ -9651,17 +9944,17 @@ impl Kernel<'_> {
                                 "Pass a proof that some value has the property.",
                             );
                         };
-                        let value = Term::Op(
-                            CHOOSE.into(),
-                            vec![Term::Builder {
-                                name: name.clone(),
-                                element: ty.clone(),
-                                body: body.clone(),
-                            }],
-                        );
+                        let default = self.known_value(&ty, &ctx.scope);
+                        let builder = Term::Builder {
+                            name: name.clone(),
+                            element: ty.clone(),
+                            body: body.clone(),
+                        };
+                        let args = std::iter::once(builder).chain(default.clone()).collect();
+                        let value = Term::Op(CHOOSE.into(), args);
                         let map = BTreeMap::from([(name, value)]);
                         let result = body.subst_prop(&map, &mut self.fresh);
-                        self.record.proof = self.choosing(&claim, proof, &result, ctx);
+                        self.record.proof = self.choosing(&claim, proof, &result, default, ctx);
                         Ok(result)
                     }
                     ("congrArg", [f, p]) => {
@@ -9950,7 +10243,7 @@ impl Kernel<'_> {
                 });
                 match found {
                     Some(span) => Ok(Term::Call {
-                        function: span,
+                        function: span.into(),
                         name: name.clone(),
                         args: vec![value.clone()],
                         dispatch: None,
@@ -10304,7 +10597,7 @@ impl Kernel<'_> {
             self.holes_for(&types)
         };
         let mut holes = Holes::new();
-        for index in written_numbers_last(args) {
+        for index in settling_order(args) {
             let (arg, (pname, ty)) = (args[index], &theorem.params[index]);
             let ty = &generic::resolve(&instantiate(ty, &variables), &holes);
             let (term, found) = self.term(arg, Some(ty), &ctx.scope)?;
@@ -10321,7 +10614,7 @@ impl Kernel<'_> {
             terms.push((index, term));
         }
         terms.sort_by_key(|(index, _)| *index);
-        self.check_bounds(&constraints, &variables, &holes, &ctx.scope, span)?;
+        self.check_bounds(&constraints, &variables, &mut holes, &ctx.scope, span)?;
         let root_arguments = theorem
             .params
             .iter()
@@ -10562,6 +10855,8 @@ impl Kernel<'_> {
             };
             let map = BTreeMap::from([(var.clone(), case_term.clone())]);
             let mut fresh = self.fresh;
+            // The names of the pattern stand for its parts, whatever they repeat.
+            let named = scope.terms.split_off(ctx.scope.terms.len());
             let mut inner = Context {
                 scope: Scope {
                     bounds: scope.bounds.clone(),
@@ -10570,6 +10865,7 @@ impl Kernel<'_> {
                         .terms
                         .iter()
                         .map(|(n, t, ty)| (n.clone(), t.subst(&map, &mut fresh), ty.clone()))
+                        .chain(named)
                         .collect(),
                 },
                 hyps: ctx

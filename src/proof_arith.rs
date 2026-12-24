@@ -145,6 +145,14 @@ impl Search<'_> {
         {
             return Ok(compute(goal.clone(), proof));
         }
+        if let View::Eq(ty, a, b) = &shape
+            && let Some(index) = self.numbers_of(ty)
+            && self.numbers[index].order.is_none()
+            && let Some(proof) =
+                super::field::from_equations(self.theory, &self.numbers[index], &facts, a, b)
+        {
+            return Ok(compute(goal.clone(), proof));
+        }
         match shape {
             View::All(ty, body) => {
                 let name = self.name("each");

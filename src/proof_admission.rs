@@ -371,6 +371,33 @@ impl Term {
         }
     }
 
+    /// The term with `to` where it has `from`. A choice, a set and a quoted
+    /// proposition stay as they are.
+    pub(super) fn replaced(&self, from: &Term, to: &Term) -> Term {
+        if self == from {
+            return to.clone();
+        }
+        let mut term = self.clone();
+        match &mut term {
+            Term::Ctor { args, .. }
+            | Term::Call { args, .. }
+            | Term::Opaque { args, .. }
+            | Term::Op(_, args) => {
+                for arg in args {
+                    *arg = arg.replaced(from, to);
+                }
+            }
+            Term::App(function, args) => {
+                **function = function.replaced(from, to);
+                for arg in args {
+                    *arg = arg.replaced(from, to);
+                }
+            }
+            _ => {}
+        }
+        term
+    }
+
     /// Numbers, truth values and enum cases built only from them. Two of these
     /// are equal exactly when they are written the same; a function, a
     /// proposition, a set or an unfinished computation is not one.

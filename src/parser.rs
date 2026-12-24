@@ -3047,9 +3047,18 @@ impl<'a> Parser<'a> {
             }
             "intros" | "constructor" | "left" | "right" | "assumption" | "contradiction"
             | "exfalso" | "rfl" | "symm" | "decide" | "trivial" | "skip" | "done" | "sorry"
-            | "ext" | "pushNeg" => {
+            | "pushNeg" => {
                 self.bump();
                 Ok(self.node(K::Tactic, start, vec![keyword_node]))
+            }
+            // `ext x` names the point where two functions or sets are compared.
+            "ext" => {
+                self.bump();
+                let mut children = vec![keyword_node];
+                if !self.eof() && !self.newline() && !self.at(";") && !self.at("}") {
+                    children.extend(self.tactic_names()?);
+                }
+                Ok(self.node(K::Tactic, start, children))
             }
             "byContra" => {
                 self.bump();

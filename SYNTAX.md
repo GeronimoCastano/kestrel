@@ -883,6 +883,8 @@ or run over a set (`forall x ∈ s, P`, and `in` works for `∈`), and
 `byCases h : P` takes a proposition as well as a Bool. `calc` chains `=`, `<` and
 `<=`, or steps that are all `iff`. A `Nat` stands where a proof or a function that
 returns `Prop` expects an `Int`.
+A function that returns `Prop` may match and call itself on a smaller value, as in
+`function member[T](a : T, l : List[T]) : Prop = match l { [] => false, [b, ..rest] => a = b or member(a, rest) }`.
 Five words look for a proof themselves: `algebra` proves an equation from the
 laws of `+` and `*`, `arith` proves `=`, `<` and `<=` between numbers from the
 facts around the goal, `decide` computes a goal without variables, `simp`
@@ -894,7 +896,8 @@ The script must close every goal unless it uses `sorry`, which admits the goal
 with a warning. Theorem parameters may be proof hypotheses, as in
 `h : x ∈ A`, `h : p(3)` or `h : p` for an earlier parameter `p`; `Set[U]`, `x ∈ A`, `A ⊆ B`, `A ∪ B`, `A ∩ B` and `Aᶜ` are
 proof-level set expressions. `x ∉ A` is `not (x ∈ A)`. `P ↔ Q` is an iff;
-`constructor` splits it. `ext` splits a set equality into two subsets, and
+`constructor` splits it. `ext` splits a set equality into two subsets, `ext x`
+compares two functions or two sets at `x`, and
 `byContra h` proves `P` classically by assuming `h : not P` and changing the
 goal to `false`. `pushNeg` rewrites negations inward, so `not (not P)`
 becomes `P`. `have h := p` infers the
@@ -1782,6 +1785,7 @@ let values : SortedSet[BigInt]=SortedSet(huge,2,-3,2)
 for (value in values) {print(value)}
 ```
 
+- `n.toInt()` turns a Nat into an Int. The program stops when the number is above the largest Int. No conversion is written in a theorem, where a Nat stands for the Int with the same value.
 - Integer literals take the BigInt type from annotations, numeric operands and unambiguous call parameters. An Int value widens to BigInt where a BigInt is expected, so no conversion is written. `toBigInt()` spells the same conversion when a method form is wanted. BigInt does not narrow to Int. A BigInt copies like an Int, and both names stay usable.
 - A proof reads a BigInt as a whole number of any size, so `arith` and `algebra` work on it. A theorem about Int does not cover BigInt overloads: `E_PROOF_UNSUPPORTED` reports a function or a trait that treats the two types apart.
 - BigInt arithmetic has no fixed overflow bound. Division truncates toward zero, and the remainder keeps the dividend's sign. Plain zero division and negative integral powers stop. checkedDivide exposes zero division as Error.

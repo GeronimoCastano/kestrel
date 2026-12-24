@@ -382,8 +382,23 @@ pub(crate) fn proof_implements(
             ..Environment::default()
         },
     );
-    checker.bounds = bounds.clone();
-    checker.implements(actual, requirement, &mut BTreeSet::new())
+    // A signature names its type variable as a parameter and a body names it as
+    // a fixed type. Both are the one variable in scope here.
+    let one_name = |ty: &Type| {
+        ty.map(&mut |part| match part {
+            Type::Rigid(name) => Some(Type::Parameter(name.clone())),
+            _ => None,
+        })
+    };
+    checker.bounds = bounds
+        .iter()
+        .map(|(name, bounds)| (name.clone(), bounds.iter().map(one_name).collect()))
+        .collect();
+    checker.implements(
+        &one_name(actual),
+        &one_name(requirement),
+        &mut BTreeSet::new(),
+    )
 }
 
 /// A closed declaration interface that can be used before checking bodies in
@@ -2728,6 +2743,8 @@ impl<'a> Checker<'a> {
             format!(
                 "A place declared as {expected} holds exactly a {expected}. Leave the type off to keep the {found}, then pass it wherever a {expected} is borrowed."
             )
+        } else if expected == Type::named("Int") && found == Type::named("Nat") {
+            "Write `.toInt()` after the Nat.".to_owned()
         } else {
             "Use a value of the expected type; number conversions must be explicit.".to_owned()
         };
@@ -2836,12 +2853,17 @@ impl<'a> Checker<'a> {
 
     /// Whether this is a type variable with the trait `Numeric`.
     fn numeric_parameter(&self, ty: &Type) -> bool {
+        self.parameter_with(ty, "Numeric")
+    }
+
+    /// Whether this is a type variable bounded by the trait with this name.
+    fn parameter_with(&self, ty: &Type, bound: &str) -> bool {
         matches!(ty, Type::Parameter(_) | Type::Rigid(_))
             && self
                 .environment
                 .definitions
                 .iter()
-                .filter(|(id, d)| d.kind == K::Trait && id.rsplit('.').next() == Some("Numeric"))
+                .filter(|(id, d)| d.kind == K::Trait && id.rsplit('.').next() == Some(bound))
                 .any(|(id, _)| self.implements(ty, &Type::named(id), &mut BTreeSet::new()))
     }
 
@@ -2854,10 +2876,13 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether proofs read a whole number as a value of this type. That is so
-    /// for a quotient that is a ring. A program converts the number there.
+    /// for a quotient that is a ring. A program converts the number there. A
+    /// type variable that is only a ring has no such conversion, so it reads
+    /// whole numbers in claims alone.
     fn holds_whole_numbers(&self, ty: &Type) -> bool {
         let Type::Named(name, _) = ty else {
-            return self.numeric_parameter(ty);
+            return self.numeric_parameter(ty)
+                || self.claiming > 0 && self.parameter_with(ty, "CommutativeRing");
         };
         self.environment
             .definitions
@@ -2905,6 +2930,15 @@ impl<'a> Checker<'a> {
         let ty = if smaller(left, right) { right } else { left };
         if left != right && !smaller(left, right) && !smaller(right, left) {
             return None;
+        }
+        // A Nat becomes the same Int in a claim, as in a theorem.
+        if left != right && whole(left) && whole(right) {
+            return match operator {
+                _ if !self.only_in_proofs() => None,
+                "+" | "-" | "*" => Some(Type::named("Int")),
+                "<" | "<=" | ">" | ">=" | "==" | "!=" => Some(Type::named("Bool")),
+                _ => None,
+            };
         }
         let claims = self.claiming > 0 || !self.runs(ty);
         match operator {
@@ -9083,7 +9117,17 @@ impl Checker<'_> {
                             self.check_prop_value(right);
                             return;
                         }
-                        let right_ty = self.infer(right, Some(&left_ty));
+                        // A Nat beside an Int becomes that Int.
+                        let nat = self.inference.resolve(&left_ty) == Type::named("Nat");
+                        let free = nat && !int_literal_expression(right, self.source);
+                        let right_ty = self.infer(right, (!free).then_some(&left_ty));
+                        let found = self.inference.resolve(&right_ty);
+                        let int = |ty: &Type| *ty == Type::named("Int");
+                        if free && int(&found)
+                            || int(&self.inference.resolve(&left_ty)) && found == Type::named("Nat")
+                        {
+                            return;
+                        }
                         // In `0 = x` the first side is the number.
                         if self.holds_whole_numbers(&self.inference.resolve(&right_ty)) {
                             self.require(left, &right_ty, &left_ty);
@@ -11715,7 +11759,10 @@ impl Checker<'_> {
         // A numeral beside a Nat is a Nat (Q71).
         let nat_left = self.inference.resolve(&left) == Type::named("Nat");
         let big_left = self.inference.resolve(&left) == bigint;
-        let nat_wanted = nat_left.then(|| Type::named("Nat"));
+        // In a claim the other side may be an Int, which makes the Nat one too.
+        let fixed =
+            !self.only_in_proofs() || int_literal_expression(&node.children[2], self.source);
+        let nat_wanted = (nat_left && fixed).then(|| Type::named("Nat"));
         let right_double = expected_double
             || (self.inference.resolve(&left) == double
                 && int_literal_expression(&node.children[2], self.source));
@@ -13884,7 +13931,16 @@ impl Checker<'_> {
             .collect();
         let mut remaining_bounds = BTreeMap::new();
         let mut partial_parameters = BTreeMap::new();
-        for (parameter, requirements) in &function.bounds {
+        let mut bounds = function.bounds.iter().collect::<Vec<_>>();
+        while !bounds.is_empty() {
+            // A bound can decide another variable, as `V : VectorSpace[K]`
+            // decides `K`, so the ones whose type is known come first.
+            let known = |(parameter, _): &(&String, &Vec<Type>)| {
+                let ty = substitutions.get(*parameter);
+                ty.is_some_and(|ty| !matches!(self.inference.resolve(ty), Type::Variable(_)))
+            };
+            let next = bounds.iter().position(known).unwrap_or(0);
+            let (parameter, requirements) = bounds.remove(next);
             let resolved = substitutions
                 .get(parameter)
                 .map(|ty| self.inference.resolve(ty));
@@ -15771,6 +15827,9 @@ impl Checker<'_> {
         }
         if ty == "Int" && name == "toDouble" {
             return function(vec![], Type::named("double"));
+        }
+        if ty == "Nat" && name == "toInt" {
+            return function(vec![], Type::named("Int"));
         }
         if ty == "Int" && name == "toBigInt" {
             return function(vec![], Type::named("BigInt"));
@@ -18091,7 +18150,13 @@ impl Checker<'_> {
             }
             let expression = arm.children.last().unwrap();
             let narrowed = self.narrowed_string(&node.children[0], pattern_node);
-            let found = self.infer_narrowed(expression, expected, narrowed);
+            let claim = Type::named("Prop");
+            let found = if expected == Some(&claim) {
+                self.check_prop_value(expression);
+                claim
+            } else {
+                self.infer_narrowed(expression, expected, narrowed)
+            };
             if found != Type::Never {
                 completed_initialization = match completed_initialization {
                     Some(previous) => {

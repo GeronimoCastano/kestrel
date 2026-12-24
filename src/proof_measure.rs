@@ -513,6 +513,32 @@ pub(super) fn equation_name(name: &str) -> String {
     format!("{name}#equation")
 }
 
+/// The equation of a function with its first `hidden` arguments at the end, the
+/// order in which a theorem takes them. Returns the name of the fact.
+pub(super) fn written_equation(
+    theory: &mut Theory,
+    name: &str,
+    hidden: usize,
+) -> Result<String, String> {
+    let fact = equation_name(name);
+    if hidden == 0 {
+        return Ok(fact);
+    }
+    let turned = format!("{fact}#written");
+    if theory.fact(&turned).is_some() {
+        return Ok(turned);
+    }
+    let (args, result, here, body) = theory.written(name).ok_or("it has no body")?;
+    let params = theory.constant(name).ok_or("it has no body")?.0.to_vec();
+    let types = params.iter().map(|p| Ty::Var(p.clone())).collect();
+    let proof = at(Pf::Fact(fact.as_str().into(), types), frees(&args));
+    let mut order = args;
+    order.rotate_left(hidden);
+    let claim = alls(&order, Tm::eq(result, here, body));
+    theory.prove(&turned, params, claim, &takes(&order, proof))?;
+    Ok(turned)
+}
+
 /// The term with each `from` replaced.
 pub(super) fn replaced(t: &Tm, from: &Tm, to: &Tm) -> Tm {
     if t == from {

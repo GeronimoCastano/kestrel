@@ -1457,24 +1457,7 @@ impl Loader {
                             "Import this type once.",
                         ));
                     }
-                    if ty.is_some() {
-                        // The theorems a class or a trait contains come with it.
-                        let prefix = format!("{original_name}.");
-                        for (name, theorem) in &imported.theorems {
-                            if let Some(own) = name.strip_prefix(&prefix) {
-                                let name = format!("{selected_name}.{own}");
-                                environment.theorems.insert(name, theorem.clone());
-                            }
-                        }
-                        // So do those by which a built-in type has the trait.
-                        let held = ty.and_then(|id| imported.definitions.get(id));
-                        for (owner, instance) in held.iter().flat_map(|d| &d.instances) {
-                            for (name, theorem) in &instance.theorems {
-                                let name = format!("{owner}.{name}");
-                                environment.theorems.insert(name, theorem.clone());
-                            }
-                        }
-                    }
+                    bind_own_theorems(&imported, original_name, selected_name, &mut environment);
                     if let Some(theorem) = theorem
                         && environment
                             .theorems
@@ -2078,6 +2061,34 @@ fn bind_namespace(
             .insert(format!("{alias}.{name}"), theorem.clone());
     }
 }
+
+/// Brings in the theorems that come with an imported type: those a class or a
+/// trait contains, and those by which a built-in type has the trait.
+fn bind_own_theorems(
+    imported: &Environment,
+    original: &str,
+    selected: &str,
+    environment: &mut Environment,
+) {
+    let Some(id) = imported.names.get(original) else {
+        return;
+    };
+    let prefix = format!("{original}.");
+    for (name, theorem) in &imported.theorems {
+        if let Some(own) = name.strip_prefix(&prefix) {
+            let name = format!("{selected}.{own}");
+            environment.theorems.insert(name, theorem.clone());
+        }
+    }
+    let held = imported.definitions.get(id);
+    for (owner, instance) in held.iter().flat_map(|definition| &definition.instances) {
+        for (name, theorem) in &instance.theorems {
+            let name = format!("{owner}.{name}");
+            environment.theorems.insert(name, theorem.clone());
+        }
+    }
+}
+
 fn diag(node: &Node, code: &'static str, message: &str, hint: &str) -> Diagnostic {
     Diagnostic::new(code, message, node.span).with_hint(hint)
 }
@@ -2944,6 +2955,7 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
             if let Some(names) = import.child(K::ImportNames) {
                 for name in &names.children {
                     let name_text = parsed.source.slice(name.span);
+                    bind_own_theorems(&standard, name_text, name_text, &mut environment);
                     if let Some(value) = standard.values.get(name_text) {
                         environment.values.insert(name_text.into(), value.clone());
                     } else if let Some(ty) = standard.names.get(name_text) {

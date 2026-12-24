@@ -1,6 +1,7 @@
 //! Typing, computation and proof checking.
 use super::{
     Fault, Pf,
+    foundation::split,
     number::Natural,
     term::{Name, Tm, Ty},
     theory::{Body, Theory},
@@ -489,7 +490,7 @@ impl<'a> Machine<'a> {
             }
             let (x, y) = (self.height(&a), self.height(&b));
             if x.is_none() && y.is_none() {
-                return Ok(false);
+                return Ok(self.rebuilds(&a, &b)? || self.rebuilds(&b, &a)?);
             }
             if x >= y {
                 let next = self.unfold_once(&a)?;
@@ -500,6 +501,41 @@ impl<'a> Machine<'a> {
                 b = self.whnf(&next, false)?;
             }
         }
+    }
+
+    /// Whether `built` puts the fields of `value` together again. For a type
+    /// with one case, induction proves that this gives the value itself. A case
+    /// without fields would say so of a value of any type, so it does not count.
+    fn rebuilds(&mut self, built: &Tm, value: &Tm) -> Result<bool, Fault> {
+        let (Tm::Const(name, types), fields) = built.spine() else {
+            return Ok(false);
+        };
+        let theory = self.theory;
+        let Some(constant) = theory.constants.get(name) else {
+            return Ok(false);
+        };
+        let (mut parts, mut own) = (vec![], &constant.ty);
+        while let Ty::Fun(field, rest) = own {
+            parts.push(field.subst(&lookup(&constant.params, types)));
+            own = rest;
+        }
+        let Ty::Con(of, _) = own else {
+            return Ok(false);
+        };
+        let single = matches!(constant.body, Body::Case(_)) && theory.types[of].cases.len() == 1;
+        if !single || fields.is_empty() || fields.len() != parts.len() {
+            return Ok(false);
+        }
+        for (index, field) in fields.iter().enumerate() {
+            let chosen = Tm::Bound((parts.len() - 1 - index) as u32);
+            let each = parts.iter().rev();
+            let branch = each.fold(chosen, |body, ty| Tm::Lam(ty.clone(), Arc::new(body)));
+            let taken = split(of, types, parts[index].clone(), value.clone(), vec![branch]);
+            if !self.same(field, &taken)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn all_same(&mut self, xs: &[Arc<Tm>], ys: &[Arc<Tm>]) -> Result<bool, Fault> {

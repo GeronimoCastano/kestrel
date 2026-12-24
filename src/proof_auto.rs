@@ -458,11 +458,10 @@ impl Kernel<'_> {
             // The other answer is known to be wrong here.
             if known(&holds[1 - index]) {
                 script = vec![];
-                proofs.push(self.closes(&Prop::False, &{
-                    let mut ctx = ctx.clone();
-                    ctx.hyps.push((name.clone(), holds[index].clone()));
-                    ctx
-                }));
+                let mut wrong = ctx.clone();
+                wrong.hyps.push((name.clone(), holds[index].clone()));
+                let proof = self.closes(&Prop::False, &wrong);
+                proofs.push(proof.or_else(|_| self.by_arithmetic(&Prop::False, &wrong, false)));
                 continue;
             }
             let mut side = ctx.clone();

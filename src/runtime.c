@@ -293,6 +293,10 @@ static uint64_t k_nat_rem(uint64_t a, uint64_t b, KLocation loc) {
     if (b == 0) k_trap(loc, "Nat remainder by zero");
     return a % b;
 }
+static __attribute__((unused)) int64_t k_nat_to_int(uint64_t value, KLocation loc) {
+    if (value > INT64_MAX) k_trap(loc, "Nat too large for an Int");
+    return (int64_t)value;
+}
 /* Integer helpers for Int methods (REVIEW2 section 4). */
 static __attribute__((unused)) int64_t k_int_gcd(int64_t a, int64_t b, KLocation loc) {
     if (a == INT64_MIN || b == INT64_MIN) k_trap(loc, "Int gcd overflow");

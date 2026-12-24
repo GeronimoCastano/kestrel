@@ -718,7 +718,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
                     self.term(arg, depth + 1)?;
                 }
                 let arithmetic = matches!(term, Term::Ctor { ty, case, .. } if ty == "Nat" && case == "Succ")
-                    || matches!(term, Term::Op(op, _) if matches!(op.as_str(), "+" | "-" | "*"));
+                    || matches!(term, Term::Op(op, _) if matches!(op.as_str(), "+" | "-" | "*" | AS_INT));
                 // In a proof Int is the integers and Nat the naturals, so only a Nat
                 // subtraction below zero can fail (REVIEW 2.8).
                 let mathematical = !self.kernel.runtime_bounds.get();
@@ -738,7 +738,8 @@ impl<'a, 'p> Verifier<'a, 'p> {
                     let Some(allowed) = machine(&ty) else {
                         return self.error(term);
                     };
-                    if actual.0 < allowed.0 || (!mathematical && actual.1 > allowed.1) {
+                    let low = actual.0 >= allowed.0 || mathematical && self.leaves_some(term);
+                    if !low || (!mathematical && actual.1 > allowed.1) {
                         return self.error(term);
                     }
                 }
@@ -1022,6 +1023,18 @@ impl<'a, 'p> Verifier<'a, 'p> {
             }
             _ => true,
         }
+    }
+
+    /// Whether the facts say that `a - b` takes no more than there is.
+    fn leaves_some(&self, difference: &Term) -> bool {
+        let Term::Op(op, args) = difference else {
+            return false;
+        };
+        let [a, b] = args.as_slice() else {
+            return false;
+        };
+        let enough = Prop::Holds(Term::Op("<=".into(), vec![b.clone(), a.clone()]));
+        op == "-" && linear::follows(&enough, &self.facts, &self.ctx, self.kernel)
     }
 
     /// Whether a fact says that this number is not zero.

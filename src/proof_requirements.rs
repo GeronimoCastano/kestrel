@@ -182,7 +182,13 @@ impl Kernel<'_> {
                 "Pass one term per theorem parameter.",
             );
         }
-        self.check_bounds(&constraints, &variables, &holes, &scope, requirement.span)?;
+        self.check_bounds(
+            &constraints,
+            &variables,
+            &mut holes,
+            &scope,
+            requirement.span,
+        )?;
         if let Some(error) = dispatch_override_error(
             &theorem.dispatches,
             &self.checked.environment.definitions,
@@ -299,7 +305,7 @@ impl Kernel<'_> {
             Term::Int(n) if let Some(n) = n.to_i64() => Contract::Int(n),
             Term::Bool(b) => Contract::Bool(*b),
             Term::Call { function, args, .. } => Contract::Call(
-                function.clone(),
+                function.id.clone(),
                 args.iter()
                     .map(|t| self.contract_term(t, span))
                     .collect::<Found<_>>()?,

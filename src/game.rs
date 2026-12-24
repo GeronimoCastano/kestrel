@@ -10,7 +10,7 @@
 //! dependencies beyond the ones the compiler already uses.
 use crate::{
     diagnostic::{Diagnostic, Severity},
-    modules::check_source,
+    modules::{ModuleCheck, PROJECT_FILE, check_source, check_text},
     proof::{ProofGoal, goals_at},
     source::{SourceFile, Span},
 };
@@ -61,6 +61,8 @@ pub struct Level {
     pub starter: String,
     /// The committed model proof between the markers.
     pub solution: String,
+    /// The game's folder, from which its imports are found.
+    root: PathBuf,
     /// Length of the `theory.kes` prefix inside `source`.
     theory_len: usize,
     proof_start: usize,
@@ -183,6 +185,7 @@ pub fn load_game(dir: &Path) -> Result<Game, String> {
                 source,
                 starter,
                 solution,
+                root: dir.to_path_buf(),
                 theory_len: shift,
                 proof_start: shift + local_start,
                 proof_end: shift + local_end,
@@ -242,11 +245,14 @@ pub fn check_submission_at(level: &Level, script: &str, cursor: Option<usize>) -
     source.push_str(&level.source[..level.proof_start]);
     source.push_str(script);
     source.push_str(&level.source[level.proof_end..]);
-    let module = check_source(level.file.clone(), source);
+    let (module, imports_ok) = check_level(level, source);
     let script_end = level.proof_start + script.len();
 
     let mut errors = Vec::new();
-    let mut failed = false;
+    let mut failed = !imports_ok;
+    if failed {
+        errors.push("A file that this level imports has errors.".into());
+    }
     for diagnostic in &module.checked.diagnostics {
         if diagnostic.severity != Severity::Error {
             continue;
@@ -278,6 +284,25 @@ pub fn check_submission_at(level: &Level, script: &str, cursor: Option<usize>) -
         sorry,
         error: report.error,
     }
+}
+
+/// Checks a level's text, and says whether every file it imports is free of
+/// errors. A game with a project file may import its own modules and the
+/// packages it depends on; any other game sees the standard library only.
+fn check_level(level: &Level, source: String) -> (ModuleCheck, bool) {
+    if level.root.join(PROJECT_FILE).is_file() {
+        let checked = check_text(level.root.join(&level.file), &level.root, source.clone());
+        if let Ok(mut project) = checked
+            && let Some(entry) = project
+                .modules
+                .iter()
+                .position(|module| module.parsed.source.text == source)
+        {
+            let module = project.modules.swap_remove(entry);
+            return (module, project.is_ok());
+        }
+    }
+    (check_source(level.file.clone(), source), true)
 }
 
 /// Whether a submitted script calls `sorry` itself. Theory axioms are trusted
@@ -798,6 +823,20 @@ pub fn run(port: u16, root: &Path) -> Result<(), String> {
     );
     println!("Kestrel game: http://127.0.0.1:{port}");
     let games = Arc::new(games);
+    // The first level that imports a library proves that library, which can take
+    // a while. Starting now keeps the first player from waiting for it.
+    let early = Arc::clone(&games);
+    let _ = thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(move || {
+            for game in early.iter() {
+                if game.dir.join(PROJECT_FILE).is_file()
+                    && let Some(level) = game.worlds.iter().flat_map(|w| &w.levels).next()
+                {
+                    check_submission(level, &level.solution);
+                }
+            }
+        });
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {

@@ -1878,6 +1878,7 @@ impl Emitter<'_> {
                         let Ty::Record(id) = ty else { unreachable!() };
                         format!("k_checked_cuint64ToInt_{id}({})", args[0])
                     }
+                    "toInt" if *input == Ty::Nat => format!("k_nat_to_int({}, {at})", args[0]),
                     "toInt" => format!("((int64_t)({}))", args[0]),
                     // A JSON number that a decode already proved in range becomes a Nat.
                     "json.natOfInt" | "json.natOfDouble" => format!("((uint64_t)({}))", args[0]),

@@ -21,7 +21,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.collections` | `List`, `Array`, `Map`, `Set`, and the functions that build them. | [documented](collections.md) |
 | `std.memory` | Allocation and the pool behind arrays and strings. | [documented](memory.md) |
 | `std.func` | Function helpers such as `identity`. | [documented](func.md) |
-| `std.algebra` | Traits for algebraic structures: `Group`, `Ring`, `CommutativeRing`, `OrderedField`. | [documented](algebra.md) |
+| `std.algebra` | Traits for algebraic structures: `Group`, `Ring`, `CommutativeRing`, `Field`, `OrderedField`, `VectorSpace`. | [documented](algebra.md) |
 | `std.graph` | Graphs and digraphs: traversals, shortest paths, components, cycles. | [documented](graph.md) |
 | `std.list` | Facts about slices, items, sums and joins of a List, for proofs. | [documented](list.md) |
 | `std.nat` | Natural numbers as structural functions, for proofs by induction. | [documented](nat.md) |

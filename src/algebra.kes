@@ -302,6 +302,11 @@ public trait CommutativeRing {
     theorem polyAtom(m : Self) : m = Self.fromInt(1) * m + Self.fromInt(0) by {
         rw [Self.oneTimes, CommutativeRing.addZero]; rfl
     }
+    theorem polyFrom(a b p q x : Self, h : p = q, e : a + x * q = b + x * p) : a = b by {
+        apply CommutativeRing.addCancel(a, b, x * q)
+        rw [e, h]
+        rfl
+    }
     theorem negateIs(m : Self) : -m = Self.fromInt(-1) * m by {
         apply CommutativeRing.addCancel(-m, Self.fromInt(-1) * m, m)
         have p : Self.fromInt(-1) * m + Self.fromInt(1) * m = Self.fromInt(-1 + 1) * m by {
@@ -317,22 +322,130 @@ public trait CommutativeRing {
     }
 }
 
+/// A commutative ring in which every number but 0 has an inverse.
+public trait Field {
+    has CommutativeRing
+    function divide(other : Self) : Self
+    function inverse() : Self
+    theorem oneNotZero() : Self.fromInt(1) != Self.fromInt(0)
+    theorem divideIs(a b : Self) : a / b = a * b.inverse()
+    theorem timesInverse(a : Self, h : a != 0) : a * a.inverse() = 1
+}
+
+/// Vectors, with numbers from the field `K`: they can be added, and `v.scale(x)`
+/// is the vector `v` times the number `x`. `algebra` uses these laws.
+public trait VectorSpace[K : Field] {
+    function add(other : Self) : Self
+    function subtract(other : Self) : Self
+    function negate() : Self
+    function scale(by : K) : Self
+    static function zero() : Self
+    theorem addAssoc(a b c : Self) : a + b + c = a + (b + c)
+    theorem addComm(a b : Self) : a + b = b + a
+    theorem addZero(a : Self) : a + Self.zero() = a
+    theorem addNegate(a : Self) : a + -a = Self.zero()
+    theorem subtractIs(a b : Self) : a - b = a + -b
+    theorem scaleAdd(a b : Self, x : K) : (a + b).scale(x) = a.scale(x) + b.scale(x)
+    theorem addScale(a : Self, x y : K) : a.scale(x + y) = a.scale(x) + a.scale(y)
+    theorem scaleScale(a : Self, x y : K) : a.scale(x).scale(y) = a.scale(x * y)
+    theorem scaleOne(a : Self) : a.scale(K.fromInt(1)) = a
+    theorem addCancel(a b c : Self, h : a + c = b + c) : a = b by {
+        have p : a + c + -c = b + c + -c by { rw [h]; rfl }
+        rw [
+            Self.addAssoc,
+            Self.addNegate,
+            Self.addZero,
+            Self.addAssoc,
+            Self.addNegate,
+            Self.addZero,
+        ] at p
+        exact p
+    }
+    theorem zeroAdd(a : Self) : Self.zero() + a = a by {
+        have p := Self.addComm(Self.zero(), a); rw [p]; exact Self.addZero(a)
+    }
+    theorem scaleZero(x : K) : Self.zero().scale(x) = Self.zero() by {
+        apply VectorSpace.addCancel(Self.zero().scale(x), Self.zero(), Self.zero().scale(x))
+        rw [← Self.scaleAdd]
+        algebra
+    }
+    theorem zeroScale(a : Self) : a.scale(K.fromInt(0)) = Self.zero() by {
+        apply VectorSpace.addCancel(a.scale(K.fromInt(0)), Self.zero(), a.scale(K.fromInt(0)))
+        rw [← Self.addScale]
+        algebra
+    }
+    theorem negateNegate(a : Self) : -(-a) = a by {
+        apply VectorSpace.addCancel(-(-a), a, -a)
+        algebra
+    }
+    theorem negateZero() : -Self.zero() = Self.zero() by {
+        apply VectorSpace.addCancel(-Self.zero(), Self.zero(), Self.zero())
+        algebra
+    }
+    theorem negateAdd(a b : Self) : -(a + b) = -a + -b by {
+        apply VectorSpace.addCancel(-(a + b), -a + -b, a + b)
+        algebra
+    }
+    theorem scaleNegate(a : Self, x : K) : (-a).scale(x) = -a.scale(x) by {
+        apply VectorSpace.addCancel((-a).scale(x), -a.scale(x), a.scale(x))
+        have none : -a + a = Self.zero() by { algebra }
+        rw [← Self.scaleAdd, none, VectorSpace.scaleZero]
+        algebra
+    }
+    theorem negateScale(a : Self, x : K) : a.scale(-x) = -a.scale(x) by {
+        apply VectorSpace.addCancel(a.scale(-x), -a.scale(x), a.scale(x))
+        have none : -x + x = 0 by { algebra }
+        rw [← Self.addScale, none, VectorSpace.zeroScale]
+        algebra
+    }
+    theorem combineAtom(a : Self) : a = a.scale(K.fromInt(1)) + Self.zero() by {
+        rw [Self.scaleOne, Self.addZero]; rfl
+    }
+    theorem combineNegate(a : Self) : -a = a.scale(K.fromInt(-1)) by {
+        have p := VectorSpace.negateScale(a, K.fromInt(1))
+        have one : -K.fromInt(1) = K.fromInt(-1) by { algebra }
+        rw [one, Self.scaleOne] at p
+        symm; exact p
+    }
+    theorem combineLater(r b s : Self) : r + (b + s) = b + (r + s) by { algebra }
+    theorem combineSame(
+        x y : K,
+        a r s : Self,
+    ) : a.scale(x) + r + (a.scale(y) + s) = a.scale(x + y) + (r + s) by { algebra }
+    theorem combineScale(
+        c x : K,
+        a r : Self,
+    ) : (a.scale(x) + r).scale(c) = a.scale(c * x) + r.scale(c) by { algebra }
+    theorem combineGone(x : K, a r : Self, h : x = 0) : a.scale(x) + r = r by {
+        rw [h, VectorSpace.zeroScale, VectorSpace.zeroAdd]; rfl
+    }
+    theorem combineEqual(x y : K, a r : Self, h : x = y) : a.scale(x) + r = a.scale(y) + r by {
+        rw [h]; rfl
+    }
+    theorem combineFrom(
+        u v p q : Self,
+        x : K,
+        h : p = q,
+        e : u + q.scale(x) = v + p.scale(x),
+    ) : u = v by {
+        apply VectorSpace.addCancel(u, v, q.scale(x))
+        rw [e, h]
+        rfl
+    }
+}
+
 /// A commutative ring with division and an order that fits it, such as `Real`.
 /// A type that proves these laws can use `arith`. `a <= b` stands for
 /// `a.atMost(b)`, and `a < b` for `not b.atMost(a)`.
 public trait OrderedField {
-    has CommutativeRing
+    has Field
     function atMost(other : Self) : Prop
-    function divide(other : Self) : Self
-    function inverse() : Self
     function abs() : Self
     theorem atMostTrans(a b c : Self, h : a <= b, i : b <= c) : a <= c
     theorem atMostTotal(a b : Self) : a <= b or b <= a
     theorem atMostBoth(a b : Self, h : a <= b, i : b <= a) : a = b
     theorem addAtMost(a b c : Self, h : a <= b) : a + c <= b + c
     theorem timesNonnegative(a b : Self, h : 0 <= a, i : 0 <= b) : 0 <= a * b
-    theorem divideIs(a b : Self) : a / b = a * b.inverse()
-    theorem timesInverse(a : Self, h : a != 0) : a * a.inverse() = 1
     theorem fromAtMost(a b : Int, h : a <= b) : Self.fromInt(a) <= Self.fromInt(b)
     theorem fromLess(a b : Int, h : a < b) : Self.fromInt(a) < Self.fromInt(b)
     theorem absSame(a : Self, h : 0 <= a) : a.abs() = a

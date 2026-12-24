@@ -26,8 +26,12 @@ impl Kernel<'_> {
     /// inferred by apply and simp; the surface theorem still takes one object.
     pub(super) fn theorem_matching_params(&self, theorem: &Theorem) -> Vec<(String, Type)> {
         let mut result = vec![];
+        // An assumption such as `forall z : Point, ...` speaks of `z` itself.
+        let mut whole = BTreeSet::new();
+        theorem.statement.free(&mut whole);
         for (name, ty) in &theorem.params {
-            if self.plain_class(ty).is_ok()
+            if !whole.contains(name)
+                && self.plain_class(ty).is_ok()
                 && let Some(value) = self.symbolic_value(name, ty)
             {
                 let mut leaves = BTreeSet::new();

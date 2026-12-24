@@ -22,6 +22,7 @@ struct Piece {
     binders: Vec<(String, Type)>,
 }
 
+#[derive(Clone)]
 pub(super) struct Rule {
     pub theorem: Theorem,
     pub matching_params: Vec<(String, Type)>,
@@ -315,7 +316,9 @@ impl Kernel<'_> {
                 continue;
             }
             let name = crate::lexer::path_name(self.text(path));
-            if let Some(existing) = entries.iter_mut().find(|(n, _, _)| n == &name) {
+            // Only a default rule is replaced: `rw` may use one rule twice.
+            let mut defaults = entries.iter_mut().take(self.simp_theorems.len());
+            if let Some(existing) = defaults.find(|(n, _, _)| n == &name) {
                 existing.1 = reverse;
             } else {
                 entries.push((name, reverse, None));
@@ -354,7 +357,15 @@ impl Kernel<'_> {
                 }
                 theorem
             } else if let Some((_, prop)) = ctx.hyps.iter().rev().find(|(n, _)| n == &name) {
-                source = Source::Fact(prop.clone(), self.held(prop, ctx));
+                // `x ∈ {a}` says that `x = a`.
+                let opened = match prop {
+                    Prop::Mem(..) => self.unfold_head(prop),
+                    _ => prop.clone(),
+                };
+                let proof = self.held(prop, ctx);
+                let proof = self.becomes(proof, prop, &opened, ctx);
+                let prop = &opened;
+                source = Source::Fact(prop.clone(), proof);
                 // A local hypothesis may be quantified: `hIdL : forall a, op(e,a)=a`
                 // turns into one rule per instantiation.
                 quantified_rule(prop, &mut self.fresh).ok_or_else(|| {
@@ -552,6 +563,10 @@ impl Kernel<'_> {
             }
             let key = current.alpha_normalize();
             if !seen.insert(format!("{key:?}")) {
+                // Two rules undo each other, so each one has a single turn.
+                if rules.len() > 1 {
+                    current = self.rewrite_in_turn(goal, ctx, &rules, node.span)?;
+                }
                 break;
             }
             let Some(next) = self.rewrite_first_prop(&current, ctx, &rules, node.span)? else {
@@ -585,6 +600,41 @@ impl Kernel<'_> {
                 "rw did not change the goal.",
                 "Use a rule whose left side occurs in the goal.",
             );
+        }
+        Ok(current)
+    }
+
+    /// Uses the rules in the order they were written, each for as long as it
+    /// changes something new.
+    fn rewrite_in_turn(
+        &mut self,
+        goal: &Prop,
+        ctx: &Context,
+        rules: &[Rule],
+        span: Span,
+    ) -> Found<Prop> {
+        self.record.trace.clear();
+        self.record.frames.clear();
+        self.grown.clear();
+        let mut current = goal.clone();
+        for rule in rules {
+            let mut seen = BTreeSet::new();
+            for _ in 0..256 {
+                if self.reflexive_goal(&current) {
+                    return Ok(current);
+                }
+                seen.insert(format!("{:?}", current.alpha_normalize()));
+                let steps = self.record.trace.len();
+                let one = std::slice::from_ref(rule);
+                let Some(next) = self.rewrite_first_prop(&current, ctx, one, span)? else {
+                    break;
+                };
+                if seen.contains(&format!("{:?}", next.alpha_normalize())) {
+                    self.record.trace.truncate(steps);
+                    break;
+                }
+                current = next;
+            }
         }
         Ok(current)
     }
@@ -996,9 +1046,19 @@ impl Kernel<'_> {
         span: Span,
     ) -> Found<Option<Term>> {
         let normal = self.reducer().nf(term);
-        if self.grown.contains(&normal) {
-            return Ok(None);
-        }
+        // A rule leaves what it wrote alone. The other rules may change that.
+        let written = self.grown.iter().filter(|(_, term)| *term == normal);
+        let done = |rule: &Rule| {
+            let mut own = written.clone().map(|(by, _)| by);
+            own.any(|by| (&by.left, &by.right) == (&rule.left, &rule.right))
+        };
+        let others;
+        let rules = if rules.iter().any(done) {
+            others = rules.iter().filter(|rule| !done(rule)).cloned();
+            &others.collect::<Vec<_>>()[..]
+        } else {
+            rules
+        };
         for rule in rules {
             if rule.iff.is_some() {
                 continue;
@@ -1044,7 +1104,7 @@ impl Kernel<'_> {
                 // The x that the rule wrote stays.
                 let written = self.reducer().nf(&next);
                 if written != normal && holds_term(&written, &normal) {
-                    self.grown.push(written);
+                    self.grown.push((rule.clone(), written));
                 }
                 if rule.theorem.trusted_smt {
                     self.smt_trusted.set(true);

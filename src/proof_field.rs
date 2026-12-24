@@ -14,7 +14,8 @@ use crate::kernel::{
 };
 
 const RING: &str = "CommutativeRing";
-const FIELD: &str = "OrderedField";
+const FIELD: &str = "Field";
+const ORDERED: &str = "OrderedField";
 /// Rows that one elimination may hold.
 const ROWS: usize = 700;
 
@@ -70,8 +71,8 @@ impl Numbers {
     fn ordered(&self, claim: &Tm) -> Option<(Tm, Tm, bool)> {
         let [order, ..] = self.order.as_ref()?;
         let sides = |claim: &Tm| {
-            let (head, args) = claim.spine();
-            (head == order && args.len() == 2).then(|| ((*args[0]).clone(), (*args[1]).clone()))
+            let (head, args) = self.spine(claim);
+            (head == *order && args.len() == 2).then(|| ((*args[0]).clone(), (*args[1]).clone()))
         };
         if let Some((a, b)) = sides(claim) {
             return Some((a, b, false));
@@ -109,6 +110,203 @@ pub(super) fn same_number(theory: &Theory, of: &Numbers, a: &Tm, b: &Tm) -> Opti
     let (p, x) = of.normal(theory, &mut atoms, &vec![], a).ok()?;
     let (q, y) = of.normal(theory, &mut atoms, &vec![], b).ok()?;
     (p == q).then(|| trans(&of.ty, a, x.proof, symm(&of.ty, b, y.proof)))
+}
+
+/// The most equations a search for multipliers makes, and their largest degree.
+const EQUATIONS: usize = 40;
+const DEGREE: usize = 6;
+
+/// A polynomial that is zero, as a sum of multiples of the given equations.
+#[derive(Clone, Default)]
+struct Multiple {
+    value: Polynomial,
+    from: BTreeMap<usize, Polynomial>,
+}
+
+impl Multiple {
+    /// The largest product and its number. A constant has the empty product.
+    fn lead(&self) -> Option<(Product, i128)> {
+        let terms = self.value.terms.iter().map(|(m, c)| (m.clone(), *c));
+        let constant = (self.value.constant != 0).then(|| (vec![], self.value.constant));
+        let all = terms.chain(constant);
+        all.max_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+    }
+
+    /// `self + by * product * other`.
+    fn plus(&self, by: i128, product: &Product, other: &Self) -> Option<Self> {
+        let mut factor = Polynomial::default();
+        if product.is_empty() {
+            factor.constant = by;
+        } else {
+            factor.terms.insert(product.clone(), by);
+        }
+        let mut out = Self {
+            value: self.value.plus(1, &factor.by(&other.value)?)?,
+            from: self.from.clone(),
+        };
+        for (fact, value) in &other.from {
+            let now = out.from.remove(fact).unwrap_or_default();
+            out.from.insert(*fact, now.plus(1, &factor.by(value)?)?);
+        }
+        Some(out)
+    }
+
+    /// Takes away multiples of these while the largest product allows it.
+    fn reduced(mut self, by: &[Self]) -> Option<Self> {
+        for _ in 0..200 {
+            let Some((lead, c)) = self.lead() else {
+                return Some(self);
+            };
+            let step = by.iter().find_map(|other| {
+                let (own, d) = other.lead()?;
+                let rest = without(&lead, &own).filter(|_| c % d == 0)?;
+                Some((other, rest, -(c / d)))
+            });
+            let Some((other, rest, times)) = step else {
+                return Some(self);
+            };
+            self = self.plus(times, &rest, other)?;
+        }
+        None
+    }
+}
+
+/// A product without the factors of another one, if it has them all.
+fn without(product: &Product, factors: &Product) -> Option<Product> {
+    let mut rest = product.clone();
+    for factor in factors {
+        rest.remove(rest.iter().position(|own| own == factor)?);
+    }
+    Some(rest)
+}
+
+/// `a = b` as a sum of multiples of known equations. The numbers need no order.
+pub(super) fn from_equations(
+    theory: &Theory,
+    of: &Numbers,
+    facts: &[(Tm, Pf)],
+    a: &Tm,
+    b: &Tm,
+) -> Option<Pf> {
+    let mut given = vec![];
+    for (claim, proof) in facts {
+        if let certify::View::Eq(ty, p, q) = certify::view(theory, claim)
+            && ty == of.ty
+        {
+            given.push((p, q, proof.clone()));
+        }
+    }
+    let mut ring = Ring {
+        theory,
+        of,
+        atoms: vec![],
+        known: vec![],
+    };
+    let mut difference = |p: &Tm, q: &Tm| {
+        let (p, q) = (ring.normal(p).ok()?.0, ring.normal(q).ok()?.0);
+        p.plus(-1, &q)
+    };
+    let goal = Multiple {
+        value: difference(a, b)?,
+        from: BTreeMap::new(),
+    };
+    let mut known = vec![];
+    for (p, q, _) in &given {
+        known.push(difference(p, q)?);
+    }
+    // In a field, `a * (1 / a)` is one where a fact says that `a` is not zero.
+    if let Some([_, inverse]) = &of.division {
+        for atom in ring.atoms.clone() {
+            let (head, args) = of.spine(&atom);
+            if head != *inverse || args.len() != 1 {
+                continue;
+            }
+            let below = (*args[0]).clone();
+            let zero = Tm::eq(of.ty.clone(), below.clone(), of.number(0));
+            let nonzero = not(zero);
+            let Some((_, proof)) = facts.iter().find(|(f, _)| theory.converts(f, &nonzero)) else {
+                continue;
+            };
+            let proof = super::rules::compute(nonzero, proof.clone());
+            let proof = apply(of.law_at("timesInverse", [below.clone()]), [proof]);
+            let (p, q) = (of.times(below, atom.clone()), of.number(1));
+            let (x, y) = (ring.normal(&p).ok()?.0, ring.normal(&q).ok()?.0);
+            known.push(x.plus(-1, &y)?);
+            given.push((p, q, proof));
+        }
+    }
+    let mut basis: Vec<Multiple> = vec![];
+    let one = Polynomial {
+        constant: 1,
+        ..Polynomial::default()
+    };
+    let mut todo = std::collections::VecDeque::new();
+    for (index, value) in known.into_iter().enumerate() {
+        let from = BTreeMap::from([(index, one.clone())]);
+        todo.push_back(Multiple { value, from });
+    }
+    let found = loop {
+        let left = goal.clone().reduced(&basis)?;
+        if left.value == Polynomial::default() {
+            break left;
+        }
+        // One more consequence of the equations: a new one that still says
+        // something, and what it and each earlier one leave when their largest
+        // products cancel.
+        let next = loop {
+            let next = todo.pop_front()?.reduced(&basis)?;
+            if next.value != Polynomial::default() {
+                break next;
+            }
+        };
+        if basis.len() >= EQUATIONS {
+            return None;
+        }
+        let (lead, c) = next.lead()?;
+        for other in &basis {
+            let (own, d) = other.lead()?;
+            let shared = lead.iter().fold(own.clone(), |mut left, factor| {
+                if let Some(place) = left.iter().position(|one| one == factor) {
+                    left.remove(place);
+                }
+                left
+            });
+            let mut whole = [&lead[..], &shared[..]].concat();
+            whole.sort_unstable();
+            if whole.len() > DEGREE || whole.len() == lead.len() + own.len() {
+                continue;
+            }
+            let by = gcd(c, d).max(1);
+            let start = Multiple::default().plus(d / by, &without(&whole, &lead)?, &next);
+            let both = start.and_then(|p| p.plus(-(c / by), &without(&whole, &own)?, other));
+            todo.extend(both);
+        }
+        basis.push(next);
+    };
+    // The goal minus these multiples is nothing, so the multiples are the goal.
+    let mut steps = vec![];
+    let (mut left, mut right) = (a.clone(), b.clone());
+    for (index, weight) in &found.from {
+        let weight = Polynomial::default().plus(-1, weight)?;
+        if weight == Polynomial::default() {
+            continue;
+        }
+        let (p, q, proof) = &given[*index];
+        let by = ring.written(&weight);
+        let values = [
+            left.clone(),
+            right.clone(),
+            p.clone(),
+            q.clone(),
+            by.clone(),
+        ];
+        steps.push((of.law_at("polyFrom", values), proof.clone()));
+        left = of.plus(left, of.times(by.clone(), q.clone()));
+        right = of.plus(right, of.times(by, p.clone()));
+    }
+    let last = same_number(theory, of, &left, &right)?;
+    let steps = steps.into_iter().rev();
+    Some(steps.fold(last, |inner, (law, fact)| apply(law, [fact, inner])))
 }
 
 impl Search<'_> {
@@ -211,12 +409,14 @@ impl Search<'_> {
             self.own_facts(state, index);
             let facts = &state.numbers[&index];
             let mut zeros = facts.zeros.clone();
+            self.cleared(index, facts, &mut zeros);
             self.multiplied(state, index, &facts.zeros, true, &mut zeros);
             if let Some(done) = self.combine(state, index, &facts.rows, &zeros) {
                 return Some(done);
             }
             if products && facts.monomials().next().is_some() {
                 let mut zeros = facts.zeros.clone();
+                self.cleared(index, facts, &mut zeros);
                 self.multiplied(state, index, &facts.zeros, false, &mut zeros);
                 if let Some(done) = self.combine(state, index, &facts.rows, &zeros) {
                     return Some(done);
@@ -234,7 +434,7 @@ impl Search<'_> {
     fn move_integers(&self, state: &mut State, index: usize) {
         let of = self.of(index);
         let from = of.from.clone().expect("these numbers have the integers");
-        let uses = |atom: &Tm| atom.spine().0 == &from;
+        let uses = |atom: &Tm| of.spine(atom).0 == from;
         let any = |state: &State| state.numbers[&index].atoms.iter().any(uses);
         if !any(state) {
             return;
@@ -285,16 +485,17 @@ impl Search<'_> {
             if state.numbers[&index].signed.contains(&place) {
                 continue;
             }
-            let (head, args) = atom.spine();
-            let [_, _, inverse, size] = of.order.as_ref().expect("checked by the caller");
-            if Some(head) == of.from.as_ref() && args.len() == 1 {
+            let (head, args) = of.spine(&atom);
+            let [_, size] = of.order.as_ref().expect("checked by the caller");
+            let [_, inverse] = of.division.as_ref().expect("a field divides");
+            if Some(&head) == of.from.as_ref() && args.len() == 1 {
                 let inner = self.theory.expose(&args[0], &super::ring::KEPT);
                 if matches!(inner.spine().0, Tm::Const(name, _) if &**name == "Int.ofNat") {
                     let values = [number(0), (*args[0]).clone()];
                     let proof = apply(of.law_at("fromAtMost", values), [Pf::Same(truth(true))]);
                     self.add_row(state, index, atom.clone(), proof, false);
                 }
-            } else if head == inverse && args.len() == 1 {
+            } else if head == *inverse && args.len() == 1 {
                 let below = (*args[0]).clone();
                 let Some((proof, positive)) = self.nonzero(state, index, &below) else {
                     // What is under it may hold a size, which has facts of its own.
@@ -316,7 +517,7 @@ impl Search<'_> {
                     let proof = apply(of.law_at("inversePositive", [below]), [positive]);
                     self.add_row(state, index, atom.clone(), proof, true);
                 }
-            } else if head == size && args.len() == 1 {
+            } else if head == *size && args.len() == 1 {
                 let inner = (*args[0]).clone();
                 let negated = Tm::app(of.neg.clone(), [inner.clone()]);
                 for (law, low) in [("absAbove", inner.clone()), ("absBelow", negated)] {
@@ -395,6 +596,61 @@ impl Search<'_> {
         Some((found?, None))
     }
 
+    /// What takes `1 / n` out of each product, for a number `n` such as 8: the
+    /// equation `n * (1 / n) = 1` times the rest of the product.
+    fn cleared(&self, index: usize, facts: &Facts, out: &mut Vec<Fact>) {
+        let ring = Ring {
+            theory: self.theory,
+            of: self.of(index),
+            atoms: facts.atoms.clone(),
+            known: vec![],
+        };
+        let numerals = facts.zeros.iter().filter_map(|zero| {
+            let mut terms = zero.value.terms.keys();
+            let (Some(product), None) = (terms.next(), terms.next()) else {
+                return None;
+            };
+            let [atom] = product.as_slice() else {
+                return None;
+            };
+            (zero.value.constant != 0).then_some((*atom, zero))
+        });
+        let numerals = numerals.collect::<BTreeMap<_, _>>();
+        let mut left = facts.monomials().cloned().collect::<Vec<_>>();
+        let mut done = BTreeSet::new();
+        while let Some(product) = left.pop() {
+            let found = product.iter().enumerate();
+            let mut found = found.filter_map(|(i, atom)| Some((i, *numerals.get(atom)?)));
+            let Some((place, zero)) = found.next_back().filter(|_| product.len() > 1) else {
+                continue;
+            };
+            if done.len() == 300 || !done.insert(product.clone()) {
+                continue;
+            }
+            let mut rest = product;
+            rest.remove(place);
+            let one = Polynomial {
+                terms: BTreeMap::from([(rest.clone(), 1)]),
+                constant: 0,
+            };
+            if let Some(value) = one.by(&zero.value) {
+                out.push(self.times_zero(index, ring.product(&rest), value, zero));
+            }
+            left.push(rest);
+        }
+    }
+
+    /// `by * zero = 0`, whose normal form is `value`.
+    fn times_zero(&self, index: usize, by: Tm, value: Polynomial, zero: &Fact) -> Fact {
+        let of = self.of(index);
+        let law = of.law_at("timesZero", [by.clone(), zero.term.clone()]);
+        Fact {
+            value,
+            proof: apply(law, [zero.proof.clone()]),
+            term: of.times(by, zero.term.clone()),
+        }
+    }
+
     /// Equations times what their denominators, or all products, ask for.
     fn multiplied(
         &self,
@@ -405,8 +661,8 @@ impl Search<'_> {
         out: &mut Vec<Fact>,
     ) {
         let (of, facts) = (self.of(index), &state.numbers[&index]);
-        let [_, _, inverse, _] = of.order.as_ref().expect("a field divides");
-        let under = |atom: usize| facts.atoms[atom].spine().0 == inverse;
+        let [_, inverse] = of.division.as_ref().expect("a field divides");
+        let under = |atom: usize| of.spine(&facts.atoms[atom]).0 == *inverse;
         let mut factors = BTreeSet::new();
         for product in facts.monomials() {
             if product.len() > 5 {
@@ -446,14 +702,7 @@ impl Search<'_> {
                 if value.terms.keys().any(|m| m.len() > 7) {
                     continue;
                 }
-                out.push(Fact {
-                    value,
-                    proof: apply(
-                        of.law_at("timesZero", [by.clone(), zero.term.clone()]),
-                        [zero.proof.clone()],
-                    ),
-                    term: of.times(by, zero.term.clone()),
-                });
+                out.push(self.times_zero(index, by, value, zero));
             }
         }
     }
@@ -525,8 +774,7 @@ impl Search<'_> {
     pub(super) fn split_size(&self, state: &mut State, products: bool) -> bool {
         for index in 0..self.numbers.len() {
             let of = self.of(index);
-            let (Some(facts), Some([_, _, _, size])) = (state.numbers.get_mut(&index), &of.order)
-            else {
+            let (Some(facts), Some([_, size])) = (state.numbers.get_mut(&index), &of.order) else {
                 continue;
             };
             let rows = facts.rows.iter().enumerate();
@@ -538,13 +786,14 @@ impl Search<'_> {
             let equal = facts.zeros.iter().flat_map(|zero| zero.value.terms.iter());
             let used = below.chain(equal).filter(|(m, _)| products || m.len() == 1);
             let mut used = used.flat_map(|(m, _)| m.iter().copied());
-            let next = used.find(|a| !facts.sized.contains(a) && facts.atoms[*a].spine().0 == size);
+            let next =
+                used.find(|a| !facts.sized.contains(a) && of.spine(&facts.atoms[*a]).0 == *size);
             let Some(place) = next else {
                 continue;
             };
             facts.sized.insert(place);
             let atom = facts.atoms[place].clone();
-            let inner = (*atom.spine().1[0]).clone();
+            let inner = (*of.spine(&atom).1[0]).clone();
             let same = |to: Tm| Tm::eq(of.ty.clone(), atom.clone(), to);
             let negated = Tm::app(of.neg.clone(), [inner.clone()]);
             let sides = (same(inner.clone()), same(negated));
@@ -822,8 +1071,8 @@ fn strongest(lines: Vec<Line>) -> Vec<Line> {
 }
 
 impl Kernel<'_> {
-    /// The types of numbers that these claims are about.
-    pub(super) fn numbers(&mut self, claims: &[&Tm], ctx: &Context) -> Vec<(Numbers, Type)> {
+    /// The types here that have traits, with those traits.
+    pub(super) fn types_with_traits(&self, ctx: &Context) -> Vec<(Type, Vec<Type>)> {
         let definitions = &self.checked.environment.definitions;
         let mut types = vec![];
         for (owner, bounds) in &ctx.scope.bounds {
@@ -837,34 +1086,78 @@ impl Kernel<'_> {
                 types.push((Type::named(id), definition.traits.clone()));
             }
         }
+        // `Complex[Real]`, where something here has that type.
+        for (_, _, ty) in &ctx.scope.terms {
+            ty.any(&mut |part| {
+                let generic = matches!(part, Type::Named(_, args) if !args.is_empty());
+                if generic && !types.iter().any(|(known, _)| known == part) {
+                    types.push((part.clone(), self.bounds_here(part, ctx)));
+                }
+                false
+            });
+        }
+        types
+    }
+
+    /// The types of numbers that these claims are about.
+    pub(super) fn numbers(&mut self, claims: &[&Tm], ctx: &Context) -> Vec<(Numbers, Type)> {
         let mut found = vec![];
-        for (ty, bounds) in types {
+        for (ty, bounds) in self.types_with_traits(ctx) {
             let traits = self.all_traits(&bounds);
             let has = |name: &str| traits.iter().any(|(id, _)| standard(id, name));
             if !has(RING) {
                 continue;
             }
-            let field = has(FIELD);
-            if let Some(numbers) = self.numbers_at(&ty, &bounds, field, claims, ctx) {
+            let kind = [has(FIELD), has(ORDERED)];
+            let Ok(here) = self.type_here(&ty) else {
+                continue;
+            };
+            let theory = self.theory();
+            if !claims.iter().any(|claim| mentions(theory, claim, &here)) {
+                continue;
+            }
+            if let Some(numbers) = self.numbers_at(&ty, &bounds, kind, ctx) {
                 found.push((numbers, ty));
             }
         }
         found
     }
 
-    fn numbers_at(
+    /// The arithmetic of one type of numbers.
+    pub(super) fn numbers_of_type(&mut self, ty: &Type, ctx: &Context) -> Option<Numbers> {
+        let bounds = self.bounds_here(ty, ctx);
+        let traits = self.all_traits(&bounds);
+        let has = |name: &str| traits.iter().any(|(id, _)| standard(id, name));
+        let kind = [has(FIELD), has(ORDERED)];
+        has(RING).then(|| self.numbers_at(ty, &bounds, kind, ctx))?
+    }
+
+    /// The traits that a type variable or a class declares.
+    fn bounds_here(&self, ty: &Type, ctx: &Context) -> Vec<Type> {
+        let definitions = &self.checked.environment.definitions;
+        if let Some((id, args)) = Self::class_type(ty)
+            && let Some(own) = definitions.get(id)
+        {
+            let given = own.parameters.iter().cloned().zip(args.iter().cloned());
+            let given = given.collect();
+            let traits = own.traits.iter();
+            return traits.map(|ty| ty.replace_parameters(&given)).collect();
+        }
+        match ty {
+            Type::Parameter(owner) | Type::Rigid(owner) => {
+                ctx.scope.bounds.get(owner).cloned().unwrap_or_default()
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The methods that the traits of a type give it, as functions.
+    pub(super) fn methods_at(
         &mut self,
         ty: &Type,
         bounds: &[Type],
-        field: bool,
-        claims: &[&Tm],
         ctx: &Context,
-    ) -> Option<Numbers> {
-        let kernel_type = self.type_here(ty).ok()?;
-        let theory = self.theory();
-        if !claims.iter().any(|c| mentions(theory, c, &kernel_type)) {
-            return None;
-        }
+    ) -> BTreeMap<String, Tm> {
         let own = BTreeMap::from([("Self".to_owned(), bounds.to_vec())]);
         let mut methods = BTreeMap::new();
         for operation in self.bounded_operations(&own) {
@@ -875,22 +1168,34 @@ impl Kernel<'_> {
                 methods.insert(operation.method, plain(&value));
             }
         }
+        methods
+    }
+
+    fn numbers_at(
+        &mut self,
+        ty: &Type,
+        bounds: &[Type],
+        [field, ordered]: [bool; 2],
+        ctx: &Context,
+    ) -> Option<Numbers> {
+        let kernel_type = self.type_here(ty).ok()?;
+        let mut methods = self.methods_at(ty, bounds, ctx);
         let mut take = |name: &str| methods.remove(name);
         let (add, sub) = (take("add")?, take("subtract")?);
         let (mul, neg) = (take("multiply")?, take("negate")?);
         let (power, from) = (take("power"), take(EMBED)?);
-        let order = match field {
-            true => Some([
-                take(AT_MOST)?,
-                take("divide")?,
-                take("inverse")?,
-                take("abs")?,
-            ]),
+        let division = match field {
+            true => Some([take("divide")?, take("inverse")?]),
+            false => None,
+        };
+        let order = match ordered {
+            true => Some([take(AT_MOST)?, take("abs")?]),
             false => None,
         };
         let operations = [&add, &sub, &mul, &neg, &from].into_iter();
-        let operations = operations.chain(&power).chain(order.iter().flatten());
-        let keep = operations.filter_map(|t| match t {
+        let operations = operations.chain(&power).chain(division.iter().flatten());
+        let operations = operations.chain(order.iter().flatten());
+        let keep = operations.filter_map(|t| match t.spine().0 {
             Tm::Const(name, _) => Some(name.to_string()),
             _ => None,
         });
@@ -906,27 +1211,28 @@ impl Kernel<'_> {
             neg,
             power,
             from: Some(from),
+            division,
             order,
         })
     }
 
-    /// A proof that may use the laws of these types, with the proof of each.
+    /// A proof that may use laws of these types, with the proof of each. A law
+    /// goes by the name of its type, which comes first, and its own.
     pub(super) fn with_laws(
         &mut self,
-        numbers: &[(Numbers, Type)],
+        used: Vec<(String, BTreeSet<String>, Type)>,
         proof: Pf,
         ctx: &Context,
     ) -> Evidence {
         let mut cited = BTreeSet::new();
         assumptions(&proof, &mut cited);
         let mut proof = proof;
-        for (of, ty) in numbers {
-            let used = of.used.lock().expect("no proof holds this lock").clone();
+        for (tag, laws, ty) in used {
             // The search also reads laws for steps that it gives up.
-            for law in used {
-                let name = of.named(&law);
+            for law in laws {
+                let name = format!("{tag}#{law}");
                 if cited.contains(name.as_str()) {
-                    let (why, claim) = self.law_of(ty, &law, ctx)?;
+                    let (why, claim) = self.law_of(&ty, &law, ctx)?;
                     proof = using_named(&name, claim, why, proof);
                 }
             }
@@ -935,10 +1241,18 @@ impl Kernel<'_> {
     }
 
     /// A law of a type of numbers, about every value, and its proof.
-    fn law_of(&mut self, ty: &Type, law: &str, ctx: &Context) -> Result<(Pf, Tm), String> {
+    pub(super) fn law_of(
+        &mut self,
+        ty: &Type,
+        law: &str,
+        ctx: &Context,
+    ) -> Result<(Pf, Tm), String> {
         let missing = || format!("{ty} has no law `{law}`");
         let class = Self::class_type(ty).map(|(id, _)| id.to_owned());
-        let cached = class.as_ref().map(|id| format!("{id}#{law}"));
+        let mut open = vec![];
+        generic::variables(ty, &mut open);
+        let cached = class.as_ref().filter(|_| open.is_empty());
+        let cached = cached.map(|_| format!("{ty}#{law}"));
         if let Some(name) = &cached
             && let Some(fact) = self.record.theory.fact(name)
         {
@@ -946,13 +1260,7 @@ impl Kernel<'_> {
         }
         let definitions = &self.checked.environment.definitions;
         let own = class.as_ref().and_then(|id| definitions.get(id));
-        let bounds = match (ty, own) {
-            (_, Some(definition)) => definition.traits.clone(),
-            (Type::Parameter(owner) | Type::Rigid(owner), _) => {
-                ctx.scope.bounds.get(owner).cloned().unwrap_or_default()
-            }
-            _ => vec![],
-        };
+        let bounds = self.bounds_here(ty, ctx);
         if let (Type::Parameter(owner) | Type::Rigid(owner), None) = (ty, own) {
             let name = format!("{owner}.{law}");
             if let Some((_, fact)) = ctx.hyps.iter().find(|(n, _)| *n == name).cloned() {
@@ -963,9 +1271,18 @@ impl Kernel<'_> {
         let mut declared = own
             .and_then(|definition| definition.theorems.get(law))
             .cloned();
-        for (id, _) in self.all_traits(&bounds) {
+        let mut from = vec![];
+        let own_law = declared.is_some();
+        if let (Some(definition), Some((_, args))) = (own, Self::class_type(ty)) {
+            let parameters = definition.parameters.iter().cloned();
+            from = parameters.zip(args.iter().cloned()).collect();
+        }
+        for (id, args) in self.all_traits(&bounds) {
             let definition = &self.checked.environment.definitions[&id];
-            declared = declared.or_else(|| definition.theorems.get(law).cloned());
+            if declared.is_none() && definition.theorems.contains_key(law) {
+                declared = definition.theorems.get(law).cloned();
+                from = definition.parameters.iter().cloned().zip(args).collect();
+            }
         }
         let theorem = self.exported.get(&declared.ok_or_else(missing)?);
         let theorem = theorem.ok_or_else(missing)?.theorem.clone();
@@ -975,8 +1292,18 @@ impl Kernel<'_> {
             .set(self.smt_trusted.get() || theorem.trusted_smt);
         let form = match theorem.operations.is_empty() {
             true => theorem,
+            false if own_law => {
+                let mut form = theorem;
+                for (parameter, argument) in &from {
+                    if form.bounds.contains_key(parameter) {
+                        let found = self.at_type(&form, parameter, argument, &ctx.scope);
+                        form = found.ok_or_else(missing)?;
+                    }
+                }
+                form
+            }
             false => self
-                .at_type(&theorem, "Self", ty, &ctx.scope)
+                .at_trait(&theorem, &from, ty, &ctx.scope)
                 .ok_or_else(missing)?,
         };
         let mut inner = ctx.clone();
@@ -985,10 +1312,14 @@ impl Kernel<'_> {
         for (name, ty) in &form.params {
             let here = fresh_binder(name, &mut self.fresh, &BTreeSet::new());
             let value = Term::Var(here.clone());
-            map.insert(name.clone(), value.clone());
+            // An object is known by its fields.
+            let fields = self.symbolic_value(&here, ty);
+            map.insert(name.clone(), fields.unwrap_or_else(|| value.clone()));
             inner.scope.terms.push((here.clone(), value, ty.clone()));
             names.push((here, self.type_here(ty)?));
         }
+        let objects = map.clone();
+        self.add_class_projection_substitutions(&form.params, &objects, &mut map);
         let stated = form.statement.subst_prop(&map, &mut self.fresh);
         let (mut proof, mut claim) = self.instance(&form, &map, Some(&stated), &inner)?;
         for (name, ty) in names.iter().rev() {
@@ -1032,7 +1363,7 @@ fn assumptions(proof: &Pf, out: &mut BTreeSet<String>) {
 }
 
 /// Whether this is the trait of the standard library with this name.
-fn standard(id: &str, name: &str) -> bool {
+pub(super) fn standard(id: &str, name: &str) -> bool {
     id.rsplit('.').next() == Some(name)
 }
 

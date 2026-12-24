@@ -1537,8 +1537,10 @@ pub(super) struct Numbers {
     pub power: Option<Tm>,
     /// Puts an Int in the type. The integers need none.
     pub from: Option<Tm>,
-    /// `a <= b`, `a / b`, `1 / a` and `a.abs()`, in an ordered field.
-    pub order: Option<[Tm; 4]>,
+    /// `a / b` and `1 / a`, in a field.
+    pub division: Option<[Tm; 2]>,
+    /// `a <= b` and `a.abs()`, in an ordered field.
+    pub order: Option<[Tm; 2]>,
     /// The laws that a proof used, by their names in the trait.
     pub used: std::sync::Mutex<std::collections::BTreeSet<String>>,
     /// Pairs of terms already found to compute to different things.
@@ -1561,6 +1563,7 @@ impl Numbers {
             neg: own("Int.neg"),
             power: None,
             from: None,
+            division: None,
             order: None,
             used: Default::default(),
             apart: Default::default(),
@@ -1584,6 +1587,19 @@ impl Numbers {
             apart.insert(pair);
         }
         same
+    }
+
+    /// An operation and its operands. One of `Complex[Real]` starts with the
+    /// operations of `Real`, which belong to the operation.
+    pub fn spine(&self, term: &Tm) -> (Tm, Vec<std::sync::Arc<Tm>>) {
+        let (head, args) = term.spine();
+        let own = matches!(head, Tm::Const(name, _) if self.keep.iter().any(|k| **k == **name));
+        let lead = if own { self.mul.spine().1.len() } else { 0 };
+        if lead == 0 || args.len() < lead {
+            return (head.clone(), args);
+        }
+        let given = args[..lead].iter().map(|a| (**a).clone());
+        (Tm::app(head.clone(), given), args[lead..].to_vec())
     }
 
     fn kept(&self) -> Vec<&str> {
@@ -1648,7 +1664,7 @@ pub(super) struct Equation {
 }
 
 impl Equation {
-    fn same(ty: &Ty, term: Tm) -> Self {
+    pub fn same(ty: &Ty, term: Tm) -> Self {
         Self {
             ty: ty.clone(),
             left: term.clone(),
@@ -1657,7 +1673,7 @@ impl Equation {
         }
     }
     /// The same equation with each side written another way.
-    fn read(self, left: Tm, right: Tm) -> Self {
+    pub fn read(self, left: Tm, right: Tm) -> Self {
         let claim = Tm::eq(self.ty.clone(), left.clone(), right.clone());
         Self {
             ty: self.ty,
@@ -1666,7 +1682,7 @@ impl Equation {
             proof: compute(claim, self.proof),
         }
     }
-    fn then(self, next: Self) -> Self {
+    pub fn then(self, next: Self) -> Self {
         Self {
             proof: trans(&self.ty, &self.left, self.proof, next.proof),
             ty: self.ty,
@@ -1675,7 +1691,7 @@ impl Equation {
         }
     }
     /// The equation inside a larger term.
-    fn inside(self, around: &dyn Fn(Tm) -> Tm) -> Self {
+    pub fn inside(self, around: &dyn Fn(Tm) -> Tm) -> Self {
         let left = around(self.left.clone());
         let claim = Tm::eq(self.ty.clone(), left.clone(), around(v("z%")));
         let within = Tm::lam("z%", self.ty.clone(), &claim);
@@ -2409,10 +2425,10 @@ impl Ring<'_> {
     fn normal_number(&mut self, term: &Tm) -> Normal {
         let of = self.of;
         let shown = self.theory.expose(term, &of.kept());
-        let (head, args) = shown.spine();
+        let (head, args) = of.spine(&shown);
         let arg = |i: usize| (*args[i]).clone();
         let negative = |a: Tm| of.times(of.number(-1), a);
-        let is = |operation: &Tm| head == operation;
+        let is = |operation: &Tm| head == *operation;
         match args.len() {
             2 if is(&of.add) => self.pair(&arg(0), &arg(1), term, true),
             2 if is(&of.mul) => self.pair(&arg(0), &arg(1), term, false),
@@ -2430,8 +2446,8 @@ impl Ring<'_> {
                 Ok((out, first.then(last)))
             }
             1 if of.from.as_ref().is_some_and(is) => self.embedded(&arg(0), term),
-            2 if of.order.as_ref().is_some_and(|[_, divide, ..]| is(divide)) => {
-                let [_, _, inverse, _] = of.order.as_ref().expect("a field divides");
+            2 if of.division.as_ref().is_some_and(|[divide, _]| is(divide)) => {
+                let [_, inverse] = of.division.as_ref().expect("a field divides");
                 let inverse = Tm::app(inverse.clone(), [arg(1)]);
                 let to = of.times(arg(0), inverse.clone());
                 let first = self.law("divideIs", vec![arg(0), arg(1)], term.clone(), to.clone());
@@ -2454,10 +2470,12 @@ impl Ring<'_> {
                     let (out, last) = self.pair(&arg(0), &lower, &to, false)?;
                     Ok((out, first.then(last)))
                 }
-                None => self.power(head, &arg(0), &arg(1), term),
+                None => self.power(&head, &arg(0), &arg(1), term),
             },
             // The facts about a size or an inverse go by how the term starts.
-            1 if of.order.as_ref().is_some_and(|own| own[2..].contains(head)) => {
+            1 if of.division.as_ref().is_some_and(|[_, inverse]| is(inverse))
+                || of.order.as_ref().is_some_and(|[_, size]| is(size)) =>
+            {
                 let (out, found) = self.atom(&shown);
                 let to = found.right.clone();
                 Ok((out, found.read(term.clone(), to)))
@@ -2478,8 +2496,8 @@ impl Ring<'_> {
                 let values = vec![base.clone(), m.clone(), n.clone()];
                 ("powerSum", values, to(base, m), to(base, n))
             }
-            _ => match self.theory.expose(base, &of.kept()).spine() {
-                (times, parts) if *times == of.mul && parts.len() == 2 => {
+            _ => match of.spine(&self.theory.expose(base, &of.kept())) {
+                (times, parts) if times == of.mul && parts.len() == 2 => {
                     let (a, b) = (&*parts[0], &*parts[1]);
                     let values = vec![a.clone(), b.clone(), exponent.clone()];
                     ("powerTimes", values, to(a, exponent), to(b, exponent))

@@ -617,7 +617,7 @@ fn definedness_follows_branches_and_short_circuit_evaluation() {
         "E_PROOF_UNDEFINED",
     );
     refuses(
-        "theorem bad(n : Nat) : n = n or (n - 1) = (n - 1) {Left(rfl)}",
+        "theorem bad(n : Nat) : n = 5 or (n - 1) = (n - 1) by { right; rfl }",
         "E_PROOF_UNDEFINED",
     );
     refuses(
@@ -1270,4 +1270,27 @@ fn override_safety_tracks_inherited_methods_but_not_overloads() {
     good(
         "class ProofBase { new() {}\npublic function value() : Int = 0 }\nclass ProofHidden extends ProofBase { new() {}\npublic function value(n : Int) : Int = n }\ntheorem overloaded(x : ProofBase) : x.value() = 0 { rfl }",
     );
+}
+
+#[test]
+fn facts_at_hand_justify_a_natural_subtraction() {
+    let source = "function f(n : Nat) : Nat = n
+theorem same(n : Nat) : f(n) = n by { rfl }
+";
+    good(&format!(
+        "{source}theorem a(m n : Nat, h : n <= m) : n + (m - n) = m by {{ arith }}
+theorem b(m n : Nat) : n <= m -> f(m - n) = m - n by {{ intro h; exact same(m - n) }}
+theorem c(m n k : Nat, h : n < k, i : k <= m) : f(m - n) = m - n by {{ exact same(m - n) }}
+theorem d(m n : Nat, h : n < f(m)) : f(f(m) - n) = f(m) - n by {{ exact same(f(m) - n) }}
+"
+    ));
+    for claim in [
+        "theorem no(m n : Nat) : f(m - n) = m - n by { exact same(m - n) }",
+        "theorem no(m n : Nat, h : m <= n) : m - n = 0 by { arith }",
+        "theorem no(m n k : Nat, h : n < k, i : m <= k) : f(m - n) = m - n by { exact same(m - n) }",
+        "theorem no(m n : Nat, h : f(n) <= m) : f(f(m) - f(n + 1)) = 0 by { exact same(f(m) - f(n + 1)) }",
+        "theorem no(m n : Nat, h : n <= m or m < 9) : f(m - n) = m - n by { exact same(m - n) }",
+    ] {
+        refuses(&format!("{source}{claim}\n"), "E_PROOF_UNDEFINED");
+    }
 }

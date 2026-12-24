@@ -512,3 +512,49 @@ fn a_quotient_carries_the_axioms_behind_its_laws() {
         assert!(fact.axioms.contains("inhabited"));
     }
 }
+
+#[test]
+fn an_object_is_what_its_fields_make() {
+    let mut t = base();
+    let own = Ty::con("Pair", vec![]);
+    let two = [("Two.a", vec![nat()]), ("Two.b", vec![nat()])];
+    t.declare_data(&[data("Pair", &[("Pair.new", vec![nat(), nat()])])])
+        .unwrap();
+    t.declare_data(&[data("Unit", &[("Unit.new", vec![])])])
+        .unwrap();
+    t.declare_data(&[data("Two", &two)]).unwrap();
+    let field = |of: &str, cases: usize, index: usize, fields: usize| {
+        let names = (0..fields).map(|i| format!("f{i}")).collect::<Vec<_>>();
+        let branch = names
+            .iter()
+            .rev()
+            .fold(Tm::free(&names[index]), |body, name| {
+                Tm::lam(name, nat(), &body)
+            });
+        split(of, &[], nat(), Tm::free("p"), vec![branch; cases])
+    };
+    let (first, second) = (field("Pair", 1, 0, 2), field("Pair", 1, 1, 2));
+    let build = |case: &str, fields: Vec<Tm>| Tm::app(constant(case), fields);
+    let whole = |ty: &Ty, built: Tm| {
+        let claim = Tm::all("p", ty.clone(), &Tm::eq(ty.clone(), built, Tm::free("p")));
+        let proof = Pf::Take("p".into(), ty.clone(), Box::new(Pf::Same(Tm::free("p"))));
+        proves(&t, &claim, &proof)
+    };
+    assert!(whole(
+        &own,
+        build("Pair.new", vec![first.clone(), second.clone()])
+    ));
+    // The fields have to be those of this object, each in its place.
+    assert!(!whole(
+        &own,
+        build("Pair.new", vec![second.clone(), first.clone()])
+    ));
+    assert!(!whole(&own, build("Pair.new", vec![first.clone(), first])));
+    assert!(!whole(&own, build("Pair.new", vec![n(0), second])));
+    // A type with two cases does not say which one a value has.
+    let ty = Ty::con("Two", vec![]);
+    assert!(!whole(&ty, build("Two.a", vec![field("Two", 2, 0, 1)])));
+    // No fields, so nothing ties the case to the value.
+    let ty = Ty::con("Unit", vec![]);
+    assert!(!whole(&ty, build("Unit.new", vec![])));
+}

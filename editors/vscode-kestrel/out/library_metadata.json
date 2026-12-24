@@ -12729,6 +12729,24 @@
       "documentation": ""
     },
     {
+      "name": "Field",
+      "type": true,
+      "module": "std.algebra",
+      "gated": true,
+      "signature": "trait Field",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "VectorSpace",
+      "type": true,
+      "module": "std.algebra",
+      "gated": true,
+      "signature": "trait VectorSpace[K : Field]",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "OrderedField",
       "type": true,
       "module": "std.algebra",
@@ -16915,10 +16933,12 @@
       "path": "std.algebra",
       "names": [
         "CommutativeRing",
+        "Field",
         "Group",
         "Numeric",
         "OrderedField",
         "Ring",
+        "VectorSpace",
         "Z2",
         "Z2Group",
         "sqrt",

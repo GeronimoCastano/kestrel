@@ -48,20 +48,55 @@ The trait asks for these laws: `addAssoc`, `addComm`, `zeroAdd`, `addNegate`,
 `fromTimes`, `powerZero` and `powerNext`. It proves others from them, such as
 `addCancel`, `zeroTimes`, `powerSum` and `powerTimes`.
 
+### `Field`
+
+A `CommutativeRing` with division. Its laws are `oneNotZero`, `divideIs`, which says that
+`a / b` is `a * b.inverse()`, and `timesInverse`, which says that `a * a.inverse()` is 1
+when `a` is not zero. `algebra` divides in such a type:
+
+```kestrel
+import std.algebra.{Field}
+
+theorem back[K : Field](a b : K, h : b != 0) : a / b * b = a by { algebra [h] }
+```
+
+### `VectorSpace[K]`
+
+Vectors, with numbers from the field `K`. `[K : Field, V : VectorSpace[K]]` declares both,
+and a call finds `K` from `V`.
+
+| Member | Meaning |
+|---|---|
+| `add`, `subtract`, `negate` | The operators `+`, `-` and the sign. |
+| `scale(x) : Self` | The vector times the number `x`. |
+| `zero() : Self` | The zero vector. |
+
+The trait asks for these laws: `addAssoc`, `addComm`, `addZero`, `addNegate`,
+`subtractIs`, `scaleAdd`, `addScale`, `scaleScale` and `scaleOne`. It proves others from
+them, such as `addCancel`, `scaleZero`, `zeroScale` and `negateAdd`. A proof names a law by
+the type, as in `V.scaleZero(x)`, and `algebra` proves equations between vectors:
+
+```kestrel
+import std.algebra.{Field, VectorSpace}
+
+theorem twice[K : Field, V : VectorSpace[K]](a b : V, h : a = b) : a + b = a.scale(2) by {
+    algebra [h]
+}
+```
+
 ### `OrderedField`
 
-A `CommutativeRing` with division and an order. A type that proves its laws can
+A `Field` with an order. A type that proves its laws can
 use the tactic `arith`. `Real` in [std.real](real.md) and `Rat` in
 [std.rat](rat.md) are two.
 
 | Member | Meaning |
 |---|---|
 | `atMost(other) : Prop` | `a <= b`. `a < b` means `not b <= a`. |
-| `divide(other)`, `inverse()` | `a / b` is `a * b.inverse()`. |
 | `abs()` | The size of the number. |
 
 Its laws are `atMostTrans`, `atMostTotal`, `atMostBoth`, `addAtMost`,
-`timesNonnegative`, `divideIs`, `timesInverse`, `fromAtMost`, `fromLess`,
+`timesNonnegative`, `fromAtMost`, `fromLess`,
 `absSame` and `absNegate`.
 
 ### `Numeric`

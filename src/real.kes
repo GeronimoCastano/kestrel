@@ -1233,6 +1233,19 @@ public quotient Real = (Int -> Int) by near {
         arith
     }
 
+    theorem oneNotZero() : Real.fromInt(1) != Real.fromInt(0) by {
+        intro e
+        have p := Real.fromLess(0, 1)(
+            by { arith },
+        )
+        rw [e] at p
+        have q := Real.atMostTotal(0, 0)
+        cases q {
+            Left(x) => { exact p(x) }
+            Right(x) => { exact p(x) }
+        }
+    }
+
     theorem absExists(x : Real) : exists y : Real, (0 <= x -> y = x) and (x <= 0 -> y = -x) by {
         byCases h : 0 <= x
         {

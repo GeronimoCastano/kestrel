@@ -39,26 +39,38 @@ enum Introduced {
         Result<crate::kernel::term::Ty, String>,
     ),
     Premise(Result<Tm, String>, Result<Tm, String>),
+    /// `a != b`, a test, read as `not (a = b)`: the goal, then the reading.
+    Test(Result<Tm, String>, Result<Tm, String>),
 }
 
-fn introduced(steps: Vec<Introduced>) -> Result<Build, String> {
-    let mut ready = vec![];
+type Wrap = Box<dyn FnOnce(crate::kernel::Pf) -> Evidence>;
+
+fn introduced(
+    steps: Vec<Introduced>,
+    theory: &std::sync::Arc<crate::kernel::Theory>,
+) -> Result<Build, String> {
+    let mut ready: Vec<Wrap> = vec![];
     for step in steps {
         ready.push(match step {
-            Introduced::Variable(whole, name, ty) => (whole?, Some((name, ty?)), None),
-            Introduced::Premise(whole, premise) => (whole?, None, Some(premise?)),
+            Introduced::Variable(whole, name, ty) => {
+                let (whole, ty) = (whole?, ty?);
+                Box::new(move |proof| Ok(rules::compute(whole, rules::take(&name, ty, proof))))
+            }
+            Introduced::Premise(whole, premise) => {
+                let (whole, premise) = (whole?, premise?);
+                Box::new(move |proof| Ok(rules::compute(whole, certify::suppose(&premise, proof))))
+            }
+            Introduced::Test(whole, reading) => {
+                let (whole, reading) = (whole?, reading?);
+                let theory = theory.clone();
+                Box::new(move |proof| certify::adapt(&theory, proof, &reading, &whole))
+            }
         });
     }
     Ok(Box::new(move |parts| {
         let mut proof = evidence::only(parts)?;
-        for (whole, variable, premise) in ready.into_iter().rev() {
-            if let Some((name, ty)) = variable {
-                proof = rules::take(&name, ty, proof);
-            }
-            if let Some(premise) = premise {
-                proof = certify::suppose(&premise, proof);
-            }
-            proof = rules::compute(whole, proof);
+        for wrap in ready.into_iter().rev() {
+            proof = wrap(proof)?;
         }
         Ok(proof)
     }))
@@ -455,7 +467,20 @@ impl Kernel<'_> {
                 vec![]
             }
             "constructor" => self.tactic_constructor(node, &goal)?,
-            "ext" => self.tactic_ext(node, &goal)?,
+            "ext" if args.is_empty() => self.tactic_ext(node, &goal)?,
+            "ext" => {
+                let names = args.iter().map(|name| self.text(name).to_owned());
+                let names = names.collect::<Vec<_>>();
+                let everywhere = self.at_each_point(node, &goal, names.len())?;
+                let outer = std::mem::replace(&mut self.record.build, Err(String::new()));
+                let inner = self.introduce(node, &names, everywhere, current)?;
+                let rest = std::mem::replace(&mut self.record.build, Err(String::new()));
+                self.record.build = outer.and_then(|outer| {
+                    let rest = rest?;
+                    Ok(Box::new(move |parts| outer(vec![rest(parts)?])) as Build)
+                });
+                vec![inner]
+            }
             "pushNeg" => {
                 let mut goal = goal;
                 // A positive subset goal stays written; a membership is
@@ -660,8 +685,14 @@ impl Kernel<'_> {
         let mut given = names.iter();
         let mut steps = vec![];
         loop {
-            let whole = self.claim(&goal.target, &goal.ctx);
-            let target = self.open_goal(&goal.target, &goal.ctx, node.span)?;
+            let mut whole = self.claim(&goal.target, &goal.ctx);
+            let mut target = self.open_goal(&goal.target, &goal.ctx, node.span)?;
+            if let Some(denied) = denial(&target) {
+                target = denied;
+                let reading = self.claim(&target, &goal.ctx);
+                steps.push(Introduced::Test(whole, reading.clone()));
+                whole = reading;
+            }
             let name = if all {
                 match &target {
                     Prop::Forall { name, .. } => shown(name).to_owned(),
@@ -680,15 +711,23 @@ impl Kernel<'_> {
                     body,
                 } => {
                     let variable = self.new_variable(&name, &goal.ctx, &goal.target, current);
-                    let mut map = BTreeMap::new();
-                    map.insert(bound, Term::Var(variable.clone()));
+                    let ty = self.fixed_type(&ty);
+                    let sort = self.type_here(&ty);
+                    // A proof speaks of an object through its fields.
+                    let object = variable == name && self.plain_class(&ty).is_ok();
+                    let object = object.then(|| self.symbolic_value(&name, &ty)).flatten();
+                    if object.is_some() {
+                        self.bind_class_parameter(&mut goal.ctx.scope, &name, &ty);
+                    } else {
+                        let value = Term::Var(variable.clone());
+                        goal.ctx.scope.bind(&name, value, ty);
+                    }
+                    let value = object.unwrap_or(Term::Var(variable.clone()));
+                    let map = BTreeMap::from([(bound, value)]);
                     let mut fresh = self.fresh;
                     let target = body.subst_prop(&map, &mut fresh);
                     self.fresh = fresh;
-                    let ty = self.fixed_type(&ty);
-                    let sort = self.type_here(&ty);
-                    steps.push(Introduced::Variable(whole, variable.clone(), sort));
-                    goal.ctx.scope.bind(&name, Term::Var(variable), ty);
+                    steps.push(Introduced::Variable(whole, variable, sort));
                     goal.target = target;
                 }
                 // An assumption is a fact from here on, and facts are used up to
@@ -730,7 +769,7 @@ impl Kernel<'_> {
                 break;
             }
         }
-        self.record.build = introduced(steps);
+        self.record.build = introduced(steps, &self.record.theory);
         Ok(goal)
     }
 
@@ -853,7 +892,11 @@ impl Kernel<'_> {
                 &Prop::Eq(a.clone(), b.clone()),
             ),
             Prop::Holds(Term::Bool(value)) => *value,
-            Prop::Holds(_) | Prop::Mem(..) | Prop::Subset { .. } | Prop::Atom(_) => false,
+            Prop::Atom(_) => match self.unfold_head(prop) {
+                Prop::Atom(_) => false,
+                opened => self.closes_simple(&opened),
+            },
+            Prop::Holds(_) | Prop::Mem(..) | Prop::Subset { .. } => false,
             Prop::And(a, b) => self.closes_simple(a) && self.closes_simple(b),
             Prop::Or(a, b) => self.closes_simple(a) || self.closes_simple(b),
             Prop::Not(inner) => match self.normal(inner) {
@@ -1006,11 +1049,15 @@ impl Kernel<'_> {
         };
         let ty = self.term_type(left, &goal.ctx);
         let Some(element) = set_element_type(&ty) else {
+            let hint = match ty {
+                Type::Function(_) => "Write `ext x` to prove that two functions agree at each x.",
+                _ => "Use ext for sets, and `ext x` for functions.",
+            };
             return fail(
                 node.span,
                 "E_PROOF_SHAPE",
                 format!("ext needs sets, but this equality compares {ty}."),
-                "Use ext only for set equality.",
+                hint,
             );
         };
         let forward = self.subset_prop(left.clone(), right.clone(), element.clone());
@@ -1020,6 +1067,78 @@ impl Kernel<'_> {
             self.tactic_subgoal(&goal.ctx, forward, node.span),
             self.tactic_subgoal(&goal.ctx, backward, node.span),
         ])
+    }
+
+    /// `ext x`: two functions are equal when they agree at each `x`, and two sets
+    /// when each `x` is in both or in neither.
+    fn at_each_point(&mut self, node: &Node, goal: &TacticGoal, names: usize) -> Found<TacticGoal> {
+        let shape = |what: String| {
+            fail(
+                node.span,
+                "E_PROOF_SHAPE",
+                what,
+                "Use `ext x` for a goal `f = g` between functions or sets.",
+            )
+        };
+        let Prop::Eq(left, right) = &goal.target else {
+            let goal = pretty_prop(&goal.target);
+            return shape(format!(
+                "ext proves that two functions or sets are equal, but the goal is `{goal}`."
+            ));
+        };
+        let ty = self.term_type(left, &goal.ctx);
+        let types = match (&ty, set_element_type(&ty)) {
+            (_, Some(element)) => vec![element],
+            (Type::Function(function), _) => {
+                function.parameters.iter().map(|p| p.ty.clone()).collect()
+            }
+            _ => {
+                return shape(format!(
+                    "ext needs functions or sets, but this equality compares {ty}."
+                ));
+            }
+        };
+        if types.len() != names {
+            return fail(
+                node.span,
+                "E_TACTIC_ARGUMENT",
+                format!(
+                    "These take {} argument(s), but ext has {names} name(s).",
+                    types.len()
+                ),
+                "Write one name for each argument.",
+            );
+        }
+        let points = types.iter().map(|_| self.fresh("x")).collect::<Vec<_>>();
+        let args = points.iter().cloned().map(Term::Var).collect::<Vec<_>>();
+        let body = if let Type::Function(_) = ty {
+            let mut at = |side: &Term| {
+                let applied = Term::App(Box::new(side.clone()), args.clone());
+                match side {
+                    Term::Lam(..) => {
+                        let mut reducer = self.reducer();
+                        let value = reducer.whnf(&applied);
+                        self.fresh = reducer.fresh;
+                        value
+                    }
+                    _ => applied,
+                }
+            };
+            Prop::Eq(at(left), at(right))
+        } else {
+            let holds = |set: &Term| Box::new(Prop::Mem(args[0].clone(), set.clone()));
+            Prop::Iff(holds(left), holds(right))
+        };
+        let names = points.clone();
+        let each = points.into_iter().zip(types).rev();
+        let target = each.fold(body, |body, (name, ty)| Prop::Forall {
+            name,
+            ty,
+            body: Box::new(body),
+        });
+        self.defined_prop(&goal.target, &goal.ctx, node.span)?;
+        self.record.build = self.by_points(&goal.target, &goal.ctx, names);
+        Ok(self.tactic_subgoal(&goal.ctx, target, node.span))
     }
 
     fn tactic_left_right(
@@ -1572,11 +1691,9 @@ impl Kernel<'_> {
                 .collect();
             let target = base_target.subst_prop(&map, &mut fresh);
             self.fresh = fresh;
-            for (n, t, ty) in scope.terms.iter() {
-                if ctx.scope.get(n).is_none() {
-                    ctx.scope.terms.push((n.clone(), t.clone(), ty.clone()));
-                }
-            }
+            // The names of the pattern go before the ones they repeat.
+            let outer = goal.ctx.scope.terms.len();
+            ctx.scope.terms.extend(scope.terms.drain(outer..));
             let origin = goal.ctx.smaller.get(&var).copied().or_else(|| {
                 current
                     .theorem
@@ -2388,6 +2505,12 @@ impl Kernel<'_> {
         Ok(vec![when_true, when_false])
     }
 
+    /// Whether an assumption has this name, which goes before a theorem's.
+    fn names_fact(&self, name: &str, ctx: &Context) -> bool {
+        ctx.hyps.iter().any(|(fact, _)| fact == name)
+            || ctx.conditional.iter().any(|(fact, ..)| fact == name)
+    }
+
     fn tactic_apply(
         &mut self,
         node: &Node,
@@ -2404,7 +2527,9 @@ impl Kernel<'_> {
         // So is a fact with its premises, as in `h(n)(hn)`.
         let projected = rule_node.kind == K::Member
             && self.projects_fact(&rule_node.children[0], &goal.ctx, current)
-            || rule_node.kind == K::Call && rule_node.children[0].kind == K::Call;
+            || rule_node.kind == K::Call
+                && (rule_node.children[0].kind == K::Call
+                    || self.names_fact(self.text(&rule_node.children[0]), &goal.ctx));
         let (callee, explicit) = match rule_node.kind {
             K::Call => (
                 crate::lexer::path_name(self.text(&rule_node.children[0])),
@@ -2413,7 +2538,37 @@ impl Kernel<'_> {
             _ => (crate::lexer::path_name(self.text(rule_node)), vec![]),
         };
         let projected = projected.then_some(rule_node);
-        self.apply_named(node, &callee, &explicit, projected, goal, current)
+        let saved = self.attempt(current);
+        let error = match self.apply_named(node, &callee, &explicit, projected, goal, current) {
+            Err(error) if error.code == "E_PROOF_MISMATCH" => error,
+            done => return done,
+        };
+        // `a ∈ {b}` says that `a = b`, and a predicate says what its body does.
+        if !matches!(goal.target, Prop::Mem(..) | Prop::Atom(_)) {
+            return Err(error);
+        }
+        let target = self.open_goal(&goal.target, &goal.ctx, node.span)?;
+        if target == goal.target {
+            return Err(error);
+        }
+        self.undo(saved, current);
+        let opened = TacticGoal {
+            target,
+            ..goal.clone()
+        };
+        let goals = self
+            .apply_named(node, &callee, &explicit, projected, &opened, current)
+            .map_err(|_| error)?;
+        let build = std::mem::replace(&mut self.record.build, Err(String::new()));
+        let sides = self.claim(&opened.target, &goal.ctx);
+        let sides = sides.and_then(|from| Ok((from, self.claim(&goal.target, &goal.ctx)?)));
+        let theory = self.record.theory.clone();
+        self.record.build = build.and_then(|build| {
+            let (from, to) = sides?;
+            let whole = move |parts| Ok(certify::opened(&theory, build(parts)?, &from, &to));
+            Ok(Box::new(whole) as Build)
+        });
+        Ok(goals)
     }
 
     /// `apply` with a fact or a theorem of this name, or with a projection.
@@ -2496,6 +2651,17 @@ impl Kernel<'_> {
         {
             proof = self.held(&prop, &goal.ctx);
             prop
+        } else if let Some((_, needs, statement)) = goal
+            .ctx
+            .conditional
+            .iter()
+            .rev()
+            .find(|(name, ..)| *name == callee)
+        {
+            // What the hypothesis waits for at the smaller value becomes goals.
+            let claim = super::evidence::conditional_claim(needs, statement);
+            proof = self.held(&claim, &goal.ctx);
+            claim
         } else if let Some(theorem) = self.theorems.get(callee).cloned() {
             let theorem = match self.chosen.take() {
                 Some(chosen) => chosen,
@@ -2543,7 +2709,7 @@ impl Kernel<'_> {
             variables = self.holes_for(&named);
             variables.retain(|name, _| !theorem.fixed.contains(name));
             let mut map = BTreeMap::new();
-            for index in written_numbers_last(explicit) {
+            for index in settling_order(explicit) {
                 let (arg, (name, ty)) = (explicit[index], &theorem.params[index]);
                 let ty = &generic::resolve(&instantiate(ty, &variables), &types);
                 let (term, found) = self.term(arg, Some(ty), &goal.ctx.scope)?;
@@ -2591,6 +2757,12 @@ impl Kernel<'_> {
                 "Apply an assumption from requires or an earlier theorem.",
             );
         };
+        if cited.is_none()
+            && let Some(denied) = denial(&rule)
+        {
+            proof = self.becomes(proof, &rule, &denied, &goal.ctx);
+            rule = denied;
+        }
         // The rule may be the goal as it stands. A theorem's parameters must all
         // have values first: `x = y` about its own `x` and `y` says nothing about
         // the goal's.
@@ -2637,9 +2809,14 @@ impl Kernel<'_> {
         // remaining conclusion can match the goal as a whole.
         let mut uses = vec![];
         let mut peeling = rule.clone();
+        // The statement may be the goal with its `forall` still in front.
+        let names = holes.keys().cloned().collect::<BTreeSet<_>>();
+        let mut stated = supplied.clone();
+        let as_stated = unify_prop(&rule, &goal.target, &names, &mut stated)
+            && names.iter().all(|name| stated.contains_key(name));
         loop {
             match peeling {
-                Prop::Forall { name, ty, body } => {
+                Prop::Forall { name, ty, body } if !as_stated => {
                     let (name, body) = self.open_hole(&name, &body);
                     uses.push(Some(name.clone()));
                     holes.insert(name, ty);
@@ -3111,6 +3288,54 @@ fn settle(binding: &mut BTreeMap<String, Term>, bound: &str, ty: &Type) {
     }
 }
 
+/// Matches two functions by their bodies, with the same new names for the
+/// parameters of both. No hole may take one of those names.
+fn unify_lambda(
+    (params, body): (&[(String, Type)], &Term),
+    (other_params, other_body): (&[(String, Type)], &Term),
+    holes: &BTreeSet<String>,
+    binding: &mut BTreeMap<String, Term>,
+) -> bool {
+    if params.len() != other_params.len()
+        || !params
+            .iter()
+            .zip(other_params)
+            .all(|((_, a), (_, b))| compatible(a, b))
+    {
+        return false;
+    }
+    let mut used = holes.clone();
+    body.free(&mut used);
+    other_body.free(&mut used);
+    let mut names = vec![];
+    for (name, _) in params {
+        let mut bound = format!("{name}{BOUND}");
+        while used.contains(&bound) {
+            bound.push(BOUND);
+        }
+        used.insert(bound.clone());
+        names.push(bound);
+    }
+    let opened = |params: &[(String, Type)], body: &Term| {
+        let new = names.iter().map(|name| Term::Var(name.clone()));
+        let map = params.iter().map(|(name, _)| name.clone()).zip(new);
+        body.subst(&map.collect(), &mut 0)
+    };
+    let body = opened(params, body);
+    let other_body = opened(other_params, other_body);
+    if !unify_term(&body, &other_body, holes, binding) {
+        return false;
+    }
+    for (bound, (_, ty)) in names.iter().zip(other_params) {
+        settle(binding, bound, ty);
+    }
+    binding.values().all(|value| {
+        let mut free = BTreeSet::new();
+        value.free(&mut free);
+        names.iter().all(|bound| !free.contains(bound))
+    })
+}
+
 fn unify_term(
     pattern: &Term,
     target: &Term,
@@ -3212,7 +3437,21 @@ fn unify_term(
                 false
             }
         }
-        Term::Lam(..) => same_term(pattern, target),
+        Term::Lam(params, body) => {
+            let mut inside = binding.clone();
+            if let Term::Lam(other_params, other_body) = target
+                && unify_lambda(
+                    (params, body),
+                    (other_params, other_body),
+                    holes,
+                    &mut inside,
+                )
+            {
+                *binding = inside;
+                return true;
+            }
+            same_term(pattern, target)
+        }
         Term::Prop(a) => matches!(target, Term::Prop(b) if unify_prop(a, b, holes, binding)),
         Term::FamilyUnion { set, element } => matches!(
             target,

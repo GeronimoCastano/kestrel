@@ -374,7 +374,7 @@ impl Kernel<'_> {
         let hidden = self.hidden_arguments(&function, &visible, &Scope::default());
         let args = visible.into_iter().map(|(_, _, value)| value);
         Term::Call {
-            function,
+            function: function.into(),
             name,
             args: args.chain(hidden).collect(),
             dispatch: None,

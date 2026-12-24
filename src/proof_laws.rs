@@ -46,6 +46,76 @@ impl Law {
     }
 }
 
+/// A law as its trait states it, with the operations of the trait's own type
+/// parameters that it uses.
+#[derive(Clone)]
+pub(super) struct Stated {
+    name: String,
+    claim: Prop,
+    operations: Vec<Operation>,
+}
+
+thread_local! {
+    /// How many arguments of each function a source shows. A call also has the
+    /// fields of an object and the operations of a type. Only messages read this.
+    static WRITTEN: std::cell::RefCell<BTreeMap<DeclarationId, usize>> = const {
+        std::cell::RefCell::new(BTreeMap::new())
+    };
+}
+
+thread_local! {
+    /// The fields of each class, in the order its values keep them. Only
+    /// messages read this.
+    static FIELDS: std::cell::RefCell<BTreeMap<String, Vec<String>>> = const {
+        std::cell::RefCell::new(BTreeMap::new())
+    };
+}
+
+pub(super) fn name_fields(class: &str, fields: &[String]) {
+    FIELDS.with_borrow_mut(|known| {
+        if !known.contains_key(class) {
+            known.insert(class.to_owned(), fields.to_vec());
+        }
+    });
+}
+
+/// An object as a message shows it: `z` for the fields of `z`, or else
+/// `Point(x = 1, y = 2)`.
+pub(super) fn shown_object(class: &str, args: &[Term]) -> String {
+    let fields = FIELDS.with_borrow(|known| known.get(class).cloned());
+    let fields = fields.filter(|fields| fields.len() == args.len());
+    let name = class.rsplit('.').next().unwrap_or(class);
+    let Some(fields) = fields else {
+        let args = args.iter().map(Term::to_string).collect::<Vec<_>>();
+        return format!("{name}({})", args.join(", "));
+    };
+    let owner = |(arg, field): (&Term, &String)| {
+        let own = match arg {
+            Term::Var(own) => own.clone(),
+            Term::Ctor { .. } => arg.to_string(),
+            _ => return None,
+        };
+        let own = own.strip_suffix(field)?.strip_suffix('.');
+        own.map(str::to_owned)
+    };
+    let owners = args.iter().zip(&fields).map(owner);
+    let owners = owners.collect::<Option<BTreeSet<_>>>();
+    if let Some(owners) = owners.filter(|owners| owners.len() == 1)
+        && let Some(owner) = owners.first()
+    {
+        return shown(owner).to_owned();
+    }
+    let args = args.iter().zip(&fields);
+    let args = args.map(|(arg, field)| format!("{field} = {arg}"));
+    format!("{name}({})", args.collect::<Vec<_>>().join(", "))
+}
+
+/// The arguments of a call that its source shows.
+pub(super) fn written<'a>(function: &DeclarationId, args: &'a [Term]) -> &'a [Term] {
+    let count = WRITTEN.with_borrow(|written| written.get(function).copied());
+    &args[..count.unwrap_or(args.len()).min(args.len())]
+}
+
 impl Kernel<'_> {
     /// The class that contains a theorem, as `Self` names it there.
     pub(super) fn theorem_class(&self, node: &Node) -> Option<Type> {
@@ -142,7 +212,15 @@ impl Kernel<'_> {
 
     /// The operations that a generic function takes, one hidden parameter each.
     pub(super) fn function_operations(&self, id: &DeclarationId) -> Vec<Operation> {
-        if self.method_infos.contains_key(id) {
+        if let Some((_, params, _)) = self.signatures.get(id) {
+            WRITTEN.with_borrow_mut(|written| written.insert(id.clone(), params.len()));
+        }
+        self.operations_taken(id)
+    }
+
+    fn operations_taken(&self, id: &DeclarationId) -> Vec<Operation> {
+        // A constructor stores its values and computes nothing with them.
+        if self.constructs(id) {
             return vec![];
         }
         let mut bounds: BTreeMap<String, Vec<Type>> = BTreeMap::new();
@@ -154,16 +232,66 @@ impl Kernel<'_> {
         self.bounded_operations(&bounds)
     }
 
+    fn constructs(&self, id: &DeclarationId) -> bool {
+        let result = self.signatures.get(id).map(|(_, _, result)| result);
+        let class = result.and_then(Self::class_type);
+        let class = class.and_then(|(id, _)| self.checked.environment.definitions.get(id));
+        let own = |f: &crate::types::FunctionType| matches!(&f.callable, Some(Callable::Declaration { id: own, .. }) if own == id);
+        class.is_some_and(|class| class.constructors.iter().any(own))
+    }
+
+    /// What a call to a method adds to its source: the types that the class's
+    /// variables have there, and their operations.
+    pub(super) fn method_uses(
+        &self,
+        id: &DeclarationId,
+        types: Holes,
+        scope: &Scope,
+    ) -> Option<(Callee, Vec<Term>)> {
+        let operations = self.function_operations(id).into_iter();
+        let given = operations
+            .map(|operation| {
+                let own = Type::Parameter(operation.owner.clone());
+                let ty = types.get(&operation.owner).unwrap_or(&own);
+                self.operation_at(&operation, ty, scope)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((Callee::with_types(id.clone(), types), given))
+    }
+
+    /// The same for a value of this class.
+    pub(super) fn method_of(
+        &self,
+        id: &DeclarationId,
+        ty: &Type,
+        scope: &Scope,
+    ) -> Option<(Callee, Vec<Term>)> {
+        let definitions = &self.checked.environment.definitions;
+        let owner = self.method_infos.get(id).map(|info| info.owner.as_str());
+        let mut ty = ty.clone();
+        loop {
+            let (class, args) = Self::class_type(&ty)?;
+            let definition = definitions.get(class)?;
+            let types = definition.parameters.iter().cloned();
+            let types = types.zip(args.iter().cloned()).collect::<Holes>();
+            let parent = definition.parent.as_ref();
+            match parent.filter(|_| owner.is_some_and(|owner| owner != class)) {
+                Some(parent) => ty = parent.replace_parameters(&types),
+                None => return self.method_uses(id, types, scope),
+            }
+        }
+    }
+
     pub(super) fn bounded_laws(&mut self, bounds: &BTreeMap<String, Vec<Type>>) -> Found<Vec<Law>> {
         let mut found: Vec<Law> = vec![];
         for (owner, bounds) in bounds {
             for (id, args) in self.all_traits(bounds) {
-                for (law, claim) in self.laws_of(&id)? {
+                for law in self.laws_of(&id)? {
                     let law = Law {
                         owner: owner.clone(),
-                        claim: self.law_about(&id, &args, owner, &claim),
+                        claim: self.law_about(&id, &args, owner, &law),
                         of: id.clone(),
-                        law,
+                        law: law.name,
                     };
                     if !found.iter().any(|known| known.name() == law.name()) {
                         found.push(law);
@@ -175,7 +303,7 @@ impl Kernel<'_> {
     }
 
     /// A trait's law, about another variable than `Self`.
-    fn law_about(&mut self, id: &str, args: &[Type], owner: &str, claim: &Prop) -> Prop {
+    fn law_about(&mut self, id: &str, args: &[Type], owner: &str, law: &Stated) -> Prop {
         let own = Type::Parameter(owner.to_owned());
         let definition = self.checked.environment.definitions[id].clone();
         let given = definition.parameters.iter().cloned();
@@ -183,16 +311,30 @@ impl Kernel<'_> {
             .zip(args.iter().cloned())
             .chain([("Self".to_owned(), own)])
             .collect::<Holes>();
+        let Stated {
+            claim, operations, ..
+        } = law;
         let mut names = BTreeSet::new();
         claim.map(&mut |term| {
             term.free(&mut names);
             term.clone()
         });
+        // `x + y` with `x : K` uses the sum of what `K` is here.
+        let of_numbers = |name: &str| {
+            let operation = operations.iter().find(|o| o.name == name)?;
+            match types.get(&operation.owner)? {
+                Type::Parameter(own) | Type::Rigid(own) => {
+                    Some(Term::Var(format!("{own}.{}", operation.method)))
+                }
+                ty => self.operation_at(operation, ty, &Scope::default()),
+            }
+        };
         let map = names
             .into_iter()
             .filter_map(|name| {
-                let method = name.strip_prefix("Self.")?;
-                Some((name.clone(), Term::Var(format!("{owner}.{method}"))))
+                let own = name.strip_prefix("Self.");
+                let own = own.map(|method| Term::Var(format!("{owner}.{method}")));
+                Some((name.clone(), own.or_else(|| of_numbers(&name))?))
             })
             .collect();
         claim
@@ -203,18 +345,40 @@ impl Kernel<'_> {
     /// A trait's own law is one of the assumptions of a theorem about `Self`.
     pub(super) fn by_own_law(&mut self, node: &Node, theorem: &Theorem, ctx: &Context) -> Evidence {
         let law = node.child(K::Name).map(|n| self.text(n).to_owned());
-        let law = theorem.laws.iter().find(|l| Some(&l.law) == law.as_ref());
+        let mut own = theorem.laws.iter().filter(|l| l.owner == "Self");
+        let law = own.find(|l| Some(&l.law) == law.as_ref());
         let law = law.ok_or("it is not a law of its trait")?.claim.clone();
         let values = theorem.params.iter();
-        let values = values
-            .map(|(name, _)| Term::Var(name.clone()))
-            .collect::<Vec<_>>();
+        let values = values.map(|(name, ty)| {
+            let whole = self.plain_class(ty).is_ok();
+            let whole = whole.then(|| self.symbolic_value(name, ty)).flatten();
+            whole.unwrap_or_else(|| Term::Var(name.clone()))
+        });
+        let values = values.collect::<Vec<_>>();
         let proof = self.held(&law, ctx);
         self.used(proof, &law, &values, theorem.requires.len(), ctx)
     }
 
+    /// A theorem speaks of the fields of a class parameter. A claim about every
+    /// value of the class speaks of the value.
+    fn about_whole(&mut self, claim: Prop, name: &str, ty: &Type) -> Prop {
+        let readable = self.plain_class(ty).is_ok();
+        let Some(value) = readable.then(|| self.symbolic_value(name, ty)).flatten() else {
+            return claim;
+        };
+        let own = Term::Var(name.to_owned());
+        let claim = claim.map(&mut |term| term.replaced(&value, &own));
+        let start = name.len() + 1;
+        let fields = self.projection_specs(ty, name).into_iter();
+        let fields = fields.map(|(field, _, path)| {
+            let marker = field_marker(&field[start..], &path);
+            (field, Term::Op(marker, vec![own.clone()]))
+        });
+        claim.subst_prop(&fields.collect(), &mut self.fresh)
+    }
+
     /// The laws a trait states, about `Self`.
-    fn laws_of(&mut self, id: &str) -> Found<Vec<(String, Prop)>> {
+    fn laws_of(&mut self, id: &str) -> Found<Vec<Stated>> {
         if let Some(known) = self.laws.get(id) {
             return Ok(known.clone());
         }
@@ -240,13 +404,20 @@ impl Kernel<'_> {
                 claim = Prop::Implies(Box::new(premise), Box::new(claim));
             }
             for (name, ty) in theorem.params.into_iter().rev() {
+                claim = self.about_whole(claim, &name, &ty);
                 claim = Prop::Forall {
                     name,
                     ty,
                     body: Box::new(claim),
                 };
             }
-            found.push((law, claim));
+            let mut operations = theorem.operations;
+            operations.retain(|operation| operation.owner != "Self");
+            found.push(Stated {
+                name: law,
+                claim,
+                operations,
+            });
         }
         self.laws.insert(id.to_owned(), found.clone());
         Ok(found)
@@ -360,8 +531,10 @@ impl Kernel<'_> {
             .map(|(_, _, t)| t.clone())
             .collect::<Vec<_>>();
         args.extend(self.hidden_arguments(id, &visible, &Scope::default()));
+        let (function, given) = self.method_of(id, ty, scope)?;
+        args.extend(given);
         let call = Term::Call {
-            function: id.clone(),
+            function,
             name: operation.method.clone(),
             args,
             dispatch: (!is_static).then(|| Box::new(ty.clone())),
@@ -390,7 +563,7 @@ impl Kernel<'_> {
             Callable::Declaration { id, name, .. } => {
                 self.signatures.get(id)?;
                 Term::Call {
-                    function: id.clone(),
+                    function: id.clone().into(),
                     name: name.clone(),
                     args,
                     dispatch: None,
@@ -510,6 +683,63 @@ impl Kernel<'_> {
         Ok(())
     }
 
+    /// Lets a proof write `V.scaleZero` or `Pair.scaleZero` for a theorem that a
+    /// trait of the type proves, as it writes `V.addZero` for a law.
+    pub(super) fn lend_theorems(&mut self, node: &Node, scope: &Scope) {
+        if node.kind == K::Member
+            && let Some((owner, law)) = self.text(node).split_once('.')
+            && !self.theorems.contains_key(self.text(node))
+            && let Some(theorem) = self.trait_theorem(owner, law, scope)
+        {
+            let name = self.text(node).to_owned();
+            self.theorems.insert(name.clone(), theorem);
+            self.lent.push(name);
+        }
+        for child in &node.children {
+            self.lend_theorems(child, scope);
+        }
+    }
+
+    fn trait_theorem(&self, owner: &str, law: &str, scope: &Scope) -> Option<Theorem> {
+        let definitions = &self.checked.environment.definitions;
+        let (ty, bounds) = match scope.bounds.get(owner) {
+            Some(bounds) => (Type::Parameter(owner.to_owned()), bounds.clone()),
+            None => {
+                let id = self.checked.environment.names.get(owner);
+                let id = id.map_or(owner, String::as_str);
+                let own = definitions.get(id).filter(|d| d.kind == K::Class)?;
+                (Type::named(id), own.traits.clone())
+            }
+        };
+        self.all_traits(&bounds).into_iter().find_map(|(id, args)| {
+            let definition = &definitions[&id];
+            let exported = self.exported.get(definition.theorems.get(law)?)?;
+            let theorem = Some(&exported.theorem).filter(|_| !exported.law)?;
+            let from = definition.parameters.iter().cloned().zip(args);
+            let found = self.at_trait(theorem, &from.collect::<Vec<_>>(), &ty, scope)?;
+            let types = Holes::new();
+            let ready = self.laws_ready(theorem, Some(("Self", &ty)), &types, Span::default());
+            ready.is_ok().then_some(found)
+        })
+    }
+
+    /// A theorem of a trait at a type that has the trait with these arguments.
+    pub(super) fn at_trait(
+        &self,
+        theorem: &Theorem,
+        arguments: &[(String, Type)],
+        ty: &Type,
+        scope: &Scope,
+    ) -> Option<Theorem> {
+        let mut form = theorem.clone();
+        for (parameter, argument) in arguments {
+            if form.bounds.contains_key(parameter) {
+                form = self.at_type(&form, parameter, argument, scope)?;
+            }
+        }
+        self.at_type(&form, "Self", ty, scope)
+    }
+
     pub(super) fn at_type(
         &self,
         theorem: &Theorem,
@@ -526,7 +756,7 @@ impl Kernel<'_> {
         self.check_bounds(
             &constraints,
             &Holes::new(),
-            &Holes::new(),
+            &mut Holes::new(),
             scope,
             Span::default(),
         )
@@ -537,6 +767,9 @@ impl Kernel<'_> {
             form.given.insert(operation.name.clone(), term);
         }
         form.bounds.remove(owner);
+        for bound in form.bounds.values_mut().flatten() {
+            *bound = instantiate(bound, &own);
+        }
         for (_, ty) in &mut form.params {
             *ty = instantiate(ty, &own);
         }
@@ -594,7 +827,7 @@ impl Kernel<'_> {
     ) -> Evidence {
         if let Ty::Con(id, args) = owner
             && let Some(theorem) = self.proved_law(id, law)
-            && let Some(proof) = self.law_fact(id, args, &theorem, premise)
+            && let Some(proof) = self.law_fact(id, args, &theorem, premise, ctx)
         {
             return Ok(proof);
         }
@@ -619,23 +852,81 @@ impl Kernel<'_> {
         Some(self.exported.get(declared)?.theorem.clone())
     }
 
-    fn law_fact(&self, id: &str, args: &[Ty], theorem: &Theorem, premise: &Tm) -> Option<Pf> {
+    fn law_fact(
+        &mut self,
+        id: &str,
+        args: &[Ty],
+        theorem: &Theorem,
+        premise: &Tm,
+        ctx: &Context,
+    ) -> Option<Pf> {
         let name = theorem.fact.as_ref()?;
-        let theory = &self.record.theory;
+        let theory = self.record.theory.clone();
         let fact = theory.fact(name)?;
         let own = self.checked.environment.definitions.get(id);
-        let own = own.map_or(&[][..], |definition| definition.parameters.as_slice());
+        let own = own.map_or_else(Vec::new, |definition| definition.parameters.clone());
         let types = fact
             .params
             .iter()
             .map(|p| args.get(own.iter().position(|q| **q == **p)?).cloned())
             .collect::<Option<Vec<_>>>()?;
-        let claim = fact.claim.subst_types(&|name| {
+        let mut claim = fact.claim.subst_types(&|name| {
             let index = fact.params.iter().position(|p| &**p == name)?;
             types.get(index).cloned()
         });
-        let proof = Pf::Fact(name.as_str().into(), types);
-        same_law(theory, &claim, premise, proof, 0)
+        let mut proof = Pf::Fact(name.as_str().into(), types);
+        if !theorem.operations.is_empty() {
+            // `Complex[Real]` proves a law from the operations and laws of `Real`.
+            let given = own.iter().zip(args);
+            let given = given
+                .map(|(name, ty)| Some((name.clone(), written_type(ty)?)))
+                .collect::<Option<Holes>>()?;
+            let mut values = vec![];
+            for index in 0..theorem.params.len() {
+                let Tm::All(ty, body) = &claim else {
+                    return None;
+                };
+                let name = format!("own%{index}");
+                let value = Tm::free(&name);
+                values.push((name, ty.clone()));
+                proof = at(proof, [value.clone()]);
+                claim = body.open(&value);
+            }
+            for operation in &theorem.operations {
+                let term = self.operation_at(operation, given.get(&operation.owner)?, &ctx.scope);
+                let ty = instantiate(&operation.ty, &given);
+                let (value, _) = self.value(&term?, Some(&ty), ctx).ok()?;
+                let Tm::All(_, body) = &claim else {
+                    return None;
+                };
+                claim = body.open(&value);
+                proof = at(proof, [value]);
+            }
+            for law in &theorem.laws {
+                let Tm::Imp(needs, rest) = &claim else {
+                    return None;
+                };
+                let index = own.iter().position(|name| *name == law.owner)?;
+                let holds = self.law_holds(law, &args[index], needs, ctx).ok()?;
+                proof = apply(proof, [holds]);
+                claim = (**rest).clone();
+            }
+            for (name, ty) in values.into_iter().rev() {
+                proof = take(&name, ty.clone(), proof);
+                claim = Tm::all(&name, ty, &claim);
+            }
+        }
+        same_law(&theory, &claim, premise, proof, 0)
+    }
+
+    /// Lets a scope use what these type variables can do.
+    pub(super) fn bind_operations(&self, scope: &mut Scope) -> Vec<Operation> {
+        let operations = self.bounded_operations(&scope.bounds);
+        for operation in &operations {
+            let term = Term::Var(operation.name.clone());
+            scope.bind(&operation.name, term, operation.ty.clone());
+        }
+        operations
     }
 
     /// Checks that each class of this module proves the laws of its traits.
@@ -650,14 +941,19 @@ impl Kernel<'_> {
         for (id, definition) in classes {
             let own = definition.parameters.iter().cloned().map(Type::Parameter);
             let own = Type::Named(id.clone(), own.collect());
+            let mut ctx = Context::default();
+            ctx.scope.bounds = definition.bounds.clone();
+            self.bind_operations(&mut ctx.scope);
+            let known = self.bounded_laws(&definition.bounds).unwrap_or_default();
+            ctx.hyps = known.iter().map(|l| (l.name(), l.claim.clone())).collect();
             for (name, args) in self.all_traits(&definition.traits) {
                 let laws = match self.laws_of(&name) {
                     Ok(laws) => laws,
                     Err(_) => continue, // The law itself already has an error.
                 };
-                for (law, claim) in laws {
-                    let declared = definition.theorems.get(&law).cloned();
-                    if let Err(error) = self.check_law(&own, declared, &name, &args, &law, claim) {
+                for law in laws {
+                    let declared = definition.theorems.get(&law.name).cloned();
+                    if let Err(error) = self.check_law(&own, declared, &name, &args, &law, &ctx) {
                         errors.push(error);
                     }
                 }
@@ -675,9 +971,10 @@ impl Kernel<'_> {
                 let Ok(laws) = self.laws_of(&name) else {
                     continue;
                 };
-                for (law, claim) in laws {
-                    let declared = theorems.get(&law).cloned();
-                    if let Err(error) = self.check_law(&own, declared, &name, &args, &law, claim) {
+                for law in laws {
+                    let declared = theorems.get(&law.name).cloned();
+                    let ctx = Context::default();
+                    if let Err(error) = self.check_law(&own, declared, &name, &args, &law, &ctx) {
                         errors.push(error);
                     }
                 }
@@ -692,9 +989,10 @@ impl Kernel<'_> {
         declared: Option<DeclarationId>,
         name: &str,
         args: &[Type],
-        law: &str,
-        claim: Prop,
+        stated: &Stated,
+        ctx: &Context,
     ) -> Found<()> {
+        let (law, claim) = (&stated.name, &stated.claim);
         let short = |name: &str| name.rsplit('.').next().unwrap_or(name).to_owned();
         let Some((id, _)) = Self::class_type(own) else {
             return Ok(());
@@ -707,7 +1005,7 @@ impl Kernel<'_> {
             };
             (self.text(name) == short(id)).then_some(name.span)
         });
-        let about = self.law_about(name, args, "Self", &claim);
+        let about = self.law_about(name, args, "Self", stated);
         let types = Holes::from([("Self".to_owned(), own.clone())]);
         let bounds = BTreeMap::from([(
             "Self".to_owned(),
@@ -715,7 +1013,7 @@ impl Kernel<'_> {
         )]);
         let mut map = BTreeMap::new();
         for operation in self.bounded_operations(&bounds) {
-            let Some(term) = self.operation_at(&operation, own, &Scope::default()) else {
+            let Some(term) = self.operation_at(&operation, own, &ctx.scope) else {
                 continue;
             };
             map.insert(operation.name, term);
@@ -743,9 +1041,10 @@ impl Kernel<'_> {
             .iter()
             .map(|p| Ty::Var(p.to_string().as_str().into()));
         let own_types = own_types.collect::<Vec<_>>();
-        let stated = self.claim(&about, &Context::default());
-        let proved =
-            stated.is_ok_and(|claim| self.law_fact(id, &own_types, &theorem, &claim).is_some());
+        let proved = self.claim(&about, ctx).is_ok_and(|claim| {
+            let fact = self.law_fact(id, &own_types, &theorem, &claim, ctx);
+            fact.is_some()
+        });
         if !proved {
             return fail(
                 declared.span,
@@ -756,6 +1055,16 @@ impl Kernel<'_> {
         }
         Ok(())
     }
+}
+
+/// The type as the source writes it.
+fn written_type(ty: &Ty) -> Option<Type> {
+    let all = |types: &[Ty]| types.iter().map(written_type).collect::<Option<Vec<_>>>();
+    Some(match ty {
+        Ty::Var(name) => Type::Parameter(name.to_string()),
+        Ty::Con(id, args) => Type::Named(id.to_string(), all(args)?),
+        _ => return None,
+    })
 }
 
 /// The law `goal`, from a proof of what a class says. The class speaks of an

@@ -2533,6 +2533,8 @@ impl Pass<'_> {
                 let value = self.call_with_piped(&call, Some((left.span, value)));
                 self.apply(node.span, value, ctx)
             }
+            // Only proofs read these, so nothing is borrowed or freed.
+            K::Choose | K::SetBuilder => self.apply(node.span, Value::owned(true), ctx),
             K::Lambda => {
                 let value = self.lambda(node);
                 self.apply(node.span, value, ctx)

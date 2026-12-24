@@ -1046,3 +1046,78 @@ fn apply_reads_a_value_from_the_facts() {
         "E_PROOF_UNKNOWN",
     );
 }
+
+#[test]
+fn apply_takes_a_statement_that_starts_with_forall() {
+    let wide = "function wide(f : Int -> Int) : Prop = forall x : Int, 0 <= f(x)
+theorem same(a : Int) : wide(x => a - a) by { intro x; arith }
+theorem all(a : Int, h : 0 <= a) : forall x : Int, 0 <= a by { intro x; exact h }
+";
+    good(&format!(
+        "{wide}theorem t(b : Int) : wide(x => b - b) by {{ apply same }}
+theorem u(b : Int, h : 0 <= b) : forall x : Int, 0 <= b by {{ apply all; exact h }}
+"
+    ));
+    refuses(
+        &format!("{wide}theorem t(b : Int) : wide(x => b - 1) by {{ apply same }}\n"),
+        "E_PROOF_MISMATCH",
+    );
+    refuses(
+        &format!("{wide}theorem t(b : Int) : forall x : Int, 0 <= b by {{ apply all }}\n"),
+        "E_PROOF_INCOMPLETE",
+    );
+    refuses(
+        &format!("{wide}theorem t() : forall x : Int, 0 <= x by {{ apply all }}\n"),
+        "E_PROOF_MISMATCH",
+    );
+}
+
+#[test]
+fn and_or_compute_from_their_left_side() {
+    good(
+        "function f(b : Bool) : Bool = true || b
+function g(b : Bool) : Bool = false && b
+function h(b : Bool) : Bool = true && b
+function k(b : Bool) : Bool = false || b
+theorem t(b : Bool) : f(b) = true by { rfl }
+theorem u(b : Bool) : g(b) = false by { rfl }
+theorem v(b : Bool) : h(b) = b by { rfl }
+theorem w(b : Bool) : k(b) = b by { rfl }
+",
+    );
+    for claim in [
+        "(true && b) = true",
+        "(false || b) = false",
+        "(true || b) = b",
+        "(false && b) = b",
+    ] {
+        refuses(
+            &format!("theorem t(b : Bool) : {claim} by {{ rfl }}\n"),
+            "E_PROOF",
+        );
+    }
+}
+
+#[test]
+fn apply_keeps_the_values_given_to_an_assumption() {
+    let rule = "h : forall l : Int, P(l) -> forall a : Int, P(a)";
+    let with = |value: &str| {
+        format!(
+            "theorem t(P : Int -> Prop, {rule}, l w b : Int, i : P(w)) : P(b) by {{
+    apply h({value})
+    exact i
+}}
+"
+        )
+    };
+    good(&with("w"));
+    refuses(&with("l"), "E_PROOF_MISMATCH");
+    refuses(
+        "theorem t(P : Int -> Prop, h : forall l : Int, P(l) -> P(l), w b : Int, i : P(b)) : P(b) by {
+    apply h(w)
+    exact i
+}
+",
+        "E_PROOF_MISMATCH",
+    );
+}

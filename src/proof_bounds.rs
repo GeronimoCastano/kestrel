@@ -6,10 +6,11 @@ impl Kernel<'_> {
         &self,
         constraints: &[(Type, Type)],
         variables: &Holes,
-        holes: &Holes,
+        holes: &mut Holes,
         scope: &Scope,
         span: Span,
     ) -> Found<()> {
+        self.fill_from_bounds(constraints, variables, holes, scope);
         for (actual, bound) in constraints {
             let actual = generic::resolve(&instantiate(actual, variables), holes);
             let bound = generic::resolve(&instantiate(bound, variables), holes);
@@ -33,6 +34,54 @@ impl Kernel<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Finds `K` in `V : Module[K]` once `V` is known, from how that type has
+    /// the trait. A type that has it in two ways decides nothing.
+    pub(super) fn fill_from_bounds(
+        &self,
+        constraints: &[(Type, Type)],
+        variables: &Holes,
+        holes: &mut Holes,
+        scope: &Scope,
+    ) {
+        for (actual, bound) in constraints {
+            let actual = generic::resolve(&instantiate(actual, variables), holes);
+            let bound = generic::resolve(&instantiate(bound, variables), holes);
+            let Some((wanted, args)) = Self::class_type(&bound) else {
+                continue;
+            };
+            if !args.iter().any(|ty| ty.any(&mut generic::undetermined)) {
+                continue;
+            }
+            let mut ways = self.traits_at(&actual, scope);
+            ways.retain(|(id, _)| id == wanted);
+            if let [(id, found)] = ways.as_slice() {
+                let mut tried = holes.clone();
+                if unify(&bound, &Type::Named(id.clone(), found.clone()), &mut tried) {
+                    *holes = tried;
+                }
+            }
+        }
+    }
+
+    /// The traits a type has where `scope` applies, with their arguments.
+    fn traits_at(&self, ty: &Type, scope: &Scope) -> Vec<(String, Vec<Type>)> {
+        if let Type::Parameter(name) | Type::Rigid(name) = ty {
+            let bounds = scope.bounds.get(name).map_or(&[][..], Vec::as_slice);
+            return self.all_traits(bounds);
+        }
+        let Some((id, args)) = Self::class_type(ty) else {
+            return vec![];
+        };
+        let Some(definition) = self.checked.environment.definitions.get(id) else {
+            return vec![];
+        };
+        let given = definition.parameters.iter().cloned();
+        let given = given.zip(args.iter().cloned()).collect();
+        let traits = definition.traits.iter();
+        let traits = traits.map(|ty| ty.replace_parameters(&given));
+        self.all_traits(&traits.collect::<Vec<_>>())
     }
 
     pub(super) fn theorem_constraints(theorem: &Theorem) -> Vec<(Type, Type)> {
@@ -91,7 +140,7 @@ impl Kernel<'_> {
         self.check_bounds(
             &constraints,
             &variables,
-            &holes,
+            &mut holes,
             &ctx.scope,
             Span::default(),
         )
