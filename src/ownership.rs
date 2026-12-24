@@ -860,6 +860,25 @@ impl Pass<'_> {
         answer
     }
 
+    /// Whether a value of this type can be lent as an Error: an error enum with a field that
+    /// cannot be copied.
+    fn lends_error(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Borrow(inner) | Type::StoredView(inner) => self.lends_error(inner),
+            Type::Union(parts) => parts.iter().any(|part| self.lends_error(part)),
+            Type::Named(name, _) => {
+                !copies(ty)
+                    && self
+                        .checked
+                        .environment
+                        .definitions
+                        .get(name)
+                        .is_some_and(|definition| definition.parent == Some(Type::named("Error")))
+            }
+            _ => false,
+        }
+    }
+
     fn dependencies_within(&self, ty: &Type, seen: &mut BTreeSet<String>, depth: usize) -> bool {
         if depth == 0 {
             return true;
@@ -3589,6 +3608,7 @@ impl Pass<'_> {
         }
         let mut arguments = vec![];
         let mut consuming_captures = vec![];
+        let mut lent_errors = BTreeSet::new();
         let mut hole = false;
         let mut position = 0;
         for argument in &node.children[1..] {
@@ -3629,6 +3649,12 @@ impl Pass<'_> {
                     } else {
                         self.argument(value, consuming)
                     };
+                    if self
+                        .type_of(value.span)
+                        .is_some_and(|ty| self.lends_error(ty))
+                    {
+                        lent_errors.extend(self.value_loans(&found));
+                    }
                     capture_accesses.insert(value.span, found.changed_captures.clone());
                     if let Some(Place {
                         root: Root::Binding(id),
@@ -3853,7 +3879,11 @@ impl Pass<'_> {
         if opaque {
             loans.extend(callable_loans);
             for (_, _, value) in &arguments {
-                if !value.copy {
+                // The callee can only call a lambda or keep it. When the lambda returns no borrow
+                // and the result cannot hold a function, its captures never reach the result.
+                let captures_stay =
+                    value.lambda && value.place.is_none() && !value.lends && !returns_dependencies;
+                if !value.copy && !captures_stay {
                     loans.extend(self.value_loans(value));
                 }
             }
@@ -4021,6 +4051,16 @@ impl Pass<'_> {
                 lends,
                 ..Value::owned(true)
             };
+        }
+        // An Error shares its counted storage and never holds a borrow, so a result made of
+        // copied values and errors is the caller's own, whatever the callee read. Two cases can
+        // still lead back to a local value: an error enum that cannot be copied, which a call
+        // lends as an Error, and a lambda that returns what it captured.
+        if !returns_dependencies && self.type_of(node.span).is_some_and(self_contained) {
+            if lent_errors.is_empty() && !arguments.iter().any(|(_, _, value)| value.lends) {
+                return Value::owned(false);
+            }
+            loans.extend(lent_errors);
         }
         if let Some(id) = stepping {
             loans.insert(Loan::Step(id));
@@ -4801,6 +4841,16 @@ fn merge_values(values: Vec<Value>) -> Value {
 /// may borrow any argument, and the owned result carries none.
 fn task_result_borrows(task: Option<&Type>) -> bool {
     matches!(task, Some(Type::Named(name, args)) if name == "$Task" && args.first().is_some_and(contains_borrow))
+}
+
+/// Whether a type is made of copied values and errors only.
+fn self_contained(ty: &Type) -> bool {
+    match ty {
+        Type::Named(name, _) if name == "Error" => true,
+        Type::Named(name, args) if name == "Option" => args.iter().all(self_contained),
+        Type::Tuple(parts) | Type::Union(parts) => parts.iter().all(self_contained),
+        _ => copies(ty),
+    }
 }
 
 fn contains_borrow(ty: &Type) -> bool {

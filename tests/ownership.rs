@@ -1559,3 +1559,51 @@ fn class_array_and_mutmap_reads_beside_a_mut_owner_stay_refused() {
         "E_BORROW_CONFLICT",
     );
 }
+
+#[test]
+fn an_error_from_a_callback_belongs_to_the_caller() {
+    // The callback can only call the lambda, and an Error holds no borrow.
+    good(
+        "function each(write : (String -> void or Error) -> void or Error) : Int or Error {\nlet n := 3\nlet outcome := write(text => if n == 3 { Error(text) } else { Error(f\"{n}\") })\nmatch outcome {\nError(e) => { return e },\n_ => {},\n}\nreturn n\n}",
+    );
+    good(
+        "function pass(e : Error) : Error = e\nfunction made() : Error {\nlet e : Error = Error(\"x\")\nreturn pass(e)\n}",
+    );
+    let bad = |body: &str| {
+        format!(
+            "class Crate {{\npublic var n : Int\nnew(n : Int) {{ this.n = n }}\n}}\nenum Bad extends Error {{\nHeld(c : Crate)\n}}\n{body}"
+        )
+    };
+    // An enum that cannot be copied is lent as an Error, so its owner has to stay alive.
+    refuses(
+        &bad(
+            "function f(pick : Error -> Error) : Error {\nlet a := Bad.Held(Crate(3))\nreturn pick(a)\n}",
+        ),
+        "E_BORROW_ESCAPE",
+    );
+    refuses(
+        &bad(
+            "function f(pick : Error -> Error) : Error {\nlet a := Bad.Held(Crate(3))\nlet kept := pick(a)\nreturn kept\n}",
+        ),
+        "E_BORROW_ESCAPE",
+    );
+    refuses(
+        &bad(
+            "function pass(x : Error, pick : Error -> Error) : Error = pick(x)\nfunction f() : Error {\nlet a := Bad.Held(Crate(3))\nreturn pass(a, x => x)\n}",
+        ),
+        "E_BORROW_ESCAPE",
+    );
+    refuses(
+        &bad(
+            "function f(pick : (() -> Error) -> Error) : Error {\nlet a := Bad.Held(Crate(3))\nreturn pick(() => a)\n}",
+        ),
+        "E_BORROW_ESCAPE",
+    );
+    // An object that the lambda returns is still a borrow.
+    refuses(
+        &bad(
+            "function f(pick : (() -> Crate) -> Crate) : Crate {\nlet b := Crate(3)\nreturn pick(() => b)\n}",
+        ),
+        "E_BORROW_ESCAPE",
+    );
+}
