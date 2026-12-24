@@ -67,7 +67,10 @@ fn talk(program: &PathBuf, lines: &[String]) -> Output {
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     for line in lines {
-        writeln!(input, "{line}").unwrap();
+        // A program that refuses its tools ends without reading, which can close the pipe first.
+        if writeln!(input, "{line}").is_err() {
+            break;
+        }
     }
     drop(input);
     child.wait_with_output().unwrap()
