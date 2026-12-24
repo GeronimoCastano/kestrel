@@ -1,0 +1,524 @@
+// The extreme value theorem, Rolle's theorem and the mean value theorem, and what
+// the sign of a slope says about a function.
+
+import continuity.{
+    constantContinuous,
+    continuous,
+    continuousAt,
+    continuousAtLimit,
+    identityContinuous,
+    productLimitAt,
+    sumLimitAt,
+}
+import derivative.{
+    constantSlope,
+    derivative,
+    identitySlope,
+    scaleSlope,
+    slopeAt,
+    slopeContinuous,
+    sumSlope,
+}
+import limits.{converges, limitAtLeast, limitAtMost, limitUnique, natAbove, pickedLater, picks}
+import std.algebra.{OrderedField}
+import std.real.{Real, boundsAbove, complete, leastBound}
+import uniform.{compact, interval, intervalCompact}
+
+/// `f` is continuous at each number from `a` to `b`.
+public function continuousOn(f : Real -> Real, a b : Real) : Prop =
+    forall x : Real, a <= x -> x <= b -> continuousAt(f, x)
+
+public theorem everywhereOn(
+    f : Real -> Real,
+    a b : Real,
+    h : continuous(f),
+) : continuousOn(f, a, b) by {
+    intro x low high
+    exact h(x)
+}
+
+public theorem sumContinuousAt(
+    f g : Real -> Real,
+    x : Real,
+    h : continuousAt(f, x),
+    i : continuousAt(g, x),
+) : continuousAt(y => f(y) + g(y), x) by {
+    let (_, back) := continuousAtLimit(y => f(y) + g(y), x)
+    let (first, _) := continuousAtLimit(f, x)
+    let (second, _) := continuousAtLimit(g, x)
+    apply back
+    exact sumLimitAt(f, g, f(x), g(x), x)(first(h), second(i))
+}
+
+public theorem productContinuousAt(
+    f g : Real -> Real,
+    x : Real,
+    h : continuousAt(f, x),
+    i : continuousAt(g, x),
+) : continuousAt(y => f(y) * g(y), x) by {
+    let (_, back) := continuousAtLimit(y => f(y) * g(y), x)
+    let (first, _) := continuousAtLimit(f, x)
+    let (second, _) := continuousAtLimit(g, x)
+    apply back
+    exact productLimitAt(f, g, f(x), g(x), x)(first(h), second(i))
+}
+
+public theorem scaleContinuousAt(
+    f : Real -> Real,
+    k x : Real,
+    h : continuousAt(f, x),
+) : continuousAt(y => k * f(y), x) by {
+    exact productContinuousAt(y => k, f, x)(constantContinuous(k)(x), h)
+}
+
+/// A continuous function keeps limits of sequences.
+public theorem continuousSequence(
+    f : Real -> Real,
+    c : Real,
+    x : Nat -> Real,
+    h : continuousAt(f, c),
+    i : converges(x, c),
+) : converges(n => f(x(n)), f(c)) by {
+    intro e pos
+    let (d, (up, hd)) := h(e)(pos)
+    let (n, hn) := i(d)(up)
+    exists n
+    intro k later
+    exact hd(x(k))(hn(k)(later))
+}
+
+theorem inInterval(a b x : Real, h : a <= x, i : x <= b) : x ∈ interval(a, b) by {
+    rw [interval]
+    constructor
+    exact h
+    exact i
+}
+
+function chosenFar(f : Real -> Real, a b : Real, n : Nat) : Real =
+    choose x : Real, x ∈ interval(a, b) and Real.fromInt(n) < f(x)
+
+/// A continuous function is bounded above on a closed interval.
+public theorem boundedOnInterval(
+    f : Real -> Real,
+    a b : Real,
+    h : continuousOn(f, a, b),
+) : exists c : Real, forall x : Real, a <= x -> x <= b -> f(x) <= c by {
+    byContra none
+    have far : forall n : Nat, exists x : Real, x ∈ interval(a, b) and Real.fromInt(n) < f(x) by {
+        intro n
+        byContra no
+        apply none
+        exists Real.fromInt(n)
+        intro x low high
+        byContra more
+        apply no
+        exists x
+        constructor
+        exact inInterval(a, b, x)(low, high)
+        arith
+    }
+    have pick : forall n : Nat, chosenFar(f, a, b, n) ∈ interval(a, b) and
+        Real.fromInt(n) < f(chosenFar(f, a, b, n)) by { intro n; exact chosen(far(n)) }
+    let (p, (picked, (l, (inside, hl)))) := intervalCompact(a, b)(n => chosenFar(f, a, b, n))(
+        by { intro n; exact pick(n).left },
+    )
+    rw [interval] at inside
+    have goes :=
+        continuousSequence(f, l, n => chosenFar(f, a, b, p(n)))(h(l)(inside.left, inside.right), hl)
+    let (n, hn) := goes(1)(
+        by { arith },
+    )
+    let (m, hm) := natAbove(f(l) + 1)
+    have q := hn(m + n)(
+        by { arith },
+    )
+    have r := pick(p(m + n)).right
+    have s := pickedLater(p, m + n)(picked)
+    have t := Real.fromAtMost(m, p(m + n))(
+        by { arith },
+    )
+    arith
+}
+
+function closeTo(f : Real -> Real, a b s : Real, n : Nat) : Real =
+    choose x : Real, x ∈ interval(a, b) and s - 1 / Real.fromInt(n + 1) < f(x)
+
+/// The extreme value theorem: a continuous function has a largest value on a closed interval.
+public theorem largestValue(
+    f : Real -> Real,
+    a b : Real,
+    h : continuousOn(f, a, b),
+    order : a <= b,
+) : exists c : Real, a <= c and c <= b and forall x : Real, a <= x -> x <= b -> f(x) <= f(c) by {
+    have some : exists y : Real, exists x : Real, x ∈ interval(a, b) and y = f(x) by {
+        exists f(a)
+        exists a
+        constructor
+        { apply inInterval(a, b, a); arith; exact order }
+        rfl
+    }
+    let (top, htop) := boundedOnInterval(f, a, b)(h)
+    have above : exists c : Real, boundsAbove(
+        y => exists x : Real, x ∈ interval(a, b) and y = f(x),
+        c,
+    ) by {
+        exists top
+        rw [boundsAbove]
+        intro y hy
+        let (x, (inside, same)) := hy
+        rw [interval] at inside
+        rw [same]
+        exact htop(x)(inside.left, inside.right)
+    }
+    let (s, (upper, least)) :=
+        complete(y => exists x : Real, x ∈ interval(a, b) and y = f(x))(some, above)
+    rw [boundsAbove] at upper
+    have near : forall n : Nat, exists x : Real, x ∈ interval(a, b) and
+        s - 1 / Real.fromInt(n + 1) < f(x) by {
+            intro n
+            byContra no
+            have up : 0 < Real.fromInt(n + 1) by { arith }
+            have part : 0 < 1 / Real.fromInt(n + 1) by { arith }
+            have low := least(s - 1 / Real.fromInt(n + 1))(
+                by {
+                    rw [boundsAbove]
+                    intro y hy
+                    let (x, (inside, same)) := hy
+                    byContra more
+                    apply no
+                    exists x
+                    constructor
+                    exact inside
+                    arith
+                },
+            )
+            arith
+        }
+    have pick : forall n : Nat, closeTo(f, a, b, s, n) ∈ interval(a, b) and
+        s - 1 / Real.fromInt(n + 1) < f(closeTo(f, a, b, s, n)) by {
+            intro n; exact chosen(near(n))
+        }
+    let (p, (picked, (l, (inside, hl)))) := intervalCompact(a, b)(n => closeTo(f, a, b, s, n))(
+        by { intro n; exact pick(n).left },
+    )
+    rw [interval] at inside
+    exists l
+    constructor
+    exact inside
+    intro x low high
+    have goes :=
+        continuousSequence(f, l, n => closeTo(f, a, b, s, p(n)))(
+            h(l)(inside.left, inside.right),
+            hl,
+        )
+    have reach : s <= f(l) by {
+        byContra no
+        let (n, hn) := goes((s - f(l)) / 2)(
+            by { arith },
+        )
+        let (m, hm) := natAbove(2 / (s - f(l)))
+        have q := hn(m + n)(
+            by { arith },
+        )
+        have r := pick(p(m + n)).right
+        have t := pickedLater(p, m + n)(picked)
+        have u := Real.fromAtMost(m, p(m + n) + 1)(
+            by { arith },
+        )
+        have pos : 0 < s - f(l) by { arith }
+        have big : 2 / (s - f(l)) < Real.fromInt(p(m + n) + 1) by { arith }
+        have v : 2 < Real.fromInt(p(m + n) + 1) * (s - f(l)) by {
+            have w :=
+                OrderedField.timesPositive(Real.fromInt(p(m + n) + 1) - 2 / (s - f(l)), s - f(l))(
+                    by { arith },
+                    pos,
+                )
+            arith
+        }
+        have up : 0 < Real.fromInt(p(m + n) + 1) by { arith }
+        have small : 1 / Real.fromInt(p(m + n) + 1) < (s - f(l)) / 2 by {
+            byContra large
+            have w :=
+                Real.timesNonnegative(
+                    1 / Real.fromInt(p(m + n) + 1) - (s - f(l)) / 2,
+                    Real.fromInt(p(m + n) + 1),
+                )(
+                    by { arith },
+                    by { arith },
+                )
+            arith
+        }
+        arith
+    }
+    have q := upper(f(x))(
+        by {
+            exists x; constructor; { exact inInterval(a, b, x)(low, high) }; rfl
+        },
+    )
+    arith
+}
+
+/// At a largest value inside an interval the slope is 0.
+public theorem flatTop(
+    f : Real -> Real,
+    a b c m : Real,
+    h : slopeAt(f, m, c),
+    low : a < c,
+    high : c < b,
+    top : forall x : Real, a <= x -> x <= b -> f(x) <= f(c),
+) : m = 0 by {
+    byContra no
+    have size : 0 < m.abs() by { arith }
+    let (d, (up, hd)) := h(m.abs() / 2)(
+        by { arith },
+    )
+    have room : exists t : Real, 0 < t and t < d and t <= c - a and t <= b - c by {
+        byCases one : d / 2 <= c - a
+        {
+            byCases two : d / 2 <= b - c
+            { exists d / 2; arith }
+            { exists b - c; arith }
+        }
+        {
+            byCases two : c - a <= b - c
+            { exists c - a; arith }
+            { exists b - c; arith }
+        }
+    }
+    let (t, (((pos, near), left), right)) := room
+    have grows : 0 < m.abs() * t by { exact OrderedField.timesPositive(m.abs(), t)(size, pos) }
+    byCases up : 0 < m
+    {
+        have q := hd(c + t)(
+            by { arith },
+        )
+        have r := top(c + t)(
+            by { arith },
+            by { arith },
+        )
+        have s : (c + t - c).abs() = t by { arith }
+        rw [s] at q
+        have same : m.abs() = m by { arith }
+        rw [same] at q
+        rw [same] at grows
+        arith
+    }
+    {
+        have q := hd(c - t)(
+            by { arith },
+        )
+        have r := top(c - t)(
+            by { arith },
+            by { arith },
+        )
+        have s : (c - t - c).abs() = t by { arith }
+        rw [s] at q
+        have same : m.abs() = -m by { arith }
+        rw [same] at q
+        rw [same] at grows
+        arith
+    }
+}
+
+/// Rolle's theorem: between two equal values some slope is 0.
+public theorem rolle(
+    f g : Real -> Real,
+    a b : Real,
+    h : continuousOn(f, a, b),
+    slopes : forall x : Real, a < x -> x < b -> slopeAt(f, g(x), x),
+    order : a < b,
+    ends : f(a) = f(b),
+) : exists c : Real, a < c and c < b and g(c) = 0 by {
+    let (c, ((c1, c2), top)) := largestValue(f, a, b)(
+        h,
+        by { arith },
+    )
+    byCases inside : a < c and c < b
+    {
+        exists c
+        constructor
+        exact inside
+        exact flatTop(f, a, b, c, g(c))(
+            slopes(c)(inside.left, inside.right),
+            inside.left,
+            inside.right,
+            top,
+        )
+    }
+    have high : f(c) = f(a) by {
+        byCases one : a < c
+        {
+            have same : c = b by { byContra other; apply inside; constructor; exact one; arith }
+            rw [same, ends]
+            rfl
+        }
+        {
+            have same : c = a by { arith }; rw [same]; rfl
+        }
+    }
+    have down : continuousOn(x => -1 * f(x), a, b) by {
+        intro x low high
+        exact scaleContinuousAt(f, -1, x)(h(x)(low, high))
+    }
+    let (d, ((d1, d2), low)) := largestValue(x => -1 * f(x), a, b)(
+        down,
+        by { arith },
+    )
+    byCases within : a < d and d < b
+    {
+        exists d
+        constructor
+        exact within
+        have p := scaleSlope(f, g(d), -1, d)(slopes(d)(within.left, within.right))
+        have q := flatTop(x => -1 * f(x), a, b, d, -1 * g(d))(p, within.left, within.right, low)
+        arith
+    }
+    have deep : f(d) = f(a) by {
+        byCases one : a < d
+        {
+            have same : d = b by { byContra other; apply within; constructor; exact one; arith }
+            rw [same, ends]
+            rfl
+        }
+        {
+            have same : d = a by { arith }; rw [same]; rfl
+        }
+    }
+    have m1 : a < (a + b) / 2 by { arith }
+    have m2 : (a + b) / 2 < b by { arith }
+    exists (a + b) / 2
+    constructor
+    { constructor; exact m1; exact m2 }
+    apply flatTop(f, a, b, (a + b) / 2, g((a + b) / 2))
+    { exact slopes((a + b) / 2)(m1, m2) }
+    { exact m1 }
+    { exact m2 }
+    intro x x1 x2
+    have p := top(x)(x1, x2)
+    have q := low((a + b) / 2)(
+        by { arith },
+        by { arith },
+    )
+    arith
+}
+
+/// The mean value theorem.
+public theorem meanValue(
+    f g : Real -> Real,
+    a b : Real,
+    h : continuousOn(f, a, b),
+    slopes : forall x : Real, a < x -> x < b -> slopeAt(f, g(x), x),
+    order : a < b,
+) : exists c : Real, a < c and c < b and f(b) - f(a) = g(c) * (b - a) by {
+    have flat : continuousOn(x => f(x) + -((f(b) - f(a)) / (b - a)) * x, a, b) by {
+        intro x low high
+        apply sumContinuousAt(f, y => -((f(b) - f(a)) / (b - a)) * y, x)
+        exact h(x)(low, high)
+        exact scaleContinuousAt(y => y, -((f(b) - f(a)) / (b - a)), x)(identityContinuous()(x))
+    }
+    have wide : b - a != 0 by { arith }
+    have part : (f(b) - f(a)) / (b - a) * (b - a) = f(b) - f(a) by { algebra [wide] }
+    let (c, (inside, zero)) :=
+        rolle(
+            x => f(x) + -((f(b) - f(a)) / (b - a)) * x,
+            x => g(x) + -((f(b) - f(a)) / (b - a)) * 1,
+            a,
+            b,
+        )(
+            flat,
+            by {
+                intro x x1 x2
+                exact sumSlope(
+                    f,
+                    x => -((f(b) - f(a)) / (b - a)) * x,
+                    g(x),
+                    -((f(b) - f(a)) / (b - a)) * 1,
+                    x,
+                )(
+                    slopes(x)(x1, x2),
+                    scaleSlope(x => x, 1, -((f(b) - f(a)) / (b - a)), x)(identitySlope(x)),
+                )
+            },
+            order,
+            by { algebra [part] },
+        )
+    exists c
+    constructor
+    exact inside
+    have same : g(c) = (f(b) - f(a)) / (b - a) by { arith }
+    rw [same, part]
+    rfl
+}
+
+/// Where no slope is negative, a function does not fall.
+public theorem slopesUp(
+    f g : Real -> Real,
+    a b : Real,
+    h : continuousOn(f, a, b),
+    slopes : forall x : Real, a < x -> x < b -> slopeAt(f, g(x), x),
+    up : forall x : Real, a < x -> x < b -> 0 <= g(x),
+    order : a <= b,
+) : f(a) <= f(b) by {
+    byCases same : a = b
+    { rw [same]; arith }
+    let (c, ((c1, c2), hc)) := meanValue(f, g, a, b)(
+        h,
+        slopes,
+        by { arith },
+    )
+    have p := Real.timesNonnegative(g(c), b - a)(
+        up(c)(c1, c2),
+        by { arith },
+    )
+    arith
+}
+
+/// Where every slope is positive, a function grows.
+public theorem slopesGrow(
+    f g : Real -> Real,
+    a b : Real,
+    h : continuousOn(f, a, b),
+    slopes : forall x : Real, a < x -> x < b -> slopeAt(f, g(x), x),
+    up : forall x : Real, a < x -> x < b -> 0 < g(x),
+    order : a < b,
+) : f(a) < f(b) by {
+    let (c, ((c1, c2), hc)) := meanValue(f, g, a, b)(h, slopes, order)
+    have p := OrderedField.timesPositive(g(c), b - a)(
+        up(c)(c1, c2),
+        by { arith },
+    )
+    arith
+}
+
+/// A function with a slope everywhere is continuous.
+public theorem derivativeContinuous(f g : Real -> Real, h : derivative(f, g)) : continuous(f) by {
+    intro x
+    exact slopeContinuous(f, g(x), x)(h(x))
+}
+
+/// A function whose slope is always 0 has one value.
+public theorem zeroSlopeConstant(
+    f : Real -> Real,
+    h : derivative(f, x => 0),
+    a b : Real,
+) : f(a) = f(b) by {
+    have smooth := derivativeContinuous(f, x => 0)(h)
+    have one : forall u v : Real, u < v -> f(u) = f(v) by {
+        intro u v order
+        let (c, (inside, hc)) := meanValue(f, x => 0, u, v)(
+            everywhereOn(f, u, v)(smooth),
+            by { intro x x1 x2; exact h(x) },
+            order,
+        )
+        arith
+    }
+    byCases less : a < b
+    { exact one(a, b)(less) }
+    byCases same : a = b
+    { rw [same]; rfl }
+    have p := one(b, a)(
+        by { arith },
+    )
+    rw [p]
+    rfl
+}

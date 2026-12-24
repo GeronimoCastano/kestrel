@@ -1,0 +1,293 @@
+// Topological spaces: a family of open sets of a type `X`, with continuous maps,
+// closed sets, separated points and compact sets.
+
+/// The points of the sets in a family.
+public function unionOf[X](F : Set[Set[X]]) : Set[X] = {
+    x : X | exists A : Set[X], A ∈ F and x ∈ A
+}
+
+/// The points that two sets share.
+public function shared[X](A B : Set[X]) : Set[X] = { x : X | x ∈ A and x ∈ B }
+
+/// The points outside a set.
+public function outside[X](A : Set[X]) : Set[X] = { x : X | not (x ∈ A) }
+
+/// A topology: the whole space is open, and so are the union of any family of open
+/// sets and the part that two open sets share.
+public function topology[X](T : Set[Set[X]]) : Prop =
+    { x : X | true } ∈ T and
+            (forall F : Set[Set[X]], F ⊆ T -> unionOf(F) ∈ T) and forall A B : Set[X], A ∈ T ->
+        B ∈ T -> shared(A, B) ∈ T
+
+/// What a map sends into `B`.
+public function preimage[X, Y](f : X -> Y, B : Set[Y]) : Set[X] = { x : X | f(x) ∈ B }
+
+/// The values of a map on `A`.
+public function imageOf[X, Y](f : X -> Y, A : Set[X]) : Set[Y] = {
+    y : Y | exists x : X, x ∈ A and f(x) = y
+}
+
+/// The preimage of each open set is open.
+public function continuousMap[X, Y](T : Set[Set[X]], U : Set[Set[Y]], f : X -> Y) : Prop =
+    forall B : Set[Y], B ∈ U -> preimage(f, B) ∈ T
+
+/// A closed set leaves an open one.
+public function closedIn[X](T : Set[Set[X]], A : Set[X]) : Prop = outside(A) ∈ T
+
+/// A list of sets of the family `F`.
+public function drawn[X](F : Set[Set[X]], l : List[Set[X]]) : Prop =
+    match l { [] => true, [A, ..rest] => A ∈ F and drawn(F, rest) }
+
+/// Whether `x` is in one of the sets of a list.
+public function covered[X](x : X, l : List[Set[X]]) : Prop =
+    match l { [] => false, [A, ..rest] => x ∈ A or covered(x, rest) }
+
+/// Of any open sets that cover `K`, finitely many already do.
+public function compactIn[X](T : Set[Set[X]], K : Set[X]) : Prop =
+    forall F : Set[Set[X]], F ⊆ T ->
+        K ⊆ unionOf(F) ->
+        exists l : List[Set[X]], drawn(F, l) and forall x : X, x ∈ K -> covered(x, l)
+
+/// Two different points lie in open sets that share nothing.
+public function separated[X](T : Set[Set[X]]) : Prop =
+    forall x y : X, not (x = y) ->
+        exists A B : Set[X], A ∈ T and B ∈ T and x ∈ A and y ∈ B and forall z : X, z ∈ A ->
+        not (z ∈ B)
+
+/// Every set is open.
+public theorem discreteTopology[X](T : Set[Set[X]], h : forall A : Set[X], A ∈ T) : topology(T) by {
+    rw [topology]
+    constructor
+    { constructor; exact h({ x : X | true }); intro F inside; exact h(unionOf(F)) }
+    intro A B ha hb
+    exact h(shared(A, B))
+}
+
+public theorem emptyOpen[X](T : Set[Set[X]], h : topology(T)) : { x : X | false } ∈ T by {
+    let ((whole, unions), both) := h
+    have p := unions({ A : Set[X] | false })(
+        by { intro A bad; exfalso; exact bad },
+    )
+    have same : unionOf({ A : Set[X] | false }) = { x : X | false } by {
+        ext x
+        constructor
+        { intro hx; let (A, (bad, inside)) := hx; exact bad }
+        intro bad
+        exfalso
+        exact bad
+    }
+    rw [same] at p
+    exact p
+}
+
+public theorem identityMap[X](T : Set[Set[X]]) : continuousMap(T, T, x => x) by {
+    intro B open
+    have same : preimage((x : X) => x, B) = B by {
+        ext x; constructor; { intro h; exact h }; intro h; exact h
+    }
+    rw [same]
+    exact open
+}
+
+/// One continuous map after another is continuous.
+public theorem composeMaps[X, Y, Z](
+    T : Set[Set[X]],
+    U : Set[Set[Y]],
+    V : Set[Set[Z]],
+    f : X -> Y,
+    g : Y -> Z,
+    h : continuousMap(T, U, f),
+    i : continuousMap(U, V, g),
+) : continuousMap(T, V, x => g(f(x))) by {
+    intro C open
+    have p := h(preimage(g, C))(i(C)(open))
+    exact p
+}
+
+/// The preimage of a closed set is closed.
+public theorem closedPreimage[X, Y](
+    T : Set[Set[X]],
+    U : Set[Set[Y]],
+    f : X -> Y,
+    A : Set[Y],
+    h : continuousMap(T, U, f),
+    i : closedIn(U, A),
+) : closedIn(T, preimage(f, A)) by {
+    have p := h(outside(A))(i)
+    exact p
+}
+
+/// Two closed sets together are closed.
+public theorem closedUnion[X](
+    T : Set[Set[X]],
+    A B : Set[X],
+    h : topology(T),
+    i : closedIn(T, A),
+    j : closedIn(T, B),
+) : closedIn(T, A ∪ B) by {
+    let ((whole, unions), both) := h
+    have p := both(outside(A), outside(B))(i, j)
+    have same : outside(A ∪ B) = shared(outside(A), outside(B)) by {
+        ext x
+        constructor
+        {
+            intro no; constructor; { intro a; apply no; left; exact a }; intro b; apply no; right; exact b
+        }
+        intro no either
+        cases either {
+            Left(a) => { exact no.left(a) } Right(b) => { exact no.right(b) }
+        }
+    }
+    rw [closedIn, same]
+    exact p
+}
+
+theorem drawnBack[X, Y](
+    F : Set[Set[Y]],
+    f : X -> Y,
+    l : List[Set[X]],
+    h : drawn(
+        { A : Set[X] | exists B : Set[Y], B ∈ F and A = preimage(f, B) },
+        l,
+    ),
+) : exists m : List[Set[Y]], drawn(F, m) and forall x : X, covered(x, l) -> covered(f(x), m) by {
+    induction l {
+        [] => { exists []; constructor; trivial; intro x bad; exact bad }
+        [A, ..rest] ih => {
+            let (first, others) := h
+            let (B, (hb, same)) := first
+            let (m, (hm, back)) := ih(others)
+            exists [B, ..m]
+            constructor
+            { constructor; exact hb; exact hm }
+            intro x hx
+            cases hx {
+                Left(here) => { left; rw [same] at here; exact here }
+                Right(there) => { right; exact back(x)(there) }
+            }
+        }
+    }
+}
+
+/// The continuous image of a compact set is compact.
+public theorem compactImage[X, Y](
+    T : Set[Set[X]],
+    U : Set[Set[Y]],
+    f : X -> Y,
+    K : Set[X],
+    h : continuousMap(T, U, f),
+    i : compactIn(T, K),
+) : compactIn(U, imageOf(f, K)) by {
+    intro F open cover
+    have p := i(
+        { A : Set[X] | exists B : Set[Y], B ∈ F and A = preimage(f, B) },
+    )(
+        by {
+            intro A ha
+            let (B, (hb, same)) := ha
+            rw [same]
+            exact h(B)(open(B)(hb))
+        },
+        by {
+            intro x hx
+            have q := cover(f(x))(
+                by { exists x; constructor; exact hx; rfl },
+            )
+            let (B, (hb, inside)) := q
+            exists preimage(f, B)
+            constructor
+            { exists B; constructor; exact hb; rfl }
+            exact inside
+        },
+    )
+    let (l, (hl, all)) := p
+    let (m, (hm, back)) := drawnBack(F, f, l)(hl)
+    exists m
+    constructor
+    exact hm
+    intro y hy
+    let (x, (hx, same)) := hy
+    have q := back(x)(all(x)(hx))
+    rw [same] at q
+    exact q
+}
+
+theorem drawnWithout[X](
+    F : Set[Set[X]],
+    C : Set[X],
+    l : List[Set[X]],
+    h : drawn({ A : Set[X] | A ∈ F or A = outside(C) }, l),
+) : exists m : List[Set[X]], drawn(F, m) and forall x : X, x ∈ C ->
+    covered(x, l) -> covered(x, m) by {
+        induction l {
+            [] => { exists []; constructor; trivial; intro x inside bad; exact bad }
+            [A, ..rest] ih => {
+                let (first, others) := h
+                let (m, (hm, back)) := ih(others)
+                cases first {
+                    Left(own) => {
+                        exists [A, ..m]
+                        constructor
+                        { constructor; exact own; exact hm }
+                        intro x inside hx
+                        cases hx {
+                            Left(here) => { left; exact here }
+                            Right(there) => { right; exact back(x)(inside, there) }
+                        }
+                    }
+                    Right(rest2) => {
+                        exists m
+                        constructor
+                        exact hm
+                        intro x inside hx
+                        cases hx {
+                            Left(here) => { rw [rest2] at here; byContra no; exact here(inside) }
+                            Right(there) => { exact back(x)(inside, there) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+/// A closed part of a compact set is compact.
+public theorem closedCompact[X](
+    T : Set[Set[X]],
+    K C : Set[X],
+    h : compactIn(T, K),
+    i : closedIn(T, C),
+    j : C ⊆ K,
+) : compactIn(T, C) by {
+    intro F open cover
+    have p := h({ A : Set[X] | A ∈ F or A = outside(C) })(
+        by {
+            intro A ha
+            cases ha {
+                Left(own) => { exact open(A)(own) }
+                Right(same) => { rw [same]; exact i }
+            }
+        },
+        by {
+            intro x hx
+            byCases inside : x ∈ C
+            {
+                let (A, (ha, here)) := cover(x)(inside)
+                exists A
+                constructor
+                { left; exact ha }
+                exact here
+            }
+            exists outside(C)
+            constructor
+            { right; rfl }
+            exact inside
+        },
+    )
+    let (l, (hl, all)) := p
+    let (m, (hm, back)) := drawnWithout(F, C, l)(hl)
+    exists m
+    constructor
+    exact hm
+    intro x hx
+    exact back(x)(hx, all(x)(j(x)(hx)))
+}

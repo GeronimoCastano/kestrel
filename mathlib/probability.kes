@@ -1,0 +1,448 @@
+// Probability with finitely many outcomes. The outcomes are `0 .. n - 1`, and `p(i)`
+// is the chance of outcome `i`.
+
+import limits.{absTimes}
+import series.{partial, partialAtMost, partialNext, partialPositive, partialScale, partialSum}
+import std.algebra.{OrderedField}
+import std.real.{Real}
+
+/// No chance is negative, and together they make 1.
+public function distribution(p : Nat -> Real, n : Nat) : Prop =
+    (forall i : Nat, 0 <= p(i)) and partial(p, n) = Real.fromInt(1)
+
+/// `x` where the event happens, and 0 elsewhere.
+public function counted(happens : Bool, x : Real) : Real =
+    match happens { true => x, false => Real.fromInt(0) }
+
+/// The chance of an event.
+public function chance(p : Nat -> Real, n : Nat, A : Nat -> Bool) : Real =
+    partial(i => counted(A(i), p(i)), n)
+
+/// The mean of a number that depends on the outcome.
+public function expectation(p : Nat -> Real, n : Nat, X : Nat -> Real) : Real =
+    partial(i => p(i) * X(i), n)
+
+/// The mean of the squared distance from the mean.
+public function variance(p : Nat -> Real, n : Nat, X : Nat -> Real) : Real =
+    expectation(p, n, i => (X(i) - expectation(p, n, X)) * (X(i) - expectation(p, n, X)))
+
+/// The chance of `A` among the outcomes where `B` happens.
+public function given(p : Nat -> Real, n : Nat, A B : Nat -> Bool) : Real =
+    chance(p, n, i => A(i) && B(i)) / chance(p, n, B)
+
+/// Two events are independent when their chances multiply.
+public function independent(p : Nat -> Real, n : Nat, A B : Nat -> Bool) : Prop =
+    chance(p, n, i => A(i) && B(i)) = chance(p, n, A) * chance(p, n, B)
+
+theorem partialSame(
+    a b : Nat -> Real,
+    n : Nat,
+    h : forall i : Nat, a(i) = b(i),
+) : partial(a, n) = partial(b, n) by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => { rw [partialNext(a, k), partialNext(b, k), ih, h(k)]; rfl }
+    }
+}
+
+theorem countedLow(b : Bool, x : Real, h : 0 <= x) : 0 <= counted(b, x) by {
+    cases b {
+        true => { exact h }
+        false => { rw [counted]; arith }
+    }
+}
+
+theorem countedHigh(b : Bool, x : Real, h : 0 <= x) : counted(b, x) <= x by {
+    cases b {
+        true => { rw [counted]; arith }
+        false => { exact h }
+    }
+}
+
+theorem countedNot(b : Bool, x : Real) : counted(b, x) + counted(!b, x) = x by {
+    cases b {
+        true => { algebra }
+        false => { algebra }
+    }
+}
+
+theorem countedEither(
+    b c : Bool,
+    x : Real,
+) : counted(b || c, x) + counted(b && c, x) = counted(b, x) + counted(c, x) by {
+    cases b {
+        true => {
+            cases c {
+                true => { algebra } false => { algebra }
+            }
+        }
+        false => {
+            cases c {
+                true => { algebra } false => { algebra }
+            }
+        }
+    }
+}
+
+theorem countedSplit(
+    b c : Bool,
+    x : Real,
+) : counted(b && c, x) + counted(b && !c, x) = counted(b, x) by {
+    cases b {
+        true => {
+            cases c {
+                true => { algebra } false => { algebra }
+            }
+        }
+        false => {
+            cases c {
+                true => { algebra } false => { algebra }
+            }
+        }
+    }
+}
+
+theorem countedSwap(b c : Bool, x : Real) : counted(b && c, x) = counted(c && b, x) by {
+    cases b {
+        true => {
+            cases c {
+                true => { rfl } false => { rfl }
+            }
+        }
+        false => {
+            cases c {
+                true => { rfl } false => { rfl }
+            }
+        }
+    }
+}
+
+public theorem chancePositive(
+    p : Nat -> Real,
+    n : Nat,
+    A : Nat -> Bool,
+    h : distribution(p, n),
+) : 0 <= chance(p, n, A) by {
+    let (up, whole) := h
+    apply partialPositive(i => counted(A(i), p(i)), n)
+    intro i
+    exact countedLow(A(i), p(i))(up(i))
+}
+
+public theorem chanceAtMostOne(
+    p : Nat -> Real,
+    n : Nat,
+    A : Nat -> Bool,
+    h : distribution(p, n),
+) : chance(p, n, A) <= 1 by {
+    let (up, whole) := h
+    rw [← whole]
+    apply partialAtMost(i => counted(A(i), p(i)), p, n)
+    intro i
+    exact countedHigh(A(i), p(i))(up(i))
+}
+
+/// The chance that `A` does not happen.
+public theorem chanceNot(
+    p : Nat -> Real,
+    n : Nat,
+    A : Nat -> Bool,
+    h : distribution(p, n),
+) : chance(p, n, i => !A(i)) = 1 - chance(p, n, A) by {
+    let (up, whole) := h
+    have q := partialSum(i => counted(A(i), p(i)), i => counted(!A(i), p(i)), n)
+    have r := partialSame(i => counted(A(i), p(i)) + counted(!A(i), p(i)), p, n)(
+        by { intro i; exact countedNot(A(i), p(i)) },
+    )
+    rw [r, whole] at q
+    rw [chance, chance, q]
+    algebra
+}
+
+/// The chance that at least one of two events happens.
+public theorem chanceEither(
+    p : Nat -> Real,
+    n : Nat,
+    A B : Nat -> Bool,
+) : chance(p, n, i => A(i) || B(i)) =
+    chance(p, n, A) + chance(p, n, B) - chance(p, n, i => A(i) && B(i)) by {
+        have q := partialSum(i => counted(A(i) || B(i), p(i)), i => counted(A(i) && B(i), p(i)), n)
+        have r := partialSum(i => counted(A(i), p(i)), i => counted(B(i), p(i)), n)
+        have s :=
+            partialSame(
+                i => counted(A(i) || B(i), p(i)) + counted(A(i) && B(i), p(i)),
+                i => counted(A(i), p(i)) + counted(B(i), p(i)),
+                n,
+            )(
+                by { intro i; exact countedEither(A(i), B(i), p(i)) },
+            )
+        rw [s, r] at q
+        rw [chance, chance, chance, chance, q]
+        algebra
+    }
+
+theorem chanceSwap(
+    p : Nat -> Real,
+    n : Nat,
+    A B : Nat -> Bool,
+) : chance(p, n, i => A(i) && B(i)) = chance(p, n, i => B(i) && A(i)) by {
+    apply partialSame(i => counted(A(i) && B(i), p(i)), i => counted(B(i) && A(i), p(i)), n)
+    intro i
+    exact countedSwap(A(i), B(i), p(i))
+}
+
+theorem bayesForm(j a b : Real, h : a != 0, i : b != 0) : j / b = j / a * a / b by {
+    algebra [h, i]
+}
+
+theorem totalForm(j k b c : Real, h : b != 0, i : c != 0) : j + k = j / b * b + k / c * c by {
+    algebra [h, i]
+}
+
+/// Bayes: from the chance of `B` given `A` to that of `A` given `B`.
+public theorem bayes(
+    p : Nat -> Real,
+    n : Nat,
+    A B : Nat -> Bool,
+    h : chance(p, n, A) != 0,
+    i : chance(p, n, B) != 0,
+) : given(p, n, A, B) = given(p, n, B, A) * chance(p, n, A) / chance(p, n, B) by {
+    rw [given, given, chanceSwap(p, n, B, A)]
+    exact bayesForm(chance(p, n, i => A(i) && B(i)), chance(p, n, A), chance(p, n, B))(h, i)
+}
+
+/// The chance of `A` in two cases: `B` happens, or it does not.
+public theorem totalChance(
+    p : Nat -> Real,
+    n : Nat,
+    A B : Nat -> Bool,
+    h : chance(p, n, B) != 0,
+    i : chance(p, n, k => !B(k)) != 0,
+) : chance(p, n, A) =
+    given(p, n, A, B) * chance(p, n, B) + given(p, n, A, k => !B(k)) * chance(p, n, k => !B(k)) by {
+        have q := partialSum(k => counted(A(k) && B(k), p(k)), k => counted(A(k) && !B(k), p(k)), n)
+        have r :=
+            partialSame(
+                k => counted(A(k) && B(k), p(k)) + counted(A(k) && !B(k), p(k)),
+                k => counted(A(k), p(k)),
+                n,
+            )(
+                by { intro k; exact countedSplit(A(k), B(k), p(k)) },
+            )
+        rw [r] at q
+        have s : chance(p, n, A) =
+            chance(p, n, k => A(k) && B(k)) + chance(p, n, k => A(k) && !B(k)) by { exact q }
+        rw [s, given, given]
+        exact totalForm(
+            chance(p, n, k => A(k) && B(k)),
+            chance(p, n, k => A(k) && !B(k)),
+            chance(p, n, B),
+            chance(p, n, k => !B(k)),
+        )(h, i)
+    }
+
+/// The mean of a sum is the sum of the means, independent or not.
+public theorem expectationAdd(
+    p : Nat -> Real,
+    n : Nat,
+    X Y : Nat -> Real,
+) : expectation(p, n, i => X(i) + Y(i)) = expectation(p, n, X) + expectation(p, n, Y) by {
+    have q := partialSum(i => p(i) * X(i), i => p(i) * Y(i), n)
+    have r := partialSame(i => p(i) * (X(i) + Y(i)), i => p(i) * X(i) + p(i) * Y(i), n)(
+        by { intro i; algebra },
+    )
+    rw [q] at r
+    exact r
+}
+
+public theorem expectationScale(
+    p : Nat -> Real,
+    n : Nat,
+    X : Nat -> Real,
+    c : Real,
+) : expectation(p, n, i => c * X(i)) = c * expectation(p, n, X) by {
+    have q := partialScale(i => p(i) * X(i), c, n)
+    have r := partialSame(i => p(i) * (c * X(i)), i => c * (p(i) * X(i)), n)(
+        by { intro i; algebra },
+    )
+    rw [q] at r
+    exact r
+}
+
+public theorem expectationConstant(
+    p : Nat -> Real,
+    n : Nat,
+    c : Real,
+    h : distribution(p, n),
+) : expectation(p, n, i => c) = c by {
+    let (up, whole) := h
+    have q := partialScale(p, c, n)
+    have r := partialSame(i => p(i) * c, i => c * p(i), n)(
+        by { intro i; algebra },
+    )
+    rw [q, whole] at r
+    have s : expectation(p, n, i => c) = c * 1 by { exact r }
+    rw [s]
+    algebra
+}
+
+public theorem expectationAtMost(
+    p : Nat -> Real,
+    n : Nat,
+    X Y : Nat -> Real,
+    h : distribution(p, n),
+    less : forall i : Nat, X(i) <= Y(i),
+) : expectation(p, n, X) <= expectation(p, n, Y) by {
+    let (up, whole) := h
+    apply partialAtMost(i => p(i) * X(i), i => p(i) * Y(i), n)
+    intro i
+    have q := less(i)
+    have r := OrderedField.timesNonnegative(p(i), Y(i) - X(i))(
+        up(i),
+        by { arith },
+    )
+    have s : p(i) * (Y(i) - X(i)) = p(i) * Y(i) - p(i) * X(i) by { algebra }
+    rw [s] at r
+    arith
+}
+
+/// The variance is the mean square less the square of the mean.
+public theorem varianceIs(
+    p : Nat -> Real,
+    n : Nat,
+    X : Nat -> Real,
+    h : distribution(p, n),
+) : variance(p, n, X) =
+    expectation(p, n, i => X(i) * X(i)) - expectation(p, n, X) * expectation(p, n, X) by {
+        have spread : forall m : Real, expectation(p, n, i => (X(i) - m) * (X(i) - m)) =
+            expectation(p, n, i => X(i) * X(i)) + (-2 * m * expectation(p, n, X) + m * m) by {
+                intro m
+                have a :=
+                    partialSame(
+                        i => p(i) * ((X(i) - m) * (X(i) - m)),
+                        i => p(i) * (X(i) * X(i) + (-2 * m * X(i) + m * m)),
+                        n,
+                    )(
+                        by { intro i; algebra },
+                    )
+                have b := expectationAdd(p, n, i => X(i) * X(i), i => -2 * m * X(i) + m * m)
+                have c := expectationAdd(p, n, i => -2 * m * X(i), i => m * m)
+                have d := expectationScale(p, n, X, -2 * m)
+                have e := expectationConstant(p, n, m * m)(h)
+                rw [d, e] at c
+                rw [c] at b
+                rw [← b]
+                exact a
+            }
+        rw [variance, spread(expectation(p, n, X))]
+        algebra
+    }
+
+theorem squarePositive(x : Real) : 0 <= x * x by {
+    byCases side : 0 <= x
+    { exact OrderedField.timesNonnegative(x, x)(side, side) }
+    have p := OrderedField.timesNonnegative(-x, -x)(
+        by { arith },
+        by { arith },
+    )
+    have q : -x * -x = x * x by { algebra }
+    rw [q] at p
+    exact p
+}
+
+theorem absSquare(x : Real) : x.abs() * x.abs() = x * x by {
+    have p := squarePositive(x)
+    rw [← absTimes(x, x)]
+    arith
+}
+
+theorem squareLarge(x t : Real, up : 0 <= t, h : t <= x.abs()) : t * t <= x * x by {
+    have p := OrderedField.timesNonnegative(x.abs() - t, x.abs() + t)(
+        by { arith },
+        by { arith },
+    )
+    have q : (x.abs() - t) * (x.abs() + t) = x.abs() * x.abs() - t * t by { algebra }
+    have r : x.abs() * x.abs() = x * x by { exact absSquare(x) }
+    rw [q, r] at p
+    arith
+}
+
+theorem countedMarkov(
+    b : Bool,
+    x y t : Real,
+    h : 0 <= x,
+    i : 0 <= y,
+    j : b = true -> t <= y,
+) : t * counted(b, x) <= x * y by {
+    cases b {
+        true => {
+            have q := j(
+                by { rfl },
+            )
+            have r := OrderedField.timesNonnegative(x, y - t)(
+                h,
+                by { arith },
+            )
+            have s : x * (y - t) = x * y - t * x by { algebra }
+            rw [s] at r
+            rw [counted]
+            arith
+        }
+        false => {
+            have q := OrderedField.timesNonnegative(x, y)(h, i)
+            have z : t * counted(false, x) = 0 by { rw [counted]; algebra }
+            rw [z]
+            exact q
+        }
+    }
+}
+
+/// Markov: a number that is never negative and has a small mean is seldom large.
+public theorem markov(
+    p : Nat -> Real,
+    n : Nat,
+    X : Nat -> Real,
+    A : Nat -> Bool,
+    t : Real,
+    h : distribution(p, n),
+    i : forall k : Nat, 0 <= X(k),
+    large : forall k : Nat, A(k) = true -> t <= X(k),
+) : t * chance(p, n, A) <= expectation(p, n, X) by {
+    let (up, whole) := h
+    have q := partialAtMost(k => t * counted(A(k), p(k)), k => p(k) * X(k), n)(
+        by { intro k; exact countedMarkov(A(k), p(k), X(k), t)(up(k), i(k), large(k)) },
+    )
+    rw [partialScale(k => counted(A(k), p(k)), t, n)] at q
+    exact q
+}
+
+theorem farFromMean(
+    p : Nat -> Real,
+    n : Nat,
+    X : Nat -> Real,
+    A : Nat -> Bool,
+    t m : Real,
+    h : distribution(p, n),
+    up : 0 <= t,
+    far : forall k : Nat, A(k) = true -> t <= (X(k) - m).abs(),
+) : t * t * chance(p, n, A) <= expectation(p, n, i => (X(i) - m) * (X(i) - m)) by {
+    apply markov(p, n, k => (X(k) - m) * (X(k) - m), A, t * t)
+    exact h
+    { intro k; exact squarePositive(X(k) - m) }
+    intro k hk
+    exact squareLarge(X(k) - m, t)(up, far(k)(hk))
+}
+
+/// Chebyshev: outcomes at least `t` away from the mean are seldom, if the variance is small.
+public theorem chebyshev(
+    p : Nat -> Real,
+    n : Nat,
+    X : Nat -> Real,
+    A : Nat -> Bool,
+    t : Real,
+    h : distribution(p, n),
+    up : 0 <= t,
+    far : forall k : Nat, A(k) = true -> t <= (X(k) - expectation(p, n, X)).abs(),
+) : t * t * chance(p, n, A) <= variance(p, n, X) by {
+    exact farFromMean(p, n, X, A, t, expectation(p, n, X))(h, up, far)
+}

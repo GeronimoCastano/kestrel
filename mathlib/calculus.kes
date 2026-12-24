@@ -1,0 +1,199 @@
+// The fundamental theorem of calculus: the integral of a slope is the change of the
+// function, with a bound on the error of a sum of rectangles.
+
+import continuity.{continuous}
+import derivative.{derivative, slopeAt}
+import integral.{height, integral, rectangles, riemann, share, someWidth}
+import meanvalue.{derivativeContinuous, everywhereOn, meanValue}
+import series.{partial, partialNext}
+import std.algebra.{OrderedField}
+import std.real.{Real}
+import uniform.{compactUniform, interval, intervalCompact, uniformlyContinuous}
+
+/// One step: what the slope at `c` misses against the slope at the end of the step.
+theorem stepError(
+    total sum rise w c d e m : Real,
+    wide : 0 <= w,
+    before : (total - w * sum).abs() <= m * w * e,
+    here : rise = c * w,
+    close : (d - c).abs() <= e,
+) : (total + rise - w * (sum + d)).abs() <= (m + 1) * w * e by {
+    have p : total + rise - w * (sum + d) = total - w * sum + w * (c - d) by { rw [here]; algebra }
+    have q : (w * (c - d)).abs() <= w * e by {
+        have low : 0 <= e - (d - c) by { arith }
+        have high : 0 <= e + (d - c) by { arith }
+        have a := OrderedField.timesNonnegative(w, e - (d - c))(wide, low)
+        have b := OrderedField.timesNonnegative(w, e + (d - c))(wide, high)
+        have a2 : w * (e - (d - c)) = w * e + w * (c - d) by { algebra }
+        have b2 : w * (e + (d - c)) = w * e - w * (c - d) by { algebra }
+        rw [a2] at a
+        rw [b2] at b
+        arith
+    }
+    have r : (m + 1) * w * e = m * w * e + w * e by { algebra }
+    rw [p, r]
+    arith
+}
+
+/// `n` rectangles come within `n * w * e` of the change of `F`, where the slope of `F`
+/// moves by at most `e` over the width of one.
+theorem walk(
+    F f : Real -> Real,
+    a b w e : Real,
+    n : Nat,
+    h : derivative(F, f),
+    wide : 0 < w,
+    close : forall x y : Real, x ∈ interval(a, b) ->
+        y ∈ interval(a, b) -> (y - x).abs() <= w -> (f(y) - f(x)).abs() <= e,
+    inside : a + Real.fromInt(n) * w <= b,
+) : (F(a + Real.fromInt(n) * w) - F(a) - rectangles(f, a, w, n)).abs() <= Real.fromInt(n) * w * e by {
+    induction n {
+        Zero => {
+            have p : a + Real.fromInt(0) * w = a by { algebra }
+            have q : rectangles(f, a, w, 0) = 0 by {
+                have z : rectangles(f, a, w, 0) = w * Real.fromInt(0) by { rfl }
+                rw [z]
+                algebra
+            }
+            have r : Real.fromInt(0) * w * e = 0 by { algebra }
+            rw [p, q, r]
+            arith
+        }
+        Succ(k) ih => {
+            have step : Real.fromInt(Succ(k)) = Real.fromInt(k) + 1 by { arith }
+            have next : a + Real.fromInt(Succ(k)) * w = a + Real.fromInt(k) * w + w by {
+                rw [step]; algebra
+            }
+            have kw := OrderedField.timesNonnegative(Real.fromInt(k), w)(
+                by { arith },
+                by { arith },
+            )
+            have before := ih(
+                by { arith },
+            )
+            have turns : forall x : Real, a + Real.fromInt(k) * w < x ->
+                x < a + Real.fromInt(Succ(k)) * w -> slopeAt(F, f(x), x) by {
+                    intro x low high
+                    exact h(x)
+                }
+            let (c, ((low, high), rise)) :=
+                meanValue(F, f, a + Real.fromInt(k) * w, a + Real.fromInt(Succ(k)) * w)(
+                    everywhereOn(F, a + Real.fromInt(k) * w, a + Real.fromInt(Succ(k)) * w)(
+                        derivativeContinuous(F, f)(h),
+                    ),
+                    turns,
+                    by { arith },
+                )
+            have near := close(c, a + Real.fromInt(Succ(k)) * w)(
+                by { constructor; arith; arith },
+                by { constructor; arith; arith },
+                by { arith },
+            )
+            have gap : a + Real.fromInt(Succ(k)) * w - (a + Real.fromInt(k) * w) = w by {
+                rw [step]; algebra
+            }
+            rw [gap] at rise
+            have sum : rectangles(f, a, w, Succ(k)) =
+                w * (partial(i => height(f, a, w, i), k) + f(a + Real.fromInt(Succ(k)) * w)) by {
+                    rfl
+                }
+            have old : rectangles(f, a, w, k) = w * partial(i => height(f, a, w, i), k) by { rfl }
+            rw [old] at before
+            have both :=
+                stepError(
+                    F(a + Real.fromInt(k) * w) - F(a),
+                    partial(i => height(f, a, w, i), k),
+                    F(a + Real.fromInt(Succ(k)) * w) - F(a + Real.fromInt(k) * w),
+                    w,
+                    f(c),
+                    f(a + Real.fromInt(Succ(k)) * w),
+                    e,
+                    Real.fromInt(k),
+                )(
+                    by { arith },
+                    before,
+                    rise,
+                    near,
+                )
+            rw [sum, step]
+            rw [step] at both
+            have join : F(a + Real.fromInt(k) * w) -
+                    F(a) + (F(a + (Real.fromInt(k) + 1) * w) - F(a + Real.fromInt(k) * w)) =
+                F(a + (Real.fromInt(k) + 1) * w) - F(a) by { algebra }
+            rw [join] at both
+            exact both
+        }
+    }
+}
+
+/// How far a sum of `n` rectangles is from the change of `F`.
+public theorem rectanglesError(
+    F f : Real -> Real,
+    a b e : Real,
+    n : Nat,
+    h : derivative(F, f),
+    order : a < b,
+    some : 0 < n,
+    close : forall x y : Real, x ∈ interval(a, b) ->
+        y ∈ interval(a, b) -> (y - x).abs() <= share(b - a, n) -> (f(y) - f(x)).abs() <= e,
+) : (F(b) - F(a) - riemann(f, a, b, n)).abs() <= (b - a) * e by {
+    have hn : 0 < Real.fromInt(n) by { arith }
+    have other : Real.fromInt(n) != 0 by { arith }
+    have whole : Real.fromInt(n) * share(b - a, n) = b - a by { rw [share]; algebra [other] }
+    have wide : 0 < share(b - a, n) by {
+        byContra no
+        have small : 0 <= -share(b - a, n) by { arith }
+        have p := OrderedField.timesNonnegative(Real.fromInt(n), -share(b - a, n))(
+            by { arith },
+            small,
+        )
+        have q : Real.fromInt(n) * -share(b - a, n) = -(Real.fromInt(n) * share(b - a, n)) by {
+            algebra
+        }
+        rw [q, whole] at p
+        arith
+    }
+    have end : a + Real.fromInt(n) * share(b - a, n) = b by { rw [whole]; algebra }
+    have p := walk(F, f, a, b, share(b - a, n), e, n)(
+        h,
+        wide,
+        close,
+        by { rw [whole]; arith },
+    )
+    rw [end, whole] at p
+    exact p
+}
+
+/// The integral from `a` to `b` of a continuous slope is the change of the function.
+public theorem fundamental(
+    F f : Real -> Real,
+    a b : Real,
+    h : derivative(F, f),
+    smooth : continuous(f),
+    order : a < b,
+) : integral(f, a, b, F(b) - F(a)) by {
+    have even := compactUniform(f, interval(a, b))(smooth, intervalCompact(a, b))
+    intro e pos
+    have room : 0 < b - a + 1 by { arith }
+    have part : 0 < e / (4 * (b - a + 1)) by { arith }
+    let (d, (up, hd)) := even(e / (4 * (b - a + 1)))(part)
+    let (n, (_, hn)) := someWidth(b - a, d)(up)
+    exists n
+    intro k later
+    have thin := hn(k)(later).right
+    have some := hn(k)(later).left
+    have close : forall x y : Real, x ∈ interval(a, b) ->
+        y ∈ interval(a, b) ->
+        (y - x).abs() <= share(b - a, k) -> (f(y) - f(x)).abs() <= e / (4 * (b - a + 1)) by {
+            intro x y xs ys near
+            have q := hd(x, y)(
+                xs,
+                ys,
+                by { arith },
+            )
+            arith
+        }
+    have p := rectanglesError(F, f, a, b, e / (4 * (b - a + 1)), k)(h, order, some, close)
+    have size : (b - a) * (e / (4 * (b - a + 1))) < e by { arith }
+    arith
+}

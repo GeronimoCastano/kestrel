@@ -1,0 +1,109 @@
+// Numbers on the unit circle: Euler's identity, the formula of de Moivre and the
+// roots of 1.
+
+import complex.{Complex}
+import pi.{cosPi, cosRepeats, sinPi, sinRepeats}
+import std.algebra.{Field}
+import std.real.{Real}
+import trigonometry.{cos, cosAdd, cosZero, sin, sinAdd, sinCosSquares, sinZero}
+
+/// The number at the angle `x` on the unit circle, `cos(x) + i sin(x)`.
+public function turn(x : Real) : Complex[Real] = Complex(cos(x), sin(x))
+
+public theorem turnZero() : turn(0) = 1 by {
+    rw [turn, cosZero(), sinZero()]
+    rfl
+}
+
+/// To add angles, multiply the numbers.
+public theorem turnAdd(x y : Real) : turn(x + y) = turn(x) * turn(y) by {
+    rw [turn, turn, turn, cosAdd(x, y), sinAdd(x, y)]
+    algebra
+}
+
+theorem powerStep(
+    u v w : Complex[Real],
+    n : Nat,
+    h : w = u * v,
+    i : v = u ** n,
+) : w = u ** Succ(n) by {
+    algebra [h, i]
+}
+
+/// De Moivre.
+public theorem turnTimes(x : Real, n : Nat) : turn(Real.fromInt(n) * x) = turn(x) ** n by {
+    induction n {
+        Zero => {
+            have p : Real.fromInt(0) * x = 0 by { algebra }
+            rw [p, turnZero()]
+            algebra
+        }
+        Succ(k) ih => {
+            have step : Real.fromInt(Succ(k)) = Real.fromInt(k) + 1 by { arith }
+            have p : Real.fromInt(Succ(k)) * x = x + Real.fromInt(k) * x by { rw [step]; algebra }
+            rw [p]
+            exact powerStep(turn(x), turn(Real.fromInt(k) * x), turn(x + Real.fromInt(k) * x), k)(
+                turnAdd(x, Real.fromInt(k) * x),
+                ih,
+            )
+        }
+    }
+}
+
+/// Euler: half a turn is -1.
+public theorem eulerIdentity() : turn(π) + 1 = 0 by {
+    rw [turn, cosPi(), sinPi()]
+    algebra
+}
+
+/// Every number on the circle has size 1.
+public theorem turnSize(x : Real) : turn(x).normSquared() = 1 by {
+    have p := sinCosSquares(x)
+    have q : turn(x).normSquared() = cos(x) * cos(x) + sin(x) * sin(x) by { rfl }
+    rw [q]
+    arith
+}
+
+theorem shareOf(x n : Real, h : n != 0) : n * (x / n) = x by { algebra [h] }
+
+theorem noTurn(x : Real) : Real.fromInt(0) * x = 0 by { algebra }
+
+theorem nextTurn(n : Nat, x : Real) : Real.fromInt(Succ(n)) * x = Real.fromInt(n) * x + x by {
+    have step : Real.fromInt(Succ(n)) = Real.fromInt(n) + 1 by { arith }
+    rw [step]
+    algebra
+}
+
+/// A full turn changes nothing.
+public theorem turnFull(x : Real) : turn(x + 2 * π) = turn(x) by {
+    rw [turn, turn, cosRepeats(x), sinRepeats(x)]
+    rfl
+}
+
+/// Whole turns end where they start.
+public theorem wholeTurns(k : Nat) : turn(Real.fromInt(k) * (2 * π)) = 1 by {
+    induction k {
+        Zero => {
+            have p := noTurn(2 * π)
+            rw [p]
+            exact turnZero()
+        }
+        Succ(n) ih => {
+            have p := nextTurn(n, 2 * π)
+            have q := turnFull(Real.fromInt(n) * (2 * π))
+            rw [p, q]
+            exact ih
+        }
+    }
+}
+
+/// The `n` numbers at `k / n` of a full turn are roots of 1.
+public theorem rootsOfOne(
+    n k : Nat,
+    h : 0 < n,
+) : turn(Real.fromInt(k) * (2 * π) / Real.fromInt(n)) ** n = 1 by {
+    have other : Real.fromInt(n) != 0 by { arith }
+    have whole := shareOf(Real.fromInt(k) * (2 * π), Real.fromInt(n))(other)
+    rw [← turnTimes(Real.fromInt(k) * (2 * π) / Real.fromInt(n), n), whole]
+    exact wholeTurns(k)
+}

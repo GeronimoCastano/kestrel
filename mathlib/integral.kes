@@ -289,7 +289,7 @@ public theorem riemannThinner(
     exact p
 }
 
-theorem someWidth(
+public theorem someWidth(
     d w : Real,
     h : 0 < w,
 ) : exists n : Nat, 0 < n and forall k : Nat, n <= k -> 0 < k and share(d, k) < w by {

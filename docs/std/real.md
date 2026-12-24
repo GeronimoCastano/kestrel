@@ -64,4 +64,5 @@ theorem supremum(s : Real -> Prop, a b : Real, h : s(a), i : forall x : Real, s(
 
 - A program cannot run a `Real`. The compiler reports a function that needs one at run time.
 - `kestrel check --trusted FILE` lists no theorem of this module, because none rests on an axiom.
-- Limits, continuity and derivatives are in [mathlib](../../mathlib/README.md).
+- Limits, derivatives, integrals, `exp`, `sin` and `cos` are in [mathlib](../../mathlib/README.md).
+  `mathlib.pi` proves $\sin \pi = 0$ from the sum that defines `π` here.

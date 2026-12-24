@@ -1,0 +1,286 @@
+// Ideals of a commutative ring, maps between rings, and prime and maximal ideals.
+
+import std.algebra.{CommutativeRing, Field}
+
+/// An ideal: it holds 0, sums, and every multiple of what it holds.
+public function ideal[R : CommutativeRing](I : Set[R]) : Prop =
+    R.fromInt(0) ∈ I and (forall a b : R, a ∈ I -> b ∈ I -> a + b ∈ I) and forall r a : R, a ∈ I ->
+        r * a ∈ I
+
+/// The multiples of `a`.
+public function multiples[R : CommutativeRing](a : R) : Set[R] = { x : R | exists r : R, x = r * a }
+
+/// The sums of an element of `I` and one of `J`.
+public function idealSum[R : CommutativeRing](I J : Set[R]) : Set[R] = {
+    x : R | exists a b : R, a ∈ I and b ∈ J and x = a + b
+}
+
+/// A map between rings that keeps sums, products and 1.
+public function ringMap[R : CommutativeRing, S : CommutativeRing](f : R -> S) : Prop =
+    (forall a b : R, f(a + b) = f(a) + f(b)) and
+        (forall a b : R, f(a * b) = f(a) * f(b)) and f(R.fromInt(1)) =
+    S.fromInt(1)
+
+/// What a map sends to 0.
+public function ringKernel[R : CommutativeRing, S : CommutativeRing](f : R -> S) : Set[R] = {
+    x : R | f(x) = S.fromInt(0)
+}
+
+/// `1` is not in a prime ideal, and a product is in it only if one factor is.
+public function primeIdeal[R : CommutativeRing](P : Set[R]) : Prop =
+    ideal(P) and not (R.fromInt(1) ∈ P) and forall a b : R, a * b ∈ P -> a ∈ P or b ∈ P
+
+/// No ideal lies between a maximal ideal and the whole ring.
+public function maximalIdeal[R : CommutativeRing](M : Set[R]) : Prop =
+    ideal(M) and not (R.fromInt(1) ∈ M) and forall I : Set[R], ideal(I) ->
+        M ⊆ I -> I ⊆ M or R.fromInt(1) ∈ I
+
+public theorem idealNegate[R : CommutativeRing](
+    I : Set[R],
+    a : R,
+    h : ideal(I),
+    i : a ∈ I,
+) : -a ∈ I by {
+    let ((zero, sums), times) := h
+    have p := times(R.fromInt(-1), a)(i)
+    have q : R.fromInt(-1) * a = -a by { algebra }
+    rw [q] at p
+    exact p
+}
+
+public theorem idealSubtract[R : CommutativeRing](
+    I : Set[R],
+    a b : R,
+    h : ideal(I),
+    i : a ∈ I,
+    j : b ∈ I,
+) : a - b ∈ I by {
+    have p := idealNegate(I, b)(h, j)
+    let ((zero, sums), times) := h
+    have q := sums(a, -b)(i, p)
+    have r : a + -b = a - b by { algebra }
+    rw [r] at q
+    exact q
+}
+
+/// An ideal that holds 1 is the whole ring.
+public theorem idealWhole[R : CommutativeRing](
+    I : Set[R],
+    h : ideal(I),
+    i : R.fromInt(1) ∈ I,
+) : forall x : R, x ∈ I by {
+    intro x
+    let ((zero, sums), times) := h
+    have p := times(x, R.fromInt(1))(i)
+    have q : x * R.fromInt(1) = x by { algebra }
+    rw [q] at p
+    exact p
+}
+
+public theorem multiplesIdeal[R : CommutativeRing](a : R) : ideal(multiples(a)) by {
+    rw [ideal, multiples]
+    constructor
+    {
+        constructor
+        { exists R.fromInt(0); algebra }
+        intro x y hx hy
+        let (r, hr) := hx
+        let (s, hs) := hy
+        exists r + s
+        rw [hr, hs]
+        algebra
+    }
+    intro r x hx
+    let (s, hs) := hx
+    exists r * s
+    rw [hs]
+    algebra
+}
+
+public theorem interIdeal[R : CommutativeRing](
+    I J : Set[R],
+    h : ideal(I),
+    i : ideal(J),
+) : ideal(I ∩ J) by {
+    let ((z1, s1), t1) := h
+    let ((z2, s2), t2) := i
+    rw [ideal]
+    constructor
+    {
+        constructor
+        { constructor; exact z1; exact z2 }
+        intro a b ha hb
+        constructor
+        exact s1(a, b)(ha.left, hb.left)
+        exact s2(a, b)(ha.right, hb.right)
+    }
+    intro r a ha
+    constructor
+    exact t1(r, a)(ha.left)
+    exact t2(r, a)(ha.right)
+}
+
+public theorem sumIdeal[R : CommutativeRing](
+    I J : Set[R],
+    h : ideal(I),
+    i : ideal(J),
+) : ideal(idealSum(I, J)) by {
+    let ((z1, s1), t1) := h
+    let ((z2, s2), t2) := i
+    rw [ideal, idealSum]
+    constructor
+    {
+        constructor
+        {
+            exists R.fromInt(0)
+            exists R.fromInt(0)
+            constructor
+            { constructor; exact z1; exact z2 }
+            algebra
+        }
+        intro x y hx hy
+        let (a, (b, ((ha, hb), hab))) := hx
+        let (c, (d, ((hc, hd), hcd))) := hy
+        exists a + c
+        exists b + d
+        constructor
+        { constructor; exact s1(a, c)(ha, hc); exact s2(b, d)(hb, hd) }
+        rw [hab, hcd]
+        algebra
+    }
+    intro r x hx
+    let (a, (b, ((ha, hb), hab))) := hx
+    exists r * a
+    exists r * b
+    constructor
+    { constructor; exact t1(r, a)(ha); exact t2(r, b)(hb) }
+    rw [hab]
+    algebra
+}
+
+public theorem mapZero[R : CommutativeRing, S : CommutativeRing](
+    f : R -> S,
+    h : ringMap(f),
+) : f(R.fromInt(0)) = S.fromInt(0) by {
+    let ((sums, times), one) := h
+    have p := sums(R.fromInt(0), R.fromInt(0))
+    have q : R.fromInt(0) + R.fromInt(0) = R.fromInt(0) by { algebra }
+    rw [q] at p
+    apply CommutativeRing.addCancel(f(R.fromInt(0)), S.fromInt(0), f(R.fromInt(0)))
+    rw [← p]
+    algebra
+}
+
+public theorem kernelIdeal[R : CommutativeRing, S : CommutativeRing](
+    f : R -> S,
+    h : ringMap(f),
+) : ideal(ringKernel(f)) by {
+    have zero := mapZero(f)(h)
+    let ((sums, times), one) := h
+    rw [ideal, ringKernel]
+    constructor
+    {
+        constructor
+        exact zero
+        intro a b ha hb
+        have p := sums(a, b)
+        rw [ha, hb] at p
+        have q : f(a + b) = S.fromInt(0) by { rw [p]; algebra }
+        exact q
+    }
+    intro r a ha
+    have p := times(r, a)
+    rw [ha] at p
+    have q : f(r * a) = S.fromInt(0) by { rw [p]; algebra }
+    exact q
+}
+
+/// A map whose kernel holds only 0 sends different elements to different ones.
+public theorem kernelInjective[R : CommutativeRing, S : CommutativeRing](
+    f : R -> S,
+    a b : R,
+    h : ringMap(f),
+    i : forall x : R, f(x) = S.fromInt(0) -> x = R.fromInt(0),
+    j : f(a) = f(b),
+) : a = b by {
+    let ((sums, times), one) := h
+    have p := sums(a - b, b)
+    have q : a - b + b = a by { algebra }
+    rw [q, j] at p
+    have r : f(a - b) = S.fromInt(0) by {
+        apply CommutativeRing.addCancel(f(a - b), S.fromInt(0), f(b))
+        rw [← p]
+        algebra
+    }
+    have s := i(a - b)(r)
+    have t : a = a - b + b by { algebra }
+    rw [t, s]
+    algebra
+}
+
+/// Every maximal ideal is prime.
+public theorem maximalPrime[R : CommutativeRing](M : Set[R], h : maximalIdeal(M)) : primeIdeal(M) by {
+    let ((id, proper), top) := h
+    rw [primeIdeal]
+    constructor
+    { constructor; exact id; exact proper }
+    intro a b both
+    byCases inside : a ∈ M
+    { left; exact inside }
+    right
+    have wide := sumIdeal(M, multiples(a))(id, multiplesIdeal(a))
+    let ((zero, sums), times) := id
+    have holds : M ⊆ idealSum(M, multiples(a)) by {
+        intro x hx
+        rw [idealSum, multiples]
+        exists x
+        exists R.fromInt(0)
+        constructor
+        { constructor; exact hx; exists R.fromInt(0); algebra }
+        algebra
+    }
+    have sides := top(idealSum(M, multiples(a)))(wide, holds)
+    cases sides {
+        Left(small) => {
+            have more : a ∈ idealSum(M, multiples(a)) by {
+                rw [idealSum, multiples]
+                exists R.fromInt(0)
+                exists a
+                constructor
+                { constructor; exact zero; exists R.fromInt(1); algebra }
+                algebra
+            }
+            byContra other
+            exact inside(small(a)(more))
+        }
+        Right(one) => {
+            rw [idealSum, multiples] at one
+            let (m, (x, ((hm, hx), hone))) := one
+            let (r, hr) := hx
+            have p : b = b * m + r * (a * b) by {
+                have q : b = b * R.fromInt(1) by { algebra }
+                have t : b * (m + r * a) = b * m + r * (a * b) by { algebra }
+                rw [← t, ← hr, ← hone]
+                exact q
+            }
+            rw [p]
+            exact sums(b * m, r * (a * b))(times(b, m)(hm), times(r, a * b)(both))
+        }
+    }
+}
+
+/// The only ideals of a field are `{0}` and the whole field.
+public theorem fieldIdeals[K : Field](
+    I : Set[K],
+    a : K,
+    h : ideal(I),
+    i : a ∈ I,
+    j : a != 0,
+) : forall x : K, x ∈ I by {
+    let ((zero, sums), times) := h
+    intro x
+    have p := times(x / a, a)(i)
+    have q : x / a * a = x by { algebra [j] }
+    rw [q] at p
+    exact p
+}

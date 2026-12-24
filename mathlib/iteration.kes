@@ -1,0 +1,235 @@
+// Numerical analysis: a map that brings points closer has one fixed point, repeating
+// the map finds it from any start, and the error shrinks by the same factor each time.
+
+import limits.{converges, sameLimit, scaleLimit}
+import series.{absoluteSums, comparison, geometric, partial, partialNext, powersVanish, sumsScale}
+import std.algebra.{OrderedField}
+import std.real.{Real}
+
+/// `f(f(...f(x)))`, `n` times.
+public function iterate(f : Real -> Real, x : Real, n : Nat) : Real =
+    match n { Zero => x, Succ(k) => f(iterate(f, x, k)) }
+
+/// `f` brings any two points closer by the factor `q`.
+public function contraction(f : Real -> Real, q : Real) : Prop =
+    forall x y : Real, (f(x) - f(y)).abs() <= q * (x - y).abs()
+
+theorem scaleBound(q p a b : Real, up : 0 <= q, h : a <= p * b) : q * a <= q * p * b by {
+    have r := OrderedField.timesNonnegative(q, p * b - a)(
+        up,
+        by { arith },
+    )
+    have s : q * (p * b - a) = q * p * b - q * a by { algebra }
+    rw [s] at r
+    arith
+}
+
+/// After `n` steps two starts are closer by the factor `q ** n`.
+public theorem iterateCloser(
+    f : Real -> Real,
+    q x y : Real,
+    n : Nat,
+    h : contraction(f, q),
+    up : 0 <= q,
+) : (iterate(f, x, n) - iterate(f, y, n)).abs() <= q ** n * (x - y).abs() by {
+    induction n {
+        Zero => {
+            have p : iterate(f, x, 0) = x by { rfl }
+            have r : iterate(f, y, 0) = y by { rfl }
+            have s : q ** 0 * (x - y).abs() = (x - y).abs() by { algebra }
+            rw [p, r, s]
+            arith
+        }
+        Succ(k) ih => {
+            have p : iterate(f, x, Succ(k)) = f(iterate(f, x, k)) by { rfl }
+            have r : iterate(f, y, Succ(k)) = f(iterate(f, y, k)) by { rfl }
+            have one := h(iterate(f, x, k), iterate(f, y, k))
+            have two :=
+                scaleBound(q, q ** k, (iterate(f, x, k) - iterate(f, y, k)).abs(), (x - y).abs())(
+                    up,
+                    ih,
+                )
+            have s : q ** Succ(k) = q * q ** k by { algebra }
+            rw [p, r, s]
+            arith
+        }
+    }
+}
+
+theorem iterateFixed(f : Real -> Real, p : Real, n : Nat, h : f(p) = p) : iterate(f, p, n) = p by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => {
+            have r : iterate(f, p, Succ(k)) = f(iterate(f, p, k)) by { rfl }
+            rw [r, ih]
+            exact h
+        }
+    }
+}
+
+/// How far step `n` is from a fixed point.
+public theorem iterateError(
+    f : Real -> Real,
+    q x p : Real,
+    n : Nat,
+    h : contraction(f, q),
+    up : 0 <= q,
+    fixed : f(p) = p,
+) : (iterate(f, x, n) - p).abs() <= q ** n * (x - p).abs() by {
+    have r := iterateCloser(f, q, x, p, n)(h, up)
+    rw [iterateFixed(f, p, n)(fixed)] at r
+    exact r
+}
+
+/// There is at most one fixed point.
+public theorem fixedPointOnly(
+    f : Real -> Real,
+    q p r : Real,
+    h : contraction(f, q),
+    less : q < 1,
+    i : f(p) = p,
+    j : f(r) = r,
+) : p = r by {
+    have s := h(p, r)
+    rw [i, j] at s
+    byContra no
+    have t : 0 < (p - r).abs() by { arith }
+    have u := OrderedField.timesPositive(1 - q, (p - r).abs())(
+        by { arith },
+        t,
+    )
+    have v : (1 - q) * (p - r).abs() = (p - r).abs() - q * (p - r).abs() by { algebra }
+    rw [v] at u
+    arith
+}
+
+/// `d * q ** n` goes to 0.
+theorem shrinks(q d : Real, up : 0 <= q, less : q < 1) : converges(n => q ** n * d, 0) by {
+    have small : q.abs() < 1 by { arith }
+    have p := scaleLimit(n => q ** n, 0, d)(powersVanish(q)(small))
+    have zero : d * 0 = 0 by { algebra }
+    have r : converges(n => d * q ** n, 0) by { rw [zero] at p; exact p }
+    apply sameLimit(n => d * q ** n, n => q ** n * d, 0)
+    exact r
+    intro n
+    algebra
+}
+
+/// The steps come as close as asked to a fixed point.
+public theorem iterateFinds(
+    f : Real -> Real,
+    q x p : Real,
+    h : contraction(f, q),
+    up : 0 <= q,
+    less : q < 1,
+    fixed : f(p) = p,
+) : converges(n => iterate(f, x, n), p) by {
+    intro e pos
+    let (n, hn) := shrinks(q, (x - p).abs())(up, less)(e)(pos)
+    exists n
+    intro k later
+    have r := hn(k)(later)
+    have s := iterateError(f, q, x, p, k)(h, up, fixed)
+    arith
+}
+
+theorem stepsAddUp(
+    f : Real -> Real,
+    x : Real,
+    n : Nat,
+) : partial(k => iterate(f, x, Succ(k)) - iterate(f, x, k), n) = iterate(f, x, n) - x by {
+    induction n {
+        Zero => {
+            have p : iterate(f, x, 0) = x by { rfl }
+            have q : partial(k => iterate(f, x, Succ(k)) - iterate(f, x, k), 0) = 0 by { rfl }
+            rw [p, q]
+            algebra
+        }
+        Succ(k) ih => {
+            rw [partialNext(k => iterate(f, x, Succ(k)) - iterate(f, x, k), k), ih]
+            algebra
+        }
+    }
+}
+
+theorem iterateLater(
+    f : Real -> Real,
+    x : Real,
+    n : Nat,
+) : iterate(f, f(x), n) = iterate(f, x, Succ(n)) by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => {
+            have p : iterate(f, f(x), Succ(k)) = f(iterate(f, f(x), k)) by { rfl }
+            rw [p, ih]
+            rfl
+        }
+    }
+}
+
+/// Banach: a map that brings points closer by a factor below 1 has a fixed point.
+public theorem fixedPoint(
+    f : Real -> Real,
+    q : Real,
+    h : contraction(f, q),
+    up : 0 <= q,
+    less : q < 1,
+) : exists p : Real, f(p) = p by {
+    have small : q.abs() < 1 by { arith }
+    have total := sumsScale(n => q ** n, (f(0) - 0).abs(), 1 / (1 - q))(geometric(q)(small))
+    have low : forall n : Nat, 0 <= (iterate(f, 0, Succ(n)) - iterate(f, 0, n)).abs() by {
+        intro n; arith
+    }
+    have high : forall n : Nat, (iterate(f, 0, Succ(n)) - iterate(f, 0, n)).abs() <=
+        (f(0) - 0).abs() * q ** n by {
+            intro n
+            have p := iterateCloser(f, q, f(0), 0, n)(h, up)
+            rw [iterateLater(f, 0, n)] at p
+            have r : q ** n * (f(0) - 0).abs() = (f(0) - 0).abs() * q ** n by { algebra }
+            rw [r] at p
+            exact p
+        }
+    let (t, (ht, _)) :=
+        comparison(
+            n => (iterate(f, 0, Succ(n)) - iterate(f, 0, n)).abs(),
+            n => (f(0) - 0).abs() * q ** n,
+            (f(0) - 0).abs() * (1 / (1 - q)),
+        )(low, high, total)
+    let (p, hp) := absoluteSums(n => iterate(f, 0, Succ(n)) - iterate(f, 0, n), t)(ht)
+    have near : converges(n => iterate(f, 0, n), p) by {
+        apply sameLimit(
+            n => partial(k => iterate(f, 0, Succ(k)) - iterate(f, 0, k), n),
+            n => iterate(f, 0, n),
+            p,
+        )
+        exact hp
+        intro n
+        rw [stepsAddUp(f, 0, n)]
+        algebra
+    }
+    exists p
+    byContra no
+    have gap : 0 < (f(p) - p).abs() by { arith }
+    let (n, hn) := near((f(p) - p).abs() / 2)(
+        by { arith },
+    )
+    have one := hn(n)(
+        by { arith },
+    )
+    have two := hn(Succ(n))(
+        by { arith },
+    )
+    have three := h(iterate(f, 0, n), p)
+    have next : iterate(f, 0, Succ(n)) = f(iterate(f, 0, n)) by { rfl }
+    rw [next] at two
+    have four := OrderedField.timesNonnegative(1 - q, (iterate(f, 0, n) - p).abs())(
+        by { arith },
+        by { arith },
+    )
+    have five : (1 - q) * (iterate(f, 0, n) - p).abs() =
+        (iterate(f, 0, n) - p).abs() - q * (iterate(f, 0, n) - p).abs() by {
+            algebra
+        }
+    rw [five] at four
+    arith
+}

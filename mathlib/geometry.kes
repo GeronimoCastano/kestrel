@@ -1,0 +1,253 @@
+// Plane geometry with coordinates: distances, right angles, circles, and the points
+// where the special lines of a triangle meet.
+
+import inner.{atMostSquares}
+import std.algebra.{Field, OrderedField}
+import std.real.{Real, rootSquare}
+
+/// A point of the plane, or the step from one point to another.
+public record Point(x : Real, y : Real)
+
+/// The step from `b` to `a`.
+public function from(a b : Point) : Point = Point(a.x - b.x, a.y - b.y)
+
+/// The dot product. It is 0 at a right angle.
+public function dot(u v : Point) : Real = u.x * v.x + u.y * v.y
+
+/// Twice the area between two steps, with a sign that tells the side.
+public function cross(u v : Point) : Real = u.x * v.y - u.y * v.x
+
+/// The square of the distance between two points.
+public function squared(a b : Point) : Real = dot(from(a, b), from(a, b))
+
+public function middle(a b : Point) : Point =
+    Point((a.x + b.x) / Real.fromInt(2), (a.y + b.y) / Real.fromInt(2))
+
+/// The angle at `b` between `a` and `c` is right.
+public function rightAngle(a b c : Point) : Prop = dot(from(a, b), from(c, b)) = Real.fromInt(0)
+
+/// The three points lie on one line.
+public function inLine(a b c : Point) : Prop = cross(from(b, a), from(c, a)) = Real.fromInt(0)
+
+/// The squares on the sides of a triangle, for any angle at `c`.
+public theorem cosineLaw(
+    a b c : Point,
+) : squared(a, b) = squared(a, c) + squared(b, c) - 2 * dot(from(a, c), from(b, c)) by {
+    algebra
+}
+
+/// Pythagoras, in both directions.
+public theorem pythagorasPlane(
+    a b c : Point,
+) : rightAngle(a, c, b) ↔ squared(a, b) = squared(a, c) + squared(b, c) by {
+    have p := cosineLaw(a, b, c)
+    constructor
+    {
+        intro h
+        have q : dot(from(a, c), from(b, c)) = 0 by { exact h }
+        rw [p, q]
+        algebra
+    }
+    intro h
+    have q : dot(from(a, c), from(b, c)) = 0 by {
+        rw [h] at p
+        arith
+    }
+    exact q
+}
+
+/// Thales: a triangle on a diameter `a b` of a circle around `m` has a right angle
+/// exactly when its third corner is on the circle.
+public theorem thales(
+    a b c : Point,
+) : rightAngle(a, c, b) ↔ squared(c, middle(a, b)) = squared(a, middle(a, b)) by {
+    have p : squared(c, middle(a, b)) - squared(a, middle(a, b)) = dot(from(a, c), from(b, c)) by {
+        algebra
+    }
+    constructor
+    {
+        intro h
+        have q : dot(from(a, c), from(b, c)) = 0 by { exact h }
+        rw [q] at p
+        arith
+    }
+    intro h
+    have q : dot(from(a, c), from(b, c)) = 0 by {
+        rw [h] at p
+        arith
+    }
+    exact q
+}
+
+/// The fourth corner of the parallelogram `a b c d`.
+public function fourthCorner(a b c : Point) : Point = Point(a.x + c.x - b.x, a.y + c.y - b.y)
+
+/// The sides of a parallelogram and its diagonals.
+public theorem parallelogram(
+    a b c : Point,
+) : squared(a, c) + squared(b, fourthCorner(a, b, c)) = 2 * squared(a, b) + 2 * squared(b, c) by {
+    algebra
+}
+
+/// A point is as far from `a` as from `b` exactly when it is on the line through the
+/// middle of `a b` at a right angle.
+public theorem bisector(a b p : Point) : squared(p, a) = squared(p, b) ↔
+dot(from(p, middle(a, b)), from(b, a)) = 0 by {
+    have e : squared(p, a) - squared(p, b) = 2 * dot(from(p, middle(a, b)), from(b, a)) by {
+        algebra
+    }
+    constructor
+    {
+        intro h
+        rw [h] at e
+        arith
+    }
+    intro h
+    rw [h] at e
+    arith
+}
+
+/// The three lines that cut the sides in half at right angles meet in the centre of the
+/// circle through the corners.
+public theorem circumcentre(
+    a b c o : Point,
+    h : dot(from(o, middle(a, b)), from(b, a)) = 0,
+    i : dot(from(o, middle(b, c)), from(c, b)) = 0,
+) : squared(o, a) =
+    squared(o, b) and squared(o, b) =
+    squared(o, c) and dot(from(o, middle(a, c)), from(c, a)) = 0 by {
+        let (_, one) := bisector(a, b, o)
+        let (_, two) := bisector(b, c, o)
+        have p := one(h)
+        have q := two(i)
+        constructor
+        { constructor; exact p; exact q }
+        let (three, _) := bisector(a, c, o)
+        apply three
+        rw [p]
+        exact q
+    }
+
+/// Two altitudes of a triangle meet in a point of the third one.
+public theorem orthocentre(
+    a b c h : Point,
+    i : dot(from(h, a), from(c, b)) = 0,
+    j : dot(from(h, b), from(a, c)) = 0,
+) : dot(from(h, c), from(b, a)) = 0 by {
+    have p : dot(from(h, a), from(c, b)) +
+            dot(from(h, b), from(a, c)) + dot(from(h, c), from(b, a)) =
+        0 by {
+            algebra
+        }
+    rw [i, j] at p
+    arith
+}
+
+/// The point two thirds of the way along each median.
+public function centroid(a b c : Point) : Point =
+    Point((a.x + b.x + c.x) / Real.fromInt(3), (a.y + b.y + c.y) / Real.fromInt(3))
+
+/// The point at `t` of the way from `a` to `b`.
+public function along(a b : Point, t : Real) : Point =
+    Point(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y))
+
+/// The three medians meet in one point.
+public theorem medians(
+    a b c : Point,
+) : along(a, middle(b, c), 2 / 3) =
+    centroid(a, b, c) and along(b, middle(c, a), 2 / 3) =
+    centroid(a, b, c) and along(c, middle(a, b), 2 / 3) = centroid(a, b, c) by {
+        constructor
+        {
+            constructor
+            { algebra }
+            { algebra }
+        }
+        algebra
+    }
+
+/// The middles of the sides of any quadrilateral make a parallelogram.
+public theorem varignon(
+    a b c d : Point,
+) : from(middle(a, b), middle(b, c)) = from(middle(d, a), middle(c, d)) by {
+    algebra
+}
+
+/// Heron: 16 times the square of the area, from the squares of the sides.
+public theorem heron(
+    a b c : Point,
+) : 4 * (cross(from(b, a), from(c, a)) * cross(from(b, a), from(c, a))) =
+    4 * squared(a, b) * squared(a, c) -
+        (squared(a, b) + squared(a, c) - squared(b, c)) *
+            (squared(a, b) + squared(a, c) - squared(b, c)) by {
+                algebra
+            }
+
+theorem squareUp(x : Real) : 0 <= x * x by { arith }
+
+/// The dot product of two steps is at most the product of their lengths.
+public theorem dotBound(u v : Point) : dot(u, v) * dot(u, v) <= dot(u, u) * dot(v, v) by {
+    have p : dot(u, u) * dot(v, v) - dot(u, v) * dot(u, v) = cross(u, v) * cross(u, v) by {
+        algebra
+    }
+    have q : 0 <= cross(u, v) * cross(u, v) by { exact squareUp(cross(u, v)) }
+    arith
+}
+
+/// The distance between two points.
+public function distance(a b : Point) : Real = squared(a, b).sqrt()
+
+theorem squaredUp(a b : Point) : 0 <= squared(a, b) by {
+    have p := squareUp(a.x - b.x)
+    have q := squareUp(a.y - b.y)
+    have r : squared(a, b) = (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) by { rfl }
+    rw [r]
+    arith
+}
+
+public theorem distanceSquare(a b : Point) : distance(a, b) * distance(a, b) = squared(a, b) by {
+    let (low, square) := rootSquare(squared(a, b))(squaredUp(a, b))
+    exact square
+}
+
+public theorem distanceUp(a b : Point) : 0 <= distance(a, b) by {
+    let (low, square) := rootSquare(squared(a, b))(squaredUp(a, b))
+    exact low
+}
+
+public theorem distanceSwap(a b : Point) : distance(a, b) = distance(b, a) by {
+    have p : squared(a, b) = squared(b, a) by { algebra }
+    have q : squared(a, b).sqrt() = squared(b, a).sqrt() by { rw [p]; rfl }
+    exact q
+}
+
+/// The way through a third point is never shorter.
+public theorem triangle(a b c : Point) : distance(a, c) <= distance(a, b) + distance(b, c) by {
+    have ab := distanceSquare(a, b)
+    have bc := distanceSquare(b, c)
+    have ac := distanceSquare(a, c)
+    have abUp := distanceUp(a, b)
+    have bcUp := distanceUp(b, c)
+    have cos : squared(a, c) = squared(a, b) + squared(b, c) + 2 * dot(from(a, b), from(b, c)) by {
+        algebra
+    }
+    have both := OrderedField.timesNonnegative(distance(a, b), distance(b, c))(abUp, bcUp)
+    have bound : dot(from(a, b), from(b, c)) <= distance(a, b) * distance(b, c) by {
+        apply atMostSquares
+        exact both
+        have q := dotBound(from(a, b), from(b, c))
+        have r : distance(a, b) * distance(b, c) * (distance(a, b) * distance(b, c)) =
+            distance(a, b) * distance(a, b) * (distance(b, c) * distance(b, c)) by { algebra }
+        rw [r, ab, bc]
+        exact q
+    }
+    apply atMostSquares
+    arith
+    have wide : (distance(a, b) + distance(b, c)) * (distance(a, b) + distance(b, c)) =
+        distance(a, b) * distance(a, b) +
+            distance(b, c) * distance(b, c) + 2 * (distance(a, b) * distance(b, c)) by {
+                algebra
+            }
+    rw [wide, ab, bc, ac, cos]
+    arith
+}

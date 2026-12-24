@@ -1,0 +1,928 @@
+// Power series `c(0) + c(1) * x + c(2) * x ** 2 + ...` whose terms shrink as fast as
+// `1 / n!`. They converge everywhere, and their slope is the series of the slopes.
+// The exponential function is one of them.
+
+import derivative.{
+    chainSlope,
+    constantSlope,
+    derivative,
+    identitySlope,
+    productSlope,
+    sameSlope,
+    scaleSlope,
+    slopeAt,
+    sumSlope,
+}
+import limits.{
+    absLimit,
+    absTimes,
+    constantLimit,
+    converges,
+    limitAtLeast,
+    limitAtMost,
+    limitUnique,
+    natAbove,
+    picks,
+    sameLimit,
+    scaleLimit,
+    subsequenceLimit,
+    sumLimit,
+}
+import meanvalue.{derivativeContinuous, everywhereOn, slopesGrow, zeroSlopeConstant}
+import series.{
+    absoluteSums,
+    comparison,
+    geometric,
+    partial,
+    partialAbs,
+    partialAtMost,
+    partialNext,
+    partialPositive,
+    partialScale,
+    partialSplit,
+    partialSum,
+    powerAbs,
+    sums,
+    sumsScale,
+    sumsUnique,
+}
+import std.algebra.{OrderedField}
+import std.real.{Real}
+
+/// `1 / n!`
+public function shrink(n : Nat) : Real =
+    match n { Zero => Real.fromInt(1), Succ(k) => shrink(k) / Real.fromInt(k + 1) }
+
+public theorem shrinkNext(n : Nat) : Real.fromInt(n + 1) * shrink(Succ(n)) = shrink(n) by {
+    have up : Real.fromInt(n + 1) != 0 by { arith }
+    have p : shrink(Succ(n)) = shrink(n) / Real.fromInt(n + 1) by { rfl }
+    rw [p]
+    algebra [up]
+}
+
+public theorem shrinkPositive(n : Nat) : 0 < shrink(n) by {
+    induction n {
+        Zero => {
+            have p : shrink(0) = 1 by { rfl }; rw [p]; arith
+        }
+        Succ(k) ih => {
+            have p := shrinkNext(k)
+            byContra no
+            have q := Real.timesNonnegative(Real.fromInt(k + 1), -shrink(Succ(k)))(
+                by { arith },
+                by { arith },
+            )
+            arith
+        }
+    }
+}
+
+public theorem powerPositive(r : Real, n : Nat, h : 0 < r) : 0 < r ** n by {
+    induction n {
+        Zero => { rw [Real.powerZero(r)]; arith }
+        Succ(k) ih => {
+            rw [Real.powerNext(r, k)]
+            exact OrderedField.timesPositive(r, r ** k)(h, ih)
+        }
+    }
+}
+
+public theorem powerNonnegative(r : Real, n : Nat, h : 0 <= r) : 0 <= r ** n by {
+    induction n {
+        Zero => { rw [Real.powerZero(r)]; arith }
+        Succ(k) ih => {
+            rw [Real.powerNext(r, k)]
+            exact Real.timesNonnegative(r, r ** k)(h, ih)
+        }
+    }
+}
+
+public theorem powerAtMost(a b : Real, n : Nat, h : 0 <= a, i : a <= b) : a ** n <= b ** n by {
+    induction n {
+        Zero => { rw [Real.powerZero(a), Real.powerZero(b)]; arith }
+        Succ(k) ih => {
+            rw [Real.powerNext(a, k), Real.powerNext(b, k)]
+            have p := Real.timesNonnegative(a, b ** k - a ** k)(
+                h,
+                by { arith },
+            )
+            have q := Real.timesNonnegative(b - a, b ** k)(
+                by { arith },
+                by {
+                    have t := powerNonnegative(b, k)(
+                        by { arith },
+                    ); exact t
+                },
+            )
+            arith
+        }
+    }
+}
+
+/// One term of the series for `exp`.
+function expTerm(r : Real, n : Nat) : Real = r ** n * shrink(n)
+
+theorem expTermNext(
+    r : Real,
+    n : Nat,
+) : Real.fromInt(n + 1) * expTerm(r, Succ(n)) = r * expTerm(r, n) by {
+    have p := shrinkNext(n)
+    have q : expTerm(r, Succ(n)) = r * r ** n * shrink(Succ(n)) by { rfl }
+    have s : expTerm(r, n) = r ** n * shrink(n) by { rfl }
+    rw [q, s]
+    algebra [p]
+}
+
+theorem expTermPositive(r : Real, n : Nat, h : 0 <= r) : 0 <= expTerm(r, n) by {
+    have p := powerNonnegative(r, n)(h)
+    have q := shrinkPositive(n)
+    have s : expTerm(r, n) = r ** n * shrink(n) by { rfl }
+    rw [s]
+    apply Real.timesNonnegative(r ** n, shrink(n))
+    exact p
+    arith
+}
+
+theorem cover(e h : Real, low : 0 <= e, up : 0 < h) : exists d : Real, 0 <= d and e <= d * h by {
+    exists e / h
+    arith
+}
+
+theorem coverMore(t c d h : Real, i : 0 <= c, k : 0 <= h, j : t <= d * h) : t <= (c + d) * h by {
+    have p := Real.timesNonnegative(c, h)(i, k)
+    arith
+}
+
+/// Up to any index, the terms stay below a multiple of `(1 / 2) ** n`.
+theorem halvesStart(
+    r : Real,
+    m : Nat,
+    h : 0 <= r,
+) : exists c : Real, 0 <= c and forall n : Nat, n <= m -> expTerm(r, n) <= c * (1 / 2) ** n by {
+    induction m {
+        Zero => {
+            exists 1
+            constructor
+            arith
+            intro n small
+            have z : n = 0 by { arith }
+            have p : expTerm(r, 0) = 1 by {
+                have one : expTerm(r, 0) = 1 * 1 by { rfl }; rw [one]; algebra
+            }
+            rw [z, p, Real.powerZero(1 / 2)]
+            arith
+        }
+        Succ(k) ih => {
+            let (c, (up, hc)) := ih
+            have half := powerPositive(1 / 2, Succ(k))(
+                by { arith },
+            )
+            let (d, (dp, hd)) :=
+                cover(expTerm(r, Succ(k)), (1 / 2) ** Succ(k))(expTermPositive(r, Succ(k))(h), half)
+            exists c + d
+            constructor
+            arith
+            intro n small
+            have hn := powerPositive(1 / 2, n)(
+                by { arith },
+            )
+            byCases last : n = Succ(k)
+            {
+                rw [last]
+                apply coverMore(expTerm(r, Succ(k)), c, d, (1 / 2) ** Succ(k))
+                exact up
+                arith
+                exact hd
+            }
+            have p := hc(n)(
+                by { arith },
+            )
+            have q := Real.timesNonnegative(d, (1 / 2) ** n)(
+                dp,
+                by { arith },
+            )
+            arith
+        }
+    }
+}
+
+/// The first terms of a series without negative terms stay below its sum.
+public theorem partialBelow(
+    a : Nat -> Real,
+    s : Real,
+    n : Nat,
+    h : forall k : Nat, 0 <= a(k),
+    i : sums(a, s),
+) : partial(a, n) <= s by {
+    apply limitAtLeast(k => partial(a, n + k), s, partial(a, n))
+    {
+        exact subsequenceLimit(k => partial(a, k), s, k => n + k)(
+            i,
+            by { intro x y less; arith },
+        )
+    }
+    intro k
+    rw [partialSplit(a, n, k)]
+    have p := partialPositive(j => a(n + j), k)(
+        by { intro j; exact h(n + j) },
+    )
+    arith
+}
+
+theorem halve(
+    r e t c h : Real,
+    up : 0 < r,
+    i : 2 * r * t <= r * e,
+    j : e <= c * h,
+) : t <= c * (1 / 2 * h) by {
+    byContra far
+    have p := OrderedField.timesPositive(r, t - c * (1 / 2 * h))(
+        up,
+        by { arith },
+    )
+    have q := Real.timesNonnegative(r, c * h - e)(
+        by { arith },
+        by { arith },
+    )
+    arith
+}
+
+theorem halves(
+    r : Real,
+    h : 0 <= r,
+) : exists c : Real, 0 <= c and forall n : Nat, expTerm(r, n) <= c * (1 / 2) ** n by {
+    let (m, hm) := natAbove(2 * r)
+    let (c, (up, hc)) := halvesStart(r, m)(h)
+    exists c
+    constructor
+    exact up
+    intro n
+    induction n {
+        Zero => {
+            exact hc(0)(
+                by { arith },
+            )
+        }
+        Succ(k) ih => {
+            byCases early : Succ(k) <= m
+            { exact hc(Succ(k))(early) }
+            have p := expTermNext(r, k)
+            have q := expTermPositive(r, k)(h)
+            have t := expTermPositive(r, Succ(k))(h)
+            have big := Real.fromAtMost(m, k + 1)(
+                by { arith },
+            )
+            have u := Real.timesNonnegative(Real.fromInt(k + 1) - 2 * r, expTerm(r, Succ(k)))(
+                by { arith },
+                t,
+            )
+            byCases none : r = 0
+            {
+                have zero : expTerm(r, Succ(k)) = 0 by {
+                    have same : expTerm(r, Succ(k)) = r * r ** k * shrink(Succ(k)) by { rfl }
+                    rw [same, none]
+                    algebra
+                }
+                have half := powerPositive(1 / 2, Succ(k))(
+                    by { arith },
+                )
+                have low := Real.timesNonnegative(c, (1 / 2) ** Succ(k))(
+                    up,
+                    by { arith },
+                )
+                arith
+            }
+            rw [Real.powerNext(1 / 2, k)]
+            have v : 2 * r * expTerm(r, Succ(k)) <= r * expTerm(r, k) by { arith }
+            exact halve(r, expTerm(r, k), expTerm(r, Succ(k)), c, (1 / 2) ** k)(
+                by { arith },
+                v,
+                ih,
+            )
+        }
+    }
+}
+
+/// The terms of the series for `exp` at a number that is not negative have a sum.
+theorem expSum(r : Real, h : 0 <= r) : exists s : Real, sums(n => expTerm(r, n), s) by {
+    let (c, (up, hc)) := halves(r)(h)
+    have g := sumsScale(n => (1 / 2) ** n, c, 1 / (1 - 1 / 2))(
+        geometric(1 / 2)(
+            by { arith },
+        ),
+    )
+    let (s, (hs, _)) := comparison(n => expTerm(r, n), n => c * (1 / 2) ** n, c * (1 / (1 - 1 / 2)))(
+        by { intro n; exact expTermPositive(r, n)(h) },
+        hc,
+        g,
+    )
+    exists s
+    exact hs
+}
+
+/// The coefficients shrink at least as fast as `1 / n!`.
+public function fast(c : Nat -> Real) : Prop = forall n : Nat, c(n).abs() <= shrink(n)
+
+/// The sum of `c(0) + c(1) * x + c(2) * x ** 2 + ...`.
+public function series(c : Nat -> Real, x : Real) : Real =
+    choose s : Real, sums(n => c(n) * x ** n, s)
+
+/// The coefficients of the slope: `(n + 1) * c(n + 1)`.
+public function slopes(c : Nat -> Real, n : Nat) : Real = Real.fromInt(n + 1) * c(Succ(n))
+
+theorem termSize(
+    c : Nat -> Real,
+    x : Real,
+    n : Nat,
+    h : fast(c),
+) : (c(n) * x ** n).abs() <= expTerm(x.abs(), n) by {
+    rw [absTimes(c(n), x ** n), powerAbs(x, n)]
+    have p := h(n)
+    have q := Real.timesNonnegative(shrink(n) - c(n).abs(), x.abs() ** n)(
+        by { arith },
+        powerNonnegative(x.abs(), n)(
+            by { arith },
+        ),
+    )
+    have s : expTerm(x.abs(), n) = x.abs() ** n * shrink(n) by { rfl }
+    rw [s]
+    arith
+}
+
+/// Such a series converges everywhere.
+public theorem seriesSums(
+    c : Nat -> Real,
+    x : Real,
+    h : fast(c),
+) : sums(n => c(n) * x ** n, series(c, x)) by {
+    let (s, hs) := expSum(x.abs())(
+        by { arith },
+    )
+    let (t, (ht, _)) := comparison(n => (c(n) * x ** n).abs(), n => expTerm(x.abs(), n), s)(
+        by { intro n; arith },
+        by { intro n; exact termSize(c, x, n)(h) },
+        hs,
+    )
+    have some := absoluteSums(n => c(n) * x ** n, t)(ht)
+    exact chosen(some)
+}
+
+public theorem slopesFast(c : Nat -> Real, h : fast(c)) : fast(n => slopes(c, n)) by {
+    intro n
+    have p := h(Succ(n))
+    have q := shrinkNext(n)
+    have s : slopes(c, n) = Real.fromInt(n + 1) * c(Succ(n)) by { rfl }
+    rw [s, absTimes(Real.fromInt(n + 1), c(Succ(n))), ← q]
+    have up : Real.fromInt(n + 1).abs() = Real.fromInt(n + 1) by { arith }
+    rw [up]
+    have t := Real.timesNonnegative(Real.fromInt(n + 1), shrink(Succ(n)) - c(Succ(n)).abs())(
+        by { arith },
+        by { arith },
+    )
+    arith
+}
+
+/// How far one power is from its tangent.
+function bend(x y : Real, n : Nat) : Real =
+    y * y ** n - x * x ** n - Real.fromInt(n + 1) * x ** n * (y - x)
+
+theorem bendNext(
+    x y : Real,
+    n : Nat,
+) : bend(x, y, Succ(n)) = y * bend(x, y, n) + Real.fromInt(n + 1) * x ** n * ((y - x) * (y - x)) by {
+    have p : bend(x, y, n) = y * y ** n - x * x ** n - Real.fromInt(n + 1) * x ** n * (y - x) by {
+        rfl
+    }
+    have q : bend(x, y, Succ(n)) =
+        y * y ** Succ(n) - x * x ** Succ(n) - Real.fromInt(Succ(n) + 1) * x ** Succ(n) * (y - x) by {
+            rfl
+        }
+    rw [p, q]
+    algebra
+}
+
+theorem doublesAbove(n : Nat) : Real.fromInt(n + 1) <= 2 ** n by {
+    induction n {
+        Zero => { rw [Real.powerZero(2)]; arith }
+        Succ(k) ih => {
+            rw [Real.powerNext(2, k)]
+            arith
+        }
+    }
+}
+
+theorem bendSize(
+    x y r : Real,
+    n : Nat,
+    one : 1 <= r,
+    hx : x.abs() <= r,
+    hy : y.abs() <= r,
+) : bend(x, y, n).abs() <= (2 * r) ** Succ(n) * ((y - x) * (y - x)) by {
+    have square := OrderedField.square(y - x)
+    induction n {
+        Zero => {
+            have p : bend(x, y, 0) = 0 by {
+                have q : bend(x, y, 0) =
+                    y * y ** 0 - x * x ** 0 - Real.fromInt(0 + 1) * x ** 0 * (y - x) by { rfl }
+                rw [q]
+                algebra
+            }
+            rw [p]
+            have q := Real.timesNonnegative((2 * r) ** Succ(0), (y - x) * (y - x))(
+                powerNonnegative(2 * r, Succ(0))(
+                    by { arith },
+                ),
+                square,
+            )
+            arith
+        }
+        Succ(k) ih => {
+            rw [bendNext(x, y, k)]
+            have a := absTimes(y, bend(x, y, k))
+            have b := absTimes(Real.fromInt(k + 1) * x ** k, (y - x) * (y - x))
+            have c := absTimes(Real.fromInt(k + 1), x ** k)
+            have d := powerAbs(x, k)
+            have low := powerNonnegative(x.abs(), k)(
+                by { arith },
+            )
+            have e := powerAtMost(x.abs(), r, k)(
+                by { arith },
+                hx,
+            )
+            have f := doublesAbove(k)
+            have g : (2 * r) ** k = 2 ** k * r ** k by { exact Real.powerTimes(2, r, k) }
+            have big : Real.fromInt(k + 1) * x.abs() ** k <= (2 * r) ** k by {
+                rw [g]
+                have u := Real.timesNonnegative(2 ** k - Real.fromInt(k + 1), r ** k)(
+                    by { arith },
+                    by { arith },
+                )
+                have v := Real.timesNonnegative(Real.fromInt(k + 1), r ** k - x.abs() ** k)(
+                    by { arith },
+                    by { arith },
+                )
+                arith
+            }
+            have wide := powerNonnegative(2 * r, k)(
+                by { arith },
+            )
+            have first := Real.timesNonnegative(r - y.abs(), bend(x, y, k).abs())(
+                by { arith },
+                by { arith },
+            )
+            have second :=
+                Real.timesNonnegative(
+                    r,
+                    (2 * r) ** Succ(k) * ((y - x) * (y - x)) - bend(x, y, k).abs(),
+                )(
+                    by { arith },
+                    by { arith },
+                )
+            have third :=
+                Real.timesNonnegative(
+                    (2 * r) ** k - Real.fromInt(k + 1) * x.abs() ** k,
+                    (y - x) * (y - x),
+                )(
+                    by { arith },
+                    square,
+                )
+            have fourth := Real.timesNonnegative((r * r - 1) * (2 * r) ** k, (y - x) * (y - x))(
+                by {
+                    have m := Real.timesNonnegative(r - 1, r + 1)(
+                        by { arith },
+                        by { arith },
+                    )
+                    apply Real.timesNonnegative(r * r - 1, (2 * r) ** k)
+                    arith
+                    exact wide
+                },
+                square,
+            )
+            rw [Real.powerNext(2 * r, k)] at second
+            rw [Real.powerNext(2 * r, Succ(k)), Real.powerNext(2 * r, k)]
+            have size : (Real.fromInt(k + 1) * x ** k * ((y - x) * (y - x))).abs() =
+                Real.fromInt(k + 1) * x.abs() ** k * ((y - x) * (y - x)) by {
+                    rw [b, c, d]
+                    have m : Real.fromInt(k + 1).abs() = Real.fromInt(k + 1) by { arith }
+                    have o : ((y - x) * (y - x)).abs() = (y - x) * (y - x) by { arith }
+                    rw [m, o]
+                    rfl
+                }
+            arith
+        }
+    }
+}
+
+theorem bendSum(
+    c : Nat -> Real,
+    x y : Real,
+    n : Nat,
+) : partial(k => c(k) * y ** k, Succ(n)) +
+        -1 * partial(k => c(k) * x ** k, Succ(n)) +
+        -(y - x) * partial(k => slopes(c, k) * x ** k, n) =
+    partial(k => c(Succ(k)) * bend(x, y, k), n) by {
+        induction n {
+            Zero => {
+                rw [partialNext(k => c(k) * y ** k, 0), partialNext(k => c(k) * x ** k, 0)]
+                have a : partial(k => c(k) * y ** k, 0) = 0 by { rfl }
+                have b : partial(k => c(k) * x ** k, 0) = 0 by { rfl }
+                have d : partial(k => slopes(c, k) * x ** k, 0) = 0 by { rfl }
+                have e : partial(k => c(Succ(k)) * bend(x, y, k), 0) = 0 by { rfl }
+                rw [a, b, d, e]
+                algebra
+            }
+            Succ(j) ih => {
+                rw [
+                    partialNext(k => c(k) * y ** k, Succ(j)),
+                    partialNext(k => c(k) * x ** k, Succ(j)),
+                    partialNext(k => slopes(c, k) * x ** k, j),
+                    partialNext(k => c(Succ(k)) * bend(x, y, k), j),
+                    ← ih,
+                ]
+                have a : slopes(c, j) = Real.fromInt(j + 1) * c(Succ(j)) by { rfl }
+                have b : bend(x, y, j) =
+                    y * y ** j - x * x ** j - Real.fromInt(j + 1) * x ** j * (y - x) by { rfl }
+                rw [a, b]
+                algebra
+            }
+        }
+    }
+
+theorem bendBound(
+    c : Nat -> Real,
+    x y r : Real,
+    n : Nat,
+    h : fast(c),
+    one : 1 <= r,
+    hx : x.abs() <= r,
+    hy : y.abs() <= r,
+) : partial(k => c(Succ(k)) * bend(x, y, k), n).abs() <=
+    partial(k => expTerm(2 * r, k), Succ(n)) * ((y - x) * (y - x)) by {
+        have square := OrderedField.square(y - x)
+        induction n {
+            Zero => {
+                have e : partial(k => c(Succ(k)) * bend(x, y, k), 0) = 0 by { rfl }
+                have p := partialPositive(k => expTerm(2 * r, k), Succ(0))(
+                    by {
+                        intro k; exact expTermPositive(2 * r, k)(
+                            by { arith },
+                        )
+                    },
+                )
+                have q :=
+                    Real.timesNonnegative(
+                        partial(k => expTerm(2 * r, k), Succ(0)),
+                        (y - x) * (y - x),
+                    )(p, square)
+                rw [e]
+                arith
+            }
+            Succ(j) ih => {
+                rw [
+                    partialNext(k => c(Succ(k)) * bend(x, y, k), j),
+                    partialNext(k => expTerm(2 * r, k), Succ(j)),
+                ]
+                have a := absTimes(c(Succ(j)), bend(x, y, j))
+                have b := h(Succ(j))
+                have d := bendSize(x, y, r, j)(one, hx, hy)
+                have t : expTerm(2 * r, Succ(j)) = (2 * r) ** Succ(j) * shrink(Succ(j)) by { rfl }
+                have e :=
+                    Real.timesNonnegative(shrink(Succ(j)) - c(Succ(j)).abs(), bend(x, y, j).abs())(
+                        by { arith },
+                        by { arith },
+                    )
+                have f := shrinkPositive(Succ(j))
+                have g :=
+                    Real.timesNonnegative(
+                        shrink(Succ(j)),
+                        (2 * r) ** Succ(j) * ((y - x) * (y - x)) - bend(x, y, j).abs(),
+                    )(
+                        by { arith },
+                        by { arith },
+                    )
+                have i : (c(Succ(j)) * bend(x, y, j)).abs() <=
+                    expTerm(2 * r, Succ(j)) * ((y - x) * (y - x)) by {
+                        rw [a, t]
+                        arith
+                    }
+                arith
+            }
+        }
+    }
+
+theorem room(
+    e s : Real,
+    h : 0 < e,
+    i : 0 <= s,
+) : exists d : Real, 0 < d and d <= 1 and s * d <= e by {
+    have up : 0 < s + e + 1 by { arith }
+    have wide : s + e + 1 != 0 by { arith }
+    have part : e / (s + e + 1) * (s + e + 1) = e by { algebra [wide] }
+    have pos : 0 < e / (s + e + 1) by { arith }
+    exists e / (s + e + 1)
+    have q := OrderedField.timesPositive(e / (s + e + 1), e + 1)(
+        pos,
+        by { arith },
+    )
+    constructor
+    {
+        constructor
+        exact pos
+        byContra more
+        have p := OrderedField.timesPositive(e / (s + e + 1) - 1, s + e + 1)(
+            by { arith },
+            up,
+        )
+        arith
+    }
+    arith
+}
+
+theorem laterPicks() : picks(n => Succ(n)) by { intro m n less; arith }
+
+/// A series whose coefficients shrink fast has a slope, and the slope is the series
+/// of the slopes.
+public theorem seriesSlope(
+    c : Nat -> Real,
+    x : Real,
+    h : fast(c),
+) : slopeAt(y => series(c, y), series(n => slopes(c, n), x), x) by {
+    let (s, hs) := expSum(2 * (x.abs() + 1))(
+        by { arith },
+    )
+    have terms : forall n : Nat, 0 <= expTerm(2 * (x.abs() + 1), n) by {
+        intro n
+        exact expTermPositive(2 * (x.abs() + 1), n)(
+            by { arith },
+        )
+    }
+    have top : forall n : Nat, partial(k => expTerm(2 * (x.abs() + 1), k), n) <= s by {
+        intro n
+        exact partialBelow(k => expTerm(2 * (x.abs() + 1), k), s, n)(terms, hs)
+    }
+    have low := top(0)
+    have none : partial(k => expTerm(2 * (x.abs() + 1), k), 0) = 0 by { rfl }
+    rw [none] at low
+    have close : forall y : Real, (y - x).abs() <= 1 ->
+        (series(c, y) - series(c, x) - series(n => slopes(c, n), x) * (y - x)).abs() <=
+            s * ((y - x) * (y - x)) by {
+                intro y near
+                have square := OrderedField.square(y - x)
+                have a :=
+                    subsequenceLimit(
+                        n => partial(k => c(k) * y ** k, n),
+                        series(c, y),
+                        n => Succ(n),
+                    )(seriesSums(c, y)(h), laterPicks())
+                have b :=
+                    subsequenceLimit(
+                        n => partial(k => c(k) * x ** k, n),
+                        series(c, x),
+                        n => Succ(n),
+                    )(seriesSums(c, x)(h), laterPicks())
+                have d := seriesSums(n => slopes(c, n), x)(slopesFast(c)(h))
+                have e := scaleLimit(n => partial(k => c(k) * x ** k, Succ(n)), series(c, x), -1)(b)
+                have f :=
+                    scaleLimit(
+                        n => partial(k => slopes(c, k) * x ** k, n),
+                        series(n => slopes(c, n), x),
+                        -(y - x),
+                    )(d)
+                have g :=
+                    sumLimit(
+                        n => partial(k => c(k) * y ** k, Succ(n)),
+                        n => -1 * partial(k => c(k) * x ** k, Succ(n)),
+                        series(c, y),
+                        -1 * series(c, x),
+                    )(a, e)
+                have i :=
+                    sumLimit(
+                        n =>
+                            partial(k => c(k) * y ** k, Succ(n)) +
+                                -1 * partial(k => c(k) * x ** k, Succ(n)),
+                        n => -(y - x) * partial(k => slopes(c, k) * x ** k, n),
+                        series(c, y) + -1 * series(c, x),
+                        -(y - x) * series(n => slopes(c, n), x),
+                    )(g, f)
+                have j :=
+                    absLimit(
+                        n =>
+                            partial(k => c(k) * y ** k, Succ(n)) +
+                                -1 * partial(k => c(k) * x ** k, Succ(n)) +
+                                -(y - x) * partial(k => slopes(c, k) * x ** k, n),
+                        series(c, y) + -1 * series(c, x) + -(y - x) * series(n => slopes(c, n), x),
+                    )(i)
+                have same : series(c, y) - series(c, x) - series(n => slopes(c, n), x) * (y - x) =
+                    series(c, y) + -1 * series(c, x) + -(y - x) * series(n => slopes(c, n), x) by {
+                        algebra
+                    }
+                rw [same]
+                apply limitAtMost(
+                    n =>
+                        (
+                            partial(k => c(k) * y ** k, Succ(n)) +
+                                -1 * partial(k => c(k) * x ** k, Succ(n)) +
+                                -(y - x) * partial(k => slopes(c, k) * x ** k, n)
+                        ).abs(),
+                    (series(c, y) + -1 * series(c, x) + -(y - x) * series(n => slopes(c, n), x)).abs(),
+                    s * ((y - x) * (y - x)),
+                )
+                exact j
+                intro n
+                rw [bendSum(c, x, y, n)]
+                have l := bendBound(c, x, y, x.abs() + 1, n)(
+                    h,
+                    by { arith },
+                    by { arith },
+                    by { arith },
+                )
+                have m :=
+                    Real.timesNonnegative(
+                        s - partial(k => expTerm(2 * (x.abs() + 1), k), Succ(n)),
+                        (y - x) * (y - x),
+                    )(
+                        by { have t := top(Succ(n)); arith },
+                        square,
+                    )
+                arith
+            }
+    intro e pos
+    let (d, ((up, small), hd)) := room(e, s)(pos, low)
+    exists d
+    constructor
+    exact up
+    intro y near
+    have p := close(y)(
+        by { arith },
+    )
+    have q := absTimes(y - x, y - x)
+    have square := OrderedField.square(y - x)
+    have t : (y - x) * (y - x) = (y - x).abs() * (y - x).abs() by { arith }
+    have u := Real.timesNonnegative(d - (y - x).abs(), s * (y - x).abs())(
+        by { arith },
+        by { apply Real.timesNonnegative(s, (y - x).abs()); exact low; arith },
+    )
+    have v := Real.timesNonnegative(e - s * d, (y - x).abs())(
+        by { arith },
+        by { arith },
+    )
+    rw [t] at p
+    arith
+}
+
+/// The value at 0 is the first coefficient.
+public theorem seriesZero(c : Nat -> Real, h : fast(c)) : series(c, 0) = c(0) by {
+    have all : forall n : Nat, partial(k => c(k) * 0 ** k, Succ(n)) = c(0) by {
+        intro n
+        induction n {
+            Zero => {
+                have e : partial(k => c(k) * 0 ** k, 0) = 0 by { rfl }
+                rw [partialNext(k => c(k) * 0 ** k, 0), e]
+                algebra
+            }
+            Succ(j) ih => {
+                rw [partialNext(k => c(k) * 0 ** k, Succ(j)), ih]
+                algebra
+            }
+        }
+    }
+    have p :=
+        subsequenceLimit(n => partial(k => c(k) * 0 ** k, n), series(c, 0), n => Succ(n))(
+            seriesSums(c, 0)(h),
+            laterPicks(),
+        )
+    have q := constantLimit(n => partial(k => c(k) * 0 ** k, Succ(n)), c(0))(all)
+    exact limitUnique(n => partial(k => c(k) * 0 ** k, Succ(n)), series(c, 0), c(0))(p, q)
+}
+
+/// Two lists of equal coefficients give one series.
+public theorem seriesSame(
+    c d : Nat -> Real,
+    x : Real,
+    h : fast(c),
+    i : fast(d),
+    same : forall n : Nat, c(n) = d(n),
+) : series(c, x) = series(d, x) by {
+    have p :=
+        sameLimit(
+            n => partial(k => c(k) * x ** k, n),
+            n => partial(k => d(k) * x ** k, n),
+            series(c, x),
+        )(
+            seriesSums(c, x)(h),
+            by {
+                intro n
+                induction n {
+                    Zero => {
+                        have a : partial(k => c(k) * x ** k, 0) = 0 by { rfl }
+                        have b : partial(k => d(k) * x ** k, 0) = 0 by { rfl }
+                        rw [a, b]
+                        rfl
+                    }
+                    Succ(j) ih => {
+                        rw [
+                            partialNext(k => c(k) * x ** k, j),
+                            partialNext(k => d(k) * x ** k, j),
+                            ih,
+                            same(j),
+                        ]
+                        rfl
+                    }
+                }
+            },
+        )
+    exact sumsUnique(n => d(n) * x ** n, series(c, x), series(d, x))(p, seriesSums(d, x)(i))
+}
+
+/// `e` to the power `x`.
+public function exp(x : Real) : Real = series(n => shrink(n), x)
+
+theorem shrinkFast() : fast(n => shrink(n)) by {
+    intro n
+    have p := shrinkPositive(n)
+    arith
+}
+
+public theorem expSlope() : derivative(exp, exp) by {
+    intro x
+    have p := seriesSlope(n => shrink(n), x)(shrinkFast())
+    have same : series(n => slopes(k => shrink(k), n), x) = series(n => shrink(n), x) by {
+        apply seriesSame(n => slopes(k => shrink(k), n), n => shrink(n), x)
+        exact slopesFast(n => shrink(n))(shrinkFast())
+        exact shrinkFast()
+        intro n
+        exact shrinkNext(n)
+    }
+    rw [same] at p
+    exact p
+}
+
+public theorem expZero() : exp(0) = 1 by {
+    have p := seriesZero(n => shrink(n))(shrinkFast())
+    have q : shrink(0) = 1 by { rfl }
+    rw [q] at p
+    exact p
+}
+
+theorem expTwist(s : Real) : derivative(x => exp(x) * exp(s - x), x => 0) by {
+    intro x
+    have inner : slopeAt(y => s + -1 * y, 0 + -1 * 1, x) by {
+        exact sumSlope(y => s, y => -1 * y, 0, -1 * 1, x)(
+            constantSlope(s, x),
+            scaleSlope(y => y, 1, -1, x)(identitySlope(x)),
+        )
+    }
+    have other :=
+        chainSlope(exp, y => s + -1 * y, exp(s + -1 * x), 0 + -1 * 1, x)(
+            expSlope()(s + -1 * x),
+            inner,
+        )
+    have both :=
+        productSlope(exp, y => exp(s + -1 * y), exp(x), exp(s + -1 * x) * (0 + -1 * 1), x)(
+            expSlope()(x),
+            other,
+        )
+    have zero : exp(x) * exp(s + -1 * x) + exp(x) * (exp(s + -1 * x) * (0 + -1 * 1)) = 0 by {
+        algebra
+    }
+    rw [zero] at both
+    apply sameSlope(y => exp(y) * exp(s + -1 * y), y => exp(y) * exp(s - y), 0, x)
+    exact both
+    intro y
+    have p : s - y = s + -1 * y by { algebra }
+    rw [p]
+    rfl
+}
+
+/// `exp` turns sums into products.
+public theorem expAdd(a b : Real) : exp(a + b) = exp(a) * exp(b) by {
+    have p := zeroSlopeConstant(x => exp(x) * exp(a + b - x), a, 0)(expTwist(a + b))
+    have q : a + b - a = b by { algebra }
+    have r : a + b - 0 = a + b by { algebra }
+    rw [q, r, expZero()] at p
+    rw [p]
+    algebra
+}
+
+public theorem expPositive(x : Real) : 0 < exp(x) by {
+    have p := expAdd(x / 2, x / 2)
+    have q : x / 2 + x / 2 = x by { algebra }
+    rw [q] at p
+    have r := expAdd(x, -x)
+    have s : x + -x = 0 by { algebra }
+    rw [s, expZero()] at r
+    have t := OrderedField.square(exp(x / 2))
+    byContra no
+    have zero : exp(x) = 0 by { arith }
+    rw [zero] at r
+    arith
+}
+
+public theorem expGrows(a b : Real, h : a < b) : exp(a) < exp(b) by {
+    exact slopesGrow(exp, exp, a, b)(
+        everywhereOn(exp, a, b)(derivativeContinuous(exp, exp)(expSlope())),
+        by { intro x x1 x2; exact expSlope()(x) },
+        by { intro x x1 x2; exact expPositive(x) },
+        h,
+    )
+}

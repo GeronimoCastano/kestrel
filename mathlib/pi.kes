@@ -1,0 +1,628 @@
+// `π` is the number where the sine is next 0: the sum that defines it in `std.real`
+// is four times the angle whose tangent is 1.
+
+import derivative.{
+    chainSlope,
+    constantSlope,
+    identitySlope,
+    productSlope,
+    sameSlope,
+    scaleSlope,
+    slopeAt,
+    slopeContinuous,
+    sumSlope,
+}
+import exponential.{fast, powerNonnegative, series}
+import limits.{converges, limitAtLeast, limitAtMost, natAbove, subsequenceLimit}
+import meanvalue.{slopesUp}
+import sequences.{stepsGrow}
+import std.algebra.{OrderedField}
+import std.real.{Real, piBound, piOnly, piSum}
+import trigonometry.{
+    changed,
+    cos,
+    cosAdd,
+    cosUp,
+    diagonal,
+    sin,
+    sinAdd,
+    sinCosSquares,
+    sinZero,
+    tan,
+    tanSlope,
+}
+
+/// `1, -1, 1, -1`, and again.
+function flip(n : Nat) : Real = match n { Zero => Real.fromInt(1), Succ(k) => -flip(k) }
+
+/// The first `n` terms of `x - x ** 3 / 3 + x ** 5 / 5 - ...`.
+function angleSum(x : Real, n : Nat) : Real =
+    match n {
+        Zero => Real.fromInt(0),
+        Succ(k) => angleSum(x, k) + flip(k) / Real.fromInt(2 * k + 1) * (x * (x * x) ** k),
+    }
+
+/// The slope of `angleSum`.
+function angleRate(x : Real, n : Nat) : Real =
+    match n { Zero => Real.fromInt(0), Succ(k) => angleRate(x, k) + flip(k) * (x * x) ** k }
+
+theorem oddSlope(
+    n : Nat,
+    x : Real,
+) : slopeAt(y => y * (y * y) ** n, Real.fromInt(2 * n + 1) * (x * x) ** n, x) by {
+    induction n {
+        Zero => {
+            apply changed(y => y * (y * y) ** 0, 1, Real.fromInt(2 * 0 + 1) * (x * x) ** 0, x)
+            {
+                apply sameSlope(y => y, y => y * (y * y) ** 0, 1, x)
+                exact identitySlope(x)
+                intro y
+                algebra
+            }
+            algebra
+        }
+        Succ(k) ih => {
+            have two := productSlope(y => y, y => y, 1, 1, x)(identitySlope(x), identitySlope(x))
+            have p :=
+                productSlope(
+                    y => y * y,
+                    y => y * (y * y) ** k,
+                    1 * x + x * 1,
+                    Real.fromInt(2 * k + 1) * (x * x) ** k,
+                    x,
+                )(two, ih)
+            apply changed(
+                y => y * (y * y) ** Succ(k),
+                (1 * x + x * 1) * (x * (x * x) ** k) +
+                    x * x * (Real.fromInt(2 * k + 1) * (x * x) ** k),
+                Real.fromInt(2 * Succ(k) + 1) * (x * x) ** Succ(k),
+                x,
+            )
+            {
+                apply sameSlope(
+                    y => y * y * (y * (y * y) ** k),
+                    y => y * (y * y) ** Succ(k),
+                    (1 * x + x * 1) * (x * (x * x) ** k) +
+                        x * x * (Real.fromInt(2 * k + 1) * (x * x) ** k),
+                    x,
+                )
+                exact p
+                intro y
+                algebra
+            }
+            algebra
+        }
+    }
+}
+
+theorem angleSlope(n : Nat, x : Real) : slopeAt(y => angleSum(y, n), angleRate(x, n), x) by {
+    induction n {
+        Zero => { exact constantSlope(0, x) }
+        Succ(k) ih => {
+            have odd : Real.fromInt(2 * k + 1) != 0 by { arith }
+            have p :=
+                scaleSlope(
+                    y => y * (y * y) ** k,
+                    Real.fromInt(2 * k + 1) * (x * x) ** k,
+                    flip(k) / Real.fromInt(2 * k + 1),
+                    x,
+                )(oddSlope(k, x))
+            have q :=
+                sumSlope(
+                    y => angleSum(y, k),
+                    y => flip(k) / Real.fromInt(2 * k + 1) * (y * (y * y) ** k),
+                    angleRate(x, k),
+                    flip(k) / Real.fromInt(2 * k + 1) * (Real.fromInt(2 * k + 1) * (x * x) ** k),
+                    x,
+                )(ih, p)
+            apply changed(
+                y => angleSum(y, Succ(k)),
+                angleRate(x, k) +
+                    flip(k) / Real.fromInt(2 * k + 1) * (Real.fromInt(2 * k + 1) * (x * x) ** k),
+                angleRate(x, Succ(k)),
+                x,
+            )
+            exact q
+            have r : angleRate(x, Succ(k)) = angleRate(x, k) + flip(k) * (x * x) ** k by { rfl }
+            rw [r]
+            algebra [odd]
+        }
+    }
+}
+
+theorem rateClosed(
+    n : Nat,
+    x : Real,
+) : angleRate(x, n) * (1 + x * x) = 1 - flip(n) * (x * x) ** n by {
+    induction n {
+        Zero => {
+            have p : angleRate(x, 0) = 0 by { rfl }
+            have q : flip(0) = 1 by { rfl }
+            rw [p, q]
+            algebra
+        }
+        Succ(k) ih => {
+            have p : angleRate(x, Succ(k)) = angleRate(x, k) + flip(k) * (x * x) ** k by { rfl }
+            have q : flip(Succ(k)) = -flip(k) by { rfl }
+            have r : (angleRate(x, k) + flip(k) * (x * x) ** k) * (1 + x * x) =
+                angleRate(x, k) * (1 + x * x) + flip(k) * (x * x) ** k * (1 + x * x) by { algebra }
+            rw [p, q, r, ih]
+            algebra
+        }
+    }
+}
+
+theorem flipSize(n : Nat) : flip(n) <= 1 and -1 <= flip(n) by {
+    induction n {
+        Zero => {
+            have p : flip(0) = 1 by { rfl }
+            rw [p]
+            arith
+        }
+        Succ(k) ih => {
+            have p : flip(Succ(k)) = -flip(k) by { rfl }
+            rw [p]
+            arith
+        }
+    }
+}
+
+theorem angleZero(n : Nat) : angleSum(0, n) = 0 by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => {
+            have p : angleSum(0, Succ(k)) =
+                angleSum(0, k) + flip(k) / Real.fromInt(2 * k + 1) * (0 * (0 * 0) ** k) by {
+                    rfl
+                }
+            rw [p, ih]
+            algebra
+        }
+    }
+}
+
+theorem slopeForm(
+    n : Nat,
+    t s r f : Real,
+    h : r * (1 + t * t) = 1 - f * (t * t) ** n,
+) : (t * t) ** n * (1 + t * t - s * f) =
+    1 / Real.fromInt(2 * n + 1) * (Real.fromInt(2 * n + 1) * (t * t) ** n * (1 + t * t)) +
+        s * (r * (1 + t * t) + -1 * 1) by {
+            have odd : Real.fromInt(2 * n + 1) != 0 by { arith }
+            rw [h]
+            algebra [odd]
+        }
+
+/// For a function `t` with the slope of the tangent, `t(x) ** (2 * n + 1) / (2 * n + 1)`
+/// grows at least as fast as `s * (angleSum(t(x), n) - x)`.
+theorem angleSide(
+    t : Real -> Real,
+    n : Nat,
+    x s : Real,
+    low : 0 <= x,
+    high : x <= 1,
+    size : s * flip(n) <= 1,
+    turns : forall y : Real, 0 <= y -> y <= 1 -> slopeAt(t, 1 + t(y) * t(y), y),
+    zero : t(0) = 0,
+) : 0 <=
+    1 / Real.fromInt(2 * n + 1) * (t(x) * (t(x) * t(x)) ** n) + s * (angleSum(t(x), n) + -1 * x) by {
+        have slope : forall y : Real, 0 <= y ->
+            y <= 1 ->
+            slopeAt(
+                z =>
+                    1 / Real.fromInt(2 * n + 1) * (t(z) * (t(z) * t(z)) ** n) +
+                        s * (angleSum(t(z), n) + -1 * z),
+                (t(y) * t(y)) ** n * (1 + t(y) * t(y) - s * flip(n)),
+                y,
+            ) by {
+                intro y y1 y2
+                have own := turns(y)(y1, y2)
+                have a :=
+                    chainSlope(
+                        z => z * (z * z) ** n,
+                        t,
+                        Real.fromInt(2 * n + 1) * (t(y) * t(y)) ** n,
+                        1 + t(y) * t(y),
+                        y,
+                    )(oddSlope(n, t(y)), own)
+                have b :=
+                    scaleSlope(
+                        z => t(z) * (t(z) * t(z)) ** n,
+                        Real.fromInt(2 * n + 1) * (t(y) * t(y)) ** n * (1 + t(y) * t(y)),
+                        1 / Real.fromInt(2 * n + 1),
+                        y,
+                    )(a)
+                have c :=
+                    chainSlope(z => angleSum(z, n), t, angleRate(t(y), n), 1 + t(y) * t(y), y)(
+                        angleSlope(n, t(y)),
+                        own,
+                    )
+                have d :=
+                    sumSlope(
+                        z => angleSum(t(z), n),
+                        z => -1 * z,
+                        angleRate(t(y), n) * (1 + t(y) * t(y)),
+                        -1 * 1,
+                        y,
+                    )(c, scaleSlope(z => z, 1, -1, y)(identitySlope(y)))
+                have e :=
+                    scaleSlope(
+                        z => angleSum(t(z), n) + -1 * z,
+                        angleRate(t(y), n) * (1 + t(y) * t(y)) + -1 * 1,
+                        s,
+                        y,
+                    )(d)
+                have f :=
+                    sumSlope(
+                        z => 1 / Real.fromInt(2 * n + 1) * (t(z) * (t(z) * t(z)) ** n),
+                        z => s * (angleSum(t(z), n) + -1 * z),
+                        1 /
+                            Real.fromInt(2 * n + 1) *
+                            (Real.fromInt(2 * n + 1) * (t(y) * t(y)) ** n * (1 + t(y) * t(y))),
+                        s * (angleRate(t(y), n) * (1 + t(y) * t(y)) + -1 * 1),
+                        y,
+                    )(b, e)
+                apply changed(
+                    z =>
+                        1 / Real.fromInt(2 * n + 1) * (t(z) * (t(z) * t(z)) ** n) +
+                            s * (angleSum(t(z), n) + -1 * z),
+                    1 /
+                            Real.fromInt(2 * n + 1) *
+                            (Real.fromInt(2 * n + 1) * (t(y) * t(y)) ** n * (1 + t(y) * t(y))) +
+                        s * (angleRate(t(y), n) * (1 + t(y) * t(y)) + -1 * 1),
+                    (t(y) * t(y)) ** n * (1 + t(y) * t(y) - s * flip(n)),
+                    y,
+                )
+                exact f
+                exact slopeForm(n, t(y), s, angleRate(t(y), n), flip(n))(rateClosed(n, t(y)))
+            }
+        have p :=
+            slopesUp(
+                z =>
+                    1 / Real.fromInt(2 * n + 1) * (t(z) * (t(z) * t(z)) ** n) +
+                        s * (angleSum(t(z), n) + -1 * z),
+                y => (t(y) * t(y)) ** n * (1 + t(y) * t(y) - s * flip(n)),
+                0,
+                x,
+            )(
+                by {
+                    intro y y1 y2
+                    exact slopeContinuous(
+                        z =>
+                            1 / Real.fromInt(2 * n + 1) * (t(z) * (t(z) * t(z)) ** n) +
+                                s * (angleSum(t(z), n) + -1 * z),
+                        (t(y) * t(y)) ** n * (1 + t(y) * t(y) - s * flip(n)),
+                        y,
+                    )(
+                        slope(y)(
+                            y1,
+                            by { arith },
+                        ),
+                    )
+                },
+                by {
+                    intro y y1 y2
+                    exact slope(y)(
+                        by { arith },
+                        by { arith },
+                    )
+                },
+                by {
+                    intro y y1 y2
+                    have q := OrderedField.square(t(y))
+                    apply Real.timesNonnegative((t(y) * t(y)) ** n, 1 + t(y) * t(y) - s * flip(n))
+                    exact powerNonnegative(t(y) * t(y), n)(q)
+                    arith
+                },
+                low,
+            )
+        rw [zero, angleZero(n)] at p
+        have start : 1 / Real.fromInt(2 * n + 1) * (0 * (0 * 0) ** n) + s * (0 + -1 * 0) = 0 by {
+            algebra
+        }
+        rw [start] at p
+        exact p
+    }
+
+theorem onePower(n : Nat) : (Real.fromInt(1) * 1) ** n = 1 by {
+    induction n {
+        Zero => { algebra }
+        Succ(k) ih => { rw [Real.powerNext(Real.fromInt(1) * 1, k), ih]; algebra }
+    }
+}
+
+theorem tanTurns() : forall y : Real, 0 <= y -> y <= 1 -> slopeAt(tan, 1 + tan(y) * tan(y), y) by {
+    intro y low high
+    exact tanSlope(y)(cosUp(y)(low, high))
+}
+
+theorem tanZero() : tan(0) = 0 by {
+    have t : tan(0) = sin(0) / cos(0) by { rfl }
+    rw [t, sinZero()]
+    algebra
+}
+
+/// Leibniz: where the tangent is 1, the sum `1 - 1/3 + 1/5 - ...` comes near the angle.
+theorem angleNear(
+    n : Nat,
+    x : Real,
+    low : 0 <= x,
+    high : x <= 1,
+    one : tan(x) = 1,
+) : (angleSum(1, n) - x).abs() <= 1 / Real.fromInt(2 * n + 1) by {
+    have f := flipSize(n)
+    have p := angleSide(tan, n, x, 1)(
+        low,
+        high,
+        by { arith },
+        tanTurns(),
+        tanZero(),
+    )
+    have q := angleSide(tan, n, x, -1)(
+        low,
+        high,
+        by { arith },
+        tanTurns(),
+        tanZero(),
+    )
+    rw [one] at p
+    rw [one] at q
+    have r : 1 / Real.fromInt(2 * n + 1) * (1 * (1 * 1) ** n) = 1 / Real.fromInt(2 * n + 1) by {
+        rw [onePower(n)]
+        algebra
+    }
+    rw [r] at p
+    rw [r] at q
+    arith
+}
+
+function twice(n : Nat) : Nat = match n { Zero => 0, Succ(k) => Succ(Succ(twice(k))) }
+
+theorem twiceIs(n : Nat) : twice(n) = 2 * n by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => {
+            have p : twice(Succ(k)) = Succ(Succ(twice(k))) by { rfl }
+            rw [p, ih]
+            arith
+        }
+    }
+}
+
+theorem flipPair(n : Nat) : flip(twice(n)) = 1 by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => {
+            have p : flip(twice(Succ(k))) = -(-flip(twice(k))) by { rfl }
+            rw [p, ih]
+            algebra
+        }
+    }
+}
+
+theorem angleNext(
+    x : Real,
+    k : Nat,
+) : angleSum(x, Succ(k)) =
+    angleSum(x, k) + flip(k) / Real.fromInt(2 * k + 1) * (x * (x * x) ** k) by { rfl }
+
+theorem partSplit(
+    a b s : Real,
+    h : a != 0,
+    i : b != 0,
+    j : b = a + 2,
+) : 4 * (s + 1 / a * (1 * 1) + -Real.fromInt(1) / b * (1 * 1)) = 4 * s + 8 / (a * b) by {
+    have p : 1 / a - 1 / b = 2 / (a * b) by { algebra [h, i, j] }
+    have q : 8 / (a * b) = 4 * (2 / (a * b)) by { algebra }
+    rw [q, ← p]
+    algebra
+}
+
+theorem pairStep(
+    k m : Nat,
+    h : flip(m) = 1,
+    a : Real.fromInt(2 * m + 1) = Real.fromInt(4 * k + 1),
+    b : Real.fromInt(2 * Succ(m) + 1) = Real.fromInt(4 * k + 3),
+) : angleSum(1, Succ(Succ(m))) =
+    angleSum(1, m) +
+        1 / Real.fromInt(4 * k + 1) * (1 * 1) +
+        -Real.fromInt(1) / Real.fromInt(4 * k + 3) * (1 * 1) by {
+            have u : flip(Succ(m)) = -flip(m) by { rfl }
+            rw [angleNext(1, Succ(m)), angleNext(1, m), u, h, onePower(m), onePower(Succ(m)), a, b]
+            rfl
+        }
+
+/// Two terms of the sum at 1 make one term of the series for `π`.
+theorem anglePi(n : Nat) : 4 * angleSum(1, twice(n)) = piSum(n) by {
+    induction n {
+        Zero => {
+            have p : angleSum(1, twice(0)) = 0 by { rfl }
+            have q : piSum(0) = 0 by { rfl }
+            rw [p, q]
+            algebra
+        }
+        Succ(k) ih => {
+            have r : piSum(Succ(k)) =
+                piSum(k) + 8 / (Real.fromInt(4 * k + 1) * Real.fromInt(4 * k + 3)) by { rfl }
+            have w := twiceIs(k)
+            have q := pairStep(k, twice(k))(
+                flipPair(k),
+                by { arith },
+                by { arith },
+            )
+            have v :=
+                partSplit(Real.fromInt(4 * k + 1), Real.fromInt(4 * k + 3), angleSum(1, twice(k)))(
+                    by { arith },
+                    by { arith },
+                    by { arith },
+                )
+            have z : 4 * angleSum(1, Succ(Succ(twice(k)))) =
+                4 * angleSum(1, twice(k)) +
+                    8 / (Real.fromInt(4 * k + 1) * Real.fromInt(4 * k + 3)) by {
+                        rw [q]
+                        exact v
+                    }
+            rw [r, ← ih]
+            exact z
+        }
+    }
+}
+
+theorem piSumStep(n : Nat) : piSum(n) <= piSum(Succ(n)) by {
+    have r : piSum(Succ(n)) = piSum(n) + 8 / (Real.fromInt(4 * n + 1) * Real.fromInt(4 * n + 3)) by {
+        rfl
+    }
+    have up := OrderedField.timesPositive(Real.fromInt(4 * n + 1), Real.fromInt(4 * n + 3))(
+        by { arith },
+        by { arith },
+    )
+    rw [r]
+    arith
+}
+
+/// The angle whose tangent is 1 is a quarter of `π`.
+theorem quarter(x : Real, low : 0 <= x, high : x <= 1, one : tan(x) = 1) : 4 * x = π by {
+    have near : forall n : Nat, (piSum(n) - 4 * x).abs() <= 4 / Real.fromInt(4 * n + 1) by {
+        intro n
+        have p := angleNear(twice(n), x)(low, high, one)
+        have w := twiceIs(n)
+        have a : 2 * twice(n) + 1 = 4 * n + 1 by { arith }
+        rw [a] at p
+        have q := anglePi(n)
+        arith
+    }
+    have goes : converges(n => piSum(n), 4 * x) by {
+        intro e pos
+        let (n, hn) := natAbove(4 / e)
+        exists n
+        intro k later
+        have p := near(k)
+        have big := Real.fromAtMost(n, k)(
+            by { arith },
+        )
+        have up : 0 < Real.fromInt(4 * k + 1) by { arith }
+        have q : 4 < e * Real.fromInt(4 * k + 1) by {
+            have r := OrderedField.timesPositive(Real.fromInt(k) + 1 - 4 / e, e)(
+                by { arith },
+                pos,
+            )
+            have s : 4 / e * e = 4 by { arith }
+            have t := Real.timesNonnegative(Real.fromInt(k), e)(
+                by { arith },
+                by { arith },
+            )
+            arith
+        }
+        have small : 4 / Real.fromInt(4 * k + 1) < e by {
+            byContra no
+            have r :=
+                Real.timesNonnegative(4 / Real.fromInt(4 * k + 1) - e, Real.fromInt(4 * k + 1))(
+                    by { arith },
+                    by { arith },
+                )
+            have s : 4 / Real.fromInt(4 * k + 1) * Real.fromInt(4 * k + 1) = 4 by { arith }
+            arith
+        }
+        arith
+    }
+    apply piOnly(4 * x)
+    rw [piBound]
+    constructor
+    {
+        intro n
+        have up := stepsGrow(k => piSum(k))(
+            by { intro k; exact piSumStep(k) },
+        )
+        apply limitAtLeast(k => piSum(n + k), 4 * x, piSum(n))
+        {
+            exact subsequenceLimit(k => piSum(k), 4 * x, k => n + k)(
+                goes,
+                by { intro a b less; arith },
+            )
+        }
+        intro k
+        exact up(n, n + k)(
+            by { arith },
+        )
+    }
+    intro c hc
+    exact limitAtMost(k => piSum(k), 4 * x, c)(goes, hc)
+}
+
+theorem fourth(x y : Real, h : 4 * x = y) : y / 4 = x by { arith }
+
+/// At a quarter of `π` sine and cosine are equal and positive.
+theorem quarterPi() : sin(π / 4) = cos(π / 4) and 0 < cos(π / 4) by {
+    let (x, ((x1, x2), hx)) := diagonal()
+    have up := cosUp(x)(
+        by { arith },
+        by { arith },
+    )
+    have p := quarter(x)(
+        by { arith },
+        by { arith },
+        by {
+            have t : tan(x) = sin(x) / cos(x) by { rfl }
+            rw [t, hx]
+            arith
+        },
+    )
+    have same := fourth(x, π)(p)
+    rw [same]
+    constructor
+    exact hx
+    exact up
+}
+
+theorem quarters(x : Real) : x / 4 + x / 4 = x / 2 by { algebra }
+
+theorem halves(x : Real) : x / 2 + x / 2 = x by { algebra }
+
+theorem doubled(x : Real) : 2 * x = x + x by { algebra }
+
+public theorem cosHalfPi() : cos(π / 2) = 0 by {
+    have p := cosAdd(π / 4, π / 4)
+    have q := quarters(π)
+    rw [q, quarterPi().left] at p
+    rw [p]
+    algebra
+}
+
+public theorem sinHalfPi() : sin(π / 2) = 1 by {
+    have p := sinAdd(π / 4, π / 4)
+    have q := quarters(π)
+    have r := sinCosSquares(π / 4)
+    rw [q, quarterPi().left] at p
+    rw [quarterPi().left] at r
+    rw [p, ← r]
+    rfl
+}
+
+public theorem sinPi() : sin(π) = 0 by {
+    have p := sinAdd(π / 2, π / 2)
+    have q := halves(π)
+    rw [q, cosHalfPi()] at p
+    rw [p]
+    algebra
+}
+
+public theorem cosPi() : cos(π) = -1 by {
+    have p := cosAdd(π / 2, π / 2)
+    have q := halves(π)
+    rw [q, cosHalfPi(), sinHalfPi()] at p
+    rw [p]
+    algebra
+}
+
+/// Sine and cosine repeat after `2 * π`.
+public theorem sinRepeats(x : Real) : sin(x + 2 * π) = sin(x) by {
+    have two := doubled(π)
+    rw [two, sinAdd(x, π + π), sinAdd(π, π), cosAdd(π, π), sinPi(), cosPi()]
+    algebra
+}
+
+public theorem cosRepeats(x : Real) : cos(x + 2 * π) = cos(x) by {
+    have two := doubled(π)
+    rw [two, cosAdd(x, π + π), sinAdd(π, π), cosAdd(π, π), sinPi(), cosPi()]
+    algebra
+}

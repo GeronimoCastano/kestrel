@@ -686,7 +686,22 @@ theorem middle(a b : Real, h : a < b) : exists m : Real, a < m and m < b by {
 theorem triangle(a b : Real) : (a + b).abs() <= a.abs() + b.abs() by { arith }
 ```
 
-[mathlib](mathlib/README.md) has limits, continuity and derivatives over `Real`.
+[mathlib](mathlib/README.md) has limits, continuity and derivatives over `Real`, the mean
+value theorem and the fundamental theorem of calculus. `trigonometry.kes` defines `sin` and
+`cos` by their series, and `pi.kes` proves $\sin \pi = 0$. `geometry.kes` and
+`probability.kes` use the same numbers:
+
+```kestrel
+import mathlib.geometry.{Point, middle, rightAngle, squared, thales}
+import std.real.{Real}
+
+theorem onCircle(a b c : Point, h : rightAngle(a, c, b)) :
+    squared(c, middle(a, b)) = squared(a, middle(a, b)) by {
+    let (there, back) := thales(a, b, c)
+    exact there(h)
+}
+```
+
 [std.real](docs/std/real.md) lists the theorems that the module exports.
 
 ## Vectors

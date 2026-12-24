@@ -1,0 +1,172 @@
+// Bilinear and quadratic forms on a vector space over any field.
+
+import linear.{subspace}
+import std.algebra.{Field, VectorSpace}
+
+/// Linear in each of its two vectors.
+public function bilinear[K : Field, V : VectorSpace[K]](B : V -> V -> K) : Prop =
+    (forall a b c : V, B(a + b)(c) = B(a)(c) + B(b)(c)) and
+        (forall a b : V, forall x : K, B(a.scale(x))(b) = x * B(a)(b)) and
+        (forall a b c : V, B(a)(b + c) = B(a)(b) + B(a)(c)) and
+        forall a b : V, forall x : K, B(a)(b.scale(x)) =
+    x * B(a)(b)
+
+public function symmetric[K : Field, V : VectorSpace[K]](B : V -> V -> K) : Prop =
+    forall a b : V, B(a)(b) = B(b)(a)
+
+/// Every vector gives 0 with itself.
+public function alternating[K : Field, V : VectorSpace[K]](B : V -> V -> K) : Prop =
+    forall a : V, B(a)(a) = K.fromInt(0)
+
+/// `Q` comes from a form with two vectors.
+public function quadratic[K : Field, V : VectorSpace[K]](Q : V -> K, B : V -> V -> K) : Prop =
+    bilinear(B) and symmetric(B) and forall a : V, Q(a) = B(a)(a)
+
+/// The vectors that give 0 with every vector of `s`.
+public function complement[K : Field, V : VectorSpace[K]](B : V -> V -> K, s : Set[V]) : Set[V] = {
+    a : V | forall b : V, b ∈ s -> B(a)(b) = K.fromInt(0)
+}
+
+public theorem formZero[K : Field, V : VectorSpace[K]](
+    B : V -> V -> K,
+    b : V,
+    h : bilinear(B),
+) : B(V.zero())(b) = 0 by {
+    let (((add, scale), addRight), scaleRight) := h
+    have p := scale(V.zero(), b, 0)
+    have e : V.zero().scale(0) = V.zero() by { algebra }
+    rw [e] at p
+    rw [p]
+    algebra
+}
+
+/// What a form gives for a sum with itself.
+public theorem formSquare[K : Field, V : VectorSpace[K]](
+    B : V -> V -> K,
+    a b : V,
+    h : bilinear(B),
+) : B(a + b)(a + b) = B(a)(a) + B(a)(b) + B(b)(a) + B(b)(b) by {
+    let (((add, scale), addRight), scaleRight) := h
+    rw [add(a, b, a + b), addRight(a, a, b), addRight(b, a, b)]
+    algebra
+}
+
+theorem formNegate[K : Field, V : VectorSpace[K]](
+    B : V -> V -> K,
+    a b : V,
+    h : bilinear(B),
+) : B(a - b)(a - b) = B(a)(a) - B(a)(b) - B(b)(a) + B(b)(b) by {
+    let (((add, scale), addRight), scaleRight) := h
+    have e : a - b = a + b.scale(-1) by { algebra }
+    rw [
+        e,
+        add(a, b.scale(-1), a + b.scale(-1)),
+        addRight(a, a, b.scale(-1)),
+        addRight(b.scale(-1), a, b.scale(-1)),
+    ]
+    rw [scale(b, a, -1), scale(b, b.scale(-1), -1), scaleRight(a, b, -1), scaleRight(b, b, -1)]
+    algebra
+}
+
+/// An alternating form changes its sign when its vectors trade places.
+public theorem alternatingSwap[K : Field, V : VectorSpace[K]](
+    B : V -> V -> K,
+    a b : V,
+    h : bilinear(B),
+    i : alternating(B),
+) : B(a)(b) = -B(b)(a) by {
+    have p := formSquare(B, a, b)(h)
+    rw [i(a + b), i(a), i(b)] at p
+    algebra [p]
+}
+
+/// The parallelogram law of a quadratic form.
+public theorem quadraticParallelogram[K : Field, V : VectorSpace[K]](
+    Q : V -> K,
+    B : V -> V -> K,
+    a b : V,
+    h : quadratic(Q, B),
+) : Q(a + b) + Q(a - b) = 2 * Q(a) + 2 * Q(b) by {
+    let ((form, same), square) := h
+    rw [
+        square(a + b),
+        square(a - b),
+        square(a),
+        square(b),
+        formSquare(B, a, b)(form),
+        formNegate(B, a, b)(form),
+    ]
+    algebra
+}
+
+/// Polarization: the quadratic form gives back the form with two vectors.
+public theorem polarization[K : Field, V : VectorSpace[K]](
+    Q : V -> K,
+    B : V -> V -> K,
+    a b : V,
+    h : quadratic(Q, B),
+) : 4 * B(a)(b) = Q(a + b) - Q(a - b) by {
+    let ((form, same), square) := h
+    rw [
+        square(a + b),
+        square(a - b),
+        formSquare(B, a, b)(form),
+        formNegate(B, a, b)(form),
+        same(b, a),
+    ]
+    algebra
+}
+
+/// Where 2 is not 0, a quadratic form comes from one symmetric form only.
+public theorem polarOnly[K : Field, V : VectorSpace[K]](
+    Q : V -> K,
+    B C : V -> V -> K,
+    a b : V,
+    two : K.fromInt(2) != 0,
+    h : quadratic(Q, B),
+    i : quadratic(Q, C),
+) : B(a)(b) = C(a)(b) by {
+    have p := polarization(Q, B, a, b)(h)
+    have q := polarization(Q, C, a, b)(i)
+    have r : B(a)(b) = 4 * B(a)(b) / 2 / 2 by { algebra [two] }
+    have t : C(a)(b) = 4 * C(a)(b) / 2 / 2 by { algebra [two] }
+    rw [r, t, p, q]
+    rfl
+}
+
+public theorem quadraticScale[K : Field, V : VectorSpace[K]](
+    Q : V -> K,
+    B : V -> V -> K,
+    a : V,
+    x : K,
+    h : quadratic(Q, B),
+) : Q(a.scale(x)) = x * x * Q(a) by {
+    let ((form, same), square) := h
+    let (((add, scale), addRight), scaleRight) := form
+    rw [square(a.scale(x)), square(a), scale(a, a.scale(x), x), scaleRight(a, a, x)]
+    algebra
+}
+
+/// The vectors at a right angle to a set make a subspace.
+public theorem complementSubspace[K : Field, V : VectorSpace[K]](
+    B : V -> V -> K,
+    s : Set[V],
+    h : bilinear(B),
+) : subspace(complement(B, s)) by {
+    let (((add, scale), addRight), scaleRight) := h
+    rw [subspace]
+    constructor
+    {
+        constructor
+        { intro b hb; exact formZero(B, b)(h) }
+        intro a b ha hb c hc
+        have p : B(a)(c) = 0 by { exact ha(c)(hc) }
+        have q : B(b)(c) = 0 by { exact hb(c)(hc) }
+        have r : B(a + b)(c) = K.fromInt(0) by { rw [add(a, b, c), p, q]; algebra }
+        exact r
+    }
+    intro a x ha c hc
+    have p : B(a)(c) = 0 by { exact ha(c)(hc) }
+    have r : B(a.scale(x))(c) = K.fromInt(0) by { rw [scale(a, c, x), p]; algebra }
+    exact r
+}

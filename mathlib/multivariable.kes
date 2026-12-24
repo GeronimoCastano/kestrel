@@ -1,0 +1,331 @@
+// Functions of two real variables: the slopes in both directions, the chain rule along
+// a curve, and the slopes at a largest value.
+
+import continuity.{continuousAt}
+import derivative.{chainSlope, slopeAt, slopeContinuous}
+import limits.{absTimes}
+import meanvalue.{flatTop}
+import std.algebra.{OrderedField}
+import std.real.{Real}
+
+/// Near `(x, y)`, `f` is close to a plane with slope `p` along the first variable and
+/// `q` along the second.
+public function slopesAt(f : Real -> Real -> Real, p q x y : Real) : Prop =
+    forall e : Real, 0 < e ->
+        exists d : Real, 0 < d and forall u v : Real, (u - x).abs() < d ->
+        (v - y).abs() < d ->
+        (f(u)(v) - f(x)(y) - (p * (u - x) + q * (v - y))).abs() <=
+            e * ((u - x).abs() + (v - y).abs())
+
+theorem nearest(
+    a b c : Real,
+    h : 0 < a,
+    i : 0 < b,
+    j : 0 < c,
+) : exists s : Real, 0 < s and s <= a and s <= b and s <= c by {
+    byCases one : a <= b
+    {
+        byCases two : a <= c
+        { exists a; arith }
+        { exists c; arith }
+    }
+    byCases two : b <= c
+    { exists b; arith }
+    exists c
+    arith
+}
+
+/// With the second variable fixed, the first slope is an ordinary one.
+public theorem firstSlope(
+    f : Real -> Real -> Real,
+    p q x y : Real,
+    h : slopesAt(f, p, q, x, y),
+) : slopeAt(u => f(u)(y), p, x) by {
+    intro e pos
+    let (d, (up, hd)) := h(e)(pos)
+    exists d
+    constructor
+    exact up
+    intro u near
+    have r := hd(u, y)(
+        near,
+        by { arith },
+    )
+    have a : p * (u - x) + q * (y - y) = p * (u - x) by { algebra }
+    have b : e * ((u - x).abs() + (y - y).abs()) = e * (u - x).abs() by {
+        have z : (y - y).abs() = 0 by { arith }
+        rw [z]
+        algebra
+    }
+    rw [a, b] at r
+    exact r
+}
+
+public theorem secondSlope(
+    f : Real -> Real -> Real,
+    p q x y : Real,
+    h : slopesAt(f, p, q, x, y),
+) : slopeAt(v => f(x)(v), q, y) by {
+    intro e pos
+    let (d, (up, hd)) := h(e)(pos)
+    exists d
+    constructor
+    exact up
+    intro v near
+    have r := hd(x, v)(
+        by { arith },
+        near,
+    )
+    have a : p * (x - x) + q * (v - y) = q * (v - y) by { algebra }
+    have b : e * ((x - x).abs() + (v - y).abs()) = e * (v - y).abs() by {
+        have z : (x - x).abs() = 0 by { arith }
+        rw [z]
+        algebra
+    }
+    rw [a, b] at r
+    exact r
+}
+
+public theorem slopesAdd(
+    f g : Real -> Real -> Real,
+    p q r s x y : Real,
+    h : slopesAt(f, p, q, x, y),
+    i : slopesAt(g, r, s, x, y),
+) : slopesAt(u => v => f(u)(v) + g(u)(v), p + r, q + s, x, y) by {
+    intro e pos
+    let (c, (cp, hc)) := h(e / 2)(
+        by { arith },
+    )
+    let (d, (dp, hd)) := i(e / 2)(
+        by { arith },
+    )
+    let (m, (((mp, mc), md), _)) := nearest(c, d, d)(cp, dp, dp)
+    exists m
+    constructor
+    exact mp
+    intro u v nu nv
+    have a := hc(u, v)(
+        by { arith },
+        by { arith },
+    )
+    have b := hd(u, v)(
+        by { arith },
+        by { arith },
+    )
+    have t : (p + r) * (u - x) + (q + s) * (v - y) =
+        p * (u - x) + q * (v - y) + (r * (u - x) + s * (v - y)) by { algebra }
+    have w : e * ((u - x).abs() + (v - y).abs()) =
+        e / 2 * ((u - x).abs() + (v - y).abs()) + e / 2 * ((u - x).abs() + (v - y).abs()) by {
+            algebra
+        }
+    rw [t, w]
+    arith
+}
+
+public theorem slopesTimes(x y : Real) : slopesAt(u => v => u * v, y, x, x, y) by {
+    intro e pos
+    exists e
+    constructor
+    exact pos
+    intro u v nu nv
+    have a : u * v - x * y - (y * (u - x) + x * (v - y)) = (u - x) * (v - y) by { algebra }
+    have b := absTimes(u - x, v - y)
+    have c := OrderedField.timesNonnegative((u - x).abs(), e - (v - y).abs())(
+        by { arith },
+        by { arith },
+    )
+    have d : (u - x).abs() * (e - (v - y).abs()) =
+        e * (u - x).abs() - (u - x).abs() * (v - y).abs() by { algebra }
+    rw [d] at c
+    have g := OrderedField.timesNonnegative(e, (v - y).abs())(
+        by { arith },
+        by { arith },
+    )
+    have k : e * ((u - x).abs() + (v - y).abs()) = e * (u - x).abs() + e * (v - y).abs() by {
+        algebra
+    }
+    rw [a, b, k]
+    arith
+}
+
+/// At a largest value both slopes are 0.
+public theorem flatTopBoth(
+    f : Real -> Real -> Real,
+    p q x y : Real,
+    h : slopesAt(f, p, q, x, y),
+    top : forall u v : Real, f(u)(v) <= f(x)(y),
+) : p = 0 and q = 0 by {
+    constructor
+    {
+        apply flatTop(u => f(u)(y), x - 1, x + 1, x, p)
+        exact firstSlope(f, p, q, x, y)(h)
+        arith
+        arith
+        intro u low high
+        exact top(u, y)
+    }
+    apply flatTop(v => f(x)(v), y - 1, y + 1, y, q)
+    exact secondSlope(f, p, q, x, y)(h)
+    arith
+    arith
+    intro v low high
+    exact top(x, v)
+}
+
+/// The steps of a curve are at most `(|a| + 1)` times as long as the time they take.
+theorem stepSize(
+    g a t : Real,
+    near : (g - a * t).abs() <= 1 * t.abs(),
+) : g.abs() <= (a.abs() + 1) * t.abs() by {
+    have p := absTimes(a, t)
+    have q : (a.abs() + 1) * t.abs() = a.abs() * t.abs() + t.abs() by { algebra }
+    rw [q]
+    arith
+}
+
+theorem scaleUp(k x y : Real, h : 0 <= k, i : x <= y) : k * x <= k * y by {
+    have p := OrderedField.timesNonnegative(k, y - x)(
+        h,
+        by { arith },
+    )
+    have q : k * (y - x) = k * y - k * x by { algebra }
+    rw [q] at p
+    arith
+}
+
+theorem shareWhole(e s : Real, h : 0 < s) : e / (2 * s) * s = e / 2 by {
+    have other : s != 0 by { arith }
+    algebra [other]
+}
+
+theorem shareTimes(c s t r : Real, h : c * s = r) : c * (s * t) = r * t by { rw [← h]; algebra }
+
+theorem gather(
+    c p q t r : Real,
+    h : c * (p + q + 1) = r,
+) : p * (c * t) + q * (c * t) + c * t = r * t by {
+    rw [← h]
+    algebra
+}
+
+/// The error of the chain rule from the three errors that make it.
+theorem chainError(
+    change p q a b g k t e : Real,
+    pos : 0 < e,
+    plane : (change - (p * g + q * k)).abs() <=
+        e / (2 * (a.abs() + b.abs() + 2)) * (g.abs() + k.abs()),
+    first : (g - a * t).abs() <= e / (2 * (p.abs() + q.abs() + 1)) * t.abs(),
+    second : (k - b * t).abs() <= e / (2 * (p.abs() + q.abs() + 1)) * t.abs(),
+    gs : g.abs() <= (a.abs() + 1) * t.abs(),
+    ks : k.abs() <= (b.abs() + 1) * t.abs(),
+) : (change - (p * a + q * b) * t).abs() <= e * t.abs() by {
+    have s1 : 0 < a.abs() + b.abs() + 2 by { arith }
+    have s2 : 0 < p.abs() + q.abs() + 1 by { arith }
+    have c1 : 0 < e / (2 * (a.abs() + b.abs() + 2)) by { arith }
+    have c2 : 0 < e / (2 * (p.abs() + q.abs() + 1)) by { arith }
+    have w1 := shareWhole(e, a.abs() + b.abs() + 2)(s1)
+    have w2 := shareWhole(e, p.abs() + q.abs() + 1)(s2)
+    have m1 :=
+        scaleUp(
+            e / (2 * (a.abs() + b.abs() + 2)),
+            g.abs() + k.abs(),
+            (a.abs() + b.abs() + 2) * t.abs(),
+        )(
+            by { arith },
+            by {
+                have r : (a.abs() + b.abs() + 2) * t.abs() =
+                    (a.abs() + 1) * t.abs() + (b.abs() + 1) * t.abs() by { algebra }
+                rw [r]
+                arith
+            },
+        )
+    have m2 :=
+        shareTimes(e / (2 * (a.abs() + b.abs() + 2)), a.abs() + b.abs() + 2, t.abs(), e / 2)(w1)
+    rw [m2] at m1
+    have p1 := scaleUp(p.abs(), (g - a * t).abs(), e / (2 * (p.abs() + q.abs() + 1)) * t.abs())(
+        by { arith },
+        first,
+    )
+    have q1 := scaleUp(q.abs(), (k - b * t).abs(), e / (2 * (p.abs() + q.abs() + 1)) * t.abs())(
+        by { arith },
+        second,
+    )
+    have both := gather(e / (2 * (p.abs() + q.abs() + 1)), p.abs(), q.abs(), t.abs(), e / 2)(w2)
+    have rest := OrderedField.timesNonnegative(e / (2 * (p.abs() + q.abs() + 1)), t.abs())(
+        by { arith },
+        by { arith },
+    )
+    have p2 := absTimes(p, g - a * t)
+    have q2 := absTimes(q, k - b * t)
+    have split : change - (p * a + q * b) * t =
+        change - (p * g + q * k) + (p * (g - a * t) + q * (k - b * t)) by {
+            algebra
+        }
+    have whole : e * t.abs() = e / 2 * t.abs() + e / 2 * t.abs() by { algebra }
+    rw [split, whole]
+    arith
+}
+
+/// The chain rule: the slope of `f` along the curve `(g(t), k(t))`.
+public theorem curveSlope(
+    f : Real -> Real -> Real,
+    g k : Real -> Real,
+    p q a b t : Real,
+    h : slopesAt(f, p, q, g(t), k(t)),
+    i : slopeAt(g, a, t),
+    j : slopeAt(k, b, t),
+) : slopeAt(s => f(g(s))(k(s)), p * a + q * b, t) by {
+    intro e pos
+    let (d, (dp, hd)) := h(e / (2 * (a.abs() + b.abs() + 2)))(
+        by { arith },
+    )
+    let (d1, (p1, h1)) := i(e / (2 * (p.abs() + q.abs() + 1)))(
+        by { arith },
+    )
+    let (d2, (p2, h2)) := j(e / (2 * (p.abs() + q.abs() + 1)))(
+        by { arith },
+    )
+    let (d3, (p3, h3)) := i(1)(
+        by { arith },
+    )
+    let (d4, (p4, h4)) := j(1)(
+        by { arith },
+    )
+    let (d5, (p5, h5)) := slopeContinuous(g, a, t)(i)(d)(dp)
+    let (d6, (p6, h6)) := slopeContinuous(k, b, t)(j)(d)(dp)
+    let (m, (((mp, m1), m2), m3)) := nearest(d1, d2, d3)(p1, p2, p3)
+    let (n, (((np, n4), n5), n6)) := nearest(d4, d5, d6)(p4, p5, p6)
+    let (z, (((zp, zm), zn), _)) := nearest(m, n, n)(mp, np, np)
+    exists z
+    constructor
+    exact zp
+    intro s near
+    have plane := hd(g(s), k(s))(
+        h5(s)(
+            by { arith },
+        ),
+        h6(s)(
+            by { arith },
+        ),
+    )
+    have first := h1(s)(
+        by { arith },
+    )
+    have second := h2(s)(
+        by { arith },
+    )
+    have third := h3(s)(
+        by { arith },
+    )
+    have fourth := h4(s)(
+        by { arith },
+    )
+    exact chainError(f(g(s))(k(s)) - f(g(t))(k(t)), p, q, a, b, g(s) - g(t), k(s) - k(t), s - t, e)(
+        pos,
+        plane,
+        first,
+        second,
+        stepSize(g(s) - g(t), a, s - t)(third),
+        stepSize(k(s) - k(t), b, s - t)(fourth),
+    )
+}

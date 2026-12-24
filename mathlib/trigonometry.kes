@@ -1,0 +1,778 @@
+// Sine and cosine from their power series, their laws, and `π`.
+
+import continuity.{intermediateValue}
+import derivative.{
+    chainSlope,
+    constantSlope,
+    derivative,
+    identitySlope,
+    powerSlope,
+    productSlope,
+    sameSlope,
+    scaleSlope,
+    slopeAt,
+    sumSlope,
+}
+import exponential.{
+    fast,
+    series,
+    seriesSame,
+    seriesSlope,
+    seriesSums,
+    seriesZero,
+    shrink,
+    shrinkNext,
+    shrinkPositive,
+    slopes,
+    slopesFast,
+}
+import limits.{absTimes, sameLimit}
+import meanvalue.{derivativeContinuous, everywhereOn, slopesUp, zeroSlopeConstant}
+import series.{partial, partialNext, sums, sumsScale, sumsUnique}
+import std.algebra.{OrderedField}
+import std.real.{Real}
+
+theorem sumsSame(
+    a b : Nat -> Real,
+    s : Real,
+    h : sums(a, s),
+    i : forall n : Nat, b(n) = a(n),
+) : sums(b, s) by {
+    apply sameLimit(n => partial(a, n), n => partial(b, n), s)
+    exact h
+    intro n
+    induction n {
+        Zero => {
+            have p : partial(a, 0) = 0 by { rfl }
+            have q : partial(b, 0) = 0 by { rfl }
+            rw [p, q]
+            rfl
+        }
+        Succ(k) ih => { rw [partialNext(a, k), partialNext(b, k), ih, i(k)]; rfl }
+    }
+}
+
+/// `0, 1, 0, -1`, and again.
+public function turn(n : Nat) : Real =
+    match n { Zero => Real.fromInt(0), Succ(Zero) => Real.fromInt(1), Succ(Succ(k)) => -turn(k) }
+
+/// `1, 0, -1, 0`, and again.
+public function tilt(n : Nat) : Real = match n { Zero => Real.fromInt(1), Succ(k) => -turn(k) }
+
+theorem turnTilt(n : Nat) : turn(Succ(n)) = tilt(n) by {
+    induction n {
+        Zero => { rfl }
+        Succ(k) ih => { rfl }
+    }
+}
+
+theorem turnSize(n : Nat) : turn(n).abs() <= 1 and tilt(n).abs() <= 1 by {
+    induction n {
+        Zero => {
+            have a : turn(0) = 0 by { rfl }
+            have b : tilt(0) = 1 by { rfl }
+            rw [a, b]
+            arith
+        }
+        Succ(k) ih => {
+            have p := ih.left
+            have q := ih.right
+            have a : tilt(Succ(k)) = -turn(k) by { rfl }
+            rw [turnTilt(k), a]
+            arith
+        }
+    }
+}
+
+theorem smallFast(n : Nat, t : Real, h : t.abs() <= 1) : (t * shrink(n)).abs() <= shrink(n) by {
+    have p := shrinkPositive(n)
+    have q := Real.timesNonnegative(1 - t.abs(), shrink(n))(
+        by { arith },
+        by { arith },
+    )
+    have r : shrink(n).abs() = shrink(n) by { arith }
+    rw [absTimes(t, shrink(n)), r]
+    arith
+}
+
+theorem sinFast() : fast(n => turn(n) * shrink(n)) by {
+    intro n; exact smallFast(n, turn(n))(turnSize(n).left)
+}
+
+theorem cosFast() : fast(n => tilt(n) * shrink(n)) by {
+    intro n
+    exact smallFast(n, tilt(n))(turnSize(n).right)
+}
+
+/// The sine of an angle in radians.
+public function sin(x : Real) : Real = series(n => turn(n) * shrink(n), x)
+
+/// The cosine of an angle in radians.
+public function cos(x : Real) : Real = series(n => tilt(n) * shrink(n), x)
+
+public theorem sinSlope() : derivative(sin, cos) by {
+    intro x
+    have p := seriesSlope(n => turn(n) * shrink(n), x)(sinFast())
+    have same : series(n => slopes(k => turn(k) * shrink(k), n), x) =
+        series(n => tilt(n) * shrink(n), x) by {
+            apply seriesSame(n => slopes(k => turn(k) * shrink(k), n), n => tilt(n) * shrink(n), x)
+            exact slopesFast(n => turn(n) * shrink(n))(sinFast())
+            exact cosFast()
+            intro n
+            have q := shrinkNext(n)
+            have r : slopes(k => turn(k) * shrink(k), n) =
+                Real.fromInt(n + 1) * (turn(Succ(n)) * shrink(Succ(n))) by { rfl }
+            rw [r, turnTilt(n)]
+            algebra [q]
+        }
+    rw [same] at p
+    exact p
+}
+
+public theorem cosSlope() : derivative(cos, x => -sin(x)) by {
+    intro x
+    have p := seriesSlope(n => tilt(n) * shrink(n), x)(cosFast())
+    have down : fast(n => -1 * (turn(n) * shrink(n))) by {
+        intro n
+        have q := sinFast()(n)
+        arith
+    }
+    have a : series(n => slopes(k => tilt(k) * shrink(k), n), x) =
+        series(n => -1 * (turn(n) * shrink(n)), x) by {
+            apply seriesSame(
+                n => slopes(k => tilt(k) * shrink(k), n),
+                n => -1 * (turn(n) * shrink(n)),
+                x,
+            )
+            exact slopesFast(n => tilt(n) * shrink(n))(cosFast())
+            exact down
+            intro n
+            have q := shrinkNext(n)
+            have r : slopes(k => tilt(k) * shrink(k), n) =
+                Real.fromInt(n + 1) * (tilt(Succ(n)) * shrink(Succ(n))) by {
+                    rfl
+                }
+            have u : tilt(Succ(n)) = -turn(n) by { rfl }
+            rw [r, u]
+            algebra [q]
+        }
+    have b : series(n => -1 * (turn(n) * shrink(n)), x) = -1 * sin(x) by {
+        have s :=
+            sumsScale(n => turn(n) * shrink(n) * x ** n, -1, sin(x))(
+                seriesSums(n => turn(n) * shrink(n), x)(sinFast()),
+            )
+        have t := seriesSums(n => -1 * (turn(n) * shrink(n)), x)(down)
+        apply sumsUnique(
+            n => -1 * (turn(n) * shrink(n)) * x ** n,
+            series(n => -1 * (turn(n) * shrink(n)), x),
+            -1 * sin(x),
+        )
+        exact t
+        apply sumsSame(
+            n => -1 * (turn(n) * shrink(n) * x ** n),
+            n => -1 * (turn(n) * shrink(n)) * x ** n,
+            -1 * sin(x),
+        )
+        exact s
+        intro n
+        algebra
+    }
+    have d : -1 * sin(x) = -sin(x) by { algebra }
+    rw [a, b, d] at p
+    exact p
+}
+
+public theorem sinZero() : sin(0) = 0 by {
+    have p := seriesZero(n => turn(n) * shrink(n))(sinFast())
+    have q : turn(0) = 0 by { rfl }
+    rw [q] at p
+    have r : sin(0) = 0 * shrink(0) by { exact p }
+    rw [r]
+    algebra
+}
+
+public theorem cosZero() : cos(0) = 1 by {
+    have p := seriesZero(n => tilt(n) * shrink(n))(cosFast())
+    have q : tilt(0) = 1 by { rfl }
+    have s : shrink(0) = 1 by { rfl }
+    rw [q, s] at p
+    have r : cos(0) = 1 * 1 by { exact p }
+    rw [r]
+    algebra
+}
+
+/// Two functions that turn into each other as sine and cosine do keep the sum of
+/// their squares.
+public theorem circle(
+    f g : Real -> Real,
+    x : Real,
+    h : derivative(f, g),
+    i : derivative(g, y => -f(y)),
+) : f(x) * f(x) + g(x) * g(x) = f(0) * f(0) + g(0) * g(0) by {
+    have flat : derivative(y => f(y) * f(y) + g(y) * g(y), y => 0) by {
+        intro y
+        have p := productSlope(f, f, g(y), g(y), y)(h(y), h(y))
+        have q := productSlope(g, g, -f(y), -f(y), y)(i(y), i(y))
+        have r :=
+            sumSlope(
+                z => f(z) * f(z),
+                z => g(z) * g(z),
+                g(y) * f(y) + f(y) * g(y),
+                -f(y) * g(y) + g(y) * -f(y),
+                y,
+            )(p, q)
+        have zero : g(y) * f(y) + f(y) * g(y) + (-f(y) * g(y) + g(y) * -f(y)) = 0 by { algebra }
+        rw [zero] at r
+        exact r
+    }
+    exact zeroSlopeConstant(y => f(y) * f(y) + g(y) * g(y), x, 0)(flat)
+}
+
+/// Pythagoras for an angle.
+public theorem sinCosSquares(x : Real) : sin(x) * sin(x) + cos(x) * cos(x) = 1 by {
+    have p := circle(sin, cos, x)(sinSlope(), cosSlope())
+    rw [p, sinZero(), cosZero()]
+    algebra
+}
+
+theorem squarePositive(a : Real, h : a != 0) : 0 < a * a by {
+    byCases up : 0 < a
+    { exact OrderedField.timesPositive(a, a)(up, up) }
+    have p := OrderedField.timesPositive(-a, -a)(
+        by { arith },
+        by { arith },
+    )
+    arith
+}
+
+theorem squaresZero(a b : Real, h : a * a + b * b = 0) : a = 0 and b = 0 by {
+    have p := OrderedField.square(a)
+    have q := OrderedField.square(b)
+    constructor
+    { byContra no; have r := squarePositive(a)(no); arith }
+    { byContra no; have r := squarePositive(b)(no); arith }
+}
+
+/// What starts at 0 and turns as sine and cosine do stays at 0.
+theorem still(
+    f g : Real -> Real,
+    x : Real,
+    h : derivative(f, g),
+    i : derivative(g, y => -f(y)),
+    j : f(0) = 0,
+    k : g(0) = 0,
+) : f(x) = 0 and g(x) = 0 by {
+    have p := circle(f, g, x)(h, i)
+    rw [j, k] at p
+    apply squaresZero(f(x), g(x))
+    rw [p]
+    algebra
+}
+
+theorem mixSlope(
+    f g : Real -> Real,
+    a b m n x : Real,
+    h : slopeAt(f, m, x),
+    i : slopeAt(g, n, x),
+) : slopeAt(y => a * f(y) + b * g(y), a * m + b * n, x) by {
+    exact sumSlope(y => a * f(y), y => b * g(y), a * m, b * n, x)(
+        scaleSlope(f, m, a, x)(h),
+        scaleSlope(g, n, b, x)(i),
+    )
+}
+
+theorem shiftSlope(
+    f g : Real -> Real,
+    a : Real,
+    h : derivative(f, g),
+) : derivative(x => f(a + x), x => g(a + x)) by {
+    intro x
+    have inner : slopeAt(y => a + y, 0 + 1, x) by {
+        exact sumSlope(y => a, y => y, 0, 1, x)(constantSlope(a, x), identitySlope(x))
+    }
+    have p := chainSlope(f, y => a + y, g(a + x), 0 + 1, x)(h(a + x), inner)
+    have same : g(a + x) * (0 + 1) = g(a + x) by { algebra }
+    rw [same] at p
+    exact p
+}
+
+/// The formulas for a sum, for two functions that turn into each other as sine and
+/// cosine do.
+theorem sumForm(
+    f g : Real -> Real,
+    a x : Real,
+    h : derivative(f, g),
+    i : derivative(g, y => -f(y)),
+    j : f(0) = 0,
+    k : g(0) = 1,
+) : f(a + x) + -1 * (g(a) * f(x) + f(a) * g(x)) =
+    0 and g(a + x) + -1 * (g(a) * g(x) + f(a) * -f(x)) = 0 by {
+        have ds := shiftSlope(f, g, a)(h)
+        have dc := shiftSlope(g, y => -f(y), a)(i)
+        have neg : derivative(y => -f(y), y => -g(y)) by {
+            intro y
+            have p := scaleSlope(f, g(y), -1, y)(h(y))
+            have q : -1 * g(y) = -g(y) by { algebra }
+            rw [q] at p
+            apply sameSlope(z => -1 * f(z), z => -f(z), -g(y), y)
+            exact p
+            intro z
+            algebra
+        }
+        apply still(
+            y => f(a + y) + -1 * (g(a) * f(y) + f(a) * g(y)),
+            y => g(a + y) + -1 * (g(a) * g(y) + f(a) * -f(y)),
+            x,
+        )
+        {
+            intro y
+            have p := mixSlope(f, g, g(a), f(a), g(y), -f(y), y)(h(y), i(y))
+            have q :=
+                scaleSlope(z => g(a) * f(z) + f(a) * g(z), g(a) * g(y) + f(a) * -f(y), -1, y)(p)
+            exact sumSlope(
+                z => f(a + z),
+                z => -1 * (g(a) * f(z) + f(a) * g(z)),
+                g(a + y),
+                -1 * (g(a) * g(y) + f(a) * -f(y)),
+                y,
+            )(ds(y), q)
+        }
+        {
+            intro y
+            have p := mixSlope(g, z => -f(z), g(a), f(a), -f(y), -g(y), y)(i(y), neg(y))
+            have q :=
+                scaleSlope(z => g(a) * g(z) + f(a) * -f(z), g(a) * -f(y) + f(a) * -g(y), -1, y)(p)
+            have r :=
+                sumSlope(
+                    z => g(a + z),
+                    z => -1 * (g(a) * g(z) + f(a) * -f(z)),
+                    -f(a + y),
+                    -1 * (g(a) * -f(y) + f(a) * -g(y)),
+                    y,
+                )(dc(y), q)
+            have same : -f(a + y) + -1 * (g(a) * -f(y) + f(a) * -g(y)) =
+                -(f(a + y) + -1 * (g(a) * f(y) + f(a) * g(y))) by { algebra }
+            rw [same] at r
+            exact r
+        }
+        {
+            have z : a + 0 = a by { algebra }
+            rw [z, j, k]
+            algebra
+        }
+        have z : a + 0 = a by { algebra }
+        rw [z, j, k]
+        algebra
+    }
+
+/// The sine of a sum.
+public theorem sinAdd(a b : Real) : sin(a + b) = sin(a) * cos(b) + cos(a) * sin(b) by {
+    have p := sumForm(sin, cos, a, b)(sinSlope(), cosSlope(), sinZero(), cosZero()).left
+    arith
+}
+
+/// The cosine of a sum.
+public theorem cosAdd(a b : Real) : cos(a + b) = cos(a) * cos(b) - sin(a) * sin(b) by {
+    have p := sumForm(sin, cos, a, b)(sinSlope(), cosSlope(), sinZero(), cosZero()).right
+    arith
+}
+
+theorem sinCosFlip(a : Real) : sin(-a) = -sin(a) and cos(-a) = cos(a) by {
+    have p := sinAdd(-a, a)
+    have q := cosAdd(-a, a)
+    have z : -a + a = 0 by { algebra }
+    rw [z, sinZero()] at p
+    rw [z, cosZero()] at q
+    have r := sinCosSquares(a)
+    have p1 : 0 * cos(a) = (sin(-a) * cos(a) + cos(-a) * sin(a)) * cos(a) by { rw [← p]; rfl }
+    have p2 : 0 * sin(a) = (sin(-a) * cos(a) + cos(-a) * sin(a)) * sin(a) by { rw [← p]; rfl }
+    have q1 : 1 * sin(a) = (cos(-a) * cos(a) - sin(-a) * sin(a)) * sin(a) by { rw [← q]; rfl }
+    have q2 : 1 * cos(a) = (cos(-a) * cos(a) - sin(-a) * sin(a)) * cos(a) by { rw [← q]; rfl }
+    have r1 : sin(-a) * (sin(a) * sin(a) + cos(a) * cos(a)) = sin(-a) * 1 by { rw [r]; rfl }
+    have r2 : cos(-a) * (sin(a) * sin(a) + cos(a) * cos(a)) = cos(-a) * 1 by { rw [r]; rfl }
+    constructor
+    arith
+    arith
+}
+
+public theorem sinNegative(a : Real) : sin(-a) = -sin(a) by { exact sinCosFlip(a).left }
+
+public theorem cosNegative(a : Real) : cos(-a) = cos(a) by { exact sinCosFlip(a).right }
+
+public theorem cosAtMost(x : Real) : cos(x) <= 1 and -1 <= cos(x) by {
+    have p := sinCosSquares(x)
+    have q := OrderedField.square(sin(x))
+    constructor
+    {
+        byContra no
+        have r := OrderedField.timesPositive(cos(x) - 1, cos(x) + 1)(
+            by { arith },
+            by { arith },
+        )
+        arith
+    }
+    byContra no
+    have r := OrderedField.timesPositive(-cos(x) - 1, -cos(x) + 1)(
+        by { arith },
+        by { arith },
+    )
+    arith
+}
+
+/// A function that is 0 at 0 and whose slope is not negative after 0 is not negative after 0.
+theorem climbs(
+    f g : Real -> Real,
+    x : Real,
+    h : derivative(f, g),
+    zero : f(0) = 0,
+    up : forall y : Real, 0 < y -> y < x -> 0 <= g(y),
+    after : 0 <= x,
+) : 0 <= f(x) by {
+    have p := slopesUp(f, g, 0, x)(
+        everywhereOn(f, 0, x)(derivativeContinuous(f, g)(h)),
+        by { intro y y1 y2; exact h(y) },
+        up,
+        after,
+    )
+    rw [zero] at p
+    exact p
+}
+
+/// The slope of `k * x ** (n + 1)`.
+theorem monomial(
+    k : Real,
+    n : Nat,
+    x : Real,
+) : slopeAt(y => k * y ** (n + 1), k * (Real.fromInt(n + 1) * x ** n), x) by {
+    exact scaleSlope(y => y ** (n + 1), Real.fromInt(n + 1) * x ** n, k, x)(powerSlope(n, x))
+}
+
+public theorem changed(
+    f : Real -> Real,
+    m n x : Real,
+    h : slopeAt(f, m, x),
+    same : n = m,
+) : slopeAt(f, n, x) by {
+    rw [same]
+    exact h
+}
+
+/// `sin(x)` lies under `x`.
+public theorem sinUnder(x : Real, h : 0 <= x) : sin(x) <= x by {
+    have p := climbs(y => y + -1 * sin(y), y => 1 + -1 * cos(y), x)(
+        by {
+            intro y
+            exact sumSlope(z => z, z => -1 * sin(z), 1, -1 * cos(y), y)(
+                identitySlope(y),
+                scaleSlope(sin, cos(y), -1, y)(sinSlope()(y)),
+            )
+        },
+        by { rw [sinZero()]; algebra },
+        by { intro y y1 y2; have q := cosAtMost(y).left; arith },
+        h,
+    )
+    arith
+}
+
+/// `cos(x)` lies above `1 - x ** 2 / 2`.
+public theorem cosAbove(x : Real, h : 0 <= x) : 1 - x * x / 2 <= cos(x) by {
+    have p :=
+        climbs(
+            y => cos(y) + (-1 + 1 / 2 * y ** (1 + 1)),
+            y => -sin(y) + (0 + 1 / 2 * (Real.fromInt(1 + 1) * y ** 1)),
+            x,
+        )(
+            by {
+                intro y
+                exact sumSlope(
+                    cos,
+                    z => -1 + 1 / 2 * z ** (1 + 1),
+                    -sin(y),
+                    0 + 1 / 2 * (Real.fromInt(1 + 1) * y ** 1),
+                    y,
+                )(
+                    cosSlope()(y),
+                    sumSlope(
+                        z => -1,
+                        z => 1 / 2 * z ** (1 + 1),
+                        0,
+                        1 / 2 * (Real.fromInt(1 + 1) * y ** 1),
+                        y,
+                    )(constantSlope(-1, y), monomial(1 / 2, 1, y)),
+                )
+            },
+            by { rw [cosZero()]; algebra },
+            by {
+                intro y y1 y2
+                have q := sinUnder(y)(
+                    by { arith },
+                )
+                have r : 1 / 2 * (Real.fromInt(1 + 1) * y ** 1) = y by { algebra }
+                rw [r]
+                arith
+            },
+            h,
+        )
+    have q : cos(x) + (-1 + 1 / 2 * x ** (1 + 1)) = cos(x) - (1 - x * x / 2) by { algebra }
+    rw [q] at p
+    arith
+}
+
+/// `sin(x)` lies above `x - x ** 3 / 6`.
+public theorem sinAbove(x : Real, h : 0 <= x) : x - x * x * x / 6 <= sin(x) by {
+    have p :=
+        climbs(
+            y => sin(y) + (-1 * y + 1 / 6 * y ** (2 + 1)),
+            y => cos(y) + (-1 * 1 + 1 / 6 * (Real.fromInt(2 + 1) * y ** 2)),
+            x,
+        )(
+            by {
+                intro y
+                exact sumSlope(
+                    sin,
+                    z => -1 * z + 1 / 6 * z ** (2 + 1),
+                    cos(y),
+                    -1 * 1 + 1 / 6 * (Real.fromInt(2 + 1) * y ** 2),
+                    y,
+                )(
+                    sinSlope()(y),
+                    sumSlope(
+                        z => -1 * z,
+                        z => 1 / 6 * z ** (2 + 1),
+                        -1 * 1,
+                        1 / 6 * (Real.fromInt(2 + 1) * y ** 2),
+                        y,
+                    )(scaleSlope(z => z, 1, -1, y)(identitySlope(y)), monomial(1 / 6, 2, y)),
+                )
+            },
+            by { rw [sinZero()]; algebra },
+            by {
+                intro y y1 y2
+                have q := cosAbove(y)(
+                    by { arith },
+                )
+                have r : 1 / 6 * (Real.fromInt(2 + 1) * y ** 2) = y * y / 2 by { algebra }
+                rw [r]
+                arith
+            },
+            h,
+        )
+    have q : sin(x) + (-1 * x + 1 / 6 * x ** (2 + 1)) = sin(x) - (x - x * x * x / 6) by { algebra }
+    rw [q] at p
+    arith
+}
+
+/// `cos(x)` lies under `1 - x ** 2 / 2 + x ** 4 / 24`.
+public theorem cosUnder(x : Real, h : 0 <= x) : cos(x) <= 1 - x * x / 2 + x * x * x * x / 24 by {
+    have p :=
+        climbs(
+            y => -1 * cos(y) + (1 + ((-1 / 2) * y ** (1 + 1) + 1 / 24 * y ** (3 + 1))),
+            y =>
+                -1 * -sin(y) +
+                    (
+                        0 +
+                            (
+                                (-1 / 2) * (Real.fromInt(1 + 1) * y ** 1) +
+                                    1 / 24 * (Real.fromInt(3 + 1) * y ** 3)
+                            )
+                    ),
+            x,
+        )(
+            by {
+                intro y
+                have a :=
+                    sumSlope(
+                        z => (-1 / 2) * z ** (1 + 1),
+                        z => 1 / 24 * z ** (3 + 1),
+                        (-1 / 2) * (Real.fromInt(1 + 1) * y ** 1),
+                        1 / 24 * (Real.fromInt(3 + 1) * y ** 3),
+                        y,
+                    )(monomial((-1 / 2), 1, y), monomial(1 / 24, 3, y))
+                have b :=
+                    sumSlope(
+                        z => 1,
+                        z => (-1 / 2) * z ** (1 + 1) + 1 / 24 * z ** (3 + 1),
+                        0,
+                        (-1 / 2) * (Real.fromInt(1 + 1) * y ** 1) +
+                            1 / 24 * (Real.fromInt(3 + 1) * y ** 3),
+                        y,
+                    )(constantSlope(1, y), a)
+                exact sumSlope(
+                    z => -1 * cos(z),
+                    z => 1 + ((-1 / 2) * z ** (1 + 1) + 1 / 24 * z ** (3 + 1)),
+                    -1 * -sin(y),
+                    0 +
+                        (
+                            (-1 / 2) * (Real.fromInt(1 + 1) * y ** 1) +
+                                1 / 24 * (Real.fromInt(3 + 1) * y ** 3)
+                        ),
+                    y,
+                )(scaleSlope(cos, -sin(y), -1, y)(cosSlope()(y)), b)
+            },
+            by { rw [cosZero()]; algebra },
+            by {
+                intro y y1 y2
+                have q := sinAbove(y)(
+                    by { arith },
+                )
+                have r : 0 +
+                        (
+                            (-1 / 2) * (Real.fromInt(1 + 1) * y ** 1) +
+                                1 / 24 * (Real.fromInt(3 + 1) * y ** 3)
+                        ) =
+                    y * y * y / 6 - y by { algebra }
+                rw [r]
+                arith
+            },
+            h,
+        )
+    have q : -1 * cos(x) + (1 + ((-1 / 2) * x ** (1 + 1) + 1 / 24 * x ** (3 + 1))) =
+        1 - x * x / 2 + x * x * x * x / 24 - cos(x) by { algebra }
+    rw [q] at p
+    arith
+}
+
+/// Between 0 and 1 the cosine is positive.
+public theorem cosUp(x : Real, h : 0 <= x, i : x <= 1) : 0 < cos(x) by {
+    have p := cosAbove(x)(h)
+    have q := Real.timesNonnegative(1 - x, x)(
+        by { arith },
+        h,
+    )
+    arith
+}
+
+/// An angle between 0 and 1 whose sine and cosine are equal.
+public theorem diagonal() : exists x : Real, 0 < x and x < 1 and sin(x) = cos(x) by {
+    have a := sinAbove(1)(
+        by { arith },
+    )
+    have b := cosUnder(1)(
+        by { arith },
+    )
+    have d : derivative(y => sin(y) + -1 * cos(y), y => cos(y) + -1 * -sin(y)) by {
+        intro y
+        exact sumSlope(sin, z => -1 * cos(z), cos(y), -1 * -sin(y), y)(
+            sinSlope()(y),
+            scaleSlope(cos, -sin(y), -1, y)(cosSlope()(y)),
+        )
+    }
+    let (x, (inside, hx)) := intermediateValue(y => sin(y) + -1 * cos(y), 0, 1)(
+        derivativeContinuous(y => sin(y) + -1 * cos(y), y => cos(y) + -1 * -sin(y))(d),
+        by { arith },
+        by { rw [sinZero(), cosZero()]; arith },
+        by { arith },
+    )
+    exists x
+    constructor
+    exact inside
+    arith
+}
+
+theorem reciprocalSlope(x : Real, h : 0 < x) : slopeAt(y => 1 / y, -(1 / (x * x)), x) by {
+    intro e pos
+    have cube := OrderedField.timesPositive(x, x * x)(h, OrderedField.timesPositive(x, x)(h, h))
+    have part : 0 < e * (x * (x * x)) / 2 by {
+        have p := OrderedField.timesPositive(e, x * (x * x))(pos, cube)
+        arith
+    }
+    have near : exists d : Real, 0 < d and d <= x / 2 and d <= e * (x * (x * x)) / 2 by {
+        byCases less : x / 2 <= e * (x * (x * x)) / 2
+        { exists x / 2; arith }
+        { exists e * (x * (x * x)) / 2; arith }
+    }
+    let (d, ((up, half), small)) := near
+    exists d
+    constructor
+    exact up
+    intro y close
+    have low : x / 2 < y by { arith }
+    have yp : 0 < y by { arith }
+    have xn : x != 0 by { arith }
+    have yn : y != 0 by { arith }
+    have area := OrderedField.timesPositive(x * x, y)(OrderedField.timesPositive(x, x)(h, h), yp)
+    have wide : x * x * y != 0 by { arith }
+    have same : 1 / y - 1 / x - -(1 / (x * x)) * (y - x) = (y - x) * (y - x) / (x * x * y) by {
+        algebra [xn, yn]
+    }
+    rw [same]
+    have square := OrderedField.square(y - x)
+    have back : (y - x) * (y - x) / (x * x * y) * (x * x * y) = (y - x) * (y - x) by {
+        algebra [wide]
+    }
+    have t : (y - x) * (y - x) = (y - x).abs() * (y - x).abs() by { arith }
+    have goal : (y - x) * (y - x) <= e * (y - x).abs() * (x * x * y) by {
+        rw [t]
+        have p := Real.timesNonnegative(e * (x * (x * x)) / 2 - (y - x).abs(), (y - x).abs())(
+            by { arith },
+            by { arith },
+        )
+        have q := Real.timesNonnegative(e * (y - x).abs() * (x * x), y - x / 2)(
+            by {
+                apply Real.timesNonnegative(e * (y - x).abs(), x * x)
+                {
+                    apply Real.timesNonnegative(e, (y - x).abs())
+                    arith
+                    arith
+                }
+                exact OrderedField.square(x)
+            },
+            by { arith },
+        )
+        arith
+    }
+    have sign : 0 <= (y - x) * (y - x) / (x * x * y) by {
+        byContra no
+        have p := OrderedField.timesPositive(-((y - x) * (y - x) / (x * x * y)), x * x * y)(
+            by { arith },
+            area,
+        )
+        arith
+    }
+    have size : ((y - x) * (y - x) / (x * x * y)).abs() = (y - x) * (y - x) / (x * x * y) by {
+        arith
+    }
+    rw [size]
+    byContra no
+    have p :=
+        OrderedField.timesPositive((y - x) * (y - x) / (x * x * y) - e * (y - x).abs(), x * x * y)(
+            by { arith },
+            area,
+        )
+    arith
+}
+
+/// The tangent, where the cosine is not 0.
+public function tan(x : Real) : Real = sin(x) / cos(x)
+
+/// The slope of a quotient of two functions that turn as sine and cosine do.
+theorem ratioSlope(
+    f g : Real -> Real,
+    x : Real,
+    h : slopeAt(f, g(x), x),
+    i : slopeAt(g, -f(x), x),
+    up : 0 < g(x),
+) : slopeAt(y => f(y) / g(y), 1 + f(x) / g(x) * (f(x) / g(x)), x) by {
+    have other :=
+        chainSlope(y => 1 / y, g, -(1 / (g(x) * g(x))), -f(x), x)(reciprocalSlope(g(x))(up), i)
+    have both := productSlope(f, y => 1 / g(y), g(x), -(1 / (g(x) * g(x))) * -f(x), x)(h, other)
+    have under : g(x) != 0 by { arith }
+    apply sameSlope(y => f(y) * (1 / g(y)), y => f(y) / g(y), 1 + f(x) / g(x) * (f(x) / g(x)), x)
+    {
+        apply changed(
+            y => f(y) * (1 / g(y)),
+            g(x) * (1 / g(x)) + f(x) * (-(1 / (g(x) * g(x))) * -f(x)),
+            1 + f(x) / g(x) * (f(x) / g(x)),
+            x,
+        )
+        exact both
+        algebra [under]
+    }
+    intro y
+    algebra
+}
+
+/// The slope of the tangent is `1 + tan(x) ** 2`.
+public theorem tanSlope(x : Real, h : 0 < cos(x)) : slopeAt(tan, 1 + tan(x) * tan(x), x) by {
+    exact ratioSlope(sin, cos, x)(sinSlope()(x), cosSlope()(x), h)
+}

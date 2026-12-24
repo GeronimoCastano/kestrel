@@ -85,6 +85,12 @@ bumps the minor number.
   `[K : Field]`. When two rules of a `rw` undo each other, each one has a turn in the order
   you wrote them.
 - mathlib has groups: subgroups, homomorphisms, kernels and Lagrange's theorem.
+- mathlib has the mean value theorem, the fundamental theorem of calculus, and `exp`, `sin`,
+  `cos` and `tan` from their series, with `sin(π) = 0` and Euler's identity. New files cover
+  ideals of a ring, quadratic forms, topology, plane geometry, functions of two variables,
+  fixed points, and probability with finitely many outcomes.
+- `rw [h]` with `h : v = w` between objects also replaces the fields of `v`. Before, it left
+  `v.x` as it was.
 - mathlib covers vector spaces over any field: subspaces, linear maps, spans and
   independent sets. It proves that a space with a finite spanning family has a basis and
   that all its bases have the same size, and that matrix products associate. It also has
@@ -117,6 +123,7 @@ bumps the minor number.
   real numbers. `Real` has `sqrt()`, and `π` and `pi` name the circle constant everywhere.
 - A decimal and `**` take the type of numbers around them. `0.5 * x` and `x ** 3` work in a
   function of a `Numeric` type, and in a proof `0.75` is exactly `3 / 4`.
+- `algebra` clears fractions whose denominators are products, such as `1 / (x * x * y)`.
 - `rw [h]` and `simp [h]` use the assumption `h` when a theorem has the same name, as
   `exact h` does.
 - `kestrel search "a * (b + c) = _"` finds theorems by what they say, and
