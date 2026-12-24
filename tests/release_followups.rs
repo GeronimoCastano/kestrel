@@ -1022,3 +1022,35 @@ use(Notes(), offer([tool((s, text) => { s.all = s.all + [text]
     );
     assert_eq!(output, "2\n1\n11\n");
 }
+
+#[test]
+fn a_part_of_a_union_can_go_to_a_callback() {
+    let source = r#"class Held { public var n : Int = 7 }
+class Keep {
+    public final f : (answer : String or Error) -> void with Effects
+    public final g : (answer : Held or Error) -> Int
+    new(move f : (answer : String or Error) -> void with Effects, move g : (answer : Held or Error) -> Int) {
+        this.f = f
+        this.g = g
+    }
+}
+function pass(f : (answer : String or Error) -> Int or Error, said : String or Error) : Int or Error = f(said)
+let k := Keep(
+    (answer : String or Error) => match answer { Error(e) => { print("bad " + e.message()) }, t => { print("good " + t) } },
+    (answer : Held or Error) => match answer { Error(_) => 0, h => h.n },
+)
+let kept := Error("kept " + "alive")
+k.f(kept)
+k.f(kept)
+k.f("a" + "b")
+k.f(Error("new"))
+print(kept.message())
+print(k.g(kept))
+print(pass((answer : String or Error) => match answer { Error(_) => 1, _ => 2 }, kept)?)
+print(kept.message())
+"#;
+    assert_eq!(
+        stdout(source, &[]),
+        "bad kept alive\nbad kept alive\ngood ab\nbad new\nkept alive\n0\n1\nkept alive\n"
+    );
+}

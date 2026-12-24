@@ -5120,6 +5120,15 @@ impl<'a, 'b> Builder<'a, 'b> {
             };
             let value = if value.native == *ty {
                 value
+            } else if let Ty::Ref(union) = *ty
+                && matches!(self.compiler.layouts[union].source, Type::Union(_))
+            {
+                // One part of a union is no view of it. The union is made here and lent.
+                let rhs = self.transfer(value, Ty::Record(union), node)?;
+                let mut made = self.temporary(Ty::Record(union), rhs, node);
+                made.ty = self.compiler.layouts[union].source.clone();
+                protect(&made, &mut owners);
+                self.borrow_value(made)
             } else {
                 let rhs = self.transfer(value, *ty, node)?;
                 self.temporary(*ty, rhs, node)
@@ -16531,7 +16540,9 @@ impl<'a, 'b> Builder<'a, 'b> {
         let mut arguments = arguments;
         for (value, parameter) in arguments.iter_mut().zip(&selected.signature.parameters) {
             let ty = self.mono.apply(&parameter.ty);
-            if matches!(ty, Type::Union(_)) && crate::types::copies(&value.ty) {
+            if matches!(ty, Type::Union(_))
+                && (crate::types::copies(&value.ty) || value.native == Ty::Error)
+            {
                 let union = self.native_type(&ty, node)?;
                 if let (Ty::Record(wanted), native) = (union, value.native)
                     && !matches!(native, Ty::Record(id) | Ty::Ref(id) if id == wanted)

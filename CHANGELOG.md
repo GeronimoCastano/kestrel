@@ -37,6 +37,8 @@ bumps the minor number.
 - `fs.rename` replaces an existing file on Windows too.
 - A function that calls a callback and returns its Error compiles. Before, `return e` was
   refused as a borrow when the callback got a lambda.
+- A callback with a parameter such as `String or Error` takes a plain `Error` or a plain
+  `String`. Before, that call stopped at `E_NATIVE_OWNERSHIP`.
 - `std.crypto` keeps passwords, encrypts data and signs tokens. `crypto.hashPassword` and
   `crypto.checkPassword` use Argon2id, `crypto.encrypt` and `crypto.decrypt` use
   XChaCha20-Poly1305, and `crypto.checkToken` reads the JSON Web Token that a sign-in service
