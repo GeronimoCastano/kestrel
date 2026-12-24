@@ -215,7 +215,7 @@ fn atan2_reads_the_quadrant_from_both_signs() {
     let output = stdout(
         "import std.math.{atan2}\nlet f := atan2\nprint(atan2(1.0, -1.0))\nprint(f(-1.0, 0.0))\nprint(atan2(0.0, 1.0))\n",
     );
-    assert_eq!(output, "2.3561944901923448\n-1.5707963267948966\n0.0\n");
+    assert_eq!(output, "2.356194490192345\n-1.5707963267948966\n0.0\n");
 }
 
 #[cfg(unix)]

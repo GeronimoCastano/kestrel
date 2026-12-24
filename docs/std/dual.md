@@ -7,7 +7,7 @@ of a whole function.
 import math.dual
 
 print(dual.grad(t => t * t + 2.0 * t, 3.0))   // 8.0
-print(Dual(1.0, 1.0).sin())                   // Dual(value = 0.8414709848078965, derivative = 0.54030230586813977)
+print(Dual(1.0, 1.0).sin())                   // Dual(value = 0.8414709848078965, derivative = 0.5403023058681398)
 ```
 
 `grad` is forward-mode differentiation. It works on any function written with
@@ -92,7 +92,7 @@ Returns the derivative $f'(x)$. The function may branch and loop; only the
 arithmetic it performs is differentiated.
 
 ```kestrel
-print(dual.grad(t => t.sin(), 0.3))       // 0.95533648912560598
+print(dual.grad(t => t.sin(), 0.3))       // 0.955336489125606
 print(dual.grad(t => t / (t + 1.0), 3.0)) // 0.0625
 ```
 

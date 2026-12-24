@@ -13,7 +13,7 @@ import numeric.stats
 let m := Tensor([1.0, 2.0, 3.0, 4.0], shape = (2, 2))
 print(stats.mean(m))       // 2.5
 print(stats.variance(m))   // 1.25
-print(stats.stddev(m))     // 1.1180339887498949
+print(stats.stddev(m))     // 1.118033988749895
 
 let xs := [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
 print(stats.mean(xs)?)     // 5.0

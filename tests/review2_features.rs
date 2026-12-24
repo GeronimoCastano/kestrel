@@ -1077,7 +1077,7 @@ for (bad in ["a = 1\na = 2", "a = [1, 2", "a = 012", "a = 1 2", "[x]\nb = 1\n[x.
         r####"Some(TOML é example)
 Some(1000)
 Some(255)
-Some(0.65000000000000002)
+Some(0.65)
 Some(true)
 Some(1979-05-27 07:32:00Z)
 Some(C:\path)

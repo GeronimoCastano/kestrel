@@ -14,7 +14,7 @@ print("abc".charNgrams(2)?)                    // [ab, bc]
 
 let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
 print(model.vocabulary())                      // [a, cat, dog, sat, the]
-print(model.search("cat", 2))                  // [(2, 0.60534850810629159), (0, 0.57735026918962573)]
+print(model.search("cat", 2))                  // [(2, 0.6053485081062916), (0, 0.5773502691896257)]
 ```
 
 `import str.text` binds the module as `text`. The free functions take the
@@ -151,7 +151,7 @@ let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
 print(model.idf("cat"))            // 1.2876820724517808
 print(model.idf("dog"))            // 1.6931471805599454
 let weights := model.vector("the cat sat")
-print(weights.get("cat"))          // Some(0.57735026918962573)
+print(weights.get("cat"))          // Some(0.5773502691896257)
 ```
 
 ### `similarity(left : String, right : String) : double`
@@ -172,7 +172,7 @@ nothing, so the result is empty.
 
 ```kestrel
 let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
-print(model.search("cat", 2))   // [(2, 0.60534850810629159), (0, 0.57735026918962573)]
+print(model.search("cat", 2))   // [(2, 0.6053485081062916), (0, 0.5773502691896257)]
 ```
 
 Document 2 holds two terms and document 0 holds three, so `cat` takes a larger

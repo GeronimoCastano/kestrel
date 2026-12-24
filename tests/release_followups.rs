@@ -1054,3 +1054,37 @@ print(kept.message())
         "bad kept alive\nbad kept alive\ngood ab\nbad new\nkept alive\n0\n1\nkept alive\n"
     );
 }
+
+#[test]
+fn a_double_prints_the_fewest_digits_that_read_back() {
+    let numbers = [
+        "0.1",
+        "52.52",
+        "-0.5",
+        "0.0001",
+        "1e-05",
+        "0.30000000000000004",
+        "0.3333333333333333",
+        "2.2",
+        "123456.789",
+        "999999999999999.9",
+        "1000000000000000.0",
+        "9007199254740992.0",
+        "12345678901234568.0",
+        "1e+17",
+        "1e+22",
+        "1.7976931348623157e+308",
+        "2.2250738585072014e-308",
+        "5e-324",
+        "-0.0",
+        "0.015625",
+        "-73091527877058.12",
+        "6.62607015e-34",
+    ];
+    let source: String = numbers
+        .iter()
+        .map(|n| format!("print({})\nprint(parseDouble(\"{n}\")? == {n})\n", n))
+        .collect();
+    let expected: String = numbers.iter().map(|n| format!("{n}\ntrue\n")).collect();
+    assert_eq!(stdout(&source, &[]), expected);
+}

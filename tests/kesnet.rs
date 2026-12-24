@@ -77,7 +77,7 @@ print(cat.data())
 "#,
     );
     assert!(output.starts_with("[[19.0, 22.0],\n [43.0, 50.0]]\n"));
-    assert!(output.contains("[0.99999999999999989, 0.99999999999999989]\n"));
+    assert!(output.contains("[0.9999999999999999, 0.9999999999999999]\n"));
     assert!(output.contains("[[1.0, 4.0],\n [2.0, 5.0],\n [3.0, 6.0]]\n"));
     assert!(output.contains("[[1.0, 4.0],\n [2.0, 5.0],\n [3.0, 6.0]]\n"));
     assert!(output.contains("[[1.0, 2.0],\n [4.0, 5.0]]\n"));
@@ -309,11 +309,11 @@ total.backward()
 match x.grad() { Some(g) => print(g), None => print("none") }
 "#,
     );
-    assert!(output.contains("[-0.20000000000000001, -0.10000000000000001, 0.0, 1.0, 2.0]"));
-    assert!(output.contains("[-0.8646647167633873, -0.63212055882855767, 0.0, 1.0, 2.0]"));
+    assert!(output.contains("[-0.2, -0.1, 0.0, 1.0, 2.0]"));
+    assert!(output.contains("[-0.8646647167633873, -0.6321205588285577, 0.0, 1.0, 2.0]"));
     assert!(output.contains("3.1622776601683795"));
     assert!(output.contains("[3, 2]"));
-    assert!(output.contains("[-3.0085245038983559"));
+    assert!(output.contains("[-3.008524503898356"));
     let layers = run_program(
         r#"
 import std.kesnet.{Sequential, GELU, SiLU, ELU, LeakyReLU, Sigmoid, Tanh, Softmax, LogSoftmax}

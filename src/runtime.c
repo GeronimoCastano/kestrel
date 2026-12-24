@@ -505,7 +505,46 @@ static KString k_text_nat(uint64_t value) {
 static KString k_text_bool(bool value) {
     return value ? (KString) { "true", 4, NULL } : (KString) { "false", 5, NULL };
 }
-/* Writes a double other than NaN and returns its length. */
+/* The fewest digits that read back as the value, without the C library, for the sizes that programs
+   print most. Returns 0 for the others. The value is m / 2^shift, and m * 10^places stays below
+   2^120, so every step is exact. */
+static size_t k_short_digits(char buffer[64], double value) {
+    double size = fabs(value);
+    if (!(size >= 1e-4 && size < 1e15)) return 0;
+    static const double tens[] = { 1e-3, 1e-2, 1e-1, 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
+                                   1e11, 1e12, 1e13, 1e14 };
+    int front = -3;
+    while (front < 15 && size >= tens[front + 3]) ++front;
+    uint64_t bits;
+    memcpy(&bits, &size, sizeof bits);
+    int shift = 1075 - (int)(bits >> 52);
+    uint64_t m = (bits & ((UINT64_C(1) << 52) - 1)) | UINT64_C(1) << 52, whole = 0;
+    unsigned __int128 scale = 1;
+    int places = 0;
+    for (int digits = 15; digits <= 17; ++digits) {
+        for (; places < digits - front; ++places) scale *= 10;
+        unsigned __int128 exact = m * scale, half = (unsigned __int128)1 << (shift - 1);
+        whole = (uint64_t)((exact + half) >> shift);
+        /* Of two equally near texts, the one that ends in an even digit. */
+        if ((exact & (2 * half - 1)) == half) whole &= ~UINT64_C(1);
+        unsigned __int128 back = (unsigned __int128)whole << shift;
+        bool below = back < exact;
+        unsigned __int128 off = below ? exact - back : back - exact;
+        /* Half the gap to the next double decides. Under a power of two the gap is half as wide. */
+        if (off * (below && m == UINT64_C(1) << 52 ? 4 : 2) < scale) break;
+    }
+    while (places > 1 && whole % 10 == 0) { whole /= 10; --places; }
+    char *end = buffer + 64, *p = k_digits(end, whole);
+    while (end - p <= places) *--p = '0';
+    size_t count = (size_t)(end - p), before = count - (size_t)places, sign = value < 0;
+    if (sign) buffer[0] = '-';
+    memmove(buffer + sign, p, before);
+    buffer[sign + before] = '.';
+    memmove(buffer + sign + before + 1, p + before, (size_t)places);
+    return sign + count + 1;
+}
+/* Writes a double other than NaN and returns its length. The text has as few digits as it needs to
+   read back as the same number, 17 at most. */
 static size_t k_double_digits(char buffer[64], double value) {
     /* A whole number below 1e15 has no more than 15 digits, so "%.17g" prints all of them.
        Negative zero keeps its sign below. */
@@ -517,8 +556,16 @@ static size_t k_double_digits(char buffer[64], double value) {
         memmove(buffer, p, count);
         return count;
     }
+    size_t count = k_short_digits(buffer, value);
+    if (count) return count;
+    double size = fabs(value);
     locale_t previous = uselocale(k_number_locale());
-    int length = snprintf(buffer, 64, "%.17g", value);
+    /* From 1e15 on, fewer digits would switch to an exponent sooner. A number near zero has fewer
+       digits than the others. */
+    int digits = size >= 1e15 && size < 1e17 ? 17 : size != 0.0 && size < 2.2250738585072014e-308 ? 1 : 15;
+    int length;
+    do length = snprintf(buffer, 64, "%.*g", digits, value);
+    while (isfinite(value) && digits++ < 17 && strtod(buffer, NULL) != value);
     uselocale(previous);
     if (length < 0 || (size_t)length + 2 >= 64) k_fatal("double formatting failed");
     if (isfinite(value) && !strchr(buffer, '.') && !strchr(buffer, 'e') && !strchr(buffer, 'E')) {

@@ -6,7 +6,7 @@ Elementary functions and constants for `double`. The prelude already gives you
 ```kestrel
 import std.math
 
-print(math.PI)              // 3.1415926535897931
+print(math.PI)              // 3.141592653589793
 print(math.sqrt(2.0))       // 1.4142135623730951
 print(math.pow(2.0, 10.0))  // 1024.0
 ```
@@ -15,8 +15,8 @@ print(math.pow(2.0, 10.0))  // 1024.0
 
 | Name | Value |
 |---|---|
-| `math.PI` | 3.1415926535897931 |
-| `math.E` | 2.7182818284590451 |
+| `math.PI` | 3.141592653589793 |
+| `math.E` | 2.718281828459045 |
 
 ## One argument
 
@@ -40,7 +40,7 @@ Every function takes a `double` and returns a `double`.
 | `round(x)` | Nearest integer, halfway away from zero |
 
 ```kestrel
-print(math.exp(1.0))      // 2.7182818284590451
+print(math.exp(1.0))      // 2.718281828459045
 print(math.log(math.E))   // 1.0
 print(math.floor(-1.5))   // -2.0
 print(math.round(2.5))    // 3.0
@@ -72,7 +72,7 @@ $-\pi$ and $\pi$. The signs of both arguments choose the quadrant.
 | `x : double` | The horizontal coordinate. |
 
 ```kestrel
-print(math.atan2(1.0, -1.0))   // 2.3561944901923448
+print(math.atan2(1.0, -1.0))   // 2.356194490192345
 ```
 
 ## Whole numbers

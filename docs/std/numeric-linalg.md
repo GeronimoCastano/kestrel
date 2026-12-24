@@ -9,7 +9,7 @@ import numeric.linalg
 
 let a := Tensor([4.0, 2.0, 2.0, 3.0], shape = (2, 2))
 print(linalg.det(a))        // 8.0
-print(linalg.norm(a))       // 5.7445626465380286
+print(linalg.norm(a))       // 5.744562646538029
 print(linalg.inverse(a))
 ```
 

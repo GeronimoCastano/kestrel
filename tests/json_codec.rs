@@ -256,7 +256,7 @@ print(boolError(json.decode("1 2")))
          JSON: expected Point, found an array.\n\
          JSON: expected a field name at byte 1.\n\
          JSON: \"12x\" is not an in-range Int.\n\
-         JSON: 1.0000000000000001e+300 is out of range for Int.\n\
+         JSON: 1e+300 is out of range for Int.\n\
          JSON: 1.5 is out of range for Int.\n\
          JSON: -1.0 is out of range for Nat.\n\
          JSON: \"18446744073709551616\" is not an in-range Nat.\n\

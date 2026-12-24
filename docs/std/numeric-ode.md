@@ -132,9 +132,9 @@ import std.math
 
 let oscillator := ode.system((t, y) => [y.at(1), -y.at(0)], [1.0, 0.0], 0.0, 10.0, step = 0.01)?
 let state := oscillator.at(3.0)?
-print(state)                             // [-0.98999249656310562, -0.14112000830706331]
-print(math.cos(3.0))                     // -0.98999249660044542
-print(-math.sin(3.0))                    // -0.14112000805986721
+print(state)                             // [-0.9899924965631056, -0.1411200083070633]
+print(math.cos(3.0))                     // -0.9899924966004454
+print(-math.sin(3.0))                    // -0.1411200080598672
 ```
 
 The list `[x, x']` starts at `[1.0, 0.0]`, so $x = \cos t$ and $x' = -\sin t$.
@@ -166,8 +166,8 @@ import numeric.ode
 import std.math
 
 let decay := ode.solve((t, y) => -y, 1.0, 0.0, 2.0)?
-print(decay.at(0.5)?)                                         // 0.60653065973811693
-print(math.exp(-0.5))                                         // 0.60653065971263342
+print(decay.at(0.5)?)                                         // 0.6065306597381169
+print(math.exp(-0.5))                                         // 0.6065306597126334
 print(match decay.at(2.5) { Outside(msg) => msg, _ => "inside" })
 // t = 2.5 is outside the solved range [0.0, 2.0]
 ```
@@ -201,8 +201,8 @@ import numeric.ode
 
 let stopped := ode.until((t, y) => -y, 1.0, 0.0, 1.0, 0.05, (t, y) => y <= 0.5)?
 print(stopped.steps())                                     // 14
-print(stopped.finalValue())                                // 0.49658532266684702
-print(stopped.times().at(stopped.steps()))                 // 0.70000000000000007
+print(stopped.finalValue())                                // 0.496585322666847
+print(stopped.times().at(stopped.steps()))                 // 0.7000000000000001
 ```
 
 A finer step lands closer to $\ln 2$; the condition is only as precise as the

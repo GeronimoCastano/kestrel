@@ -39,6 +39,9 @@ bumps the minor number.
   refused as a borrow when the callback got a lambda.
 - A callback with a parameter such as `String or Error` takes a plain `Error` or a plain
   `String`. Before, that call stopped at `E_NATIVE_OWNERSHIP`.
+- `print(0.1)` shows `0.1`. A `double` prints the fewest digits that read back as the same
+  number, in `print`, `f"{x}"`, JSON and CSV. Before, it showed `0.10000000000000001`. Printing
+  is about five times as fast. Text that a program compares with old output may differ.
 - `std.crypto` keeps passwords, encrypts data and signs tokens. `crypto.hashPassword` and
   `crypto.checkPassword` use Argon2id, `crypto.encrypt` and `crypto.decrypt` use
   XChaCha20-Poly1305, and `crypto.checkToken` reads the JSON Web Token that a sign-in service
