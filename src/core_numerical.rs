@@ -139,6 +139,13 @@ impl Builder<'_, '_> {
                 node,
             ));
         }
+        if target == "std.random.secureBytes" {
+            return Ok(self.temporary(
+                result,
+                Rhs::Builtin("numeric.random.secureBytes".into(), Ty::Unit, atoms),
+                node,
+            ));
+        }
         if target.starts_with("std.numeric.stats.") && !list_stats {
             let mut axis = Atom::Int(0);
             let mut ddof = Atom::Int(0);

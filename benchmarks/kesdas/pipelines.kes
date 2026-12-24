@@ -46,7 +46,7 @@ function pipeline(frame : kd.DataFrame, name : String) : double or Error {
         let lookup := kd.DataFrame([regions, weights])
         let merged := frame.merge(lookup, on = "region", how = "left")?
         let weighted :=
-            merged.assign("weighted", merged.col("units")?* merged.col("weight")?).select(
+            merged.assign("weighted", merged.col("units")? * merged.col("weight")?).select(
                 ["region", "weighted"],
             )?
         return weighted.groupBy("region")?.sum().select(["weighted"])?.sum().sum().asDouble()

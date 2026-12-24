@@ -1010,6 +1010,158 @@ fn hover_on_an_http_call_shows_its_signature() {
 }
 
 #[test]
+fn std_sql_and_std_redis_complete_their_functions_and_methods() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let head = "import std.sql\n\nlet db := sql.connect(\"sqlite::memory:\")?\n";
+    let store = "import std.redis\n\nlet cache := redis.connect(\"redis://127.0.0.1:6379\")?\n";
+    for (id, (name, text, wanted)) in [
+        (
+            "sql-module.kes",
+            "import std.sql\n\nsql.".to_owned(),
+            vec!["connect"],
+        ),
+        (
+            "sql-database.kes",
+            format!("{head}db."),
+            vec!["execute", "query", "transaction", "migrate", "close"],
+        ),
+        (
+            "sql-row.kes",
+            format!("{head}let row := db.query(\"SELECT 1 AS n\")?[0]\nrow."),
+            vec!["text", "int", "real", "bool", "bytes", "get", "isNull"],
+        ),
+        (
+            "redis-module.kes",
+            "import std.redis\n\nredis.".to_owned(),
+            vec!["connect"],
+        ),
+        (
+            "redis-store.kes",
+            format!("{store}cache."),
+            vec!["get", "set", "delete", "command", "publish", "subscribe"],
+        ),
+        (
+            "redis-reply.kes",
+            format!("{store}let reply := cache.command([\"PING\"])?\nreply."),
+            vec!["string", "int", "list", "isNull"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uri = file_uri(&directory, name);
+        client.open(&uri, &text);
+        let line = text.lines().count() - 1;
+        let character = text.lines().last().unwrap().len();
+        let response = client.request(
+            id as u64 + 2,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character},
+            }),
+        );
+        let found = labels(&response);
+        for label in wanted {
+            assert!(
+                found.iter().any(|each| each == label),
+                "{name} `{label}`: {found:?}"
+            );
+        }
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
+fn a_server_handler_completes_its_request_and_shows_its_types() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let head =
+        "import std.http\n\nfunction answer(q : Request) : Response or Error with Effects {\n";
+    for (id, (name, text, wanted)) in [
+        (
+            "server-module.kes",
+            "import std.http\n\nhttp.".to_owned(),
+            vec!["serve", "connect", "Request", "Response", "Live"],
+        ),
+        (
+            "server-live.kes",
+            "import std.http\n\nfunction room(live : Live) : void or Error with Effects {\n    for (message in live) {\n        live.\n    }\n}"
+                .to_owned(),
+            vec!["send", "receive", "receiveBytes", "close", "problem", "request"],
+        ),
+        (
+            "server-message.kes",
+            "import std.http\n\nfunction room(live : Live) : void or Error with Effects {\n    for (message in live) {\n        message.\n    }\n}"
+                .to_owned(),
+            vec!["chars", "graphemes"],
+        ),
+        (
+            "server-request.kes",
+            format!("{head}    q.\n}}"),
+            vec![
+                "method", "path", "text", "param", "form", "cookie", "header",
+            ],
+        ),
+        (
+            "server-reply.kes",
+            format!("{head}    let reply := Response(200, \"ok\")\n    reply.\n}}"),
+            vec!["withHeader", "toBytes", "status"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uri = file_uri(&directory, name);
+        client.open(&uri, &text);
+        let at = text.rfind('.').unwrap() + 1;
+        let line = text[..at].matches('\n').count();
+        let character = text[..at].lines().last().unwrap().len();
+        let response = client.request(
+            id as u64 + 2,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character},
+            }),
+        );
+        let found = labels(&response);
+        for label in wanted {
+            assert!(
+                found.iter().any(|each| each == label),
+                "{name} `{label}`: {found:?}"
+            );
+        }
+    }
+    let uri = file_uri(&directory, "server-help.kes");
+    let text = format!("{head}    Response(200, \"ok\")\n}}\n\nhttp.serve(8080, ");
+    client.open(&uri, &text);
+    let help = client
+        .request(
+            9,
+            "textDocument/signatureHelp",
+            json!({"textDocument": {"uri": uri}, "position": {"line": 6, "character": 17}}),
+        )
+        .to_string();
+    assert!(
+        help.contains("answer : (Request) -> Response or Error with Effects"),
+        "{help}"
+    );
+    assert!(
+        help.contains("(Request) -> BytesResponse or Error"),
+        "{help}"
+    );
+    assert!(
+        help.contains("live : (Live) -> void or Error with Effects"),
+        "{help}"
+    );
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn completion_after_an_index_or_a_call_lists_the_members_of_its_value() {
     let directory = root();
     let mut client = Client::start(directory.path());

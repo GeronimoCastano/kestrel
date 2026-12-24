@@ -1,0 +1,271 @@
+// Accounts and sessions. An app opens /signin/COMPANY in the browser, the browser comes back
+// to the app with a code, and the app trades the code at /signin/finish for a session.
+
+import company.{Company, Person, person, query, signInPage}
+import std.encoding
+import std.http
+import std.io
+import std.json
+import std.random
+import std.sql
+import std.time
+
+public record Accounts(
+    db : Database,
+    home : String,
+    companies : List[Company],
+    // The link scheme of the phone app, such as "com.example.shop".
+    scheme : String,
+)
+
+public const TABLES :=
+    [
+        "CREATE TABLE attempts (state TEXT PRIMARY KEY, company TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, challenge TEXT NOT NULL, app_state TEXT NOT NULL, back TEXT NOT NULL, expires BIGINT NOT NULL)",
+        "CREATE TABLE people (id TEXT PRIMARY KEY, company TEXT NOT NULL, subject TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, UNIQUE (company, subject))",
+        "CREATE TABLE codes (code TEXT PRIMARY KEY, person TEXT NOT NULL, challenge TEXT NOT NULL, expires BIGINT NOT NULL)",
+        "CREATE TABLE sessions (session TEXT PRIMARY KEY, person TEXT NOT NULL, expires BIGINT NOT NULL)",
+    ]
+
+public record Account(id : String, name : String, email : String)
+
+record Finish(code : String, verifier : String)
+
+record Session(session : String, name : String, email : String)
+
+public function answer(accounts : Accounts, q : Request) : Response or Error with Effects =
+    match (q.method, q.path) {
+        ("GET", "/signin/back") =>
+            comeBack(accounts, q.param("state"), q.param("code"), q.param("error"), None),
+        ("POST", "/signin/back") =>
+            comeBack(accounts, q.form("state"), q.form("code"), q.form("error"), q.form("user")),
+        ("POST", "/signin/finish") => finish(accounts.db, q),
+        ("GET", "/me") =>
+            match who(accounts.db, q)? {
+                Some(account) => asJson(json.encode(account)),
+                None => Response(401, "Sign in first"),
+            },
+        ("DELETE", "/me") => remove(accounts.db, q),
+        ("POST", "/signout") => signOut(accounts.db, q),
+        ("GET", path) =>
+            match path.split("/") {
+                ["", "signin", name] => begin(accounts, name, q),
+                _ => Response(404, "Not found"),
+            },
+        _ => Response(404, "Not found"),
+    }
+
+// Who sent this request, from its header `Authorization: Bearer SESSION`. Every route that
+// belongs to a person starts with this call.
+public function who(db : Database, q : Request) : Option[Account] or Error with Effects {
+    let found :=
+        db.query(
+            "SELECT people.id, name, email FROM sessions JOIN people ON people.id = person WHERE session = ? AND expires > ?",
+            [SqlValue.Text(stored(sessionOf(q))), Integer(now()?)],
+        )?
+    for (row in found) {
+        return Some(Account(row.text("id")?, row.text("name")?, row.text("email")?))
+    }
+    return None
+}
+
+function sessionOf(q : Request) : String =
+    match (q.header("Authorization") ?? "").split(" ") { ["Bearer", session] => session, _ => "" }
+
+// Sessions and codes are stored in this form, so a stolen database signs nobody in.
+function stored(secret : String) : String = encoding.sha256(secret)
+
+function fresh() : String with Effects = random.secureBytes(32).toHex()
+
+function now() : Int or Error with Effects = time.now().floor().checkedToInt()
+
+function asJson(text : String) : Response =
+    Response(200, text, "Content-Type: application/json\nCache-Control: no-store")
+
+function go(address : String) : Response =
+    Response(303, "", f"Location: {address}\nCache-Control: no-store")
+
+// The browser may only bring a code back to this app: its link scheme on a phone, or a port of
+// the same computer. Any other address would hand the code to a stranger.
+function mayReturn(accounts : Accounts, back : String) : Bool {
+    if back == f"{accounts.scheme}://signin" {
+        return true
+    }
+    return match back.split(":") {
+        ["http", "//127.0.0.1", rest] =>
+            match parseInt(rest.split("/")[0]) {
+                Error(_) => false,
+                port => port > 0 && port < 65536 && rest == f"{port}/",
+            },
+        _ => false,
+    }
+}
+
+function begin(accounts : Accounts, name : String, q : Request) : Response or Error with Effects {
+    let back := q.param("return") ?? ""
+    let lock := q.param("challenge") ?? ""
+    let appState := q.param("state") ?? ""
+    if !mayReturn(accounts, back) || lock.byteLength() != 64 || appState == "" {
+        return Response(400, "This sign-in link is not from the app")
+    }
+    let db := accounts.db
+    for (company in accounts.companies) {
+        if company.name == name {
+            for (table in ["attempts", "codes", "sessions"]) {
+                db.execute(f"DELETE FROM {table} WHERE expires <= ?", [Integer(now()?)])?
+            }
+            let (state, nonce, verifier) := (fresh(), fresh(), fresh())
+            let values := [state, name, nonce, verifier, lock, appState, back]
+            db.execute(
+                "INSERT INTO attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [..[SqlValue.Text(value) for value in values], Integer(now()? + 600)],
+            )?
+            return go(signInPage(company, f"{accounts.home}/signin/back", state, nonce, verifier)?)
+        }
+    }
+    return Response(404, "No such company")
+}
+
+record AppleName(firstName : String = "", lastName : String = "")
+
+record AppleUser(name : AppleName = AppleName())
+
+// Apple tells the name once, on the first sign-in, beside the token. It comes through the
+// browser, so it is only good as a name to show.
+function appleName(user : Option[String]) : String {
+    let read : AppleUser or Error := json.decode(user ?? "{}", ignoreUnknown = true)
+    return match read {
+        Error(_) => "",
+        found => f"{found.name.firstName} {found.name.lastName}".trim(),
+    }
+}
+
+function comeBack(
+    accounts : Accounts,
+    state : Option[String],
+    code : Option[String],
+    problem : Option[String],
+    user : Option[String],
+) : Response or Error with Effects {
+    let db := accounts.db
+    let key := [SqlValue.Text(state ?? "")]
+    let found := db.query("SELECT * FROM attempts WHERE state = ?", key)?
+    // The DELETE counts one row for one visitor only, so an attempt works once.
+    if found.length() != 1 || db.execute("DELETE FROM attempts WHERE state = ?", key)? != 1 {
+        return Response(400, "This sign-in has ended. Start again in the app.")
+    }
+    let attempt := found[0]
+    let back := attempt.text("back")?
+    let appState := attempt.text("app_state")?
+    if attempt.int("expires")? <= now()? || code == None {
+        let cancelled := ["access_denied", "user_cancelled_authorize"].contains(problem ?? "")
+        let word := if cancelled then "cancelled" else "failed"
+        return go(f"{back}?{query([("error", word), ("state", appState)])}")
+    }
+    let name := attempt.text("company")?
+    for (company in accounts.companies) {
+        if company.name == name {
+            let someone :=
+                person(
+                    company,
+                    f"{accounts.home}/signin/back",
+                    code ?? "",
+                    attempt.text("nonce")?,
+                    attempt.text("verifier")?,
+                )
+            match someone {
+                Error(e) => {
+                    io.eprint(f"sign-in with {name}: {e}")
+                    return go(f"{back}?{query([("error", "failed"), ("state", appState)])}")
+                },
+                known => {
+                    let once := fresh()
+                    let id := remember(db, known, appleName(user))?
+                    db.execute(
+                        "INSERT INTO codes VALUES (?, ?, ?, ?)",
+                        [
+                            SqlValue.Text(stored(once)),
+                            SqlValue.Text(id),
+                            SqlValue.Text(attempt.text("challenge")?),
+                            Integer(now()? + 60),
+                        ],
+                    )?
+                    return go(f"{back}?{query([("code", once), ("state", appState)])}")
+                },
+            }
+        }
+    }
+    return Response(404, "No such company")
+}
+
+// The account of this person, new or old. The company and its id for the person decide. Two
+// companies that report one email address give two accounts, because joining them by address
+// would let one company open the other's accounts.
+function remember(db : Database, known : Person, appleName : String) : String or Error with Effects {
+    let name := if known.name == "" then appleName else known.name
+    let values := [encoding.uuidV4(), known.company, known.id, name, known.email]
+    db.execute(
+        "INSERT INTO people (id, company, subject, name, email) VALUES (?, ?, ?, ?, ?) ON CONFLICT (company, subject) DO UPDATE SET name = CASE WHEN excluded.name = '' THEN people.name ELSE excluded.name END, email = CASE WHEN excluded.email = '' THEN people.email ELSE excluded.email END",
+        [SqlValue.Text(value) for value in values],
+    )?
+    let found :=
+        db.query(
+            "SELECT id FROM people WHERE company = ? AND subject = ?",
+            [SqlValue.Text(known.company), SqlValue.Text(known.id)],
+        )?
+    return found[0].text("id")
+}
+
+// Trades the code for a session. Another app could catch the link that carries the code. It
+// does not have the verifier, so the code is useless to it.
+function finish(db : Database, q : Request) : Response or Error with Effects {
+    let read : Finish or Error := json.decode(q.text()?)
+    let sent := match read {
+        Error(_) => return Response(400, "Send a code and a verifier"),
+        sent => sent,
+    }
+    let key := [SqlValue.Text(stored(sent.code))]
+    let found :=
+        db.query(
+            "SELECT person, challenge, codes.expires, name, email FROM codes JOIN people ON people.id = person WHERE code = ?",
+            key,
+        )?
+    if found.length() != 1 || db.execute("DELETE FROM codes WHERE code = ?", key)? != 1 {
+        return Response(400, "This code was used or has ended")
+    }
+    let row := found[0]
+    if row.int("expires")? <= now()? || encoding.sha256(sent.verifier) != row.text("challenge")? {
+        return Response(400, "This code was used or has ended")
+    }
+    let session := fresh()
+    db.execute(
+        "INSERT INTO sessions VALUES (?, ?, ?)",
+        [
+            SqlValue.Text(stored(session)),
+            SqlValue.Text(row.text("person")?),
+            Integer(now()? + 90 * 86400),
+        ],
+    )?
+    return asJson(json.encode(Session(session, row.text("name")?, row.text("email")?)))
+}
+
+function signOut(db : Database, q : Request) : Response or Error with Effects {
+    db.execute("DELETE FROM sessions WHERE session = ?", [SqlValue.Text(stored(sessionOf(q)))])?
+    return Response(204, "")
+}
+
+// Apple's store asks every app with accounts to offer this inside the app.
+function remove(db : Database, q : Request) : Response or Error with Effects {
+    let account := match who(db, q)? {
+        Some(account) => account,
+        None => return Response(401, "Sign in first"),
+    }
+    let id := [SqlValue.Text(account.id)]
+    db.transaction(
+        tx => {
+            tx.execute("DELETE FROM sessions WHERE person = ?", id)?
+            tx.execute("DELETE FROM codes WHERE person = ?", id)?
+            tx.execute("DELETE FROM people WHERE id = ?", id)
+        },
+    )?
+    return Response(204, "")
+}

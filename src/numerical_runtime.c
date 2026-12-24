@@ -5,6 +5,9 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #endif
+#ifdef __linux__
+#include <sys/random.h>
+#endif
 
 typedef struct { KTensor first, second, third; } KNumericalParts;
 static void *k_lapack_handle = NULL;
@@ -361,6 +364,32 @@ static KTensor k_stats_covariance(const KTensor *source,int64_t ddof,bool correl
         for(int64_t i=0;i<columns;++i) for(int64_t j=0;j<columns;++j) {double v=result.items[i*columns+j]/means[i]/means[j];result.items[i*columns+j]=i==j?1.0:fmax(-1.0,fmin(1.0,v));}
     }
     free(means);return result;
+}
+// Bytes from the operating system's secure source, for tokens and session ids. A program that
+// cannot get them stops, because a weaker source would look the same to its caller.
+static KString k_random_secure_bytes(int64_t count,KLocation loc) {
+    if(count<0) k_trap(loc,"secureBytes requires a count of 0 or more");
+    if(!count) return k_empty;
+    char *bytes=malloc((size_t)count);if(!bytes) k_fatal("Out of memory");
+#ifdef _WIN32
+    for(size_t at=0;at<(size_t)count;) {
+        unsigned int word;if(rand_s(&word)) k_trap(loc,"The system gave no secure random bytes");
+        size_t part=(size_t)count-at<sizeof word?(size_t)count-at:sizeof word;
+        memcpy(bytes+at,&word,part);at+=part;
+    }
+#elif defined(__APPLE__) || defined(__ANDROID__)
+    // Public on every version of both systems. Apple refuses iOS apps that call getentropy.
+    arc4random_buf(bytes,(size_t)count);
+#else
+    // getentropy fills at most 256 bytes a call.
+    for(size_t at=0;at<(size_t)count;) {
+        size_t part=(size_t)count-at<256?(size_t)count-at:256;
+        if(getentropy(bytes+at,part)) k_trap(loc,"The system gave no secure random bytes");
+        at+=part;
+    }
+#endif
+    KString result=k_string_bytes(bytes,(size_t)count);
+    free(bytes);return result;
 }
 // PCG-XSH-RR 64/32, using a fixed odd stream increment. State is copied as bits into Int storage.
 static uint32_t k_rng_step(int64_t *state) {

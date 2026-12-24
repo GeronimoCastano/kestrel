@@ -1,7 +1,8 @@
 # std.random
 
-A seeded random number generator. One `Rng` value owns its state, so two
-generators with the same seed produce the same sequence.
+Random numbers. `Rng` is a seeded generator for simulations and tests: two
+generators with the same seed produce the same sequence. `secureBytes` is for
+secrets: nobody can predict or repeat its result.
 
 ```kestrel
 import std.random
@@ -13,6 +14,28 @@ print(rng.normal(0.0, 1.0))     // a value from the normal distribution
 ```
 
 The methods change the generator, so the value must be `mut`.
+
+## Secrets
+
+### `secureBytes(count : Int) : Bytes`
+
+Random bytes from the operating system's secure source. Use them for session
+ids, tokens and keys. It needs `with Effects`, because the result differs on
+each call.
+
+| Argument | Meaning |
+|---|---|
+| `count : Int` | How many bytes, 0 or more. 32 bytes are enough for any token. |
+
+```kestrel
+import std.encoding
+import std.random
+
+let token := encoding.base64Encode(random.secureBytes(32), urlSafe = true)
+```
+
+The program stops if the system cannot give secure bytes, so a weak value never
+takes their place.
 
 ## The Rng type
 
@@ -64,6 +87,5 @@ let roll := rng.integers(1, 7)   // 1 to 6
 
 ## Notes
 
-- The generator is not cryptographically secure. Do not use it for keys or
-  passwords.
+- `Rng` is not cryptographically secure. Use `secureBytes` for keys and tokens.
 - Copying an `Rng` copies its state, so two copies produce the same sequence.

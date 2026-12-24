@@ -1,0 +1,236 @@
+// std.redis: a fast store that several copies of a server share. hiredis, the client library of
+// the Redis project, does the work and loads on first use. This file checks the arguments and
+// builds the replies; connections live in redis_runtime.c.
+//
+//     import std.redis
+//
+//     let cache := redis.connect("redis://127.0.0.1:6379")?
+//     cache.set("greeting", "hello", seconds = 60)?
+//     print(cache.get("greeting")? ?? "gone")
+//     print(cache.command(["INCR", "visits"])?.int()?)
+
+import std.encoding
+import std.redis.rt as rt
+
+// What Redis answered to a command. The readers return an Error when the reply is of
+// another kind.
+public record Reply(kind : String, value : String, items : List[Reply]) {
+    // Redis answers nil for a key that is not there.
+    public function isNull() : Bool = this.kind == "n"
+
+    // The reply as text. A number is given as its digits.
+    public function string() : String or Error =
+        match this.kind {
+            "t" | "i" => this.value,
+            _ => Error(f"std.redis: the reply is {this.name()}, not text"),
+        }
+
+    public function int() : Int or Error =
+        if this.kind == "t" || this.kind == "i" then this.number()
+        else Error(f"std.redis: the reply is {this.name()}, not an integer")
+
+    function number() : Int or Error =
+        match parseInt(this.value) {
+            Error(_) => Error("std.redis: the reply is text that is not an integer"),
+            value => value,
+        }
+
+    public function list() : List[Reply] or Error =
+        match this.kind {
+            "l" => this.items,
+            _ => Error(f"std.redis: the reply is {this.name()}, not a list"),
+        }
+
+    function name() : String =
+        match this.kind { "t" => "text", "i" => "an integer", "l" => "a list", _ => "null" }
+}
+
+// Reads the reply that starts at part `at`, and gives the part after it. A list comes before
+// its items.
+function replyAt(kinds : String, texts : List[String], at : Int) : (Reply, Int) {
+    let kind := kinds.slice(at, at + 1)
+    if kind != "l" {
+        return (Reply(kind, texts[at], []), at + 1)
+    }
+    let items : Array[Reply] = Array.empty()
+    let mut next := at + 1
+    let count := match parseInt(texts[at]) { Error(_) => 0, value => value }
+    for (_ in 0..count) {
+        let (item, after) := replyAt(kinds, texts, next)
+        items.append(item)
+        next = after
+    }
+    return (Reply("l", "", items.toList()), next)
+}
+
+// Commands that change the connection itself. The next borrower would inherit the change.
+function ownsConnection(command : String) : Bool =
+    match command {
+        "AUTH" |
+                "CLIENT" |
+                "HELLO" |
+                "MONITOR" |
+                "PSYNC" | "QUIT" | "READONLY" | "READWRITE" | "RESET" | "SELECT" | "SYNC" =>
+            true,
+        "DISCARD" | "EXEC" | "MULTI" | "UNWATCH" | "WATCH" => true,
+        "PSUBSCRIBE" |
+                "PUNSUBSCRIBE" | "SSUBSCRIBE" | "SUBSCRIBE" | "SUNSUBSCRIBE" | "UNSUBSCRIBE" =>
+            true,
+        _ => false,
+    }
+
+// An open store. Every task can use the same value at the same time.
+public record Redis(id : Int) {
+    // Sends a command, one word for each argument, and gives the reply. The words travel apart,
+    // so text from a user never becomes a command. Redis's own refusal is an Error.
+    public function command(words : List[String]) : Reply or Error with Effects {
+        if words.isEmpty() || words[0].isEmpty() {
+            return Error("std.redis: a command needs a name")
+        }
+        if ownsConnection(words[0].toUpper()) {
+            return Error(
+                f"std.redis: {words[0].toUpper()} changes one connection, and commands share several. Use subscribe for messages, EVAL for several steps at once and the address for the password and the database",
+            )
+        }
+        let (kinds, texts) := rt.run(this.id, words)?
+        let (reply, _) := replyAt(kinds, texts, 0)
+        return reply
+    }
+
+    // The text under a key, or None when the key is not there or has expired.
+    public function get(key : String) : Option[String] or Error with Effects {
+        let reply := this.command(["GET", key])?
+        return if reply.isNull() then None else Some(reply.value)
+    }
+
+    // Keeps a text under a key. It disappears after `seconds`, or stays when that is 0.
+    public function set(key : String, value : String, seconds : Int = 0) : void or
+        Error with Effects {
+            if seconds < 0 {
+                return Error(f"std.redis: seconds must be 0 or more, not {seconds}")
+            }
+            let _ :=
+                this.command(
+                    ["SET", key, value, ..if seconds > 0 then ["EX", f"{seconds}"] else []],
+                )?
+        }
+
+    // Removes a key. False means that it was not there.
+    public function delete(key : String) : Bool or Error with Effects =
+        this.command(["DEL", key])?.int()? > 0
+
+    // Sends a message to everyone who is subscribed to the channel now, in any program. Returns
+    // how many received it. Redis does not keep it for later.
+    public function publish(channel : String, message : String) : Int or Error with Effects =
+        this.command(["PUBLISH", channel, message])?.int()
+
+    // Listens to one or more channels, on a connection of its own.
+    public function subscribe(channels : List[String]) : Subscription or Error with Effects {
+        if channels.isEmpty() {
+            return Error("std.redis: subscribe needs at least one channel")
+        }
+        return Subscription(rt.subscribe(this.id, ["SUBSCRIBE"] + channels)?)
+    }
+
+    // Closes the connections. A command that is running finishes first.
+    public function close() : void with Effects = rt.close(this.id)
+}
+
+public record Message(channel : String, text : String)
+
+// Messages from the channels given to `subscribe`.
+public record Subscription(id : Int) {
+    // Waits for the next message. An Error means that no more will come: the subscription was
+    // closed, the task was cancelled or the connection was lost. After a loss, subscribe again.
+    // Messages that were sent in between are gone.
+    public function receive() : Message or Error with Effects {
+        // A message is the list "message", channel, text. Redis also confirms each channel.
+        let mut parts := this.next()?
+        while parts.length() != 4 || parts[1] != "message" {
+            parts = this.next()?
+        }
+        return Message(parts[2], parts[3])
+    }
+
+    function next() : List[String] or Error with Effects {
+        let (_, texts) := rt.receive(this.id)?
+        return texts
+    }
+
+    public function close() : void with Effects = rt.unsubscribe(this.id)
+}
+
+function badAddress(problem : String) : Error =  // The address may hold a password, so the message does not repeat it.
+Error(f"std.redis: {problem}. Write redis://user:password@host:port/database")
+
+// Opens `redis://host:port`, or `rediss://` for a secure connection. The user, password, port
+// and database number may be left out. `connections` is the most that this program opens at
+// once for commands. `timeoutMs` limits the wait for a connection and for each reply.
+public function connect(
+    address : String,
+    connections : Int = 10,
+    timeoutMs : Int = 5000,
+) : Redis or Error with Effects {
+    if connections < 1 || connections > 1000 {
+        return Error(f"std.redis: connections must be from 1 to 1000, not {connections}")
+    }
+    if timeoutMs < 1 || timeoutMs > 86400000 {
+        return Error(f"std.redis: timeoutMs must be from 1 to 86400000, not {timeoutMs}")
+    }
+    if address.contains("\u0000") || address.contains("%00") {
+        return badAddress("the address holds a zero byte")
+    }
+    let secure := address.startsWith("rediss://")
+    if !secure && !address.startsWith("redis://") {
+        return badAddress("the address must start with redis:// or rediss://")
+    }
+    let rest := address.slice(if secure then 9 else 8, address.length())
+    let (place, database) := split(rest, "/")
+    let (host, port, user, password) := parts(place)?
+    if host.isEmpty() {
+        return badAddress("the address names no host")
+    }
+    let portNumber :=
+        match parseInt(if port.isEmpty() then "6379" else port) { Error(_) => 0, number => number }
+    if portNumber < 1 || portNumber > 65535 {
+        return badAddress("the port must be from 1 to 65535")
+    }
+    let number :=
+        match parseInt(if database.isEmpty() then "0" else database) {
+            Error(_) => -1,
+            value => value,
+        }
+    if number < 0 {
+        return badAddress("the database must be a number")
+    }
+    return Redis(
+        rt.open(host, portNumber, secure, user, password, number, connections, timeoutMs)?,
+    )
+}
+
+// The text before and after the first `mark`, or all of it and nothing.
+function split(text : String, mark : String) : (String, String) {
+    let at := text.find(mark)
+    return if at < 0 then (text, "")
+        else (text.slice(0, at), text.slice(at + mark.length(), text.length()))
+}
+
+// `user:password@host:port` as host, port, user and password.
+function parts(place : String) : (String, String, String, String) or Error {
+    let pieces := place.split("@")
+    if pieces.length() > 2 {
+        return badAddress("a password that holds @ needs %40 in its place")
+    }
+    let (user, password) := if pieces.length() == 2 then split(pieces[0], ":") else ("", "")
+    let server := pieces[pieces.length() - 1]
+    // An IPv6 address stands in brackets, since it holds colons itself.
+    let (host, port) :=
+        if server.startsWith("[") then split(server.slice(1, server.length()), "]")
+        else split(server, ":")
+    return (
+        host,
+        if port.startsWith(":") then port.slice(1, port.length()) else port,
+        encoding.percentDecode(user)?,
+        encoding.percentDecode(password)?,
+    )
+}

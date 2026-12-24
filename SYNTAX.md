@@ -580,6 +580,7 @@ match c.receive() {
 ```
 
 - Tasks started in a `scope` finish before the scope ends.
+- A `scope` gives the first Error of its tasks. A call in its own body that can fail needs `?`, also on the last line.
 - Shared data that changes is behind a `Mutex`, changed in a `using` block.
 - Shared data that never changes, such as a `Map`, needs no lock.
 

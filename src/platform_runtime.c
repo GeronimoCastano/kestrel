@@ -7,6 +7,10 @@
    k_win_ or KWin name, and macros map the POSIX names onto them only after every system
    header the runtime uses has been included. */
 #ifdef _WIN32
+/* stdlib.h declares rand_s, the system's secure random source, only with this name set. */
+#ifndef _CRT_RAND_S
+#define _CRT_RAND_S
+#endif
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
@@ -86,6 +90,7 @@ static int k_win_pthread_join(KWinThread thread, void **result) {
     CloseHandle(thread.handle);
     return 0;
 }
+static int k_win_pthread_detach(KWinThread thread) { return CloseHandle(thread.handle) ? 0 : EINVAL; }
 static KWinThread k_win_pthread_self(void) {
     KWinThread self = { NULL, GetCurrentThreadId() };
     return self;
@@ -153,13 +158,23 @@ static int k_win_pthread_cond_init(KWinCondition *condition, const void *attribu
     return 0;
 }
 static int k_win_pthread_cond_destroy(KWinCondition *condition) { (void)condition; return 0; }
-static int k_win_pthread_cond_wait(KWinCondition *condition, KWinMutex *mutex) {
+static BOOL k_win_cond_sleep(KWinCondition *condition, KWinMutex *mutex, DWORD milliseconds) {
     unsigned depth = mutex->depth;
     InterlockedExchange(&mutex->owner, 0);
-    BOOL woke = SleepConditionVariableSRW(&condition->variable, &mutex->lock, INFINITE, 0);
+    BOOL woke = SleepConditionVariableSRW(&condition->variable, &mutex->lock, milliseconds, 0);
     InterlockedExchange(&mutex->owner, (LONG)GetCurrentThreadId());
     mutex->depth = depth;
-    return woke ? 0 : EINVAL;
+    return woke;
+}
+static int k_win_pthread_cond_wait(KWinCondition *condition, KWinMutex *mutex) {
+    return k_win_cond_sleep(condition, mutex, INFINITE) ? 0 : EINVAL;
+}
+/* `until` is a time of CLOCK_REALTIME, as in POSIX. */
+static int k_win_pthread_cond_timedwait(KWinCondition *condition, KWinMutex *mutex, const struct timespec *until) {
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    int64_t left = ((int64_t)until->tv_sec - (int64_t)now.tv_sec) * 1000 + (until->tv_nsec - now.tv_nsec) / 1000000;
+    return k_win_cond_sleep(condition, mutex, left <= 0 ? 0 : left < 0x7fffffff ? (DWORD)left : 0x7fffffff) ? 0 : ETIMEDOUT;
 }
 static int k_win_pthread_cond_signal(KWinCondition *condition) { WakeConditionVariable(&condition->variable); return 0; }
 static int k_win_pthread_cond_broadcast(KWinCondition *condition) { WakeAllConditionVariable(&condition->variable); return 0; }
@@ -434,6 +449,8 @@ static KWinLocale k_win_uselocale(KWinLocale locale) { return locale; }
 #define pthread_create k_win_pthread_create
 #undef pthread_join
 #define pthread_join k_win_pthread_join
+#undef pthread_detach
+#define pthread_detach k_win_pthread_detach
 #undef pthread_self
 #define pthread_self k_win_pthread_self
 #undef pthread_equal
@@ -462,6 +479,8 @@ static KWinLocale k_win_uselocale(KWinLocale locale) { return locale; }
 #define pthread_cond_destroy k_win_pthread_cond_destroy
 #undef pthread_cond_wait
 #define pthread_cond_wait k_win_pthread_cond_wait
+#undef pthread_cond_timedwait
+#define pthread_cond_timedwait k_win_pthread_cond_timedwait
 #undef pthread_cond_signal
 #define pthread_cond_signal k_win_pthread_cond_signal
 #undef pthread_cond_broadcast

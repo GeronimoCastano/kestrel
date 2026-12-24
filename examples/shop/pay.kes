@@ -1,0 +1,216 @@
+// The two payment companies. Each one shows its own page for the card, so no card number
+// ever reaches this program. Amounts are whole cents.
+
+import std.encoding
+import std.http
+import std.json
+
+public record Stripe(key : String, webhookSecret : String, api : String = "https://api.stripe.com")
+
+public record PayPal(clientId : String, secret : String, api : String = "https://api-m.paypal.com")
+
+public record Order(
+    id : String,
+    item : String,
+    count : Int,
+    cents : Int,
+    state : String,
+    payment : String,
+)
+
+public const CURRENCY := "eur"
+
+// The value at `path` in a reply, such as ["data", "object", "id"].
+function at(json : Json, path : List[String]) : Json {
+    let mut here := json
+    for (name in path) {
+        let mut next : Json := JNull
+        if let JObject(fields) := here {
+            for ((key, value) in fields) {
+                if key == name { next = value }
+            }
+        } else {}
+        here = next
+    }
+    return here
+}
+
+// The text at `path`, or "" when there is none.
+function textAt(json : Json, path : List[String]) : String =
+    match at(json, path) { JString(text) => text, _ => "" }
+
+function items(json : Json) : List[Json] = match json { JArray(values) => values, _ => [] }
+
+// Asks Stripe for a payment page. `order.id` as the idempotency key means that a repeated
+// request gives the same page and never a second charge.
+public function stripePage(
+    stripe : Stripe,
+    order : Order,
+    done : String,
+) : (String, String) or Error with Effects {
+    let fields :=
+        [
+            ("mode", "payment"),
+            ("client_reference_id", order.id),
+            ("line_items[0][quantity]", "1"),
+            ("line_items[0][price_data][currency]", CURRENCY),
+            ("line_items[0][price_data][unit_amount]", f"{order.cents}"),
+            ("line_items[0][price_data][product_data][name]", f"{order.count} x {order.item}"),
+            ("success_url", done),
+            ("cancel_url", done),
+        ]
+    let form :=
+        [
+            encoding.percentEncode(name) +
+                "=" + encoding.percentEncode(value) for (name, value) in fields
+        ]
+    let reply :=
+        http.post(
+            f"{stripe.api}/v1/checkout/sessions",
+            form.join("&"),
+            contentType = "application/x-www-form-urlencoded",
+            headers = Map("Authorization" => f"Bearer {stripe.key}", "Idempotency-Key" => order.id),
+        )?
+    if reply.status != 200 {
+        return Error(f"Stripe answered {reply.status} to a new payment page")
+    }
+    let page := json.parse(reply.body)?
+    return (textAt(page, ["id"]), textAt(page, ["url"]))
+}
+
+// Whether Stripe signed this message in the last five minutes. Anyone can post to a public
+// address, so an unsigned message must never mark an order as paid.
+public function signedByStripe(body : Bytes, header : String, secret : String, now : Int) : Bool {
+    let mut time := ""
+    let mut signatures : List[String] = []
+    for (part in header.split(",")) {
+        match part.trim().split("=") {
+            ["t", value] => { time = value },
+            // There are two while an old secret is being replaced.
+            ["v1", value] => { signatures = signatures + [value] },
+            _ => {},
+        }
+    }
+    let sent := match parseInt(time) {
+        Error(_) => return false,
+        seconds => seconds,
+    }
+    if (now - sent).abs() > 300 {
+        return false
+    }
+    let expected := encoding.hmacSha256(secret.bytes(), f"{time}.".bytes().concat(body))
+    return signatures.any(signature => encoding.sameSecret(signature, expected))
+}
+
+// The order that a Stripe message says is paid, and the amount. None for any other message.
+// "completed" can come before the money does, for bank transfers. Then a second message follows.
+public function paidWithStripe(text : String) : Option[(String, Int)] or Error {
+    let event := json.parse(text)?
+    let session := at(event, ["data", "object"])
+    let about := ["checkout.session.completed", "checkout.session.async_payment_succeeded"]
+    if !about.contains(textAt(event, ["type"])) ||
+        textAt(session, ["payment_status"]) != "paid" || textAt(session, ["currency"]) != CURRENCY {
+            return None
+        }
+    return match at(session, ["amount_total"]) {
+        JNumber(cents) => Some((textAt(session, ["client_reference_id"]), cents.checkedToInt()?)),
+        _ => None,
+    }
+}
+
+function paypalToken(paypal : PayPal) : String or Error with Effects {
+    let login := encoding.base64Encode(f"{paypal.clientId}:{paypal.secret}")
+    let reply :=
+        http.post(
+            f"{paypal.api}/v1/oauth2/token",
+            "grant_type=client_credentials",
+            contentType = "application/x-www-form-urlencoded",
+            headers = Map("Authorization" => f"Basic {login}"),
+        )?
+    if reply.status != 200 {
+        return Error(f"PayPal answered {reply.status} to the sign-in of this server")
+    }
+    return textAt(json.parse(reply.body)?, ["access_token"])
+}
+
+function decimal(cents : Int) : String = f"{cents / 100}.{(cents % 100):02d}"
+
+// Asks PayPal for a payment page.
+public function paypalPage(
+    paypal : PayPal,
+    order : Order,
+    done : String,
+) : (String, String) or Error with Effects {
+    let amount :=
+        JObject(
+            [
+                ("currency_code", JString(CURRENCY.toUpper())),
+                ("value", JString(decimal(order.cents))),
+            ],
+        )
+    let pages := JObject([("return_url", JString(done)), ("cancel_url", JString(done))])
+    let body :=
+        JObject(
+            [
+                ("intent", JString("CAPTURE")),
+                (
+                    "purchase_units",
+                    JArray([JObject([("custom_id", JString(order.id)), ("amount", amount)])]),
+                ),
+                ("payment_source", JObject([("paypal", JObject([("experience_context", pages)]))])),
+            ],
+        )
+    let reply :=
+        http.post(
+            f"{paypal.api}/v2/checkout/orders",
+            json.stringify(body),
+            headers =
+                Map(
+                    "Authorization" => f"Bearer {paypalToken(paypal)?}",
+                    "PayPal-Request-Id" => order.id,
+                ),
+        )?
+    if reply.status != 200 && reply.status != 201 {
+        return Error(f"PayPal answered {reply.status} to a new order")
+    }
+    let created := json.parse(reply.body)?
+    for (link in items(at(created, ["links"]))) {
+        if ["payer-action", "approve"].contains(textAt(link, ["rel"])) {
+            return (textAt(created, ["id"]), textAt(link, ["href"]))
+        }
+    }
+    return Error("PayPal sent no page for the payer")
+}
+
+// Takes the money of an order that the payer approved, and returns the cents, or None while
+// the payer has not approved it. PayPal moves no money before this call.
+public function capturePayPal(paypal : PayPal, order : Order) : Option[Int] or Error with Effects {
+    let reply :=
+        http.post(
+            f"{paypal.api}/v2/checkout/orders/{order.payment}/capture",
+            "{}",
+            headers =
+                Map(
+                    "Authorization" => f"Bearer {paypalToken(paypal)?}",
+                    "PayPal-Request-Id" => f"{order.id}-take",
+                    "Prefer" => "return=representation",
+                ),
+        )?
+    if reply.status == 422 {
+        return None
+    }
+    if reply.status != 200 && reply.status != 201 {
+        return Error(f"PayPal answered {reply.status} to a capture")
+    }
+    for (unit in items(at(json.parse(reply.body)?, ["purchase_units"]))) {
+        for (capture in items(at(unit, ["payments", "captures"]))) {
+            let whole :=
+                textAt(capture, ["amount", "value"]) == decimal(order.cents) &&
+                    textAt(capture, ["amount", "currency_code"]) == CURRENCY.toUpper()
+            if whole && textAt(capture, ["status"]) == "COMPLETED" {
+                return Some(order.cents)
+            }
+        }
+    }
+    return None
+}

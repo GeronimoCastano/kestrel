@@ -1,0 +1,164 @@
+# std.sql
+
+SQLite and PostgreSQL behind one interface. The databases' own libraries do the work, and
+Kestrel loads them on first use. A program that never imports `std.sql` carries no database
+code.
+
+```kestrel
+import std.sql
+
+let db := sql.connect("sqlite:shop.db")?
+db.execute("CREATE TABLE IF NOT EXISTS orders (name TEXT, cents INTEGER)")?
+db.execute("INSERT INTO orders (name, cents) VALUES (?, ?)", [SqlValue.Text("Ana"), Integer(1200)])?
+for (row in db.query("SELECT name, cents FROM orders")?) {
+    print(f"{row.text("name")?} paid {row.int("cents")?}")
+}
+```
+
+An app on a phone or a desktop uses SQLite. A server that several people reach at once uses
+PostgreSQL. Never put a PostgreSQL address in an app that you ship: the password would ship
+with it. Let the app ask your server.
+
+## `connect(address, connections, timeoutMs)`
+
+```kestrel
+connect(address : String, connections : Int = 10, timeoutMs : Int = 5000) : Database or Error with Effects
+```
+
+| Argument | Meaning |
+|---|---|
+| `address` | `sqlite:FILE`, `sqlite::memory:` or `postgres://user:password@host/name`. |
+| `connections` | The most connections that this program opens to PostgreSQL at once. Default: 10. SQLite uses one. |
+| `timeoutMs` | Milliseconds to wait for a free connection, for PostgreSQL to answer a new connection and for another program's lock on a SQLite file. Default: 5000. |
+
+`connect` opens one connection right away, so a wrong address fails here. Read the address
+from the environment to keep the password out of your source:
+
+```kestrel
+import std.process
+
+let db := sql.connect(process.env("DATABASE_URL")? ?? "sqlite:shop.db")?
+```
+
+SQLite comes with macOS and Windows. PostgreSQL needs its client library, `libpq`:
+`apt install libpq5` on Debian and Ubuntu, `brew install libpq` on macOS. If the library is
+elsewhere, put its path in `KESTREL_LIBPQ` or `KESTREL_SQLITE`. A program built with
+`--link sqlite3` uses that copy of SQLite.
+
+`connect` turns on foreign keys in SQLite, which ignores `REFERENCES` without that.
+
+## Database
+
+Every task can use the same `Database` at the same time. Each statement borrows a
+connection and gives it back.
+
+### `execute(sql, values)`
+
+Runs a statement and returns how many rows it changed.
+
+```kestrel
+execute(sql : String, values : List[SqlValue] = []) : Int or Error with Effects
+```
+
+### `query(sql, values)`
+
+Runs a statement and returns its rows. The whole result sits in memory, so use `LIMIT` for a
+large table.
+
+```kestrel
+query(sql : String, values : List[SqlValue] = []) : List[Row] or Error with Effects
+```
+
+### Values
+
+Write a `?` where a value goes and pass the value beside the SQL. The database receives the
+two apart, so text from a visitor never becomes SQL.
+
+| Case | SQL type |
+|---|---|
+| `SqlValue.Text(String)` | Text. Dates and other types can go as text too. |
+| `Integer(Int)` | An integer. |
+| `Real(double)` | A floating-point number. It must be finite. |
+| `Boolean(Bool)` | A boolean. SQLite stores 1 or 0. |
+| `Blob(Bytes)` | Bytes: `BLOB` in SQLite, `bytea` in PostgreSQL. |
+| `Null` | NULL. |
+
+`Text` is also the name of a built-in trait, so write `SqlValue.Text`.
+
+A call with values takes one statement. Without values, `sql` can hold several. In
+PostgreSQL, write `??` for the JSON operator `?`. When PostgreSQL cannot tell the type of a
+value, name it, as in `?::int`.
+
+### `transaction(work)`
+
+Runs `work` in a transaction. The database keeps all of its changes, or none of them when
+`work` returns an Error.
+
+```kestrel
+transaction[T](work : Database -> T or Error with Effects) : T or Error with Effects
+```
+
+```kestrel
+db.transaction(tx => {
+    tx.execute("UPDATE accounts SET cents = cents - ? WHERE id = ?", [Integer(500), Integer(1)])?
+    tx.execute("UPDATE accounts SET cents = cents + ? WHERE id = ?", [Integer(500), Integer(2)])
+})?
+```
+
+Use `tx` for each statement inside `work`. A statement on `db` runs outside the transaction,
+and in SQLite it waits for the connection until `timeoutMs` ends.
+
+### `migrate(steps)`
+
+Creates the tables and changes them later. Step `i`, counted from 0, takes the database from
+version `i` to version `i + 1`. Each step runs in its own transaction, and the database
+remembers its version.
+
+```kestrel
+migrate(steps : List[String]) : Int or Error with Effects
+```
+
+```kestrel
+db.migrate([
+    "CREATE TABLE orders (id BIGINT PRIMARY KEY, name TEXT NOT NULL)",
+    "ALTER TABLE orders ADD COLUMN cents BIGINT NOT NULL DEFAULT 0",
+])?
+```
+
+Add new steps at the end, and never change a step that has run. If several copies of a server
+start together, one runs the step and the others wait. A database with a newer version than
+the program knows gives an Error.
+
+### `close()`
+
+Closes the connections. A statement that is running finishes first.
+
+## Row
+
+| Method | Result |
+|---|---|
+| `text(name)`, `int(name)`, `real(name)`, `bool(name)`, `bytes(name)` | The value, or an Error for NULL, for a value of another kind and for an unknown column. |
+| `get(name)` | `Option[String] or Error`: the value as text, or `None` for NULL. |
+| `isNull(name)` | Whether the value is NULL. |
+
+## A queue of jobs
+
+A table can hold work for later, such as receipts to send. In PostgreSQL, several workers can
+take jobs from it at once, because `SKIP LOCKED` passes over a job that another worker holds:
+
+```kestrel
+db.transaction(tx => {
+    for (job in tx.query("SELECT id, address FROM receipts ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED")?) {
+        sendReceipt(job.text("address")?)?
+        tx.execute("DELETE FROM receipts WHERE id = ?", [Integer(job.int("id")?)])?
+    }
+    true
+})?
+```
+
+A failed send returns an Error, so the job stays for the next worker.
+
+## Errors
+
+A database's error holds its own message, which can name tables, columns and values. Log it,
+and send visitors a message of your own.

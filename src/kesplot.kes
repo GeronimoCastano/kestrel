@@ -3371,7 +3371,7 @@ function shellStatus(command : String) : Int with Effects = unsafe { system(comm
 
 function readTextFile(path : String) : String or Error with Effects {
     let mut out := ""
-    using reader := open(path)?{
+    using reader := open(path)? {
         let mut first := true
         let mut reading := true
         while reading {
@@ -3389,7 +3389,7 @@ function readTextFile(path : String) : String or Error with Effects {
 }
 
 function writeTextFile(path : String, text : String) : void or Error with Effects {
-    using writer := create(path)?{
+    using writer := create(path)? {
         for (line in text.split("\n")) {
             writer.writeLine(line)?
         }
@@ -8439,7 +8439,7 @@ public class Figure {
 
     public function toHtml() : String or Error with Effects {
         let body := this.renderBody()
-        "<div style=\"max-width:100%;display:inline-block\">" + applyTex(body, "")?+ "</div>"
+        "<div style=\"max-width:100%;display:inline-block\">" + applyTex(body, "")? + "</div>"
     }
 
     public function toHtmlPage() : String or Error with Effects {

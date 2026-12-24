@@ -70,6 +70,9 @@ nav:
       - Formatter: formatter.md
       - Reference docs: doc.md
   - Packages: packages.md
+  - Guides:
+      - Payments: payments.md
+      - Sign-in: signin.md
   - Standard library:
       - Overview: std/index.md
       - Core:
@@ -123,6 +126,8 @@ nav:
           - std.datetime: std/datetime.md
           - std.process: std/process.md
           - std.http: std/http.md
+          - std.sql: std/sql.md
+          - std.redis: std/redis.md
           - std.term: std/term.md
           - std.python: std/python.md
           - std.c: std/c.md

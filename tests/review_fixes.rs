@@ -73,6 +73,11 @@ fn an_ignored_error_result_is_refused() {
         "function main() : void with Effects {\n    save()\n    print(1)\n}\n",
         "function main() : void or Error with Effects {\n    for (i in range(2)) { save() }\n}\n",
         "function main() : void or Error with Effects {\n    if true { save() }\n}\n",
+        // A scope gives its tasks' first Error, so the value of its last line goes nowhere.
+        "function main() : void or Error with Effects {\n    scope {\n        spawn save()\n        save()\n    }?\n}\n",
+        "scope { save() }\n",
+        "scope {\n    scope { spawn save() }\n}\n",
+        "scope {\n    if true { save() } else { print(1) }\n}\n",
     ] {
         let found = diagnostics(&format!("{save}{body}"));
         assert!(found.contains("E_UNUSED_ERROR"), "{body}\n{found}");
@@ -81,6 +86,12 @@ fn an_ignored_error_result_is_refused() {
         "let _ := save()\n",
         "match save() { _ => print(\"handled\") }\n",
         "function main() : void or Error with Effects {\n    save()?\n    save()\n}\n",
+        "scope {\n    spawn save()\n    save()?\n}?\n",
+        "scope {\n    spawn save()\n    let _ := save()\n}?\n",
+        "scope { print(1) }\n",
+        // `quiet` cannot fail, whatever the function around it may return.
+        "function quiet() : void with Effects { print(1) }\nfunction main() : void or Error with Effects {\n    if true { quiet() }\n}\n",
+        "function quiet() : void with Effects { print(1) }\nlet work : () -> void or Error with Effects := () => { if true { quiet() } }\nwork()?\n",
     ] {
         let found = diagnostics(&format!("{save}{body}"));
         assert!(!found.contains("error["), "{body}\n{found}");

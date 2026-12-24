@@ -14,7 +14,7 @@ function report() : void or Error with Effects {
     print(sales.describe())
 
     // A new column from arithmetic on others, then keep the large orders.
-    let revenue := sales.assign("revenue", sales.col("units")?* sales.col("price")?)
+    let revenue := sales.assign("revenue", sales.col("units")? * sales.col("price")?)
     let large := revenue.filter(revenue.col("revenue")?.gt(200.0))
     print(large)
 

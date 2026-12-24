@@ -514,6 +514,15 @@ function propertyCompletionItems(document, text, offset, model, localTypes, shif
   }
   if (type && !typeName && !/\bor\s+Error\b/.test(type)) {
     const chain = infer.typeChain(type, model);
+    // A standard library record, such as http.Request, has fields beside its methods.
+    const record = !classInfo && builtins.named(base).find(entry => entry.type && entry.fields);
+    for (const field of record ? record.fields : []) {
+      const item = new vscode.CompletionItem(field.name, vscode.CompletionItemKind.Field);
+      item.detail = field.type;
+      item.insertText = field.name;
+      item.sortText = `0_${field.name}`;
+      add(`field:${base}:${field.name}`, item);
+    }
     for (const entry of builtins.methods()) {
       if (!chain.some(owner => receiverMatches(owner, entry.receiver))) continue;
       const item = new vscode.CompletionItem(entry.name, entry.field ? vscode.CompletionItemKind.Field : vscode.CompletionItemKind.Method);

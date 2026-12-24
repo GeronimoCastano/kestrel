@@ -1058,16 +1058,22 @@ typedef struct KTask {
     pthread_t thread;
     struct KTask *next;
     struct KTask *parent;
-    KError (*run)(void *);
+    /* `refused` means that the system gave no thread: free the environment and return an Error. */
+    KError (*run)(void *environment, bool refused);
     void *environment;
     KError error;
     void *result;
     KError (*discard)(void *, bool);
+    uint64_t order;
     bool joined, awaited;
     atomic_bool cancelled, finished;
 } KTask;
-typedef struct { KTask *head, *tail; } KTaskScope;
+/* `swept` is the last task the sweep passed, or NULL to begin again at the head. `error` is the
+   error of the earliest task that failed, in the order the tasks started. */
+typedef struct { KTask *head, *tail, *swept; KError error; uint64_t started, error_order; } KTaskScope;
 static _Thread_local KTask *k_current_task;
+/* Wakes tasks that wait without a time limit, so they see that they were cancelled. */
+static void (*_Atomic k_task_on_cancel)(void);
 static bool k_task_cancelled(void) {
     for (KTask *task = k_current_task; task; task = task->parent)
         if (atomic_load_explicit(&task->cancelled,memory_order_acquire)) return true;
@@ -1076,19 +1082,50 @@ static bool k_task_cancelled(void) {
 static void k_task_cancel(KTask *task) {
     if (!task || task->awaited) k_fatal("Cannot cancel an awaited task");
     atomic_store_explicit(&task->cancelled,true,memory_order_release);
+    void (*wake)(void) = atomic_load(&k_task_on_cancel);
+    if (wake) wake();
 }
 static void *k_task_entry(void *argument) {
     KTask *task = argument;
     void *overflow_stack = k_overflow_stack_install();
     k_current_task = task;
-    task->error = task->run(task->environment);
+    task->error = task->run(task->environment,false);
     atomic_store_explicit(&task->finished,true,memory_order_release);
     k_current_task = NULL;
     k_overflow_stack_remove(overflow_stack);
     return NULL;
 }
-static KTask *k_tasks_start_result(KTaskScope *scope, KError (*run)(void *), void *environment,
+static void k_task_join(KTask *task) {
+    if (!task->joined) {
+        k_pthread_check(pthread_join(task->thread,NULL));
+        task->joined = true;
+    }
+}
+static void k_tasks_keep_error(KTaskScope *scope, uint64_t order, KError *error) {
+    if (!error->type) return;
+    if (scope->error.type && scope->error_order <= order) { k_error_drop(error); return; }
+    k_error_drop(&scope->error);
+    scope->error = k_error_take(error);
+    scope->error_order = order;
+}
+/* Frees finished tasks that nobody holds a handle to, looking at `count` tasks from where the last
+   sweep stopped. Each start looks at more tasks than it adds, so a scope that never ends keeps
+   memory for the tasks that run and not for each task that ever ran. */
+static void k_tasks_sweep(KTaskScope *scope, size_t count) {
+    for (; count; --count) {
+        KTask *previous = scope->swept, *task = previous ? previous->next : scope->head;
+        if (!task) { scope->swept = NULL; return; }
+        if (task->discard || !atomic_load_explicit(&task->finished,memory_order_acquire)) { scope->swept = task; continue; }
+        k_task_join(task);
+        k_tasks_keep_error(scope,task->order,&task->error);
+        if (previous) previous->next = task->next; else scope->head = task->next;
+        if (scope->tail == task) scope->tail = previous;
+        free(task);
+    }
+}
+static KTask *k_tasks_start_result(KTaskScope *scope, KError (*run)(void *, bool), void *environment,
                                   void *result, KError (*discard)(void *, bool)) {
+    k_tasks_sweep(scope,3);
     KTask *task = calloc(1,sizeof *task);
     if (!task) k_fatal("Out of memory");
     task->parent = k_current_task;
@@ -1096,21 +1133,27 @@ static KTask *k_tasks_start_result(KTaskScope *scope, KError (*run)(void *), voi
     task->environment = environment;
     task->result = result;
     task->discard = discard;
+    task->order = scope->started++;
     atomic_init(&task->cancelled,false);
     atomic_init(&task->finished,false);
-    if (pthread_create(&task->thread,NULL,k_task_entry,task)) k_fatal("Cannot start task");
+    if (pthread_create(&task->thread,NULL,k_task_entry,task)) {
+        /* Finished tasks still count as threads until they are joined. */
+        scope->swept = NULL;
+        k_tasks_sweep(scope,SIZE_MAX);
+        if (pthread_create(&task->thread,NULL,k_task_entry,task)) {
+            if (discard) k_fatal("Cannot start a task: the system allows no more threads");
+            KError error = run(environment,true);
+            k_tasks_keep_error(scope,task->order,&error);
+            free(task);
+            return NULL;
+        }
+    }
     if (scope->tail) scope->tail->next = task; else scope->head = task;
     scope->tail = task;
     return task;
 }
-static void k_tasks_start(KTaskScope *scope, KError (*run)(void *), void *environment) {
+static void k_tasks_start(KTaskScope *scope, KError (*run)(void *, bool), void *environment) {
     (void)k_tasks_start_result(scope,run,environment,NULL,NULL);
-}
-static void k_task_join(KTask *task) {
-    if (!task->joined) {
-        k_pthread_check(pthread_join(task->thread,NULL));
-        task->joined = true;
-    }
 }
 static void *k_task_await(KTask *task) {
     if (!task || task->awaited || !task->discard) k_fatal("A task can be awaited only once");
@@ -1121,25 +1164,24 @@ static void *k_task_await(KTask *task) {
 static void k_tasks_cancel_all(KTaskScope *scope) {
     for (KTask *task = scope->head; task; task = task->next)
         atomic_store_explicit(&task->cancelled,true,memory_order_release);
+    void (*wake)(void) = atomic_load(&k_task_on_cancel);
+    if (wake && scope->head) wake();
 }
 static KError k_tasks_join(KTaskScope *scope) {
-    KError error = {0};
     KTask *task = scope->head;
-    scope->head = scope->tail = NULL;
+    scope->head = scope->tail = scope->swept = NULL;
     while (task) {
         KTask *next = task->next;
         k_task_join(task);
-        if (!error.type) error = k_error_take(&task->error);
-        k_error_drop(&task->error);
+        k_tasks_keep_error(scope,task->order,&task->error);
         if (task->discard) {
             KError discarded = task->discard(task->result,task->awaited);
-            if (!error.type) error = k_error_take(&discarded);
-            k_error_drop(&discarded);
+            k_tasks_keep_error(scope,task->order,&discarded);
         }
         free(task);
         task = next;
     }
-    return error;
+    return k_error_take(&scope->error);
 }
 static void k_tasks_drop(KTaskScope *scope) {
     k_tasks_cancel_all(scope);

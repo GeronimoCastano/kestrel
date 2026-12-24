@@ -1,0 +1,264 @@
+//! std.sql: SQLite in memory and in temporary files, and PostgreSQL when
+//! KESTREL_TEST_POSTGRES holds the address of a database these tests may change.
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn run_in(folder: &Path, source: &str) -> Output {
+    let file = folder.join("main.kes");
+    std::fs::write(&file, source).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .arg("run")
+        .arg(&file)
+        .current_dir(folder)
+        .output()
+        .unwrap()
+}
+
+/// The standard output of a program that must succeed.
+fn stdout(source: &str) -> String {
+    let folder = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    text(run_in(folder.path(), source))
+}
+
+fn text(output: Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    // A library that writes its own notices would show them to an app's users.
+    assert!(stderr.is_empty(), "{stderr}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .replace("\r\n", "\n")
+}
+
+/// What both databases must do alike. ADDRESS is replaced.
+const SHARED: &str = r#"
+import std.sql
+
+function addOne(db : Database) : void or Error with Effects {
+    let _ := db.transaction(tx => tx.execute("UPDATE jobs SET cents = cents + ?", [Integer(1)]))?
+}
+
+function start() : void or Error with Effects {
+    let db := sql.connect("ADDRESS", connections = 4, timeoutMs = 20000)?
+    db.execute("DROP TABLE IF EXISTS jobs; DROP TABLE IF EXISTS kestrel_schema")?
+    let steps := [
+        "CREATE TABLE jobs (id BIGINT PRIMARY KEY, name TEXT, cents BIGINT, w DOUBLE PRECISION, ok BOOLEAN)",
+        "ALTER TABLE jobs ADD COLUMN note TEXT",
+    ]
+    print(db.migrate(steps[0:1])?)
+    print(db.migrate(steps)?)
+    print(db.migrate(steps)?)
+    match db.migrate(steps[0:1]) { Error(_) => print("newer"), n => print(n) }
+    print(db.execute(
+        "INSERT INTO jobs (id, name, cents, w, ok) VALUES (?, ?, ?, ?, ?)",
+        [Integer(1), SqlValue.Text("O'Neil'); DROP TABLE jobs; -- ? Zoë"), Integer(9007199254740993), Real(0.1), Boolean(true)],
+    )?)
+    let row := db.query("SELECT *, 'a?b' AS q /* ? */ FROM jobs WHERE id = ? -- why?", [Integer(1)])?[0]
+    print(row.text("name")?)
+    print(row.int("cents")?)
+    print(row.real("w")? == 0.1)
+    print(row.bool("ok")?)
+    print(row.get("note")?)
+    print(row.text("q")?)
+    match row.text("note") { Error(_) => print("NULL refused"), value => print(value) }
+    match row.int("name") { Error(_) => print("not a number"), value => print(value) }
+    match row.get("absent") { Error(_) => print("no column"), value => print(value) }
+    print(db.query("SELECT id FROM jobs WHERE id = ?", [Integer(7)])?.length())
+
+    // The second statement fails, so the first one must not stay.
+    let refused := db.transaction(tx => {
+        tx.execute("UPDATE jobs SET cents = ?", [Integer(5)])?
+        tx.execute("INSERT INTO jobs (id) VALUES (?)", [Integer(1)])
+    })
+    match refused { Error(_) => print("rolled back"), n => print(n) }
+    print(db.query("SELECT cents FROM jobs")?[0].int("cents")?)
+    let nested := db.transaction(tx => tx.transaction(again => again.execute("DELETE FROM jobs")))
+    match nested { Error(_) => print("no nesting"), n => print(n) }
+
+    // A refused commit must not leave its transaction open for the changes that follow.
+    db.execute("DROP TABLE IF EXISTS owned; DROP TABLE IF EXISTS owners")?
+    db.execute("CREATE TABLE owners (id BIGINT PRIMARY KEY); CREATE TABLE owned (id BIGINT REFERENCES owners (id) DEFERRABLE INITIALLY DEFERRED)")?
+    let late := db.transaction(tx => tx.execute("INSERT INTO owned VALUES (9)"))
+    match late { Error(_) => print("commit refused"), n => print(n) }
+    print(db.transaction(tx => tx.execute("INSERT INTO owners VALUES (1)"))?)
+    print(db.query("SELECT id FROM owned")?.length())
+    db.execute("DROP TABLE owned; DROP TABLE owners")?
+
+    db.execute("UPDATE jobs SET cents = 0")?
+    scope {
+        for (i in 0..40) {
+            spawn addOne(db)
+        }
+    }?
+    print(db.query("SELECT cents FROM jobs")?[0].int("cents")?)
+    db.execute("DROP TABLE jobs")?
+    db.close()
+    match db.query("SELECT 1") { Error(_) => print("closed"), _ => print("open") }
+}
+start()?
+"#;
+
+const SHARED_OUTPUT: &str = "1\n2\n2\nnewer\n1\nO'Neil'); DROP TABLE jobs; -- ? Zoë\n9007199254740993\ntrue\ntrue\nNone\na?b\nNULL refused\nnot a number\nno column\n0\nrolled back\n9007199254740993\nno nesting\ncommit refused\n1\n0\n40\nclosed\n";
+
+#[test]
+fn sqlite_runs_the_shared_program() {
+    assert_eq!(
+        stdout(&SHARED.replace("ADDRESS", "sqlite::memory:")),
+        SHARED_OUTPUT
+    );
+}
+
+#[test]
+fn postgres_runs_the_shared_program() {
+    let Ok(address) = std::env::var("KESTREL_TEST_POSTGRES") else {
+        eprintln!("skipped: KESTREL_TEST_POSTGRES is not set");
+        return;
+    };
+    assert_eq!(stdout(&SHARED.replace("ADDRESS", &address)), SHARED_OUTPUT);
+}
+
+#[test]
+fn postgres_copies_that_start_together_run_each_step_once() {
+    let Ok(address) = std::env::var("KESTREL_TEST_POSTGRES") else {
+        eprintln!("skipped: KESTREL_TEST_POSTGRES is not set");
+        return;
+    };
+    // A schema of its own, since another test uses the same tables at the same time.
+    let source = r#"
+import std.sql
+
+function start(db : Database) : void or Error with Effects {
+    let _ := db.migrate(["CREATE TABLE race (id BIGINT)", "INSERT INTO race VALUES (1)"])?
+}
+
+let db := sql.connect("ADDRESS?options=-csearch_path%3Dkestrel_race", connections = 8)?
+db.execute("DROP SCHEMA IF EXISTS kestrel_race CASCADE; CREATE SCHEMA kestrel_race")?
+for (_ in 0..10) {
+    db.execute("DROP TABLE IF EXISTS race; DROP TABLE IF EXISTS kestrel_schema")?
+    scope {
+        for (_i in 0..8) { spawn start(db) }
+    }?
+    if db.query("SELECT id FROM race")?.length() != 1 { print("a step ran twice") }
+}
+db.execute("DROP SCHEMA kestrel_race CASCADE")?
+print("done")
+"#
+    .replace("ADDRESS", &address);
+    assert_eq!(stdout(&source), "done\n");
+}
+
+#[test]
+fn postgres_replaces_a_broken_connection_and_keeps_bytes() {
+    let Ok(address) = std::env::var("KESTREL_TEST_POSTGRES") else {
+        eprintln!("skipped: KESTREL_TEST_POSTGRES is not set");
+        return;
+    };
+    let source = r#"
+import std.sql
+
+function start() : void or Error with Effects {
+    let db := sql.connect("ADDRESS", connections = 1)?
+    let other := sql.connect("ADDRESS", connections = 1)?
+    let pid := db.query("SELECT pg_backend_pid() AS pid")?[0].int("pid")?
+    other.query("SELECT pg_terminate_backend(?::int)", [Integer(pid)])?
+    // The server closes the connection a moment later.
+    other.query("SELECT pg_sleep(0.3)")?
+    print(db.query("SELECT 7 AS n")?[0].int("n")?)
+    print(db.query("SELECT ?::bytea AS raw", [Blob(Bytes([0, 255, 92])?)])?[0].bytes("raw")?.toHex())
+    print(db.query("SELECT E'it\\'s ?' AS a, E'a''b\\'c ?' AS e, $tag$ ? $tag$ AS b, '[1]'::jsonb ?? '1' AS c, ? AS d", [SqlValue.Text("x")])?[0].text("d")?)
+    // A transaction left open by hand must not reach the next caller.
+    db.execute("BEGIN")?
+    print(db.query("SELECT now() = statement_timestamp() AS fresh")?[0].bool("fresh")?)
+}
+start()?
+"#;
+    assert_eq!(
+        stdout(&source.replace("ADDRESS", &address)),
+        "7\n00ff5c\nx\ntrue\n"
+    );
+}
+
+#[test]
+fn a_sqlite_file_keeps_its_rows_and_its_version() {
+    let folder = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let source = r#"
+import std.sql
+
+function start() : void or Error with Effects {
+    let db := sql.connect("sqlite:shop.db")?
+    db.migrate(["CREATE TABLE seen (id INTEGER PRIMARY KEY, raw BLOB)"])?
+    db.execute("INSERT INTO seen (raw) VALUES (?)", [Blob(Bytes([0, 1, 255])?)])?
+    let rows := db.query("SELECT id, raw FROM seen ORDER BY id")?
+    print(rows.length())
+    print(rows[0].bytes("raw")?.toHex())
+}
+start()?
+"#;
+    assert_eq!(text(run_in(folder.path(), source)), "1\n0001ff\n");
+    assert_eq!(text(run_in(folder.path(), source)), "2\n0001ff\n");
+}
+
+#[test]
+fn a_failed_migration_step_changes_nothing() {
+    let source = r#"
+import std.sql
+
+function start() : void or Error with Effects {
+    let db := sql.connect("sqlite::memory:")?
+    let broken := db.migrate(["CREATE TABLE a (n INTEGER)", "CREATE TABLE b (n INTEGER); CREATE TABLE a (n INTEGER)"])
+    match broken { Error(_) => print("stopped"), n => print(n) }
+    for (row in db.query("SELECT name FROM sqlite_master")?) { print(row.text("name")?) }
+    print(db.migrate(["CREATE TABLE a (n INTEGER)", "CREATE TABLE c (n INTEGER)"])?)
+}
+start()?
+"#;
+    assert_eq!(stdout(source), "stopped\na\n2\n");
+}
+
+#[test]
+fn wrong_use_is_an_error_and_runs_nothing() {
+    let source = r#"
+import std.sql
+
+function refusal(result : Int or Error) : void with Effects = match result {
+    Error(e) => print(e),
+    n => print(f"ran {n}"),
+}
+
+function start() : void or Error with Effects {
+    match sql.connect("mysql://root:secret@host/db") { Error(e) => print(e), _ => print("opened") }
+    match sql.connect("sqlite:") { Error(e) => print(e), _ => print("opened") }
+    match sql.connect("sqlite::memory:", connections = 0) { Error(e) => print(e), _ => print("opened") }
+    let db := sql.connect("sqlite::memory:")?
+    db.execute("CREATE TABLE t (n INTEGER)")?
+    refusal(db.execute("INSERT INTO t VALUES (?)"))
+    refusal(db.execute("INSERT INTO t VALUES (?)", [Integer(1), Integer(2)]))
+    refusal(db.execute("INSERT INTO t VALUES (?); DELETE FROM t", [Integer(1)]))
+    refusal(db.execute("INSERT INTO t VALUES (?)", [Real(0.0 / 0.0)]))
+    refusal(db.execute("INSERT INTO t VALUES (?)", [SqlValue.Text("a\u0000b")]))
+    print(db.query("SELECT count(*) AS n FROM t")?[0].int("n")?)
+}
+start()?
+"#;
+    let output = stdout(source);
+    assert!(!output.contains("secret"), "{output}");
+    assert!(!output.contains("ran "), "{output}");
+    assert!(!output.contains("opened"), "{output}");
+    assert!(output.ends_with("\n0\n"), "{output}");
+}
+
+#[test]
+fn a_program_without_std_sql_carries_no_database_code() {
+    let folder = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let (file, emitted) = (folder.path().join("main.kes"), folder.path().join("main.c"));
+    std::fs::write(&file, "print(1)\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["build", "--emit-c"])
+        .arg(&emitted)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let c = std::fs::read_to_string(&emitted).unwrap();
+    assert!(!c.contains("k_sql_") && !c.contains("sqlite"));
+}

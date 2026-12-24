@@ -550,7 +550,8 @@ function topLevelBrace(text) {
 function comprehensionType(item, model, scope, depth) {
   const loop = /^([\s\S]+?)\s+for\s+([A-Za-z_]\w*)\s+in\s+([\s\S]+?)(?:\s+if\s+[\s\S]+)?$/.exec(item);
   if (!loop || !balanced(loop[1]) || !balanced(loop[3])) return null;
-  const element = elementType(infer(loop[3], model, scope, depth));
+  const items = infer(loop[3], model, scope, depth);
+  const element = elementType(items) || cursorType(items, model);
   if (!element) return '';
   return infer(loop[1], model, new Map(scope || []).set(loop[2], element), depth);
 }
@@ -1387,7 +1388,11 @@ function callResult(name, args, model, scope, depth) {
     args, model, scope, depth,
     parameter => parameter.type
   );
-  if (!candidate) return '';
+  if (!candidate) {
+    // A standard library record without type arguments, such as http.Response.
+    const record = builtins.named(name).find(item => item.type && item.fields && builtins.available(item, model));
+    return record && !record.signature.includes('[') ? name : '';
+  }
   const result = finish(candidate, bindArguments(candidate, {}, args, model, scope, depth));
   if (result) return result;
   // If the matching overload cannot fix its generics, try the other entries in
@@ -1912,6 +1917,14 @@ function elementType(type) {
   return ITERABLE_TYPES.includes(baseName(type)) && args.length === 1 ? args[0] : '';
 }
 
+// The element type of a type of the program or of a library that has Iterable: what the
+// cursor from its `items` gives.
+function cursorType(type, model) {
+  if (!type || ITERABLE_TYPES.includes(baseName(type))) return '';
+  const next = infer('value.items().next()', model, new Map([['value', type]]));
+  return baseName(next) === 'Option' ? typeArguments(next)[0] : '';
+}
+
 // The names visible at an offset: the enclosing function's parameters, and `this` in a method.
 function scopeAt(model, offset, scope) {
   const local = new Map(scope);
@@ -1982,7 +1995,8 @@ function inferredBindings(text, model, until = Infinity) {
     let inferred = '';
     if (!binding.annotation) {
       if (binding.kind === 'loop') {
-        const element = elementType(infer(binding.text, model, local));
+        const iterable = infer(binding.text, model, local);
+        const element = elementType(iterable) || cursorType(iterable, model);
         inferred = binding.component === undefined ? element : tupleParts(element)[binding.component] || '';
       } else {
         const end = expressionEnd(clean, code, binding.rhsStart);

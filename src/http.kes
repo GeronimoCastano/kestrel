@@ -12,13 +12,50 @@
 // A 404 or a 500 is a normal Response. An Error means that no reply arrived: a bad
 // URL, a host that does not resolve, a refused connection, a TLS failure, a timeout,
 // a body over maxBytes, a cancelled task, or a body that is not UTF-8 text.
+//
+// `http.serve(8080, answer)` is the other side: it answers requests with a function. A `Live`
+// is a connection that stays open, for messages in both directions.
 
+import std.encoding
 import std.http.rt as rt
+import std.io
 
 // A reply. `headers` holds the response header lines, one `Name: value` per line,
 // joined by LF; `header` reads them without regard to case. A task returns this
 // record, so its fields are only numbers and text.
-public record Response(status : Int, body : String, headers : String)
+public record Response(status : Int, body : String, headers : String = "") {
+    // The same reply with one more header. Use it for a value that comes from a visitor: a line
+    // break in `value` is an Error here, and inside `headers` it would start another header.
+    public function withHeader(name : String, value : String) : Response or Error {
+        let line := headerLine(name, value)?
+        return Response(this.status, this.body, joinLines(this.headers, line))
+    }
+
+    // The same reply for a handler that returns BytesResponse.
+    public function toBytes() : BytesResponse or Error {
+        let headers := if headerIn(this.headers, "content-type").isSome() {
+            this.headers
+        } else {
+            joinLines(this.headers, "Content-Type: text/plain; charset=utf-8")
+        }
+        return BytesResponse(this.status, Bytes(this.body.bytes().toList())?, headers)
+    }
+}
+
+function joinLines(headers : String, line : String) : String =
+    if headers.isEmpty() then line else headers + "\n" + line
+
+function headerLine(name : String, value : String) : String or Error {
+    if !isToken(name) {
+        return Error(f"std.http: the header name {name} is not a valid token")
+    }
+    if hasControl(value) {
+        return Error(
+            f"std.http: the value of header {name} has a line break or a control character",
+        )
+    }
+    return name + ": " + value
+}
 
 // Whether a character may appear in a header name or a method: a printable ASCII
 // character that is not one of the separators of RFC 9110.
@@ -150,7 +187,12 @@ public function get(
 ) : Response or Error with Effects = request("GET", url, "", headers, timeoutMs, maxBytes)
 
 // The reply to `getBytes`: like Response, with a body that can hold any data.
-public record BytesResponse(status : Int, body : Bytes, headers : String)
+public record BytesResponse(status : Int, body : Bytes, headers : String = "") {
+    public function withHeader(name : String, value : String) : BytesResponse or Error {
+        let line := headerLine(name, value)?
+        return BytesResponse(this.status, this.body, joinLines(this.headers, line))
+    }
+}
 
 // A GET request whose reply can be any data, such as an image or an archive.
 public function getBytes(
@@ -200,4 +242,423 @@ function headerIn(lines : String, name : String) : Option[String] {
         }
     }
     return None
+}
+
+// A request that a visitor sent to `serve`. `path` starts with / and stays percent-encoded, so
+// a %2F inside a part cannot pass for a separator. `query` is the text after the ?. `address`
+// is the visitor's, or the proxy's when one stands in front.
+public record Request(
+    method : String,
+    path : String,
+    query : String = "",
+    headers : String = "",
+    body : Bytes = "".bytes(),
+    address : String = "",
+) {
+    // The body as text. A body that is not UTF-8 is an Error.
+    public function text() : String or Error = this.body.decodeUtf8()
+
+    public function header(name : String) : Option[String] = headerIn(this.headers, name)
+
+    // A value from the address: `param("page")` reads 2 from /orders?page=2.
+    public function param(name : String) : Option[String] = field(this.query, name)
+
+    // A value from a submitted form (application/x-www-form-urlencoded).
+    public function form(name : String) : Option[String] =
+        match this.text() { Error(_) => None, text => field(text, name) }
+
+    public function cookie(name : String) : Option[String] {
+        for (part in (this.header("cookie") ?? "").split(";")) {
+            let pair := part.trim()
+            if pair.startsWith(name + "=") {
+                return Some(pair.slice(name.length() + 1, pair.length()))
+            }
+        }
+        return None
+    }
+}
+
+// The first value of `name` in `a=1&b=2`. A value with a broken escape counts as absent.
+function field(text : String, name : String) : Option[String] {
+    for (part in text.split("&")) {
+        let at := part.index("=") ?? part.length()
+        if decodeField(part.slice(0, at)) == Some(name) {
+            return if at == part.length() then Some("")
+                else decodeField(part.slice(at + 1, part.length()))
+        }
+    }
+    return None
+}
+
+function decodeField(text : String) : Option[String] =
+    match encoding.percentDecode(text.replace("+", " "),) { Error(_) => None, value => Some(value) }
+
+// Answers requests with `answer` until the program gets a stop signal (Ctrl+C, or SIGTERM from
+// a host). Then it takes no new visitors, finishes the requests that have started and returns.
+//
+// `workers` handlers run at once. Waiting visitors take no worker. An Error from `answer` goes
+// to standard error and the visitor gets a plain 500. A runtime stop, such as an index out of
+// range, ends the process: with `processes` above 1, the others keep serving and a new process
+// takes its place.
+public function serve(
+    port : Int,
+    answer : Request -> Response or Error with Effects,
+    host : String = "127.0.0.1",
+    processes : Int = 1,
+    workers : Int = 64,
+    maxBytes : Int = 1048576,
+    timeoutMs : Int = 30000,
+) : void or Error with Effects =
+    run(
+        port,
+        server => work(server, answer),
+        unused,
+        host,
+        processes,
+        workers,
+        maxBytes,
+        timeoutMs,
+        0,
+        [],
+    )
+
+// The same server for a handler whose replies can hold any data, such as images.
+public function serve(
+    port : Int,
+    answer : Request -> BytesResponse or Error with Effects,
+    host : String = "127.0.0.1",
+    processes : Int = 1,
+    workers : Int = 64,
+    maxBytes : Int = 1048576,
+    timeoutMs : Int = 30000,
+) : void or Error with Effects =
+    run(
+        port,
+        server => workBytes(server, answer),
+        unused,
+        host,
+        processes,
+        workers,
+        maxBytes,
+        timeoutMs,
+        0,
+        [],
+    )
+
+// The same server with live connections. A request that asks for one (a WebSocket) goes to `live`,
+// which has a task of its own for as long as the connection lasts. When `live` returns, the
+// connection closes. Look at `live.request` for the address, the headers and the cookies.
+//
+// At most `lives` connections are open at once, and the next visitor gets a 503. A browser sends
+// a visitor's cookies from any page that opens a connection, so only pages from this server's own
+// address may do so. `origins` names others, as "https://www.example.com".
+public function serve(
+    port : Int,
+    answer : Request -> Response or Error with Effects,
+    live : Live -> void or Error with Effects,
+    host : String = "127.0.0.1",
+    processes : Int = 1,
+    workers : Int = 64,
+    maxBytes : Int = 1048576,
+    timeoutMs : Int = 30000,
+    lives : Int = 1000,
+    origins : List[String] = [],
+) : void or Error with Effects =
+    run(
+        port,
+        server => work(server, answer),
+        live,
+        host,
+        processes,
+        workers,
+        maxBytes,
+        timeoutMs,
+        lives,
+        origins,
+    )
+
+// Live connections, with replies that can hold any data.
+public function serve(
+    port : Int,
+    answer : Request -> BytesResponse or Error with Effects,
+    live : Live -> void or Error with Effects,
+    host : String = "127.0.0.1",
+    processes : Int = 1,
+    workers : Int = 64,
+    maxBytes : Int = 1048576,
+    timeoutMs : Int = 30000,
+    lives : Int = 1000,
+    origins : List[String] = [],
+) : void or Error with Effects =
+    run(
+        port,
+        server => workBytes(server, answer),
+        live,
+        host,
+        processes,
+        workers,
+        maxBytes,
+        timeoutMs,
+        lives,
+        origins,
+    )
+
+function unused(live : Live) : void or Error with Effects {
+    return
+}
+
+// `lives` is 0 for a server without live connections.
+function run(
+    port : Int,
+    work : Int -> void with Effects,
+    live : Live -> void or Error with Effects,
+    host : String,
+    processes : Int,
+    workers : Int,
+    maxBytes : Int,
+    timeoutMs : Int,
+    lives : Int,
+    origins : List[String],
+) : void or Error with Effects {
+    checkServer(port, processes, workers, maxBytes, timeoutMs)?
+    if lives < 0 || lives > 4000 {
+        return Error(f"std.http: lives must be from 1 to 4000, not {lives}")
+    }
+    for (origin in origins) {
+        if !origin.startsWith("http://") && !origin.startsWith("https://") || origin.endsWith("/") {
+            return Error(f"std.http: write an origin as https://www.example.com, not {origin}")
+        }
+    }
+    if processes > 1 && !rt.isCopy(port) {
+        rt.supervise(host, port, processes, timeoutMs)?
+        return
+    }
+    let server := rt.listen(host, port, maxBytes, timeoutMs)?
+    if lives > 0 {
+        rt.allowLive(server, lives, origins.join("\n"))
+    }
+    scope {
+        for (_ in 0..workers) {
+            spawn begin(server, work)
+        }
+        if lives > 0 {
+            spawn welcome(server, live)
+        }
+        rt.run(server)
+    }
+    rt.close(server)
+}
+
+function begin(server : Int, work : Int -> void with Effects) : void with Effects {
+    work(server)
+}
+
+function checkServer(
+    port : Int,
+    processes : Int,
+    workers : Int,
+    maxBytes : Int,
+    timeoutMs : Int,
+) : void or Error {
+    checkLimits(timeoutMs, maxBytes)?
+    if port < 1 || port > 65535 {
+        return Error(f"std.http: the port must be from 1 to 65535, not {port}")
+    }
+    if processes < 1 || processes > 256 {
+        return Error(f"std.http: processes must be from 1 to 256, not {processes}")
+    }
+    if workers < 1 || workers > 2000 {
+        return Error(f"std.http: workers must be from 1 to 2000, not {workers}")
+    }
+    return
+}
+
+function received(
+    method : String,
+    target : String,
+    headers : String,
+    body : Bytes,
+    address : String,
+) : Request {
+    let at := target.index("?") ?? target.length()
+    let query := if at == target.length() then "" else target.slice(at + 1, target.length())
+    return Request(method, target.slice(0, at), query, headers, body, address)
+}
+
+function work(server : Int, answer : Request -> Response or Error with Effects) : void with Effects {
+    while true {
+        let (connection, method, target, headers, body, address) := rt.next(server)
+        if connection == 0 {
+            return
+        }
+        let request := received(method, target, headers, body, address)
+        let problem := match answer(request) {
+            Error(e) => {
+                let _ := rt.reply(server, connection, 500, "", "Internal Server Error")
+                f"{e}"
+            },
+            reply => rt.reply(server, connection, reply.status, reply.headers, reply.body),
+        }
+        report(request, problem)
+    }
+}
+
+function workBytes(
+    server : Int,
+    answer : Request -> BytesResponse or Error with Effects,
+) : void with Effects {
+    while true {
+        let (connection, method, target, headers, body, address) := rt.next(server)
+        if connection == 0 {
+            return
+        }
+        let request := received(method, target, headers, body, address)
+        let problem := match answer(request) {
+            Error(e) => {
+                let _ := rt.reply(server, connection, 500, "", "Internal Server Error")
+                f"{e}"
+            },
+            reply => rt.replyBytes(server, connection, reply.status, reply.headers, reply.body),
+        }
+        report(request, problem)
+    }
+}
+
+// The query can hold a secret, so the message leaves it out.
+function report(request : Request, problem : String) : void with Effects {
+    if !problem.isEmpty() {
+        io.eprint(f"std.http: {request.method} {request.path}: {problem}")
+    }
+}
+
+// Starts one task for each live connection, and uses a task again when its visitor has left.
+function welcome(server : Int, live : Live -> void or Error with Effects) : void with Effects {
+    match attempt(server, live) {
+        Error(e) => { io.eprint(f"std.http: {e}") },
+        _ => {},
+    }
+}
+
+function attempt(
+    server : Int,
+    live : Live -> void or Error with Effects,
+) : void or Error with Effects {
+    scope {
+        while rt.needLive(server) {
+            spawn accompany(server, live)
+        }
+    }?
+}
+
+function accompany(
+    server : Int,
+    live : Live -> void or Error with Effects,
+) : void or Error with Effects {
+    while true {
+        let (id, target, headers, address) := rt.nextLive(server)
+        if id == 0 {
+            return
+        }
+        let request := received("GET", target, headers, "".bytes(), address)
+        let problem := match live(Live(id, request)) { Error(e) => f"{e}", _ => "" }
+        rt.leave(server, id, !problem.isEmpty())
+        report(request, problem)
+    }
+}
+
+// A live connection: both sides send messages whenever they like, until one closes it. Chat,
+// games and shared documents need one. `http.serve` gives it to its `live` handler, and
+// `http.connect` opens one to another server.
+//
+//     function room(live : Live) : void or Error with Effects {
+//         for (message in live) {
+//             live.send("you said " + message)?
+//         }
+//     }
+//
+// Every task can use the same value at the same time, so a list of them is a chat room.
+// `request` is the request that opened the connection.
+public record Live(id : Int, request : Request) {
+    has Iterable
+
+    // Queues a text message and returns at once. An Error means that the connection is closed.
+    // It also closes when the other side reads so slowly that 16 MB wait for it (or 16 messages of
+    // `maxBytes`, when that is more).
+    public function send(text : String) : void or Error with Effects {
+        let _ := rt.send(this.id, text)?
+        return
+    }
+
+    // A message with any data.
+    public function send(data : Bytes) : void or Error with Effects {
+        let _ := rt.sendBytes(this.id, data)?
+        return
+    }
+
+    // Waits for the next message. None means that the connection has ended. A message with data
+    // that is not text closes the connection: read those with `receiveBytes`.
+    public function receive() : Option[String] with Effects {
+        let (came, message) := rt.receive(this.id)
+        return if came then Some(message) else None
+    }
+
+    // Waits for the next message of either kind, as bytes.
+    public function receiveBytes() : Option[Bytes] with Effects {
+        let (came, message) := rt.receiveBytes(this.id)
+        return if came then Some(message) else None
+    }
+
+    // Closes the connection. Messages sent before it still leave. A reason tells the other side
+    // that this was not the usual end, as in `live.close("Sign in first")`.
+    public function close(reason : String = "") : void with Effects {
+        rt.closeLive(this.id, if reason.isEmpty() then 1000 else 1008, reason)
+    }
+
+    // Why the connection ended, when it was not closed in the usual way: it was lost, or the
+    // other side gave a reason.
+    public function problem() : Option[String] with Effects {
+        let text := rt.problem(this.id)
+        return if text.isEmpty() then None else Some(text)
+    }
+
+    // The messages, for a `for` loop.
+    public function items() : LiveMessages = LiveMessages(this)
+}
+
+// The text messages of a live connection, one after another.
+public class LiveMessages {
+    has Iterator
+
+    final live : Live
+
+    new(live : Live) {
+        this.live = live
+    }
+
+    public mut function next() : Option[String] with Effects = this.live.receive()
+}
+
+// Opens a live connection to a server, such as `wss://example.org/rooms/7`. `maxBytes` limits
+// one message. Close it when you are done.
+public function connect(
+    url : String,
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 1048576,
+) : Live or Error with Effects {
+    let lower := url.toLower()
+    if !["ws://", "wss://", "http://", "https://"].any(scheme => lower.startsWith(scheme)) {
+        return Error("std.http: the URL of a live connection must start with ws:// or wss://")
+    }
+    checkLimits(timeoutMs, maxBytes)?
+    for (name in headers.keys()) {
+        let lowerName := name.toLower()
+        if lowerName.startsWith("sec-websocket-") ||
+            ["host", "upgrade", "connection"].contains(lowerName) {
+                return Error(f"std.http: connect writes the header {name} itself")
+            }
+    }
+    let block := headerBlock(headers)?
+    let id := rt.connect(url, block, timeoutMs, maxBytes)?
+    return Live(id, Request("GET", url, "", block))
 }

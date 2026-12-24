@@ -2699,6 +2699,23 @@ pub fn emit_c(program: &Program) -> Result<String, String> {
     emit(program, false)
 }
 
+/// picohttpparser as one piece of C, for the server in std.http. Its functions get names of
+/// their own, so a program can also link another copy.
+fn http_parser() -> String {
+    let mut text = String::new();
+    for name in [
+        "phr_parse_request",
+        "phr_parse_response",
+        "phr_parse_headers",
+        "phr_decode_chunked",
+        "phr_decode_chunked_is_in_data",
+    ] {
+        writeln!(text, "#define {name} k_{name}").unwrap();
+    }
+    let header = include_str!("picohttpparser.h");
+    text + &include_str!("picohttpparser.c").replace("#include \"picohttpparser.h\"\n", header)
+}
+
 fn emit(program: &Program, session: bool) -> Result<String, String> {
     let trace = (program.trace && !session).then(|| trace::Analysis::new(program));
     let python = !program.python_sites.is_empty();
@@ -2744,6 +2761,18 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         // no reference to libcurl or WinHTTP.
         if program.http_runtime {
             output.push_str(include_str!("http_runtime.c"));
+            output.push_str(include_str!("live_runtime.c"));
+            output.push_str(&http_parser());
+            output.push_str(include_str!("http_server_runtime.c"));
+        }
+        if program.sql_runtime {
+            if program.c_libraries.iter().any(|name| name == "sqlite3") {
+                output.push_str("#define K_SQLITE_LINKED\n");
+            }
+            output.push_str(include_str!("sql_runtime.c"));
+        }
+        if program.redis_runtime {
+            output.push_str(include_str!("redis_runtime.c"));
         }
     }
     for header in &program.c_headers {
@@ -2917,7 +2946,7 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         output.push_str("    k_trace_start();\n");
     }
     output.push_str(
-        "    k_platform_start();\n    k_platform_args(&argc, &argv);\n    k_overflow_guard();\n    k_program_path = argc > 0 ? argv[0] : \"\";\n",
+        "    k_platform_start();\n    k_platform_args(&argc, &argv);\n    k_overflow_guard();\n    k_program_path = argc > 0 ? argv[0] : \"\";\n    k_program_arguments = argv;\n",
     );
     // A test program's first argument selects the test; script arguments follow it.
     let first_argument = if program.tests {
@@ -3030,7 +3059,7 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 )
                 .unwrap();
             }
-            writeln!(output,"}} KTaskEnv_{id};\nstatic KError k_task_run_{id}(void *payload) {{\n    KTaskEnv_{id} *environment = payload;").unwrap();
+            writeln!(output,"}} KTaskEnv_{id};\nstatic KError k_task_run_{id}(void *payload, bool refused) {{\n    KTaskEnv_{id} *environment = payload;").unwrap();
             if program.trace {
                 writeln!(
                     output,
@@ -3080,6 +3109,13 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 writeln!(output, "    void *completion = environment->result;").unwrap();
             }
             writeln!(output, "    free(environment);").unwrap();
+            let owned = function
+                .locals
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.owned)
+                .map(|(id, _)| Slot { id, global: false })
+                .collect::<Vec<_>>();
             let call = match call {
                 Rhs::Call(target, args) => Rhs::Call(
                     *target,
@@ -3121,6 +3157,28 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 sites: String::new(),
                 site_count: 0,
             };
+            // A task with a handle has a result that somebody awaits, so the runtime stops
+            // instead of refusing it.
+            if handle.is_none() {
+                writeln!(output, "    if (refused) {{").unwrap();
+                emitter.drop_slots(&owned, 2);
+                output.push_str(&std::mem::take(&mut emitter.output));
+                if !program.python_sites.is_empty() {
+                    writeln!(output, "        k_python_set_depth(previous_callback);").unwrap();
+                }
+                // A task that returns no Error has nobody to tell, and skipping its work without
+                // a word would be worse than stopping.
+                writeln!(
+                    output,
+                    "        {}\n    }}",
+                    if *result == Ty::Unit {
+                        "k_fatal(\"Cannot start a task: the system allows no more threads\");"
+                    } else {
+                        "return k_runtime_error(3,K_TEXT(\"Cannot start a task: the system allows no more threads\"));"
+                    }
+                )
+                .unwrap();
+            }
             let expression = emitter.rhs(&call, *result, location)?;
             if *result == Ty::Unit {
                 writeln!(output, "    {expression};").unwrap();
@@ -3161,13 +3219,6 @@ fn emit_tasks(program: &Program, output: &mut String) -> Result<(), String> {
                 }
                 writeln!(output, "    k_record_{layout}_drop(&result);").unwrap();
             }
-            let owned = function
-                .locals
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| l.owned)
-                .map(|(id, _)| Slot { id, global: false })
-                .collect::<Vec<_>>();
             emitter.drop_slots(&owned, 1);
             output.push_str(&emitter.output);
             if !program.python_sites.is_empty() {

@@ -125,6 +125,68 @@ assert.deepStrictEqual(formTypes, {
   mixed: '', note: 'String', path: 'String', nested: 'String', bits: 'Int', cards: 'List[Card]', height: 'double',
   area: 'double', status: 'Int', kind: 'String', squares: 'List[Int]', branch: 'Int', half: '', last: 'Int'
 });
+// A database's rows keep their types through the calls and the loop.
+const database = `import std.sql
+let db := sql.connect("sqlite:shop.db")?
+let changed := db.execute("DELETE FROM orders")?
+let rows := db.query("SELECT name, cents FROM orders")?
+let first := rows[0]
+let name := first.text("name")?
+let cents := db.query("SELECT cents FROM orders")?[0].int("cents")?
+let note := first.get("note")?
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(database, kestrel.parseDocument(database)).map(b => [b.name, b.type])), {
+  db: 'Database', changed: 'Int', rows: 'List[Row]', first: 'Row', name: 'String', cents: 'Int', note: 'Option[String]'
+});
+// Redis's replies and messages too.
+const store = `import std.redis
+let cache := redis.connect("redis://127.0.0.1:6379")?
+let known := cache.get("prices")?
+let reply := cache.command(["LRANGE", "jobs", "0", "9"])?
+let jobs := reply.list()?
+let visits := cache.command(["INCR", "visits"])?.int()?
+let news := cache.subscribe(["chat"])?
+let message := news.receive()?
+let words := message.text
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(store, kestrel.parseDocument(store)).map(b => [b.name, b.type])), {
+  cache: 'Redis', known: 'Option[String]', reply: 'Reply', jobs: 'List[Reply]', visits: 'Int', news: 'Subscription', message: 'Message', words: 'String'
+});
+// A handler's request keeps its types.
+const handler = `import std.http
+function answer(q : Request) : Response or Error with Effects {
+    let page := q.param("page")
+    let text := q.text()?
+    let path := q.path
+    let reply := Response(200, text)
+    let marked := reply.withHeader("X-A", "1")?
+    return marked
+}
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(handler, kestrel.parseDocument(handler)).map(b => [b.name, b.type])), {
+  page: 'Option[String]', text: 'String', path: 'String', reply: 'Response', marked: 'Response'
+});
+// A live connection is a loop over its messages.
+const room = `import std.http
+function room(live : Live) : void or Error with Effects {
+    for (message in live) {
+        let size := message.length()
+        let part := live.receiveBytes()
+    }
+    let who := live.request.cookie("s")
+    let why := live.problem() ?? ""
+}
+let line := http.connect("wss://example.org/a")?
+let reply := line.receive()
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(room, kestrel.parseDocument(room)).map(b => [b.name, b.type])), {
+  message: 'String', size: 'Int', part: 'Option[Bytes]', who: 'Option[String]', why: 'String', line: 'Live', reply: 'Option[String]'
+});
+const typeOfEach = source => infer.inferredBindings(source, kestrel.parseDocument(source)).find(b => b.name === 'each').type;
+assert.strictEqual(typeOfEach('class Down { has Iterator\n    public mut function next() : Option[double] with Effects = None\n}\nclass Range { has Iterable\n    public function items() : Down = Down()\n}\nlet all := Range()\nfor (each in all) { }\n'), 'double');
+assert.strictEqual(typeOfEach('class Plain {\n    public function items() : Int = 1\n}\nlet all := Plain()\nfor (each in all) { }\n'), '');
+// The formatter breaks a long result after its `or`.
+assert.strictEqual(kestrel.parseDocument('function load(a : Int) : List[Int] or\n    Error with Effects {\n    return [a]\n}\n').functions[0].result, 'List[Int] or Error with Effects');
 // Text inside a block or raw string never reads as code, and an unclosed quote ends with its line.
 assert.strictEqual(kestrel.sanitize('a """x "y" {\n z""" b').trim().replace(/ +/g, ' '), 'a b');
 assert.strictEqual(kestrel.sanitize('r"\\" + b').trim().replace(/ +/g, ' '), 'r + b');

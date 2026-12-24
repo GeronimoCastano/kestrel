@@ -87,3 +87,18 @@ fn opaque_functions_accept_lambdas_and_equations_apply_through_them() {
          theorem uses(n : Nat) : apply1((x : Nat) => x, n) = n by { apply apply1Id }",
     );
 }
+
+#[test]
+fn a_function_that_may_fail_fixes_the_type_parameter() {
+    let attempt = "function attempt[T](work : Int -> T or Error) : T or Error = work(1)\n";
+    good(&format!(
+        "{attempt}function half(n : Int) : Int or Error = if n > 0 then n else Error(\"no\")\nlet a : Int or Error := attempt(half)\nlet b : String or Error := attempt(n => if n > 0 then \"yes\" else Error(\"no\"))"
+    ));
+    // The two results differ, so T cannot be both.
+    refuses(
+        &format!(
+            "{attempt}function half(n : Int) : Int or Error = n\nlet a : String or Error := attempt(half)"
+        ),
+        "E_TYPE",
+    );
+}

@@ -24,7 +24,7 @@ const modules = [
   { path: 'std.numeric.stats', names: ['mean', 'variance', 'stddev', 'covariance', 'correlation', 'quantile', 'percentile', 'median', 'mode', 'histogram'] },
   { path: 'std.numeric.prob', names: distributions.names },
   { path: 'std.process', names: ['args'] },
-  { path: 'std.random', names: ['Rng', 'seed'] },
+  { path: 'std.random', names: ['Rng', 'secureBytes', 'seed'] },
   { path: 'std.test', names: ['assertEq'] }
 ];
 

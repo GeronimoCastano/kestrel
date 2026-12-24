@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 33] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 35] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -283,6 +283,12 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 33] = [
         include_str!("kesdas_sql.kes"),
     ),
     ("std.http", "kestrel_std_http.kes", include_str!("http.kes")),
+    ("std.sql", "kestrel_std_sql.kes", include_str!("sql.kes")),
+    (
+        "std.redis",
+        "kestrel_std_redis.kes",
+        include_str!("redis.kes"),
+    ),
 ];
 
 /// Checked results of the standard modules, kept for the life of the process.
@@ -2389,7 +2395,153 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     fallible(Type::Tuple(vec![int(), Type::named("Bytes"), string()])),
                 ),
             );
+            // The server, run by http_server_runtime.c.
+            add(
+                "listen",
+                effectful(vec![string(), int(), int(), int()], fallible(int())),
+            );
+            add(
+                "supervise",
+                effectful(
+                    vec![string(), int(), int(), int()],
+                    fallible(Type::named("Bool")),
+                ),
+            );
+            add("isCopy", effectful(vec![int()], Type::named("Bool")));
+            add("run", effectful(vec![int()], Type::named("void")));
+            add("close", effectful(vec![int()], Type::named("void")));
+            add(
+                "next",
+                effectful(
+                    vec![int()],
+                    Type::Tuple(vec![
+                        int(),
+                        string(),
+                        string(),
+                        string(),
+                        Type::named("Bytes"),
+                        string(),
+                    ]),
+                ),
+            );
+            add(
+                "reply",
+                effectful(vec![int(), int(), int(), string(), string()], string()),
+            );
+            add(
+                "replyBytes",
+                effectful(
+                    vec![int(), int(), int(), string(), Type::named("Bytes")],
+                    string(),
+                ),
+            );
+            // Live connections, run by live_runtime.c and the server's loop.
+            let bytes = || Type::named("Bytes");
+            let truth = || Type::named("Bool");
+            let nothing = || Type::named("void");
+            add(
+                "allowLive",
+                effectful(vec![int(), int(), string()], nothing()),
+            );
+            add("needLive", effectful(vec![int()], truth()));
+            add(
+                "nextLive",
+                effectful(
+                    vec![int()],
+                    Type::Tuple(vec![int(), string(), string(), string()]),
+                ),
+            );
+            add("leave", effectful(vec![int(), int(), truth()], nothing()));
+            add("send", effectful(vec![int(), string()], fallible(truth())));
+            add(
+                "sendBytes",
+                effectful(vec![int(), bytes()], fallible(truth())),
+            );
+            add(
+                "receive",
+                effectful(vec![int()], Type::Tuple(vec![truth(), string()])),
+            );
+            add(
+                "receiveBytes",
+                effectful(vec![int()], Type::Tuple(vec![truth(), bytes()])),
+            );
+            add("problem", effectful(vec![int()], string()));
+            add(
+                "closeLive",
+                effectful(vec![int(), int(), string()], nothing()),
+            );
+            add(
+                "connect",
+                effectful(vec![string(), string(), int(), int()], fallible(int())),
+            );
             env.names.insert("Bytes".into(), "Bytes".into());
+        }
+        // The databases behind std.sql, run by sql_runtime.c. src/sql.kes checks the
+        // arguments and builds the rows.
+        "std.sql.rt" => {
+            let string = || Type::named("String");
+            let int = || Type::named("Int");
+            let list = |of: Type| Type::applied("List", vec![of]);
+            let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            // open(postgres, target, connections, timeoutMs) gives the database's number.
+            add(
+                "open",
+                effectful(
+                    vec![Type::named("Bool"), string(), int(), int()],
+                    fallible(int()),
+                ),
+            );
+            add("close", effectful(vec![int()], Type::named("void")));
+            // pin gives a transaction its connection's ticket, and unpin ends it.
+            add("pin", effectful(vec![int()], fallible(int())));
+            add("unpin", effectful(vec![int(), int()], Type::named("void")));
+            // run(database, ticket, sql, kinds, values) gives the changed rows, the column
+            // names and the cells, row after row.
+            add(
+                "run",
+                effectful(
+                    vec![int(), int(), string(), string(), list(string())],
+                    fallible(Type::Tuple(vec![
+                        int(),
+                        list(string()),
+                        list(Type::applied("Option", vec![string()])),
+                    ])),
+                ),
+            );
+        }
+        // Redis behind std.redis, run by redis_runtime.c. A reply comes as one letter and one
+        // text for each part, and src/redis.kes builds the Reply.
+        "std.redis.rt" => {
+            let string = || Type::named("String");
+            let int = || Type::named("Int");
+            let words = || Type::applied("List", vec![string()]);
+            let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            let reply = || fallible(Type::Tuple(vec![string(), words()]));
+            // open(host, port, tls, user, password, database, connections, timeoutMs)
+            add(
+                "open",
+                effectful(
+                    vec![
+                        string(),
+                        int(),
+                        Type::named("Bool"),
+                        string(),
+                        string(),
+                        int(),
+                        int(),
+                        int(),
+                    ],
+                    fallible(int()),
+                ),
+            );
+            add("close", effectful(vec![int()], Type::named("void")));
+            add("run", effectful(vec![int(), words()], reply()));
+            add(
+                "subscribe",
+                effectful(vec![int(), words()], fallible(int())),
+            );
+            add("receive", effectful(vec![int()], reply()));
+            add("unsubscribe", effectful(vec![int()], Type::named("void")));
         }
         // The PNG codec behind std.image: pixel bytes and a shape in, pixels back.
         "std.image.rt" => {

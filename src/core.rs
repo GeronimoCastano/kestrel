@@ -16,7 +16,16 @@ use std::{
 mod views;
 
 fn layout_key(ty: &Type) -> String {
-    let key = ty.without_parameter_names().to_string();
+    let mut key = ty.without_parameter_names().to_string();
+    // A type prints without its module, and two modules can each have an `Item`.
+    ty.visit(&mut |part| {
+        if let Type::Named(name, _) = part
+            && name.contains('.')
+        {
+            key.push('@');
+            key.push_str(name);
+        }
+    });
     if !ty.mentions("Arena") && !ty.mentions("ArenaRef") {
         return key;
     }
@@ -517,6 +526,10 @@ pub struct Program {
     /// The program imports std.http, so its C includes the HTTP transfer. A program
     /// without the import carries no HTTP code and no reference to libcurl or WinHTTP.
     pub http_runtime: bool,
+    /// The program imports std.sql, so its C includes the database runtime.
+    pub sql_runtime: bool,
+    /// The program imports std.redis, so its C includes the Redis runtime.
+    pub redis_runtime: bool,
     /// Emit the call trace that a runtime stop prints after its message. Off by default,
     /// so a plain build's C carries no trace code.
     pub trace: bool,
@@ -1128,6 +1141,14 @@ fn lower_inner(
             .modules
             .iter()
             .any(|module| module.parsed.source.name == "std.http"),
+        sql_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.sql"),
+        redis_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.redis"),
     };
     prepare_tail_calls(&mut program, project)?;
     Ok(program)
@@ -1884,7 +1905,7 @@ impl<'a> Compiler<'a> {
             .any(|ty| matches!(ty,Ty::Record(child) if self.by_value_reaches(child,target,seen)))
     }
     fn trait_layout(&mut self, requirement: &Type) -> std::result::Result<usize, String> {
-        let key = format!("dyn {requirement}");
+        let key = format!("dyn {}", layout_key(requirement));
         if let Some(id) = self.layout_ids.get(&key) {
             return Ok(*id);
         }
@@ -2107,7 +2128,7 @@ impl<'a> Compiler<'a> {
             {
                 return Ok(Ty::Boxed(id));
             }
-            let key = format!("cell {ty}");
+            let key = format!("cell {}", layout_key(ty));
             if let Some(id) = self.layout_ids.get(&key) {
                 return Ok(Ty::Boxed(*id));
             }
@@ -6382,7 +6403,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn class_view(&mut self, base: &Type, classes: BTreeSet<usize>, node: &Node) -> Result<Ty> {
-        let key = format!("class view {base} {classes:?}");
+        let key = format!("class view {} {classes:?}", layout_key(base));
         if let Some(id) = self.compiler.layout_ids.get(&key) {
             return Ok(Ty::Record(*id));
         }
@@ -14273,6 +14294,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.native_type(&Type::named("std.core.RuntimeError"), node)?;
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
+            // The databases sit behind std.sql.rt and std.redis.rt, and run in sql_runtime.c
+            // and redis_runtime.c.
+            if name.starts_with("std.sql.rt.") || name.starts_with("std.redis.rt.") {
+                self.native_type(&Type::named("std.core.RuntimeError"), node)?;
+                return self.numerical_call_value(name, values, &selected.signature, result, node);
+            }
             // The PNG codec sits behind std.image.rt, whose fixed signatures the
             // module table declares, and runs in image_runtime.c.
             if name.starts_with("std.image.rt.") {
@@ -16164,12 +16191,17 @@ impl<'a, 'b> Builder<'a, 'b> {
         {
             let actual = self.compiler.source_type(receiver.native);
             let methods = self.compiler.methods(&actual, name);
-            if let Some(method) = methods.into_iter().find(|f| {
-                f.parameters.len() == arguments.len()
-                    && f.parameters.iter().zip(&arguments).all(|(p, a)| {
-                        p.ty == a.ty || matches!(p.ty, Type::Parameter(_) | Type::Rigid(_))
-                    })
-            }) && let Some(callable) = method.callable
+            // The checker's choice stands when this type has it. A value's compiled form can
+            // be wider than its type: Bytes and String share one, so it cannot choose again.
+            let chosen = methods.iter().any(|f| f.callable.as_ref() == Some(&target));
+            if !chosen
+                && let Some(method) = methods.into_iter().find(|f| {
+                    f.parameters.len() == arguments.len()
+                        && f.parameters.iter().zip(&arguments).all(|(p, a)| {
+                            p.ty == a.ty || matches!(p.ty, Type::Parameter(_) | Type::Rigid(_))
+                        })
+                })
+                && let Some(callable) = method.callable
             {
                 target = callable;
             }

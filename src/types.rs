@@ -826,6 +826,15 @@ impl Inference {
                     && self.unify_list(xs, ys)
             }
             (Type::Tuple(xs), Type::Tuple(ys)) => self.unify_list(xs, ys),
+            // `T or Error` meets `Int or Error` inside a function type. Members pair by
+            // position. A member that both sides hold at different places pairs with nothing,
+            // so `T or Error` never takes T = Error from `Error or Int`.
+            (Type::Union(xs), Type::Union(ys)) => {
+                xs.len() == ys.len()
+                    && xs.iter().zip(ys).all(|(x, y)| {
+                        x == y || (!ys.contains(x) && !xs.contains(y) && self.unify_inner(x, y))
+                    })
+            }
             (Type::Borrow(x), Type::Borrow(y))
             | (Type::Dynamic(x), Type::Dynamic(y))
             | (Type::Guard(x), Type::Guard(y)) => self.unify_inner(x, y),

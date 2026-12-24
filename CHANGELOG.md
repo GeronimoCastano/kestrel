@@ -176,6 +176,45 @@ bumps the minor number.
   `hexDecodeBytes` return Bytes, and `urlSafe = true` selects the URL form of Base64.
 - `http.getBytes` reads a reply that is not text, such as an image. An `async` call can
   return Bytes.
+- `random.secureBytes(count)` gives random bytes from the system's secure source, for tokens
+  and session ids. `encoding.uuidV4()` and `encoding.uuidV7(millis)` use it when no `Rng` is
+  given.
+- `encoding.sameSecret(a, b)` compares two secrets in a time that does not show where they
+  differ.
+- A `scope` frees each spawned task soon after it finishes. Before, it kept all of them until
+  the scope ended, so a long-running program used more and more memory.
+- `std.sql` reads and writes SQLite and PostgreSQL databases: `sql.connect(address)`, then
+  `execute`, `query`, `transaction` and `migrate`. Tasks share one `Database`, which keeps a
+  pool of connections.
+- `std.redis` connects to Redis through hiredis: `redis.connect(address)`, then `get`, `set`,
+  `delete`, `command` for everything else, and `publish` and `subscribe` for messages between
+  copies of a server. `rediss://` checks the certificate and its name.
+- `http.serve(8080, answer)` answers HTTP requests with a function from `Request` to
+  `Response or Error`. It limits the size and time of each request and finishes running ones
+  when the program is told to stop. With `processes = 4`, a crash in one process leaves the
+  others serving.
+- `http.serve(8080, answer, live = room)` accepts live connections (WebSockets), and
+  `http.connect("wss://...")` opens one. Both give a `Live`: `for (message in live)` reads and
+  `live.send(text)` writes.
+- A class or record with one method for `String` and another for `Bytes` calls the right one.
+  Before, a call with Bytes ran the `String` method.
+- `http.Response` and `http.BytesResponse` have a default for `headers`, and `withHeader` adds
+  one safely.
+- `kestrel fmt` keeps the space after `?` in `a? <= b?` and `match a? { ... }`.
+- `examples/shop` is a shop server that takes payments with Stripe and PayPal. The new guide
+  Payments explains it.
+- `examples/signin` is a server that signs people in with Apple, Google, GitHub or any company
+  that follows OpenID Connect. The new guide Sign-in explains it.
+- A function parameter such as `work : Int -> T or Error` accepts a function that returns
+  `Int or Error`. Before, only a function without an Error in its result matched.
+- A call that cannot fail is no longer reported as a lost error (`E_UNUSED_ERROR`) in an `if`
+  at the end of a function that may return one.
+- A call that can fail on the last line of a `scope` is reported as a lost error
+  (`E_UNUSED_ERROR`). Before, its Error disappeared. Write `save()?`.
+- When the system has no more threads, `spawn` of a function that can return an Error gives
+  that error through the scope. Before, the program stopped.
+- Two modules can each have a type with the same name, and a program can use lists of both.
+  Before, native code could take one type's layout for the other.
 - `json.decode` and `json.encode` work with fields of type `json.Json`.
 
 - The VS Code extension shows inline types and argument names again. From 0.10.0 to 0.12.0 an

@@ -473,22 +473,21 @@ pub(crate) fn environment(module: &str) -> Option<Environment> {
                 false,
                 true,
             );
-            let mut seed_function =
-                function("std.random.seed", &[("seed", int)], Type::named("void"));
-            seed_function.effects = true;
-            env.values.insert(
-                "seed".into(),
-                Symbol {
-                    ty: Type::Function(seed_function),
-                    quantified: BTreeSet::new(),
-                    mutable: false,
-                    visibility: Visibility::Public,
-                    access: None,
-                    origin: None,
-                    reference: Some(Reference::Builtin("std.random.seed".into())),
-                    declared: None,
-                },
-            );
+            // Both calls depend on the world outside the program, so they need `with Effects`.
+            let bytes = Type::named("Bytes");
+            for (name, input, result) in [
+                ("seed", "seed", Type::named("void")),
+                ("secureBytes", "count", bytes),
+            ] {
+                add(&mut env, module, name, &[(input, int.clone())], result);
+                let Some(Type::Function(function)) =
+                    env.values.get_mut(name).map(|symbol| &mut symbol.ty)
+                else {
+                    unreachable!()
+                };
+                function.effects = true;
+            }
+            env.names.insert("Bytes".into(), "Bytes".into());
         }
         "std.numeric.prob" => {
             // `sample`'s mutable argument needs the canonical Rng definition even

@@ -147,6 +147,31 @@ print(encoding.hmacSha256("key", "The quick brown fox jumps over the lazy dog"))
 f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8
 ```
 
+### `sameSecret(a : Bytes, b : Bytes) : Bool`
+
+Whether two secrets are equal. The time it takes does not depend on where they
+differ. `==` stops at the first difference, so an attacker who measures many
+answers can find a secret one byte at a time. Use `sameSecret` for tokens and
+signatures. Two Strings work too.
+
+| Argument | Meaning |
+|---|---|
+| `a, b : Bytes` | The two secrets. Their lengths are not hidden. |
+
+```kestrel
+let expected := encoding.hmacSha256("key", "message")
+print(encoding.sameSecret(expected, "a guess"))   // false
+```
+
+### `uuidV4() : String`
+
+A random version 4 UUID from the system's secure random source, so nobody can
+guess it. It needs `with Effects`.
+
+```kestrel
+let id := encoding.uuidV4()
+```
+
 ### `uuidV4(mut rng : Rng) : String`
 
 A random version 4 UUID in lower-case `8-4-4-4-12` form, with the version nibble
@@ -163,6 +188,11 @@ import std.random.{Rng}
 let mut rng := Rng.seeded(7)
 print(encoding.uuidV4(rng))   // dc281ba4-2a12-4be7-a5ef-e5b8dcfe069d
 ```
+
+### `uuidV7(unixMillis : Int) : String`
+
+A version 7 UUID whose random part comes from the system's secure random source.
+It needs `with Effects`.
 
 ### `uuidV7(unixMillis : Int, mut rng : Rng) : String`
 
@@ -194,5 +224,5 @@ print(encoding.uuidV7(1700000000001, rng))   // 018bcfe5-6801-77e8-89fb-84e88e33
   is no OpenSSL dependency.
 - `uuidV7` values sort in text order because the timestamp is the prefix. The
   random rest is not ordered.
-- The generator in [`std.random`](random.md) is not cryptographically secure, so
-  `uuidV4` and `uuidV7` are suitable as identifiers, not as secrets.
+- With an `Rng`, the UUIDs repeat for the same seed, which suits tests. Do not use
+  them as secrets. Without one, they come from the system's secure source.
