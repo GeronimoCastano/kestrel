@@ -1656,10 +1656,16 @@ fn row_has_comment(row: &Row) -> bool {
 fn group_doc(group: &Group, call_like: bool, force_break: bool, block_context: bool) -> Doc {
     match group.open {
         '(' | '[' => {
-            let rows = split_rows(&group.children);
+            let mut rows = split_rows(&group.children);
             let trailing = rows.len() > 1
                 || rows.last().is_some_and(|row| row.comma)
                 || (group.open == '(' && call_like);
+            // Only a tuple of one needs its comma: `f(x,)` on one line is `f(x)`.
+            if let [only] = &mut rows[..]
+                && (call_like || group.open == '[')
+            {
+                only.comma = false;
+            }
             comma_group_doc(
                 group.open,
                 group.close,
@@ -1879,6 +1885,40 @@ fn is_statement_block(group: &Group) -> bool {
 /// delimiters when the group is flat; `trailing` allows a trailing comma when
 /// the group breaks. A comma is never invented where it would change the tree:
 /// a one-element parenthesized expression must not become a tuple.
+/// The element of a comprehension and each of its `for` and `if` clauses, so that a comprehension
+/// too long for one line gets a line for each.
+fn comprehension_parts(elements: &[Element]) -> Option<Vec<&[Element]>> {
+    let word = |at: usize| match &elements[at] {
+        Element::Atom(atom) if atom.kind == TokenKind::Comment => Some("//"),
+        Element::Atom(atom) => Some(atom.text.as_str()),
+        _ => None,
+    };
+    if (0..elements.len()).any(|at| word(at) == Some("//")) {
+        return None;
+    }
+    let first = (1..elements.len()).find(|at| word(*at) == Some("for"))?;
+    let mut starts = vec![0, first];
+    for at in first + 1..elements.len() {
+        // `if a then b else c` is a value, and so is what follows `in`.
+        let guard = word(at) == Some("if")
+            && word(at - 1) != Some("in")
+            && !(at + 1..elements.len())
+                .take_while(|next| !matches!(word(*next), Some("for" | "if")))
+                .any(|next| word(next) == Some("then"));
+        if guard || word(at) == Some("for") {
+            starts.push(at);
+        }
+    }
+    let ends = starts[1..].iter().copied().chain([elements.len()]);
+    Some(
+        starts
+            .iter()
+            .zip(ends)
+            .map(|(start, end)| &elements[*start..end])
+            .collect(),
+    )
+}
+
 fn comma_group_doc(
     open: char,
     close: char,
@@ -1898,7 +1938,19 @@ fn comma_group_doc(
         if index > 0 {
             body.push(Doc::Line);
         }
-        let item = item_doc(&row.elements);
+        let item = match comprehension_parts(&row.elements) {
+            Some(parts) if open == '[' && rows.len() == 1 => {
+                let mut docs = vec![];
+                for (index, part) in parts.into_iter().enumerate() {
+                    if index > 0 {
+                        docs.push(Doc::Line);
+                    }
+                    docs.push(Doc::Group(Box::new(elements_doc(part))));
+                }
+                Doc::Concat(docs)
+            }
+            _ => item_doc(&row.elements),
+        };
         let comma = count_commas && !is_comment_row(row) && (Some(index) != last_code || trailing);
         body.push(if comma {
             Doc::Item(Box::new(item))
@@ -2163,6 +2215,21 @@ mod construct_tests {
         same(
             "let ys := [x * 2 for x in xs if x > 0]\n",
             "let ys := [x * 2 for x in xs if x > 0]\n",
+        );
+        same(
+            "let everyPair := [f\"{first} and {second}\" for first in theFirstNames if first != \"\" for second in if short then few else theSecondNames]\n",
+            r#"let everyPair :=
+    [
+        f"{first} and {second}"
+        for first in theFirstNames
+        if first != ""
+        for second in if short then few else theSecondNames
+    ]
+"#,
+        );
+        same(
+            "let one := (1,)\nlet other := f(\n    1,\n)\nlet list := [1,]\n",
+            "let one := (1,)\nlet other := f(1)\nlet list := [1]\n",
         );
         same("let s := {a, b}\n", "let s := { a, b }\n");
         same("let s := {x : U | x = a}\n", "let s := { x : U | x = a }\n");

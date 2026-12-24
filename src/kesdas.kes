@@ -245,8 +245,8 @@ public class Column {
             alignDecimals(shown)
         } else if this.kind == KIND_BOOL {
             [
-                if m then "NaN"
-                    else if x then "True" else "False" for (x, m) in this.bools.zip(this.missing)
+                if m then "NaN" else if x then "True" else "False"
+                for (x, m) in this.bools.zip(this.missing)
             ]
         } else {
             [if m then "NaN" else x for (x, m) in this.strs.zip(this.missing)]
@@ -397,8 +397,8 @@ function replaceInColumn(c : Column, old : Scalar, replacement : Scalar) : Colum
     let target := scalarKey(old)
     columnOfScalars(
         [
-            if scalarKey(scalarAt(c, i)) == target then scalarCopy(replacement)
-                else scalarAt(c, i) for i in range(c.size)
+            if scalarKey(scalarAt(c, i)) == target then scalarCopy(replacement) else scalarAt(c, i)
+            for i in range(c.size)
         ],
     )
 }
@@ -407,8 +407,8 @@ function replaceInColumn(c : Column, old : Scalar, replacement : Scalar) : Colum
 function whereInColumn(c : Column, mask : List[Bool], replacement : Scalar, invert : Bool) : Column {
     columnOfScalars(
         [
-            if (mask.toArray()[i] != invert) then scalarAt(c, i)
-                else scalarCopy(replacement) for i in range(c.size)
+            if (mask.toArray()[i] != invert) then scalarAt(c, i) else scalarCopy(replacement)
+            for i in range(c.size)
         ],
     )
 }
@@ -852,8 +852,8 @@ function arithmetic(op : Int, left : Column, right : Column) : Column {
         let masks := gone.toArray()
         let safe :=
             [
-                masks[i] ||
-                    (ys[i] == 0 && (op == OP_FLOORDIV || op == OP_MOD)) for i in range(xs.length())
+                masks[i] || (ys[i] == 0 && (op == OP_FLOORDIV || op == OP_MOD))
+                for i in range(xs.length())
             ]
         let flags := safe.toArray()
         let values :=
@@ -895,9 +895,8 @@ function compareColumns(op : Int, left : Column, right : Column) : Column {
         [matches(op, x.compare(y)) for (x, y) in left.strs.zip(right.strs)]
     } else if left.kind == KIND_BOOL && right.kind == KIND_BOOL {
         [
-            matches(op, (if x then 1 else 0) - (if y then 1 else 0)) for (x, y) in left.bools.zip(
-                right.bools,
-            )
+            matches(op, (if x then 1 else 0) - (if y then 1 else 0))
+            for (x, y) in left.bools.zip(right.bools)
         ]
     } else if left.isNumeric() && right.isNumeric() {
         [matches(op, x.compare(y)) for (x, y) in left.toFloats().zip(right.toFloats())]
@@ -914,10 +913,8 @@ function compareWithFloat(op : Int, column : Column, other : double) : Column {
     }
     let answers :=
         [
-            if m then op == CMP_NE
-                else matches(op, x.compare(other)) for (x, m) in column.toFloats().zip(
-                    column.missing,
-                )
+            if m then op == CMP_NE else matches(op, x.compare(other))
+            for (x, m) in column.toFloats().zip(column.missing)
         ]
     Column.bools(if column.isNumeric() then answers else [op == CMP_NE for i in range(column.size)])
 }
@@ -926,8 +923,8 @@ function compareWithString(op : Int, column : Column, other : String) : Column {
     if column.kind != KIND_STR { return Column.bools([op == CMP_NE for i in range(column.size)]) }
     Column.bools(
         [
-            if m then op == CMP_NE
-                else matches(op, x.compare(other)) for (x, m) in column.strs.zip(column.missing)
+            if m then op == CMP_NE else matches(op, x.compare(other))
+            for (x, m) in column.strs.zip(column.missing)
         ],
     )
 }
@@ -937,10 +934,8 @@ function compareWithBool(op : Int, column : Column, other : Bool) : Column {
     let target := if other then 1 else 0
     Column.bools(
         [
-            if m then op == CMP_NE
-                else matches(op, (if x then 1 else 0) - target) for (x, m) in column.bools.zip(
-                    column.missing,
-                )
+            if m then op == CMP_NE else matches(op, (if x then 1 else 0) - target)
+            for (x, m) in column.bools.zip(column.missing)
         ],
     )
 }
@@ -985,8 +980,8 @@ function seriesLines(
     let valueWidth := widest(shownValues)
     let rows :=
         [
-            padRight(i, indexWidth) +
-                "   " + padLeft(v, valueWidth) for (i, v) in shownIndex.zip(shownValues)
+            padRight(i, indexWidth) + "   " + padLeft(v, valueWidth)
+            for (i, v) in shownIndex.zip(shownValues)
         ]
     if cut {
         let half := MAX_ROWS / 2
@@ -1029,14 +1024,15 @@ function tableLines(
     let seps :=
         [
             if i == 0 then (if firstIsNaN then " " else "  ")
-                else if collapse.toArray()[i] then " " else "  " for i in range(headers.length())
+                else if collapse.toArray()[i] then " " else "  "
+            for i in range(headers.length())
         ]
     let head :=
         padRight(columnsLabel, indexWidth) +
             joinTexts(
                 [
-                    seps.toArray()[i] +
-                        padLeft(h, widths.toArray()[i]) for (i, h) in headers.enumerate()
+                    seps.toArray()[i] + padLeft(h, widths.toArray()[i])
+                    for (i, h) in headers.enumerate()
                 ],
             )
     let named :=
@@ -1046,8 +1042,8 @@ function tableLines(
             padRight(indexName, indexWidth) +
                 joinTexts(
                     [
-                        seps.toArray()[i] +
-                            spaces(widths.toArray()[i]) for i in range(widths.length())
+                        seps.toArray()[i] + spaces(widths.toArray()[i])
+                        for i in range(widths.length())
                     ],
                 ),
         ]
@@ -1056,18 +1052,19 @@ function tableLines(
             padRight(shownIndex.toArray()[r], indexWidth) +
                 joinTexts(
                     [
-                        seps.toArray()[i] +
-                            padLeft(column.toArray()[r], widths.toArray()[i]) for (i, column) in shown.enumerate()
+                        seps.toArray()[i] + padLeft(column.toArray()[r], widths.toArray()[i])
+                        for (i, column) in shown.enumerate()
                     ],
-                ) for r in range(shownIndex.length())
+                )
+            for r in range(shownIndex.length())
         ]
     if cut {
         let dots :=
             padRight("...", indexWidth) +
                 joinTexts(
                     [
-                        seps.toArray()[i] +
-                            padLeft("...", widths.toArray()[i]) for i in range(widths.length())
+                        seps.toArray()[i] + padLeft("...", widths.toArray()[i])
+                        for i in range(widths.length())
                     ],
                 )
         joinLists(
@@ -1785,7 +1782,8 @@ public class Series {
         let items :=
             [
                 if kept[i] || other.data.size == 0 then scalarAt(this.data, i)
-                    else scalarAt(other.data, min(i, other.data.size - 1)) for i in rows
+                    else scalarAt(other.data, min(i, other.data.size - 1))
+                for i in rows
             ]
         this.derive(columnOfScalars(items))
     }
@@ -2389,10 +2387,8 @@ public class Series {
         let texts := this.data.strs
         let gone :=
             [
-                m ||
-                    match mapping.get(t) { Some(_) => false, None => true } for (t, m) in texts.zip(
-                        this.data.missing,
-                    )
+                m || match mapping.get(t) { Some(_) => false, None => true }
+                for (t, m) in texts.zip(this.data.missing)
             ]
         let mapped := [match mapping.get(t) { Some(value) => value, None => "" } for t in texts]
         this.derive(Column.ofStrings(mapped, gone))
@@ -2451,9 +2447,8 @@ public class Series {
         let codes :=
             [
                 if gone[i] then -1
-                    else match lookup.get(keyArray[i]) { Some(code) => code, None => -1 } for i in range(
-                        this.data.size,
-                    )
+                    else match lookup.get(keyArray[i]) { Some(code) => code, None => -1 }
+                for i in range(this.data.size)
             ]
         (
             Series("", Column.ints(codes), this.index.copy(), this.indexName),
@@ -2522,8 +2517,8 @@ public class Series {
         let n := min(this.data.size, other.data.size)
         let items :=
             [
-                if i < n && left[i] then scalarAt(other.data, i)
-                    else scalarAt(this.data, i) for i in range(this.data.size)
+                if i < n && left[i] then scalarAt(other.data, i) else scalarAt(this.data, i)
+                for i in range(this.data.size)
             ]
         this.derive(columnOfScalars(items))
     }
@@ -2534,8 +2529,8 @@ public class Series {
         let n := min(this.data.size, other.data.size)
         let items :=
             [
-                if i < n && !right[i] then scalarAt(other.data, i)
-                    else scalarAt(this.data, i) for i in range(this.data.size)
+                if i < n && !right[i] then scalarAt(other.data, i) else scalarAt(this.data, i)
+                for i in range(this.data.size)
             ]
         this.derive(columnOfScalars(items))
     }
@@ -2800,15 +2795,14 @@ public class StringMethods {
         let texts := this.series.data.strs
         let gone :=
             [
-                m ||
-                    position < 0 ||
-                    position >= t.length() for (t, m) in texts.zip(this.series.data.missing)
+                m || position < 0 || position >= t.length()
+                for (t, m) in texts.zip(this.series.data.missing)
             ]
         this.series.derive(
             Column.ofStrings(
                 [
-                    if t.length() == 0 then ""
-                        else t[min(max(position, 0), t.length() - 1)] for t in texts
+                    if t.length() == 0 then "" else t[min(max(position, 0), t.length() - 1)]
+                    for t in texts
                 ],
                 gone,
             ),
@@ -2953,8 +2947,8 @@ function aggregateGroups(c : Column, owner : Array[Int], groups : Int, statistic
         }
         return Column.floats(
             [
-                if counts[g] == 0 then nanValue()
-                    else sums[g] / counts[g].toDouble() for g in range(groups)
+                if counts[g] == 0 then nanValue() else sums[g] / counts[g].toDouble()
+                for g in range(groups)
             ],
         )
     }
@@ -3266,8 +3260,8 @@ function columnFromTexts(texts : List[String]) : Column {
         if allInts {
             return Column.ofInts(
                 [
-                    if m then 0
-                        else match parseInt(t) { n => n, _ => 0 } for (t, m) in texts.zip(missing)
+                    if m then 0 else match parseInt(t) { n => n, _ => 0 }
+                    for (t, m) in texts.zip(missing)
                 ],
                 missing,
             )
@@ -3275,10 +3269,8 @@ function columnFromTexts(texts : List[String]) : Column {
         if allNumeric {
             return Column.ofFloats(
                 [
-                    if m then 0.0
-                        else match parseDouble(t) { x => x, _ => 0.0 } for (t, m) in texts.zip(
-                            missing,
-                        )
+                    if m then 0.0 else match parseDouble(t) { x => x, _ => 0.0 }
+                    for (t, m) in texts.zip(missing)
                 ],
                 missing,
             )
@@ -4192,9 +4184,9 @@ public class DataFrame {
 
     function specValues(spec : List[(String, String)]) : List[Scalar] {
         [
-            aggregate(this.store[this.position(name)], statistic) for (name, statistic) in spec if this.hasColumn(
-                name,
-            ) &&
+            aggregate(this.store[this.position(name)], statistic)
+            for (name, statistic) in spec
+            if this.hasColumn(name) &&
                 (!statisticNeedsNumbers(statistic) || this.store[this.position(name)].isNumeric())
         ]
     }
@@ -4211,7 +4203,8 @@ public class DataFrame {
         let wanted := this.numericNames()
         let values :=
             [
-                Scalar.ofFloat(quantileOf(validFloats(this.store[this.position(name)]), q)) for name in wanted
+                Scalar.ofFloat(quantileOf(validFloats(this.store[this.position(name)]), q))
+                for name in wanted
             ]
         Series(q.text(), columnOfScalars(values), Column.strings(wanted), "")
     }
@@ -4280,12 +4273,14 @@ public class DataFrame {
     public function corrwith(other : DataFrame) : Series {
         let wanted :=
             [
-                name for name in this.numericNames() if other.hasColumn(name) &&
-                    other.keyColumn(name).isNumeric()
+                name
+                for name in this.numericNames()
+                if other.hasColumn(name) && other.keyColumn(name).isNumeric()
             ]
         let values :=
             [
-                correlationColumns(this.store[this.position(name)], other.keyColumn(name)) for name in wanted
+                correlationColumns(this.store[this.position(name)], other.keyColumn(name))
+                for name in wanted
             ]
         Series("", Column.floats(values), Column.strings(wanted), "")
     }
@@ -4571,8 +4566,9 @@ public class DataFrame {
         let chosen :=
             if columns.length() ==
                 0 then [
-                    name for name in this.names if this.store[this.position(name)].kind ==
-                            KIND_STR ||
+                    name
+                    for name in this.names
+                    if this.store[this.position(name)].kind == KIND_STR ||
                         this.store[this.position(name)].kind == KIND_BOOL
                 ]
             else columns
@@ -4867,8 +4863,8 @@ public class DataFrame {
         let groups := sortedDistinct(kinds)
         let summary :=
             [
-                label +
-                    "(" + [k for k in kinds if k == label].length().text() + ")" for label in groups
+                label + "(" + [k for k in kinds if k == label].length().text() + ")"
+                for label in groups
             ]
         print("dtypes: " + summary.join(", "))
     }
@@ -4948,7 +4944,8 @@ function pivotFastColumns(
                         )
                     else if source.kind ==
                         KIND_INT then Scalar.ofInt(wholeInt(sums[r * columns + c]))
-                    else Scalar.ofFloat(sums[r * columns + c]) for r in range(rows)
+                    else Scalar.ofFloat(sums[r * columns + c])
+                for r in range(rows)
             ]
         out.append(columnOfScalars(items))
     }
@@ -5572,7 +5569,8 @@ public class GroupBy {
         let column := this.frame.keyColumn(name)
         columnOfScalars(
             [
-                Scalar.ofFloat(quantileOf(validFloats(column.gather(group)), q)) for group in this.groups
+                Scalar.ofFloat(quantileOf(validFloats(column.gather(group)), q))
+                for group in this.groups
             ],
         )
     }

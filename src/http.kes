@@ -291,7 +291,7 @@ function field(text : String, name : String) : Option[String] {
 }
 
 function decodeField(text : String) : Option[String] =
-    match encoding.percentDecode(text.replace("+", " "),) { Error(_) => None, value => Some(value) }
+    match encoding.percentDecode(text.replace("+", " ")) { Error(_) => None, value => Some(value) }
 
 // Answers requests with `answer` until the program gets a stop signal (Ctrl+C, or SIGTERM from
 // a host). Then it takes no new visitors, finishes the requests that have started and returns.

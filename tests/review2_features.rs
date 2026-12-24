@@ -77,6 +77,13 @@ print([x * y for x in xs if x > 1 for y in xs if y != x])
 let grid := [[1, 2], [3, 4, 5]]
 print([v for row in grid for v in row])
 print([f"{x}{y}{z}" for x in [1, 2] for y in [3] for z in ["p", "q"]])
+print([
+    x * y
+    for x in xs
+    if x > 1
+    for y in xs
+    if y != x
+])
 "####,
     );
     assert_eq!(
@@ -85,6 +92,7 @@ print([f"{x}{y}{z}" for x in [1, 2] for y in [3] for z in ["p", "q"]])
 [2, 6, 3, 6]
 [1, 2, 3, 4, 5]
 [13p, 13q, 23p, 23q]
+[2, 6, 3, 6]
 "####
     );
 }

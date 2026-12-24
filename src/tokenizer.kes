@@ -358,7 +358,7 @@ public class Tokenizer {
             _ => return Error("std.tokenizer: `tokens` must be an array."),
         }
         if tokenValues.length() < BASE_VOCABULARY {
-            return Error(f"std.tokenizer: `tokens` must hold at least {BASE_VOCABULARY} entries.",)
+            return Error(f"std.tokenizer: `tokens` must hold at least {BASE_VOCABULARY} entries.")
         }
         let pieces : Array[List[Int]] = Array.empty()
         for (item in tokenValues) {

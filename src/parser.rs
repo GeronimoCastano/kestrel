@@ -2529,6 +2529,7 @@ impl<'a> Parser<'a> {
             }
         }
         let element = self.list_item()?;
+        self.soft();
         if self.at("for") && matches!(element.kind, K::Spread | K::ListIf | K::ListIfLet) {
             self.err(
                 "E_COMPREHENSION_ELEMENT",
@@ -2543,6 +2544,7 @@ impl<'a> Parser<'a> {
             self.expect("in")?;
             let collection = self.expr(0, true)?;
             children.extend([pattern, collection]);
+            self.soft();
             if self.eat("if") {
                 let start = self.tokens[self.pos - 1].span.start;
                 let cond = self.expr(0, true)?;
@@ -2560,6 +2562,7 @@ impl<'a> Parser<'a> {
                 self.expect("in")?;
                 let collection = self.expr(0, true)?;
                 let mut clause = vec![pattern, collection];
+                self.soft();
                 if self.eat("if") {
                     let start = self.tokens[self.pos - 1].span.start;
                     let cond = self.expr(0, true)?;
@@ -2571,7 +2574,6 @@ impl<'a> Parser<'a> {
             self.expect("]")?;
             return Ok(self.node(K::Comprehension, start, children));
         }
-        self.soft();
         while self.eat(",") {
             self.soft();
             if self.at("]") {

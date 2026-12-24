@@ -203,9 +203,7 @@ public function connect(
     if number < 0 {
         return badAddress("the database must be a number")
     }
-    return Redis(
-        rt.open(host, portNumber, secure, user, password, number, connections, timeoutMs)?,
-    )
+    return Redis(rt.open(host, portNumber, secure, user, password, number, connections, timeoutMs)?)
 }
 
 // The text before and after the first `mark`, or all of it and nothing.

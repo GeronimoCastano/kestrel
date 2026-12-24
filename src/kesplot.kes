@@ -3862,7 +3862,8 @@ function markerElement(
                                 3.141592653589793 / 2.0 +
                                     i.toDouble() * 2.0 * 3.141592653589793 / sides.toDouble(),
                             ),
-                ) for i in range(sides)
+                )
+                for i in range(sides)
             ]
         markerPolygon(points, fill, edge, strokeWidth, alpha)
     } else if marker == "*" {
@@ -3875,7 +3876,8 @@ function markerElement(
                     cy -
                         (if i % 2 == 0 then r else r * 0.42) *
                             sin(3.141592653589793 / 2.0 + i.toDouble() * 3.141592653589793 / 5.0),
-                ) for i in range(10)
+                )
+                for i in range(10)
             ]
         markerPolygon(points, fill, edge, strokeWidth, alpha)
     } else if marker == "+" || marker == "x" {
@@ -7218,8 +7220,8 @@ public class Figure {
         let moved : List[double] = [pa[i] + offset for i in range(min(count, pa.length()))]
         let widths : List[double] =
             [
-                if width < 0.0 then this.style.barWidth
-                    else width for i in range(min(count, ha.length()))
+                if width < 0.0 then this.style.barWidth else width
+                for i in range(min(count, ha.length()))
             ]
         let chosen := this.nextColor(color)
         this.current.addBars(
@@ -8889,7 +8891,8 @@ public class Figure {
                                     )
                             ) %
                                 max(1, this.style.colorCycle.length()),
-                        ) for i in range(count)
+                        )
+                        for i in range(count)
                     ]
                 this.current.addPoints(
                     Points(
@@ -8935,7 +8938,8 @@ public class Figure {
                     colormapColor(
                         cmap,
                         (listAt(values, min(i, values.length() - 1)) - low) / (high - low),
-                    ) for i in range(count)
+                    )
+                    for i in range(count)
                 ]
             this.current.addPoints(
                 Points(
@@ -9053,9 +9057,8 @@ public class Figure {
             }
             let matrix : List[List[double]] =
                 [
-                    [listAt(listAt(columnList, c), r) for c in range(names.length())] for r in range(
-                        rows,
-                    )
+                    [listAt(listAt(columnList, c), r) for c in range(names.length())]
+                    for r in range(rows)
                 ]
             let rowLabels := frame.index.texts()
             this.heatmap(matrix, rowLabels, names, cmap, colorbar, colorbarLabel, false)
@@ -9228,10 +9231,8 @@ public class Figure {
             let lower : List[double] = [running[i] for i in range(count)]
             let upper : List[double] =
                 [
-                    running[i] +
-                        (if i < va.length() && finite(va[i]) then va[i] else 0.0) for i in range(
-                            count,
-                        )
+                    running[i] + (if i < va.length() && finite(va[i]) then va[i] else 0.0)
+                    for i in range(count)
                 ]
             let label := if seriesIndex < labels.length() then listAt(labels, seriesIndex) else ""
             let color := if seriesIndex < colors.length() then listAt(colors, seriesIndex) else ""
@@ -9524,9 +9525,8 @@ public class Figure {
             let columnList := columnsData.toList()
             let matrix : List[List[double]] =
                 [
-                    [listAt(listAt(columnList, c), r) for c in range(names.length())] for r in range(
-                        rows,
-                    )
+                    [listAt(listAt(columnList, c), r) for c in range(names.length())]
+                    for r in range(rows)
                 ]
             this.contour(
                 matrix,

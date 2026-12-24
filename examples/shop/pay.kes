@@ -61,8 +61,8 @@ public function stripePage(
         ]
     let form :=
         [
-            encoding.percentEncode(name) +
-                "=" + encoding.percentEncode(value) for (name, value) in fields
+            encoding.percentEncode(name) + "=" + encoding.percentEncode(value)
+            for (name, value) in fields
         ]
     let reply :=
         http.post(

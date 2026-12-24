@@ -488,6 +488,7 @@ let doubled := [x * 2.0 for x in sides if x > 1.0]
 
 - A list is persistent. Its contents cannot change in place.
 - The square brackets around `x * 2.0` build a new list from an existing one. This is a comprehension.
+  A long one takes a line for each clause: `for` and `if` may start a line inside the brackets.
 - `xs[i]` reads one item and stops on an invalid index. An item that copies comes out as a value,
   and `xs.at(i)` does the same. An item that moves is lent, as from an Array: `nodes[0].height`
   reads a field in place, and the List cannot be replaced while a name still holds the item.

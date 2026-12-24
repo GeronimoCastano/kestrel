@@ -81,10 +81,7 @@ theorem fillInterval(
         exact hx.left.right
     }
     let (s, (top, least)) :=
-        complete(x => a <= x and x <= b and forall y : Real, a <= y -> y <= x -> y ∈ A,)(
-            some,
-            above,
-        )
+        complete(x => a <= x and x <= b and forall y : Real, a <= y -> y <= x -> y ∈ A)(some, above)
     rw [boundsAbove] at top
     have low : a <= s by {
         apply top(a)

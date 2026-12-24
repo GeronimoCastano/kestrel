@@ -115,9 +115,8 @@ function matrices() : void or Error with Effects {
     let cols := 6
     let matrix :=
         [
-            [sin(r.toDouble() * 0.8) * cos(c.toDouble() * 0.6) for c in range(cols)] for r in range(
-                rows,
-            )
+            [sin(r.toDouble() * 0.8) * cos(c.toDouble() * 0.6) for c in range(cols)]
+            for r in range(rows)
         ]
     let rowLabels := ["r" + r.text() for r in range(rows)]
     let colLabels := ["c" + c.text() for c in range(cols)]

@@ -278,10 +278,10 @@ public class BinaryWriter {
         this.put(value, 2, true)
     public mut function i16be(value : Int) : void ensures value >= -32768 && value <= 32767 =
         this.put(value, 2, false)
-    public mut function i32le(value : Int,) : void ensures value >= -2147483648 &&
+    public mut function i32le(value : Int) : void ensures value >= -2147483648 &&
             value <= 2147483647 =
         this.put(value, 4, true)
-    public mut function i32be(value : Int,) : void ensures value >= -2147483648 &&
+    public mut function i32be(value : Int) : void ensures value >= -2147483648 &&
             value <= 2147483647 =
         this.put(value, 4, false)
     public mut function i64le(value : Int) : void = this.put(value, 8, true)
@@ -290,10 +290,10 @@ public class BinaryWriter {
     // The nearest single-precision value, in IEEE-754 binary32. A finite double
     // beyond the binary32 range does not fit, so the postcondition stops the
     // program instead of writing an infinity in its place.
-    public mut function f32le(value : double,) : void ensures value.isNaN() ||
+    public mut function f32le(value : double) : void ensures value.isNaN() ||
             !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
         this.putBytes(floatBytes(value), true)
-    public mut function f32be(value : double,) : void ensures value.isNaN() ||
+    public mut function f32be(value : double) : void ensures value.isNaN() ||
             !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
         this.putBytes(floatBytes(value), false)
 
@@ -306,7 +306,7 @@ public class BinaryWriter {
 
     // Signed LEB128: the values 0, -1, 1, -2, 2, ... in order, so the largest
     // magnitude a 63-bit encoding holds is -2^62 or 2^62 - 1.
-    public mut function zigzag(value : Int,) : void ensures value >= -4611686018427387904 &&
+    public mut function zigzag(value : Int) : void ensures value >= -4611686018427387904 &&
         value <= 4611686018427387903 {
             if value >= 0 {
                 this.putVarint(value * 2)

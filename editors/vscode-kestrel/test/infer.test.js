@@ -114,6 +114,11 @@ let area := cards[0].area()
 let status := http.get("https://example.org")?.status
 let kind := http.header(http.get("https://example.org")?, "content-type") ?? "none"
 let squares := [x * x for x in rows if x > 1]
+let words := [
+    f"{x}"
+    for x in rows
+    if x > 1
+]
 let branch := if shown { 1 } else { 2 }
 let half := if shown { 1 }
 let last := rows[0] + 1
@@ -121,7 +126,7 @@ let last := rows[0] + 1
 const formTypes = Object.fromEntries(infer.inferredBindings(forms, kestrel.parseDocument(forms)).map(b => [b.name, b.type]));
 assert.deepStrictEqual(formTypes, {
   shown: 'Bool', rows: 'List[Int]', open: 'Lazy[Int]', closed: 'Lazy[Int]', doubled: 'List[Int]', tail: 'List[Int]',
-  word: 'String', data: 'Bytes', items: 'List[Int]', chain: 'List[String]', maybe: 'Option[Int]', bound: 'List[Int]',
+  word: 'String', data: 'Bytes', items: 'List[Int]', chain: 'List[String]', maybe: 'Option[Int]', bound: 'List[Int]', words: 'List[String]',
   mixed: '', note: 'String', path: 'String', nested: 'String', bits: 'Int', cards: 'List[Card]', height: 'double',
   area: 'double', status: 'Int', kind: 'String', squares: 'List[Int]', branch: 'Int', half: '', last: 'Int'
 });
