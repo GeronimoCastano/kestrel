@@ -217,18 +217,20 @@ fn a_crash_in_c_code_is_not_reported_as_a_stack_overflow() {
     let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
     fs::write(
         dir.path().join("poke.h"),
-        "static inline void poke(void) { *(volatile int *)8 = 1; }\n",
+        "#include <pthread.h>\nstatic inline void poke(void) { *(volatile int *)8 = 1; }\n\
+         static void *other(void *unused) { (void)unused; poke(); return NULL; }\n\
+         static inline void poke_beside(void) { pthread_t made; pthread_create(&made, NULL, other, NULL); \
+         pthread_join(made, NULL); }\n",
     )
     .unwrap();
-    for (call, place) in [("poke()", "the main thread"), ("work()", "a task")] {
-        let run = if call == "poke()" {
-            "work()\n"
-        } else {
-            "scope { spawn work() }\n"
-        };
+    for (call, run, place) in [
+        ("poke()", "work()\n", "the main thread"),
+        ("poke()", "scope { spawn work() }\n", "a task"),
+        ("poke_beside()", "work()\n", "a thread of the C library"),
+    ] {
         fs::write(
             dir.path().join("app.kes"),
-            format!("boundary\nimport c \"poke.h\"\nfunction work() : void with Effects {{ unsafe {{ poke() }} }}\n{run}"),
+            format!("boundary\nimport c \"poke.h\"\nfunction work() : void with Effects {{ unsafe {{ {call} }} }}\n{run}"),
         )
         .unwrap();
         let project = check_path(dir.path().join("app.kes"), dir.path()).unwrap();

@@ -158,8 +158,8 @@ static void k_overflow_handler(int signal_number, siginfo_t *info, void *context
     /* One call can skip past the guard page, so faults a little below the stack count too. */
     const uintptr_t reach = (uintptr_t)1 << 20;
     uintptr_t address = (uintptr_t)info->si_addr;
-    bool ran_out = !k_stack_low
-        || (address < k_stack_low + (1 << 16) && address + reach >= k_stack_low);
+    /* A thread that Kestrel did not start has no signal stack, so it cannot get here by running out. */
+    bool ran_out = k_stack_low && address < k_stack_low + (1 << 16) && address + reach >= k_stack_low;
     ssize_t written = ran_out ? write(2, overflow, sizeof overflow - 1) : write(2, crash, sizeof crash - 1);
     (void)written;
     if (ran_out) _exit(1);
