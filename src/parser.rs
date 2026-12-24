@@ -17,6 +17,7 @@ pub(crate) fn parse_tokens_with_values(
 ) -> (Node, Vec<Diagnostic>) {
     let mut parser = Parser::new(text, tokens, 0);
     parser.case_names = case_names(text, tokens).into();
+    parser.constant_names = constant_names(text, tokens).into();
     parser.value_names.set = values.clone();
     parser.boundary = boundary;
     let root = if project {
@@ -54,6 +55,8 @@ struct Parser<'a> {
     declaration_return: bool,
     value_names: ValueNames,
     case_names: std::rc::Rc<std::collections::BTreeSet<String>>,
+    /// The constants this file declares. A match pattern reads one as its value.
+    constant_names: std::rc::Rc<std::collections::BTreeSet<String>>,
     binding_pattern: bool,
     /// Set while a binding pattern (`let`, `for`) is parsed. Such a pattern takes no `|` at any
     /// depth. The checker refuses a range or literal that can fail.
@@ -110,6 +113,7 @@ impl<'a> Parser<'a> {
             declaration_return: false,
             value_names: Default::default(),
             case_names: Default::default(),
+            constant_names: Default::default(),
             binding_pattern: false,
             irrefutable: false,
             guard_arrow: None,
@@ -3540,6 +3544,7 @@ impl<'a> Parser<'a> {
         let name = self.path()?;
         let constructor = self.text[name.span.range()].contains('.')
             || self.case_names.contains(&self.text[name.span.range()])
+            || !self.irrefutable && self.constant_names.contains(&self.text[name.span.range()])
             || !self.binding_pattern
                 && self.text[name.span.range()]
                     .chars()
@@ -4094,6 +4099,7 @@ impl<'a> Parser<'a> {
             let outer_values = self.value_names.mark();
             inner.value_names = std::mem::take(&mut self.value_names);
             inner.case_names = self.case_names.clone();
+            inner.constant_names = self.constant_names.clone();
             let expression = inner.expr(0, true);
             let mut interpolation = vec![];
             // `{x=}` shows the source text up to the `=`, then the debug form of the value.
@@ -4358,6 +4364,18 @@ pub(crate) fn reserved(word: &str) -> bool {
             | "depends"
             | "as"
     )
+}
+
+fn constant_names(text: &str, tokens: &[Token]) -> std::collections::BTreeSet<String> {
+    let mut words = tokens
+        .iter()
+        .filter(|token| !token.is_trivia())
+        .map(|token| &text[token.span.range()]);
+    let mut names = std::collections::BTreeSet::new();
+    while words.by_ref().any(|word| word == "const") {
+        names.extend(words.next().map(str::to_owned));
+    }
+    names
 }
 
 fn case_names(text: &str, tokens: &[Token]) -> std::collections::BTreeSet<String> {

@@ -1781,14 +1781,13 @@ public class Series {
     public function where(mask : Series, other : Series) : Series {
         let kept := presentMask(mask.data).toArray()
 
-        let mut items : Array[Scalar] = Array.empty()
-        for (i in range(this.data.size)) {
-            items.append(
+        let rows := range(this.data.size)
+        let items :=
+            [
                 if kept[i] || other.data.size == 0 then scalarAt(this.data, i)
-                    else scalarAt(other.data, min(i, other.data.size - 1)),
-            )
-        }
-        this.derive(columnOfScalars(items.toList()))
+                    else scalarAt(other.data, min(i, other.data.size - 1)) for i in rows
+            ]
+        this.derive(columnOfScalars(items))
     }
 
     public function mask(mask : Series, other : Scalar) : Series {

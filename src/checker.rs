@@ -1387,6 +1387,8 @@ struct Checker<'a> {
     optional_receiver: Option<(Span, Type)>,
     /// False while a `let` pattern binds: a name there keeps the whole union, Error included.
     narrow_unions: bool,
+    /// Set while a match arm or an `if let` reads its pattern.
+    matching: bool,
     direct_callee: Option<Span>,
     initializing_fields: Option<BTreeSet<String>>,
     super_start: Option<Span>,
@@ -1551,6 +1553,7 @@ impl<'a> Checker<'a> {
             member_receiver: None,
             optional_receiver: None,
             narrow_unions: true,
+            matching: false,
             direct_callee: None,
             initializing_fields: None,
             super_start: None,
@@ -2800,6 +2803,38 @@ impl<'a> Checker<'a> {
         let found = self.inference.resolve(found);
         self.inference.resolve(expected) == Type::named("BigInt")
             && (found == Type::named("Int") || found == Type::named("Nat"))
+    }
+
+    /// `+` between a List and a lazy sequence, in either order, builds a List of both. The lazy
+    /// side runs once, as `toList()` runs it.
+    fn sequence_sum(&mut self, node: &Node, left: &Type, right: &Type) -> Option<Type> {
+        let mut lazy = false;
+        let mut elements = vec![];
+        for (operand, ty) in [(&node.children[0], left), (&node.children[2], right)] {
+            match self.inference.resolve(ty) {
+                Type::Lazy(element, traversal) => {
+                    lazy = true;
+                    if traversal.mutates {
+                        self.require_mutable_receiver(operand, operand);
+                    }
+                    if traversal.effects {
+                        self.require_effect(operand, "Iterating this cursor");
+                    }
+                    elements.push(*element);
+                }
+                Type::Named(name, mut arguments) if name == "List" && arguments.len() == 1 => {
+                    elements.push(arguments.remove(0));
+                }
+                _ => return None,
+            }
+        }
+        if !lazy || !self.inference.unify(&elements[0], &elements[1]) {
+            return None;
+        }
+        Some(Type::applied(
+            "List",
+            vec![self.inference.resolve(&elements[0])],
+        ))
     }
     /// The operands of a binary operator: an Int operand beside a BigInt one widens to BigInt, and the
     /// widened operand is recorded for core to convert (Q125).
@@ -7906,7 +7941,7 @@ impl Checker<'_> {
                 let value = self.infer(scrutinee, None);
                 let equations = self.inference.equations();
                 self.scopes.push(BTreeMap::new());
-                let _ = self.pattern(&item.children[0], &value, false, false);
+                let _ = self.matching_pattern(&item.children[0], &value);
                 self.list_literal_item(&item.children[2], element);
                 self.scopes.pop();
                 self.inference.restore_equations(equations);
@@ -12232,6 +12267,11 @@ impl Checker<'_> {
                     && numeric(&self.inference.resolve(&left))))
         {
             self.inference.unify(&left, &right);
+        }
+        if operator == "+"
+            && let Some(list) = self.sequence_sum(node, &left, &right)
+        {
+            return list;
         }
         if let Some(&(_, left_trait, left_method, right_trait, right_method)) =
             OPERATOR_TRAITS.iter().find(|entry| entry.0 == operator)
@@ -17207,6 +17247,14 @@ enum Pattern {
 }
 
 impl Checker<'_> {
+    /// The pattern of a match arm or an `if let`, which may fail to match.
+    fn matching_pattern(&mut self, node: &Node, ty: &Type) -> Pattern {
+        let previous = std::mem::replace(&mut self.matching, true);
+        let pattern = self.pattern(node, ty, false, false);
+        self.matching = previous;
+        pattern
+    }
+
     fn pattern(&mut self, node: &Node, ty: &Type, mutable: bool, generalize: bool) -> Pattern {
         let ty = self.inference.resolve(ty);
         match node.kind {
@@ -17226,6 +17274,28 @@ impl Checker<'_> {
                         format!("`{name}` is a case of {owner}, so it cannot be a new name here."),
                         &format!(
                             "Write `{owner}.{name}` to match the case, or choose another name."
+                        ),
+                    );
+                    self.bind_invalid(node);
+                    return Pattern::Any;
+                }
+                // The parser reads this file's constants only, as it does with cases.
+                if self.matching
+                    && !self.scopes.iter().any(|scope| scope.contains_key(&name))
+                    && matches!(
+                        self.environment
+                            .values
+                            .get(&name)
+                            .map(|symbol| &symbol.reference),
+                        Some(Some(Reference::Constant(_)))
+                    )
+                {
+                    self.error(
+                        node,
+                        "E_PATTERN_CONSTANT",
+                        format!("`{name}` is a constant, so it cannot be a new name here."),
+                        &format!(
+                            "Compare the value in a guard, as in `value if value == {name}`, or choose another name."
                         ),
                     );
                     self.bind_invalid(node);
@@ -17545,6 +17615,9 @@ impl Checker<'_> {
                 if matches!(ty, Type::Invalid) {
                     self.bind_invalid(node);
                     return Pattern::Any;
+                }
+                if let Some(pattern) = self.constant_pattern(node, &name, &ty) {
+                    return pattern;
                 }
                 if let Type::Named(id, _) = &ty
                     && self
@@ -18004,6 +18077,46 @@ impl Checker<'_> {
             .collect()
     }
 
+    /// A `const` named in a pattern matches the values equal to it. A case of the matched enum
+    /// with the same name is found first.
+    fn constant_pattern(&mut self, node: &Node, name: &str, ty: &Type) -> Option<Pattern> {
+        if node.children.len() != 1 || self.scopes.iter().any(|scope| scope.contains_key(name)) {
+            return None;
+        }
+        let symbol = match name.rsplit_once('.') {
+            Some((module, member)) => match &self.environment.values.get(module)?.ty {
+                Type::Namespace(namespace) => self
+                    .environment
+                    .values
+                    .get(&format!("{namespace}.{member}"))?,
+                _ => return None,
+            },
+            None => self.environment.values.get(name)?,
+        }
+        .clone();
+        let Some(reference @ Reference::Constant(_)) = symbol.reference else {
+            return None;
+        };
+        self.references.insert(node.children[0].span, reference);
+        let found = self.inference.resolve(&symbol.ty);
+        self.require(node, ty, &found);
+        let found = self.inference.resolve(&found);
+        if !matches!(&found, Type::Invalid)
+            && !["Int", "Nat", "String", "double"]
+                .iter()
+                .any(|name| found == Type::named(name))
+        {
+            self.error(
+                node,
+                "E_PATTERN_CONSTANT",
+                format!("The constant `{name}` is {found}, which a pattern cannot match."),
+                "Match an Int, Nat, String or double constant, or compare the value in a guard.",
+            );
+        }
+        // Each constant is one value, so it never makes a match complete.
+        Some(Pattern::Case(format!("constant:{name}"), vec![]))
+    }
+
     /// Every alternative of one arm binds the same names with the same types.
     fn check_pattern_alternatives(
         &mut self,
@@ -18299,7 +18412,7 @@ impl Checker<'_> {
                 for alternative in &pattern_node.children {
                     let alternative_equations = self.inference.equations();
                     self.scopes.push(BTreeMap::new());
-                    patterns.push(self.pattern(alternative, &value, false, false));
+                    patterns.push(self.matching_pattern(alternative, &value));
                     let scope = self.scopes.pop().unwrap();
                     self.inference.restore_equations(alternative_equations);
                     match &first_scope {
@@ -18315,7 +18428,7 @@ impl Checker<'_> {
                     .extend(first_scope.unwrap_or_default());
                 patterns
             } else {
-                vec![self.pattern(pattern_node, &value, false, false)]
+                vec![self.matching_pattern(pattern_node, &value)]
             };
             if let Some(guard) = arm.child(K::Guard) {
                 let ty = self.infer(&guard.children[0], Some(&Type::named("Bool")));

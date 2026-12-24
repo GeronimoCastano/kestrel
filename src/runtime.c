@@ -40,13 +40,17 @@ _Noreturn static void k_fatal(const char *message) {
 #ifndef K_SANITIZED
 #define K_SANITIZED 0
 #endif
+#define K_STACK_OVERFLOW \
+    "kestrel: stack overflow: a chain of calls went too deep, probably unbounded recursion\n"
+#define K_NATIVE_CRASH \
+    "kestrel: native code crashed: it used memory at an address it does not own. The fault is in C " \
+    "code that this program calls or in an unsafe block, not in the depth of its calls\n"
 #ifdef _WIN32
 /* Windows raises EXCEPTION_STACK_OVERFLOW on the thread that ran out. Each thread keeps
    a stack guarantee so the handler has room to report it. */
 static LONG CALLBACK k_overflow_handler(EXCEPTION_POINTERS *exception) {
     if (exception->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
-    static const char message[] =
-        "kestrel: stack overflow: a chain of calls went too deep, probably unbounded recursion\n";
+    static const char message[] = K_STACK_OVERFLOW;
     DWORD written = 0;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), message, sizeof message - 1, &written, NULL);
     TerminateProcess(GetCurrentProcess(), 1);
@@ -61,10 +65,21 @@ static void *k_overflow_stack_install(void) {
 static void k_overflow_stack_remove(void *stack) __attribute__((unused));
 static void k_overflow_stack_remove(void *stack) { (void)stack; }
 static void k_overflow_guard(void) __attribute__((unused));
+/* Runs when nothing else handled the exception, so a library that catches its own keeps working.
+   Compiled Kestrel code cannot read a bad address, so the fault is in C code. */
+static LONG WINAPI k_native_crash_handler(EXCEPTION_POINTERS *exception) {
+    if (exception->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+        static const char message[] = K_NATIVE_CRASH;
+        DWORD written = 0;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), message, sizeof message - 1, &written, NULL);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 static void k_overflow_guard(void) {
     if (K_SANITIZED) return;
     k_overflow_stack_install();
     AddVectoredExceptionHandler(1, k_overflow_handler);
+    SetUnhandledExceptionFilter(k_native_crash_handler);
 }
 /* The console shows UTF-8 only in code page 65001; restore the caller's page at exit. */
 static UINT k_console_page;
@@ -118,21 +133,45 @@ static void k_platform_args(int *argc, char ***argv) __attribute__((unused));
 static void k_platform_args(int *argc, char ***argv) { (void)argc; (void)argv; }
 static void k_platform_start(void) __attribute__((unused));
 static void k_platform_start(void) {}
-/* A Kestrel program cannot dereference a bad pointer, so a segmentation fault means the
-   stack ran out. Report it from a separate signal stack instead of dying silently. */
-static void k_overflow_handler(int signal_number) {
-    (void)signal_number;
-    static const char message[] =
-        "kestrel: stack overflow: a chain of calls went too deep, probably unbounded recursion\n";
-    ssize_t written = write(2, message, sizeof message - 1);
+/* The lowest address of this thread's stack, or 0 when it is unknown. */
+static _Thread_local uintptr_t k_stack_low;
+static void k_stack_measure(void) {
+#if defined(__APPLE__)
+    pthread_t self = pthread_self();
+    k_stack_low = (uintptr_t)pthread_get_stackaddr_np(self) - pthread_get_stacksize_np(self);
+#elif defined(__linux__)
+    pthread_attr_t attributes;
+    void *low;
+    size_t size;
+    if (pthread_getattr_np(pthread_self(), &attributes)) return;
+    if (!pthread_attr_getstack(&attributes, &low, &size)) k_stack_low = (uintptr_t)low;
+    pthread_attr_destroy(&attributes);
+#endif
+}
+/* Runs on a separate signal stack. A fault at the end of this thread's stack means the stack ran
+   out. Compiled Kestrel code cannot use a bad address, so any other fault is in C code: say so,
+   then let the system end the program and write its crash report. */
+static void k_overflow_handler(int signal_number, siginfo_t *info, void *context) {
+    (void)context;
+    static const char overflow[] = K_STACK_OVERFLOW;
+    static const char crash[] = K_NATIVE_CRASH;
+    /* One call can skip past the guard page, so faults a little below the stack count too. */
+    const uintptr_t reach = (uintptr_t)1 << 20;
+    uintptr_t address = (uintptr_t)info->si_addr;
+    bool ran_out = !k_stack_low
+        || (address < k_stack_low + (1 << 16) && address + reach >= k_stack_low);
+    ssize_t written = ran_out ? write(2, overflow, sizeof overflow - 1) : write(2, crash, sizeof crash - 1);
     (void)written;
-    _exit(1);
+    if (ran_out) _exit(1);
+    signal(signal_number, SIG_DFL);
+    raise(signal_number);
 }
 static void *k_overflow_stack_install(void) __attribute__((unused));
 static void *k_overflow_stack_install(void) {
     /* A sanitizer or another runtime may already own this thread's signal stack;
        keep it rather than replacing it (REVIEW2 1.12). */
     if (K_SANITIZED) return NULL;
+    k_stack_measure();
     stack_t current;
     if (sigaltstack(NULL, &current) == 0 && !(current.ss_flags & SS_DISABLE)) return NULL;
     stack_t alternate;
@@ -161,8 +200,8 @@ static void k_overflow_guard(void) {
     if (!k_overflow_main_stack) return;
     struct sigaction action;
     memset(&action, 0, sizeof action);
-    action.sa_handler = k_overflow_handler;
-    action.sa_flags = SA_ONSTACK;
+    action.sa_sigaction = k_overflow_handler;
+    action.sa_flags = SA_ONSTACK | SA_SIGINFO;
     sigemptyset(&action.sa_mask);
     sigaction(SIGSEGV, &action, NULL);
     sigaction(SIGBUS, &action, NULL);

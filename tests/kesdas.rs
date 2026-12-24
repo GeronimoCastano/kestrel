@@ -418,3 +418,11 @@ print(frame.filter(frame["x2"] == 0 && frame["x4"] == 1)["y_i"].mean())
         );
     });
 }
+
+#[test]
+fn series_where_takes_its_other_values_from_a_series() {
+    let output = run_program(
+        "import kesdas.{Series}\nlet a := Series([1.0, 2.0, 3.0])\nlet b := Series([10.0, 20.0, 30.0])\nprint(a.where(a.gt(1.5), b))\n",
+    );
+    assert_eq!(output, "0    10.0\n1     2.0\n2     3.0\ndtype: float64\n");
+}

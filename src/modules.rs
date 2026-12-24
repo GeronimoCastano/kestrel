@@ -2515,10 +2515,12 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                 "sqrt",
                 Type::function(vec![Type::named("double")], Type::named("double")),
             );
-            add(
-                "pow",
-                Type::function(vec![Type::named("double"); 2], Type::named("double")),
-            );
+            for name in ["pow", "atan2"] {
+                add(
+                    name,
+                    Type::function(vec![Type::named("double"); 2], Type::named("double")),
+                );
+            }
             for name in ["floor", "ceil", "round"] {
                 add(
                     name,

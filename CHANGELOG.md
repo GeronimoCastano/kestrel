@@ -195,6 +195,20 @@ bumps the minor number.
   `clamp` and `hypot`, and `withContext` and `mapError` on a `T or Error`.
 - Hovers and argument help write a type that a call has not settled as `T`, where they
   printed `?0`, and `x.okOr(` no longer lists `x` as an argument.
+- A constant works as a pattern: `match status { NOT_FOUND => ..., _ => ... }`. It may be an
+  `Int`, `Nat`, `String` or `double`, may come from another module, and may sit inside
+  another pattern, as in `Some(NOT_FOUND)`. A name inside a match pattern that is also a
+  constant of the file used to be a new name, and now compares with the constant.
+- `+` joins a List and a lazy sequence, so `xs.filter(f) + [9]` needs no `toList()`.
+- `std.math` has `atan2(y, x)`.
+- A crash in C code is reported as `native code crashed`, and the system then ends the
+  program with its usual signal. Before, the program reported a stack overflow.
+- `check` refuses a List built from items that an Array or a map keeps, such as
+  `rows.toList()` and `[..rows]` for an `Array` of a class, with `E_MOVE_BORROWED`. Before,
+  `check` accepted it and `build` failed.
+- A number or text passed straight to a union parameter, as in `f(1)` for
+  `f(v : Int or String)`, builds when the body matches the other parts.
+- `Series.where(mask, other)` builds when `other` is a Series.
 
 ## 0.11.0 - 2026-12-23
 

@@ -7807,6 +7807,21 @@ impl<'a, 'b> Builder<'a, 'b> {
                         Ok(result)
                     };
                 }
+                // `xs + ys` with a lazy sequence on either side runs each side once, in order,
+                // into a new List.
+                if operator == "+"
+                    && (left.callable.is_some() || right.callable.is_some())
+                    && let Ty::Record(id) = self.native_type(&self.ty(node), node)?
+                    && let LayoutKind::List(element) = self.compiler.layouts[id].kind
+                {
+                    let mut output = self.temporary(Ty::Record(id), Rhs::ListNew(id, vec![]), node);
+                    for side in [left, right] {
+                        self.for_each(side, node, |builder, value, cell| {
+                            builder.append_item(id, element, &mut output, value, cell, node)
+                        })?;
+                    }
+                    return Ok(output);
+                }
                 // `xs + ys` copies both Lists' items into a new List.
                 if operator == "+"
                     && let Ty::Record(id) | Ty::Ref(id) = left.native
@@ -9190,6 +9205,18 @@ impl<'a, 'b> Builder<'a, 'b> {
             let inner = self.pattern_bind_into(pattern, payload, bindings)?;
             return Ok(Test::And(Box::new(test), Box::new(inner)));
         }
+        // A constant pattern holds the declaration it names; its value picks the union's part.
+        let constant = if pattern.kind == K::PatternConstructor
+            && let Some(Reference::Constant(id)) = self
+                .checked()
+                .references
+                .get(&pattern.children[0].span)
+                .cloned()
+        {
+            Some(self.constant(&id, &mut BTreeSet::new())?)
+        } else {
+            None
+        };
         if let Ty::Record(layout) | Ty::Ref(layout) = value.native
             && let LayoutKind::Union(parts, cases) = self.compiler.layouts[layout].kind.clone()
             && pattern.kind != K::PatternWildcard
@@ -9198,6 +9225,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             for (case, part) in parts.iter().enumerate() {
                 let matches = match pattern.kind {
                     K::PatternName => !self.compiler.is_error_type(part),
+                    K::PatternConstructor if constant.is_some() => constant
+                        .as_ref()
+                        .is_some_and(|constant| constant.ty == *part),
                     K::PatternConstructor => {
                         let name = self.text(&pattern.children[0]).to_owned();
                         let record = self
@@ -9266,6 +9296,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             };
             let inner = self.pattern_bind_into(pattern, child, bindings)?;
             return Ok(Test::And(Box::new(test), Box::new(inner)));
+        }
+        if let Some(constant) = constant {
+            if constant.native != value.native {
+                return self.unsupported(pattern, "this constant pattern");
+            }
+            return Ok(Test::Equal(value.native, value.atom, constant.atom));
         }
         match pattern.kind {
             K::PatternWildcard => Ok(Test::Yes),
@@ -16213,6 +16249,22 @@ impl<'a, 'b> Builder<'a, 'b> {
             } else {
                 Ty::Record(layout)
             };
+        }
+        // A copyable value given to a union parameter becomes that union, so the body can match
+        // every part. The layout of the value alone would leave the other parts out.
+        let mut arguments = arguments;
+        for (value, parameter) in arguments.iter_mut().zip(&selected.signature.parameters) {
+            let ty = self.mono.apply(&parameter.ty);
+            if matches!(ty, Type::Union(_)) && crate::types::copies(&value.ty) {
+                let union = self.native_type(&ty, node)?;
+                if let (Ty::Record(wanted), native) = (union, value.native)
+                    && !matches!(native, Ty::Record(id) | Ty::Ref(id) if id == wanted)
+                {
+                    let rhs = self.transfer(value.clone(), union, node)?;
+                    *value = self.temporary(union, rhs, node);
+                    value.ty = ty;
+                }
+            }
         }
         let mut arguments = arguments
             .into_iter()

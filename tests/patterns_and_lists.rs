@@ -1,0 +1,245 @@
+//! Constants in patterns, Lists built from other sequences, values given to union parameters, and
+//! what a program reports when C code crashes. `check` and `build` must agree on each form.
+use kestrel::{
+    core,
+    modules::{ProjectCheck, check_path, check_source},
+    native::{self, TemporaryDirectory},
+};
+use std::{
+    fs,
+    process::{Command, Output},
+};
+
+const CLASS: &str = "class C {\n    public var n : Int\n    new(n : Int) { this.n = n }\n}\n";
+
+fn checked(source: &str) -> ProjectCheck {
+    ProjectCheck {
+        modules: vec![check_source("test.kes", source)],
+    }
+}
+fn execute(project: &ProjectCheck) -> Output {
+    assert!(project.is_ok(), "{}", project.render_diagnostics());
+    let program = core::lower(project).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let binary = dir.path().join("program");
+    native::build(&program, &binary).unwrap();
+    Command::new(&binary).output().unwrap()
+}
+fn text(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+fn stdout(source: &str) -> String {
+    text(execute(&checked(source)))
+}
+fn refuses(source: &str, code: &str) {
+    let found = checked(source).render_diagnostics();
+    assert!(found.contains(code), "{code} expected:\n{found}\n{source}");
+}
+
+#[test]
+fn a_constant_matches_the_values_equal_to_it() {
+    let output = stdout(
+        r#"const RED : Int = 1
+const BLUE : Int = -2
+const SUM := RED + 4
+const NAME := "ann"
+const HALF := 0.5
+const THREE : Nat = 3
+function f(n : Int) : String = match n { RED => "red", BLUE | SUM => "blue or sum", 7 => "seven", _ => "other" }
+function g(s : String) : Bool = match s { NAME => true, _ => false }
+function h(x : double) : Bool = match x { HALF => true, _ => false }
+function k(n : Nat) : Int = match n { THREE => 3, _ => 0 }
+print([f(1), f(-2), f(5), f(7), f(9)])
+print((g("ann"), g("bob"), h(0.5), h(0.6), k(3), k(4)))
+"#,
+    );
+    assert_eq!(
+        output,
+        "[red, blue or sum, blue or sum, seven, other]\n(true, false, true, false, 3, 0)\n"
+    );
+}
+
+#[test]
+fn a_constant_matches_inside_another_pattern() {
+    let output = stdout(
+        r#"const RED : Int = 1
+const NAME := "ann"
+function o(v : Option[Int]) : String = match v { Some(RED) => "red", Some(_) => "some", None => "none" }
+function t(p : (Int, String)) : String = match p { (RED, NAME) => "both", (RED, _) => "red", _ => "no" }
+function l(xs : List[Int]) : String = match xs { [RED, ..rest] => f"{rest.length()}", _ => "no" }
+print([o(Some(1)), o(Some(2)), o(None)])
+print([t((1, "ann")), t((1, "x")), t((2, "ann"))])
+print([l([1, 2, 3]), l([2, 2])])
+if let Some(RED) := Some(3) { print("wrong") } else { print("other") }
+"#,
+    );
+    assert_eq!(
+        output,
+        "[red, some, none]\n[both, red, no]\n[2, no]\nother\n"
+    );
+}
+
+#[test]
+fn a_let_may_still_use_the_name_of_a_constant() {
+    let output = stdout(
+        "const X : Int = 2\nfunction f(p : (Int, Int)) : Int {\n    let (X, y) := p\n    X + y\n}\nprint(f((5, 6)))\n",
+    );
+    assert_eq!(output, "11\n");
+}
+
+#[test]
+fn an_imported_constant_matches_by_its_name_and_through_its_module() {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    fs::write(
+        dir.path().join("palette.kes"),
+        "public const RED : Int = 1\npublic const BLUE : Int = 2\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.kes"),
+        "import palette\nimport palette.{BLUE}\nfunction f(n : Option[Int]) : String = match n { Some(palette.RED) => \"red\", Some(BLUE) => \"blue\", _ => \"other\" }\nprint([f(Some(1)), f(Some(2)), f(Some(3))])\n",
+    )
+    .unwrap();
+    let project = check_path(dir.path().join("app.kes"), dir.path()).unwrap();
+    assert_eq!(text(execute(&project)), "[red, blue, other]\n");
+}
+
+#[test]
+fn a_constant_pattern_does_not_complete_a_match_and_keeps_its_type() {
+    let red = "const RED : Int = 1\n";
+    refuses(
+        &format!("{red}function f(n : Int) : String = match n {{ RED => \"red\" }}\n"),
+        "E_MATCH_EXHAUSTIVE",
+    );
+    refuses(
+        &format!("{red}function f(s : String) : Int = match s {{ RED => 1, _ => 0 }}\n"),
+        "E_TYPE",
+    );
+    refuses(
+        "const YES : Bool = true\nfunction f(b : Bool) : Int = match b { YES => 1, _ => 0 }\n",
+        "E_PATTERN_CONSTANT",
+    );
+    refuses(
+        "function f(n : Int) : Int = match n { GREEN => 1, _ => 0 }\n",
+        "E_PATTERN_CASE",
+    );
+}
+
+#[test]
+fn a_value_given_to_a_union_parameter_matches_every_part() {
+    let output = stdout(
+        r#"const RED : Int = 1
+function u(v : Int or String) : String = match v { RED => "red", "a" => "letter", _ => "other" }
+function e(v : Int or Error) : String = match v { Error(_) => "error", 2 => "two", _ => "other" }
+let named : Int or String = "a"
+print([u(1), u("a"), u(3), u("b"), u(named), u(v = 1)])
+print([e(1), e(2)])
+"#,
+    );
+    assert_eq!(
+        output,
+        "[red, letter, other, other, letter, red]\n[other, two]\n"
+    );
+}
+
+/// An Array keeps a class instance in its slot, so a List cannot share it.
+#[test]
+fn a_list_of_items_that_an_array_or_map_keeps_is_refused_by_check() {
+    let rows = format!("{CLASS}let rows : Array[C] = Array.empty()\nrows.append(C(1))\n");
+    for expression in [
+        "rows.toList()",
+        "[..rows]",
+        "[C(2), ..rows.toList()]",
+        "[C(2)] + rows.filter(c => c.n > 0)",
+        "rows.sorted(key = c => c.n)",
+        "rows.filter(c => c.n > 0).toList()",
+        "[C(2)].map(c => c).toList()",
+        "[..[C(2)].map(c => if c.n > 0 then c else c)]",
+        "Map(1 => C(1)).toList()",
+    ] {
+        refuses(
+            &format!("{rows}print(({expression}).length())\n"),
+            "E_MOVE_BORROWED",
+        );
+    }
+    refuses(
+        &format!("{rows}let kept := rows.filter(c => c.n > 0)\nprint(kept.toList().length())\n"),
+        "E_MOVE_BORROWED",
+    );
+    refuses(
+        &format!("{rows}function same(c : C) : C = c\nprint([C(1)].map(same).toList().length())\n"),
+        "E_MOVE_BORROWED",
+    );
+}
+
+#[test]
+fn a_list_still_takes_items_it_can_copy_share_or_own() {
+    let output = stdout(&format!(
+        "{CLASS}record P(name : String)\nlet ps : Array[P] = Array.empty()\nps.append(P(\"a\"))\nlet cs : List[C] = [C(1), C(2)]\nprint([P(\"b\"), ..ps.toList()].length())\nprint([..cs, C(3)].length())\nprint(cs.filter(c => c.n > 1).toList().length())\nprint([..cs.map(c => C(c.n + 1))].map(c => c.n).toList())\n"
+    ));
+    assert_eq!(output, "2\n3\n1\n[2, 3]\n");
+}
+
+#[test]
+fn plus_joins_a_list_and_a_lazy_sequence() {
+    let output = stdout(&format!(
+        "{CLASS}let xs := [3, 1, 2]\nprint(xs.filter(x => x > 1) + [9])\nprint([9] + xs.map(x => x * 2))\nprint(xs.filter(x => x > 1) + xs.filter(x => x < 3))\nprint([7] + (0..3) + [8])\nlet cs : List[C] = [C(1), C(2)]\nlet more := cs.filter(c => c.n > 1) + [C(5)]\nprint(more.map(c => c.n).toList())\n"
+    ));
+    assert_eq!(
+        output,
+        "[3, 2, 9]\n[9, 6, 2, 4]\n[3, 2, 1, 2]\n[7, 0, 1, 2, 8]\n[2, 5]\n"
+    );
+    for source in [
+        "print([1].map(x => x) + [\"a\"])\n",
+        "print([1].map(x => x) + 1)\n",
+        "print([1].map(x => x) - [1])\n",
+    ] {
+        refuses(source, "E_OPERATOR_TRAIT");
+    }
+}
+
+#[test]
+fn atan2_reads_the_quadrant_from_both_signs() {
+    let output = stdout(
+        "import std.math.{atan2}\nlet f := atan2\nprint(atan2(1.0, -1.0))\nprint(f(-1.0, 0.0))\nprint(atan2(0.0, 1.0))\n",
+    );
+    assert_eq!(output, "2.3561944901923448\n-1.5707963267948966\n0.0\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_crash_in_c_code_is_not_reported_as_a_stack_overflow() {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    fs::write(
+        dir.path().join("poke.h"),
+        "static inline void poke(void) { *(volatile int *)8 = 1; }\n",
+    )
+    .unwrap();
+    for (call, place) in [("poke()", "the main thread"), ("work()", "a task")] {
+        let run = if call == "poke()" {
+            "work()\n"
+        } else {
+            "scope { spawn work() }\n"
+        };
+        fs::write(
+            dir.path().join("app.kes"),
+            format!("boundary\nimport c \"poke.h\"\nfunction work() : void with Effects {{ unsafe {{ poke() }} }}\n{run}"),
+        )
+        .unwrap();
+        let project = check_path(dir.path().join("app.kes"), dir.path()).unwrap();
+        let output = execute(&project);
+        let message = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            message.contains("native code crashed"),
+            "{place}: {message}"
+        );
+        assert!(!message.contains("stack overflow"), "{place}: {message}");
+        // The signal reaches the system, which writes its own crash report.
+        assert_eq!(output.status.code(), None, "{place}");
+    }
+}
