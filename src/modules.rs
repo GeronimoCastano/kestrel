@@ -2138,6 +2138,11 @@ pub(crate) fn standard_module_names() -> Vec<&'static str> {
     names
 }
 
+/// The name and text of each standard module that is written in Kestrel.
+pub(crate) fn standard_sources() -> impl Iterator<Item = (&'static str, &'static str)> {
+    VIRTUAL_MODULES.iter().map(|(name, _, text)| (*name, *text))
+}
+
 pub(crate) fn standard_module(name: &str) -> Option<Environment> {
     if virtual_module(name).is_some() {
         return Some(virtual_environment(name));

@@ -662,6 +662,7 @@ public trait Numeric {
     function negate() : Self
     function abs() : Self
     function sqrt() : Self
+    function power(exponent : Nat) : Self
     static function fromInt(n : Int) : Self
     static function pi() : Self
 }
@@ -670,6 +671,7 @@ extend double {
     has Numeric
     function abs(x : double) : double = x.abs()
     function sqrt(x : double) : double = x.sqrt()
+    function power(x : double, exponent : Nat) : double = x ** exponent.toInt().toDouble()
     static function fromInt(n : Int) : double = n.toDouble()
     static function pi() : double = PI
 }

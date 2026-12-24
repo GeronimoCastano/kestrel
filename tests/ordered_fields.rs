@@ -166,7 +166,7 @@ theorem u(a : Real, h : three(a)) : apart(a, zero()) by {{ rw [three] at h; rw [
     refuses(
         REAL,
         "E_OPERATOR_TRAIT",
-        &["function f(a : Real) : Real = a + 1.5"],
+        &["function f(a : Real, x : double) : Real = a + x"],
     );
 }
 

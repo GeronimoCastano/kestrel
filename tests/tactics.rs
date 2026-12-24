@@ -1121,3 +1121,16 @@ fn apply_keeps_the_values_given_to_an_assumption() {
         "E_PROOF_MISMATCH",
     );
 }
+
+#[test]
+fn an_assumption_hides_a_theorem_of_the_same_name() {
+    let theorem = "theorem h(x : Int) : x + 0 = x by { arith }\n";
+    let with = |claim: &str, proof: &str| {
+        format!("{theorem}theorem t(r : Int, h : r = 3) : {claim} by {{ {proof} }}\n")
+    };
+    good(&with("r + r = 6", "rw [h]; rfl"));
+    good(&with("r + r = 6", "simp [h]"));
+    good(&with("3 = r", "rw [← h]; rfl"));
+    refuses(&with("r + r = 7", "rw [h]; rfl"), "E_PROOF");
+    refuses(&with("r + r = 7", "simp [h]"), "E_PROOF");
+}

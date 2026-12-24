@@ -4868,6 +4868,17 @@ impl<'a> Kernel<'a> {
         })
     }
 
+    /// A decimal such as `0.75`, as `3 / 4` in a type of numbers that divides.
+    fn decimal(&self, text: &str, ty: &Type, scope: &Scope) -> Option<Term> {
+        let (top, bottom) = crate::lexer::decimal_fraction(text)?;
+        let top = self.embedded(Term::int(top), ty, scope)?;
+        if bottom == 1 {
+            return Some(top);
+        }
+        let bottom = self.embedded(Term::int(bottom), ty, scope)?;
+        self.number_operation("divide", &top, &bottom, ty, scope)
+    }
+
     /// A fraction as a number of a larger type, which has a static `fromRat`.
     fn widened_fraction(&self, fraction: Term, from: &Type, to: &Type) -> Option<Term> {
         self.quotient_of(from).and(self.quotient_of(to))?;
@@ -5132,16 +5143,24 @@ impl<'a> Kernel<'a> {
                 match text.as_str() {
                     "true" => Ok((Term::Bool(true), Type::named("Bool"))),
                     "false" => Ok((Term::Bool(false), Type::named("Bool"))),
-                    _ if crate::strings::is_literal(&text)
-                        || crate::lexer::is_double_literal(&text) =>
-                    {
-                        fail(
-                            node.span,
-                            "E_PROOF_UNSUPPORTED",
-                            "The kernel reasons about Nat, Int, Bool and enums; this literal is none of them.",
-                            "State the theorem about numbers, truth values or enum cases.",
-                        )
+                    _ if crate::lexer::is_double_literal(&text) => {
+                        let exact = expected.and_then(|ty| self.decimal(&text, ty, scope));
+                        match (exact, expected) {
+                            (Some(exact), Some(ty)) => Ok((exact, ty.clone())),
+                            _ => fail(
+                                node.span,
+                                "E_PROOF_BOUND",
+                                "A decimal is an exact fraction, and nothing here says of which type.",
+                                "Write it beside a number of a type that divides, such as Real or Rat.",
+                            ),
+                        }
                     }
+                    _ if crate::strings::is_literal(&text) => fail(
+                        node.span,
+                        "E_PROOF_UNSUPPORTED",
+                        "The kernel reasons about Nat, Int, Bool and enums; this literal is none of them.",
+                        "State the theorem about numbers, truth values or enum cases.",
+                    ),
                     _ => match number::numeral(&text) {
                         Some(n) if expected == Some(&nat()) => Ok((Term::Nat(n), nat())),
                         Some(n) => Ok((Term::Int(n.into()), Type::named("Int"))),
@@ -5476,6 +5495,20 @@ impl<'a> Kernel<'a> {
                     )
                 });
                 let sides = (&node.children[0], &node.children[2]);
+                // In `(1 / 2) ** n` the place says which numbers these are.
+                if op == "**"
+                    && let Some(ty) = operand_type
+                    && self.embeds(ty, scope)
+                    && !matches!(self.term(sides.0, None, scope), Ok((_, own)) if own == *ty)
+                    && let Ok((base, _)) = self.term(sides.0, Some(ty), scope)
+                {
+                    let (exponent, _) = self.term(sides.1, Some(&nat()), scope)?;
+                    if let Some(raised) =
+                        self.number_operation("power", &base, &exponent, ty, scope)
+                    {
+                        return Ok((raised, ty.clone()));
+                    }
+                }
                 let ((left, lt), (right, rt)) = self.two_sides(sides, operand_type, scope)?;
                 if expected == Some(&Type::named("Bool"))
                     && let Some(test) = self.computed_comparison(&op, (&left, &right), &lt)

@@ -297,6 +297,8 @@ impl Kernel<'_> {
             .cloned()
             .map(|name| (name, false, None))
             .collect();
+        // An assumption hides a theorem of the same name, as in `exact h`.
+        let assumed = |name: &str| ctx.hyps.iter().any(|(n, _)| n == name);
         for rule in &node.children {
             let (path, reverse) = if rule.kind == super::K::Unary
                 && rule.children.len() == 2
@@ -318,7 +320,7 @@ impl Kernel<'_> {
             let name = crate::lexer::path_name(self.text(path));
             // Only a default rule is replaced: `rw` may use one rule twice.
             let mut defaults = entries.iter_mut().take(self.simp_theorems.len());
-            if let Some(existing) = defaults.find(|(n, _, _)| n == &name) {
+            if let Some(existing) = defaults.find(|(n, _, _)| n == &name && !assumed(n)) {
                 existing.1 = reverse;
             } else {
                 entries.push((name, reverse, None));
@@ -326,7 +328,8 @@ impl Kernel<'_> {
         }
         entries.extend(more.iter().map(|name| (name.clone(), false, None)));
         let mut rules = vec![];
-        for (name, reverse, inline) in entries {
+        for (index, (name, reverse, inline)) in entries.into_iter().enumerate() {
+            let hidden = index >= self.simp_theorems.len() && assumed(&name);
             let shown = if name.is_empty() { "this rule" } else { &name };
             let mut local_rule = true;
             let mut definition = false;
@@ -341,11 +344,17 @@ impl Kernel<'_> {
                     )
                     .with_hint("Pass a rule written with `=` or `↔`.")
                 })?
-            } else if let Some(theorem) = self.theorems.get(&name).cloned().or_else(|| {
-                let found = self.definition_rule(&name, ctx);
-                definition = found.is_some();
-                found
-            }) {
+            } else if let Some(theorem) = (!hidden)
+                .then(|| self.theorems.get(&name).cloned())
+                .flatten()
+                .or_else(|| {
+                    let found = (!hidden)
+                        .then(|| self.definition_rule(&name, ctx))
+                        .flatten();
+                    definition = found.is_some();
+                    found
+                })
+            {
                 local_rule = false;
                 if theorem.admitted {
                     return fail(

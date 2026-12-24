@@ -2896,6 +2896,19 @@ impl<'a> Checker<'a> {
             })
     }
 
+    /// Whether a decimal such as `0.5` can be the exact fraction in this type,
+    /// which takes whole numbers and divides them.
+    fn holds_decimals(&self, ty: &Type) -> bool {
+        self.holds_whole_numbers(ty)
+            && match ty {
+                Type::Named(name, _) => {
+                    let definition = self.environment.definitions.get(name);
+                    definition.is_some_and(|d| d.methods.contains_key("divide"))
+                }
+                _ => self.numeric_parameter(ty) || self.parameter_with(ty, "Field"),
+            }
+    }
+
     /// Whether proofs read a fraction as a number of this type, which has a
     /// static `fromRat`.
     fn converts_fraction(&self, expected: &Type, found: &Type) -> bool {
@@ -10026,6 +10039,12 @@ impl Checker<'_> {
                 } else if matches!(text, "true" | "false") {
                     Type::named("Bool")
                 } else if crate::lexer::is_double_literal(text)
+                    && let Some(exact) = resolved.as_ref().filter(|ty| self.holds_decimals(ty))
+                    && crate::lexer::decimal_fraction(text).is_some()
+                {
+                    self.widened.insert(node.span, exact.clone());
+                    exact.clone()
+                } else if crate::lexer::is_double_literal(text)
                     || resolved.as_ref() == Some(&Type::named("double"))
                 {
                     Type::named("double")
@@ -11718,24 +11737,38 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the other side of an operator with `π` on one side.
-    fn beside_pi(&mut self, node: &Node, expected: Option<&Type>) -> Option<Type> {
-        let [left, _, right] = node.children.as_slice() else {
+    /// Whether a side of an operator is `π` or a decimal, which take the type of
+    /// the other side.
+    fn takes_other_type(&self, side: &Node) -> bool {
+        let side = ungroup(side);
+        match side.kind {
+            K::Name => is_pi(self.text(side)),
+            K::Literal => crate::lexer::is_double_literal(self.text(side)),
+            _ => false,
+        }
+    }
+
+    /// The type of the right side of an operator with such a number on the left.
+    /// This reads that side twice, so only a program with exact numbers does it.
+    fn beside_number(&mut self, node: &Node, expected: Option<&Type>) -> Option<Type> {
+        let [left, operator, right] = node.children.as_slice() else {
             return None;
         };
-        let pi = |node: &Node| node.kind == K::Name && is_pi(self.text(node));
-        let other = match (pi(ungroup(left)), pi(ungroup(right))) {
-            (true, false) => right,
-            (false, true) => left,
-            _ => return None,
-        };
-        let ty = self.infer(other, expected);
+        if !self.takes_other_type(left) || self.takes_other_type(right) {
+            return None;
+        }
+        let definitions = &self.environment.definitions;
+        if self.bounds.is_empty() && !definitions.values().any(|d| d.quotient.is_some()) {
+            return None;
+        }
+        let compares = matches!(self.text(operator), "<" | "<=" | ">" | ">=" | "==" | "!=");
+        let ty = self.infer(right, expected.filter(|_| !compares));
         let ty = self.inference.resolve(&ty);
         self.holds_whole_numbers(&ty).then_some(ty)
     }
 
     fn binary(&mut self, node: &Node, expected: Option<&Type>) -> Type {
-        let beside = self.beside_pi(node, expected);
+        let beside = self.beside_number(node, expected);
         let expected = beside.as_ref().or(expected);
         let operator = self.text(&node.children[1]).to_owned();
         let bigint = Type::named("BigInt");
@@ -11763,6 +11796,8 @@ impl Checker<'_> {
         let fixed =
             !self.only_in_proofs() || int_literal_expression(&node.children[2], self.source);
         let nat_wanted = (nat_left && fixed).then(|| Type::named("Nat"));
+        let exact_left = Some(self.inference.resolve(&left))
+            .filter(|ty| self.takes_other_type(&node.children[2]) && self.holds_whole_numbers(ty));
         let right_double = expected_double
             || (self.inference.resolve(&left) == double
                 && int_literal_expression(&node.children[2], self.source));
@@ -11772,6 +11807,8 @@ impl Checker<'_> {
                 Some(&bigint)
             } else if right_double {
                 Some(&double)
+            } else if exact_left.is_some() {
+                exact_left.as_ref()
             } else if library {
                 wanted
             } else {

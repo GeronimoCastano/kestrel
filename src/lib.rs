@@ -30,6 +30,7 @@ pub mod proof_cache;
 pub mod resolution;
 pub mod resources;
 pub mod scaffold;
+pub mod search;
 pub mod server;
 pub mod session;
 pub mod source;

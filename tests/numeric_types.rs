@@ -337,3 +337,95 @@ print(top.toInt())
     );
     refuses("", &[("E_TYPE", "function f(n : Nat) : Int = n")]);
 }
+
+const DECIMALS: &str = "import std.algebra.{CommutativeRing, Field, Numeric, sqrt}
+import std.rat.{Rat}
+import std.real.{Real}
+function half[T : Numeric](x : T) : T = 0.5 * x
+function tenth[T : Numeric]() : T = 0.1
+function cube[T : Numeric](x : T) : T = x ** 3
+function raise[T : Numeric](x : T, n : Nat) : T = x ** n
+function length[T : Numeric](x y : T) : T = sqrt(x ** 2 + y ** 2)
+";
+
+#[test]
+fn a_decimal_and_a_power_take_the_type_of_numbers_around_them() {
+    proves(&format!(
+        "{DECIMALS}theorem halves(x : Real) : half(x) + half(x) = x by {{ rw [half]; algebra }}
+theorem cubes(x : Real) : cube(x) = x * x * x by {{ rw [cube]; algebra }}
+theorem beside(r : Real) : 0.5 * r + 0.5 * r = r by {{ algebra }}
+theorem sides(r : Real) : 0.1 + 0.2 = r - r + 0.3 by {{ algebra }}
+theorem inside(r : Real, h : r = 0.75) : 4 * r = 3 by {{ rw [h]; algebra }}
+theorem fraction(r : Rat) : 0.1 + r = r + 1 / 10 by {{ algebra }}
+theorem order(r : Real, h : 1.5e1 < r) : 14.5 < r by {{ arith }}
+theorem step(c : Real, n : Nat) : c * (1 / 2) ** Succ(n) = c / 2 * 0.5 ** n by {{
+    rw [Real.powerNext(1 / 2, n)]
+    algebra
+}}
+theorem fourth(c : Real) : c * (1 / 2) ** 2 = c / 4 by {{ algebra }}
+function area(r : Real) : Real = 0.5 * r * r
+"
+    ));
+    prints(
+        &format!(
+            "{DECIMALS}let t : double = tenth()
+print(half(3.0))
+print(cube(2.0))
+print(raise(2.0, 10))
+print(length(3.0, 4.0))
+print(t == 0.1)
+let q : Rat = 0.75
+print(q + 0.5)
+print(0.25 * q)
+let plain := 0.5
+print(plain * 2)
+print((plain - 0.5).abs() < 1.0e-12)
+print(plain.abs() < 0.25)
+"
+        ),
+        "1.5\n8.0\n1024.0\n5.0\ntrue\n5/4\n3/16\n1.0\ntrue\nfalse\n",
+    );
+}
+
+#[test]
+fn a_decimal_is_exact_and_needs_a_type_that_divides() {
+    refuses(
+        DECIMALS,
+        &[
+            (
+                "E_PROOF_ALGEBRA",
+                "theorem no(r : Real) : 0.5 * r = r by { algebra }",
+            ),
+            (
+                "E_PROOF_ALGEBRA",
+                "theorem no(r : Real, h : r = 0.33) : 3 * r = 1 by { rw [h]; algebra }",
+            ),
+            (
+                "E_PROOF_ALGEBRA",
+                "theorem no(r : Real) : 0.1 + 0.2 = r - r + 0.4 by { algebra }",
+            ),
+            (
+                "E_PROOF_ALGEBRA",
+                "theorem no(c : Real) : c * (1 / 2) ** 2 = c / 2 by { algebra }",
+            ),
+            (
+                "E_PROOF_ALGEBRA",
+                "theorem no(n : Int) : n * (1 / 2) ** 2 = n by { algebra }",
+            ),
+            // In the field with two elements, 2 has no inverse.
+            (
+                "E_PROOF_ALGEBRA",
+                "theorem no[K : Field](x : K) : 0.5 * x + 0.5 * x = x by { algebra }",
+            ),
+            (
+                "E_PROOF_BOUND",
+                "theorem no(n : Int) : n + 0.5 = n by { algebra }",
+            ),
+            ("E_PROOF_BOUND", "theorem no() : 0.5 = 0.5 by { rfl }"),
+            (
+                "E_PROOF_BOUND",
+                "theorem no[K : CommutativeRing](x : K) : 0.5 * x = x by { algebra }",
+            ),
+        ],
+    );
+}

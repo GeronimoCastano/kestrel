@@ -6856,9 +6856,32 @@ impl<'a, 'b> Builder<'a, 'b> {
         if let Some(ty) = self.checked().widened.get(&node.span).cloned()
             && self.boxing.insert(node.span)
         {
+            // A decimal is itself on double, and its exact fraction elsewhere.
+            let decimal =
+                node.kind == K::Literal && crate::lexer::is_double_literal(self.text(node));
+            let own = self.mono.apply(&ty);
+            if decimal
+                && own != Type::named("double")
+                && let Some((top, bottom)) = crate::lexer::decimal_fraction(self.text(node))
+            {
+                self.boxing.remove(&node.span);
+                let [top, bottom] = [top, bottom].map(|side| {
+                    let side = Value {
+                        native: Ty::Int,
+                        atom: Atom::Int(side),
+                        ty: Type::named("Int"),
+                        ..Value::unit()
+                    };
+                    self.call_static(&own, "fromInt", vec![side], node)
+                });
+                return self.method_call(top?, "divide", vec![bottom?], own, node);
+            }
             let value = self.expression(node);
             self.boxing.remove(&node.span);
             let value = value?;
+            if decimal {
+                return Ok(value);
+            }
             // A number type of a library converts the whole number itself.
             if ty != Type::named("BigInt") {
                 if node.kind == K::Name && crate::checker::is_pi(self.text(node)) {

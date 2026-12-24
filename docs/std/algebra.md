@@ -102,7 +102,7 @@ Its laws are `atMostTrans`, `atMostTotal`, `atMostBoth`, `addAtMost`,
 ### `Numeric`
 
 The operations of numbers, without laws: `+`, `-`, `*`, `/`, the sign, `abs()`,
-`sqrt()`, `T.fromInt(n)` and `T.pi()`. `double` and `Real` have it. A function of a
+`sqrt()`, `**`, `T.fromInt(n)` and `T.pi()`. `double` and `Real` have it. A function of a
 `Numeric` type runs on `double`, and a theorem says what it computes on `Real`.
 
 ```kestrel
@@ -113,9 +113,10 @@ function hypotenuse[T : Numeric](a b : T) : T = sqrt(a * a + b * b)
 print(hypotenuse(3.0, 4.0))   // 5.0
 ```
 
-Whole numbers and `π` in such a function stand for `T.fromInt(n)` and `T.pi()`.
-`sqrt` from this module takes any `Numeric` type; the one in every program takes a
-`double` or a tensor. Decimal literals and `**` need a `double`.
+Whole numbers and `π` in such a function stand for `T.fromInt(n)` and `T.pi()`. A
+decimal is the nearest `double`, and an exact fraction in other types. `x ** n` takes a
+`Nat`. `sqrt` from this module takes any `Numeric` type; the one in every program takes a
+`double` or a tensor.
 
 ## The example: integers modulo two
 

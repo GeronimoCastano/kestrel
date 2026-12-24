@@ -321,6 +321,32 @@ pub(crate) fn is_double_literal(text: &str) -> bool {
     !digits.starts_with("0x") && !digits.starts_with("0X") && digits.contains(['.', 'e', 'E'])
 }
 
+/// The exact fraction that a decimal such as `0.75` or `1.5e3` writes, in lowest
+/// terms. `None` when a side of it does not fit an Int.
+pub(crate) fn decimal_fraction(text: &str) -> Option<(i64, i64)> {
+    let text = text.replace('_', "").to_lowercase();
+    let (digits, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, ""));
+    let part = part.trim_end_matches('0');
+    let mut top = format!("{whole}{part}").parse::<i64>().ok()?;
+    let shift = exponent.parse::<i64>().ok()? - i64::try_from(part.len()).ok()?;
+    let power = 10i64.checked_pow(u32::try_from(shift.unsigned_abs()).ok()?);
+    if top == 0 {
+        return Some((0, 1));
+    }
+    if shift >= 0 {
+        return Some((top.checked_mul(power?)?, 1));
+    }
+    let mut bottom = power?;
+    for prime in [2, 5] {
+        while top % prime == 0 && bottom % prime == 0 {
+            top /= prime;
+            bottom /= prime;
+        }
+    }
+    Some((top, bottom))
+}
+
 /// Resolve a dotted source name independently of trivia between its tokens.
 pub fn path_name(text: &str) -> String {
     if !text.chars().any(char::is_whitespace) && !text.contains("//") {

@@ -750,7 +750,7 @@ fn prose(parsed: &Parsed, node: &Node) -> Option<String> {
 
 /// Every `.kes` file under `folder`, sorted, skipping hidden entries, nested
 /// packages and the package's own tests.
-fn module_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn module_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = vec![];
     let mut pending = vec![folder.to_path_buf()];
     while let Some(directory) = pending.pop() {
@@ -802,7 +802,7 @@ fn is_module_path(module: &str) -> bool {
 }
 
 /// The module path of a file in the package, such as `shop.prices`.
-fn module_name(file: &Path, folder: &Path) -> String {
+pub(crate) fn module_name(file: &Path, folder: &Path) -> String {
     file.strip_prefix(folder)
         .unwrap_or(file)
         .with_extension("")

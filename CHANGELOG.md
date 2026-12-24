@@ -114,6 +114,12 @@ bumps the minor number.
   class, with proofs that it does. `new(...) = Name.of(...)` gives a quotient a constructor.
 - `Numeric` in `std.algebra` lets one function run on `double` and have theorems about the
   real numbers. `Real` has `sqrt()`, and `π` and `pi` name the circle constant everywhere.
+- A decimal and `**` take the type of numbers around them. `0.5 * x` and `x ** 3` work in a
+  function of a `Numeric` type, and in a proof `0.75` is exactly `3 / 4`.
+- `rw [h]` and `simp [h]` use the assumption `h` when a theorem has the same name, as
+  `exact h` does.
+- `kestrel search "a * (b + c) = _"` finds theorems by what they say, and
+  `kestrel search "chain rule"` by the words in their names and descriptions.
 - Proofs read a generic function whose type parameter has a trait, and a trait's method
   means the one of the type at hand.
 - `n.toInt()` turns a `Nat` into an `Int`. The program stops when the number is above the

@@ -418,6 +418,7 @@ and the Visual Studio Build Tools are on `PATH`.
 | `kestrel check FILE...` | Names, types, effects, moves, contracts, files, tasks |
 | `kestrel fmt FILE...` | Rewrite `.kes` files in one style |
 | `kestrel doc FOLDER --out DIR` | Write a Markdown reference for a package's modules |
+| `kestrel search PATTERN` | Find a theorem by what it says, such as `"a * (b + c) = _"`, or by a word |
 | `kestrel new NAME` | Scaffold a package; `--lib` for a library, `--git` for a repository |
 | `kestrel doctor` | Diagnose the installation: tools, layout, `PATH`, cache, lock, extension |
 | `kestrel completions SHELL` | Print a completion script for bash, zsh or fish |

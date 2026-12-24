@@ -665,6 +665,9 @@ print(circleArea(2.0))      // 12.566370614359172
 print(hypotenuse(3.0, 4.0)) // 5.0
 ```
 
+A decimal takes the type around it as well. In `0.5 * x` it is the nearest `double` when the
+program runs, and exactly `1 / 2` in a proof. `x ** n` takes a `Nat` as exponent.
+
 The theorems say nothing about the rounding of `double`. `Real.sqrt()` has the facts
 `rootExists`, `rootSquare` and `rootOnly`, and `piAbove` and `piAtMost` bound `π`.
 
@@ -717,6 +720,27 @@ theorem size[K : Field, V : VectorSpace[K]](
     k : basis(n, v),
 ) : n = 3 by { symm; exact dimensionUnique(3, n, u, v)(h, k) }
 ```
+
+## Finding a theorem
+
+`kestrel search` looks through `std`, the package in the working directory and the
+packages it depends on. `--root FOLDER` names another package. Put the pattern in quotes:
+
+```sh
+kestrel search "a * (b + c) = _"       # a letter or _ stands for any term
+kestrel search "xs.reversed().reversed()"
+kestrel search "chain rule"            # words from a name, a file or a description
+```
+
+```text
+CommutativeRing.distributeLeft  (std.algebra)
+    (a b c : Self) : a * (b + c) = a * b + a * c
+```
+
+A letter used twice stands for one term. A name that some file declares means that
+declaration. Theorems that say exactly the pattern come first, then those that say it with
+its sides swapped, then those where it is a part. `--json` prints every answer with its
+file and line. The command reads statements and checks no proof.
 
 ## Checked files
 
