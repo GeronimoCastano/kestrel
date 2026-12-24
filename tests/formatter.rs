@@ -189,6 +189,13 @@ fn formatting_preserves_the_syntax_tree_and_diagnostics() {
         let original = source(&path);
         let formatted = format_text(&original).unwrap();
         let before = parse_file(path.display().to_string(), original);
+        assert!(
+            !path.starts_with(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))
+                || before.diagnostics.is_empty(),
+            "{}: {:?}",
+            path.display(),
+            before.diagnostics
+        );
         let after = parse_file(path.display().to_string(), formatted);
         assert_eq!(
             diagnostics(&before),
@@ -217,6 +224,7 @@ fn every_construct_has_a_stable_round_trip() {
         "let xs := [1, 2, 3]",
         "let m := Map([(\"a\", 1)])",
         "match x { A => 1, B => 2 }",
+        "function f(x : Int) : Int {\n    match x {\n        0 =>\n            return 1,\n        _ => 2,\n    }\n}",
         "if x then y else z",
         "for (x in xs) { print(x) }",
         "while x > 0 { x = x - 1 }",

@@ -34,6 +34,12 @@ bumps the minor number.
   Before, it rounded `9007199254740993` to `9007199254740992`.
 - `break` and `continue` work in an arm or a branch that gives a value, as in
   `let line := match read() { Error(_) => break, text => text }`.
+- `kestrel fmt` could move a `return` after `=>` to the next line, where the parser refused it.
+  The parser takes it there now, and `fmt` leaves a file alone when its own result would not parse.
+- `kestrel lsp` suggests the methods of `Error`, List, String and the other built-in types, so
+  editors without the VS Code extension have them too.
+- A record of functions over a class, such as `Tool[S](run : (mut state : S) -> void)`, is a
+  value like any other: it can be a final field and an item of a List.
 - A lambda picks the overload whose function takes as many arguments, and a function that cannot
   fail gets a hint when it is passed where `T or Error` is expected.
 - A trait can state laws. `theorem assoc(a b c : Self) : (a * b) * c = a * (b * c)` inside a

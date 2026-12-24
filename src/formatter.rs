@@ -42,7 +42,29 @@ pub fn format_text(text: &str) -> Result<String, Vec<Diagnostic>> {
     }
     let mut at = 0;
     let elements = parse_elements(text, &lexed.tokens, &mut at, None, 0)?;
-    Ok(format_elements(&elements))
+    let formatted = format_elements(&elements);
+    // New line breaks must not cost a program that compiles. The formatter reads brackets and
+    // not the grammar, so the parser has the last word.
+    if let Some(problem) = first_problem(&formatted)
+        && first_problem(text).is_none()
+    {
+        return Err(vec![
+            Diagnostic::new(
+                "E_FORMAT_SYNTAX",
+                format!("The formatted text would not parse: {problem} The file stays as it is."),
+                Span::new(0, 0),
+            )
+            .with_hint("This is a mistake of the formatter. Please report it with the file."),
+        ]);
+    }
+    Ok(formatted)
+}
+
+/// What the parser says first about a text, if anything.
+fn first_problem(text: &str) -> Option<String> {
+    let parsed = crate::parse_file("format.kes", text);
+    let problem = parsed.diagnostics.first()?;
+    Some(problem.message.clone())
 }
 
 /// Stands in for each line break inside a multi-line string while a line is rendered, so

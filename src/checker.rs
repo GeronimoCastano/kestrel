@@ -7557,6 +7557,10 @@ impl Checker<'_> {
             return Some(plain);
         }
         // `T : json.Codable` accepts the types that json.encode and json.decode take.
+        // `void` becomes null, so generic code can pass on a function that returns nothing.
+        if trait_name == CODABLE && ty == Type::named("void") {
+            return wanted.is_empty().then_some(plain);
+        }
         if trait_name == CODABLE {
             let form = self.json_form(&ty, false, &self.codable_parameters(), &mut BTreeSet::new());
             return (wanted.is_empty() && form.is_ok()).then_some(plain);
@@ -9426,6 +9430,64 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether a value of `name` can hold a value of its type argument at `index`. An argument
+    /// that only the functions in its fields take or return is not held.
+    fn holds_argument(
+        &self,
+        name: &str,
+        index: usize,
+        seen: &mut BTreeSet<(String, usize)>,
+    ) -> bool {
+        let Some(definition) = self.environment.definitions.get(name) else {
+            return true;
+        };
+        if definition.kind == K::Trait {
+            return true;
+        }
+        let Some(parameter) = definition.parameters.get(index) else {
+            return true;
+        };
+        if !seen.insert((name.into(), index)) {
+            return false;
+        }
+        definition
+            .fields
+            .values()
+            .chain(
+                definition
+                    .variants
+                    .iter()
+                    .flat_map(|variant| &variant.fields),
+            )
+            .chain(&definition.alias)
+            .chain(&definition.parent)
+            .any(|ty| self.mentions_held(ty, parameter, seen))
+    }
+
+    /// Whether a value of `ty` can hold a value of the type parameter `parameter`.
+    fn mentions_held(
+        &self,
+        ty: &Type,
+        parameter: &str,
+        seen: &mut BTreeSet<(String, usize)>,
+    ) -> bool {
+        match ty {
+            Type::Function(_) | Type::Overloaded(_) => false,
+            Type::Named(name, args) => args.iter().enumerate().any(|(index, arg)| {
+                self.mentions_held(arg, parameter, seen) && self.holds_argument(name, index, seen)
+            }),
+            Type::Tuple(parts) | Type::Union(parts) => parts
+                .iter()
+                .any(|part| self.mentions_held(part, parameter, seen)),
+            other => {
+                let marked = [(parameter.to_owned(), Type::Invalid)]
+                    .into_iter()
+                    .collect();
+                other.replace_parameters(&marked) != *other
+            }
+        }
+    }
+
     fn immutable_type(&self, ty: &Type, seen: &mut BTreeSet<String>) -> bool {
         match ty {
             Type::Named(name, args) => {
@@ -9450,7 +9512,12 @@ impl Checker<'_> {
                 }
                 // One visited set for the whole walk: a class that contains a list
                 // of itself must not restart the walk at each level.
-                if !args.iter().all(|arg| self.immutable_type(arg, seen)) {
+                // A record whose function takes a class holds none: `Tool[State]` with the field
+                // `run : (mut state : State) -> void` never changes by itself.
+                if !args.iter().enumerate().all(|(index, arg)| {
+                    !self.holds_argument(name, index, &mut BTreeSet::new())
+                        || self.immutable_type(arg, seen)
+                }) {
                     return false;
                 }
                 if let Some(definition) = self.environment.definitions.get(name) {

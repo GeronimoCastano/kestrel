@@ -377,3 +377,30 @@ fn the_page_shows_programs_that_work() {
     assert!(web_page.starts_with("HTTP/1.1 403"), "{web_page}");
     assert!(notice.starts_with("HTTP/1.1 202"), "{notice}");
 }
+
+#[test]
+fn a_tool_that_returns_nothing_says_it_is_done() {
+    let (_directory, program) = build(
+        r#"import std.mcp
+record Line(text : String)
+let note := mcp.tool("note", "Keeps a line.", (line : Line) => { print(line.text) })
+let clear := mcp.tool("clear", "Forgets every line.", () => { print("cleared") })
+mcp.serve("notes", "1", [note, clear])?
+"#,
+    );
+    let output = talk(
+        &program,
+        &[
+            request(1, "tools/list", json!({})),
+            call(2, "note", json!({"text": "milk"})),
+            call(3, "clear", json!({})),
+        ],
+    );
+    let replies = replies(&output);
+    assert_eq!(replies[0]["result"]["tools"][0].get("outputSchema"), None);
+    for reply in &replies[1..] {
+        assert_eq!(reply["result"]["content"][0]["text"], "Done.");
+        assert_eq!(reply["result"]["isError"], false);
+    }
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "milk\ncleared\n");
+}

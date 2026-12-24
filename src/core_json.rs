@@ -418,6 +418,8 @@ impl Builder<'_, '_> {
                 ))
             }
             Ty::String => self.json_string_node(value.atom, node),
+            // Only generic code gets here with `void`, such as a tool that returns nothing.
+            Ty::Unit => self.json_null_node(node),
             Ty::Record(id) | Ty::Ref(id) | Ty::Boxed(id) => {
                 if let Ty::Record(id) | Ty::Ref(id) = value.native
                     && is_option(&self.compiler.layouts[id].source)
@@ -921,6 +923,17 @@ impl Builder<'_, '_> {
                 "double" => self.json_decode_double(&json, &union, node),
                 "Bool" => self.json_decode_bool(&json, &union, node),
                 "String" => self.json_decode_string(&json, &union, node),
+                "void" => {
+                    self.json_decode_with(&json, "JNull", target, &union, node, |builder, output| {
+                        let succeeded = builder.json_succeed(&union, Value::unit(), node)?;
+                        builder.code.push(Statement::Set(
+                            output,
+                            Rhs::Take(succeeded.atom),
+                            builder.location(node),
+                        ));
+                        Ok(())
+                    })
+                }
                 _ => self.json_decode_aggregate(target, &json, &union, node),
             },
             _ => self.json_decode_aggregate(target, &json, &union, node),

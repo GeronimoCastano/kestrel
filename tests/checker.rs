@@ -3486,3 +3486,26 @@ go(shop, view, update)
         ]
     );
 }
+
+/// A type argument that only a function's parameters mention is not part of the value.
+#[test]
+fn a_record_of_functions_over_a_class_is_not_mutable() {
+    let state = "class Counter { public var n : Int = 0 }\n";
+    good(&format!(
+        "{state}record Tool[S](name : String, run : (mut state : S) -> void)\n\
+         record Tools[S](all : List[Tool[S]])\n\
+         let tools := Tools([Tool(\"add\", (mut c : Counter) => {{ c.n += 1 }})])\n"
+    ));
+    refuses(
+        &format!(
+            "{state}record Tool[S](run : (mut state : S) -> void, last : S)\n\
+             record Tools[S](all : List[Tool[S]])\n\
+             let tools := Tools([Tool((mut c : Counter) => {{ c.n += 1 }}, Counter())])\n"
+        ),
+        "E_FINAL_TYPE",
+    );
+    refuses(
+        "record Box[T](value : T)\nrecord Two(first : Box[Int], second : Box[Array[Int]])",
+        "E_FINAL_TYPE",
+    );
+}

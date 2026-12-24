@@ -273,7 +273,6 @@ let mut reader := binary.BinaryReader(Bytes([1, 2])?)
 reader.seek(3)?
 "####,
     );
-    assert!(found.contains("RuntimeError.Contract"), "{found}");
     assert!(found.contains("seek(3) is outside 0..2"), "{found}");
 
     let output = stdout(
@@ -301,7 +300,6 @@ let mut reader := binary.BinaryReader(Bytes([1])?)
 let value := reader.u32le()?
 "####,
     );
-    assert!(found.contains("RuntimeError.EndOfFile"), "{found}");
     assert!(
         found.contains("a read of 4 byte(s) at position 0 has only 1"),
         "{found}"
@@ -313,7 +311,6 @@ let mut reader := binary.BinaryReader(Bytes([128])?)
 let value := reader.varint()?
 "####,
     );
-    assert!(found.contains("RuntimeError.EndOfFile"), "{found}");
     assert!(
         found.contains("a varint at position 0 ends after 1 byte(s)"),
         "{found}"
@@ -325,7 +322,6 @@ let mut reader := binary.BinaryReader(Bytes([255, 255, 255, 255, 255, 255, 255, 
 let value := reader.varint()?
 "####,
     );
-    assert!(found.contains("RuntimeError.Parse"), "{found}");
     assert!(found.contains("does not fit in an Int"), "{found}");
 
     let found = failure(
@@ -334,8 +330,35 @@ let mut reader := binary.BinaryReader(Bytes([255])?)
 let value := reader.text(1)?
 "####,
     );
-    assert!(found.contains("RuntimeError.Message"), "{found}");
     assert!(found.contains("are not valid UTF-8"), "{found}");
+}
+
+/// A program tells the kinds of failure apart by their case.
+#[test]
+fn a_failure_has_a_case_that_a_program_can_match() {
+    let output = stdout(
+        r####"import std.binary
+function kind(e : Error) : String = match e {
+    RuntimeError.EndOfFile(_) => "end of file",
+    RuntimeError.Contract(_) => "contract",
+    RuntimeError.Parse(_) => "parse",
+    RuntimeError.Message(_) => "message",
+    _ => "another",
+}
+let mut reader := binary.BinaryReader(Bytes([128])?)
+match reader.u32le() { Error(e) => print(kind(e)), _ => print("read") }
+match reader.varint() { Error(e) => print(kind(e)), _ => print("read") }
+match reader.seek(3) { Error(e) => print(kind(e)), _ => print("moved") }
+let mut long := binary.BinaryReader(Bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 255])?)
+match long.varint() { Error(e) => print(kind(e)), _ => print("read") }
+let mut words := binary.BinaryReader(Bytes([255])?)
+match words.text(1) { Error(e) => print(kind(e)), _ => print("read") }
+"####,
+    );
+    assert_eq!(
+        output,
+        "end of file\nend of file\ncontract\nparse\nmessage\n"
+    );
 }
 
 #[test]

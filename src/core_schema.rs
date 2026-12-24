@@ -163,6 +163,7 @@ impl Builder<'_, '_> {
                 ("double", []) => Ok(json_members(&[kind("number")])),
                 ("Bool", []) => Ok(json_members(&[kind("boolean")])),
                 ("String", []) => Ok(json_members(&[kind("string")])),
+                ("void", []) => Ok(json_members(&[kind("null")])),
                 (name, []) if is_json(&Type::named(name)) => Ok("{}".to_owned()),
                 ("Option", [item]) => {
                     let item = self.type_schema(item, names, node)?;

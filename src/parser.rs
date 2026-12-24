@@ -3411,6 +3411,8 @@ impl<'a> Parser<'a> {
                 self.expect("=>")?;
                 // `=> return value` is a block holding one return statement (Q122, approved
                 // 2026-11-08); `=> break` and `=> continue` work the same way (Q146).
+                // Like any other body, it may start on the next line.
+                self.soft();
                 if self.at("return") || self.at("break") || self.at("continue") {
                     let body_start = self.start();
                     let ret = self.statement()?;

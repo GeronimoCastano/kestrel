@@ -36,7 +36,8 @@ public record Tool(
 )
 
 // A tool that takes a record. The agent sees the record's fields, their types, their defaults
-// and their `///` text. A String goes back as it is and any other value as JSON. `readOnly` tells
+// and their `///` text. A String goes back as it is, any other value as JSON, and a function that
+// returns nothing answers "Done.". `readOnly` tells
 // the agent that the tool changes nothing, so it may call it without asking.
 public function tool[I : json.Codable, O : json.Codable](
     name : String,
@@ -83,6 +84,8 @@ public function tool[O : json.Codable](
 }
 
 function answerPart(text : String, form : String) : Content or Error {
+    // An agent needs a word that a function without a result has run.
+    if form == "{\"type\":\"null\"}" { return Content.Text("Done.") }
     if form != "{\"type\":\"string\"}" { return Content.Text(text) }
     let plain : String or Error := json.decode(text)
     return Content.Text(plain?)
@@ -178,10 +181,10 @@ public record Server(name : String, version : String, tools : List[Tool], about 
             Some(JString(text)) => json.stringify(JString(text)),
             Some(JNumber(number)) => wholeId(message, number),
             // A message without an id is a notice, and a reply to one would confuse the agent.
-            _ =>
-                return if method ==
-                    "" then Some(refusal("null", -32600, "The message is not a request."))
-                else None,
+            _ => {
+                if method != "" { return None }
+                return Some(refusal("null", -32600, "The message is not a request."))
+            },
         }
         // An answer to a request that this server never made.
         if method == "" { return None }

@@ -676,3 +676,32 @@ show(e)
          [9007199254740992.0, 1.0]\nJSON: expected double, found a string.\n"
     );
 }
+
+/// Generic code passes on a function that returns nothing. Written out, it is still a mistake.
+#[test]
+fn void_becomes_null_in_generic_code_only() {
+    let output = stdout(
+        r#"import std.json
+function text[T : json.Codable](run : () -> T with Effects) : String with Effects = json.encode(run())
+function through[T : json.Codable](run : () -> T with Effects) : T or Error with Effects =
+    json.decode(json.encode(run()))
+function shape[T : json.Codable](_run : () -> T with Effects) : String {
+    let form : JsonSchema[T] := json.schema()
+    form.text
+}
+function nothing() : void with Effects = print("ran")
+print(text(nothing))
+print(shape(nothing))
+match through(nothing) { Error(e) => print(e.message()), _ => print("back") }
+print(through(() => [1, 2])?)
+"#,
+    );
+    assert_eq!(
+        output,
+        "ran\nnull\n{\"type\":\"null\"}\nran\nback\n[1, 2]\n"
+    );
+    refuses(
+        "import std.json\nprint(json.encode(print(\"x\")))\n",
+        "E_JSON_TYPE",
+    );
+}

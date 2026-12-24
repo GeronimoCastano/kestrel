@@ -53,10 +53,11 @@ tool[O : json.Codable](
 |---|---|
 | `name` | 1 to 64 letters, digits, `_`, `-` or `.`. |
 | `about` | What the tool does and when it helps. The agent chooses by this text. |
-| `run` | Takes one record, or nothing, and gives a value or an Error. |
+| `run` | Takes one record, or nothing. Gives a value, nothing, or an Error. |
 | `readOnly` | `true` when the tool changes nothing. The agent may then call it without asking its user. |
 
-A String goes back as it is, and every other value as JSON. An Error goes back as its
+A String goes back as it is, and every other value as JSON. After a function that returns
+nothing, the agent reads `Done.`. An Error goes back as its
 [`message()`](core.md#error), so the agent can correct its call.
 
 `run` is a lambda. Write `place => forecast(place)` for a named function.
