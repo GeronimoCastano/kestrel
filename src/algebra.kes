@@ -330,6 +330,53 @@ public trait Field {
     theorem oneNotZero() : Self.fromInt(1) != Self.fromInt(0)
     theorem divideIs(a b : Self) : a / b = a * b.inverse()
     theorem timesInverse(a : Self, h : a != 0) : a * a.inverse() = 1
+    theorem timesNonzero(a b : Self, h : a != 0, i : b != 0) : a * b != 0 by {
+        intro e
+        have p : a.inverse() * (a * b) = b by {
+            rw [
+                ← Self.timesAssoc(a.inverse(), a, b),
+                Self.timesComm(a.inverse(), a),
+                Self.timesInverse(a)(h),
+                Self.oneTimes(b),
+            ]
+            rfl
+        }
+        rw [e, Self.timesComm(a.inverse(), 0), CommutativeRing.zeroTimes(a.inverse())] at p
+        apply i
+        rw [← p]
+        rfl
+    }
+    theorem inverseTimes(
+        a b : Self,
+        h : a != 0,
+        i : b != 0,
+    ) : (a * b).inverse() = a.inverse() * b.inverse() by {
+        have one := Self.timesInverse(a * b)(Field.timesNonzero(a, b)(h, i))
+        have r : a.inverse() * b.inverse() * (a * b) = 1 by {
+            rw [
+                Self.timesAssoc(a.inverse(), b.inverse(), a * b),
+                CommutativeRing.timesLeft(b.inverse(), a, b),
+                ← Self.timesAssoc(a.inverse(), a, b.inverse() * b),
+                Self.timesComm(a.inverse(), a),
+                Self.timesInverse(a)(h),
+                Self.timesComm(b.inverse(), b),
+                Self.timesInverse(b)(i),
+                Self.oneTimes(1),
+            ]
+            rfl
+        }
+        have s : a.inverse() * b.inverse() * (a * b * (a * b).inverse()) = (a * b).inverse() by {
+            rw [
+                ← Self.timesAssoc(a.inverse() * b.inverse(), a * b, (a * b).inverse()),
+                r,
+                Self.oneTimes((a * b).inverse()),
+            ]
+            rfl
+        }
+        rw [one, Self.timesComm(a.inverse() * b.inverse(), 1), Self.oneTimes] at s
+        rw [s]
+        rfl
+    }
 }
 
 /// Vectors, with numbers from the field `K`: they can be added, and `v.scale(x)`

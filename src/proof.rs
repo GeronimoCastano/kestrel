@@ -4876,7 +4876,7 @@ impl<'a> Kernel<'a> {
             return Some(top);
         }
         let bottom = self.embedded(Term::int(bottom), ty, scope)?;
-        self.number_operation("divide", &top, &bottom, ty, scope)
+        self.number_operation("divide", &[&top, &bottom], ty, scope)
     }
 
     /// A fraction as a number of a larger type, which has a static `fromRat`.
@@ -4914,21 +4914,33 @@ impl<'a> Kernel<'a> {
         })
     }
 
-    /// `a + b` and the like for two numbers of one type.
+    /// Whether a program computes this division on whole numbers although the
+    /// place needs an exact number. A proof must not read it as the exact one.
+    fn program_rounds(&self, node: &Node, ty: &Type) -> bool {
+        let runs = match ty {
+            Type::Parameter(_) | Type::Rigid(_) => true,
+            _ => self.quotient_of(ty).is_some_and(|quotient| quotient.runs),
+        };
+        let mut types = self.checked.expression_types.iter().rev();
+        runs && types
+            .find(|(span, _)| *span == node.span)
+            .is_some_and(|(_, own)| *own == Type::named("Int") || *own == nat())
+    }
+
+    /// `a + b`, `-a` and the like for numbers of one type.
     fn number_operation(
         &self,
         method: &str,
-        a: &Term,
-        b: &Term,
+        numbers: &[&Term],
         ty: &Type,
         scope: &Scope,
     ) -> Option<Term> {
-        let mut args = vec![a.clone(), b.clone()];
+        let mut args = numbers.iter().copied().cloned().collect::<Vec<_>>();
         if let Type::Parameter(owner) | Type::Rigid(owner) = ty {
             let (_, operation, _) = scope.get(&format!("{owner}.{method}"))?;
             return Some(Term::App(Box::new(operation.clone()), args));
         }
-        let (id, false) = self.own_method(ty, method, 1)? else {
+        let (id, false) = self.own_method(ty, method, numbers.len() - 1)? else {
             return None;
         };
         // A class can say itself what a number on the left means.
@@ -5407,6 +5419,7 @@ impl<'a> Kernel<'a> {
                 // `-1` where a real goes is the real number of -1.
                 if op == "-"
                     && let Some(number) = expected
+                    && !crate::checker::divides(&node.children[1], &|part| self.text(part))
                     && self.embeds(number, scope)
                     && let Ok((whole, ty)) =
                         self.term(&node.children[1], Some(&Type::named("Int")), scope)
@@ -5417,6 +5430,12 @@ impl<'a> Kernel<'a> {
                     return Ok((own, number.clone()));
                 }
                 let (value, ty) = self.term(&node.children[1], expected, scope)?;
+                if op == "-"
+                    && self.embeds(&ty, scope)
+                    && let Some(found) = self.number_operation("negate", &[&value], &ty, scope)
+                {
+                    return Ok((found, ty));
+                }
                 let method = match op.as_str() {
                     "-" => Some("negate"),
                     "!" => Some("invert"),
@@ -5504,7 +5523,7 @@ impl<'a> Kernel<'a> {
                 {
                     let (exponent, _) = self.term(sides.1, Some(&nat()), scope)?;
                     if let Some(raised) =
-                        self.number_operation("power", &base, &exponent, ty, scope)
+                        self.number_operation("power", &[&base, &exponent], ty, scope)
                     {
                         return Ok((raised, ty.clone()));
                     }
@@ -5525,8 +5544,18 @@ impl<'a> Kernel<'a> {
                 if let Some(method) = method.filter(|method| *method != "power")
                     && rt == lt
                     && self.embeds(&lt, scope)
-                    && let Some(found) = self.number_operation(method, &left, &right, &lt, scope)
+                    && let Some(found) = self.number_operation(method, &[&left, &right], &lt, scope)
                 {
+                    if op == "/" && self.program_rounds(node, &lt) {
+                        return fail(
+                            node.span,
+                            "E_PROOF_UNSUPPORTED",
+                            format!(
+                                "The program divides two whole numbers here and rounds, but a proof reads an exact {lt}."
+                            ),
+                            "Name the quotient with its type first, as in `let half : Rat = 1 / 2`.",
+                        );
+                    }
                     return Ok((found, lt));
                 }
                 let own = matches!(lt, Type::Parameter(_) | Type::Rigid(_))

@@ -315,3 +315,34 @@ theorem c(x : Real, h : 0 < x) : x / 9 < x / 6 + x / 18 by {{ arith }}
         ],
     );
 }
+
+#[test]
+fn algebra_clears_fractions_over_products() {
+    let header = "import std.algebra.{Field}\nimport std.real.{Real}\n";
+    proves(&format!(
+        "{header}
+theorem a(x y z : Real, h : x != 0, i : y != 0, j : z != 0) : 1 / (x * y) + 1 / (y * z) = (x + z) / (x * y * z) by {{
+    algebra [h, i, j]
+}}
+theorem b[K : Field](x y : K, h : x != 0, i : y != 0) : (x * x - y * y) / (x * y) = x / y - y / x by {{ algebra [h, i] }}
+theorem c[K : Field](x y : K, h : x != 0, i : y != 0) : 1 / (x * x * y) = 1 / x * (1 / x) / y by {{ algebra [h, i] }}
+theorem d(x : Real, h : 0 < x) : 1 / x - 1 / (x + 1) = 1 / (x * (x + 1)) by {{ algebra [h] }}
+theorem e(x y : Real, h : x != 0, i : y != 0) : 1 / y - 1 / x + 1 / (x * x) * (y - x) = (y - x) * (y - x) / (x * x * y) by {{
+    algebra [h, i]
+}}
+theorem f(x : Real, h : x != 0) : (x / 2) / (x / 3) = 3 / 2 by {{ algebra [h] }}
+"
+    ));
+    refuses(
+        header,
+        "E_PROOF_ALGEBRA",
+        &[
+            "theorem no(x y : Real, h : x != 0) : y / y = 1 by { algebra [h] }",
+            "theorem no[K : Field](x y : K, h : x != 0) : x * y / (x * y) = 1 by { algebra [h] }",
+            // In the field with two elements, x + x is 0.
+            "theorem no[K : Field](x : K, h : x != 0) : (x + x) / (x + x) = 1 by { algebra [h] }",
+            "theorem no(x y : Real, h : x != 0, i : y != 0) : 1 / (x + y) = 1 / x + 1 / y by { algebra [h, i] }",
+            "theorem no(x : Real) : (x - x) / (x - x) = 1 by { algebra }",
+        ],
+    );
+}

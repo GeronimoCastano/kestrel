@@ -58,7 +58,13 @@ when `a` is not zero. `algebra` divides in such a type:
 import std.algebra.{Field}
 
 theorem back[K : Field](a b : K, h : b != 0) : a / b * b = a by { algebra [h] }
+theorem apart[K : Field](a b : K, h : a != 0, i : b != 0) : (a + b) / (a * b) = 1 / a + 1 / b by {
+    algebra [h, i]
+}
 ```
+
+The trait proves `timesNonzero`, that a product of two such numbers is not zero, and
+`inverseTimes`, that `(a * b).inverse()` is `a.inverse() * b.inverse()`.
 
 ### `VectorSpace[K]`
 

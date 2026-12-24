@@ -147,9 +147,8 @@ impl Search<'_> {
         }
         if let View::Eq(ty, a, b) = &shape
             && let Some(index) = self.numbers_of(ty)
-            && self.numbers[index].order.is_none()
-            && let Some(proof) =
-                super::field::from_equations(self.theory, &self.numbers[index], &facts, a, b)
+            && !self.inside
+            && let Some(proof) = self.by_equations(index, &facts, a, b)
         {
             return Ok(compute(goal.clone(), proof));
         }
@@ -193,6 +192,28 @@ impl Search<'_> {
                 Ok(rule("contra", vec![], [goal.clone()], [refuted]))
             }
         }
+    }
+
+    /// `a = b` from the equations among the facts. Numbers with an order have
+    /// other ways, so they take this one only where something divides.
+    fn by_equations(&mut self, index: usize, facts: &[(Tm, Pf)], a: &Tm, b: &Tm) -> Option<Pf> {
+        let (theory, of) = (self.theory, &self.numbers[index]);
+        let ordered = of.order.is_some();
+        if ordered && !of.divides(theory, [a, b]) {
+            return None;
+        }
+        self.inside = true;
+        let mut nonzero = |goal: &Tm| {
+            let fact = facts.iter().find(|(claim, _)| theory.converts(claim, goal));
+            if let Some((_, proof)) = fact {
+                return Some(proof.clone());
+            }
+            let found = ordered.then(|| self.goal(goal, facts.to_vec()));
+            found?.ok()
+        };
+        let found = super::field::from_equations(theory, of, facts, (a, b), &mut nonzero);
+        self.inside = false;
+        found
     }
 
     /// A proof of `false`.

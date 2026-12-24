@@ -110,6 +110,7 @@ bumps the minor number.
   `apply` takes an argument from the assumptions when only one fits.
 - `std.rat` holds exact fractions. `Rat(1, 3) + Rat(1, 2)` prints `5/6`, a program can sort
   them or use them as keys, and `algebra` and `arith` prove facts about them.
+  `1 / 2` is one half where a `Rat` goes, as in `let half : Rat = 1 / 2`.
 - A quotient runs when its block has a function `normal` that picks one value for each
   class, with proofs that it does. `new(...) = Name.of(...)` gives a quotient a constructor.
 - `Numeric` in `std.algebra` lets one function run on `double` and have theorems about the

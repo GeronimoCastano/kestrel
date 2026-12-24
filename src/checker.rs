@@ -2972,9 +2972,17 @@ impl<'a> Checker<'a> {
             && self.holds_whole_numbers(&self.inference.resolve(expected))
         {
             let expected = self.inference.resolve(expected);
-            if self.runs(&expected) {
-                self.widened.insert(node.span, expected);
+            if !self.runs(&expected) {
+                return;
             }
+            // `1 / 2` where a fraction goes is one half, not the Int 0.
+            if self.divides(node) && self.holds_decimals(&expected) {
+                let exact = self.infer(node, Some(&expected));
+                if self.inference.resolve(&exact) == expected {
+                    return;
+                }
+            }
+            self.widened.insert(node.span, expected);
             return;
         }
         if self.widens(expected, found) {
@@ -11737,9 +11745,16 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether a side of an operator is `π` or a decimal, which take the type of
-    /// the other side.
+    fn divides(&self, node: &Node) -> bool {
+        divides(node, &|part| self.text(part))
+    }
+
+    /// Whether a side of an operator is `π`, a decimal or a division, which take
+    /// the type of the other side.
     fn takes_other_type(&self, side: &Node) -> bool {
+        if self.divides(side) {
+            return true;
+        }
         let side = ungroup(side);
         match side.kind {
             K::Name => is_pi(self.text(side)),
@@ -11876,6 +11891,16 @@ impl Checker<'_> {
             return l;
         }
         let (mut left, mut right) = (left, r.clone());
+        // So does a division of whole numbers where the place needs such a type.
+        if whole(&l)
+            && whole(&r)
+            && self.divides(node)
+            && let Some(exact) = wanted.filter(|ty| self.runs(ty) && self.holds_decimals(ty))
+        {
+            self.require(&node.children[0], exact, &l);
+            self.require(&node.children[2], exact, &r);
+            (left, right) = (exact.clone(), exact.clone());
+        }
         if runs && whole(&r) && self.holds_whole_numbers(&l) {
             self.require(&node.children[2], &l, &r);
             right = l.clone();
@@ -16770,6 +16795,23 @@ fn abstract_protocol(ty: &Type) -> bool {
     match ty {
         Type::Rigid(_) | Type::Parameter(_) | Type::Dynamic(_) | Type::Associated(_, _) => true,
         Type::Borrow(inner) => abstract_protocol(inner),
+        _ => false,
+    }
+}
+/// Whether this divides, in arithmetic or in a branch, so that its value depends
+/// on the type of numbers that the place needs.
+pub(crate) fn divides<'a>(node: &Node, text: &dyn Fn(&Node) -> &'a str) -> bool {
+    match node.kind {
+        K::Binary => {
+            let operator = text(&node.children[1]);
+            operator == "/"
+                || operator == "**" && divides(&node.children[0], text)
+                || matches!(operator, "+" | "-" | "*")
+                    && (divides(&node.children[0], text) || divides(&node.children[2], text))
+        }
+        K::Unary | K::Group | K::If | K::Match | K::MatchArm | K::Block => {
+            node.children.iter().any(|child| divides(child, text))
+        }
         _ => false,
     }
 }

@@ -25,6 +25,16 @@ theorem middle(x y : Rat, h : x < y) : x < (x + y) / 2 by { arith }
 | `toDouble()` | The value as a `double`, up to its last bits. |
 | `text()` | `5/6`, or `2` for a whole number. |
 
+A division of whole numbers is exact where a `Rat` goes, in programs as in proofs:
+
+```kestrel
+import std.rat.{Rat}
+
+let half : Rat = 1 / 2
+print(half * (1 / 3))   // 1/6
+print(7 / 2)            // 3, a division of two Ints
+```
+
 The parts have no size limit, so nothing overflows. Long sums of fractions grow long
 denominators, and each operation takes longer as they grow.
 

@@ -63,6 +63,15 @@ impl Numbers {
             false => self.at_most(zero, term)?,
         })
     }
+    /// Whether one of these terms holds an inverse.
+    pub(super) fn divides(&self, theory: &Theory, terms: [&Tm; 2]) -> bool {
+        let Some([_, inverse]) = &self.division else {
+            return false;
+        };
+        let mut atoms = vec![];
+        let read = terms.map(|term| self.normal(theory, &mut atoms, &vec![], term).is_ok());
+        read == [true, true] && atoms.iter().any(|atom| self.spine(atom).0 == *inverse)
+    }
     fn gap(&self, a: Tm, b: Tm) -> Tm {
         Tm::app(self.sub.clone(), [b, a])
     }
@@ -180,13 +189,34 @@ fn without(product: &Product, factors: &Product) -> Option<Product> {
     Some(rest)
 }
 
+/// The two factors of a product.
+fn factors(of: &Numbers, term: &Tm) -> Option<[Tm; 2]> {
+    let (head, args) = of.spine(term);
+    match args.as_slice() {
+        [a, b] if head == of.mul => Some([(**a).clone(), (**b).clone()]),
+        _ => None,
+    }
+}
+
+/// A proof of `not a = 0`. A product is not zero if no factor is.
+fn not_zero(of: &Numbers, a: &Tm, known: &mut dyn FnMut(&Tm) -> Option<Pf>) -> Option<Pf> {
+    let goal = not(Tm::eq(of.ty.clone(), a.clone(), of.number(0)));
+    if let Some([p, q]) = factors(of, a) {
+        let parts = [not_zero(of, &p, known)?, not_zero(of, &q, known)?];
+        let whole = apply(of.law_at("timesNonzero", [p, q]), parts);
+        return Some(super::rules::compute(goal, whole));
+    }
+    known(&goal).map(|proof| super::rules::compute(goal, proof))
+}
+
 /// `a = b` as a sum of multiples of known equations. The numbers need no order.
+/// `nonzero` proves a claim `not a = 0`, for what is under a fraction.
 pub(super) fn from_equations(
     theory: &Theory,
     of: &Numbers,
     facts: &[(Tm, Pf)],
-    a: &Tm,
-    b: &Tm,
+    (a, b): (&Tm, &Tm),
+    nonzero: &mut dyn FnMut(&Tm) -> Option<Pf>,
 ) -> Option<Pf> {
     let mut given = vec![];
     for (claim, proof) in facts {
@@ -214,22 +244,33 @@ pub(super) fn from_equations(
     for (p, q, _) in &given {
         known.push(difference(p, q)?);
     }
-    // In a field, `a * (1 / a)` is one where a fact says that `a` is not zero.
+    // In a field, `a * (1 / a)` is one where `a` is not zero, and the inverse of
+    // a product is the product of the inverses.
     if let Some([_, inverse]) = &of.division {
-        for atom in ring.atoms.clone() {
+        let mut next = 0;
+        while let Some(atom) = ring.atoms.get(next).cloned() {
+            next += 1;
             let (head, args) = of.spine(&atom);
             if head != *inverse || args.len() != 1 {
                 continue;
             }
             let below = (*args[0]).clone();
-            let zero = Tm::eq(of.ty.clone(), below.clone(), of.number(0));
-            let nonzero = not(zero);
-            let Some((_, proof)) = facts.iter().find(|(f, _)| theory.converts(f, &nonzero)) else {
-                continue;
+            let one_over = |a: &Tm| Tm::app(inverse.clone(), [a.clone()]);
+            let (p, q, proof) = if let Some([a, b]) = factors(of, &below) {
+                let parts = (not_zero(of, &a, nonzero), not_zero(of, &b, nonzero));
+                let (Some(x), Some(y)) = parts else {
+                    continue;
+                };
+                let whole = of.times(one_over(&a), one_over(&b));
+                let proof = apply(of.law_at("inverseTimes", [a, b]), [x, y]);
+                (atom, whole, proof)
+            } else {
+                let Some(proof) = not_zero(of, &below, nonzero) else {
+                    continue;
+                };
+                let proof = apply(of.law_at("timesInverse", [below.clone()]), [proof]);
+                (of.times(below, atom), of.number(1), proof)
             };
-            let proof = super::rules::compute(nonzero, proof.clone());
-            let proof = apply(of.law_at("timesInverse", [below.clone()]), [proof]);
-            let (p, q) = (of.times(below, atom.clone()), of.number(1));
             let (x, y) = (ring.normal(&p).ok()?.0, ring.normal(&q).ok()?.0);
             known.push(x.plus(-1, &y)?);
             given.push((p, q, proof));

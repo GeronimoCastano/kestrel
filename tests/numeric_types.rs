@@ -429,3 +429,68 @@ fn a_decimal_is_exact_and_needs_a_type_that_divides() {
         ],
     );
 }
+
+const HALVES: &str = "import std.algebra.{CommutativeRing, Numeric}
+import std.rat.{Rat}
+import std.real.{Real}
+function half(r : Rat) : Rat = (1 / 2) * r
+function minus(r : Rat) : Rat = -(1 / 2) * r
+function half2[K : Numeric](r : K) : K = r * (1 / 2)
+function pick(c : Bool, r : Rat) : Rat = (if c { 1 / 2 } else { 1 / 4 }) * r
+function steps(n : Nat) : Rat = match n { Zero => 1 / 2, Succ(k) => steps(k) + 1 / 2 }
+function raised(n : Nat) : Rat = (1 / 2) ** n
+function below(r : Rat) : Bool = r < 1 / 2
+function twoSides(r : Rat, n m : Int) : Rat = r + n / m
+";
+
+#[test]
+fn a_program_divides_as_its_proofs_do() {
+    proves(&format!(
+        "{HALVES}theorem a(r : Rat) : half(r) + half(r) = r by {{ rw [half]; algebra }}
+theorem b(r : Rat) : 2 * minus(r) = -r by {{ rw [minus]; algebra }}
+theorem c(r : Real) : 2 * half2(r) = r by {{ rw [half2]; algebra }}
+theorem d(r : Rat) : 4 * pick(false, r) = r by {{ rw [pick]; algebra }}
+theorem e() : steps(1) = 1 by {{ rw [steps, steps]; algebra }}
+theorem f() : raised(2) = 1 / 4 by {{ rw [raised]; algebra }}
+theorem g(r : Rat, n : Int) : 2 * twoSides(r, n, 2) = 2 * r + n by {{ rw [twoSides]; algebra }}
+theorem h(y : Real) : -(1 / 2) * (2 * y) = -y by {{ algebra }}
+"
+    ));
+    prints(
+        &format!(
+            "{HALVES}let one : Rat = 1
+print(half(one))
+print(minus(one))
+print(half2(3.0))
+print(pick(false, one))
+print(steps(1))
+print(raised(2))
+print(below(one / 4))
+print(twoSides(one, 3, 2))
+let several : List[Rat] = [1 / 2, 3, -(1 / 3)]
+print(several)
+print(7 / 2)
+let k := 7 / 2
+print(k * one)
+"
+        ),
+        "1/2\n-1/2\n1.5\n1/4\n1\n1/4\ntrue\n5/2\n[1/2, 3, -1/3]\n3\n3\n",
+    );
+    refuses(
+        HALVES,
+        &[
+            (
+                "E_PROOF_ALGEBRA",
+                "theorem no(y : Real) : -(1 / 2) * y = 0 by { algebra }",
+            ),
+            (
+                "E_PROOF_ALGEBRA",
+                "theorem no(r : Rat) : minus(r) = 0 by { rw [minus]; algebra }",
+            ),
+            (
+                "E_PROOF_UNSUPPORTED",
+                "theorem no[R : CommutativeRing](y : R) : (1 / 2) * y = 0 by { algebra }",
+            ),
+        ],
+    );
+}
