@@ -127,6 +127,8 @@ let names := [("a", 2.5)]
     .map(((name, size)) => size)
     .toList()
 let ones := rows.map(_ => "x").toList()
+let sure := maybe ?? return
+let near := 2.5.round().toInt()
 `;
 const formTypes = Object.fromEntries(infer.inferredBindings(forms, kestrel.parseDocument(forms)).map(b => [b.name, b.type]));
 assert.deepStrictEqual(formTypes, {
@@ -134,7 +136,7 @@ assert.deepStrictEqual(formTypes, {
   word: 'String', data: 'Bytes', items: 'List[Int]', chain: 'List[String]', maybe: 'Option[Int]', bound: 'List[Int]', words: 'List[String]',
   mixed: '', note: 'String', path: 'String', nested: 'String', bits: 'Int', cards: 'List[Card]', height: 'double',
   area: 'double', status: 'Int', kind: 'String', squares: 'List[Int]', branch: 'Int', half: '', last: 'Int',
-  names: 'List[double]', ones: 'List[String]'
+  names: 'List[double]', ones: 'List[String]', sure: 'Int', near: 'Int'
 });
 // A database's rows keep their types through the calls and the loop.
 const database = `import std.sql

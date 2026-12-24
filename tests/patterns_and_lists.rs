@@ -498,3 +498,74 @@ if xs
     assert_eq!(output, "[A, B]\n3\n5\n");
     refuses("let a := 1\n..5\n", "E_RANGE_OPEN");
 }
+
+#[test]
+fn a_fallback_can_leave_and_can_hand_over_an_object() {
+    let source = format!(
+        "{CLASS}{}",
+        r#"function find(n : Int) : Option[C] = if n > 0 then Some(C(n)) else None
+function f(n : Int) : Int {
+    let c := find(n) ?? return -1
+    c.n + 1
+}
+function g(xs : List[Option[Int]]) : Int {
+    let mut s := 0
+    for (x in xs) {
+        let n := x ?? continue
+        if n > 9 { break }
+        s += n
+    }
+    s
+}
+function h(n : Int) : C {
+    let kept := C(100)
+    let found := find(n)
+    found ?? kept
+}
+function w(n : Int) : String or Error {
+    let name : Option[String] = if n > 0 then Some("a" + f"{n}") else None
+    let s := name ?? return Error("nobody")
+    s + "!"
+}
+print((f(3), f(0), g([None, Some(2), Some(3), Some(10), Some(4)])))
+print((h(1).n, h(0).n))
+print(match w(1) { Error(_) => "none", s => s })
+print(match w(0) { Error(e) => e.message(), s => s })
+let made := find(0) ?? C(7)
+print(made.n)
+"#
+    );
+    assert_eq!(stdout(&source), "(4, -1, 5)\n(1, 100)\na1!\nnobody\n7\n");
+    let given = |body: &str| {
+        format!(
+            "{CLASS}function f(o : Option[C]) : Int {{\n{body}\n}}\nfunction g() : Int {{\n    let a := C(1)\n    let o := Some(C(2))\n    let c := o ?? a\n    a.n\n}}\n"
+        )
+    };
+    refuses(&given("    let c := o ?? C(1)\n    c.n"), "E_MOVE_BORROWED");
+    refuses(&given("    0"), "E_USE_AFTER_MOVE");
+}
+
+#[test]
+fn a_whole_double_becomes_an_int_and_a_fraction_stops() {
+    let output = stdout(
+        "print((2.7.round().toInt(), (-3.0).toInt(), 1e15.toInt(), (-9223372036854775808.0).toInt()))\n",
+    );
+    assert_eq!(output, "(3, -3, 1000000000000000, -9223372036854775808)\n");
+    for (value, reason) in [
+        ("2.7", "has a fraction"),
+        ("(0.0 / 0.0)", "does not fit"),
+        ("9.3e18", "does not fit"),
+        ("9223372036854775808.0", "does not fit"),
+    ] {
+        let stopped = execute(&checked(&format!("let x := {value}\nprint(x.toInt())\n")));
+        let said = String::from_utf8_lossy(&stopped.stderr).into_owned();
+        assert!(
+            !stopped.status.success() && said.contains(reason),
+            "{value}: {said}"
+        );
+    }
+    let found = checked("print(Int(2.7))\n").render_diagnostics();
+    assert!(found.contains("x.round().toInt()"), "{found}");
+    let found = checked("let p := (1, 2)\nprint(p.0)\n").render_diagnostics();
+    assert!(found.contains("`[0]`"), "{found}");
+}

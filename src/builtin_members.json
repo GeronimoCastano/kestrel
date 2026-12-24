@@ -590,7 +590,7 @@
   ["checkedDivide","checkedDivide(value : double) : double or Error","Division that reports a zero divisor or non-finite result."],
   ["checkedMultiply","checkedMultiply(value : double) : double or Error","Multiplication that reports a non-finite result."],
   ["checkedSubtract","checkedSubtract(value : double) : double or Error","Subtraction that reports a non-finite result."],
-  ["checkedToInt","checkedToInt() : Int or Error","Converts a finite double to Int, or reports an Error."],
+  ["checkedToInt","checkedToInt() : Int or Error","The same whole number as an Int, or an Error for a fraction, NaN and a number that an Int cannot hold."],
   ["clamp","clamp(low : double, high : double) : double","The nearest value from low through high."],
   ["debug","debug() : String","The value’s debugging text."],
   ["floor","floor() : double","The greatest whole number not above this one."],
@@ -604,6 +604,7 @@
   ["sign","sign() : double","-1.0 for a negative number and 1.0 for a positive number."],
   ["sqrt","sqrt() : double","The square root."],
   ["text","text() : String","The value’s text."],
+  ["toInt","toInt() : Int","The same whole number as an Int. Round first when there may be a fraction, as in `x.round().toInt()`. The program stops on a fraction, on NaN and on a number that an Int cannot hold; `checkedToInt` gives an Error for them."],
   ["trunc","trunc() : double","The number without its fraction, rounded towards zero."]
 ]
 }

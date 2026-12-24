@@ -336,6 +336,12 @@ static __attribute__((unused)) int64_t k_nat_to_int(uint64_t value, KLocation lo
     if (value > INT64_MAX) k_trap(loc, "Nat too large for an Int");
     return (int64_t)value;
 }
+static __attribute__((unused)) int64_t k_double_to_int(double value, KLocation loc) {
+    if (!(value >= -9223372036854775808.0 && value < 9223372036854775808.0)) k_trap(loc, "This double does not fit in an Int");
+    int64_t whole = (int64_t)value;
+    if ((double)whole != value) k_trap(loc, "This double has a fraction. Round it first, as in x.round().toInt()");
+    return whole;
+}
 /* Integer helpers for Int methods (REVIEW2 section 4). */
 static __attribute__((unused)) int64_t k_int_gcd(int64_t a, int64_t b, KLocation loc) {
     if (a == INT64_MIN || b == INT64_MIN) k_trap(loc, "Int gcd overflow");

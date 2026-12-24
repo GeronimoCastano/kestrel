@@ -48,6 +48,10 @@ bumps the minor number.
   `while let Some(job) := waiting.pop() { run(job) }` loops for as long as the pattern matches.
 - A lambda can take its argument apart, as in `pairs.map(((name, size)) => size)`, and `_` takes
   an argument that it does not use.
+- The right side of `??` can be `return`, `break` or `continue`, as in
+  `let user := find(id) ?? return`, and `??` works with objects that cannot be copied.
+- `x.round().toInt()` turns a double into an Int. The program stops when the number has a
+  fraction or does not fit; `checkedToInt` still returns an Error.
 - A chain of calls can go on in a line that starts with `.`, and `kestrel fmt` keeps such lines.
 - Bytes taken out of a tuple can be returned as `Bytes or Error`.
 - Suggestions and argument help in VS Code and Jupyter show the default of each library parameter.

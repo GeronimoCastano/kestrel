@@ -10416,16 +10416,7 @@ impl Checker<'_> {
                 let item = &args[0];
                 let fallback = self.infer(&node.children[2], Some(item));
                 self.require(&node.children[2], item, &fallback);
-                let result = self.inference.resolve(item);
-                if !crate::types::copies(&result) {
-                    self.error(
-                        node,
-                        "E_OPTION_OWNERSHIP",
-                        "Fallback currently needs a copyable optional payload.",
-                        "Use an explicit match for owned or borrowed values.",
-                    );
-                }
-                result
+                self.inference.resolve(item)
             }
             K::Unary => {
                 let operator = self.text(&node.children[0]).to_owned();
@@ -12597,7 +12588,12 @@ impl Checker<'_> {
             || operator == "+" && ty == Type::named("String"))
             && ty != Type::Invalid
         {
-            self.error(node, "E_OPERATOR_TRAIT", format!("{ty} has no specified implementation of `{operator}`."), "Declare the appropriate trait. Operator method contracts still need specification in Q17.");
+            self.error(
+                node,
+                "E_OPERATOR_TRAIT",
+                format!("{ty} has no specified implementation of `{operator}`."),
+                "Declare the trait of this operator for the type, or convert one side.",
+            );
         }
         if matches!(operator.as_str(), "&" | "|" | "^" | "<<" | ">>") {
             self.require(node, &Type::named("Int"), &ty);
@@ -13201,8 +13197,8 @@ impl Checker<'_> {
                 self.error(
                     argument,
                     "E_MAP_ARROW_UNSPECIFIED",
-                    "Map arrow arguments need the rule recorded in Q05.",
-                    "Their syntax is retained, but their meaning has not been confirmed.",
+                    "Only a Map takes `key => value` pairs.",
+                    "Write a lambda with a name, as in `x => x + 1`, or build the value with `Map(key => value)`.",
                 );
                 return Type::Invalid;
             }
@@ -13767,8 +13763,14 @@ impl Checker<'_> {
                 self.error(
                     node,
                     "E_CONSTRUCTOR_UNSPECIFIED",
-                    format!("The constructor contract for `{name}` is not implemented."),
-                    "See Q06 for missing standard-library contracts.",
+                    format!("`{name}` has no constructor."),
+                    match name {
+                        "Int" => "Write `x.round().toInt()` for a double and `parseInt(text)` for a String.",
+                        "double" => "Write `n.toDouble()` for an Int and `parseDouble(text)` for a String.",
+                        "Nat" => "A whole number that is not negative becomes a Nat by itself. A text becomes an Int with `parseInt(text)`.",
+                        "String" => "Write `value.text()` or `f\"{value}\"`.",
+                        _ => "Look for a function that gives a value of this type.",
+                    },
                 );
                 Type::Invalid
             }
@@ -16318,7 +16320,7 @@ impl Checker<'_> {
         if ty == "Int" && name == "toDouble" {
             return function(vec![], Type::named("double"));
         }
-        if ty == "Nat" && name == "toInt" {
+        if matches!(ty.as_str(), "Nat" | "double") && name == "toInt" {
             return function(vec![], Type::named("Int"));
         }
         if ty == "Int" && name == "toBigInt" {
@@ -17185,6 +17187,10 @@ fn familiar_member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         ("String", "repeat") => "Write `text * 3`.",
         ("String", "toInt" | "toInteger" | "parse") => "Write `parseInt(text)`.",
         ("String", "toDouble" | "toFloat") => "Write `parseDouble(text)`.",
+        ("double", "toNearestInt" | "roundToInt" | "toInteger" | "int") => {
+            "Write `x.round().toInt()`."
+        }
+        ("Int", "toFloat" | "double") => "Write `n.toDouble()`.",
         ("List" | "Array", "forEach" | "each") => "Write `for (x in xs) { ... }`.",
         ("List" | "Array", "set") => "An Array changes with `xs[i] = value`. A List never changes.",
         ("Option", "unwrap" | "expect" | "getOrThrow") => {

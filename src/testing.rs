@@ -454,7 +454,7 @@ pub fn run_with(
                 misplaced.push((
                     "E_TEST_LOCATION",
                     "A @test function belongs in the package's tests folder.",
-                    "Move it to tests/, under the same path as the file it tests (Q61).",
+                    "Move it to tests/, under the same path as the file it tests.",
                     "(misplaced @test)",
                     node.span,
                 ));

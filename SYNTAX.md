@@ -188,9 +188,14 @@ big + 1                                // stops: integer overflow
 let sum := big.checkedAdd(1)           // Int or Error, for when you want to handle it
 7 / 0                                  // stops: division by zero
 let quotient := 7.checkedDivide(0)     // Int or Error
+
+let half : double = 7.toDouble() / 2.0
+half.round().toInt()                   // 4
+half.toInt()                           // stops: 3.5 has a fraction
 ```
 
 - `Int` is 64-bit and fast. `BigInt` holds numbers of any size.
+- `x.toInt()` gives a whole double as an Int. It never rounds by itself, so write `x.round().toInt()`, `x.floor().toInt()` or `x.ceil().toInt()`. `x.checkedToInt()` returns `Int or Error`.
 - Overflow and division by zero stop the program. The `checked` versions return `Int or Error`. The stop prints the calls that led to it; see Failures.
 
 ### Bases
@@ -699,7 +704,8 @@ function totalOrZero(a : String) : Int = match parse(a) {
 - An arm or a branch that gives a value may leave the loop instead: `let line := match read() { Error(_) => break, text => text }`. `continue` and `return` work the same way.
 - A result that can be an Error cannot be thrown away. A call such as `save()` on its own line, when `save` returns `void or Error`, reports E_UNUSED_ERROR. Pass it on with `?`, handle it with `match`, or discard it on purpose with `let _ := save()`.
 - `?` after an `Option` gives the value inside `Some`. If the value is `None`, the current function returns `None` at once, so it must return `Option`. Inside a class method, `this.left?` reads the field as a borrow, the same as a match.
-- `T?` abbreviates `Option[T]`. `user?.name` reads an optional member and `user?.greet()` calls a read-only method only when the receiver is present. Optional results are flattened. `value ?? fallback()` returns the present value or evaluates the fallback only for None. Optional access supports copyable results; use a match for owned values.
+- `T?` abbreviates `Option[T]`. `user?.name` reads an optional member and `user?.greet()` calls a read-only method only when the receiver is present. Optional results are flattened. `value ?? fallback()` returns the present value or evaluates the fallback only for None. An optional member supports copyable results; use a match for owned values.
+- The right side of `??` may leave instead: `let user := find(id) ?? return Error("no such user")`. `break` and `continue` work the same way. When the value cannot be copied, `??` moves it out of the Option.
 - Existing Error propagation followed by a member, such as `parse()?.length()`, keeps its meaning when the receiver is an Error union. Use `(option?).member` to explicitly propagate None before accessing a member.
 
 - `if let Some(child) := this.left { child.size() } else { 0 }` is an expression. It works like a `match` with two arms, and `child` exists only in the first branch. Without an `else` it does nothing when the pattern does not match, and it gives no value, like a plain `if`: `if let Some(name) := user { print(name) }`.

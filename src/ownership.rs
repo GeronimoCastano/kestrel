@@ -2757,10 +2757,21 @@ impl Pass<'_> {
                 self.apply(node.span, value, ctx)
             }
             K::Coalesce => {
-                let left = self.eval(&node.children[0], Ctx::Borrow);
-                let before = self.moved.clone();
-                let right = self.eval(&node.children[2], Ctx::Borrow);
-                self.moved = merge(&before, &self.moved);
+                // The result owns a payload that cannot be copied, so both sides hand theirs over.
+                let part = if self.is_copy(node.span) {
+                    Ctx::Borrow
+                } else {
+                    Ctx::Strict
+                };
+                let left = self.eval(&node.children[0], part);
+                let start = self.moved.clone();
+                self.branch_path.push(BranchStep {
+                    node: node.span.start,
+                    arm: 0,
+                });
+                let (right, state) = self.branch(&node.children[2], part, &start);
+                self.branch_path.pop();
+                self.join(vec![Some(start.clone()), state], start);
                 let mut value = Value::owned(self.is_copy(node.span));
                 value.loans.extend(left.loans);
                 value.loans.extend(right.loans);

@@ -2071,7 +2071,7 @@ impl Builder<'_, '_> {
             let (_, ok_code) = builder.isolated(|builder| {
                 let value = builder.temporary(
                     Ty::Int,
-                    Rhs::Builtin("toInt".into(), Ty::Double, vec![x.atom.clone()]),
+                    Rhs::Builtin("json.intOfDouble".into(), Ty::Double, vec![x.atom.clone()]),
                     node,
                 );
                 let succeeded = builder.json_succeed(union, value, node)?;

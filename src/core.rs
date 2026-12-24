@@ -2671,7 +2671,7 @@ impl<'a> Compiler<'a> {
             let ty = self.stored_type(&ty.replace_parameters(&substitutions))?;
             if matches!(ty, Ty::Record(child) if self.building_layouts.contains(&child)) {
                 return Err(
-                    "Recursive owned class fields need the unresolved cycle-layout rules in Q20."
+                    "A class cannot hold its own class in a field without an Option or a List around it."
                         .into(),
                 );
             }
@@ -9050,7 +9050,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             };
             let owners = payload.keepalive.clone();
             if let Some(slot) = slot {
-                let payload = builder.freeze(payload, node)?;
+                // A payload that cannot be copied moves out of an Option that ends here.
+                let payload = if crate::types::copies(&builder.ty(node)) {
+                    builder.freeze(payload, node)?
+                } else {
+                    payload
+                };
                 builder.assign(slot, payload, node)?;
             }
             Ok(Value {

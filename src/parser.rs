@@ -1948,6 +1948,17 @@ impl<'a> Parser<'a> {
             if self.at(".") || self.at("?.") {
                 let optional = self.at("?.");
                 self.bump();
+                if self.word().starts_with(|c: char| c.is_ascii_digit()) {
+                    self.err(
+                        "E_NAME",
+                        format!("Expected a name, found `{}`.", self.word()),
+                        &format!(
+                            "Read a part of a tuple with `[{}]`, or name its parts with `let (a, b) := pair`.",
+                            self.word()
+                        ),
+                    );
+                    return Err(());
+                }
                 let name = self.name()?;
                 lhs = self.node(
                     if optional {
@@ -2042,7 +2053,7 @@ impl<'a> Parser<'a> {
                 self.err(
                     "E_POWER_GROUPING",
                     "A chain of `**` needs parentheses.",
-                    "Write 2 ** (3 ** 2) or (2 ** 3) ** 2 (Q11).",
+                    "Write 2 ** (3 ** 2) or (2 ** 3) ** 2.",
                 );
                 return Err(());
             }
@@ -2076,7 +2087,13 @@ impl<'a> Parser<'a> {
             let pipe = self.at("|>");
             let coalesce = self.at("??");
             let op = Node::leaf(K::Operator, self.bump().span);
-            let rhs = self.expr(right_bp, records)?;
+            // `find(id) ?? return` leaves when there is no value.
+            let leaves = coalesce && matches!(self.word(), "return" | "break" | "continue");
+            let rhs = if leaves {
+                self.statement()?
+            } else {
+                self.expr(right_bp, records)?
+            };
             lhs = self.node(
                 if pipe {
                     K::Pipe
@@ -2183,7 +2200,7 @@ impl<'a> Parser<'a> {
                             "A sign before the base of `**` needs parentheses.",
                             Span::new(start, value.span.end),
                         )
-                        .with_hint("Write -(2 ** 2) or (-2) ** 2 (Q11)."),
+                        .with_hint("Write -(2 ** 2) or (-2) ** 2."),
                     );
                 }
                 Ok(self.node(K::Unary, start, vec![op, value]))
