@@ -532,6 +532,8 @@ pub struct Program {
     pub redis_runtime: bool,
     /// The program imports std.crypto, so its C includes Monocypher.
     pub crypto_runtime: bool,
+    /// The program imports std.datetime, so its C can read the system's time zones.
+    pub zone_runtime: bool,
     /// Emit the call trace that a runtime stop prints after its message. Off by default,
     /// so a plain build's C carries no trace code.
     pub trace: bool,
@@ -1155,6 +1157,10 @@ fn lower_inner(
             .modules
             .iter()
             .any(|module| module.parsed.source.name == "std.crypto"),
+        zone_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.datetime"),
     };
     prepare_tail_calls(&mut program, project)?;
     Ok(program)

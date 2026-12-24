@@ -74,7 +74,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.args` | Command-line records, flags and options. | [documented](args.md) |
 | `std.term` | ANSI colours and styles, a progress bar, and logs. | [documented](term.md) |
 | `std.time` | Clocks, wall time, monotonic time, sleeping. | [documented](time.md) |
-| `std.datetime` | Calendar dates and times in UTC, Unix seconds and ISO 8601. | [documented](datetime.md) |
+| `std.datetime` | Calendar dates and times, time zones, Unix seconds and ISO 8601. | [documented](datetime.md) |
 | `std.process` | Running commands, environment variables, exit status. | [documented](process.md) |
 | `std.http` | HTTP and HTTPS requests, and a server: `http.serve(8080, answer)`. | [documented](http.md) |
 | `std.sql` | SQLite and PostgreSQL: statements, rows, transactions and migrations. | [documented](sql.md) |

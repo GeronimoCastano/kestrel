@@ -2390,6 +2390,12 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                 "localOffset",
                 effectful(vec![Type::named("Int")], Type::named("Int")),
             );
+            // zone(name) gives the system's TZif file, or nothing for an unknown name.
+            add(
+                "zone",
+                effectful(vec![Type::named("String")], Type::named("Bytes")),
+            );
+            add("localZone", effectful(vec![], Type::named("String")));
         }
         // The output behind std.mcp: replies reach the agent, and other prints do not.
         "std.mcp.rt" => {

@@ -1,8 +1,8 @@
 // std.datetime: calendar dates and times in UTC, Unix seconds, and ISO 8601 text.
-// Offsets such as +02:00 are read and applied. `localOffset` asks the system about its own
-// time zone; other named zones need a zone database, which this module does not carry.
+// Offsets such as +02:00 are read and applied. `zone` reads the rules of a place, such as
+// Europe/Berlin, from the operating system, which keeps them up to date.
 
-import std.datetime.rt
+import std.datetime.rt as rt
 import std.time
 
 public record DateTime(year : Int, month : Int, day : Int, hour : Int, minute : Int, second : Int)
@@ -119,4 +119,264 @@ public function parse(text : String) : DateTime or Error {
     }
     let offset := offsetHour * 3600 + offsetMinute * 60
     return addSeconds(local, if sign == "+" then -offset else offset)
+}
+
+// TIME ZONES
+
+// The calendar repeats itself after 400 years, to the day of the week.
+const CYCLE : Int = 12622780800
+
+// The clock of a place: `offsets[0]` holds before `times[0]`, and `offsets[i + 1]` from
+// `times[i]` on. Both are in seconds, as is every Unix time here.
+public record Zone(name : String, times : List[Int], offsets : List[Int]) {
+    // How many seconds the clocks there are ahead of UTC at a Unix time.
+    public function offset(seconds : Int) : Int {
+        let count := this.times.length()
+        if count == 0 {
+            return this.offsets[0]
+        }
+        let last := this.times[count - 1]
+        let mut at := seconds
+        if at > last && last > CYCLE {
+            at -= (at - last + CYCLE - 1) / CYCLE * CYCLE
+        }
+        let mut low := 0
+        let mut high := count
+        while low < high {
+            let middle := (low + high) / 2
+            if this.times[middle] <= at {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        return this.offsets[low]
+    }
+
+    // What the clocks there show at a Unix time.
+    public function at(seconds : Int) : DateTime = fromUnix(seconds + this.offset(seconds))
+
+    // The Unix time at which the clocks there show `t`. When the clocks go back, a time comes
+    // twice and this is the first one. When they go forward, a time is left out, and this is as
+    // long after the change as `t` says: 02:30 is then 03:30.
+    public function toUnix(t : DateTime) : Int {
+        let wall := toUnix(t)
+        let before := this.offset(wall - 86400)
+        let after := this.offset(wall + 86400)
+        if this.offset(wall - before) == before {
+            return wall - before
+        }
+        return if this.offset(wall - after) == after then wall - after else wall - before
+    }
+
+    // ISO 8601 with the offset, such as "2026-07-01T10:00:00+02:00". `parse` reads it back.
+    public function format(seconds : Int) : String {
+        let offset := this.offset(seconds)
+        let ahead := if offset < 0 then -offset else offset
+        let sign := if offset < 0 then "-" else "+"
+        let text := format(this.at(seconds))
+        return f"{text.slice(0, 19)}{sign}{ahead / 3600:02d}:{ahead % 3600 / 60:02d}"
+    }
+}
+
+// The time zone of a place, by its name in the time zone database: "Europe/Berlin",
+// "America/New_York", "Asia/Tokyo" or "UTC".
+public function zone(name : String) : Zone or Error with Effects {
+    if name == "UTC" {
+        return Zone(name, [], [0])
+    }
+    let plain :=
+        !name.isEmpty() &&
+            name.length() < 64 && name.bytes().toList().all(isNameByte) && !name.startsWith("/")
+    let data := if plain then rt.zone(name) else "".bytes()
+    if data.length() < 44 || data.slice(0, 4) != "TZif".bytes() {
+        return Error(f"The system has no time zone \"{name}\". A name looks like Europe/Berlin.")
+    }
+    return match readZone(name, data) {
+        Error(_) => Error(f"The system's data for the time zone \"{name}\" is damaged."),
+        zone => zone,
+    }
+}
+
+// The computer's own time zone.
+public function localZone() : Zone or Error with Effects {
+    let name := rt.localZone()
+    return if name == "" then Error("The system does not say in which time zone it is.")
+        else zone(name)
+}
+
+function isNameByte(byte : Int) : Bool =
+    byte >= 97 && byte <= 122 ||
+        byte >= 65 && byte <= 90 || byte >= 48 && byte <= 57 || [43, 45, 47, 95].contains(byte)
+
+function number(data : Bytes, at : Int, width : Int) : Int {
+    let mut value := if data.at(at) >= 128 then -1 else 0
+    for (i in range(width)) {
+        value = value * 256 + data.at(at + i)
+    }
+    return value
+}
+
+// Reads TZif, RFC 8536. A file since 2005 says everything twice: with 32-bit times for old
+// programs, then with 64-bit times and a rule for the years after the last one.
+function readZone(name : String, data : Bytes) : Zone or Error {
+    let bad := "bad zone"
+    let mut start := 0
+    let mut width := 4
+    if data.at(4) >= 50 {
+        start =
+            44 +
+                number(data, 32, 4) * 5 +
+                number(data, 36, 4) * 6 +
+                number(data, 40, 4) +
+                number(data, 28, 4) * 8 + number(data, 24, 4) + number(data, 20, 4)
+        width = 8
+    }
+    if start < 0 || start + 44 > data.length() {
+        return Error(bad)
+    }
+    let count := number(data, start + 32, 4)
+    let types := number(data, start + 36, 4)
+    let names := number(data, start + 40, 4)
+    let leaps := number(data, start + 28, 4)
+    let marks := number(data, start + 24, 4) + number(data, start + 20, 4)
+    let kinds := start + 44 + count * width
+    let table := kinds + count
+    let end := table + types * 6 + names + leaps * (width + 4) + marks
+    if count < 0 || types < 1 || names < 0 || leaps < 0 || marks < 0 || end > data.length() {
+        return Error(bad)
+    }
+    let times : Array[Int] = Array.empty()
+    let offsets : Array[Int] = Array.empty()
+    offsets.append(number(data, table, 4))
+    for (i in range(count)) {
+        let kind := data.at(kinds + i)
+        let time := number(data, start + 44 + i * width, width)
+        if kind >= types || i > 0 && time <= times[i - 1] {
+            return Error(bad)
+        }
+        times.append(time)
+        offsets.append(number(data, table + kind * 6, 4))
+    }
+    if width == 8 && end + 1 < data.length() {
+        let rule := data.slice(end + 1, data.length()).decodeUtf8()?.split("\n")[0]
+        if rule != "" {
+            addRule(rule, times, offsets)?
+        }
+    }
+    return Zone(name, times.toList(), offsets.toList())
+}
+
+// A yearly change: how the day is given, that day, and the second of it on the old clock.
+// 'M' is a month, a week (5 is the last one) and a day of the week from Sunday. 'J' counts the
+// days from 1 without February 29, and ' ' counts them from 0 with it.
+record Change(kind : String, month : Int, week : Int, day : Int, second : Int)
+
+// Writes out the changes of a rule such as CET-1CEST,M3.5.0,M10.5.0/3 after the last known one.
+function addRule(rule : String, mut times : Array[Int], mut offsets : Array[Int]) : void or Error {
+    let parts := rule.split(",")
+    let (standard, rest) := ruleOffset(parts[0])?
+    if rest == "" {
+        return
+    }
+    if parts.length() != 3 {
+        return Error("bad rule")
+    }
+    let (summer, _) := if skipName(rest)? == "" then (standard + 3600, "") else ruleOffset(rest)?
+    let starts := ruleChange(parts[1])?
+    let ends := ruleChange(parts[2])?
+    let mut last :=
+        if times.length() == 0 then toUnix(DateTime(1970, 1, 1, 0, 0, 0)) - 1
+        else times[times.length() - 1]
+    let from := fromUnix(last).year
+    // These years hold a whole cycle in which only the rule counts, for every later moment.
+    for (year in from..=from + 401) {
+        let on := changeDay(starts, year) * 86400 + starts.second - standard
+        let off := changeDay(ends, year) * 86400 + ends.second - summer
+        let both :=
+            if on < off then [(on, summer), (off, standard)] else [(off, standard), (on, summer)]
+        for ((time, offset) in both) {
+            if time > last {
+                times.append(time)
+                offsets.append(offset)
+                last = time
+            }
+        }
+    }
+}
+
+// The text after the name of a zone: letters, or anything between < and >.
+function skipName(text : String) : String or Error {
+    if text.startsWith("<") {
+        let end := text.find(">")
+        return if end < 0 then Error("bad rule") else text.slice(end + 1, text.length())
+    }
+    let mut at := 0
+    while at < text.length() && text.slice(at, at + 1).isalpha() {
+        at += 1
+    }
+    return if at < 3 then Error("bad rule") else text.slice(at, text.length())
+}
+
+// A name and an offset, and the text after them. The rule counts to the west: CET-1 is +01:00.
+function ruleOffset(text : String) : (Int, String) or Error {
+    let after := skipName(text)?
+    let mut at := 0
+    while at < after.length() && "+-:0123456789".contains(after.slice(at, at + 1)) {
+        at += 1
+    }
+    return (-ruleSeconds(after.slice(0, at))?, after.slice(at, after.length()))
+}
+
+// "2", "-1" or "2:45" in seconds.
+function ruleSeconds(text : String) : Int or Error {
+    let west := text.startsWith("-")
+    let plain := if west || text.startsWith("+") then text.slice(1, text.length()) else text
+    let mut seconds := 0
+    let mut unit := 3600
+    for (part in plain.split(":")) {
+        seconds += parseInt(part)? * unit
+        unit = unit / 60
+    }
+    return if west then -seconds else seconds
+}
+
+function ruleChange(text : String) : Change or Error {
+    let parts := text.split("/")
+    let second := if parts.length() > 1 then ruleSeconds(parts[1])? else 7200
+    let day := parts[0]
+    if day.startsWith("M") {
+        let numbers := day.slice(1, day.length()).split(".")
+        if numbers.length() != 3 {
+            return Error("bad rule")
+        }
+        let month := parseInt(numbers[0])?
+        if month < 1 || month > 12 {
+            return Error("bad rule")
+        }
+        return Change("M", month, parseInt(numbers[1])?, parseInt(numbers[2])?, second)
+    }
+    return if day.startsWith("J") then Change(
+        "J",
+        1,
+        0,
+        parseInt(day.slice(1, day.length()))?,
+        second,
+    )
+        else Change(" ", 1, 0, parseInt(day)?, second)
+}
+
+// The day of a change in a year, in days since 1970.
+function changeDay(change : Change, year : Int) : Int {
+    let first := daysFromCivil(year, change.month, 1)
+    if change.kind == " " {
+        return first + change.day
+    }
+    if change.kind == "J" {
+        let leap := if isLeapYear(year) && change.day >= 60 then 1 else 0
+        return first + change.day - 1 + leap
+    }
+    // 1970 began on a Thursday, day 4 of the week.
+    let day := (change.day - (first + 4).mod(7)).mod(7) + 7 * (change.week - 1)
+    return first + (if day >= daysInMonth(year, change.month) then day - 7 else day)
 }

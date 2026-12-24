@@ -170,6 +170,17 @@ let mine := crypto.signingKey("")?
 assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(secrets, kestrel.parseDocument(secrets)).map(b => [b.name, b.type])), {
   stored: 'String', same: 'Bool', key: 'String', hidden: 'String', shown: 'String', keys: 'KeySet', mine: 'SigningKey'
 });
+// A zone's clock.
+const clocks = `import std.datetime
+let berlin := datetime.zone("Europe/Berlin")?
+let mine := datetime.localZone()?
+let moment := berlin.toUnix(DateTime(2026, 7, 1, 10, 0, 0))
+let shown := berlin.at(moment)
+let text := mine.format(moment)
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(clocks, kestrel.parseDocument(clocks)).map(b => [b.name, b.type])), {
+  berlin: 'Zone', mine: 'Zone', moment: 'Int', shown: 'DateTime', text: 'String'
+});
 // A handler's request keeps its types.
 const handler = `import std.http
 function answer(q : Request) : Response or Error with Effects {

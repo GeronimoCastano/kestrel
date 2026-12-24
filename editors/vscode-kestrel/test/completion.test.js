@@ -214,6 +214,7 @@ assert(labelsAfter('import std.sql\nsql.').includes('connect'));
 for (const name of ['execute', 'query', 'transaction', 'migrate', 'close']) assert(labelsAfter('import std.sql\nlet db := sql.connect("sqlite::memory:")?\ndb.').includes(name), name);
 assert(labelsAfter('import std.redis\nredis.').includes('connect'));
 for (const name of ['get', 'set', 'delete', 'command', 'publish', 'subscribe', 'close']) assert(labelsAfter('import std.redis\nlet cache := redis.connect("redis://127.0.0.1")?\ncache.').includes(name), name);
+for (const name of ['at', 'toUnix', 'offset', 'format']) assert(labelsAfter('import std.datetime\nlet berlin := datetime.zone("Europe/Berlin")?\nberlin.').includes(name), name);
 for (const name of ['hashPassword', 'checkPassword', 'newKey', 'encrypt', 'decrypt', 'keySet', 'checkToken', 'signToken', 'signingKey']) assert(labelsAfter('import std.crypto\ncrypto.').includes(name), name);
 assert(labelsAfter('import std.random\nrandom.Rng.').includes('seeded'));
 assert(labelsAfter('import std.numeric.linalg\nlet A := Tensor.ones((3, 2))\nlet factor := linalg.qr(A)\nfactor.').includes('q'));

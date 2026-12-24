@@ -924,6 +924,64 @@
       "documentation": ""
     },
     {
+      "name": "offset",
+      "signature": "Zone.offset(seconds : Int) : Int",
+      "parameters": [
+        "seconds : Int"
+      ],
+      "module": "std.datetime",
+      "receiver": "Zone",
+      "documentation": ""
+    },
+    {
+      "name": "at",
+      "signature": "Zone.at(seconds : Int) : DateTime",
+      "parameters": [
+        "seconds : Int"
+      ],
+      "module": "std.datetime",
+      "receiver": "Zone",
+      "documentation": ""
+    },
+    {
+      "name": "toUnix",
+      "signature": "Zone.toUnix(t : DateTime) : Int",
+      "parameters": [
+        "t : DateTime"
+      ],
+      "module": "std.datetime",
+      "receiver": "Zone",
+      "documentation": ""
+    },
+    {
+      "name": "format",
+      "signature": "Zone.format(seconds : Int) : String",
+      "parameters": [
+        "seconds : Int"
+      ],
+      "module": "std.datetime",
+      "receiver": "Zone",
+      "documentation": ""
+    },
+    {
+      "name": "zone",
+      "signature": "std.datetime.zone(name : String) : Zone or Error with Effects",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.datetime",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "localZone",
+      "signature": "std.datetime.localZone() : Zone or Error with Effects",
+      "parameters": [],
+      "module": "std.datetime",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "DateTime",
       "type": true,
       "module": "std.datetime",
@@ -953,6 +1011,29 @@
         {
           "name": "second",
           "type": "Int"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Zone",
+      "type": true,
+      "module": "std.datetime",
+      "gated": true,
+      "signature": "record Zone",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "times",
+          "type": "List[Int]"
+        },
+        {
+          "name": "offsets",
+          "type": "List[Int]"
         }
       ],
       "parameters": [],
@@ -18184,6 +18265,7 @@
       "path": "std.datetime",
       "names": [
         "DateTime",
+        "Zone",
         "addDays",
         "addSeconds",
         "dayOfWeek",
@@ -18193,9 +18275,11 @@
         "fromUnix",
         "isLeapYear",
         "localOffset",
+        "localZone",
         "now",
         "parse",
-        "toUnix"
+        "toUnix",
+        "zone"
       ]
     },
     {

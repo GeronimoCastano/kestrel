@@ -41,6 +41,9 @@ bumps the minor number.
   `crypto.checkPassword` use Argon2id, `crypto.encrypt` and `crypto.decrypt` use
   XChaCha20-Poly1305, and `crypto.checkToken` reads the JSON Web Token that a sign-in service
   gives your app.
+- `datetime.zone("Europe/Berlin")` knows the clocks of a place, with the operating system's own
+  rules: `berlin.toUnix(...)`, `berlin.at(...)` and `berlin.format(...)` follow each change
+  between winter and summer time. `datetime.localZone()` is the computer's zone.
 - `if let Some(name) := user { print(name) }` needs no `else`.
 - Bytes taken out of a tuple can be returned as `Bytes or Error`.
 - Suggestions and argument help in VS Code and Jupyter show the default of each library parameter.

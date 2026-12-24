@@ -1036,6 +1036,8 @@ impl Emitter<'_> {
             "time.now" => "k_time_now()".into(),
             "time.monotonic" => "k_time_monotonic()".into(),
             "time.sleep" => format!("k_time_sleep({})", arg(0)),
+            "datetime.rt.zone" => format!("k_zone_read({})", arg(0)),
+            "datetime.rt.localZone" => "k_zone_local()".into(),
             "datetime.rt.localOffset" => format!("k_time_local_offset({}, {at})", arg(0)),
             "process.exit" => format!(
                 "{}({})",
@@ -2819,6 +2821,9 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         if program.crypto_runtime {
             output.push_str(&monocypher());
             output.push_str(include_str!("crypto_runtime.c"));
+        }
+        if program.zone_runtime {
+            output.push_str(include_str!("zone_runtime.c"));
         }
     }
     for header in &program.c_headers {

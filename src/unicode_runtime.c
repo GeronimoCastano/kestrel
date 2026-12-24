@@ -261,6 +261,7 @@ static K_UNUSED void k_text_put(KTextBuilder *b, uint32_t code) {
     k_utf8_write(b->data, &b->length, code);
 }
 static K_UNUSED void k_text_put_bytes(KTextBuilder *b, KString text, size_t begin, size_t end) {
+    if (begin == end) return;
     k_text_reserve(b, end - begin);
     memcpy(b->data + b->length, text.data + begin, end - begin);
     b->length += end - begin;

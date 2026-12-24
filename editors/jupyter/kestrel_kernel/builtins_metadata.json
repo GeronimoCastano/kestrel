@@ -649,6 +649,7 @@
       "path": "std.datetime",
       "names": [
         "DateTime",
+        "Zone",
         "addDays",
         "addSeconds",
         "dayOfWeek",
@@ -658,9 +659,11 @@
         "fromUnix",
         "isLeapYear",
         "localOffset",
+        "localZone",
         "now",
         "parse",
-        "toUnix"
+        "toUnix",
+        "zone"
       ]
     },
     {
@@ -2788,6 +2791,22 @@
       "parameters": [
         "text : String"
       ],
+      "documentation": "",
+      "module": "std.datetime"
+    },
+    {
+      "name": "zone",
+      "signature": "std.datetime.zone(name : String) : Zone or Error with Effects",
+      "parameters": [
+        "name : String"
+      ],
+      "documentation": "",
+      "module": "std.datetime"
+    },
+    {
+      "name": "localZone",
+      "signature": "std.datetime.localZone() : Zone or Error with Effects",
+      "parameters": [],
       "documentation": "",
       "module": "std.datetime"
     },
@@ -20730,6 +20749,48 @@
         ],
         "documentation": "",
         "module": "std.json"
+      }
+    ],
+    "Zone": [
+      {
+        "name": "offset",
+        "receiver": "Zone",
+        "signature": "Zone.offset(seconds : Int) : Int",
+        "parameters": [
+          "seconds : Int"
+        ],
+        "documentation": "",
+        "module": "std.datetime"
+      },
+      {
+        "name": "at",
+        "receiver": "Zone",
+        "signature": "Zone.at(seconds : Int) : DateTime",
+        "parameters": [
+          "seconds : Int"
+        ],
+        "documentation": "",
+        "module": "std.datetime"
+      },
+      {
+        "name": "toUnix",
+        "receiver": "Zone",
+        "signature": "Zone.toUnix(t : DateTime) : Int",
+        "parameters": [
+          "t : DateTime"
+        ],
+        "documentation": "",
+        "module": "std.datetime"
+      },
+      {
+        "name": "format",
+        "receiver": "Zone",
+        "signature": "Zone.format(seconds : Int) : String",
+        "parameters": [
+          "seconds : Int"
+        ],
+        "documentation": "",
+        "module": "std.datetime"
       }
     ],
     "Parsed": [

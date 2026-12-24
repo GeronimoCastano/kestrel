@@ -1079,6 +1079,12 @@ fn library_modules_and_errors_complete_their_functions_and_methods() {
             vec!["string", "int", "list", "isNull"],
         ),
         (
+            "zone.kes",
+            "import std.datetime\n\nlet berlin := datetime.zone(\"Europe/Berlin\")?\nberlin."
+                .to_owned(),
+            vec!["at", "toUnix", "offset", "format", "name"],
+        ),
+        (
             "crypto-module.kes",
             "import std.crypto\n\ncrypto.".to_owned(),
             vec![
