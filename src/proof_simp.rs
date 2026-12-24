@@ -440,10 +440,61 @@ impl Kernel<'_> {
                 };
                 rule.source = source.clone();
                 rule.definition = definition;
+                let fields = self.field_rules(&rule, ctx);
                 rules.push(rule);
+                rules.extend(fields);
             }
         }
         Ok(rules)
+    }
+
+    /// A goal reads the object `v` as its fields, so the fact `v = w` also
+    /// rewrites `v.x` to the `x` of `w`.
+    fn field_rules(&mut self, rule: &Rule, ctx: &Context) -> Vec<Rule> {
+        let Source::Fact(Prop::Eq(a, b), proof) = &rule.source else {
+            return vec![];
+        };
+        let (
+            Term::Ctor {
+                args: own, case, ..
+            },
+            Term::Ctor { args, case: to, .. },
+        ) = (&rule.left, &rule.right)
+        else {
+            return vec![];
+        };
+        let object = |field: &Term| match field {
+            Term::Var(name) => name.rsplit_once('.').map(|(object, _)| object.to_owned()),
+            _ => None,
+        };
+        let first = own.first().and_then(object);
+        if first.is_none() || case != to || own.iter().any(|field| object(field) != first) {
+            return vec![];
+        }
+        // `v = x * v` would write `v` again each time.
+        let mut names = BTreeSet::new();
+        args.iter().for_each(|field| field.free(&mut names));
+        if own
+            .iter()
+            .any(|field| matches!(field, Term::Var(name) if names.contains(name)))
+        {
+            return vec![];
+        }
+        let mut rules = vec![];
+        for (left, right) in own.iter().zip(args).filter(|(x, y)| x != y) {
+            let (x, y) = match rule.reverse {
+                true => (right, left),
+                false => (left, right),
+            };
+            let statement = Prop::Eq(x.clone(), y.clone());
+            let proof = self.field_evidence((a, b), proof.clone(), &statement, ctx);
+            let mut field = rule.clone();
+            (field.left, field.right) = (left.clone(), right.clone());
+            field.theorem.statement = statement.clone();
+            field.source = Source::Fact(statement, proof);
+            rules.push(field);
+        }
+        rules
     }
 
     /// One `Rule` from a checked equation, oriented left to right or reversed.

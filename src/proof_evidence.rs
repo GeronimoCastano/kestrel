@@ -232,6 +232,29 @@ impl Kernel<'_> {
         Ok(proof)
     }
 
+    /// From equal objects, that one field of them is equal.
+    pub(super) fn field_evidence(
+        &mut self,
+        (left, right): (&Term, &Term),
+        source: Evidence,
+        field: &Prop,
+        ctx: &Context,
+    ) -> Evidence {
+        let theory = self.record.theory.clone();
+        let claim = self.claim(&Prop::Eq(left.clone(), right.clone()), ctx)?;
+        let field = self.claim(field, ctx)?;
+        let (Tm::Eq(whole, a, b), Tm::Eq(ty, x, y)) = (&claim, &field) else {
+            return Err("an equation that is not one".into());
+        };
+        let mut found = Fields {
+            equations: vec![],
+            clash: None,
+        };
+        fields_of(&theory, whole, a, b, source?, &mut found);
+        equal(&theory, ty, x, y, &found.equations, 0)
+            .ok_or_else(|| "an equation between fields has no proof".into())
+    }
+
     /// `cases h` for `h : a = b`: names on one side become the other side, and
     /// the remaining equations become assumptions. `after` is the goal's
     /// context once that is done. Returns how to build the goal's proof.

@@ -273,3 +273,34 @@ theorem b(x y : Real, h : 0 <= x, i : 0 <= y) : 0 <= x * y by { exact Real.times
 ",
     );
 }
+
+#[test]
+fn an_equal_object_replaces_the_fields_too() {
+    proves(
+        BOX,
+        "theorem a[K : Field + Copy](u v x : Held[K], h : v = x) : u.x * v.x = u.x * x.x by { rw [h]; rfl }
+theorem b[K : Field + Copy](u v x : Held[K], h : x = v) : u.x * v.x = u.x * x.x by { rw [← h]; rfl }
+theorem c[K : Field](u v x : Case[K], h : v = x) : u + v = u + x by { rw [h]; rfl }
+theorem d[K : Field](u v w x : Case[K], h : w = u + v, i : v = x) : w = u + x by { rw [i] at h; exact h }
+theorem e[K : Field](v x : Case[K], h : v = x) : v + v = x + x by { simp [h] }
+",
+    );
+    proves(
+        PAIR,
+        "theorem f(p q : Pair, h : p = q) : p.a + p.b = q.a + q.b by { rw [h]; rfl }
+",
+    );
+    refuses(
+        PAIR,
+        &[
+            (
+                "E_PROOF_MISMATCH",
+                "theorem n(p q : Pair, h : p = q) : p.a = q.b by { rw [h]; rfl }",
+            ),
+            (
+                "E_PROOF_MISMATCH",
+                "theorem m(p q : Pair, h : p.a = q.a) : p = q by { rw [h]; rfl }",
+            ),
+        ],
+    );
+}
