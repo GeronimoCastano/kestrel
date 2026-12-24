@@ -29,9 +29,39 @@ type Step = (Vec<usize>, Result<Build, String>);
 /// The parameters of a data type and the fields of each case.
 type Shape = (Vec<String>, Vec<(String, Vec<Type>)>);
 
+/// The theory that a module proves in. The first proof checks the foundation, which takes
+/// longer than reading a small file, so a file without proofs never waits for it.
+#[derive(Default)]
+pub(super) struct Foundation(std::cell::OnceCell<Arc<Theory>>);
+
+impl Foundation {
+    pub fn new(theory: Option<Arc<Theory>>) -> Self {
+        Self(theory.map(std::cell::OnceCell::from).unwrap_or_default())
+    }
+
+    /// The theory, when something has read it.
+    pub fn used(self) -> Option<Arc<Theory>> {
+        self.0.into_inner()
+    }
+}
+
+impl std::ops::Deref for Foundation {
+    type Target = Arc<Theory>;
+    fn deref(&self) -> &Arc<Theory> {
+        self.0.get_or_init(rules::base)
+    }
+}
+
+impl std::ops::DerefMut for Foundation {
+    fn deref_mut(&mut self) -> &mut Arc<Theory> {
+        self.0.get_or_init(rules::base);
+        self.0.get_mut().expect("the line above fills it")
+    }
+}
+
 /// Evidence in progress for one module.
 pub(super) struct Record {
-    pub theory: Arc<Theory>,
+    pub theory: Foundation,
     /// What the last `prove` or `infer` showed.
     pub proof: Evidence,
     /// How the last tactic closes its goal.
@@ -99,9 +129,9 @@ pub(super) struct Rewrite {
 }
 
 impl Record {
-    pub fn new(theory: Arc<Theory>) -> Self {
+    pub fn new(theory: Option<Arc<Theory>>) -> Self {
         Self {
-            theory,
+            theory: Foundation::new(theory),
             proof: Err("nothing proved".into()),
             build: Err("nothing built".into()),
             steps: vec![],
@@ -2170,7 +2200,7 @@ impl Kernel<'_> {
             match function.define(&mut theory, &measure, integer) {
                 Ok(()) => {
                     if !keeps {
-                        self.record.theory = theory;
+                        *self.record.theory = theory;
                     }
                     return Ok(());
                 }

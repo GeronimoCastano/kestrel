@@ -3344,14 +3344,7 @@ impl<'a> Kernel<'a> {
             promises: Promises::new(),
             waiting: vec![],
             lemmas: vec![],
-            record: certify::Record::new(
-                checked
-                    .environment
-                    .proofs
-                    .theory
-                    .clone()
-                    .unwrap_or_else(rules::base),
-            ),
+            record: certify::Record::new(checked.environment.proofs.theory.clone()),
         };
         for (owner, class) in &checked.environment.definitions {
             for (name, methods) in &class.methods {
@@ -11546,7 +11539,7 @@ fn check_module(parsed: &Parsed, checked: &Checked) -> Outcome {
         functions: kernel.functions,
         opaque: kernel.opaque,
         theorems: kernel.exported,
-        theory: Some(kernel.record.theory),
+        theory: kernel.record.theory.used(),
     };
     (errors, requirements, definitions, kernel.promises)
 }
