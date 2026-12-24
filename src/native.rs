@@ -961,6 +961,17 @@ impl Emitter<'_> {
             }
             "bytes.slice" => format!("k_bytes_slice({}, {}, {})", arg(0), arg(1), arg(2)),
             "bytes.concat" => format!("k_string_join(2, (KString[]){{{}, {}}})", arg(0), arg(1)),
+            "bytes.index" => {
+                let Ty::Record(option) = ty else {
+                    unreachable!()
+                };
+                format!(
+                    "({{ int64_t found_ = k_bytes_find({}, {}, {}); found_ < 0 ? k_aggregate_{option}_1() : k_aggregate_{option}_0(found_); }})",
+                    arg(0),
+                    arg(1),
+                    args.get(2).map_or("0", String::as_str)
+                )
+            }
             "bytes.toHex" => format!("k_bytes_hex({})", arg(0)),
             "bytes.decodeUtf8" => {
                 let (id, success, failure, _) = self.fallible_cases(ty)?;
@@ -2164,7 +2175,14 @@ impl Emitter<'_> {
             }
             Rhs::BoxUnwrap(id, value) => format!("k_box_{id}_unwrap(&{})", self.atom(value)),
             Rhs::ErrorBox(id, atom, borrowed) => {
-                if *borrowed {
+                // A copy owns its text, so the callee can return it. An enum with a field that
+                // cannot be copied stays with its owner, and the ownership pass keeps the loan.
+                if *borrowed && copies(self.program, Ty::Record(*id)) {
+                    format!(
+                        "k_error_box_{id}(k_record_{id}_copy(*({})))",
+                        self.atom(atom)
+                    )
+                } else if *borrowed {
                     format!(
                         "(KError) {{ NULL, UINT64_C({}), {} }}",
                         id + 1,

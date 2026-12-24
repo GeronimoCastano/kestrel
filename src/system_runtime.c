@@ -727,6 +727,19 @@ static K_UNUSED KString k_bytes_slice(KString bytes, int64_t start, int64_t end)
     if (end < start) end = start; if (end > n) end = n;
     return k_string_bytes(bytes.data + start, (size_t)(end - start));
 }
+/* Where `part` starts in `bytes`, at `from` or later, or -1. */
+static K_UNUSED int64_t k_bytes_find(KString bytes, KString part, int64_t from) {
+    size_t at = from < 0 ? 0 : (size_t)from;
+    if (at > bytes.length || part.length > bytes.length - at) return -1;
+    if (!part.length) return (int64_t)at;
+    const char *last = bytes.data + bytes.length - part.length;
+    for (const char *each = bytes.data + at; each <= last; ++each) {
+        each = memchr(each, part.data[0], (size_t)(last - each) + 1);
+        if (!each) return -1;
+        if (!memcmp(each, part.data, part.length)) return each - bytes.data;
+    }
+    return -1;
+}
 static K_UNUSED KString k_bytes_hex(KString bytes) {
     const char *digits = "0123456789abcdef";
     KString result = k_string_new(bytes.length > SIZE_MAX / 2 ? (k_fatal("Byte sequence is too large"), 0) : bytes.length * 2);

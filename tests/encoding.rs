@@ -214,3 +214,25 @@ print(encoding.sameSecret(Bytes([1, 255])?, Bytes([0, 255])?))
         "true\nfalse\nfalse\ntrue\ntrue\nfalse\n"
     );
 }
+
+#[test]
+fn bytes_find_a_part() {
+    let output = stdout(
+        r####"let data := Bytes([1, 0, 2, 0, 2, 3])?
+let part := Bytes([0, 2])?
+print(data.index(part))
+print(data.index(part, 2))
+print(data.index(part, 4))
+print(data.index(Bytes([])?))
+print(data.index(Bytes([])?, 6))
+print(data.index(data.concat(part)))
+print("".bytes().index(part))
+print(data.index(part, 100))
+print(data.index(part, -5))
+"####,
+    );
+    assert_eq!(
+        output,
+        "Some(1)\nSome(3)\nNone\nSome(0)\nSome(6)\nNone\nNone\nNone\nSome(1)\n"
+    );
+}

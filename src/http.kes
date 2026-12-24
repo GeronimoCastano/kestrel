@@ -14,11 +14,14 @@
 // a body over maxBytes, a cancelled task, or a body that is not UTF-8 text.
 //
 // `http.serve(8080, answer)` is the other side: it answers requests with a function. A `Live`
-// is a connection that stays open, for messages in both directions.
+// is a connection that stays open, for messages in both directions. `http.stream` and
+// `http.events` read a reply while it arrives.
 
 import std.encoding
+import std.fs
 import std.http.rt as rt
 import std.io
+import std.random
 
 // A reply. `headers` holds the response header lines, one `Name: value` per line,
 // joined by LF; `header` reads them without regard to case. A task returns this
@@ -225,6 +228,395 @@ public function post(
     return request("POST", url, body, sent, timeoutMs, maxBytes)
 }
 
+// The same request with a body of any data, such as an image.
+public function request(
+    method : String,
+    url : String,
+    body : Bytes,
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 67108864,
+) : Response or Error with Effects {
+    checkMethod(method)?
+    checkUrl(url)?
+    checkLimits(timeoutMs, maxBytes)?
+    let block := headerBlock(headers)?
+    let (status, text, lines) := rt.upload(method, url, body, block, timeoutMs, maxBytes)?
+    return Response(status, text, lines)
+}
+
+// A POST request with a body of any data.
+public function post(
+    url : String,
+    body : Bytes,
+    contentType : String = "application/octet-stream",
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 67108864,
+) : Response or Error with Effects =
+    request("POST", url, body, withContentType(headers, contentType)?, timeoutMs, maxBytes)
+
+// A file in a form. `field` is the name that the form gives it, and `name` is the file's own.
+public record Upload(
+    field : String,
+    name : String,
+    data : Bytes,
+    contentType : String = "application/octet-stream",
+)
+
+// What a web page sends from a form with files (multipart/form-data):
+//
+//     http.post(url, Form(Map("title" => "Holiday"), [Upload("photo", "sea.jpg", data)]))?
+//
+// `q.form("title")` and `q.file("photo")` read it on a server.
+public record Form(fields : Map[String, String] = Map(), files : List[Upload] = [])
+
+// Sends a form, with files or without.
+public function post(
+    url : String,
+    form : Form,
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 67108864,
+) : Response or Error with Effects {
+    // No file holds 128 random bits by chance, so none can end its part early.
+    let boundary := "kestrel-" + random.secureBytes(16).toHex()
+    let mut body := "".bytes()
+    for ((name, value) in form.fields) {
+        let head := partHead(boundary, f"name=\"{quoted(name)}\"", "")
+        body = body.concat((head + value + "\r\n").bytes())
+    }
+    for (file in form.files) {
+        if hasControl(file.contentType) {
+            return Error(f"std.http: the content type of {file.name} has a control character")
+        }
+        let head :=
+            partHead(
+                boundary,
+                f"name=\"{quoted(file.field)}\"; filename=\"{quoted(file.name)}\"",
+                file.contentType,
+            )
+        body = body.concat(head.bytes()).concat(file.data).concat("\r\n".bytes())
+    }
+    body = body.concat(f"--{boundary}--\r\n".bytes())
+    let sent := withContentType(headers, f"multipart/form-data; boundary={boundary}")?
+    return request("POST", url, body, sent, timeoutMs, maxBytes)
+}
+
+function partHead(boundary : String, names : String, contentType : String) : String {
+    let kind := if contentType.isEmpty() then "" else f"Content-Type: {contentType}\r\n"
+    return f"--{boundary}\r\nContent-Disposition: form-data; {names}\r\n{kind}\r\n"
+}
+
+// A name in a part's header, with the escapes that browsers use.
+function quoted(name : String) : String =
+    name.replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A")
+
+// The parts of a submitted form with this name, as their header lines and their data.
+function partsOf(request : Request, name : String) : List[(String, Bytes)] {
+    let kind := request.header("content-type") ?? ""
+    if !kind.toLower().startsWith("multipart/form-data") {
+        return []
+    }
+    let boundary := parameter(kind, "boundary") ?? ""
+    let body := request.body
+    let mut found : List[(String, Bytes)] = []
+    let mut at := if boundary.isEmpty() then None else body.index(f"--{boundary}".bytes())
+    while true {
+        match partAt(body, boundary, at) {
+            None => { return found },
+            Some((head, start, next)) => {
+                if start <= next &&
+                    parameter(headerIn(head, "content-disposition") ?? "", "name") == Some(name) {
+                        found = found + [(head, body.slice(start, next))]
+                    }
+                at = Some(next + 2)
+            },
+        }
+    }
+    return found
+}
+
+// The part whose boundary starts at `at`: its header lines, where its data starts, and where the
+// line break in front of the next boundary is.
+function partAt(body : Bytes, boundary : String, at : Option[Int]) : Option[(String, Int, Int)] {
+    let start := at? + boundary.length() + 2
+    let next := body.index(f"\r\n--{boundary}".bytes(), start)?
+    let end := body.index("\r\n\r\n".bytes(), start)?
+    let head := match body.slice(start, end).decodeUtf8() { Error(_) => "", text => text }
+    return Some((head.replace("\r\n", "\n"), end + 4, next))
+}
+
+// A parameter of a header value: `boundary` in `multipart/form-data; boundary=x`. The value can
+// stand in quotation marks, where a backslash escapes the next character.
+function parameter(value : String, name : String) : Option[String] {
+    let mut key := ""
+    let mut text := ""
+    let mut inText := false
+    let mut inQuotes := false
+    let mut escaped := false
+    for (letter in (value + ";").chars()) {
+        if escaped {
+            text = text + letter
+            escaped = false
+        } else if inQuotes && letter == "\\" {
+            escaped = true
+        } else if inText && letter == "\"" {
+            inQuotes = !inQuotes
+        } else if inQuotes {
+            text = text + letter
+        } else if letter == ";" {
+            if inText && key.trim().toLower() == name {
+                return Some(text.trim())
+            }
+            key = ""
+            text = ""
+            inText = false
+        } else if letter == "=" && !inText {
+            inText = true
+        } else if inText {
+            text = text + letter
+        } else {
+            key = key + letter
+        }
+    }
+    return None
+}
+
+// One message of an event stream: the `text/event-stream` format, which AI services and live
+// feeds use.
+public record Event(data : String, name : String = "message", id : String = "")
+
+// Hands each line of the reply to `onLine` as it arrives, for a log or for JSON lines. An Error
+// from `onLine` ends the request and comes back from this call.
+//
+// Only a reply with a 2xx status is streamed. Any other one comes back with its whole body, as
+// from `get`, and `onLine` sees nothing. `timeoutMs` limits each wait, so a stream may last for
+// hours, and `maxBytes` limits one line. To stop earlier, cancel the task.
+public function stream(
+    url : String,
+    onLine : String -> void or Error with Effects,
+    method : String = "GET",
+    body : String = "",
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 1048576,
+) : Response or Error with Effects = follow(
+    url,
+    method,
+    body,
+    headers,
+    timeoutMs,
+    maxBytes,
+    (reply, lines) => {
+        while true {
+            let (came, line) := rt.readLine(reply, maxBytes)?
+            if !came {
+                return
+            }
+            onLine(line)?
+        }
+    },
+)
+
+// Hands each event of an event stream to `onEvent`:
+//
+//     http.events(url, event => { print(event.data) }, method = "POST", body = question)?
+//
+// The rules are those of `stream`.
+public function events(
+    url : String,
+    onEvent : Event -> void or Error with Effects,
+    method : String = "GET",
+    body : String = "",
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 1048576,
+) : Response or Error with Effects {
+    let mut sent := headers
+    if !headers.keys().any(name => name.toLower() == "accept") {
+        sent = sent.put("Accept", "text/event-stream")
+    }
+    return follow(
+        url,
+        method,
+        body,
+        sent,
+        timeoutMs,
+        maxBytes,
+        (reply, lines) => readEvents(reply, onEvent, maxBytes),
+    )
+}
+
+// An event in the format of `text/event-stream`.
+function eventText(event : Event) : String or Error {
+    for (part in [event.name, event.id]) {
+        if hasControl(part) {
+            return Error(
+                "std.http: the name or the id of an event has a line break or a control character",
+            )
+        }
+    }
+    let name := if event.name == "message" then "" else f"event: {event.name}\n"
+    let id := if event.id.isEmpty() then "" else f"id: {event.id}\n"
+    let lines := event.data.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return name + id + lines.map(line => f"data: {line}\n").join("") + "\n"
+}
+
+function readEvents(
+    reply : Int,
+    onEvent : Event -> void or Error with Effects,
+    maxBytes : Int,
+) : void or Error with Effects {
+    let mut data := ""
+    let mut any := false
+    let mut name := ""
+    let mut id := ""
+    let mut first := true
+    while true {
+        let (came, text) := rt.readLine(reply, maxBytes)?
+        if !came {
+            return
+        }
+        // The first line may start with a byte order mark.
+        let line :=
+            if first && text.startsWith("\ufeff") then text.slice(1, text.length()) else text
+        first = false
+        if line.isEmpty() {
+            if any {
+                onEvent(Event(data, if name.isEmpty() then "message" else name, id))?
+            }
+            data = ""
+            any = false
+            name = ""
+            continue
+        }
+        let at := line.index(":") ?? line.length()
+        let field := line.slice(0, at)
+        let rest := if at == line.length() then "" else line.slice(at + 1, line.length())
+        let value := if rest.startsWith(" ") then rest.slice(1, rest.length()) else rest
+        if field == "data" {
+            data = if any then data + "\n" + value else value
+            any = true
+            if data.length() > maxBytes {
+                return Error(f"std.http: an event is longer than {maxBytes} bytes")
+            }
+        } else if field == "event" {
+            name = value
+        } else if field == "id" && !value.contains("\u0000") {
+            id = value
+        }
+    }
+}
+
+// Saves the reply's body in a file, without holding it in memory. `progress` hears the bytes that
+// arrived so far and, when the server says it, how many there will be. The file appears at `path`
+// when it is complete; until then its name ends in `.part`.
+//
+// A status other than 2xx saves nothing and comes back with its body.
+public function download(
+    url : String,
+    path : String,
+    progress : (Int, Option[Int]) -> void with Effects = (done, total) => {},
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+) : Response or Error with Effects {
+    let part := path + ".part"
+    let mut sent := headers
+    // A compressed copy would have another size than the server names.
+    if !headers.keys().any(name => name.toLower() == "accept-encoding") {
+        sent = sent.put("Accept-Encoding", "identity")
+    }
+    let reply :=
+        match follow(
+            url,
+            "GET",
+            "",
+            sent,
+            timeoutMs,
+            1048576,
+            (open, lines) => save(open, lines, part, progress),
+        ) {
+            Error(e) => {
+                if fs.exists(part) {
+                    fs.remove(part)?
+                }
+                return e
+            },
+            reply => reply,
+        }
+    if reply.status / 100 == 2 {
+        fs.rename(part, path)?
+    }
+    return reply
+}
+
+function save(
+    reply : Int,
+    headers : String,
+    path : String,
+    progress : (Int, Option[Int]) -> void with Effects,
+) : void or Error with Effects {
+    fs.writeBytes(path, "".bytes())?
+    let total :=
+        headerIn(headers, "content-length").flatMap(
+            text => match parseInt(text) { Error(_) => None, size => Some(size) },
+        )
+    let mut done := 0
+    while true {
+        let part := rt.read(reply)?
+        if part.isEmpty() {
+            return
+        }
+        fs.appendBytes(path, part)?
+        done += part.length()
+        progress(done, total)
+    }
+}
+
+// Sends the request and, when the status is 2xx, reads the reply with `read`. The connection
+// closes on every path.
+function follow(
+    url : String,
+    method : String,
+    body : String,
+    headers : Map[String, String],
+    timeoutMs : Int,
+    maxBytes : Int,
+    read : (Int, String) -> void or Error with Effects,
+) : Response or Error with Effects {
+    checkMethod(method)?
+    checkUrl(url)?
+    checkLimits(timeoutMs, maxBytes)?
+    let sent :=
+        if body.isEmpty() ||
+            headers.keys().any(name => name.toLower() == "content-type") then headers
+        else headers.put("Content-Type", "application/json")
+    let (reply, status, lines) := rt.start(method, url, body, headerBlock(sent)?, timeoutMs)?
+    if status / 100 != 2 {
+        let text := rest(reply)
+        rt.finish(reply)
+        return Response(status, text?, lines)
+    }
+    let outcome := read(reply, lines)
+    rt.finish(reply)
+    outcome?
+    return Response(status, "", lines)
+}
+
+// The whole body of a reply that is not streamed, at most 1 MB of it.
+function rest(reply : Int) : String or Error with Effects {
+    let mut text := ""
+    while text.length() < 1048576 {
+        let (came, line) := rt.readLine(reply, 1048576)?
+        if !came {
+            return text
+        }
+        text = if text.isEmpty() then line else text + "\n" + line
+    }
+    return text
+}
+
 // The value of a response header, matched without regard to case, with its outer
 // blanks removed. A header that appears more than once, such as Set-Cookie, gives
 // its first value here; every line is still in `reply.headers`.
@@ -254,7 +646,76 @@ public record Request(
     headers : String = "",
     body : Bytes = "".bytes(),
     address : String = "",
+    // The open connection to the visitor. `serve` sets it, and it is 0 in a test.
+    connection : Int = 0,
 ) {
+    // Sends the reply in pieces, each as soon as `send` gets it, and returns what the handler has
+    // to return:
+    //
+    //     return q.stream(send => {
+    //         for (word in answer(question)) {
+    //             send(word)?
+    //         }
+    //     })
+    //
+    // The headers leave with the first piece. An Error before that becomes a plain 500, and a
+    // later one ends the connection, so the visitor can tell that the reply is not complete.
+    // `send` gives an Error when the visitor has left. The handler keeps its worker until the
+    // end, so raise `workers` for streams that last long.
+    //
+    // A request that a test made has no visitor, so the pieces come back as the body.
+    public function stream(
+        write : (String -> void or Error with Effects) -> void or Error with Effects,
+        contentType : String = "text/plain; charset=utf-8",
+        status : Int = 200,
+        headers : String = "",
+    ) : Response or Error with Effects {
+        let lines := joinLines(headers, headerLine("Content-Type", contentType)?)
+        // Without a visitor, the runtime collects the pieces.
+        let connection := if this.connection == 0 then rt.collect() else this.connection
+        if this.connection != 0 {
+            let _ := rt.stream(connection, status, lines)?
+        }
+        let outcome := write(
+            text => {
+                let _ := rt.streamSend(connection, text)?
+            },
+        )
+        if this.connection == 0 {
+            let body := rt.collected(connection)
+            outcome?
+            return Response(status, body, lines)
+        }
+        match outcome {
+            Error(e) => {
+                rt.streamEnd(connection, true)
+                return e
+            },
+            _ => { rt.streamEnd(connection, false) },
+        }
+        return Response(0, "")
+    }
+
+    // Sends the reply as an event stream, which `http.events` and a browser's EventSource read:
+    //
+    //     return q.events(send => {
+    //         for (step in 1..=10) {
+    //             send(http.Event(f"step {step}"))?
+    //         }
+    //     })
+    //
+    // The rules are those of `stream`.
+    public function events(
+        write : (Event -> void or Error with Effects) -> void or Error with Effects,
+        headers : String = "",
+    ) : Response or Error with Effects =  // The second header asks proxies such as nginx to pass each event on at once.
+    this.stream(
+        send => write(event => send(eventText(event)?)),
+        "text/event-stream",
+        200,
+        joinLines(headers, "Cache-Control: no-cache\nX-Accel-Buffering: no"),
+    )
+
     // The body as text. A body that is not UTF-8 is an Error.
     public function text() : String or Error = this.body.decodeUtf8()
 
@@ -263,9 +724,31 @@ public record Request(
     // A value from the address: `param("page")` reads 2 from /orders?page=2.
     public function param(name : String) : Option[String] = field(this.query, name)
 
-    // A value from a submitted form (application/x-www-form-urlencoded).
-    public function form(name : String) : Option[String] =
-        match this.text() { Error(_) => None, text => field(text, name) }
+    // A value from a submitted form, with files or without.
+    public function form(name : String) : Option[String] {
+        for ((_, data) in partsOf(this, name)) {
+            return match data.decodeUtf8() { Error(_) => None, text => Some(text) }
+        }
+        return match this.text() { Error(_) => None, text => field(text, name) }
+    }
+
+    // The files that a form holds under this name. A name comes from the visitor, so `Upload.name`
+    // is only its last part: never a folder, but not unique or safe to use as a path either.
+    public function files(field : String) : List[Upload] {
+        let mut found : List[Upload] = []
+        for ((head, data) in partsOf(this, field)) {
+            let given := parameter(headerIn(head, "content-disposition") ?? "", "filename") ?? ""
+            let name := given.replace("%22", "\"").replace("\\", "/").split("/").last() ?? ""
+            if !name.isEmpty() {
+                let kind := headerIn(head, "content-type") ?? "application/octet-stream"
+                found = found + [Upload(field, name, data, kind)]
+            }
+        }
+        return found
+    }
+
+    // The first of those files.
+    public function file(field : String) : Option[Upload] = this.files(field).first()
 
     public function cookie(name : String) : Option[String] {
         for (part in (this.header("cookie") ?? "").split(";")) {
@@ -479,10 +962,11 @@ function received(
     headers : String,
     body : Bytes,
     address : String,
+    connection : Int,
 ) : Request {
     let at := target.index("?") ?? target.length()
     let query := if at == target.length() then "" else target.slice(at + 1, target.length())
-    return Request(method, target.slice(0, at), query, headers, body, address)
+    return Request(method, target.slice(0, at), query, headers, body, address, connection)
 }
 
 function work(server : Int, answer : Request -> Response or Error with Effects) : void with Effects {
@@ -491,11 +975,12 @@ function work(server : Int, answer : Request -> Response or Error with Effects) 
         if connection == 0 {
             return
         }
-        let request := received(method, target, headers, body, address)
+        let request := received(method, target, headers, body, address, connection)
         let problem := match answer(request) {
             Error(e) => {
+                let left := rt.streamLeft(connection)
                 let _ := rt.reply(server, connection, 500, "", "Internal Server Error")
-                e.message()
+                if left then "" else e.message()
             },
             reply => rt.reply(server, connection, reply.status, reply.headers, reply.body),
         }
@@ -512,11 +997,12 @@ function workBytes(
         if connection == 0 {
             return
         }
-        let request := received(method, target, headers, body, address)
+        let request := received(method, target, headers, body, address, connection)
         let problem := match answer(request) {
             Error(e) => {
+                let left := rt.streamLeft(connection)
                 let _ := rt.reply(server, connection, 500, "", "Internal Server Error")
-                e.message()
+                if left then "" else e.message()
             },
             reply => rt.replyBytes(server, connection, reply.status, reply.headers, reply.body),
         }
@@ -559,7 +1045,7 @@ function accompany(
         if id == 0 {
             return
         }
-        let request := received("GET", target, headers, "".bytes(), address)
+        let request := received("GET", target, headers, "".bytes(), address, 0)
         let problem := match live(Live(id, request)) { Error(e) => e.message(), _ => "" }
         rt.leave(server, id, !problem.isEmpty())
         report(request, problem)

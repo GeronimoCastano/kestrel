@@ -80,6 +80,7 @@
   ["concat","concat(other : Bytes) : Bytes",""],
   ["decodeUtf8","decodeUtf8() : String or Error",""],
   ["get","get(at : Int) : Option[Int]",""],
+  ["index","index(part : Bytes) : Option[Int]",""],
   ["isEmpty","isEmpty() : Bool",""],
   ["length","length() : Int",""],
   ["slice","slice(start : Int, end : Int) : Bytes",""],

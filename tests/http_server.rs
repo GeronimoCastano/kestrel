@@ -545,3 +545,149 @@ fn a_port_in_use_and_wrong_options_are_errors() {
         assert!(message.contains(words), "{message}");
     }
 }
+
+const STREAMS: &str = r#"
+import std.http
+import std.process
+import std.time
+
+function answer(q : Request) : Response or Error with Effects = match q.path {
+    "/health" => Response(200, "ok"),
+    "/slow" => q.stream(send => {
+        send("first\n")?
+        time.sleep(1.0)
+        send("last\n")?
+    }),
+    "/events" => q.events(send => {
+        send(Event("one\ntwo"))?
+        send(Event("3", name = "count", id = "7"))?
+    }),
+    "/early" => q.stream(send => Error("early")),
+    "/late" => q.stream(send => {
+        send("some")?
+        return Error("late")
+    }),
+    "/none" => q.stream(send => {}, status = 201),
+    "/twice" => {
+        q.stream(send => { send("one")? })?
+        Response(200, "two")
+    },
+    "/header" => q.stream(send => { send("x")? }, headers = "Bad Header"),
+    "/forever" => q.stream(send => {
+        while true {
+            send("tick\n")?
+            time.sleep(0.02)
+        }
+    }),
+    "/form" => Response(200, f"{q.form("title")} {q.form("none")} {q.files("photo").map(f => f"{f.name}={f.contentType}={f.data.toHex()}").join(",")} {q.file("empty").isNone()} {q.file("title").isNone()}"),
+    _ => Response(404, "no"),
+}
+http.serve(parseInt(process.args[0])?, answer, workers = 4, timeoutMs = 1500)?
+"#;
+
+fn streams() -> &'static PathBuf {
+    static BUILT: OnceLock<(kestrel::native::TemporaryDirectory, PathBuf)> = OnceLock::new();
+    &BUILT.get_or_init(|| build(STREAMS)).1
+}
+
+#[test]
+fn a_reply_can_leave_in_pieces() {
+    let server = Server::of(streams(), &[]);
+    let mut stream = server.connect();
+    let started = Instant::now();
+    stream
+        .write_all(b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n")
+        .unwrap();
+    let mut seen = Vec::new();
+    let mut byte = [0u8];
+    while !seen.ends_with(b"first\n\r\n") {
+        stream.read_exact(&mut byte).unwrap();
+        seen.push(byte[0]);
+    }
+    assert!(started.elapsed() < Duration::from_millis(800));
+    while !seen.ends_with(b"5\r\nlast\n\r\n0\r\n\r\n") {
+        stream.read_exact(&mut byte).unwrap();
+        seen.push(byte[0]);
+    }
+    let text = String::from_utf8(seen).unwrap();
+    assert!(text.contains("Transfer-Encoding: chunked\r\n"), "{text}");
+    assert!(!text.contains("Content-Length"), "{text}");
+    // The connection stays open for the next request.
+    stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: a\r\n\r\n")
+        .unwrap();
+    assert!(one_reply(&mut stream).ends_with("ok"));
+    // HTTP/1.0 has no chunks, and HEAD has no body.
+    let old = server.raw(b"GET /events HTTP/1.0\r\n\r\n");
+    assert!(!old.contains("chunked"), "{old}");
+    assert_eq!(
+        split(&old).1,
+        "data: one\ndata: two\n\nevent: count\nid: 7\ndata: 3\n\n"
+    );
+    let head = server.raw(b"HEAD /forever HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+    assert!(head.ends_with("\r\n\r\n"), "{head}");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_stream_that_fails_tells_the_visitor_and_the_log() {
+    let server = Server::of(streams(), &[]);
+    // Nothing has left yet, so the visitor gets an error page.
+    assert_eq!(server.get("/early"), (500, "Internal Server Error".into()));
+    assert_eq!(server.get("/header"), (500, "Internal Server Error".into()));
+    // Later, the reply ends without its last chunk.
+    let late = server.get("/late");
+    assert_eq!(late, (200, "4\r\nsome\r\n".into()));
+    assert_eq!(server.get("/none"), (201, "0\r\n\r\n".into()));
+    assert_eq!(server.get("/twice"), (200, "3\r\none\r\n0\r\n\r\n".into()));
+    // Visitors who leave give their workers back, and that is no error.
+    for _ in 0..12 {
+        let mut stream = server.connect();
+        stream
+            .write_all(b"GET /forever HTTP/1.1\r\nHost: a\r\n\r\n")
+            .unwrap();
+        let mut some = [0u8; 64];
+        stream.read_exact(&mut some).unwrap();
+    }
+    assert_eq!(server.get("/health").0, 200);
+    server.stop();
+    let (success, _, err) = server.output();
+    assert!(success, "{err}");
+    assert_eq!(
+        err,
+        "std.http: GET /early: early\nstd.http: GET /header: std.http: a header line is not `Name: value`\nstd.http: GET /late: late\nstd.http: GET /twice: the handler sent a stream and returned another reply\n"
+    );
+}
+
+#[test]
+fn forms_with_files_are_read() {
+    let server = Server::of(streams(), &[]);
+    let post = |kind: &str, body: &[u8]| {
+        let mut request = format!(
+            "POST /form HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        request.extend(body);
+        split(&server.raw(&request))
+    };
+    let body = b"ignored\r\n--b;1\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nCaf\xc3\xa9\r\n--b;1\r\nCONTENT-DISPOSITION: form-data; filename=\"C:\\\\pics\\\\a;\\\"b.png\"; name=photo\r\nContent-Type: image/png\r\n\r\n\x00\r\n--b\xff\r\n--b;1\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"../../etc/passwd\"\r\n\r\n\r\n--b;1\r\nContent-Disposition: form-data; name=\"empty\"; filename=\"\"\r\n\r\n\r\n--b;1--\r\n";
+    let (status, text) = post("multipart/form-data; boundary=\"b;1\"", body);
+    assert_eq!(status, 200);
+    assert_eq!(
+        text,
+        "Some(Caf\u{e9}) None a;\"b.png=image/png=000d0a2d2d62ff,passwd=application/octet-stream= true true"
+    );
+    // A body that stops in the middle or names no boundary holds nothing, and the server lives on.
+    for kind in [
+        "multipart/form-data; boundary=x",
+        "multipart/form-data",
+        "multipart/form-data; boundary=\"b;1",
+    ] {
+        assert_eq!(post(kind, &body[..90]).0, 200, "{kind}");
+    }
+    assert_eq!(
+        post("application/x-www-form-urlencoded", b"title=a+b").1,
+        "Some(a b) None  true true"
+    );
+}

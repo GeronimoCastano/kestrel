@@ -7,18 +7,63 @@ impl Emitter<'_> {
         match operation {
             // request(method, url, body, headers, timeoutMs, maxBytes) : (status, body, headers) or Error
             // requestBytes gives the body as Bytes, which share String's native form.
-            "request" | "requestBytes" if args.len() == 6 => {
+            // upload takes the request's body as Bytes.
+            "request" | "requestBytes" | "upload" if args.len() == 6 => {
                 let (id, success, failure, payload) = self.fallible_cases(result)?;
                 let Some(Ty::Record(tuple)) = payload else {
                     return Err("An HTTP request needs a tuple result".into());
                 };
                 Ok(format!(
                     "(({{ int64_t status_; KString text_; KString headers_; KError error_; k_http_request({}, {}, {}, {}, {}, {}, {}, &status_, &text_, &headers_, &error_) ? k_aggregate_{id}_{success}(k_aggregate_{tuple}_tuple(status_, text_, headers_)) : k_aggregate_{id}_{failure}(error_); }}))",
-                    operation == "request",
+                    operation != "requestBytes",
                     args[0],
                     args[1], args[2], args[3], args[4], args[5]
                 ))
             }
+            // start(method, url, body, headers, timeoutMs) : (reply, status, headers) or Error
+            "start" => {
+                let (id, success, failure, payload) = self.fallible_cases(result)?;
+                let Some(Ty::Record(tuple)) = payload else {
+                    return Err("An open HTTP reply needs a tuple result".into());
+                };
+                Ok(format!(
+                    "(({{ int64_t reply_, status_; KString headers_; KError error_; k_http_start({}, &reply_, &status_, &headers_, &error_) ? k_aggregate_{id}_{success}(k_aggregate_{tuple}_tuple(reply_, status_, headers_)) : k_aggregate_{id}_{failure}(error_); }}))",
+                    args.join(", ")
+                ))
+            }
+            // read(reply) : Bytes or Error
+            "read" => {
+                let (id, success, failure, _) = self.fallible_cases(result)?;
+                Ok(format!(
+                    "(({{ KString part_; KError error_; k_http_read({}, &part_, &error_) ? k_aggregate_{id}_{success}(part_) : k_aggregate_{id}_{failure}(error_); }}))",
+                    args[0]
+                ))
+            }
+            // readLine(reply, maxBytes) : (whether a line came, the line) or Error
+            "readLine" => {
+                let (id, success, failure, payload) = self.fallible_cases(result)?;
+                let Some(Ty::Record(tuple)) = payload else {
+                    return Err("A line of an HTTP reply needs a tuple result".into());
+                };
+                Ok(format!(
+                    "(({{ bool came_; KString line_; KError error_; k_http_read_line({}, &came_, &line_, &error_) ? k_aggregate_{id}_{success}(k_aggregate_{tuple}_tuple(came_, line_)) : k_aggregate_{id}_{failure}(error_); }}))",
+                    args.join(", ")
+                ))
+            }
+            "finish" => Ok(format!("k_http_finish({})", args[0])),
+            // stream(connection, status, headers) and streamSend(connection, text) : Bool or Error
+            "stream" | "streamSend" => {
+                let (id, success, failure, _) = self.fallible_cases(result)?;
+                let call = if operation == "stream" { "k_http_stream" } else { "k_http_stream_send" };
+                Ok(format!(
+                    "(({{ KError error_; {call}({}, &error_) ? k_aggregate_{id}_{success}(true) : k_aggregate_{id}_{failure}(error_); }}))",
+                    args.join(", ")
+                ))
+            }
+            "streamEnd" => Ok(format!("k_http_stream_end({})", args.join(", "))),
+            "collect" => Ok("k_http_collect()".into()),
+            "collected" => Ok(format!("k_http_collected({})", args[0])),
+            "streamLeft" => Ok(format!("k_http_stream_left({})", args[0])),
             // listen(host, port, maxBytes, timeoutMs) : Int or Error
             "listen" => {
                 let (id, success, failure, _) = self.fallible_cases(result)?;

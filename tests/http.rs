@@ -9,6 +9,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// "compressed text", as `gzip -9n` writes it.
+const GZIP: &[u8] = &[
+    31, 139, 8, 0, 0, 0, 0, 0, 2, 19, 75, 206, 207, 45, 40, 74, 45, 46, 78, 77, 81, 40, 73, 173,
+    40, 1, 0, 194, 24, 216, 216, 15, 0, 0, 0,
+];
+
 /// One request the test site read.
 #[derive(Clone)]
 struct Seen {
@@ -190,6 +196,28 @@ fn respond(request: &Seen, stream: &mut TcpStream, port: u16) {
             reply(stream, "200 OK", "", b"late");
         }
         "/big" => reply(stream, "200 OK", "", &vec![b'a'; 2_000_000]),
+        "/lines" => chunked(stream, &[b"one\ntw", b"o\r\n\nl\xc3", b"\xa9st"]),
+        "/events" => chunked(
+            stream,
+            &[
+                "\u{feff}: a comment\nretry: 5\n\ndata: h\u{e9}llo\ndata:world\n".as_bytes(),
+                b"\nevent: count\nid: 7\nda",
+                b"ta: 2\n\nid: 8\ndata\n\ndata: never sent",
+            ],
+        ),
+        "/cut" => {
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabc\n\r\n");
+        }
+        "/quiet" => {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nfirst\n");
+            thread::sleep(Duration::from_millis(3000));
+        }
+        "/gzip" => {
+            let accepts = request.header("accept-encoding").unwrap_or("");
+            assert!(accepts.contains("gzip"), "{accepts}");
+            reply(stream, "200 OK", "Content-Encoding: gzip\r\n", GZIP);
+        }
         "/chunked" => chunked(stream, &[b"hello".as_slice(), b" world".as_slice()]),
         "/chunked-big" => {
             let piece = vec![b'b'; 65_536];
@@ -990,4 +1018,196 @@ print(reply.body)
 "#,
     ));
     assert_eq!(out, "200\n\n");
+}
+
+#[test]
+fn lines_arrive_one_at_a_time() {
+    let site = site();
+    assert_eq!(
+        stdout(&program(
+            &site,
+            r#"
+import std.http
+
+let reply := http.stream("ORIGIN/lines", line => { print(f"[{line}]") })?
+print(f"{reply.status} [{reply.body}]")
+print(http.stream("ORIGIN/missing", line => { print("never") })?.body)
+let echo := http.stream("ORIGIN/echo", line => { print(line) }, method = "PUT", body = "{}")?
+"#
+        )),
+        "[one]\n[two]\n[]\n[l\u{e9}st]\n200 []\nnope\nPUT|{}|-|-|application/json\n"
+    );
+}
+
+#[test]
+fn events_follow_the_event_stream_format() {
+    let site = site();
+    assert_eq!(
+        stdout(&program(
+            &site,
+            r#"
+import std.http
+
+let reply := http.events("ORIGIN/events", event => {
+    print(f"{event.name}/{event.id}/{event.data.replace("\n", "+")}")
+})?
+print(reply.status)
+"#
+        )),
+        "message//h\u{e9}llo+world\ncount/7/2\nmessage/8/\n200\n"
+    );
+    assert_eq!(
+        site.requests()[0].header("accept"),
+        Some("text/event-stream")
+    );
+}
+
+#[test]
+fn a_stream_that_stops_early_is_an_error() {
+    let site = site();
+    let text = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+function show(path : String, use : String -> void or Error with Effects, limit : Int = 1000) : void with Effects {
+    match http.stream("ORIGIN" + path, use, timeoutMs = 400, maxBytes = limit) {
+        Error(e) => print(e.message()),
+        _ => print("no error"),
+    }
+}
+show("/cut", line => { print(line) })
+show("/quiet", line => { print(line) })
+show("/lines", line => Error("I have enough"))
+show("/big", line => {})
+show("/bad-utf8", line => {})
+"#,
+    ));
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "abc");
+    assert!(
+        lines[1].contains("the request to 127.0.0.1 failed"),
+        "{text}"
+    );
+    assert_eq!(lines[2], "first");
+    assert!(lines[3].contains("sent nothing for 400 ms"), "{text}");
+    assert_eq!(lines[4], "I have enough");
+    assert!(lines[5].contains("is longer than 1000 bytes"), "{text}");
+    assert!(lines[6].contains("is not valid UTF-8 text"), "{text}");
+}
+
+#[test]
+fn cancelling_a_task_stops_its_stream() {
+    let site = site();
+    let started = Instant::now();
+    let text = stdout(&program(
+        &site,
+        r#"
+import std.http
+import std.time
+
+function read() : void or Error with Effects {
+    let _ := http.stream("ORIGIN/trickle", line => {})?
+}
+let _ := scope {
+    let work := async read()
+    time.sleep(0.3)
+    cancel work
+}
+print("after")
+"#,
+    ));
+    assert_eq!(text, "after\n");
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn a_compressed_reply_arrives_as_its_text() {
+    let site = site();
+    assert_eq!(
+        stdout(&program(
+            &site,
+            r#"
+import std.http
+
+print(http.get("ORIGIN/gzip")?.body)
+http.stream("ORIGIN/gzip", line => { print(line) })?
+// A program that asks for an encoding itself gets the bytes as they are.
+let raw := http.getBytes("ORIGIN/gzip", Map("Accept-Encoding" => "gzip"))?
+print(raw.body.slice(0, 2).toHex())
+"#
+        )),
+        "compressed text\ncompressed text\n1f8b\n"
+    );
+}
+
+#[test]
+fn a_download_goes_to_a_file() {
+    let site = site();
+    assert_eq!(
+        stdout(&program(
+            &site,
+            r#"
+import std.fs
+import std.http
+
+let reply := http.download("ORIGIN/big", "big.txt", (done, total) => {
+    if Some(done) == total { print(f"all {done}") }
+})?
+print(f"{reply.status} {fs.readBytes("big.txt")?.length()} {fs.exists("big.txt.part")}")
+// It replaces an older file, and a failure leaves that one alone.
+http.download("ORIGIN/hello", "big.txt")?
+print(http.download("ORIGIN/missing", "big.txt")?.status)
+match http.download("ORIGIN/cut", "big.txt") {
+    Error(_) => print("cut"),
+    _ => print("wrong"),
+}
+print(f"{fs.readFile("big.txt")?} {fs.exists("big.txt.part")}")
+"#
+        )),
+        "all 2000000\n200 2000000 false\n404\ncut\nhello false\n"
+    );
+}
+
+#[test]
+fn a_form_carries_text_and_files() {
+    let site = site();
+    let text = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let data := Bytes([0, 255, 13, 10, 45, 45])?
+let form := Form(Map("title" => "Caf\u00e9"), [Upload("photo", "my \"cat\"\r\n.png", data, "image/png")])
+http.post("ORIGIN/echo", form)?
+print(http.post("ORIGIN/echo", data)?.status)
+print(http.request("PUT", "ORIGIN/echo", data)?.status)
+match http.post("ORIGIN/echo", Form(files = [Upload("f", "a", data, "x\r\ny: z")])) {
+    Error(e) => print(e.message()),
+    _ => print("wrong"),
+}
+"#,
+    ));
+    assert_eq!(
+        text,
+        "200\n200\nstd.http: the content type of a has a control character\n"
+    );
+    let seen = site.requests();
+    let kind = seen[0].header("content-type").unwrap();
+    let boundary = kind
+        .strip_prefix("multipart/form-data; boundary=")
+        .unwrap()
+        .to_owned();
+    let mut expected = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nCaf\u{e9}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"my %22cat%22%0D%0A.png\"\r\nContent-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    expected.extend([0, 255, 13, 10, 45, 45]);
+    expected.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+    assert_eq!(seen[0].body, expected);
+    assert_eq!(seen[1].body, [0, 255, 13, 10, 45, 45]);
+    assert_eq!(
+        seen[1].header("content-type"),
+        Some("application/octet-stream")
+    );
 }

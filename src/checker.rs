@@ -16068,6 +16068,13 @@ impl Checker<'_> {
                 "at" => function(vec![int()], int()),
                 "slice" => function(vec![int(), int()], Type::named("Bytes")),
                 "concat" => function(vec![Type::named("Bytes")], Type::named("Bytes")),
+                "index" => string_overloads(
+                    vec![
+                        vec![Type::named("Bytes")],
+                        vec![Type::named("Bytes"), int()],
+                    ],
+                    Type::applied("Option", vec![int()]),
+                ),
                 "toList" => function(vec![], Type::applied("List", vec![int()])),
                 "toHex" => function(vec![], Type::named("String")),
                 "decodeUtf8" => function(

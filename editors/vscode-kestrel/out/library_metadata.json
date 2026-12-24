@@ -15299,6 +15299,96 @@
       "documentation": ""
     },
     {
+      "name": "request",
+      "signature": "std.http.request(method : String, url : String, body : Bytes, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "method : String",
+        "url : String",
+        "body : Bytes",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "post",
+      "signature": "std.http.post(url : String, body : Bytes, contentType : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "body : Bytes",
+        "contentType : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "post",
+      "signature": "std.http.post(url : String, form : Form, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "form : Form",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "stream",
+      "signature": "std.http.stream(url : String, onLine : String -> void or Error with Effects, method : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "onLine : String -> void or Error with Effects",
+        "method : String",
+        "body : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "events",
+      "signature": "std.http.events(url : String, onEvent : Event -> void or Error with Effects, method : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "onEvent : Event -> void or Error with Effects",
+        "method : String",
+        "body : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "download",
+      "signature": "std.http.download(url : String, path : String, progress : (Int, Option[Int]) -> void with Effects, headers : Map[String, String], timeoutMs : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "path : String",
+        "progress : (Int, Option[Int]) -> void with Effects",
+        "headers : Map[String, String]",
+        "timeoutMs : Int"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "header",
       "signature": "std.http.header(reply : Response, name : String) : Option[String]",
       "parameters": [
@@ -15318,6 +15408,30 @@
       ],
       "module": "std.http",
       "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "stream",
+      "signature": "Request.stream(write : (String -> void or Error with Effects) -> void or Error with Effects, contentType : String, status : Int, headers : String) : Response or Error with Effects",
+      "parameters": [
+        "write : (String -> void or Error with Effects) -> void or Error with Effects",
+        "contentType : String",
+        "status : Int",
+        "headers : String"
+      ],
+      "module": "std.http",
+      "receiver": "Request",
+      "documentation": ""
+    },
+    {
+      "name": "events",
+      "signature": "Request.events(write : (Event -> void or Error with Effects) -> void or Error with Effects, headers : String) : Response or Error with Effects",
+      "parameters": [
+        "write : (Event -> void or Error with Effects) -> void or Error with Effects",
+        "headers : String"
+      ],
+      "module": "std.http",
+      "receiver": "Request",
       "documentation": ""
     },
     {
@@ -15353,6 +15467,26 @@
       "signature": "Request.form(name : String) : Option[String]",
       "parameters": [
         "name : String"
+      ],
+      "module": "std.http",
+      "receiver": "Request",
+      "documentation": ""
+    },
+    {
+      "name": "files",
+      "signature": "Request.files(field : String) : List[Upload]",
+      "parameters": [
+        "field : String"
+      ],
+      "module": "std.http",
+      "receiver": "Request",
+      "documentation": ""
+    },
+    {
+      "name": "file",
+      "signature": "Request.file(field : String) : Option[Upload]",
+      "parameters": [
+        "field : String"
       ],
       "module": "std.http",
       "receiver": "Request",
@@ -15568,6 +15702,75 @@
       "documentation": ""
     },
     {
+      "name": "Upload",
+      "type": true,
+      "module": "std.http",
+      "gated": true,
+      "signature": "record Upload",
+      "fields": [
+        {
+          "name": "field",
+          "type": "String"
+        },
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "data",
+          "type": "Bytes"
+        },
+        {
+          "name": "contentType",
+          "type": "String"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Form",
+      "type": true,
+      "module": "std.http",
+      "gated": true,
+      "signature": "record Form",
+      "fields": [
+        {
+          "name": "fields",
+          "type": "Map[String, String]"
+        },
+        {
+          "name": "files",
+          "type": "List[Upload]"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Event",
+      "type": true,
+      "module": "std.http",
+      "gated": true,
+      "signature": "record Event",
+      "fields": [
+        {
+          "name": "data",
+          "type": "String"
+        },
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "id",
+          "type": "String"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "Request",
       "type": true,
       "module": "std.http",
@@ -15597,6 +15800,10 @@
         {
           "name": "address",
           "type": "String"
+        },
+        {
+          "name": "connection",
+          "type": "Int"
         }
       ],
       "parameters": [],
@@ -17599,6 +17806,27 @@
     },
     {
       "receiver": "Bytes",
+      "name": "index",
+      "parameters": [
+        "part : Bytes"
+      ],
+      "signature": "Bytes.index(part : Bytes) : Option[Int]",
+      "module": "std.core",
+      "documentation": ""
+    },
+    {
+      "receiver": "Bytes",
+      "name": "index",
+      "parameters": [
+        "part : Bytes",
+        "from : Int"
+      ],
+      "signature": "Bytes.index(part : Bytes, from : Int) : Option[Int]",
+      "module": "std.core",
+      "documentation": ""
+    },
+    {
+      "receiver": "Bytes",
       "name": "toList",
       "parameters": [],
       "signature": "Bytes.toList() : List[Int]",
@@ -18183,17 +18411,23 @@
       "path": "std.http",
       "names": [
         "BytesResponse",
+        "Event",
+        "Form",
         "Live",
         "LiveMessages",
         "Request",
         "Response",
+        "Upload",
         "connect",
+        "download",
+        "events",
         "get",
         "getBytes",
         "header",
         "post",
         "request",
-        "serve"
+        "serve",
+        "stream"
       ]
     },
     {

@@ -2414,6 +2414,40 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     fallible(Type::Tuple(vec![int(), Type::named("Bytes"), string()])),
                 ),
             );
+            add(
+                "upload",
+                effectful(
+                    vec![
+                        string(),
+                        string(),
+                        Type::named("Bytes"),
+                        string(),
+                        int(),
+                        int(),
+                    ],
+                    fallible(Type::Tuple(vec![int(), string(), string()])),
+                ),
+            );
+            // A reply that the program reads while it arrives.
+            add(
+                "start",
+                effectful(
+                    vec![string(), string(), string(), string(), int()],
+                    fallible(Type::Tuple(vec![int(), int(), string()])),
+                ),
+            );
+            add(
+                "read",
+                effectful(vec![int()], fallible(Type::named("Bytes"))),
+            );
+            add(
+                "readLine",
+                effectful(
+                    vec![int(), int()],
+                    fallible(Type::Tuple(vec![Type::named("Bool"), string()])),
+                ),
+            );
+            add("finish", effectful(vec![int()], Type::named("void")));
             // The server, run by http_server_runtime.c.
             add(
                 "listen",
@@ -2454,6 +2488,22 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     string(),
                 ),
             );
+            // A reply that a handler sends in pieces.
+            add(
+                "stream",
+                effectful(vec![int(), int(), string()], fallible(Type::named("Bool"))),
+            );
+            add(
+                "streamSend",
+                effectful(vec![int(), string()], fallible(Type::named("Bool"))),
+            );
+            add(
+                "streamEnd",
+                effectful(vec![int(), Type::named("Bool")], Type::named("Bool")),
+            );
+            add("collect", effectful(vec![], int()));
+            add("collected", effectful(vec![int()], string()));
+            add("streamLeft", effectful(vec![int()], Type::named("Bool")));
             // Live connections, run by live_runtime.c and the server's loop.
             let bytes = || Type::named("Bytes");
             let truth = || Type::named("Bool");

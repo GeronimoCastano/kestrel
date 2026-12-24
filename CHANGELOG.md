@@ -27,6 +27,16 @@ bumps the minor number.
   text as descriptions.
 - A lambda given to a function with several overloads takes its parameter types from the result
   that the caller expects, as it does for other functions.
+- `std.http` reads a reply while it arrives. `http.events(url, event => ...)` follows an event
+  stream, such as the answer of an AI service, `http.stream` hands over each line, and
+  `http.download` saves a file with progress. Replies may arrive compressed.
+- A handler of `http.serve` can answer in pieces with `q.stream` and `q.events`.
+- `http.post(url, Form(fields, files))` uploads files, and `q.file("photo")` reads them on the
+  server. A request body can be `Bytes`.
+- `Bytes` has `index`.
+- `fs.rename` replaces an existing file on Windows too.
+- A function that calls a callback and returns its Error compiles. Before, `return e` was
+  refused as a borrow when the callback got a lambda.
 - `std.mcp` offers a program's functions to AI agents over the Model Context Protocol.
   `mcp.tool("forecast", "The weather in a city.", place => forecast(place))` reads the record's
   fields and `///` text, so there is no schema to write, and `mcp.serve` answers the agent.

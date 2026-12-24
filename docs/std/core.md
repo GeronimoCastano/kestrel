@@ -150,6 +150,7 @@ print(t.toList())    // [1.0, 2.0, 3.0, 4.0]
 | `length()`, `isEmpty()` | Size. |
 | `get(i)`, `at(i)` | One byte. |
 | `slice(start, end)` | A range. |
+| `index(part)`, `index(part, from)` | `Some` with the place where `part` starts, at `from` or later. |
 | `concat(other)` | Both, in order. |
 | `toList()` | The bytes as `Int`s. |
 | `toHex()` | Hexadecimal text. |

@@ -81,16 +81,92 @@ let reply := http.post("https://example.org/api/items", "{\"name\":\"lamp\"}")?
 print(reply.status)
 ```
 
+`body` can also be `Bytes`, such as an image. The default Content-Type is then
+`application/octet-stream`.
+
+### `post(url, form, headers, timeoutMs, maxBytes)`
+
+Sends a form with text and files, as a web page does (`multipart/form-data`).
+
+```kestrel
+import std.fs
+
+let photo := http.Upload("photo", "sea.jpg", fs.readBytes("sea.jpg")?, "image/jpeg")
+let form := http.Form(Map("title" => "Holiday"), [photo])
+let reply := http.post("https://example.org/pictures", form)?
+```
+
+`Upload` holds the field's name, the file's name, its data and its type. On a Kestrel
+server, `q.form("title")` and `q.file("photo")` read the two.
+
 ### `request(method, url, body, headers, timeoutMs, maxBytes)`
 
-Sends a request with any method, such as `PUT`, `DELETE` or `HEAD`. The method is
-a token: letters, digits and the punctuation RFC 9110 allows in method names. A
-`HEAD` reply has an empty body.
+Sends a request with any method, such as `PUT`, `DELETE` or `HEAD`, and a body of text or
+`Bytes`. The method is a token: letters, digits and the punctuation RFC 9110 allows in
+method names. A `HEAD` reply has an empty body.
 
 ```kestrel
 let reply := http.request("DELETE", "https://example.org/items/7")?
 print(reply.status)
 ```
+
+### `stream(url, onLine, method, body, headers, timeoutMs, maxBytes)`
+
+Hands each line of the reply to a function as soon as it arrives. Use it for a log, for
+JSON lines, or for text that a server writes slowly.
+
+```kestrel
+http.stream("https://example.org/log", line => { print(line) })?
+```
+
+- An Error from the function ends the request and comes back from `stream`. So does a
+  connection that breaks before the reply is complete.
+- `timeoutMs` limits each wait and not the whole reply, so a stream can last for hours.
+- `maxBytes` limits one line, and its default is 1 MB.
+- Only a reply with a 2xx status is streamed. For any other one the function sees nothing,
+  and the returned `Response` holds the body, as from `get`.
+- `body` goes out as `application/json`, unless `headers` names another Content-Type.
+
+To stop earlier, `cancel` the task that runs it.
+
+### `events(url, onEvent, method, body, headers, timeoutMs, maxBytes)`
+
+The same for an event stream (`text/event-stream`), which most AI services use to send an
+answer word by word:
+
+```kestrel
+import std.json
+
+record Question(text : String)
+
+let reply := http.events(
+    "https://example.org/ask",
+    event => { print(event.data) },
+    method = "POST",
+    body = json.encode(Question("What is a kestrel?")),
+)?
+if reply.status != 200 {
+    print(reply.body)
+}
+```
+
+An `Event` has its `data`, a `name` that is `message` when the server gives none, and the
+last `id` that the server sent. `events` does not connect again by itself.
+
+### `download(url, path, progress, headers, timeoutMs)`
+
+Saves the reply's body in a file without holding it in memory. `progress` gets the bytes
+that arrived so far and, when the server says it, the total.
+
+```kestrel
+http.download("https://example.org/data.zip", "data.zip", (done, total) => {
+    print(f"{done} of {total ?? 0}")
+})?
+```
+
+The data goes to `data.zip.part` first. It gets its own name when it is complete, so a
+failure never leaves half a file there and never touches an older one. A status other than
+2xx saves nothing.
 
 ### `header(reply, name) : Option[String]`
 
@@ -140,11 +216,11 @@ for those that carry credentials, described below.
 - `maxBytes` applies to the body. A `Content-Length` above the limit stops the
   transfer before the body is read. Other bodies stop when they pass the limit.
 - `timeoutMs` covers the whole request, including every redirect.
-- The client sends no `Accept-Encoding` header and does not decode compressed
-  replies. `get` returns an Error for a compressed body, because it is not text, and
-  `getBytes` returns the compressed data.
-- There is no cookie jar. Client certificates and streamed bodies are not
-  supported.
+- A server may compress its reply, and the body arrives as it was before. `maxBytes`
+  counts the bytes after that. The headers still name the encoding. To get the
+  compressed bytes, send an `Accept-Encoding` header of your own and use `getBytes`.
+- There is no cookie jar. Client certificates and request bodies that are sent in
+  pieces are not supported.
 - A response header value that is not UTF-8 is read as Latin-1. On Windows the
   system replaces the bytes that are not UTF-8 with `U+FFFD` first.
 
@@ -218,14 +294,16 @@ update. It takes no new visitors, finishes the requests that have started and re
 ### Request
 
 ```kestrel
-public record Request(method : String, path : String, query : String = "", headers : String = "", body : Bytes = "".bytes(), address : String = "")
+public record Request(method : String, path : String, query : String = "", headers : String = "", body : Bytes = "".bytes(), address : String = "", connection : Int = 0)
 ```
 
 | Member | Gives |
 |---|---|
 | `q.text()` | The body as text, or an Error when it is not UTF-8. |
 | `q.param("page")` | `Some("2")` for `/orders?page=2`. |
-| `q.form("name")` | A field of a submitted HTML form. |
+| `q.form("name")` | A field of a submitted HTML form, with files or without. |
+| `q.file("photo")`, `q.files("photo")` | The files that the form holds under a name, as `Upload`. |
+| `q.stream(...)`, `q.events(...)` | A reply that leaves in pieces, described below. |
 | `q.header("Authorization")` | A header, without regard to case. |
 | `q.cookie("session")` | A cookie. |
 
@@ -233,6 +311,40 @@ public record Request(method : String, path : String, query : String = "", heade
 `encoding.percentDecode`. A `HEAD` request reaches the handler as `GET`, and the visitor
 gets the headers without the body. `address` is the proxy's address when a proxy stands in
 front.
+
+A form with files is one request, so raise `maxBytes` for them. The name in an `Upload` is
+only its last part, never a folder. It still comes from the visitor: make a name of your own
+for a file that you save.
+
+### Replies in pieces
+
+A handler can send its reply bit by bit, for example the words of an AI model or the steps of
+a long job:
+
+```kestrel
+function answer(q : Request) : Response or Error with Effects = match q.path {
+    "/count" => q.events(send => {
+        for (n in 1..=10) {
+            send(Event(f"step {n}"))?
+            time.sleep(0.5)
+        }
+    }),
+    _ => Response(404, "Not found"),
+}
+```
+
+`q.events` sends an event stream, which `http.events` and a browser's `EventSource` read.
+`q.stream` sends plain text; `contentType`, `status` and `headers` change that.
+
+- The headers leave with the first piece. An Error before it becomes the usual 500. A later
+  one cuts the connection, so the visitor can tell that the reply is not complete.
+- `send` waits until the visitor has taken the piece, and gives an Error when the visitor has
+  left.
+- A stream keeps its worker until it ends. Raise `workers`, or use a live connection, when
+  many visitors listen for a long time.
+- After the stop signal, a stream has `timeoutMs` to end.
+- A `Request` that a test makes has no visitor. `stream` then collects the pieces and returns
+  them as the body, so a handler needs no server to be tested.
 
 ### Response headers
 

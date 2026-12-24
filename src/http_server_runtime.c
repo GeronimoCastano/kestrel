@@ -79,6 +79,11 @@ typedef struct KHttpConn {
     KHttpState state;
     bool reading, writing; /* What the poller watches. */
     bool chunked, keep, head_only, close_after, old;
+    /* A reply that the handler sends in pieces: whether it began, its headers left, it is
+       complete, and the visitor can take no more. Only the task that has the connection uses
+       these. */
+    bool streaming, begun, complete, gone;
+    bool collects; /* It has no visitor: a test gets the pieces back. */
     char *in, *out;
     size_t in_length, in_capacity, parsed, out_length, out_sent;
     size_t head_length, body_length; /* The body follows the head in `in`. */
@@ -92,10 +97,11 @@ typedef struct KHttpConn {
     char live_key[24];
     KLive *live;
     int64_t heard, pinged; /* When a live connection last sent something, and got a ping. */
+    struct KHttpServer *server;
     struct KHttpConn *next, *previous, *queued;
 } KHttpConn;
 
-typedef struct {
+typedef struct KHttpServer {
     KSocket listener, wake[2];
     int poller;
     int64_t port, max_body, timeout_ms;
@@ -461,8 +467,9 @@ static const char *k_http_copy_headers(KHttpText *out, KString lines, bool *type
     return NULL;
 }
 
-/* Builds the reply in conn->out. Returns NULL, or what was wrong with it. */
-static const char *k_http_build(KHttpConn *conn, int64_t status, KString headers, const char *type, KString body) {
+/* Builds the reply in conn->out, or only its headers when it is `streamed`. Returns NULL, or
+   what was wrong with it. */
+static const char *k_http_build(KHttpConn *conn, int64_t status, KString headers, const char *type, KString body, bool streamed) {
     KHttpText out = { 0 };
     char line[256], date[40];
     bool typed = false;
@@ -474,7 +481,7 @@ static const char *k_http_build(KHttpConn *conn, int64_t status, KString headers
     }
     if (problem) {
         k_http_text_free(&out);
-        k_http_build(conn, 500, (KString){ "", 0, NULL }, "text/plain; charset=utf-8", (KString){ "Internal Server Error", 21, NULL });
+        k_http_build(conn, 500, (KString){ "", 0, NULL }, "text/plain; charset=utf-8", (KString){ "Internal Server Error", 21, NULL }, false);
         return problem;
     }
     bool bare = status == 204 || status == 304;
@@ -486,7 +493,8 @@ static const char *k_http_build(KHttpConn *conn, int64_t status, KString headers
             length = snprintf(line, sizeof line, "Content-Type: %s\r\n", type);
             k_http_add(&out, line, (size_t)length);
         }
-        length = snprintf(line, sizeof line, "Content-Length: %zu\r\n", body.length);
+        length = streamed ? snprintf(line, sizeof line, "%s", conn->old ? "" : "Transfer-Encoding: chunked\r\n")
+                          : snprintf(line, sizeof line, "Content-Length: %zu\r\n", body.length);
         k_http_add(&out, line, (size_t)length);
     }
     k_http_add(&out, "\r\n", 2);
@@ -551,7 +559,7 @@ static void k_http_refuse(KHttpServer *server, KHttpConn *conn, int status) {
     const char *text = k_http_reason(status);
     conn->keep = conn->head_only = false;
     const char *headers = status == 426 ? "Sec-WebSocket-Version: 13" : "";
-    k_http_build(conn, status, (KString){ (char *)headers, strlen(headers), NULL }, "text/plain; charset=utf-8", (KString){ (char *)text, strlen(text), NULL });
+    k_http_build(conn, status, (KString){ (char *)headers, strlen(headers), NULL }, "text/plain; charset=utf-8", (KString){ (char *)text, strlen(text), NULL }, false);
     conn->deadline = k_http_now_ms() + server->timeout_ms;
     if (k_http_push(conn)) k_http_after_write(server, conn); else k_http_drop(server, conn);
 }
@@ -938,6 +946,7 @@ static void k_http_accept(KHttpServer *server) {
         getnameinfo((struct sockaddr *)&peer, length, conn->address, sizeof conn->address, NULL, 0, NI_NUMERICHOST);
 #endif
         conn->socket = socket;
+        conn->server = server;
         conn->deadline = k_http_now_ms() + server->timeout_ms;
         conn->previous = server->tail;
         if (server->tail) server->tail->next = conn; else server->head = conn;
@@ -1137,12 +1146,8 @@ static int64_t k_http_next(int64_t handle, KString *method, KString *target, KSt
     return (int64_t)(intptr_t)conn;
 }
 
-/* Sends the reply and gives the connection back. Returns "", or what was wrong with the reply. */
-static KString k_http_reply(int64_t handle, int64_t connection, int64_t status, KString headers, KString body, bool text) {
-    KHttpServer *server = (KHttpServer *)(intptr_t)handle;
-    KHttpConn *conn = (KHttpConn *)(intptr_t)connection;
-    const char *problem = k_http_build(conn, status, headers, text ? "text/plain; charset=utf-8" : "application/octet-stream", body);
-    conn->close_after = !k_http_push(conn);
+/* Gives the connection back to the loop. */
+static void k_http_give_back(KHttpServer *server, KHttpConn *conn) {
     pthread_mutex_lock(&server->lock);
     conn->queued = server->done;
     server->done = conn;
@@ -1150,8 +1155,141 @@ static KString k_http_reply(int64_t handle, int64_t connection, int64_t status, 
     server->woken = true;
     if (wake) k_net_signal(server->wake);
     pthread_mutex_unlock(&server->lock);
+}
+
+/* Sends the reply and gives the connection back. Returns "", or what was wrong with the reply.
+   After a streamed reply, `status` is 0 and there is nothing left to send. A stream that did
+   not complete ends with the connection, so the visitor can tell. */
+static KString k_http_reply(int64_t handle, int64_t connection, int64_t status, KString headers, KString body, bool text) {
+    KHttpConn *conn = (KHttpConn *)(intptr_t)connection;
+    const char *problem = NULL;
+    if (conn->streaming) {
+        conn->close_after = !conn->complete;
+        if (conn->complete && status) problem = "the handler sent a stream and returned another reply";
+        conn->streaming = conn->begun = conn->complete = conn->gone = false;
+    } else {
+        problem = k_http_build(conn, status, headers, text ? "text/plain; charset=utf-8" : "application/octet-stream", body, false);
+        conn->close_after = !k_http_push(conn);
+    }
+    k_http_give_back((KHttpServer *)(intptr_t)handle, conn);
     return k_string_bytes(problem ? problem : "", problem ? strlen(problem) : 0);
 }
+
+/* A connection without a visitor, for a handler that a test calls. */
+static int64_t k_http_collect(void) {
+    KHttpConn *conn = calloc(1, sizeof *conn);
+    if (!conn) k_fatal("Out of memory");
+    conn->collects = true;
+    return (int64_t)(intptr_t)conn;
+}
+
+/* What a stream sent to such a connection, which this call ends. */
+static KString k_http_collected(int64_t connection) {
+    KHttpConn *conn = (KHttpConn *)(intptr_t)connection;
+    KString text = k_string_bytes(conn->headers.data ? conn->headers.data : "", conn->headers.length);
+    k_http_text_free(&conn->headers);
+    free(conn);
+    return text;
+}
+
+/* Prepares the headers of a streamed reply. They leave with its first piece, so a handler that
+   fails before that can still send an error page. */
+static bool k_http_stream(int64_t connection, int64_t status, KString headers, KError *error) {
+    KHttpConn *conn = (KHttpConn *)(intptr_t)connection;
+    if (conn->streaming) return k_http_fail(error, "std.http: a request has one reply, and this one has a stream already");
+    /* HTTP/1.0 has no pieces, so the end of the connection ends the reply. */
+    bool keep = conn->keep;
+    if (conn->old) conn->keep = false;
+    const char *problem = status == 204 || status == 304 ? "a reply with this status has no body to stream"
+        : k_http_build(conn, status, headers, "text/plain; charset=utf-8", k_empty, true);
+    if (problem) {
+        free(conn->out);
+        conn->out = NULL;
+        conn->keep = keep;
+        return k_http_failf(error, "std.http: %s", problem);
+    }
+    conn->streaming = true;
+    return true;
+}
+
+/* Waits until the socket has taken everything in `out`. */
+static bool k_http_flush(KHttpConn *conn) {
+    KHttpServer *server = conn->server;
+    int64_t deadline = k_http_now_ms() + server->timeout_ms;
+    for (size_t before = conn->out_sent;; before = conn->out_sent) {
+        if (!k_http_push(conn)) return false;
+        if (!conn->out) return true;
+        int64_t now = k_http_now_ms();
+        if (conn->out_sent != before) deadline = now + server->timeout_ms;
+        pthread_mutex_lock(&server->lock);
+        bool finished = server->finished;
+        pthread_mutex_unlock(&server->lock);
+        if (now >= deadline || finished || k_task_cancelled()) return false;
+#ifdef _WIN32
+        WSAPOLLFD ready = { conn->socket, POLLOUT, 0 };
+        k_ws.poll(&ready, 1, 500);
+#else
+        struct pollfd ready = { conn->socket, POLLOUT, 0 };
+        poll(&ready, 1, 500);
+#endif
+    }
+}
+
+/* Sends one piece and waits until it is on its way. An Error means that the visitor has left,
+   reads too slowly or asked for the headers only. */
+static bool k_http_stream_send(int64_t connection, KString piece, KError *error) {
+    KHttpConn *conn = (KHttpConn *)(intptr_t)connection;
+    if (conn->collects) {
+        k_http_add(&conn->headers, piece.data, piece.length);
+        return true;
+    }
+    if (!conn->streaming || conn->complete) return k_http_fail(error, "std.http: this reply is complete");
+    if (!piece.length && conn->begun) return true; /* An empty piece would end the reply. */
+    if (!conn->gone) {
+        KHttpText out = { conn->out, conn->out_length, conn->out ? conn->out_length : 0 };
+        char size[24];
+        if (piece.length && !conn->head_only) {
+            if (!conn->old) k_http_add(&out, size, (size_t)snprintf(size, sizeof size, "%zx\r\n", piece.length));
+            k_http_add(&out, piece.data, piece.length);
+            if (!conn->old) k_http_add(&out, "\r\n", 2);
+        }
+        conn->out = out.data;
+        conn->out_length = out.length;
+        conn->begun = true;
+        conn->gone = !k_http_flush(conn);
+        if (!conn->gone && !conn->head_only) return true;
+        conn->gone = true;
+    }
+    return k_http_fail(error, "std.http: the visitor has left");
+}
+
+/* The handler's function has returned. `failed` says how. Returns whether the reply can still
+   become an error page, because nothing of it has left. */
+static bool k_http_stream_end(int64_t connection, bool failed) {
+    KHttpConn *conn = (KHttpConn *)(intptr_t)connection;
+    if (failed && !conn->begun) {
+        free(conn->out);
+        conn->out = NULL;
+        conn->out_length = 0;
+        conn->streaming = false;
+        return true;
+    }
+    if (failed) return false;
+    KError ignored;
+    if (!conn->begun && !k_http_stream_send(connection, k_empty, &ignored)) k_error_drop(&ignored);
+    if (!conn->gone && !conn->old) {
+        KHttpText out = { 0 };
+        k_http_add(&out, "0\r\n\r\n", 5);
+        conn->out = out.data;
+        conn->out_length = out.length;
+        conn->gone = !k_http_flush(conn);
+    }
+    conn->complete = !conn->gone || conn->head_only;
+    return false;
+}
+
+/* Whether a stream ended because its visitor left, which is no fault of the handler. */
+static bool k_http_stream_left(int64_t connection) { return ((KHttpConn *)(intptr_t)connection)->gone; }
 
 /* ---- Start, end and copies ---- */
 

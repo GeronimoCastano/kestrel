@@ -268,6 +268,19 @@ static void *k_win_dlsym(void *library, const char *name) {
 static int k_win_dlclose(void *library) { return FreeLibrary((HMODULE)library) ? 0 : -1; }
 static const char *k_win_dlerror(void) { return k_win_library_error; }
 
+/* The C library's rename refuses a target that exists. Everywhere else a file replaces it. */
+static int k_win_rename(const char *from, const char *to) {
+    wchar_t *a = k_win_wide(from), *b = k_win_wide(to);
+    bool moved = a && b && MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
+    DWORD code = moved ? 0 : a && b ? GetLastError() : ERROR_NOT_ENOUGH_MEMORY;
+    free(a);
+    free(b);
+    if (moved) return 0;
+    errno = code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ? ENOENT
+        : code == ERROR_NOT_ENOUGH_MEMORY ? ENOMEM : code == ERROR_DISK_FULL ? ENOSPC : EACCES;
+    return -1;
+}
+
 /* Directory listing. */
 /* A UTF-16 unit takes at most three bytes of UTF-8. */
 struct k_win_dirent { char d_name[MAX_PATH * 3]; };
@@ -497,6 +510,8 @@ static KWinLocale k_win_uselocale(KWinLocale locale) { return locale; }
 #define dlclose k_win_dlclose
 #undef dlerror
 #define dlerror k_win_dlerror
+#undef rename
+#define rename k_win_rename
 #undef opendir
 #define opendir k_win_opendir
 #undef readdir

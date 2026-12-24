@@ -247,8 +247,8 @@ Removes a file or an empty directory. A directory with entries is refused.
 
 ### `rename(from : String, to : String) : void or Error`
 
-Moves or renames. Whether an existing `to` is replaced is the operating system's
-decision.
+Moves or renames. A file at `to` is replaced, in one step when both paths are on the same
+disk, so a reader sees the old file or the new one.
 
 | Argument | Meaning |
 |---|---|

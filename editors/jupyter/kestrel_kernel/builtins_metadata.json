@@ -837,17 +837,23 @@
       "path": "std.http",
       "names": [
         "BytesResponse",
+        "Event",
+        "Form",
         "Live",
         "LiveMessages",
         "Request",
         "Response",
+        "Upload",
         "connect",
+        "download",
+        "events",
         "get",
         "getBytes",
         "header",
         "post",
         "request",
-        "serve"
+        "serve",
+        "stream"
       ]
     },
     {
@@ -3549,6 +3555,90 @@
         "headers : Map[String, String]",
         "timeoutMs : Int",
         "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "request",
+      "signature": "std.http.request(method : String, url : String, body : Bytes, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "method : String",
+        "url : String",
+        "body : Bytes",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "post",
+      "signature": "std.http.post(url : String, body : Bytes, contentType : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "body : Bytes",
+        "contentType : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "post",
+      "signature": "std.http.post(url : String, form : Form, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "form : Form",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "stream",
+      "signature": "std.http.stream(url : String, onLine : String -> void or Error with Effects, method : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "onLine : String -> void or Error with Effects",
+        "method : String",
+        "body : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "events",
+      "signature": "std.http.events(url : String, onEvent : Event -> void or Error with Effects, method : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "onEvent : Event -> void or Error with Effects",
+        "method : String",
+        "body : String",
+        "headers : Map[String, String]",
+        "timeoutMs : Int",
+        "maxBytes : Int"
+      ],
+      "documentation": "",
+      "module": "std.http"
+    },
+    {
+      "name": "download",
+      "signature": "std.http.download(url : String, path : String, progress : (Int, Option[Int]) -> void with Effects, headers : Map[String, String], timeoutMs : Int) : Response or Error with Effects",
+      "parameters": [
+        "url : String",
+        "path : String",
+        "progress : (Int, Option[Int]) -> void with Effects",
+        "headers : Map[String, String]",
+        "timeoutMs : Int"
       ],
       "documentation": "",
       "module": "std.http"
@@ -25481,6 +25571,30 @@
     ],
     "Request": [
       {
+        "name": "stream",
+        "receiver": "Request",
+        "signature": "Request.stream(write : (String -> void or Error with Effects) -> void or Error with Effects, contentType : String, status : Int, headers : String) : Response or Error with Effects",
+        "parameters": [
+          "write : (String -> void or Error with Effects) -> void or Error with Effects",
+          "contentType : String",
+          "status : Int",
+          "headers : String"
+        ],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
+        "name": "events",
+        "receiver": "Request",
+        "signature": "Request.events(write : (Event -> void or Error with Effects) -> void or Error with Effects, headers : String) : Response or Error with Effects",
+        "parameters": [
+          "write : (Event -> void or Error with Effects) -> void or Error with Effects",
+          "headers : String"
+        ],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
         "name": "text",
         "receiver": "Request",
         "signature": "Request.text() : String or Error",
@@ -25514,6 +25628,26 @@
         "signature": "Request.form(name : String) : Option[String]",
         "parameters": [
           "name : String"
+        ],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
+        "name": "files",
+        "receiver": "Request",
+        "signature": "Request.files(field : String) : List[Upload]",
+        "parameters": [
+          "field : String"
+        ],
+        "documentation": "",
+        "module": "std.http"
+      },
+      {
+        "name": "file",
+        "receiver": "Request",
+        "signature": "Request.file(field : String) : Option[Upload]",
+        "parameters": [
+          "field : String"
         ],
         "documentation": "",
         "module": "std.http"
@@ -26303,6 +26437,27 @@
         "signature": "Bytes.concat(other : Bytes) : Bytes",
         "parameters": [
           "other : Bytes"
+        ],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "index",
+        "receiver": "Bytes",
+        "signature": "Bytes.index(part : Bytes) : Option[Int]",
+        "parameters": [
+          "part : Bytes"
+        ],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "index",
+        "receiver": "Bytes",
+        "signature": "Bytes.index(part : Bytes, from : Int) : Option[Int]",
+        "parameters": [
+          "part : Bytes",
+          "from : Int"
         ],
         "documentation": "",
         "module": "std.core"

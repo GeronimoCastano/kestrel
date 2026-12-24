@@ -605,7 +605,9 @@ function main() : void or Error with Effects {
     print(fs.isDir(dir))
     fs.createDirs(dir + "/a/b")?
     fs.copy(file, dir + "/a/copy.txt")?
+    fs.writeFile(dir + "/a/moved.txt", "a longer text that the rename replaces\n")?
     fs.rename(dir + "/a/copy.txt", dir + "/a/moved.txt")?
+    print(fs.readFile(dir + "/a/moved.txt")?.lines().length())
     print(fs.listDir(dir)?)
     print(fs.listDir(dir + "/a")?)
     fs.remove(dir + "/a/moved.txt")?
@@ -634,6 +636,7 @@ main()?
         r####"[one, two, three]
 true
 true
+3
 [a, notes.txt]
 [b, moved.txt]
 false
