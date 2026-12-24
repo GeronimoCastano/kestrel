@@ -534,7 +534,10 @@ fast.put("a", 1)               // changes fast in place
 ```
 
 - A `Map` never changes. `put` returns a new map.
-- `MutMap` changes in place, for loops where speed matters.
+- `MutMap` changes in place, for loops where speed matters. `remove(key)` returns whether the
+  key was there, and `clear()` takes out every entry.
+- A map gives its entries as pairs: `m.sorted(key = p => p[1])`. `keys`, `values` and `entries`
+  return Lists.
 - A lookup returns an `Option`, so a missing key is handled, not treated as a failure.
 
 ## Sets
@@ -550,7 +553,8 @@ fast.add(1)                    // changes fast in place
 let ordered := SortedSet(3, 1, 2)   // always 1, 2, 3
 ```
 
-- A `Set` never changes. `add` returns a new set.
+- A `Set` never changes. `add` and `remove` return a new set.
+- `MutSet` has `add`, `clear`, and `remove`, which returns whether the value was there.
 - `Set` makes no promise about order. `SortedSet` always keeps its elements in order.
 
 ## Concurrency
@@ -1253,6 +1257,9 @@ print(squares.length())   // 4
 ```
 
 - `append(value)` adds a slot at the end and grows the Array in place. `Array(0, 0)` starts empty, and `length()` reports the current size.
+- `prepend(value)` adds a slot at the front, and `insert(index, value)` at any index. Both move the later items one place up. `insert(xs.length(), value)` appends.
+- `pop()` takes out the last item and `remove(index)` the one at an index. Both return an Option. `clear()` takes out every item.
+- `sort()` and `reverse()` change the order in place, and `swap(i, j)` exchanges two items. `sorted()` and `reversed()` leave the Array alone and return a List.
 - Growing can move every element, so `append` is refused while a borrow of an element is still in use (E_BORROW_CONFLICT).
 
 ## Joining and searching
@@ -1266,8 +1273,7 @@ match words.index("east") {
 }
 ```
 
-- `join(separator)` turns any Iterable of Text items into one String. `index(value)` returns `Option[Int]`, the position of the first equal item; it is defined for List and Array only.
-- `prepend(value)` adds a slot at the front of an Array and moves the other items one slot right.
+- `join(separator)` turns any Iterable of Text items into one String. `index(value)` returns `Option[Int]`, the position of the first equal item; String has it too, for a part of the text.
 
 ## Basic methods
 
@@ -1279,6 +1285,10 @@ print([3, 1, 2].isEmpty())             // false
 
 - Strings have trim, toUpper, toLower, isEmpty, contains, startsWith, endsWith and split. Numbers have abs, min and max, plus isEven and isOdd for Int, and sqrt, pow, floor, ceil, round and isFinite for double.
 - Any Iterable (List, Array, Set, Map, or a lazy sequence) has isEmpty, any and all (which take a test), and first, last, min and max, which return Option. An item that cannot be copied comes out as a view, Option[&T], as peek does. min and max need Comparable items.
+- Any Iterable has the other methods of a List too, as in `xs.map(f).sorted()`, `words.filter(long).length()` and `(0..n).chunks(3)`. A String is not one of them: write `text.chars().take(3)`.
+  - `take`, `takeWhile`, `find`, `findIndex` and `contains` read one item at a time and stop when they know the answer, so they work on a sequence without an end. `length` and `count` keep no items.
+  - The rest, such as `sorted`, `reversed`, `drop`, `groupBy` and `chunks`, read all items into a List first, as `toList()` does. To use the result twice, keep it: `let ys := xs.map(f).toList()`.
+  - A collection that owns items which cannot be copied keeps them. `array.sorted()` of class items is refused with E_MOVE_BORROWED; `array.sort()` works.
 - An Option has isSome and isNone.
 - The math functions max, min, abs, pow, sqrt, floor, ceil and round, and the constants `PI`, `π`, `pi` and `E`, are available in every program without an import. A declaration of your own with the same name wins.
 

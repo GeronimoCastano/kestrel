@@ -3445,6 +3445,28 @@ fn leaves(code: &[Statement]) -> bool {
     }
 }
 
+/// The sequence with one more `map` or `filter` step.
+fn with_step(sequence: Value, step: SequenceStep, ty: Type) -> Value {
+    let (source, mut steps) =
+        if let Some(FunctionValue::Sequence { source, steps }) = sequence.callable.as_deref() {
+            (source.as_ref().clone(), steps.clone())
+        } else {
+            (sequence, vec![])
+        };
+    steps.push(step);
+    Value {
+        keepalive: source.keepalive.clone(),
+        native: Ty::Unit,
+        atom: Atom::Unit,
+        ty,
+        temporary: true,
+        callable: Some(Box::new(FunctionValue::Sequence {
+            source: Box::new(source),
+            steps,
+        })),
+    }
+}
+
 impl<'a, 'b> Builder<'a, 'b> {
     fn new(
         compiler: &'b mut Compiler<'a>,
@@ -5659,6 +5681,15 @@ impl<'a, 'b> Builder<'a, 'b> {
             self.unsupported(node, "a pair of owned items")
         }
     }
+    /// Reads a receiver into a List when the checker chose a List method for another Iterable.
+    fn listed(&mut self, value: Value, receiver: &Node) -> Result<Value> {
+        let Some(item) = self.checked().listed_receivers.get(&receiver.span).cloned() else {
+            return Ok(value);
+        };
+        let item = self.mono.apply(&item);
+        let element = self.native_type(&item, receiver)?;
+        self.collect_list(value, element, receiver)
+    }
     /// Collects a sequence into a new List of its items, as toList does (Q134).
     fn collect_list(&mut self, sequence: Value, element: Ty, node: &Node) -> Result<Value> {
         let list_type = Type::applied("List", vec![self.compiler.source_type(element)]);
@@ -5670,6 +5701,111 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.for_each(sequence, node, |builder, value, cell| {
             builder.append_list(id, &mut output, value, cell, node)
         })?;
+        Ok(output)
+    }
+    /// `take`, `takeWhile` and `findIndex` of a sequence, which stop as soon as they can, and
+    /// `length` and `count`, which keep no items.
+    fn read_until(
+        &mut self,
+        name: &str,
+        sequence: Value,
+        argument: Value,
+        result: Ty,
+        node: &Node,
+    ) -> Result<Value> {
+        let count = self.temporary(Ty::Int, Rhs::Copy(Atom::Int(0)), node);
+        let step = |builder: &mut Self| {
+            let Atom::Slot(slot) = count.atom else {
+                unreachable!()
+            };
+            let sum = Rhs::Binary("+".into(), Ty::Int, count.atom.clone(), Atom::Int(1));
+            let next = builder.temporary(Ty::Int, sum, node);
+            let loc = builder.location(node);
+            builder
+                .code
+                .push(Statement::Set(slot, Rhs::Copy(next.atom), loc));
+        };
+        if matches!(name, "length" | "count") {
+            self.for_each(sequence, node, |builder, item, _| {
+                if name == "length" {
+                    step(builder);
+                    return Ok(());
+                }
+                let passes = builder.callback(&argument, vec![item], node)?;
+                let (_, counted) = builder.isolated(|inner| {
+                    step(inner);
+                    Ok(Value::unit())
+                })?;
+                builder
+                    .code
+                    .push(Statement::If(passes.atom, counted, vec![]));
+                Ok(())
+            })?;
+            return Ok(count);
+        }
+        let Ty::Record(id) = result else {
+            return self.unsupported(node, "this result of a sequence");
+        };
+        let option = self.compiler.layouts[id]
+            .kind
+            .cases()
+            .map(|cases| ["Some", "None"].map(|name| cases.iter().position(|c| c.name == name)));
+        let start = match option {
+            Some([_, none]) => Rhs::Aggregate(id, none, vec![]),
+            None => Rhs::ListNew(id, vec![]),
+        };
+        let mut output = self.temporary(result, start, node);
+        let Atom::Slot(slot) = output.atom else {
+            unreachable!()
+        };
+        let stop = |builder: &mut Self| {
+            let (id, depth) = *builder.loops.last().unwrap();
+            Statement::Break(id, builder.cleanups(depth))
+        };
+        let (_, read) = self.isolated(|outer| {
+            outer.for_each(sequence, node, |builder, item, cell| {
+                if name == "take" {
+                    builder.append_list(id, &mut output, item, cell, node)?;
+                    step(builder);
+                    let more = Rhs::Binary(
+                        "<".into(),
+                        Ty::Int,
+                        count.atom.clone(),
+                        argument.atom.clone(),
+                    );
+                    let more = builder.temporary(Ty::Bool, more, node);
+                    let end = stop(builder);
+                    builder
+                        .code
+                        .push(Statement::If(more.atom, vec![], vec![end]));
+                    return Ok(());
+                }
+                let passes = builder.callback(&argument, vec![item.clone()], node)?;
+                let end = stop(builder);
+                if name == "takeWhile" {
+                    builder
+                        .code
+                        .push(Statement::If(passes.atom, vec![], vec![end]));
+                    return builder.append_list(id, &mut output, item, cell, node);
+                }
+                let some = option.and_then(|[some, _]| some);
+                let found = Rhs::Aggregate(id, some, vec![(count.atom.clone(), Ty::Int)]);
+                let found = Statement::Set(slot, found, builder.location(node));
+                builder
+                    .code
+                    .push(Statement::If(passes.atom, vec![found, end], vec![]));
+                step(builder);
+                Ok(())
+            })?;
+            Ok(Value::unit())
+        })?;
+        if name == "take" {
+            let some = Rhs::Binary("<".into(), Ty::Int, Atom::Int(0), argument.atom);
+            let some = self.temporary(Ty::Bool, some, node);
+            self.code.push(Statement::If(some.atom, read, vec![]));
+        } else {
+            self.code.extend(read);
+        }
         Ok(output)
     }
     /// The start of a sum (zero) or a product (one) for a number type (Q133).
@@ -7855,12 +7991,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                 if operator == "+"
                     && (left.callable.is_some() || right.callable.is_some())
                     && let Ty::Record(id) = self.native_type(&self.ty(node), node)?
-                    && let LayoutKind::List(element) = self.compiler.layouts[id].kind
+                    && matches!(self.compiler.layouts[id].kind, LayoutKind::List(_))
                 {
                     let mut output = self.temporary(Ty::Record(id), Rhs::ListNew(id, vec![]), node);
                     for side in [left, right] {
                         self.for_each(side, node, |builder, value, cell| {
-                            builder.append_item(id, element, &mut output, value, cell, node)
+                            builder.append_list(id, &mut output, value, cell, node)
                         })?;
                     }
                     return Ok(output);
@@ -10206,6 +10342,24 @@ impl<'a, 'b> Builder<'a, 'b> {
         cell: Option<IterationOwner>,
         node: &Node,
     ) -> Result<()> {
+        let LayoutKind::List(element) = self.compiler.layouts[id].kind else {
+            return self.unsupported(node, "this List layout");
+        };
+        // An item read from a borrowed Iterable is a view of its element, and the list shares its
+        // owner's cell. An item of any other layout, such as a pair that a Map lends, becomes an
+        // element first.
+        let viewed = cell.is_some()
+            && matches!(
+                (element, value.native),
+                (Ty::Record(a) | Ty::Boxed(a), Ty::Ref(b)) | (Ty::DynBox(a), Ty::Dyn(b)) if a == b
+            );
+        let (value, cell) = if value.native == element || viewed {
+            (value, cell)
+        } else {
+            let value = self.freeze_owned(value, node)?;
+            let rhs = self.transfer(value, element, node)?;
+            (self.temporary(element, rhs, node), None)
+        };
         if self
             .compiler
             .borrow_layout(value.native, &mut BTreeSet::new(), false)
@@ -10929,7 +11083,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             K::Spread => {
                 let source = self.expression(&item.children[0])?;
                 self.for_each(source, item, |builder, value, cell| {
-                    builder.append_item(id, element, output, value, cell, item)
+                    builder.append_list(id, output, value, cell, item)
                 })
             }
             K::ListIf => {
@@ -10951,7 +11105,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             K::ListIfLet => self.list_if_let(id, element, output, item),
             _ => {
                 let value = self.expression(item)?;
-                self.append_item(id, element, output, value, None, item)
+                self.append_list(id, output, value, None, item)
             }
         }
     }
@@ -11008,32 +11162,6 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// Appends one value to a list literal's output. A value of another type converts to the
     /// element type, as a plain item does. A value read from a borrowed Iterable keeps its
     /// `cell`, so the list shares it instead of taking it.
-    fn append_item(
-        &mut self,
-        id: usize,
-        element: Ty,
-        output: &mut Value,
-        value: Value,
-        cell: Option<IterationOwner>,
-        node: &Node,
-    ) -> Result<()> {
-        // An item read from a borrowed Iterable is a view of its element, and the list shares
-        // its owner's cell, as `append_list` does for a comprehension.
-        let viewed = cell.is_some()
-            && matches!(
-                (element, value.native),
-                (Ty::Record(a) | Ty::Boxed(a), Ty::Ref(b)) if a == b
-            );
-        let (value, cell) = if value.native == element || viewed {
-            (value, cell)
-        } else {
-            let value = self.freeze_owned(value, node)?;
-            let rhs = self.transfer(value, element, node)?;
-            (self.temporary(element, rhs, node), None)
-        };
-        self.append_list(id, output, value, cell, node)
-    }
-
     fn comprehension(&mut self, node: &Node) -> Result<Value> {
         let native = self.native_type(&self.ty(node), node)?;
         let Ty::Record(id) = native else {
@@ -11275,6 +11403,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     ),
                 })?;
             let value = self.expression(receiver)?;
+            let value = self.listed(value, receiver)?;
             let persistent_update = matches!(&selected.target,Callable::Builtin(name) if (name.ends_with(".put") || name.ends_with(".add") || name.ends_with(".remove")))
                 && matches!(value.native,Ty::Record(id) if matches!(self.compiler.layouts[id].kind,LayoutKind::Map(info) if !info.mutable));
             Some(
@@ -11309,6 +11438,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     ),
                 })?;
             let value = self.expression(expression)?;
+            let value = self.listed(value, expression)?;
             let mode = selected
                 .arguments
                 .iter()
@@ -15010,6 +15140,19 @@ impl<'a, 'b> Builder<'a, 'b> {
                 ));
                 return Ok(absent);
             }
+            // find is the first item that passes a filter.
+            let short = if name == "std.core.Iterable.find" && values.len() == 2 {
+                let test = values.pop().unwrap();
+                let sequence = values.pop().unwrap();
+                values.push(with_step(
+                    sequence,
+                    SequenceStep::Filter(test),
+                    Type::Invalid,
+                ));
+                "first"
+            } else {
+                short
+            };
             // first, last, min and max scan the items once. The Option keeps a copy of the item it chose.
             if (matches!(short, "first" | "last" | "min" | "max") && values.len() == 1
                 || matches!(short, "minBy" | "maxBy") && values.len() == 2)
@@ -15050,7 +15193,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                         let payload = if view {
                             inner.borrow_value(item.clone())
                         } else {
-                            inner.freeze_owned(item.clone(), node)?
+                            let owned = inner.freeze_owned(item.clone(), node)?;
+                            if owned.native == element {
+                                owned
+                            } else {
+                                let rhs = inner.transfer(owned, element, node)?;
+                                inner.temporary(element, rhs, node)
+                            }
                         };
                         inner.code.push(Statement::Set(
                             slot,
@@ -15165,6 +15314,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                     Ok(())
                 })?;
                 return Ok(output);
+            }
+            // take, takeWhile and findIndex of an Iterable that is not a List read no further than
+            // they need, and length and count keep no items.
+            if let Some(name) = name.strip_prefix("std.core.Iterable.")
+                && matches!(
+                    name,
+                    "take" | "takeWhile" | "findIndex" | "length" | "count"
+                )
+            {
+                let argument = if name == "length" {
+                    Value::unit()
+                } else {
+                    values.pop().unwrap()
+                };
+                let sequence = values.pop().unwrap();
+                return self.read_until(name, sequence, argument, result, node);
             }
             // isEmpty stops at the first item it finds.
             if short == "isEmpty" && values.len() == 1 {
@@ -15468,7 +15633,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
             } else if matches!(
                 short,
-                "put" | "add" | "get" | "contains" | "update" | "remove"
+                "put" | "add" | "get" | "contains" | "update" | "remove" | "clear"
             ) {
                 values.first().and_then(|v| {
                     if let Ty::Record(id) | Ty::Ref(id) = v.native {
@@ -15527,6 +15692,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                         ),
                         node,
                     ));
+                }
+                if short == "clear" && values.is_empty() {
+                    self.code.push(Statement::Evaluate(
+                        Rhs::Builtin(format!("mapClear.{id}"), Ty::Unit, vec![receiver.atom]),
+                        self.location(node),
+                    ));
+                    return Ok(Value::unit());
                 }
                 // remove(key) drops the entry: a MutMap in place, a Map in its own copy.
                 if short == "remove" && values.len() == 1 {
@@ -15673,29 +15845,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             if matches!(short, "map" | "filter") && values.len() == 2 {
                 let callback = values.pop().unwrap();
                 let sequence = values.pop().unwrap();
-                let (source, mut steps) = if let Some(FunctionValue::Sequence { source, steps }) =
-                    sequence.callable.as_deref()
-                {
-                    (source.as_ref().clone(), steps.clone())
-                } else {
-                    (sequence, vec![])
-                };
-                steps.push(if short == "map" {
+                let step = if short == "map" {
                     SequenceStep::Map(callback)
                 } else {
                     SequenceStep::Filter(callback)
-                });
-                return Ok(Value {
-                    keepalive: source.keepalive.clone(),
-                    native: Ty::Unit,
-                    atom: Atom::Unit,
-                    ty: result_type,
-                    temporary: true,
-                    callable: Some(Box::new(FunctionValue::Sequence {
-                        source: Box::new(source),
-                        steps,
-                    })),
-                });
+                };
+                return Ok(with_step(sequence, step, result_type));
             }
             if short == "toArray" && values.len() == 1 {
                 let sequence = values.pop().unwrap();
@@ -15861,7 +16016,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             if short == "contains"
                 && values.len() == 2
-                && matches!(values[0].native,Ty::Record(id) if matches!(self.compiler.layouts[id].kind,LayoutKind::List(_)))
+                && (name == "std.core.Iterable.contains"
+                    || matches!(values[0].native,Ty::Record(id) if matches!(self.compiler.layouts[id].kind,LayoutKind::List(_))))
             {
                 let needle = values.pop().unwrap();
                 let collection = values.pop().unwrap();

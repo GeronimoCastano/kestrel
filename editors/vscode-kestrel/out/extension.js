@@ -171,7 +171,7 @@ function builtinsFor(context, name, type, model) {
     if (module && !type) return entries.filter(entry => entry.module === module && !entry.receiver && !entry.static);
     const statics = entries.filter(entry => entry.static === context.receiver && builtins.staticAvailable(entry, model, context.receiverExpression || context.receiver));
     if (statics.length) return statics;
-    if (type) return entries.filter(entry => entry.receiver && receiverMatches(type, entry.receiver));
+    if (type) return methodsOf(type, entries);
     return entries.filter(entry => entry.receiver && !entry.gated);
   }
   return entries.filter(entry => !entry.receiver && !entry.static && builtins.available(entry, model));
@@ -219,6 +219,15 @@ function plainType(type) {
   return String(type || '')
     .replace(/^lazy sequence of (.*)$/, 'Lazy[$1]')
     .replace(/\b(?:[a-z]\w*\.)+(?=[A-Za-z])/g, '');
+}
+
+// The entries for the methods of a type. Every Iterable has the methods of a List too, unless
+// it has its own.
+function methodsOf(type, entries) {
+  const own = entries.filter(entry => entry.receiver && receiverMatches(type, entry.receiver));
+  if (['List', 'String'].includes(baseType(type)) || !receiverMatches(type, 'Iterable')) return own;
+  const names = new Set(own.map(entry => entry.name));
+  return own.concat(entries.filter(entry => baseType(entry.receiver) === 'List' && !names.has(entry.name)));
 }
 
 function receiverMatches(actual, formal) {
@@ -523,8 +532,7 @@ function propertyCompletionItems(document, text, offset, model, localTypes, shif
       item.sortText = `0_${field.name}`;
       add(`field:${base}:${field.name}`, item);
     }
-    for (const entry of builtins.methods()) {
-      if (!chain.some(owner => receiverMatches(owner, entry.receiver))) continue;
+    for (const entry of new Set(chain.flatMap(owner => methodsOf(owner, builtins.methods())))) {
       const item = new vscode.CompletionItem(entry.name, entry.field ? vscode.CompletionItemKind.Field : vscode.CompletionItemKind.Method);
       item.detail = entry.signature;
       item.documentation = markdownString(
@@ -581,8 +589,7 @@ class KestrelCompletionProvider {
     const base = receiver || plainType(items[0] && items[0].server && items[0].server.data && items[0].server.data.class);
     if (!base) return items;
     const known = new Map(items.map(item => [item.label, item]));
-    for (const entry of builtins.methods()) {
-      if (!receiverMatches(base, entry.receiver)) continue;
+    for (const entry of methodsOf(base, builtins.methods())) {
       const documentation = entry.documentation ? markdownString(entry.documentation) : undefined;
       const present = known.get(entry.name);
       if (present) {
@@ -1517,7 +1524,7 @@ function parameterHints(document, text, model, start, end, options) {
       if (local) parameters = local.parameters.map(parameter => parameter.name).filter(Boolean);
       if (parameters.length === 0) {
         const entry = overloadFor(
-          builtins.named(name).filter(item => item.receiver && receiverMatches(type, item.receiver)),
+          methodsOf(type, builtins.named(name)),
           count
         );
         if (entry) parameters = parameterNames(entry.parameters || []);

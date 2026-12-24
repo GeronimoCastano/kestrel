@@ -4,10 +4,13 @@
 // are not copied.
 
 extend List {
+    /// The first `n` items, or all of them when there are fewer.
     public function take[T](xs : List[T], n : Int) : List[T] = xs.slice(0, n.max(0))
 
+    /// The items after the first `n`.
     public function drop[T](xs : List[T], n : Int) : List[T] = xs.slice(n.max(0), xs.length())
 
+    /// The items before the first one that fails `test`.
     public function takeWhile[T](xs : List[T], test : T -> Bool) : List[T] {
         let mut count := 0
         for (x in xs) {
@@ -19,6 +22,7 @@ extend List {
         return xs.slice(0, count)
     }
 
+    /// The items from the first one that fails `test`.
     public function dropWhile[T](xs : List[T], test : T -> Bool) : List[T] {
         let mut count := 0
         for (x in xs) {
@@ -30,8 +34,10 @@ extend List {
         return xs.slice(count, xs.length())
     }
 
+    /// The first item that passes `test`, or None.
     public function find[T](xs : List[T], test : T -> Bool) : Option[&T] = xs.filter(test).first()
 
+    /// The position of the first item that passes `test`, or None.
     public function findIndex[T](xs : List[T], test : T -> Bool) : Option[Int] {
         let mut i := 0
         for (x in xs) {
@@ -43,6 +49,7 @@ extend List {
         return None
     }
 
+    /// How many items pass `test`.
     public function count[T](xs : List[T], test : T -> Bool) : Int {
         let mut n := 0
         for (x in xs) {
@@ -53,6 +60,7 @@ extend List {
         return n
     }
 
+    /// The items that pass `test`, and those that do not, each in order.
     public function partition[T](xs : List[T], test : T -> Bool) : (List[T], List[T]) {
         let yes : Array[Int] = Array.empty()
         let no : Array[Int] = Array.empty()
@@ -68,6 +76,7 @@ extend List {
         return (xs.pick(yes.toList()), xs.pick(no.toList()))
     }
 
+    /// The items of every List that `f` returns, one after the other.
     public function flatMap[T, U](xs : List[T], f : T -> List[U]) : List[U] {
         let mut out : List[U] = []
         for (x in xs) {
@@ -76,6 +85,7 @@ extend List {
         return out
     }
 
+    /// The items of every inner List, one after the other.
     public function flatten[T](xss : List[List[T]]) : List[T] {
         let mut out : List[T] = []
         for (xs in xss) {
@@ -84,6 +94,7 @@ extend List {
         return out
     }
 
+    /// The items without repeats. The first of each stays in its place.
     public function distinct[T : Equals](xs : List[T]) : List[T] {
         let kept : Array[Int] = Array.empty()
         let mut i := 0
@@ -108,6 +119,7 @@ extend List {
         return xs.pick(kept.toList())
     }
 
+    /// Lists of `size` items in order. The last one can be shorter.
     public function chunks[T](xs : List[T], size : Int) : List[List[T]] {
         if size < 1 {
             return []
@@ -115,6 +127,7 @@ extend List {
         return [xs.slice(i, i + size) for i in range(0, xs.length(), size)]
     }
 
+    /// Every run of `size` neighbouring items.
     public function windows[T](xs : List[T], size : Int) : List[List[T]] {
         if size < 1 {
             return []
@@ -122,6 +135,7 @@ extend List {
         return [xs.slice(i, i + size) for i in range(0, xs.length() - size + 1)]
     }
 
+    /// The items under the key that `key` gives each of them, in order.
     public function groupBy[T, K : Equals + Copy](xs : List[T], key : T -> K) : Map[K, List[T]] {
         let positions : MutMap[K, List[Int]] = MutMap()
         let order : Array[K] = Array.empty()
@@ -151,6 +165,7 @@ extend List {
         return groups
     }
 
+    /// The position of `target` in a sorted List, or None. It halves the List at each step.
     public function binarySearch[T : Comparable](xs : List[T], target : T) : Option[Int] {
         let mut low := 0
         let mut high := xs.length()
@@ -173,6 +188,7 @@ extend List {
         return None
     }
 
+    /// `initial` and every running result of `f`, as `fold` that keeps each step.
     public function scan[T, A : Copy](xs : List[T], initial : A, f : (A, T) -> A) : List[A] {
         let out : Array[A] = Array.empty()
         let mut acc := initial
@@ -185,43 +201,113 @@ extend List {
     }
 }
 
+extend Array {
+    /// Whether an item equals `value`.
+    public function contains[T : Equals](xs : Array[T], value : T) : Bool = xs.any(x => x == value)
+
+    /// Puts `value` at `index` and moves the items from there one place up. An index of
+    /// `length()` appends it, and one outside the Array stops the program.
+    public function insert[T](mut xs : Array[T], index : Int, move value : T) : void {
+        xs.append(value)
+        let mut i := xs.length() - 1
+        // Stops for an index outside the Array, as `xs[index] = value` does.
+        xs.swap(index, index)
+        while i > index {
+            xs.swap(i, i - 1)
+            i -= 1
+        }
+    }
+
+    /// Takes out the item at `index` and returns it, or None when there is no such index. Later
+    /// items move down.
+    public function remove[T](mut xs : Array[T], index : Int) : Option[T] {
+        if index < 0 || index >= xs.length() { return None }
+        for (i in index..xs.length() - 1) { xs.swap(i, i + 1) }
+        xs.pop()
+    }
+
+    /// Takes out every item.
+    public function clear[T](mut xs : Array[T]) : void {
+        while xs.pop().isSome() {}
+    }
+
+    /// Turns the order of the items around, in place.
+    public function reverse[T](mut xs : Array[T]) : void {
+        for (i in 0..xs.length() / 2) { xs.swap(i, xs.length() - 1 - i) }
+    }
+}
+
+extend MutMap {
+    /// The keys, in the order of iteration.
+    public function keys[K : Copy, V](m : MutMap[K, V]) : List[K] = [k for (k, v) in m]
+
+    /// The values, in the order of iteration.
+    public function values[K, V : Copy](m : MutMap[K, V]) : List[V] = [v for (k, v) in m]
+
+    /// The pairs of key and value, in the order of iteration.
+    public function entries[K : Copy, V : Copy](m : MutMap[K, V]) : List[(K, V)] =
+        [(k, v) for (k, v) in m]
+}
+
+extend SortedSet {
+    /// A new sorted set without `value`.
+    public function remove[T : Comparable + Copy](s : SortedSet[T], value : T) : SortedSet[T] {
+        let mut kept : SortedSet[T] = SortedSet()
+        for (item in s) {
+            if item.compare(value) != 0 { kept = kept.add(item) }
+        }
+        kept
+    }
+}
+
 extend Option {
+    /// `Some(f(value))` for a value, and None for None.
     public function map[T, U : Copy](o : Option[T], f : T -> U) : Option[U] =
         match o { Some(v) => Some(f(v)), None => None }
 
+    /// What `f` returns for a value, and None for None.
     public function flatMap[T, U : Copy](o : Option[T], f : T -> Option[U]) : Option[U] = match o {
         Some(v) => match f(v) { Some(u) => Some(u), None => None },
         None => None,
     }
 
+    /// The Option itself when its value passes `test`, and None otherwise.
     public function filter[T : Copy](o : Option[T], test : T -> Bool) : Option[T] = match o {
         Some(v) => if test(v) then Some(v) else None,
         None => None,
     }
 
+    /// The value, or `fallback` for None. `option ?? fallback` says the same.
     public function unwrapOr[T : Copy](o : Option[T], fallback : T) : T =
         match o { Some(v) => v, None => fallback }
 
+    /// The value, or what `fallback()` returns for None. It runs only for None.
     public function unwrapOrElse[T : Copy](o : Option[T], fallback : () -> T) : T =
         match o { Some(v) => v, None => fallback() }
 
+    /// The Option itself when it has a value, and `other` for None.
     public function orElse[T : Copy](o : Option[T], other : Option[T]) : Option[T] = match o {
         Some(v) => Some(v),
         None => match other { Some(w) => Some(w), None => None },
     }
 
+    /// The value, or an Error with `message` for None.
     public function okOr[T : Copy](o : Option[T], message : String) : T or Error =
         match o { Some(v) => v, None => Error(message) }
 }
 
 extend Map {
+    /// The keys, in the order of iteration.
     public function keys[K : Copy, V](m : Map[K, V]) : List[K] = [k for (k, v) in m]
 
+    /// The values, in the order of iteration.
     public function values[K, V : Copy](m : Map[K, V]) : List[V] = [v for (k, v) in m]
 
+    /// The pairs of key and value, in the order of iteration.
     public function entries[K : Copy, V : Copy](m : Map[K, V]) : List[(K, V)] =
         [(k, v) for (k, v) in m]
 
+    /// A new map with the entries whose key and value pass `test`.
     public function keep[K : Equals + Copy, V : Copy](m : Map[K, V], test : (K, V) -> Bool) : Map[
         K,
         V,
@@ -235,6 +321,7 @@ extend Map {
         return out
     }
 
+    /// A new map with the same keys, and `f` of each value.
     public function mapValues[K : Equals + Copy, V, W : Copy](m : Map[K, V], f : V -> W) : Map[K, W] {
         let mut out : Map[K, W] = Map()
         for ((k, v) in m) {
@@ -243,6 +330,7 @@ extend Map {
         return out
     }
 
+    /// A new map with the entries of both. For a key in both, the value of `other` stays.
     public function merge[K : Equals + Copy, V : Copy](m : Map[K, V], other : Map[K, V]) : Map[K, V] {
         let mut out : Map[K, V] = Map()
         for ((k, v) in m) {
@@ -256,6 +344,7 @@ extend Map {
 }
 
 extend Set {
+    /// A new set with the values of both sets.
     public function union[T : Equals + Copy](s : Set[T], other : Set[T]) : Set[T] {
         let mut out := s
         for (x in other) {
@@ -264,6 +353,7 @@ extend Set {
         return out
     }
 
+    /// A new set with the values that are in both sets.
     public function intersection[T : Equals + Copy](s : Set[T], other : Set[T]) : Set[T] {
         let mut out : Set[T] = Set()
         for (x in s) {
@@ -274,6 +364,7 @@ extend Set {
         return out
     }
 
+    /// A new set with the values of this set that are not in `other`.
     public function difference[T : Equals + Copy](s : Set[T], other : Set[T]) : Set[T] {
         let mut out : Set[T] = Set()
         for (x in s) {
@@ -284,6 +375,7 @@ extend Set {
         return out
     }
 
+    /// Whether `other` has every value of this set.
     public function isSubset[T : Equals + Copy](s : Set[T], other : Set[T]) : Bool {
         for (x in s) {
             if !other.contains(x) {
@@ -293,9 +385,11 @@ extend Set {
         return true
     }
 
+    /// Whether `other` has every value of this set, and more.
     public function isProperSubset[T : Equals + Copy](s : Set[T], other : Set[T]) : Bool =
         s.length() < other.length() && s.isSubset(other)
 
+    /// Whether the two sets have no value in common.
     public function isDisjoint[T : Equals + Copy](s : Set[T], other : Set[T]) : Bool {
         for (x in s) {
             if other.contains(x) {
@@ -329,8 +423,11 @@ public class TextCursor {
 }
 
 extend String {
+    /// The characters, one Unicode code point at a time.
     public function chars(text : String) : TextCursor = TextCursor(text, false)
+    /// The characters as a reader sees them: an emoji or an accented letter is one item.
     public function graphemes(text : String) : TextCursor = TextCursor(text, true)
+    /// How many characters a reader sees.
     public function graphemeLength(text : String) : Int {
         let cursor := text.graphemes()
         let mut count := 0

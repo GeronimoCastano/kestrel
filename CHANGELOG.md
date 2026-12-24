@@ -30,6 +30,20 @@ bumps the minor number.
 - `std.mcp` offers a program's functions to AI agents over the Model Context Protocol.
   `mcp.tool("forecast", "The weather in a city.", place => forecast(place))` reads the record's
   fields and `///` text, so there is no schema to write, and `mcp.serve` answers the agent.
+- Every Iterable has the methods of a List: `xs.map(f).sorted()`, `words.filter(long).length()`,
+  `(0..n).chunks(3)`, `set.sorted()`. `take`, `takeWhile`, `find`, `findIndex` and `contains` stop
+  as soon as they know the answer, so they work on a sequence without an end.
+- An Array has `contains`, `insert`, `remove`, `clear` and `reverse`. MutMap and MutSet have
+  `remove` and `clear`, MutMap has `keys`, `values` and `entries`, and Set and SortedSet have
+  `remove`. Stack, Queue, MinHeap and MaxHeap have `isEmpty`.
+- `map.toList()`, `map.first()` and `[p for p in map]` build. Before, they passed `check` and then
+  failed.
+- A method in an `extend` block can change its receiver, as in
+  `extend Array { public function clear(mut xs : Array[T]) ... }`. Before, every call was refused.
+- An unknown member names the one you may have meant: `xs.push(1)`, `text.substring(0, 2)` and
+  `option.unwrap()` say which word Kestrel uses, and a typing mistake gets the nearest name.
+- A crash on a thread that C code started says so. Before, the program could call it a stack
+  overflow.
 - `e.message()` gives the words of an Error for a person. A script that fails at its top level
   prints `error: Missing <input>`, without the `RuntimeError.Message("...")` around it.
 - `json.decode` reads whole numbers past $2^{53}$ into an `Int` or a `Nat` without a loss.

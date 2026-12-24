@@ -68,15 +68,17 @@ for (const entry of builtins.entries) {
 }
 const COLLECTIONS = ['List', 'Array', 'Set', 'SortedSet', 'Map', 'MutMap', 'MutSet'];
 const TYPES = ['Int', 'Nat', 'BigInt', 'double', 'String', 'Bytes', 'Error', 'Option',
-  'Atomic', 'Channel', 'Arena', 'Reader', 'Writer', ...COLLECTIONS];
-const HANDLES = ['Bytes', 'Atomic', 'Channel', 'Arena', 'Reader', 'Writer', 'MutMap', 'MutSet'];
+  'Atomic', 'Channel', 'Arena', 'Reader', 'Writer', ...COLLECTIONS, 'Iterable'];
+const HANDLES = ['Bytes', 'Atomic', 'Channel', 'Arena', 'Reader', 'Writer'];
 const members = {};
 for (const type of TYPES.sort()) {
-  const shared = HANDLES.includes(type) ? [] : [...own.Text, ...(COLLECTIONS.includes(type) ? own.Iterable : [])];
+  // Every Iterable has the methods of a List too, unless it has its own.
+  const walks = type === 'Iterable' || COLLECTIONS.includes(type);
+  const shared = HANDLES.includes(type) ? [] : [...(type === 'Iterable' ? [] : own.Text), ...(walks ? [...own.Iterable, ...own.List] : [])];
   const found = new Map();
   for (const entry of [...(own[type] || []), ...shared]) if (!found.has(entry[0])) found.set(entry[0], entry);
-  // A Map's items are pairs, which have no sum.
-  if (type === 'Map') for (const name of ['sum', 'product']) found.delete(name);
+  // A map's items are pairs, which have no sum.
+  if (type === 'Map' || type === 'MutMap') for (const name of ['sum', 'product']) found.delete(name);
   members[type] = [...found.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
 

@@ -3331,6 +3331,16 @@ impl Pass<'_> {
                     } else {
                         value
                     };
+                    // A List method on another Iterable reads it into a new List, as toList does.
+                    let value = if self.checked.listed_receivers.contains_key(&base.span) {
+                        if self.lends_items(base, &value) {
+                            self.refuse_lent_items(node.span, base);
+                        }
+                        receiver_place = None;
+                        Value::owned(false)
+                    } else {
+                        value
+                    };
                     // A record update with a field that cannot copy hands the receiver over.
                     if self.record_update_moves(node.span) {
                         self.take(base.span, &value);
@@ -3928,7 +3938,7 @@ impl Pass<'_> {
             // of the receiver's variable.
             let persistent_update = self.checked.resolved_calls.get(&node.span).is_some_and(|call| {
                 matches!(&call.target, crate::resolution::Callable::Builtin(name)
-                    if matches!(name.as_str(), "std.core.Map.put" | "std.core.Map.remove" | "std.core.Set.add" | "std.core.SortedSet.add"))
+                    if matches!(name.as_str(), "std.core.Map.put" | "std.core.Map.remove" | "std.core.Set.add" | "std.core.Set.remove" | "std.core.SortedSet.add"))
             });
             if let Some(place) = &receiver_place
                 && !persistent_update
@@ -3988,7 +3998,9 @@ impl Pass<'_> {
         {
             let sequence = &callee.children[0];
             match name.rsplit('.').next().unwrap() {
-                "toList" | "sorted" if self.lends_items(sequence, receiver) => {
+                "toList" | "sorted" | "take" | "takeWhile"
+                    if self.lends_items(sequence, receiver) =>
+                {
                     self.refuse_lent_items(node.span, sequence);
                 }
                 "filter" => lends = self.lends_items(sequence, receiver),

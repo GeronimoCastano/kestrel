@@ -18,22 +18,22 @@ container names together.
 
 ## The containers
 
-| Name | Shape | Changes? | Ordered? |
+| Name | Shape | Changes? | Order of its items |
 |---|---|---|---|
-| `List[T]` | A sequence with cheap prepend and structural sharing. | No | Yes, by position |
-| `Array[T]` | A contiguous sequence with indexing and in-place update. | With `mut` | Yes, by position |
-| `Map[K, V]` | A persistent map from keys to values. | No | By key |
-| `MutMap[K, V]` | A map that supports `put` and `remove`. | Yes, with `mut` | By key |
-| `Set[T]` | A persistent set of distinct values. | No | By value |
-| `MutSet[T]` | A set that supports `add` and `remove`. | Yes, with `mut` | By value |
+| `List[T]` | A sequence with cheap prepend and structural sharing. | No | By position |
+| `Array[T]` | A contiguous sequence with indexing and in-place update. | Yes | By position |
+| `Map[K, V]` | A persistent map from keys to values. | No | Not specified |
+| `MutMap[K, V]` | A map with `put`, `remove` and `clear`. | Yes | Not specified |
+| `Set[T]` | A persistent set of distinct values. | No | Not specified |
+| `MutSet[T]` | A set with `add`, `remove` and `clear`. | Yes | Not specified |
 | `SortedSet[T]` | A set that keeps its values in order. | No | Sorted |
 
 ## Notes
 
 - A container is a value. `List` and `Map` are persistent: a change returns a new
-  value and the old one stays valid. `Array` and the `Mut*` types change in place
-  and need `mut`.
+  value and the old one stays valid. `Array` and the `Mut*` types change in place.
+- `map.sorted()` and `set.sorted()` give the entries in order.
 - The methods are documented under [`std.core`](core.md): `List.take`,
-  `Map.merge`, `Set.union`, `Array.push` and the rest.
+  `Map.merge`, `Set.union`, `Array.insert` and the rest.
 - `Map` keys and `Set` values need `Equals`; a sorted container also needs an
   order.

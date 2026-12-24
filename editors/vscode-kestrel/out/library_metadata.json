@@ -1101,7 +1101,7 @@
       ],
       "module": "std.units",
       "gated": true,
-      "documentation": ""
+      "documentation": "Build a duration from milliseconds."
     },
     {
       "name": "degrees",
@@ -1177,7 +1177,7 @@
       ],
       "module": "std.units",
       "gated": true,
-      "documentation": ""
+      "documentation": "Build an angle from degrees."
     },
     {
       "name": "radians",
@@ -1187,7 +1187,7 @@
       ],
       "module": "std.units",
       "gated": true,
-      "documentation": ""
+      "documentation": "Build an angle from radians."
     },
     {
       "name": "Duration",
@@ -7542,7 +7542,7 @@
       ],
       "module": "std.kesnet",
       "receiver": "Module",
-      "documentation": ""
+      "documentation": "Registers one trainable value. Registering the same Variable twice is harmless for gradients but makes an optimizer visit it twice; register each parameter once."
     },
     {
       "name": "parameters",
@@ -7600,7 +7600,7 @@
       "parameters": [],
       "module": "std.kesnet",
       "receiver": "Module",
-      "documentation": ""
+      "documentation": "Names and shapes, one line per registered parameter. It is intentionally simple: Kestrel has no reflection over subclass fields."
     },
     {
       "name": "forward",
@@ -8181,7 +8181,7 @@
       ],
       "module": "std.kesnet",
       "gated": true,
-      "documentation": ""
+      "documentation": "Concatenates a nonempty list of Variables along an existing axis."
     },
     {
       "name": "stack",
@@ -8192,7 +8192,7 @@
       ],
       "module": "std.kesnet",
       "gated": true,
-      "documentation": ""
+      "documentation": "Stacks a nonempty list of equal-shaped Variables along a new axis."
     },
     {
       "name": "saveParameters",
@@ -8203,7 +8203,7 @@
       ],
       "module": "std.kesnet",
       "gated": true,
-      "documentation": ""
+      "documentation": "Writes every parameter in `Module.parameters()` order to `path.0`, `path.1`, and so on. Loading must use the same model and the same order."
     },
     {
       "name": "loadParameters",
@@ -8214,7 +8214,7 @@
       ],
       "module": "std.kesnet",
       "gated": true,
-      "documentation": ""
+      "documentation": "Copies parameter values from files written by `saveParameters`."
     },
     {
       "name": "accuracy",
@@ -8225,7 +8225,7 @@
       ],
       "module": "std.kesnet",
       "gated": true,
-      "documentation": ""
+      "documentation": "Fraction of rows whose highest logit matches the integer target. `logits` is `(rows, classes)` and `targets` is `(rows,)` or `(rows, 1)`."
     },
     {
       "name": "meanAbsoluteError",
@@ -8236,7 +8236,7 @@
       ],
       "module": "std.kesnet",
       "gated": true,
-      "documentation": ""
+      "documentation": "Mean absolute error, convenient for regression reports."
     },
     {
       "name": "meanSquaredError",
@@ -8737,7 +8737,7 @@
       "parameters": [],
       "module": "std.kesnet.optim",
       "receiver": "Optimizer",
-      "documentation": ""
+      "documentation": "The per-parameter buffers that a checkpoint has to carry, in a stable order. An optimizer without state returns an empty list."
     },
     {
       "name": "restoreState",
@@ -8747,7 +8747,7 @@
       ],
       "module": "std.kesnet.optim",
       "receiver": "Optimizer",
-      "documentation": ""
+      "documentation": "Copies buffers written by `stateArrays` back into this optimizer. The caller passes the same list, in the same order, that `stateArrays` returned when the checkpoint was saved."
     },
     {
       "name": "step",
@@ -8939,7 +8939,7 @@
       ],
       "module": "std.kesnet.optim",
       "receiver": "Scheduler",
-      "documentation": ""
+      "documentation": "The rate the optimizer holds now."
     },
     {
       "name": "steps",
@@ -8947,7 +8947,7 @@
       "parameters": [],
       "module": "std.kesnet.optim",
       "receiver": "Scheduler",
-      "documentation": ""
+      "documentation": "How many times `step` has run."
     },
     {
       "name": "step",
@@ -9030,7 +9030,7 @@
       ],
       "module": "std.kesnet.optim",
       "gated": true,
-      "documentation": ""
+      "documentation": "A linear warmup followed by a constant rate; return this from `warmupRate` and assign it to an optimizer."
     },
     {
       "name": "clipGradNorm",
@@ -9041,7 +9041,7 @@
       ],
       "module": "std.kesnet.optim",
       "gated": true,
-      "documentation": ""
+      "documentation": "Scales every gradient down so the global L2 norm is at most `maxNorm`, and returns the norm measured before clipping. A non-positive `maxNorm` leaves the gradients alone."
     },
     {
       "name": "clipGradValue",
@@ -9052,7 +9052,7 @@
       ],
       "module": "std.kesnet.optim",
       "gated": true,
-      "documentation": ""
+      "documentation": "Clamps every gradient element into `[-maxValue, maxValue]`. A negative `maxValue` leaves the gradients alone."
     },
     {
       "name": "shouldStop",
@@ -9062,7 +9062,7 @@
       ],
       "module": "std.kesnet.optim",
       "receiver": "EarlyStopping",
-      "documentation": ""
+      "documentation": "Records one metric value and reports whether training should stop. The first call always starts the run; an improvement of at least `minDelta` clears the counter."
     },
     {
       "name": "best",
@@ -9097,7 +9097,7 @@
       ],
       "module": "std.kesnet.optim",
       "receiver": "Trainer",
-      "documentation": ""
+      "documentation": "One forward pass, loss, backward pass and optimizer update. Returns the scalar loss of the batch and records it in `history`."
     },
     {
       "name": "epoch",
@@ -9107,7 +9107,7 @@
       ],
       "module": "std.kesnet.optim",
       "receiver": "Trainer",
-      "documentation": ""
+      "documentation": "Runs every pair through `batch` and returns the mean batch loss."
     },
     {
       "name": "history",
@@ -9136,7 +9136,7 @@
       ],
       "module": "std.kesnet.optim",
       "gated": true,
-      "documentation": ""
+      "documentation": "Writes the model parameters, the optimizer state and the step count next to `path`. Tensors use the names `path.model.N` and `path.optimizer.N`; the step count is the text file `path.step`."
     },
     {
       "name": "loadCheckpoint",
@@ -9148,7 +9148,7 @@
       ],
       "module": "std.kesnet.optim",
       "gated": true,
-      "documentation": ""
+      "documentation": "Restores a checkpoint written by `saveCheckpoint` and returns its step count. Every expected file is checked before the first tensor is read, so a missing checkpoint reports an `Error` instead of a runtime trap."
     },
     {
       "name": "OptimizerLike",
@@ -9369,7 +9369,7 @@
       ],
       "module": "std.kesnet.data",
       "gated": true,
-      "documentation": ""
+      "documentation": "Builds a dataset from named DataFrame columns. All columns must be numeric; kesdas reports a missing column as Error before any tensor is made."
     },
     {
       "name": "trainTestSplit",
@@ -9381,7 +9381,7 @@
       ],
       "module": "std.kesnet.data",
       "gated": true,
-      "documentation": ""
+      "documentation": "Splits rows into training and testing datasets. The first `testCount` rows after a seeded shuffle are held out; a negative count holds out nothing."
     },
     {
       "name": "TensorDataset",
@@ -12395,7 +12395,7 @@
       ],
       "module": "std.rat",
       "static": "Rat",
-      "documentation": ""
+      "documentation": "The fraction with a whole number on top and 1 below."
     },
     {
       "name": "power",
@@ -12405,7 +12405,7 @@
       ],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": ""
+      "documentation": "`this ** exponent`."
     },
     {
       "name": "inverse",
@@ -12413,7 +12413,7 @@
       "parameters": [],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": ""
+      "documentation": "The fraction upside down. The inverse of 0 stops the program."
     },
     {
       "name": "divide",
@@ -12431,7 +12431,7 @@
       "parameters": [],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": ""
+      "documentation": "The size of this number, without its sign."
     },
     {
       "name": "atMost",
@@ -12441,7 +12441,7 @@
       ],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": ""
+      "documentation": "What `this <= other` means."
     },
     {
       "name": "numerator",
@@ -12449,7 +12449,7 @@
       "parameters": [],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": ""
+      "documentation": "The whole number above the line, in lowest terms. It has the sign."
     },
     {
       "name": "denominator",
@@ -12457,7 +12457,7 @@
       "parameters": [],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": ""
+      "documentation": "The whole number below the line, in lowest terms. It is positive."
     },
     {
       "name": "compare",
@@ -12467,7 +12467,7 @@
       ],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": ""
+      "documentation": "Less than 0, 0 or more than 0 as this number is less than, equal to or more than `other`."
     },
     {
       "name": "toDouble",
@@ -12475,7 +12475,7 @@
       "parameters": [],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": ""
+      "documentation": "The nearest double, give or take the last bit."
     },
     {
       "name": "text",
@@ -12483,7 +12483,7 @@
       "parameters": [],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": ""
+      "documentation": "The fraction as text, such as `1/3`, or `2` for a whole number."
     },
     {
       "name": "Fraction",
@@ -12550,7 +12550,7 @@
       ],
       "module": "std.real",
       "static": "Real",
-      "documentation": ""
+      "documentation": "The real number of a whole one."
     },
     {
       "name": "fromRat",
@@ -12560,7 +12560,7 @@
       ],
       "module": "std.real",
       "static": "Real",
-      "documentation": ""
+      "documentation": "The same number as a fraction."
     },
     {
       "name": "power",
@@ -12570,7 +12570,7 @@
       ],
       "module": "std.real",
       "receiver": "Real",
-      "documentation": ""
+      "documentation": "`this ** exponent`."
     },
     {
       "name": "inverse",
@@ -12578,7 +12578,7 @@
       "parameters": [],
       "module": "std.real",
       "receiver": "Real",
-      "documentation": ""
+      "documentation": "The number that gives 1 when multiplied by this one. Nothing is known about the inverse of 0."
     },
     {
       "name": "divide",
@@ -12596,7 +12596,7 @@
       "parameters": [],
       "module": "std.real",
       "receiver": "Real",
-      "documentation": ""
+      "documentation": "The size of this number, without its sign."
     },
     {
       "name": "sqrt",
@@ -12604,7 +12604,7 @@
       "parameters": [],
       "module": "std.real",
       "receiver": "Real",
-      "documentation": ""
+      "documentation": "The number at least 0 whose square is this one. Nothing is known about the root of a negative number."
     },
     {
       "name": "pi",
@@ -12612,7 +12612,7 @@
       "parameters": [],
       "module": "std.real",
       "static": "Real",
-      "documentation": ""
+      "documentation": "The circle constant: the least number that no sum of `8/(1*3) + 8/(5*7) + 8/(9*11) + ...` passes."
     },
     {
       "name": "atMost",
@@ -12622,7 +12622,7 @@
       ],
       "module": "std.real",
       "receiver": "Real",
-      "documentation": ""
+      "documentation": "What `this <= other` means."
     },
     {
       "name": "boundsAbove",
@@ -12633,7 +12633,7 @@
       ],
       "module": "std.real",
       "gated": true,
-      "documentation": ""
+      "documentation": "Whether b is at least every member of the set."
     },
     {
       "name": "leastBound",
@@ -12644,7 +12644,7 @@
       ],
       "module": "std.real",
       "gated": true,
-      "documentation": ""
+      "documentation": "Whether b is the least number that is at least every member of the set."
     },
     {
       "name": "piTerm",
@@ -12654,7 +12654,7 @@
       ],
       "module": "std.real",
       "gated": true,
-      "documentation": ""
+      "documentation": "One term of the series for `π`."
     },
     {
       "name": "piSum",
@@ -12664,7 +12664,7 @@
       ],
       "module": "std.real",
       "gated": true,
-      "documentation": ""
+      "documentation": "The sum of the first `n` terms of the series for `π`."
     },
     {
       "name": "piBound",
@@ -12674,7 +12674,7 @@
       ],
       "module": "std.real",
       "gated": true,
-      "documentation": ""
+      "documentation": "Whether `b` is the least number that no sum of the series passes."
     },
     {
       "name": "z2Plus",
@@ -12745,7 +12745,7 @@
       ],
       "module": "std.algebra",
       "gated": true,
-      "documentation": ""
+      "documentation": "The square root in any type of numbers."
     },
     {
       "name": "Group",
@@ -13024,7 +13024,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "An expression for the variable `name`."
     },
     {
       "name": "constant",
@@ -13034,7 +13034,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "An expression for a literal number."
     },
     {
       "name": "sin",
@@ -13044,7 +13044,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "The sine of `expr`."
     },
     {
       "name": "cos",
@@ -13054,7 +13054,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "The cosine of `expr`."
     },
     {
       "name": "exp",
@@ -13064,7 +13064,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "$e^{expr}$."
     },
     {
       "name": "log",
@@ -13074,7 +13074,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "The natural logarithm of `expr`."
     },
     {
       "name": "sqrt",
@@ -13084,7 +13084,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "The square root of `expr`."
     },
     {
       "name": "power",
@@ -13095,7 +13095,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "`expr` raised to a constant exponent."
     },
     {
       "name": "diff",
@@ -13106,7 +13106,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "The derivative of `expr` with respect to the variable `name`. The result is a raw tree: it repeats factors and keeps zeros. Pass it through `simplify` when the derivative should read like a formula."
     },
     {
       "name": "simplify",
@@ -13116,7 +13116,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "Rewrites `expr` to a smaller tree with the rules listed below. The result is a fixed point: simplifying it again returns it unchanged. The rules are finite on purpose. Constant subexpressions fold; adding zero, subtracting zero or the same expression, multiplying by zero or one, dividing by one or by the same expression, raising to zero or one, and a double negation all collapse. Products flatten to a numeric coefficient and repeated factors become powers; sums flatten and terms with the same body add their coefficients. Nothing else happens: there is no factoring, no polynomial division and no trigonometric identity."
     },
     {
       "name": "eval",
@@ -13127,7 +13127,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "The value of `expr` when each variable takes its value from `bindings`. A missing name is an `Error`. A division by zero, a negative square root and any other undefined point follow `double` arithmetic: the result is an infinity or a NaN, not an error."
     },
     {
       "name": "evalAt",
@@ -13139,7 +13139,7 @@
       ],
       "module": "std.math.symbolic",
       "gated": true,
-      "documentation": ""
+      "documentation": "The value of `expr` when `name` is `value`; every other variable is unbound."
     },
     {
       "name": "ExprKind",
@@ -13321,7 +13321,7 @@
       ],
       "module": "std.math.dual",
       "receiver": "Dual",
-      "documentation": ""
+      "documentation": "`this` raised to a constant exponent; the same rule as `power`."
     },
     {
       "name": "sin",
@@ -13329,7 +13329,7 @@
       "parameters": [],
       "module": "std.math.dual",
       "receiver": "Dual",
-      "documentation": ""
+      "documentation": "The sine, with derivative $\\cos(x) \\cdot x'$."
     },
     {
       "name": "cos",
@@ -13337,7 +13337,7 @@
       "parameters": [],
       "module": "std.math.dual",
       "receiver": "Dual",
-      "documentation": ""
+      "documentation": "The cosine, with derivative $-\\sin(x) \\cdot x'$."
     },
     {
       "name": "tan",
@@ -13345,7 +13345,7 @@
       "parameters": [],
       "module": "std.math.dual",
       "receiver": "Dual",
-      "documentation": ""
+      "documentation": "The tangent, with derivative $(1 + \\tan^2 x) \\cdot x'$."
     },
     {
       "name": "exp",
@@ -13353,7 +13353,7 @@
       "parameters": [],
       "module": "std.math.dual",
       "receiver": "Dual",
-      "documentation": ""
+      "documentation": "$e^{x}$, with derivative $e^{x} \\cdot x'$."
     },
     {
       "name": "log",
@@ -13361,7 +13361,7 @@
       "parameters": [],
       "module": "std.math.dual",
       "receiver": "Dual",
-      "documentation": ""
+      "documentation": "The natural logarithm, with derivative $x' / x$."
     },
     {
       "name": "sqrt",
@@ -13369,7 +13369,7 @@
       "parameters": [],
       "module": "std.math.dual",
       "receiver": "Dual",
-      "documentation": ""
+      "documentation": "The square root, with derivative $x' / (2\\sqrt{x})$."
     },
     {
       "name": "tanh",
@@ -13377,7 +13377,7 @@
       "parameters": [],
       "module": "std.math.dual",
       "receiver": "Dual",
-      "documentation": ""
+      "documentation": "The hyperbolic tangent, with derivative $(1 - \\tanh^2 x) \\cdot x'$."
     },
     {
       "name": "sigmoid",
@@ -13385,7 +13385,7 @@
       "parameters": [],
       "module": "std.math.dual",
       "receiver": "Dual",
-      "documentation": ""
+      "documentation": "The logistic function $1 / (1 + e^{-x})$, with derivative $\\sigma(x)(1 - \\sigma(x)) \\cdot x'$."
     },
     {
       "name": "grad",
@@ -13396,7 +13396,7 @@
       ],
       "module": "std.math.dual",
       "gated": true,
-      "documentation": ""
+      "documentation": "The derivative of `f` at `x`."
     },
     {
       "name": "gradient",
@@ -13407,7 +13407,7 @@
       ],
       "module": "std.math.dual",
       "gated": true,
-      "documentation": ""
+      "documentation": "The gradient of `f` at `xs`, one partial derivative per input."
     },
     {
       "name": "jacobian",
@@ -13418,7 +13418,7 @@
       ],
       "module": "std.math.dual",
       "gated": true,
-      "documentation": ""
+      "documentation": "The Jacobian of `f` at `xs`: one row per output, one column per input."
     },
     {
       "name": "Dual",
@@ -16185,7 +16185,15 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Stack",
-      "documentation": ""
+      "documentation": "How many items the stack holds."
+    },
+    {
+      "name": "isEmpty",
+      "signature": "Stack.isEmpty() : Bool",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "Stack",
+      "documentation": "Whether the stack holds no item."
     },
     {
       "name": "peek",
@@ -16193,7 +16201,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Stack",
-      "documentation": ""
+      "documentation": "The item on top, or None. It stays on the stack."
     },
     {
       "name": "push",
@@ -16203,7 +16211,7 @@
       ],
       "module": "std.core",
       "receiver": "Stack",
-      "documentation": ""
+      "documentation": "Puts an item on top."
     },
     {
       "name": "pop",
@@ -16211,7 +16219,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Stack",
-      "documentation": ""
+      "documentation": "Takes the item off the top, or returns None for an empty stack."
     },
     {
       "name": "size",
@@ -16219,7 +16227,15 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Queue",
-      "documentation": ""
+      "documentation": "How many items wait in the queue."
+    },
+    {
+      "name": "isEmpty",
+      "signature": "Queue.isEmpty() : Bool",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "Queue",
+      "documentation": "Whether the queue holds no item."
     },
     {
       "name": "first",
@@ -16227,7 +16243,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Queue",
-      "documentation": ""
+      "documentation": "The item that `dequeue` takes next, or None. It stays in the queue."
     },
     {
       "name": "enqueue",
@@ -16237,7 +16253,7 @@
       ],
       "module": "std.core",
       "receiver": "Queue",
-      "documentation": ""
+      "documentation": "Puts an item at the end."
     },
     {
       "name": "dequeue",
@@ -16245,7 +16261,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Queue",
-      "documentation": ""
+      "documentation": "Takes the item at the front, or returns None for an empty queue."
     },
     {
       "name": "size",
@@ -16253,7 +16269,15 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "MinHeap",
-      "documentation": ""
+      "documentation": "How many items the heap holds."
+    },
+    {
+      "name": "isEmpty",
+      "signature": "MinHeap.isEmpty() : Bool",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "MinHeap",
+      "documentation": "Whether the heap holds no item."
     },
     {
       "name": "peek",
@@ -16261,7 +16285,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "MinHeap",
-      "documentation": ""
+      "documentation": "The smallest item, or None. It stays in the heap."
     },
     {
       "name": "push",
@@ -16271,7 +16295,7 @@
       ],
       "module": "std.core",
       "receiver": "MinHeap",
-      "documentation": ""
+      "documentation": "Puts an item in."
     },
     {
       "name": "pop",
@@ -16279,7 +16303,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "MinHeap",
-      "documentation": ""
+      "documentation": "Takes out the smallest item, or returns None for an empty heap."
     },
     {
       "name": "size",
@@ -16287,7 +16311,15 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "MaxHeap",
-      "documentation": ""
+      "documentation": "How many items the heap holds."
+    },
+    {
+      "name": "isEmpty",
+      "signature": "MaxHeap.isEmpty() : Bool",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "MaxHeap",
+      "documentation": "Whether the heap holds no item."
     },
     {
       "name": "peek",
@@ -16295,7 +16327,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "MaxHeap",
-      "documentation": ""
+      "documentation": "The largest item, or None. It stays in the heap."
     },
     {
       "name": "push",
@@ -16305,7 +16337,7 @@
       ],
       "module": "std.core",
       "receiver": "MaxHeap",
-      "documentation": ""
+      "documentation": "Puts an item in."
     },
     {
       "name": "pop",
@@ -16313,7 +16345,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "MaxHeap",
-      "documentation": ""
+      "documentation": "Takes out the largest item, or returns None for an empty heap."
     },
     {
       "name": "size",
@@ -16321,7 +16353,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Deque",
-      "documentation": ""
+      "documentation": "How many items the deque holds."
     },
     {
       "name": "isEmpty",
@@ -16329,7 +16361,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Deque",
-      "documentation": ""
+      "documentation": "Whether the deque holds no item."
     },
     {
       "name": "first",
@@ -16337,7 +16369,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Deque",
-      "documentation": ""
+      "documentation": "The item at the front, or None. It stays in place."
     },
     {
       "name": "last",
@@ -16345,7 +16377,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Deque",
-      "documentation": ""
+      "documentation": "The item at the end, or None. It stays in place."
     },
     {
       "name": "pushFront",
@@ -16355,7 +16387,7 @@
       ],
       "module": "std.core",
       "receiver": "Deque",
-      "documentation": ""
+      "documentation": "Puts an item at the front."
     },
     {
       "name": "pushBack",
@@ -16365,7 +16397,7 @@
       ],
       "module": "std.core",
       "receiver": "Deque",
-      "documentation": ""
+      "documentation": "Puts an item at the end."
     },
     {
       "name": "popFront",
@@ -16373,7 +16405,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Deque",
-      "documentation": ""
+      "documentation": "Takes the item at the front, or returns None for an empty deque."
     },
     {
       "name": "popBack",
@@ -16381,7 +16413,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Deque",
-      "documentation": ""
+      "documentation": "Takes the item at the end, or returns None for an empty deque."
     },
     {
       "name": "add",
@@ -16391,7 +16423,7 @@
       ],
       "module": "std.core",
       "receiver": "Counter",
-      "documentation": ""
+      "documentation": "Counts one more of `item`."
     },
     {
       "name": "addAll",
@@ -16401,7 +16433,7 @@
       ],
       "module": "std.core",
       "receiver": "Counter",
-      "documentation": ""
+      "documentation": "Counts every item of a List."
     },
     {
       "name": "count",
@@ -16411,7 +16443,7 @@
       ],
       "module": "std.core",
       "receiver": "Counter",
-      "documentation": ""
+      "documentation": "How often `item` was added."
     },
     {
       "name": "distinctCount",
@@ -16419,7 +16451,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Counter",
-      "documentation": ""
+      "documentation": "How many different items were added."
     },
     {
       "name": "mostCommon",
@@ -16429,7 +16461,7 @@
       ],
       "module": "std.core",
       "receiver": "Counter",
-      "documentation": ""
+      "documentation": "The `n` most common items with their counts. Items with the same count keep the order in which they came."
     },
     {
       "name": "add",
@@ -16439,7 +16471,7 @@
       ],
       "module": "std.core",
       "receiver": "BitSet",
-      "documentation": ""
+      "documentation": "Puts `n` in the set."
     },
     {
       "name": "remove",
@@ -16449,7 +16481,7 @@
       ],
       "module": "std.core",
       "receiver": "BitSet",
-      "documentation": ""
+      "documentation": "Takes `n` out of the set."
     },
     {
       "name": "contains",
@@ -16459,7 +16491,7 @@
       ],
       "module": "std.core",
       "receiver": "BitSet",
-      "documentation": ""
+      "documentation": "Whether the set has `n`."
     },
     {
       "name": "size",
@@ -16467,7 +16499,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "BitSet",
-      "documentation": ""
+      "documentation": "How many Ints the set holds."
     },
     {
       "name": "Indexable",
@@ -16558,7 +16590,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The first `n` items, or all of them when there are fewer."
     },
     {
       "name": "drop",
@@ -16568,7 +16600,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The items after the first `n`."
     },
     {
       "name": "takeWhile",
@@ -16578,7 +16610,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The items before the first one that fails `test`."
     },
     {
       "name": "dropWhile",
@@ -16588,7 +16620,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The items from the first one that fails `test`."
     },
     {
       "name": "find",
@@ -16598,7 +16630,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The first item that passes `test`, or None."
     },
     {
       "name": "findIndex",
@@ -16608,7 +16640,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The position of the first item that passes `test`, or None."
     },
     {
       "name": "count",
@@ -16618,7 +16650,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "How many items pass `test`."
     },
     {
       "name": "partition",
@@ -16628,7 +16660,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The items that pass `test`, and those that do not, each in order."
     },
     {
       "name": "flatMap",
@@ -16638,7 +16670,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The items of every List that `f` returns, one after the other."
     },
     {
       "name": "flatten",
@@ -16646,7 +16678,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "List[List[T]]",
-      "documentation": ""
+      "documentation": "The items of every inner List, one after the other."
     },
     {
       "name": "distinct",
@@ -16654,7 +16686,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The items without repeats. The first of each stays in its place."
     },
     {
       "name": "chunks",
@@ -16664,7 +16696,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "Lists of `size` items in order. The last one can be shorter."
     },
     {
       "name": "windows",
@@ -16674,7 +16706,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "Every run of `size` neighbouring items."
     },
     {
       "name": "groupBy",
@@ -16684,7 +16716,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The items under the key that `key` gives each of them, in order."
     },
     {
       "name": "binarySearch",
@@ -16694,7 +16726,7 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "The position of `target` in a sorted List, or None. It halves the List at each step."
     },
     {
       "name": "scan",
@@ -16705,7 +16737,88 @@
       ],
       "module": "std.core",
       "receiver": "List[T]",
-      "documentation": ""
+      "documentation": "`initial` and every running result of `f`, as `fold` that keeps each step."
+    },
+    {
+      "name": "contains",
+      "signature": "Array[T].contains[T : Equals](value : T) : Bool",
+      "parameters": [
+        "value : T"
+      ],
+      "module": "std.core",
+      "receiver": "Array[T]",
+      "documentation": "Whether an item equals `value`."
+    },
+    {
+      "name": "insert",
+      "signature": "Array[T].insert[T](index : Int, value : T) : void",
+      "parameters": [
+        "index : Int",
+        "value : T"
+      ],
+      "module": "std.core",
+      "receiver": "Array[T]",
+      "documentation": "Puts `value` at `index` and moves the items from there one place up. An index of `length()` appends it, and one outside the Array stops the program."
+    },
+    {
+      "name": "remove",
+      "signature": "Array[T].remove[T](index : Int) : Option[T]",
+      "parameters": [
+        "index : Int"
+      ],
+      "module": "std.core",
+      "receiver": "Array[T]",
+      "documentation": "Takes out the item at `index` and returns it, or None when there is no such index. Later items move down."
+    },
+    {
+      "name": "clear",
+      "signature": "Array[T].clear[T]() : void",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "Array[T]",
+      "documentation": "Takes out every item."
+    },
+    {
+      "name": "reverse",
+      "signature": "Array[T].reverse[T]() : void",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "Array[T]",
+      "documentation": "Turns the order of the items around, in place."
+    },
+    {
+      "name": "keys",
+      "signature": "MutMap[K, V].keys[K : Copy, V]() : List[K]",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "MutMap[K, V]",
+      "documentation": "The keys, in the order of iteration."
+    },
+    {
+      "name": "values",
+      "signature": "MutMap[K, V].values[K, V : Copy]() : List[V]",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "MutMap[K, V]",
+      "documentation": "The values, in the order of iteration."
+    },
+    {
+      "name": "entries",
+      "signature": "MutMap[K, V].entries[K : Copy, V : Copy]() : List[(K, V)]",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "MutMap[K, V]",
+      "documentation": "The pairs of key and value, in the order of iteration."
+    },
+    {
+      "name": "remove",
+      "signature": "SortedSet[T].remove[T : Comparable + Copy](value : T) : SortedSet[T]",
+      "parameters": [
+        "value : T"
+      ],
+      "module": "std.core",
+      "receiver": "SortedSet[T]",
+      "documentation": "A new sorted set without `value`."
     },
     {
       "name": "map",
@@ -16715,7 +16828,7 @@
       ],
       "module": "std.core",
       "receiver": "Option[T]",
-      "documentation": ""
+      "documentation": "`Some(f(value))` for a value, and None for None."
     },
     {
       "name": "flatMap",
@@ -16725,7 +16838,7 @@
       ],
       "module": "std.core",
       "receiver": "Option[T]",
-      "documentation": ""
+      "documentation": "What `f` returns for a value, and None for None."
     },
     {
       "name": "filter",
@@ -16735,7 +16848,7 @@
       ],
       "module": "std.core",
       "receiver": "Option[T]",
-      "documentation": ""
+      "documentation": "The Option itself when its value passes `test`, and None otherwise."
     },
     {
       "name": "unwrapOr",
@@ -16745,7 +16858,7 @@
       ],
       "module": "std.core",
       "receiver": "Option[T]",
-      "documentation": ""
+      "documentation": "The value, or `fallback` for None. `option ?? fallback` says the same."
     },
     {
       "name": "unwrapOrElse",
@@ -16755,7 +16868,7 @@
       ],
       "module": "std.core",
       "receiver": "Option[T]",
-      "documentation": ""
+      "documentation": "The value, or what `fallback()` returns for None. It runs only for None."
     },
     {
       "name": "orElse",
@@ -16765,7 +16878,7 @@
       ],
       "module": "std.core",
       "receiver": "Option[T]",
-      "documentation": ""
+      "documentation": "The Option itself when it has a value, and `other` for None."
     },
     {
       "name": "okOr",
@@ -16775,7 +16888,7 @@
       ],
       "module": "std.core",
       "receiver": "Option[T]",
-      "documentation": ""
+      "documentation": "The value, or an Error with `message` for None."
     },
     {
       "name": "keys",
@@ -16783,7 +16896,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Map[K, V]",
-      "documentation": ""
+      "documentation": "The keys, in the order of iteration."
     },
     {
       "name": "values",
@@ -16791,7 +16904,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Map[K, V]",
-      "documentation": ""
+      "documentation": "The values, in the order of iteration."
     },
     {
       "name": "entries",
@@ -16799,7 +16912,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "Map[K, V]",
-      "documentation": ""
+      "documentation": "The pairs of key and value, in the order of iteration."
     },
     {
       "name": "keep",
@@ -16809,7 +16922,7 @@
       ],
       "module": "std.core",
       "receiver": "Map[K, V]",
-      "documentation": ""
+      "documentation": "A new map with the entries whose key and value pass `test`."
     },
     {
       "name": "mapValues",
@@ -16819,7 +16932,7 @@
       ],
       "module": "std.core",
       "receiver": "Map[K, V]",
-      "documentation": ""
+      "documentation": "A new map with the same keys, and `f` of each value."
     },
     {
       "name": "merge",
@@ -16829,7 +16942,7 @@
       ],
       "module": "std.core",
       "receiver": "Map[K, V]",
-      "documentation": ""
+      "documentation": "A new map with the entries of both. For a key in both, the value of `other` stays."
     },
     {
       "name": "union",
@@ -16839,7 +16952,7 @@
       ],
       "module": "std.core",
       "receiver": "Set[T]",
-      "documentation": ""
+      "documentation": "A new set with the values of both sets."
     },
     {
       "name": "intersection",
@@ -16849,7 +16962,7 @@
       ],
       "module": "std.core",
       "receiver": "Set[T]",
-      "documentation": ""
+      "documentation": "A new set with the values that are in both sets."
     },
     {
       "name": "difference",
@@ -16859,7 +16972,7 @@
       ],
       "module": "std.core",
       "receiver": "Set[T]",
-      "documentation": ""
+      "documentation": "A new set with the values of this set that are not in `other`."
     },
     {
       "name": "isSubset",
@@ -16869,7 +16982,7 @@
       ],
       "module": "std.core",
       "receiver": "Set[T]",
-      "documentation": ""
+      "documentation": "Whether `other` has every value of this set."
     },
     {
       "name": "isProperSubset",
@@ -16879,7 +16992,7 @@
       ],
       "module": "std.core",
       "receiver": "Set[T]",
-      "documentation": ""
+      "documentation": "Whether `other` has every value of this set, and more."
     },
     {
       "name": "isDisjoint",
@@ -16889,7 +17002,7 @@
       ],
       "module": "std.core",
       "receiver": "Set[T]",
-      "documentation": ""
+      "documentation": "Whether the two sets have no value in common."
     },
     {
       "name": "items",
@@ -16913,7 +17026,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "String",
-      "documentation": ""
+      "documentation": "The characters, one Unicode code point at a time."
     },
     {
       "name": "graphemes",
@@ -16921,7 +17034,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "String",
-      "documentation": ""
+      "documentation": "The characters as a reader sees them: an emoji or an accented letter is one item."
     },
     {
       "name": "graphemeLength",
@@ -16929,7 +17042,7 @@
       "parameters": [],
       "module": "std.core",
       "receiver": "String",
-      "documentation": ""
+      "documentation": "How many characters a reader sees."
     },
     {
       "name": "TextCursor",

@@ -2784,7 +2784,7 @@
       "parameters": [
         "milliseconds : double"
       ],
-      "documentation": "",
+      "documentation": "Build a duration from milliseconds.",
       "module": "std.units"
     },
     {
@@ -2793,7 +2793,7 @@
       "parameters": [
         "value : double"
       ],
-      "documentation": "",
+      "documentation": "Build an angle from degrees.",
       "module": "std.units"
     },
     {
@@ -2802,7 +2802,7 @@
       "parameters": [
         "value : double"
       ],
-      "documentation": "",
+      "documentation": "Build an angle from radians.",
       "module": "std.units"
     },
     {
@@ -2923,7 +2923,7 @@
         "s : Real -> Prop",
         "b : Real"
       ],
-      "documentation": "",
+      "documentation": "Whether b is at least every member of the set.",
       "module": "std.real"
     },
     {
@@ -2933,7 +2933,7 @@
         "s : Real -> Prop",
         "b : Real"
       ],
-      "documentation": "",
+      "documentation": "Whether b is the least number that is at least every member of the set.",
       "module": "std.real"
     },
     {
@@ -2942,7 +2942,7 @@
       "parameters": [
         "k : Nat"
       ],
-      "documentation": "",
+      "documentation": "One term of the series for `π`.",
       "module": "std.real"
     },
     {
@@ -2951,7 +2951,7 @@
       "parameters": [
         "n : Nat"
       ],
-      "documentation": "",
+      "documentation": "The sum of the first `n` terms of the series for `π`.",
       "module": "std.real"
     },
     {
@@ -2960,7 +2960,7 @@
       "parameters": [
         "b : Real"
       ],
-      "documentation": "",
+      "documentation": "Whether `b` is the least number that no sum of the series passes.",
       "module": "std.real"
     },
     {
@@ -2998,7 +2998,7 @@
       "parameters": [
         "x : T"
       ],
-      "documentation": "",
+      "documentation": "The square root in any type of numbers.",
       "module": "std.algebra"
     },
     {
@@ -3036,7 +3036,7 @@
       "parameters": [
         "name : String"
       ],
-      "documentation": "",
+      "documentation": "An expression for the variable `name`.",
       "module": "std.math.symbolic"
     },
     {
@@ -3045,7 +3045,7 @@
       "parameters": [
         "value : double"
       ],
-      "documentation": "",
+      "documentation": "An expression for a literal number.",
       "module": "std.math.symbolic"
     },
     {
@@ -3054,7 +3054,7 @@
       "parameters": [
         "expr : Expr"
       ],
-      "documentation": "",
+      "documentation": "The sine of `expr`.",
       "module": "std.math.symbolic"
     },
     {
@@ -3063,7 +3063,7 @@
       "parameters": [
         "expr : Expr"
       ],
-      "documentation": "",
+      "documentation": "The cosine of `expr`.",
       "module": "std.math.symbolic"
     },
     {
@@ -3072,7 +3072,7 @@
       "parameters": [
         "expr : Expr"
       ],
-      "documentation": "",
+      "documentation": "$e^{expr}$.",
       "module": "std.math.symbolic"
     },
     {
@@ -3081,7 +3081,7 @@
       "parameters": [
         "expr : Expr"
       ],
-      "documentation": "",
+      "documentation": "The natural logarithm of `expr`.",
       "module": "std.math.symbolic"
     },
     {
@@ -3090,7 +3090,7 @@
       "parameters": [
         "expr : Expr"
       ],
-      "documentation": "",
+      "documentation": "The square root of `expr`.",
       "module": "std.math.symbolic"
     },
     {
@@ -3100,7 +3100,7 @@
         "expr : Expr",
         "exponent : double"
       ],
-      "documentation": "",
+      "documentation": "`expr` raised to a constant exponent.",
       "module": "std.math.symbolic"
     },
     {
@@ -3110,7 +3110,7 @@
         "expr : Expr",
         "name : String"
       ],
-      "documentation": "",
+      "documentation": "The derivative of `expr` with respect to the variable `name`. The result is a raw tree: it repeats factors and keeps zeros. Pass it through `simplify` when the derivative should read like a formula.",
       "module": "std.math.symbolic"
     },
     {
@@ -3119,7 +3119,7 @@
       "parameters": [
         "expr : Expr"
       ],
-      "documentation": "",
+      "documentation": "Rewrites `expr` to a smaller tree with the rules listed below. The result is a fixed point: simplifying it again returns it unchanged. The rules are finite on purpose. Constant subexpressions fold; adding zero, subtracting zero or the same expression, multiplying by zero or one, dividing by one or by the same expression, raising to zero or one, and a double negation all collapse. Products flatten to a numeric coefficient and repeated factors become powers; sums flatten and terms with the same body add their coefficients. Nothing else happens: there is no factoring, no polynomial division and no trigonometric identity.",
       "module": "std.math.symbolic"
     },
     {
@@ -3129,7 +3129,7 @@
         "expr : Expr",
         "bindings : Map[String, double]"
       ],
-      "documentation": "",
+      "documentation": "The value of `expr` when each variable takes its value from `bindings`. A missing name is an `Error`. A division by zero, a negative square root and any other undefined point follow `double` arithmetic: the result is an infinity or a NaN, not an error.",
       "module": "std.math.symbolic"
     },
     {
@@ -3140,7 +3140,7 @@
         "name : String",
         "value : double"
       ],
-      "documentation": "",
+      "documentation": "The value of `expr` when `name` is `value`; every other variable is unbound.",
       "module": "std.math.symbolic"
     },
     {
@@ -3150,7 +3150,7 @@
         "f : (Dual) -> Dual",
         "x : double"
       ],
-      "documentation": "",
+      "documentation": "The derivative of `f` at `x`.",
       "module": "std.math.dual"
     },
     {
@@ -3160,7 +3160,7 @@
         "f : (List[Dual]) -> Dual",
         "xs : List[double]"
       ],
-      "documentation": "",
+      "documentation": "The gradient of `f` at `xs`, one partial derivative per input.",
       "module": "std.math.dual"
     },
     {
@@ -3170,7 +3170,7 @@
         "f : (List[Dual]) -> List[Dual]",
         "xs : List[double]"
       ],
-      "documentation": "",
+      "documentation": "The Jacobian of `f` at `xs`: one row per output, one column per input.",
       "module": "std.math.dual"
     },
     {
@@ -8565,7 +8565,7 @@
         "parameters": [
           "n : Int"
         ],
-        "documentation": "",
+        "documentation": "The fraction with a whole number on top and 1 below.",
         "module": "std.rat"
       }
     ],
@@ -8577,7 +8577,7 @@
         "parameters": [
           "n : Int"
         ],
-        "documentation": "",
+        "documentation": "The real number of a whole one.",
         "module": "std.real"
       },
       {
@@ -8587,7 +8587,7 @@
         "parameters": [
           "x : Rat"
         ],
-        "documentation": "",
+        "documentation": "The same number as a fraction.",
         "module": "std.real"
       },
       {
@@ -8595,7 +8595,7 @@
         "receiver": "",
         "signature": "Real.pi() : Real",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The circle constant: the least number that no sum of `8/(1*3) + 8/(5*7) + 8/(9*11) + ...` passes.",
         "module": "std.real"
       }
     ],
@@ -9575,7 +9575,7 @@
         "parameters": [
           "n : Int"
         ],
-        "documentation": "",
+        "documentation": "The first `n` items, or all of them when there are fewer.",
         "module": "std.core"
       },
       {
@@ -9585,7 +9585,7 @@
         "parameters": [
           "n : Int"
         ],
-        "documentation": "",
+        "documentation": "The items after the first `n`.",
         "module": "std.core"
       },
       {
@@ -9595,7 +9595,7 @@
         "parameters": [
           "test : T -> Bool"
         ],
-        "documentation": "",
+        "documentation": "The items before the first one that fails `test`.",
         "module": "std.core"
       },
       {
@@ -9605,7 +9605,7 @@
         "parameters": [
           "test : T -> Bool"
         ],
-        "documentation": "",
+        "documentation": "The items from the first one that fails `test`.",
         "module": "std.core"
       },
       {
@@ -9615,7 +9615,7 @@
         "parameters": [
           "test : T -> Bool"
         ],
-        "documentation": "",
+        "documentation": "The first item that passes `test`, or None.",
         "module": "std.core"
       },
       {
@@ -9625,7 +9625,7 @@
         "parameters": [
           "test : T -> Bool"
         ],
-        "documentation": "",
+        "documentation": "The position of the first item that passes `test`, or None.",
         "module": "std.core"
       },
       {
@@ -9635,7 +9635,7 @@
         "parameters": [
           "test : T -> Bool"
         ],
-        "documentation": "",
+        "documentation": "How many items pass `test`.",
         "module": "std.core"
       },
       {
@@ -9645,7 +9645,7 @@
         "parameters": [
           "test : T -> Bool"
         ],
-        "documentation": "",
+        "documentation": "The items that pass `test`, and those that do not, each in order.",
         "module": "std.core"
       },
       {
@@ -9655,7 +9655,7 @@
         "parameters": [
           "f : T -> List[U]"
         ],
-        "documentation": "",
+        "documentation": "The items of every List that `f` returns, one after the other.",
         "module": "std.core"
       },
       {
@@ -9663,7 +9663,7 @@
         "receiver": "List[T]",
         "signature": "List[T].distinct[T : Equals]() : List[T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The items without repeats. The first of each stays in its place.",
         "module": "std.core"
       },
       {
@@ -9673,7 +9673,7 @@
         "parameters": [
           "size : Int"
         ],
-        "documentation": "",
+        "documentation": "Lists of `size` items in order. The last one can be shorter.",
         "module": "std.core"
       },
       {
@@ -9683,7 +9683,7 @@
         "parameters": [
           "size : Int"
         ],
-        "documentation": "",
+        "documentation": "Every run of `size` neighbouring items.",
         "module": "std.core"
       },
       {
@@ -9693,7 +9693,7 @@
         "parameters": [
           "key : T -> K"
         ],
-        "documentation": "",
+        "documentation": "The items under the key that `key` gives each of them, in order.",
         "module": "std.core"
       },
       {
@@ -9703,7 +9703,7 @@
         "parameters": [
           "target : T"
         ],
-        "documentation": "",
+        "documentation": "The position of `target` in a sorted List, or None. It halves the List at each step.",
         "module": "std.core"
       },
       {
@@ -9714,7 +9714,7 @@
           "initial : A",
           "f : (A, T) -> A"
         ],
-        "documentation": "",
+        "documentation": "`initial` and every running result of `f`, as `fold` that keeps each step.",
         "module": "std.core"
       }
     ],
@@ -10258,7 +10258,7 @@
         "receiver": "String",
         "signature": "String.chars() : TextCursor",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The characters, one Unicode code point at a time.",
         "module": "std.core"
       },
       {
@@ -10266,7 +10266,7 @@
         "receiver": "String",
         "signature": "String.graphemes() : TextCursor",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The characters as a reader sees them: an emoji or an accented letter is one item.",
         "module": "std.core"
       },
       {
@@ -10274,7 +10274,7 @@
         "receiver": "String",
         "signature": "String.graphemeLength() : Int",
         "parameters": [],
-        "documentation": "",
+        "documentation": "How many characters a reader sees.",
         "module": "std.core"
       },
       {
@@ -10466,7 +10466,7 @@
         "receiver": "Map[K, V]",
         "signature": "Map[K, V].keys[K : Copy, V]() : List[K]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The keys, in the order of iteration.",
         "module": "std.core"
       },
       {
@@ -10474,7 +10474,7 @@
         "receiver": "Map[K, V]",
         "signature": "Map[K, V].values[K, V : Copy]() : List[V]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The values, in the order of iteration.",
         "module": "std.core"
       },
       {
@@ -10482,7 +10482,7 @@
         "receiver": "Map[K, V]",
         "signature": "Map[K, V].entries[K : Copy, V : Copy]() : List[(K, V)]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The pairs of key and value, in the order of iteration.",
         "module": "std.core"
       },
       {
@@ -10492,7 +10492,7 @@
         "parameters": [
           "test : (K, V) -> Bool"
         ],
-        "documentation": "",
+        "documentation": "A new map with the entries whose key and value pass `test`.",
         "module": "std.core"
       },
       {
@@ -10502,7 +10502,7 @@
         "parameters": [
           "f : V -> W"
         ],
-        "documentation": "",
+        "documentation": "A new map with the same keys, and `f` of each value.",
         "module": "std.core"
       },
       {
@@ -10512,7 +10512,7 @@
         "parameters": [
           "other : Map[K, V]"
         ],
-        "documentation": "",
+        "documentation": "A new map with the entries of both. For a key in both, the value of `other` stays.",
         "module": "std.core"
       }
     ],
@@ -10546,13 +10546,23 @@
         "module": ""
       },
       {
+        "name": "remove",
+        "receiver": "Set[T]",
+        "signature": "Set[T].remove(value : T) : Set[T]",
+        "parameters": [
+          "value : T"
+        ],
+        "documentation": "A new set without the value.",
+        "module": ""
+      },
+      {
         "name": "union",
         "receiver": "Set[T]",
         "signature": "Set[T].union[T : Equals + Copy](other : Set[T]) : Set[T]",
         "parameters": [
           "other : Set[T]"
         ],
-        "documentation": "",
+        "documentation": "A new set with the values of both sets.",
         "module": "std.core"
       },
       {
@@ -10562,7 +10572,7 @@
         "parameters": [
           "other : Set[T]"
         ],
-        "documentation": "",
+        "documentation": "A new set with the values that are in both sets.",
         "module": "std.core"
       },
       {
@@ -10572,7 +10582,7 @@
         "parameters": [
           "other : Set[T]"
         ],
-        "documentation": "",
+        "documentation": "A new set with the values of this set that are not in `other`.",
         "module": "std.core"
       },
       {
@@ -10582,7 +10592,7 @@
         "parameters": [
           "other : Set[T]"
         ],
-        "documentation": "",
+        "documentation": "Whether `other` has every value of this set.",
         "module": "std.core"
       },
       {
@@ -10592,7 +10602,7 @@
         "parameters": [
           "other : Set[T]"
         ],
-        "documentation": "",
+        "documentation": "Whether `other` has every value of this set, and more.",
         "module": "std.core"
       },
       {
@@ -10602,7 +10612,7 @@
         "parameters": [
           "other : Set[T]"
         ],
-        "documentation": "",
+        "documentation": "Whether the two sets have no value in common.",
         "module": "std.core"
       }
     ],
@@ -10634,6 +10644,16 @@
         ],
         "documentation": "A new sorted set with the value added.",
         "module": ""
+      },
+      {
+        "name": "remove",
+        "receiver": "SortedSet[T]",
+        "signature": "SortedSet[T].remove[T : Comparable + Copy](value : T) : SortedSet[T]",
+        "parameters": [
+          "value : T"
+        ],
+        "documentation": "A new sorted set without `value`.",
+        "module": "std.core"
       }
     ],
     "Array[T]": [
@@ -10739,6 +10759,53 @@
         ],
         "documentation": "The element at an index, or None.",
         "module": ""
+      },
+      {
+        "name": "contains",
+        "receiver": "Array[T]",
+        "signature": "Array[T].contains[T : Equals](value : T) : Bool",
+        "parameters": [
+          "value : T"
+        ],
+        "documentation": "Whether an item equals `value`.",
+        "module": "std.core"
+      },
+      {
+        "name": "insert",
+        "receiver": "Array[T]",
+        "signature": "Array[T].insert[T](index : Int, value : T) : void",
+        "parameters": [
+          "index : Int",
+          "value : T"
+        ],
+        "documentation": "Puts `value` at `index` and moves the items from there one place up. An index of `length()` appends it, and one outside the Array stops the program.",
+        "module": "std.core"
+      },
+      {
+        "name": "remove",
+        "receiver": "Array[T]",
+        "signature": "Array[T].remove[T](index : Int) : Option[T]",
+        "parameters": [
+          "index : Int"
+        ],
+        "documentation": "Takes out the item at `index` and returns it, or None when there is no such index. Later items move down.",
+        "module": "std.core"
+      },
+      {
+        "name": "clear",
+        "receiver": "Array[T]",
+        "signature": "Array[T].clear[T]() : void",
+        "parameters": [],
+        "documentation": "Takes out every item.",
+        "module": "std.core"
+      },
+      {
+        "name": "reverse",
+        "receiver": "Array[T]",
+        "signature": "Array[T].reverse[T]() : void",
+        "parameters": [],
+        "documentation": "Turns the order of the items around, in place.",
+        "module": "std.core"
       }
     ],
     "Iterable[T]": [
@@ -11434,7 +11501,7 @@
         "parameters": [
           "f : T -> U"
         ],
-        "documentation": "",
+        "documentation": "`Some(f(value))` for a value, and None for None.",
         "module": "std.core"
       },
       {
@@ -11444,7 +11511,7 @@
         "parameters": [
           "f : T -> Option[U]"
         ],
-        "documentation": "",
+        "documentation": "What `f` returns for a value, and None for None.",
         "module": "std.core"
       },
       {
@@ -11454,7 +11521,7 @@
         "parameters": [
           "test : T -> Bool"
         ],
-        "documentation": "",
+        "documentation": "The Option itself when its value passes `test`, and None otherwise.",
         "module": "std.core"
       },
       {
@@ -11464,7 +11531,7 @@
         "parameters": [
           "fallback : T"
         ],
-        "documentation": "",
+        "documentation": "The value, or `fallback` for None. `option ?? fallback` says the same.",
         "module": "std.core"
       },
       {
@@ -11474,7 +11541,7 @@
         "parameters": [
           "fallback : () -> T"
         ],
-        "documentation": "",
+        "documentation": "The value, or what `fallback()` returns for None. It runs only for None.",
         "module": "std.core"
       },
       {
@@ -11484,7 +11551,7 @@
         "parameters": [
           "other : Option[T]"
         ],
-        "documentation": "",
+        "documentation": "The Option itself when it has a value, and `other` for None.",
         "module": "std.core"
       },
       {
@@ -11494,7 +11561,7 @@
         "parameters": [
           "message : String"
         ],
-        "documentation": "",
+        "documentation": "The value, or an Error with `message` for None.",
         "module": "std.core"
       }
     ],
@@ -11530,6 +11597,44 @@
         "module": ""
       },
       {
+        "name": "get",
+        "receiver": "MutMap[K, V]",
+        "signature": "MutMap[K, V].get(key : K) : Option[V]",
+        "parameters": [
+          "key : K"
+        ],
+        "documentation": "The value for a key, or None.",
+        "module": ""
+      },
+      {
+        "name": "contains",
+        "receiver": "MutMap[K, V]",
+        "signature": "MutMap[K, V].contains(key : K) : Bool",
+        "parameters": [
+          "key : K"
+        ],
+        "documentation": "Whether the map has the key.",
+        "module": ""
+      },
+      {
+        "name": "remove",
+        "receiver": "MutMap[K, V]",
+        "signature": "MutMap[K, V].remove(key : K) : Bool",
+        "parameters": [
+          "key : K"
+        ],
+        "documentation": "Takes the entry out and returns whether the key was present.",
+        "module": ""
+      },
+      {
+        "name": "clear",
+        "receiver": "MutMap[K, V]",
+        "signature": "MutMap[K, V].clear() : void",
+        "parameters": [],
+        "documentation": "Takes out every entry.",
+        "module": ""
+      },
+      {
         "name": "update",
         "receiver": "MutMap[K, V]",
         "signature": "MutMap[K, V].update(key : K, change : (V) -> V) : Bool",
@@ -11539,6 +11644,30 @@
         ],
         "documentation": "Changes the stored value and returns whether the key was present. A number, String or record is replaced by the result of change; an object with var fields reaches change as a mut parameter and changes in place.",
         "module": ""
+      },
+      {
+        "name": "keys",
+        "receiver": "MutMap[K, V]",
+        "signature": "MutMap[K, V].keys[K : Copy, V]() : List[K]",
+        "parameters": [],
+        "documentation": "The keys, in the order of iteration.",
+        "module": "std.core"
+      },
+      {
+        "name": "values",
+        "receiver": "MutMap[K, V]",
+        "signature": "MutMap[K, V].values[K, V : Copy]() : List[V]",
+        "parameters": [],
+        "documentation": "The values, in the order of iteration.",
+        "module": "std.core"
+      },
+      {
+        "name": "entries",
+        "receiver": "MutMap[K, V]",
+        "signature": "MutMap[K, V].entries[K : Copy, V : Copy]() : List[(K, V)]",
+        "parameters": [],
+        "documentation": "The pairs of key and value, in the order of iteration.",
+        "module": "std.core"
       }
     ],
     "Stack[T]": [
@@ -11702,6 +11831,24 @@
           "value : T"
         ],
         "documentation": "Whether the mutable set contains an equal value.",
+        "module": ""
+      },
+      {
+        "name": "remove",
+        "receiver": "MutSet[T]",
+        "signature": "MutSet[T].remove(value : T) : Bool",
+        "parameters": [
+          "value : T"
+        ],
+        "documentation": "Takes the value out and returns whether it was present.",
+        "module": ""
+      },
+      {
+        "name": "clear",
+        "receiver": "MutSet[T]",
+        "signature": "MutSet[T].clear() : void",
+        "parameters": [],
+        "documentation": "Takes out every value.",
         "module": ""
       },
       {
@@ -23559,7 +23706,7 @@
         "parameters": [
           "exponent : Nat"
         ],
-        "documentation": "",
+        "documentation": "`this ** exponent`.",
         "module": "std.rat"
       },
       {
@@ -23567,7 +23714,7 @@
         "receiver": "Rat",
         "signature": "Rat.inverse() : Rat",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The fraction upside down. The inverse of 0 stops the program.",
         "module": "std.rat"
       },
       {
@@ -23585,7 +23732,7 @@
         "receiver": "Rat",
         "signature": "Rat.abs() : Rat",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The size of this number, without its sign.",
         "module": "std.rat"
       },
       {
@@ -23595,7 +23742,7 @@
         "parameters": [
           "other : Rat"
         ],
-        "documentation": "",
+        "documentation": "What `this <= other` means.",
         "module": "std.rat"
       },
       {
@@ -23603,7 +23750,7 @@
         "receiver": "Rat",
         "signature": "Rat.numerator() : BigInt",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The whole number above the line, in lowest terms. It has the sign.",
         "module": "std.rat"
       },
       {
@@ -23611,7 +23758,7 @@
         "receiver": "Rat",
         "signature": "Rat.denominator() : BigInt",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The whole number below the line, in lowest terms. It is positive.",
         "module": "std.rat"
       },
       {
@@ -23621,7 +23768,7 @@
         "parameters": [
           "other : Rat"
         ],
-        "documentation": "",
+        "documentation": "Less than 0, 0 or more than 0 as this number is less than, equal to or more than `other`.",
         "module": "std.rat"
       },
       {
@@ -23629,7 +23776,7 @@
         "receiver": "Rat",
         "signature": "Rat.toDouble() : double",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The nearest double, give or take the last bit.",
         "module": "std.rat"
       },
       {
@@ -23637,7 +23784,7 @@
         "receiver": "Rat",
         "signature": "Rat.text() : String",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The fraction as text, such as `1/3`, or `2` for a whole number.",
         "module": "std.rat"
       }
     ],
@@ -23687,7 +23834,7 @@
         "parameters": [
           "exponent : Nat"
         ],
-        "documentation": "",
+        "documentation": "`this ** exponent`.",
         "module": "std.real"
       },
       {
@@ -23695,7 +23842,7 @@
         "receiver": "Real",
         "signature": "Real.inverse() : Real",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The number that gives 1 when multiplied by this one. Nothing is known about the inverse of 0.",
         "module": "std.real"
       },
       {
@@ -23713,7 +23860,7 @@
         "receiver": "Real",
         "signature": "Real.abs() : Real",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The size of this number, without its sign.",
         "module": "std.real"
       },
       {
@@ -23721,7 +23868,7 @@
         "receiver": "Real",
         "signature": "Real.sqrt() : Real",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The number at least 0 whose square is this one. Nothing is known about the root of a negative number.",
         "module": "std.real"
       },
       {
@@ -23731,7 +23878,7 @@
         "parameters": [
           "other : Real"
         ],
-        "documentation": "",
+        "documentation": "What `this <= other` means.",
         "module": "std.real"
       }
     ],
@@ -24080,7 +24227,7 @@
         "parameters": [
           "exponent : double"
         ],
-        "documentation": "",
+        "documentation": "`this` raised to a constant exponent; the same rule as `power`.",
         "module": "std.math.dual"
       },
       {
@@ -24088,7 +24235,7 @@
         "receiver": "Dual",
         "signature": "Dual.sin() : Dual",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The sine, with derivative $\\cos(x) \\cdot x'$.",
         "module": "std.math.dual"
       },
       {
@@ -24096,7 +24243,7 @@
         "receiver": "Dual",
         "signature": "Dual.cos() : Dual",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The cosine, with derivative $-\\sin(x) \\cdot x'$.",
         "module": "std.math.dual"
       },
       {
@@ -24104,7 +24251,7 @@
         "receiver": "Dual",
         "signature": "Dual.tan() : Dual",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The tangent, with derivative $(1 + \\tan^2 x) \\cdot x'$.",
         "module": "std.math.dual"
       },
       {
@@ -24112,7 +24259,7 @@
         "receiver": "Dual",
         "signature": "Dual.exp() : Dual",
         "parameters": [],
-        "documentation": "",
+        "documentation": "$e^{x}$, with derivative $e^{x} \\cdot x'$.",
         "module": "std.math.dual"
       },
       {
@@ -24120,7 +24267,7 @@
         "receiver": "Dual",
         "signature": "Dual.log() : Dual",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The natural logarithm, with derivative $x' / x$.",
         "module": "std.math.dual"
       },
       {
@@ -24128,7 +24275,7 @@
         "receiver": "Dual",
         "signature": "Dual.sqrt() : Dual",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The square root, with derivative $x' / (2\\sqrt{x})$.",
         "module": "std.math.dual"
       },
       {
@@ -24136,7 +24283,7 @@
         "receiver": "Dual",
         "signature": "Dual.tanh() : Dual",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The hyperbolic tangent, with derivative $(1 - \\tanh^2 x) \\cdot x'$.",
         "module": "std.math.dual"
       },
       {
@@ -24144,7 +24291,7 @@
         "receiver": "Dual",
         "signature": "Dual.sigmoid() : Dual",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The logistic function $1 / (1 + e^{-x})$, with derivative $\\sigma(x)(1 - \\sigma(x)) \\cdot x'$.",
         "module": "std.math.dual"
       }
     ],
@@ -25744,7 +25891,15 @@
         "receiver": "Stack",
         "signature": "Stack.size() : Int",
         "parameters": [],
-        "documentation": "",
+        "documentation": "How many items the stack holds.",
+        "module": "std.core"
+      },
+      {
+        "name": "isEmpty",
+        "receiver": "Stack",
+        "signature": "Stack.isEmpty() : Bool",
+        "parameters": [],
+        "documentation": "Whether the stack holds no item.",
         "module": "std.core"
       },
       {
@@ -25752,7 +25907,7 @@
         "receiver": "Stack",
         "signature": "Stack.peek() : Option[&T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The item on top, or None. It stays on the stack.",
         "module": "std.core"
       },
       {
@@ -25762,7 +25917,7 @@
         "parameters": [
           "value : T"
         ],
-        "documentation": "",
+        "documentation": "Puts an item on top.",
         "module": "std.core"
       },
       {
@@ -25770,7 +25925,7 @@
         "receiver": "Stack",
         "signature": "Stack.pop() : Option[T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "Takes the item off the top, or returns None for an empty stack.",
         "module": "std.core"
       }
     ],
@@ -25780,7 +25935,15 @@
         "receiver": "Queue",
         "signature": "Queue.size() : Int",
         "parameters": [],
-        "documentation": "",
+        "documentation": "How many items wait in the queue.",
+        "module": "std.core"
+      },
+      {
+        "name": "isEmpty",
+        "receiver": "Queue",
+        "signature": "Queue.isEmpty() : Bool",
+        "parameters": [],
+        "documentation": "Whether the queue holds no item.",
         "module": "std.core"
       },
       {
@@ -25788,7 +25951,7 @@
         "receiver": "Queue",
         "signature": "Queue.first() : Option[&T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The item that `dequeue` takes next, or None. It stays in the queue.",
         "module": "std.core"
       },
       {
@@ -25798,7 +25961,7 @@
         "parameters": [
           "value : T"
         ],
-        "documentation": "",
+        "documentation": "Puts an item at the end.",
         "module": "std.core"
       },
       {
@@ -25806,7 +25969,7 @@
         "receiver": "Queue",
         "signature": "Queue.dequeue() : Option[T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "Takes the item at the front, or returns None for an empty queue.",
         "module": "std.core"
       }
     ],
@@ -25816,7 +25979,15 @@
         "receiver": "MinHeap",
         "signature": "MinHeap.size() : Int",
         "parameters": [],
-        "documentation": "",
+        "documentation": "How many items the heap holds.",
+        "module": "std.core"
+      },
+      {
+        "name": "isEmpty",
+        "receiver": "MinHeap",
+        "signature": "MinHeap.isEmpty() : Bool",
+        "parameters": [],
+        "documentation": "Whether the heap holds no item.",
         "module": "std.core"
       },
       {
@@ -25824,7 +25995,7 @@
         "receiver": "MinHeap",
         "signature": "MinHeap.peek() : Option[&T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The smallest item, or None. It stays in the heap.",
         "module": "std.core"
       },
       {
@@ -25834,7 +26005,7 @@
         "parameters": [
           "value : T"
         ],
-        "documentation": "",
+        "documentation": "Puts an item in.",
         "module": "std.core"
       },
       {
@@ -25842,7 +26013,7 @@
         "receiver": "MinHeap",
         "signature": "MinHeap.pop() : Option[T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "Takes out the smallest item, or returns None for an empty heap.",
         "module": "std.core"
       }
     ],
@@ -25852,7 +26023,15 @@
         "receiver": "MaxHeap",
         "signature": "MaxHeap.size() : Int",
         "parameters": [],
-        "documentation": "",
+        "documentation": "How many items the heap holds.",
+        "module": "std.core"
+      },
+      {
+        "name": "isEmpty",
+        "receiver": "MaxHeap",
+        "signature": "MaxHeap.isEmpty() : Bool",
+        "parameters": [],
+        "documentation": "Whether the heap holds no item.",
         "module": "std.core"
       },
       {
@@ -25860,7 +26039,7 @@
         "receiver": "MaxHeap",
         "signature": "MaxHeap.peek() : Option[&T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The largest item, or None. It stays in the heap.",
         "module": "std.core"
       },
       {
@@ -25870,7 +26049,7 @@
         "parameters": [
           "value : T"
         ],
-        "documentation": "",
+        "documentation": "Puts an item in.",
         "module": "std.core"
       },
       {
@@ -25878,7 +26057,7 @@
         "receiver": "MaxHeap",
         "signature": "MaxHeap.pop() : Option[T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "Takes out the largest item, or returns None for an empty heap.",
         "module": "std.core"
       }
     ],
@@ -25888,7 +26067,7 @@
         "receiver": "Deque",
         "signature": "Deque.size() : Int",
         "parameters": [],
-        "documentation": "",
+        "documentation": "How many items the deque holds.",
         "module": "std.core"
       },
       {
@@ -25896,7 +26075,7 @@
         "receiver": "Deque",
         "signature": "Deque.isEmpty() : Bool",
         "parameters": [],
-        "documentation": "",
+        "documentation": "Whether the deque holds no item.",
         "module": "std.core"
       },
       {
@@ -25904,7 +26083,7 @@
         "receiver": "Deque",
         "signature": "Deque.first() : Option[&T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The item at the front, or None. It stays in place.",
         "module": "std.core"
       },
       {
@@ -25912,7 +26091,7 @@
         "receiver": "Deque",
         "signature": "Deque.last() : Option[&T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The item at the end, or None. It stays in place.",
         "module": "std.core"
       },
       {
@@ -25922,7 +26101,7 @@
         "parameters": [
           "value : T"
         ],
-        "documentation": "",
+        "documentation": "Puts an item at the front.",
         "module": "std.core"
       },
       {
@@ -25932,7 +26111,7 @@
         "parameters": [
           "value : T"
         ],
-        "documentation": "",
+        "documentation": "Puts an item at the end.",
         "module": "std.core"
       },
       {
@@ -25940,7 +26119,7 @@
         "receiver": "Deque",
         "signature": "Deque.popFront() : Option[T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "Takes the item at the front, or returns None for an empty deque.",
         "module": "std.core"
       },
       {
@@ -25948,7 +26127,7 @@
         "receiver": "Deque",
         "signature": "Deque.popBack() : Option[T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "Takes the item at the end, or returns None for an empty deque.",
         "module": "std.core"
       }
     ],
@@ -25960,7 +26139,7 @@
         "parameters": [
           "item : T"
         ],
-        "documentation": "",
+        "documentation": "Counts one more of `item`.",
         "module": "std.core"
       },
       {
@@ -25970,7 +26149,7 @@
         "parameters": [
           "items : List[T]"
         ],
-        "documentation": "",
+        "documentation": "Counts every item of a List.",
         "module": "std.core"
       },
       {
@@ -25980,7 +26159,7 @@
         "parameters": [
           "item : T"
         ],
-        "documentation": "",
+        "documentation": "How often `item` was added.",
         "module": "std.core"
       },
       {
@@ -25988,7 +26167,7 @@
         "receiver": "Counter",
         "signature": "Counter.distinctCount() : Int",
         "parameters": [],
-        "documentation": "",
+        "documentation": "How many different items were added.",
         "module": "std.core"
       },
       {
@@ -25998,7 +26177,7 @@
         "parameters": [
           "n : Int"
         ],
-        "documentation": "",
+        "documentation": "The `n` most common items with their counts. Items with the same count keep the order in which they came.",
         "module": "std.core"
       }
     ],
@@ -26010,7 +26189,7 @@
         "parameters": [
           "n : Int"
         ],
-        "documentation": "",
+        "documentation": "Puts `n` in the set.",
         "module": "std.core"
       },
       {
@@ -26020,7 +26199,7 @@
         "parameters": [
           "n : Int"
         ],
-        "documentation": "",
+        "documentation": "Takes `n` out of the set.",
         "module": "std.core"
       },
       {
@@ -26030,7 +26209,7 @@
         "parameters": [
           "n : Int"
         ],
-        "documentation": "",
+        "documentation": "Whether the set has `n`.",
         "module": "std.core"
       },
       {
@@ -26038,7 +26217,7 @@
         "receiver": "BitSet",
         "signature": "BitSet.size() : Int",
         "parameters": [],
-        "documentation": "",
+        "documentation": "How many Ints the set holds.",
         "module": "std.core"
       }
     ],
@@ -26048,7 +26227,7 @@
         "receiver": "List[List[T]]",
         "signature": "List[List[T]].flatten[T]() : List[T]",
         "parameters": [],
-        "documentation": "",
+        "documentation": "The items of every inner List, one after the other.",
         "module": "std.core"
       }
     ],

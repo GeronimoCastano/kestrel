@@ -1490,6 +1490,62 @@ fn an_open_call_shows_one_popup_at_a_time() {
 }
 
 #[test]
+fn every_iterable_completes_the_methods_of_a_list() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "sequences.kes");
+    let before = concat!(
+        "class Steps { has Iterator\n    new() {}\n",
+        "    public mut function next() : Option[Int] = None }\n",
+        "class Walk { has Iterable\n    new() {}\n",
+        "    public function items() : Steps = Steps() }\n",
+        "let xs := [3, 1]\nlet s := Set(1)\nlet m := Map(\"a\" => 1)\n",
+    );
+    client.open(&uri, before);
+    for (line, own) in [
+        ("print(xs.map(n => n + 1).", "take"),
+        ("print(xs.filter(n => n > 1).so", "sorted"),
+        ("print(s.", "remove"),
+        ("print(m.", "keys"),
+        ("print(MutMap[String, Int]().", "clear"),
+        ("print(Walk().", "items"),
+    ] {
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": uri, "version": 2},
+                "contentChanges": [{"text": format!("{before}{line}")}],
+            }),
+        );
+        let response = client.request(
+            7,
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 9, "character": line.len()},
+            }),
+        );
+        let found = labels(&response);
+        for name in ["sorted", "groupBy", "map", "toList", own] {
+            let times = found.iter().filter(|label| **label == name).count();
+            assert_eq!(times, 1, "`{name}` after `{line}`: {found:?}");
+        }
+        let items = response["result"]["items"].as_array().unwrap();
+        let item = items.iter().find(|item| item["label"] == "groupBy");
+        let shown = client.request(8, "completionItem/resolve", item.unwrap().clone());
+        let text = shown["result"]["documentation"]["value"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            text.contains("The items under the key"),
+            "`{line}`: {shown}"
+        );
+    }
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn a_completion_item_brings_its_documentation_when_it_is_shown() {
     let directory = root();
     let mut client = Client::start(directory.path());
@@ -2868,6 +2924,9 @@ fn every_built_in_member_that_the_server_offers_exists() {
         ("Set", "Set(1, 2)"),
         ("SortedSet", "SortedSet(1, 2)"),
         ("Map", "Map(1 => 2)"),
+        ("MutMap", "MutMap[Int, Int]()"),
+        ("MutSet", "MutSet[Int]()"),
+        ("Iterable", "[1, 2].map(n => n)"),
     ];
     let mut wrong = vec![];
     for (class, value) in values {
@@ -2876,7 +2935,7 @@ fn every_built_in_member_that_the_server_offers_exists() {
         assert!(good.is_ok(), "{class}: {:#?}", good.diagnostics);
         for row in table[class].as_array().unwrap() {
             source.push_str(&format!(
-                "let _{0} := value.{0}\n",
+                "let _{0} := value.{0}()\n",
                 row[0].as_str().unwrap()
             ));
         }

@@ -48,6 +48,7 @@ for (const [module, file] of sources) {
     if (receiver) entry.receiver = receiver;
     else if (f.static) entry.static = f.owner;
     else entry.gated = module !== 'std.core';
+    entry.documentation = (f.documentation || '').replace(/\s+/g, ' ').trim();
     add(entry);
   }
   // An import can name a theorem, which no program calls.

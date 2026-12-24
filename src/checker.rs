@@ -29,6 +29,8 @@ pub struct Checked {
     /// Reads of copyable values that a mut borrow of their owner in the same call may
     /// change. Each takes its own reference for the call instead of being refused.
     pub(crate) retained_reads: BTreeSet<Span>,
+    /// Receivers that are read into a List before a List method runs, with their item type.
+    pub(crate) listed_receivers: BTreeMap<Span, Type>,
     /// Receiver expressions of calls to mut methods.
     pub mutated_receivers: BTreeSet<Span>,
     pub(crate) mutation_roots: BTreeMap<Span, BTreeSet<String>>,
@@ -646,6 +648,7 @@ pub(crate) fn check_in(
             static_fields: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
             retained_reads: BTreeSet::new(),
+            listed_receivers: BTreeMap::new(),
             mutated_receivers: BTreeSet::new(),
             mutation_roots: BTreeMap::new(),
             owned_returns: BTreeSet::new(),
@@ -897,6 +900,11 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
         propagated_members: checker.propagated_members,
         argument_modes: checker.argument_modes,
         retained_reads: checker.retained_reads,
+        listed_receivers: checker
+            .listed_receivers
+            .into_iter()
+            .map(|(span, item)| (span, checker.inference.resolve(&item)))
+            .collect(),
         mutated_receivers: checker.mutated_receivers,
         mutation_roots: checker.mutation_roots,
         owned_returns: BTreeSet::new(),
@@ -1329,6 +1337,7 @@ struct Checker<'a> {
     /// How many claims surround the expression here.
     claiming: usize,
     retained_reads: BTreeSet<Span>,
+    listed_receivers: BTreeMap<Span, Type>,
     mutated_receivers: BTreeSet<Span>,
     mutation_roots: BTreeMap<Span, BTreeSet<String>>,
     place_aliases: BTreeMap<(usize, String), BTreeSet<String>>,
@@ -1590,6 +1599,7 @@ impl<'a> Checker<'a> {
             local_references: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
             retained_reads: BTreeSet::new(),
+            listed_receivers: BTreeMap::new(),
             mutated_receivers: BTreeSet::new(),
             mutation_roots: BTreeMap::new(),
             place_aliases: BTreeMap::new(),
@@ -2436,7 +2446,11 @@ impl<'a> Checker<'a> {
                 self.require_mutable_receiver(node, &callable.children[0]);
                 self.mutated_receivers.insert(callable.children[0].span);
             }
-            if let Some(place) = self.resolved_place(&callable.children[0]) {
+            // A method of an extend block takes the receiver as its first argument, which counts below.
+            let passed = arguments
+                .first()
+                .is_some_and(|(_, _, first, _)| first.span == callable.children[0].span);
+            if !passed && let Some(place) = self.resolved_place(&callable.children[0]) {
                 let copies = !function.receiver_mutates
                     && function
                         .receiver
@@ -15479,27 +15493,8 @@ impl Checker<'_> {
             {
                 self.require_mutable_receiver(node, &node.children[0]);
             }
-            let mut ty = self.bind_receiver(ty, &dispatch_receiver);
-            let owner = base_name(&receiver).unwrap_or("protocol");
-            // A record update names the builtin that lowers it; every other builtin member
-            // reaches the core under its owner and member name.
-            let callable = match &ty {
-                Type::Function(function) => function
-                    .callable
-                    .clone()
-                    .unwrap_or_else(|| Callable::Builtin(format!("std.core.{owner}.{name}"))),
-                _ => Callable::Builtin(format!("std.core.{owner}.{name}")),
-            };
-            match &mut ty {
-                Type::Function(function) => function.callable = Some(callable),
-                Type::Overloaded(functions) => {
-                    for function in functions {
-                        function.callable = Some(callable.clone());
-                    }
-                }
-                _ => {}
-            }
-            return ty;
+            let ty = self.bind_receiver(ty, &dispatch_receiver);
+            return builtin_callable(ty, base_name(&receiver).unwrap_or("protocol"), &name);
         }
         if let Some(base) = base_name(&receiver)
             .map(str::to_owned)
@@ -15511,6 +15506,9 @@ impl Checker<'_> {
                 .cloned()
         {
             return self.extension_member(node, &receiver, symbol.ty);
+        }
+        if let Some(ty) = self.listed_member(node, &receiver, &name) {
+            return ty;
         }
         if receiver != Type::Invalid {
             let hint = match name.as_str() {
@@ -15527,7 +15525,7 @@ impl Checker<'_> {
                 "substring" if base_name(&receiver) == Some("String") => {
                     "Write `text.slice(start, end)` or `text[start:end]`."
                 }
-                _ => "Check the member name and the receiver's declared traits.",
+                _ => &self.member_hint(&receiver, &name),
             };
             self.error(
                 node,
@@ -15537,6 +15535,100 @@ impl Checker<'_> {
             );
         }
         Type::Invalid
+    }
+
+    /// A List method on another Iterable, as in `xs.map(f).sorted()`. `take`, `takeWhile`,
+    /// `find`, `findIndex` and `contains` read the items one by one and stop early, and `length`
+    /// and `count` keep none. The other methods read all items into a List first, as `toList`
+    /// does.
+    fn listed_member(&mut self, node: &Node, receiver: &Type, name: &str) -> Option<Type> {
+        // The characters of a String are asked for by name, as in `text.chars().take(3)`.
+        if self.direct_callee != Some(node.span)
+            || node.children.len() != 2
+            || matches!(base_name(receiver), Some("List" | "String" | "Option"))
+        {
+            return None;
+        }
+        let instance = self.trait_instance(receiver, "Iterable", &[], &mut BTreeSet::new())?;
+        let (_, _, Some(bindings)) = trait_parts(&instance)? else {
+            return None;
+        };
+        let element = bindings.get("Item")?.clone();
+        let traversal = self.traversal(receiver, bindings);
+        let list = Type::applied("List", vec![element.clone()]);
+        let reads = |ty: &mut Type| {
+            let read = |function: &mut FunctionType| {
+                function.effects |= traversal.effects;
+                function.receiver_mutates |= traversal.mutates;
+            };
+            match ty {
+                Type::Function(function) => read(function),
+                Type::Overloaded(functions) => functions.iter_mut().for_each(read),
+                _ => {}
+            }
+        };
+        let extension = self
+            .environment
+            .values
+            .get(&format!("List.{name}"))
+            .map(|symbol| symbol.ty.clone());
+        if matches!(name, "take" | "takeWhile" | "find" | "findIndex" | "count") {
+            let Type::Function(mut function) = self.inference.instantiate(&extension?) else {
+                return None;
+            };
+            let first = function.parameters.remove(0);
+            self.constrain_argument(&first.ty, &list, &mut vec![]);
+            function.callable = None;
+            let mut ty = self.bind_receiver(Type::Function(function), receiver);
+            reads(&mut ty);
+            return Some(builtin_callable(ty, "Iterable", name));
+        }
+        if let Some(ty) = self.builtin_member(&list, name) {
+            let mut ty = self.bind_receiver(ty, receiver);
+            reads(&mut ty);
+            if matches!(name, "contains" | "length") {
+                return Some(builtin_callable(ty, "Iterable", name));
+            }
+            self.listed_receivers.insert(node.children[0].span, element);
+            return Some(builtin_callable(ty, "List", name));
+        }
+        let mut full = extension?;
+        reads(&mut full);
+        self.listed_receivers.insert(node.children[0].span, element);
+        Some(self.extension_member(node, &list, full))
+    }
+
+    /// What to write instead of a member that the receiver does not have: the Kestrel word for a
+    /// name from another language, or the nearest name that the receiver has.
+    fn member_hint(&self, receiver: &Type, name: &str) -> String {
+        // Every other Iterable has the methods of a List too.
+        let base = match receiver {
+            Type::Lazy(..) => "Iterable",
+            _ => base_name(receiver).unwrap_or_default(),
+        };
+        let mut known: Vec<&str> = crate::hover::builtin_members(base)
+            .iter()
+            .map(|row| row[0].as_str())
+            .collect();
+        if let Some(definition) = self.environment.definitions.get(base) {
+            known.extend(definition.fields.keys().map(String::as_str));
+            known.extend(definition.methods.keys().map(String::as_str));
+        }
+        let prefix = format!("{base}.");
+        known.extend(
+            self.environment
+                .values
+                .range(prefix.clone()..)
+                .map_while(|(id, _)| id.strip_prefix(&prefix)),
+        );
+        known.retain(|member| !member.contains(['.', '$']) && !member.starts_with("__"));
+        if let Some(word) = familiar_member(base, name, &known) {
+            return word;
+        }
+        match closest_name(name, known.into_iter()) {
+            Some(near) => format!("Did you mean `{near}`?"),
+            None => "Check the member name and the receiver's declared traits.".into(),
+        }
     }
 
     /// `xs.take(2)` where `take` comes from `extend List`: the member's type leaves out the
@@ -16602,6 +16694,34 @@ impl Checker<'_> {
                 return Some(Type::Function(signature));
             }
         }
+        // clear() empties a mutable map or set.
+        if name == "clear"
+            && (ty == "MutMap" && args.len() == 2 || ty == "MutSet" && args.len() == 1)
+        {
+            let Type::Function(mut signature) = Type::function(vec![], Type::named("void")) else {
+                unreachable!()
+            };
+            signature.receiver_mutates = true;
+            return Some(Type::Function(signature));
+        }
+        // remove(value): a Set gives a new Set without the value; a MutSet drops it and tells
+        // whether it was there, as MutMap.remove does.
+        if name == "remove" && matches!(ty.as_str(), "Set" | "MutSet") && args.len() == 1 {
+            let result = if ty == "Set" {
+                receiver.clone()
+            } else {
+                Type::named("Bool")
+            };
+            let Type::Function(mut signature) = Type::function(vec![args[0].clone()], result)
+            else {
+                unreachable!()
+            };
+            signature.receiver_mutates = ty == "MutSet";
+            signature
+                .requirements
+                .push((args[0].clone(), Type::named("Equals")));
+            return Some(Type::Function(signature));
+        }
         if ty == "MutSet" && args.len() == 1 {
             if name == "add" {
                 let Type::Function(mut signature) =
@@ -16996,6 +17116,84 @@ fn parameter_hint<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> Strin
         Some(near) => format!("Did you mean `{near}`?"),
         None => "Check the parameter name or remove the argument name.".into(),
     }
+}
+
+/// Names the builtin that lowers a member. A record update brings its own name; every other
+/// builtin member reaches the core under its owner and member name.
+fn builtin_callable(mut ty: Type, owner: &str, name: &str) -> Type {
+    let named = Callable::Builtin(format!("std.core.{owner}.{name}"));
+    match &mut ty {
+        Type::Function(function) => {
+            function.callable.get_or_insert(named);
+        }
+        Type::Overloaded(functions) => {
+            for function in functions {
+                function.callable = Some(named.clone());
+            }
+        }
+        _ => {}
+    }
+    ty
+}
+
+/// The Kestrel word for a member name from another language, when the receiver has that word.
+fn familiar_member(base: &str, name: &str, known: &[&str]) -> Option<String> {
+    let written = match (base, name) {
+        ("String", "repeat") => "Write `text * 3`.",
+        ("String", "toInt" | "toInteger" | "parse") => "Write `parseInt(text)`.",
+        ("String", "toDouble" | "toFloat") => "Write `parseDouble(text)`.",
+        ("List" | "Array", "forEach" | "each") => "Write `for (x in xs) { ... }`.",
+        ("List" | "Array", "set") => "An Array changes with `xs[i] = value`. A List never changes.",
+        ("Option", "unwrap" | "expect" | "getOrThrow") => {
+            "Give a value for None with `o ?? fallback`, or handle both cases with `match`."
+        }
+        _ => "",
+    };
+    if !written.is_empty() {
+        return Some(written.into());
+    }
+    let words: &[&str] = match name {
+        "len" | "size" | "count" | "length" => &["length", "size"],
+        "push" | "add" | "push_back" | "pushBack" | "append" => &["append", "add", "push"],
+        "indexOf" => &["index", "find"],
+        "includes" | "has" | "containsKey" | "contains_key" | "hasKey" => &["contains"],
+        "reduce" | "foldl" | "foldLeft" | "inject" => &["fold"],
+        "some" | "exists" => &["any"],
+        "every" => &["all"],
+        "sort" | "sortBy" | "sortedBy" => &["sorted", "sort"],
+        "reverse" => &["reversed", "reverse"],
+        "toUpperCase" | "uppercase" | "to_uppercase" => &["toUpper"],
+        "toLowerCase" | "lowercase" | "to_lowercase" => &["toLower"],
+        "trimStart" | "trimLeft" => &["lstrip"],
+        "trimEnd" | "trimRight" => &["rstrip"],
+        "charAt" | "elementAt" | "nth" => &["get"],
+        "isDigit" => &["isdigit"],
+        "isAlpha" | "isLetter" => &["isalpha"],
+        "isAlphanumeric" | "isAlnum" => &["isalnum"],
+        "isWhitespace" | "isSpace" | "isBlank" => &["isspace"],
+        "substr" | "substring" | "sublist" | "subList" => &["slice"],
+        "toString" | "str" | "to_string" => &["text"],
+        "delete" | "erase" | "discard" => &["remove"],
+        "removeAt" => &["remove"],
+        "set" | "insert" => &["put", "add"],
+        "head" | "front" => &["first"],
+        "back" => &["last"],
+        "associateBy" => &["groupBy"],
+        "distinctBy" | "unique" | "uniq" => &["distinct"],
+        "items" | "entrySet" => &["entries"],
+        "keySet" => &["keys"],
+        "joinToString" => &["join"],
+        "map_values" => &["mapValues"],
+        "getOrElse" | "getOrDefault" | "orElse" | "unwrap_or" | "getOr" => &["unwrapOr", "get"],
+        "tryGet" => &["get"],
+        "ceiling" => &["ceil"],
+        "truncate" => &["trunc"],
+        _ => &[],
+    };
+    words
+        .iter()
+        .find(|word| **word != name && known.contains(word))
+        .map(|word| format!("Did you mean `{word}`?"))
 }
 
 /// The known name a misspelled one most likely stands for: one typing mistake away, then one it

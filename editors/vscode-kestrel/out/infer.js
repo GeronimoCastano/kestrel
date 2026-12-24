@@ -343,7 +343,7 @@ function substitute(type, bindings) {
 
 const MAX_DEPTH = 24;
 const NUMERIC = ['Int', 'double', 'BigInt'];
-const ITERABLE_TYPES = ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Lazy'];
+const ITERABLE_TYPES = ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Lazy', 'Map', 'MutMap'];
 const NAMED_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*\s*=(?![=>])\s*/;
 const OPERATOR_TOKENS = ['..=', '..', '??', '|>', '||', '&&', '<<', '>>', '==', '!=', '<=', '>=', '**', '=>', '->', '<', '>', '+', '-', '*', '/', '%', '@', '|', '^', '&'];
 // Lowest precedence first. `pick` chooses the split point: left-associative operators split at the last one.
@@ -423,8 +423,8 @@ function typeChain(type, model) {
 // `Iterable[T]` methods apply to every collection and lazy sequence, with its element bound to T.
 function matchReceiver(actual, formal) {
   if (baseName(formal) === 'Iterable') {
-    const args = typeArguments(actual);
-    return ITERABLE_TYPES.includes(baseName(actual)) && args.length === 1 ? { T: args[0] } : null;
+    const element = elementType(actual);
+    return element ? { T: element } : null;
   }
   return receiverBindings(actual, formal);
 }
@@ -943,7 +943,11 @@ function bindArguments(entry, initial, args, model, scope, depth) {
       inner.set(lambda.name, input);
       const body = infer(lambda.body, model, inner, depth + 1);
       const output = declared.slice(arrow + 2).trim();
-      if (body && /^[A-Z]$/.test(output) && !(output in bindings)) bindings[output] = body;
+      // `U`, or a type that holds it, as the `List[U]` that flatMap reads.
+      const read = /^[A-Z]$/.test(output) ? { [output]: body } : receiverBindings(body, output);
+      for (const [key, value] of Object.entries((body && read) || {})) {
+        if (!(key in bindings)) bindings[key] = value;
+      }
       return;
     }
     if (/^[A-Z]$/.test(declared) && !(declared in bindings)) {
@@ -1261,7 +1265,8 @@ function methodResult(receiver, name, args, model, scope, depth, raw = args) {
     const values = matchReceiver(actual, entry.receiver);
     return finish(entry, bindArguments(entry, values, args, model, scope, depth));
   }
-  return '';
+  const list = name === 'items' ? '' : listView(receiver, model);
+  return list ? methodResult(list, name, args, model, scope, depth, raw) : '';
 }
 
 // The traits of a type parameter `M` travel with the names in scope as `[M]`, which no
@@ -1429,7 +1434,8 @@ function explicitConstructorResult(callee, model) {
   if (!match) return '';
   const name = match[1];
   const declared = model.classes.find(type => type.name === name);
-  const builtin = builtins.named(name).some(item => !item.receiver && !item.static && item.signature.startsWith(`${name}[`));
+  const builtin = builtins.named(name).some(item => !item.receiver && !item.static && item.signature.startsWith(`${name}[`))
+    || builtins.methods().some(item => item.receiver.startsWith(`${name}[`));
   if (!declared && !builtin) return '';
   return `${name}[${splitTopLevel(match[2]).map(part => part.trim()).join(', ')}]`;
 }
@@ -1596,6 +1602,12 @@ function callSignature(callee, raw, model, scope, depth) {
     supplied
   );
   if (entry) return { name, params: entryParameters(entry.parameters), result: resultOf(entry), entry };
+  const list = listView(receiver, model);
+  const shared = list && chooseCallEntry(
+    builtins.methods().filter(item => item.name === name && matchReceiver(list, item.receiver)),
+    supplied
+  );
+  if (shared) return { name, params: entryParameters(shared.parameters), result: resultOf(shared), entry: shared };
   return null;
 }
 
@@ -1911,10 +1923,18 @@ function loopBindings(text, clean) {
   return found;
 }
 
-// The element type of an iterable such as List[Int], Array[Int] or Lazy[Int].
+// The element type of an iterable such as List[Int], Array[Int] or Lazy[Int]. A map gives pairs.
 function elementType(type) {
   const args = typeArguments(type || '');
-  return ITERABLE_TYPES.includes(baseName(type)) && args.length === 1 ? args[0] : '';
+  if (!ITERABLE_TYPES.includes(baseName(type))) return '';
+  return args.length === 2 ? `(${args.map(arg => arg.trim()).join(', ')})` : args.length === 1 ? args[0] : '';
+}
+
+// The List whose methods an Iterable has beside its own, as in `xs.map(f).sorted()`.
+function listView(type, model) {
+  if (!type || ['List', 'Option', 'String'].includes(baseName(type))) return '';
+  const element = elementType(type) || cursorType(type, model);
+  return element ? `List[${element}]` : '';
 }
 
 // The element type of a type of the program or of a library that has Iterable: what the

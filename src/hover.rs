@@ -389,7 +389,10 @@ pub fn members_of_type(
     source: &SourceFile,
     ty: &Type,
 ) -> Option<(String, Vec<Member>)> {
-    let class = named_class(ty)?;
+    let class = match ty {
+        Type::Lazy(..) => "Iterable".to_owned(),
+        _ => named_class(ty)?,
+    };
     let members = instance_members(checked, source, &class);
     Some((class, members))
 }
@@ -478,9 +481,20 @@ fn instance_members(checked: &Checked, source: &SourceFile, class: &str) -> Vec<
             },
         });
     }
-    // A class of the same name that a file declares has only its own members.
-    let own = definition.is_none_or(|definition| definition.file.starts_with('<'));
-    for [name, text, _] in builtin_members(class).iter().filter(|_| own) {
+    // A class of the same name that a file declares has only its own members, and those of every
+    // Iterable when it is one.
+    let walks = |ty: &Type| matches!(ty, Type::Named(name, _) if name == "Iterable");
+    let shared = match definition {
+        Some(definition) if !definition.file.starts_with('<') => {
+            if definition.traits.iter().any(walks) {
+                builtin_members("Iterable")
+            } else {
+                &[]
+            }
+        }
+        _ => builtin_members(class),
+    };
+    for [name, text, _] in shared {
         if members.iter().all(|member| member.name != *name) {
             members.push(Member {
                 name: name.clone(),

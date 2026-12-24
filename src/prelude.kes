@@ -12,6 +12,7 @@ public trait MutableIndexable[Key, Item] {
     public mut function setAt(key : Key, value : Item) : void
 }
 
+/// A pile of items: the last one in is the first one out.
 public class Stack[T] {
     private var items : Array[T]
 
@@ -19,21 +20,27 @@ public class Stack[T] {
         this.items = Array.empty()
     }
 
+    /// How many items the stack holds.
     public function size() : Int = this.items.length()
 
+    /// Whether the stack holds no item.
+    public function isEmpty() : Bool = this.items.length() == 0
+
+    /// The item on top, or None. It stays on the stack.
     public function peek() : Option[&T] = this.items.get(this.items.length() - 1)
 
+    /// Puts an item on top.
     public mut function push(move value : T) : void {
         this.items.append(value)
     }
 
+    /// Takes the item off the top, or returns None for an empty stack.
     public mut function pop() : Option[T] {
         return this.items.pop()
     }
 }
 
-// First in, first out. A Deque holds the items, so enqueue and dequeue each take
-// amortized O(1) time.
+/// A line of items: the first one in is the first one out. Each step takes constant time.
 public class Queue[T] {
     private var items : Deque[T]
 
@@ -41,17 +48,25 @@ public class Queue[T] {
         this.items = Deque()
     }
 
+    /// How many items wait in the queue.
     public function size() : Int = this.items.size()
 
+    /// Whether the queue holds no item.
+    public function isEmpty() : Bool = this.items.isEmpty()
+
+    /// The item that `dequeue` takes next, or None. It stays in the queue.
     public function first() : Option[&T] = this.items.first()
 
+    /// Puts an item at the end.
     public mut function enqueue(move value : T) : void {
         this.items.pushBack(value)
     }
 
+    /// Takes the item at the front, or returns None for an empty queue.
     public mut function dequeue() : Option[T] = this.items.popFront()
 }
 
+/// A heap that gives the smallest item first.
 public class MinHeap[T : Comparable] {
     private var items : Array[T]
 
@@ -59,10 +74,16 @@ public class MinHeap[T : Comparable] {
         this.items = Array.empty()
     }
 
+    /// How many items the heap holds.
     public function size() : Int = this.items.length()
 
+    /// Whether the heap holds no item.
+    public function isEmpty() : Bool = this.items.length() == 0
+
+    /// The smallest item, or None. It stays in the heap.
     public function peek() : Option[&T] = this.items.get(0)
 
+    /// Puts an item in.
     public mut function push(move value : T) : void {
         this.items.append(value)
         let mut i := this.items.length() - 1
@@ -77,6 +98,7 @@ public class MinHeap[T : Comparable] {
         }
     }
 
+    /// Takes out the smallest item, or returns None for an empty heap.
     public mut function pop() : Option[T] {
         let last := this.items.length() - 1
         if last < 0 {
@@ -106,6 +128,7 @@ public class MinHeap[T : Comparable] {
     }
 }
 
+/// A heap that gives the largest item first.
 public class MaxHeap[T : Comparable] {
     private var items : Array[T]
 
@@ -113,10 +136,16 @@ public class MaxHeap[T : Comparable] {
         this.items = Array.empty()
     }
 
+    /// How many items the heap holds.
     public function size() : Int = this.items.length()
 
+    /// Whether the heap holds no item.
+    public function isEmpty() : Bool = this.items.length() == 0
+
+    /// The largest item, or None. It stays in the heap.
     public function peek() : Option[&T] = this.items.get(0)
 
+    /// Puts an item in.
     public mut function push(move value : T) : void {
         this.items.append(value)
         let mut i := this.items.length() - 1
@@ -131,6 +160,7 @@ public class MaxHeap[T : Comparable] {
         }
     }
 
+    /// Takes out the largest item, or returns None for an empty heap.
     public mut function pop() : Option[T] {
         let last := this.items.length() - 1
         if last < 0 {
@@ -160,8 +190,8 @@ public class MaxHeap[T : Comparable] {
     }
 }
 
-// A double-ended queue: two stacks. When one end runs out, half of the other stack moves
-// over, so each operation takes amortized O(1) time from either end.
+// Two stacks: when one end runs out, half of the other stack moves over.
+/// A line of items that grows and shrinks at both ends, in constant time.
 public class Deque[T] {
     private var front : Array[T]
     private var back : Array[T]
@@ -171,29 +201,36 @@ public class Deque[T] {
         this.back = Array.empty()
     }
 
+    /// How many items the deque holds.
     public function size() : Int = this.front.length() + this.back.length()
 
+    /// Whether the deque holds no item.
     public function isEmpty() : Bool = this.size() == 0
 
     // The front item is the top of the front stack, or the bottom of the back one.
+    /// The item at the front, or None. It stays in place.
     public function first() : Option[&T] {
         let count := this.front.length()
         return if count > 0 then this.front.get(count - 1) else this.back.get(0)
     }
 
+    /// The item at the end, or None. It stays in place.
     public function last() : Option[&T] {
         let count := this.back.length()
         return if count > 0 then this.back.get(count - 1) else this.front.get(0)
     }
 
+    /// Puts an item at the front.
     public mut function pushFront(move value : T) : void {
         this.front.append(value)
     }
 
+    /// Puts an item at the end.
     public mut function pushBack(move value : T) : void {
         this.back.append(value)
     }
 
+    /// Takes the item at the front, or returns None for an empty deque.
     public mut function popFront() : Option[T] {
         if this.front.length() == 0 {
             this.refill(true)
@@ -201,6 +238,7 @@ public class Deque[T] {
         return this.front.pop()
     }
 
+    /// Takes the item at the end, or returns None for an empty deque.
     public mut function popBack() : Option[T] {
         if this.back.length() == 0 {
             this.refill(false)
@@ -248,7 +286,7 @@ public class Deque[T] {
     }
 }
 
-// Counts how often each item appears.
+/// Counts how often each item appears.
 public class Counter[T : Equals + Copy] {
     private var counts : MutMap[T, Int]
     private var order : Array[T]
@@ -258,6 +296,7 @@ public class Counter[T : Equals + Copy] {
         this.order = Array.empty()
     }
 
+    /// Counts one more of `item`.
     public mut function add(item : T) : void {
         match this.counts.get(item) {
             Some(n) => {
@@ -270,24 +309,28 @@ public class Counter[T : Equals + Copy] {
         }
     }
 
+    /// Counts every item of a List.
     public mut function addAll(items : List[T]) : void {
         for (item in items) {
             this.add(item)
         }
     }
 
+    /// How often `item` was added.
     public function count(item : T) : Int = match this.counts.get(item) { Some(n) => n, None => 0 }
 
+    /// How many different items were added.
     public function distinctCount() : Int = this.order.length()
 
-    // The `n` most common items with their counts; ties keep first-seen order.
+    /// The `n` most common items with their counts. Items with the same count keep the order in
+    /// which they came.
     public function mostCommon(n : Int) : List[(T, Int)] {
         let pairs := [(item, this.count(item)) for item in this.order]
         return pairs.sorted(key = p => -p[1]).take(n)
     }
 }
 
-// A set of small non-negative Ints, one bit each.
+/// A set of small non-negative Ints that uses one bit for each.
 public class BitSet {
     private var words : Array[Int]
 
@@ -295,6 +338,7 @@ public class BitSet {
         this.words = Array.empty()
     }
 
+    /// Puts `n` in the set.
     public mut function add(n : Int) : void {
         while this.words.length() <= n / 62 {
             this.words.append(0)
@@ -302,15 +346,18 @@ public class BitSet {
         this.words[n / 62] = this.words[n / 62] | (1 << (n % 62))
     }
 
+    /// Takes `n` out of the set.
     public mut function remove(n : Int) : void {
         if n >= 0 && n / 62 < this.words.length() {
             this.words[n / 62] = this.words[n / 62] & ~(1 << (n % 62))
         }
     }
 
+    /// Whether the set has `n`.
     public function contains(n : Int) : Bool =
         n >= 0 && n / 62 < this.words.length() && (this.words[n / 62] & (1 << (n % 62))) != 0
 
+    /// How many Ints the set holds.
     public function size() : Int {
         let mut total := 0
         for (word in this.words) {

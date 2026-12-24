@@ -1354,13 +1354,17 @@ impl Emitter<'_> {
                 if name.starts_with("handle.") {
                     return Ok(args[0].clone());
                 }
-                if let Some(id) = name.strip_prefix("mapRemove.") {
+                if let Some((operation, id)) = [("mapRemove.", "remove"), ("mapClear.", "clear")]
+                    .iter()
+                    .find_map(|(name_, operation)| Some((operation, name.strip_prefix(name_)?)))
+                {
                     let map = if matches!(self.atom_type(&atoms[0]), Ty::Ref(_)) {
                         self.atom(&atoms[0])
                     } else {
                         format!("&{}", self.atom(&atoms[0]))
                     };
-                    return Ok(format!("k_map_{id}_remove({map}, {})", args[1]));
+                    let key = args.get(1).map_or(String::new(), |key| format!(", {key}"));
+                    return Ok(format!("k_map_{id}_{operation}({map}{key})"));
                 }
                 if let Some(id) = name.strip_prefix("mapRemoved.") {
                     let id = id.parse::<usize>().map_err(|e| e.to_string())?;

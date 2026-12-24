@@ -665,8 +665,10 @@ impl Snapshot {
             .clone()
             .or_else(|| checked.environment.names.get(&receiver.written).cloned())?;
         let Some(declared) = self.inherited_member(&class, name) else {
-            let row = crate::hover::builtin_members(&class)
+            // A class with Iterable has the methods of every Iterable beside its own.
+            let row = [class.as_str(), "Iterable"]
                 .iter()
+                .flat_map(|class| crate::hover::builtin_members(class))
                 .find(|row| row[0] == name)?;
             return Some(Description {
                 span: Span::new(0, 0),

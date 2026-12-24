@@ -24,11 +24,11 @@ file. `import std.core` only makes the names explicit.
 
 | Type | Methods | Notes |
 |---|---|---|
-| `Stack[T]` | `push`, `pop`, `peek`, `size` | Last in, first out. |
-| `Queue[T]` | `enqueue`, `dequeue`, `first`, `size` | First in, first out. A `Deque` holds the items, so every operation is fast. |
+| `Stack[T]` | `push`, `pop`, `peek`, `size`, `isEmpty` | Last in, first out. |
+| `Queue[T]` | `enqueue`, `dequeue`, `first`, `size`, `isEmpty` | First in, first out. A `Deque` holds the items, so every operation is fast. |
 | `Deque[T]` | `pushFront`, `pushBack`, `popFront`, `popBack`, `first`, `last`, `size`, `isEmpty` | Both ends. |
-| `MinHeap[T]` | `push`, `pop`, `peek`, `size` | The smallest value comes out first. |
-| `MaxHeap[T]` | `push`, `pop`, `peek`, `size` | The largest first. |
+| `MinHeap[T]` | `push`, `pop`, `peek`, `size`, `isEmpty` | The smallest value comes out first. |
+| `MaxHeap[T]` | `push`, `pop`, `peek`, `size`, `isEmpty` | The largest first. |
 | `Counter[T]` | `add`, `addAll`, `count`, `distinctCount`, `mostCommon` | Counts occurrences. |
 | `BitSet` | `add`, `remove`, `contains`, `size` | A set of small integers, stored as bits. |
 
@@ -51,6 +51,38 @@ file. `import std.core` only makes the names explicit.
 | `scan(init, f)` | The running accumulation. |
 | `sorted()`, `sorted(key = f)` | A sorted copy, ordered by the values or by `f` of each value. |
 | `binarySearch(value)` | The position in a sorted list. |
+
+Every other `Iterable` has these methods too: a lazy sequence, a range, an `Array`, a set, a
+map, and a class of yours that has `Iterable`.
+
+```kestrel
+let words := ["pear", "fig", "apple"]
+print(words.filter(w => w.length() > 3).sorted())   // [apple, pear]
+print((0..1_000_000_000).find(n => n * n > 50))     // Some(8)
+print(Map("a" => 2, "b" => 1).sorted(key = e => e[1]))   // [(b, 1), (a, 2)]
+```
+
+`take`, `takeWhile`, `find`, `findIndex` and `contains` stop as soon as they know the answer.
+`length` and `count` keep no items. The other methods read all items into a List first.
+
+## Array
+
+| Method | Meaning |
+|---|---|
+| `append(x)`, `prepend(x)`, `insert(i, x)` | Add an item at the end, the front or an index. |
+| `pop()`, `remove(i)` | Take out the last item, or the one at an index, as `Option`. |
+| `clear()` | Take out every item. |
+| `sort()`, `sort(key = f)`, `reverse()`, `swap(i, j)` | Change the order in place. |
+
+## Maps and sets
+
+| Type | Methods |
+|---|---|
+| `Map[K, V]` | `get`, `contains`, `put`, `remove`, `keys`, `values`, `entries`, `keep`, `mapValues`, `merge`. `put` and `remove` return a new map. |
+| `MutMap[K, V]` | `get`, `contains`, `put`, `update`, `remove`, `clear`, `keys`, `values`, `entries`. |
+| `Set[T]` | `contains`, `add`, `remove`, `union`, `intersection`, `difference`, `isSubset`, `isProperSubset`, `isDisjoint`. `add` and `remove` return a new set. |
+| `MutSet[T]` | `contains`, `add`, `remove`, `clear`. |
+| `SortedSet[T]` | `contains`, `add`, `remove`. Its items come in order. |
 
 ## Tensor conversions
 
@@ -167,6 +199,6 @@ keeps its name, as in `ShopError.SoldOut("milk")`; write a `match` to give it ot
 
 ## Notes
 
-- `Array` indexes with `a[i]`; `List` reads with `.at(i)` for the element types it
-  supports, so a list of records is walked with `for`.
+- `xs[i]` reads an item of a `List` or an `Array` and stops the program when there is none.
+  `xs.get(i)` returns an `Option`.
 - The prelude is part of the compiler, not a file you install.

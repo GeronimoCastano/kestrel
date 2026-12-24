@@ -268,6 +268,8 @@ pub(super) fn emit(program: &Program, out: &mut String) {
         writeln!(out,"static void k_map_{id}_put_mut(KRecord_{id} *map,{key} key,{value} value) {{k_map_{id}_put_owned(map,key,value);}}").unwrap();
         writeln!(out,"static KRecord_{id} k_map_{id}_new(size_t count,{key} *keys,{value} *values) {{KRecord_{id} map={{0}};for(size_t i=0;i<count;++i) k_map_{id}_put_owned(&map,keys[i],values[i]);return map;}}").unwrap();
         writeln!(out,"static bool k_map_{id}_contains(KRecord_{id} map,{needle} key) {{if(!map.handle) return false;size_t index=k_map_{id}_find(map.handle,k_map_{id}_hash(key),key);return map.handle->buckets[index]!=0;}}").unwrap();
+        // clear lets go of the table; the next put allocates a new one.
+        writeln!(out,"static __attribute__((unused)) void k_map_{id}_clear(KRecord_{id} *map) {{KRecord_{id} old=*map;map->handle=NULL;k_record_{id}_drop(&old);}}").unwrap();
         // remove drops one entry and closes the gap with backward-shift deletion, so
         // lookups keep working without tombstones (Q164). A flat map moves its last
         // entry into the freed slot, which changes the iteration order.
