@@ -2725,9 +2725,10 @@ fn http_parser() -> String {
 fn emit(program: &Program, session: bool) -> Result<String, String> {
     let trace = (program.trace && !session).then(|| trace::Analysis::new(program));
     let python = !program.python_sites.is_empty();
-    // Python.h must come before the standard headers.
+    // Python.h must come before the standard headers. It includes stdlib.h, where Windows declares
+    // its secure random source only if this name is set first.
     let mut output = if python {
-        "#define PY_SSIZE_T_CLEAN\n#include <Python.h>\n".to_owned()
+        "#define _CRT_RAND_S\n#define PY_SSIZE_T_CLEAN\n#include <Python.h>\n".to_owned()
     } else {
         String::new()
     };

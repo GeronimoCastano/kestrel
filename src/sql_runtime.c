@@ -98,6 +98,7 @@ static void k_sql_result_clear(KSqlResult *result) {
 
 /* SQLite. */
 typedef struct {
+    int (*start)(void);
     int (*open_file)(const char *, void **, int, const char *);
     int (*close_file)(void *);
     int (*busy_timeout)(void *, int);
@@ -123,6 +124,7 @@ typedef struct {
 } KSqlite;
 static KSqlite k_sqlite;
 #define K_SQLITE_SYMBOLS(X) \
+    X(start, sqlite3_initialize)                                                                          \
     X(open_file, sqlite3_open_v2) X(close_file, sqlite3_close) X(busy_timeout, sqlite3_busy_timeout)      \
     X(prepare, sqlite3_prepare_v2) X(step, sqlite3_step) X(finalize, sqlite3_finalize)                    \
     X(total_changes, sqlite3_total_changes) X(changes, sqlite3_changes)                                   \
@@ -197,7 +199,8 @@ static void *k_sql_library(const char *const *names, const char *variable) {
 static bool k_sql_load(bool postgres, KError *error) {
     static const char *const sqlite_names[] = {
 #if defined(_WIN32)
-        "sqlite3.dll", "winsqlite3.dll", /* The second one ships with Windows 10 and later. */
+        /* The first one ships with Windows 10 and later. The other can be any program's copy on PATH. */
+        "winsqlite3.dll", "sqlite3.dll",
 #elif defined(__APPLE__)
         "/usr/lib/libsqlite3.dylib",
 #else
@@ -222,7 +225,7 @@ static bool k_sql_load(bool postgres, KError *error) {
 #define X(field, name) address = k_linked_##name; memcpy(&k_sqlite.field, &address, sizeof address);
         K_SQLITE_SYMBOLS(X)
 #undef X
-        k_sqlite_ready = true;
+        k_sqlite_ready = k_sqlite.start() == 0;
     }
 #endif
     if (!(postgres ? k_postgres_ready : k_sqlite_ready)) {
@@ -247,7 +250,8 @@ static bool k_sql_load(bool postgres, KError *error) {
 #define X(field, name) ok = ok && k_sql_symbol(l, #name, &k_sqlite.field);
             K_SQLITE_SYMBOLS(X)
 #undef X
-            k_sqlite_ready = ok;
+            /* SQLite starts itself, except in builds such as the one inside Python for Windows. */
+            k_sqlite_ready = ok = ok && k_sqlite.start() == 0;
         }
     }
     pthread_mutex_unlock(&k_sql_lock);

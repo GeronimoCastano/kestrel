@@ -2,6 +2,7 @@
 //!
 //! The search reads the syntax of `std` and of the packages here. It checks no
 //! proof, so it is quick, and `kestrel check` still decides what holds.
+use crate::paths::CanonicalPath;
 use crate::source::SourceFile;
 use crate::syntax::{Node, SyntaxKind as K};
 use crate::{Parsed, parse_file};
@@ -390,7 +391,9 @@ pub fn run(text: &str, root: &Path) -> Result<Vec<Found>, String> {
     if text.trim().is_empty() {
         return Err("search needs a pattern, such as \"a * (b + c) = _\".".into());
     }
+    // Package folders are canonical, so the prefix test needs the same form of this one.
     let here = std::env::current_dir().unwrap_or_default();
+    let here = here.canonical().unwrap_or(here);
     let mut files = vec![];
     let packages = crate::modules::load_packages(root)?;
     let mut folders = packages
