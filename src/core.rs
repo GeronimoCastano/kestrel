@@ -530,6 +530,8 @@ pub struct Program {
     pub sql_runtime: bool,
     /// The program imports std.redis, so its C includes the Redis runtime.
     pub redis_runtime: bool,
+    /// The program imports std.crypto, so its C includes Monocypher.
+    pub crypto_runtime: bool,
     /// Emit the call trace that a runtime stop prints after its message. Off by default,
     /// so a plain build's C carries no trace code.
     pub trace: bool,
@@ -1149,6 +1151,10 @@ fn lower_inner(
             .modules
             .iter()
             .any(|module| module.parsed.source.name == "std.redis"),
+        crypto_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.crypto"),
     };
     prepare_tail_calls(&mut program, project)?;
     Ok(program)
@@ -6954,6 +6960,26 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn expression(&mut self, node: &Node) -> Result<Value> {
+        let mut value = self.lower_expression(node)?;
+        // Bytes and String have one native form, so a part of a tuple or a collection looks like
+        // a String. The checked type tells them apart, for example in a union of the two.
+        if value.native == Ty::String && value.ty == Type::named("String") {
+            let bytes = Type::named("Bytes");
+            // An expression in a place that takes `Bytes or Error` can have that wider type.
+            let holds = match self.ty(node) {
+                Type::Union(parts) => {
+                    parts.contains(&bytes) && !parts.contains(&Type::named("String"))
+                }
+                ty => ty == bytes,
+            };
+            if holds {
+                value.ty = bytes;
+            }
+        }
+        Ok(value)
+    }
+
+    fn lower_expression(&mut self, node: &Node) -> Result<Value> {
         if let Some(value) = self.optional_values.get(&node.span) {
             return Ok(value.clone());
         }
@@ -9876,6 +9902,9 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
     /// The arms' common layout, and whether owned arms must box beside borrowed ones.
     fn match_native(&mut self, node: &Node, value: &Value) -> Result<(Ty, bool)> {
+        if node.is_open_if_let() {
+            return Ok((Ty::Unit, false));
+        }
         if matches!(self.ty(node), Type::Union(_)) {
             return Ok((self.native_type(&self.ty(node), node)?, false));
         }
@@ -14463,8 +14492,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
             // The databases sit behind std.sql.rt and std.redis.rt, and run in sql_runtime.c
-            // and redis_runtime.c.
-            if name.starts_with("std.sql.rt.") || name.starts_with("std.redis.rt.") {
+            // and redis_runtime.c. std.crypto.rt runs in crypto_runtime.c.
+            if name.starts_with("std.sql.rt.")
+                || name.starts_with("std.redis.rt.")
+                || name.starts_with("std.crypto.rt.")
+            {
                 self.native_type(&Type::named("std.core.RuntimeError"), node)?;
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }

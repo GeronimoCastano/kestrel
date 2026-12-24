@@ -813,13 +813,15 @@ fn if_let_is_a_match_with_a_binding_arm_and_an_else_arm() {
 }
 
 #[test]
-fn if_let_needs_an_else_arm() {
-    let parsed = parse_file("test.kes", "let v := if let Some(n) := m { n }\n");
-    assert!(
-        parsed.diagnostics.iter().any(|d| d.code == "E_EXPECTED"),
-        "{:?}",
-        parsed.diagnostics
-    );
+fn if_let_may_leave_out_its_else_arm() {
+    let parsed = good("if let Some(n) := m { n }\nif let Some(n) := m { n } else { 0 }\n");
+    let open: Vec<bool> = parsed
+        .root
+        .descendants()
+        .filter(|n| n.kind == K::Match)
+        .map(|n| n.is_open_if_let())
+        .collect();
+    assert_eq!(open, [true, false]);
 }
 
 #[test]

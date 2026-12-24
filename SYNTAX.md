@@ -696,7 +696,7 @@ function totalOrZero(a : String) : Int = match parse(a) {
 - `T?` abbreviates `Option[T]`. `user?.name` reads an optional member and `user?.greet()` calls a read-only method only when the receiver is present. Optional results are flattened. `value ?? fallback()` returns the present value or evaluates the fallback only for None. Optional access supports copyable results; use a match for owned values.
 - Existing Error propagation followed by a member, such as `parse()?.length()`, keeps its meaning when the receiver is an Error union. Use `(option?).member` to explicitly propagate None before accessing a member.
 
-- `if let Some(child) := this.left { child.size() } else { 0 }` is an expression. It works like a `match` with two arms, and `child` exists only in the first branch. `else` is required.
+- `if let Some(child) := this.left { child.size() } else { 0 }` is an expression. It works like a `match` with two arms, and `child` exists only in the first branch. Without an `else` it does nothing when the pattern does not match, and it gives no value, like a plain `if`: `if let Some(name) := user { print(name) }`.
 - `while h : s.size() > 0 { print(s.pop(h)) }` binds `h` as a proof that the stack is not empty. `pop(proof h : this.size() > 0)` takes that proof and returns the value, with no `Option`. `pop()` without a proof still returns `Option`, so the two overloads sit side by side. A proof parameter takes no argument at run time.
 - The claim of a proof parameter must follow from the facts on the caller's path. A `while` loop's condition is a fact in its body until a call changes the stack, so a second `pop(h)` in the same body is refused.
 - `match` handles both cases. A name pattern catches the value case.

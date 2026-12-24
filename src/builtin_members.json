@@ -29,7 +29,7 @@
   ["get","get(index : Int) : Option[T]","The element at an index, or None."],
   ["groupBy","groupBy[T, K : Equals + Copy](key : T -> K) : Map[K, List[T]]","The items under the key that `key` gives each of them, in order."],
   ["index","index(value : T) : Option[Int]","The position of the first equal item, or None."],
-  ["insert","insert[T](index : Int, value : T) : void","Puts `value` at `index` and moves the items from there one place up. An index of `length()` appends it, and one outside the Array stops the program."],
+  ["insert","insert[T](index : Int, move value : T) : void","Puts `value` at `index` and moves the items from there one place up. An index of `length()` appends it, and one outside the Array stops the program."],
   ["isEmpty","isEmpty() : Bool","Whether there are no items."],
   ["items","items() : Iterator[T]","A cursor over the elements."],
   ["join","join(separator : String) : String","Joins the items into one String with the separator between them. Each item uses its Text form."],

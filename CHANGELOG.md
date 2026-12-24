@@ -37,6 +37,13 @@ bumps the minor number.
 - `fs.rename` replaces an existing file on Windows too.
 - A function that calls a callback and returns its Error compiles. Before, `return e` was
   refused as a borrow when the callback got a lambda.
+- `std.crypto` keeps passwords, encrypts data and signs tokens. `crypto.hashPassword` and
+  `crypto.checkPassword` use Argon2id, `crypto.encrypt` and `crypto.decrypt` use
+  XChaCha20-Poly1305, and `crypto.checkToken` reads the JSON Web Token that a sign-in service
+  gives your app.
+- `if let Some(name) := user { print(name) }` needs no `else`.
+- Bytes taken out of a tuple can be returned as `Bytes or Error`.
+- Suggestions and argument help in VS Code and Jupyter show the default of each library parameter.
 - `std.mcp` offers a program's functions to AI agents over the Model Context Protocol.
   `mcp.tool("forecast", "The weather in a city.", place => forecast(place))` reads the record's
   fields and `///` text, so there is no schema to write, and `mcp.serve` answers the agent.

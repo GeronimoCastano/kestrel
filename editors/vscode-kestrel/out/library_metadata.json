@@ -269,10 +269,10 @@
     },
     {
       "name": "parse",
-      "signature": "std.csv.parse(text : String, delimiter : String) : List[List[String]] or Error",
+      "signature": "std.csv.parse(text : String, delimiter : String = \",\") : List[List[String]] or Error",
       "parameters": [
         "text : String",
-        "delimiter : String"
+        "delimiter : String = \",\""
       ],
       "module": "std.csv",
       "gated": true,
@@ -280,10 +280,10 @@
     },
     {
       "name": "parseRecords",
-      "signature": "std.csv.parseRecords(text : String, delimiter : String) : List[Map[String, String]] or Error",
+      "signature": "std.csv.parseRecords(text : String, delimiter : String = \",\") : List[Map[String, String]] or Error",
       "parameters": [
         "text : String",
-        "delimiter : String"
+        "delimiter : String = \",\""
       ],
       "module": "std.csv",
       "gated": true,
@@ -291,10 +291,10 @@
     },
     {
       "name": "write",
-      "signature": "std.csv.write(rows : List[List[String]], delimiter : String) : String",
+      "signature": "std.csv.write(rows : List[List[String]], delimiter : String = \",\") : String",
       "parameters": [
         "rows : List[List[String]]",
-        "delimiter : String"
+        "delimiter : String = \",\""
       ],
       "module": "std.csv",
       "gated": true,
@@ -302,10 +302,10 @@
     },
     {
       "name": "base64Encode",
-      "signature": "std.encoding.base64Encode(data : Bytes, urlSafe : Bool) : String",
+      "signature": "std.encoding.base64Encode(data : Bytes, urlSafe : Bool = false) : String",
       "parameters": [
         "data : Bytes",
-        "urlSafe : Bool"
+        "urlSafe : Bool = false"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -313,10 +313,10 @@
     },
     {
       "name": "base64Encode",
-      "signature": "std.encoding.base64Encode(text : String, urlSafe : Bool) : String",
+      "signature": "std.encoding.base64Encode(text : String, urlSafe : Bool = false) : String",
       "parameters": [
         "text : String",
-        "urlSafe : Bool"
+        "urlSafe : Bool = false"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -324,10 +324,10 @@
     },
     {
       "name": "base64DecodeBytes",
-      "signature": "std.encoding.base64DecodeBytes(text : String, urlSafe : Bool) : Bytes or Error",
+      "signature": "std.encoding.base64DecodeBytes(text : String, urlSafe : Bool = false) : Bytes or Error",
       "parameters": [
         "text : String",
-        "urlSafe : Bool"
+        "urlSafe : Bool = false"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -335,10 +335,10 @@
     },
     {
       "name": "base64Decode",
-      "signature": "std.encoding.base64Decode(text : String, urlSafe : Bool) : String or Error",
+      "signature": "std.encoding.base64Decode(text : String, urlSafe : Bool = false) : String or Error",
       "parameters": [
         "text : String",
-        "urlSafe : Bool"
+        "urlSafe : Bool = false"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -480,9 +480,9 @@
     },
     {
       "name": "uuidV4",
-      "signature": "std.encoding.uuidV4(rng : Rng) : String",
+      "signature": "std.encoding.uuidV4(mut rng : Rng) : String",
       "parameters": [
-        "rng : Rng"
+        "mut rng : Rng"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -498,10 +498,10 @@
     },
     {
       "name": "uuidV7",
-      "signature": "std.encoding.uuidV7(unixMillis : Int, rng : Rng) : String",
+      "signature": "std.encoding.uuidV7(unixMillis : Int, mut rng : Rng) : String",
       "parameters": [
         "unixMillis : Int",
-        "rng : Rng"
+        "mut rng : Rng"
       ],
       "module": "std.encoding",
       "gated": true,
@@ -609,11 +609,11 @@
     },
     {
       "name": "progressBar",
-      "signature": "std.term.progressBar(done : Int, total : Int, width : Int) : String",
+      "signature": "std.term.progressBar(done : Int, total : Int, width : Int = 20) : String",
       "parameters": [
         "done : Int",
         "total : Int",
-        "width : Int"
+        "width : Int = 20"
       ],
       "module": "std.term",
       "gated": true,
@@ -679,10 +679,10 @@
     },
     {
       "name": "pretty",
-      "signature": "std.json.pretty(value : Json, indent : Int) : String",
+      "signature": "std.json.pretty(value : Json, indent : Int = 2) : String",
       "parameters": [
         "value : Json",
-        "indent : Int"
+        "indent : Int = 2"
       ],
       "module": "std.json",
       "gated": true,
@@ -1009,10 +1009,10 @@
     },
     {
       "name": "parse",
-      "signature": "std.args.parse(words : List[String], valued : List[String]) : Parsed",
+      "signature": "std.args.parse(words : List[String], valued : List[String] = []) : Parsed",
       "parameters": [
         "words : List[String]",
-        "valued : List[String]"
+        "valued : List[String] = []"
       ],
       "module": "std.args",
       "gated": true,
@@ -1498,11 +1498,11 @@
     },
     {
       "name": "fit",
-      "signature": "LinearRegression.fit(X : DynTensor[double], y : DynTensor[double], fitIntercept : Bool) : FittedLinearRegression",
+      "signature": "LinearRegression.fit(X : DynTensor[double], y : DynTensor[double], fitIntercept : Bool = true) : FittedLinearRegression",
       "parameters": [
         "X : DynTensor[double]",
         "y : DynTensor[double]",
-        "fitIntercept : Bool"
+        "fitIntercept : Bool = true"
       ],
       "module": "std.ml",
       "static": "LinearRegression",
@@ -1594,10 +1594,10 @@
     },
     {
       "name": "fit",
-      "signature": "PolynomialFeatures.fit(X : DynTensor[double], bias : Bool) : FittedPolynomialFeatures",
+      "signature": "PolynomialFeatures.fit(X : DynTensor[double], bias : Bool = false) : FittedPolynomialFeatures",
       "parameters": [
         "X : DynTensor[double]",
-        "bias : Bool"
+        "bias : Bool = false"
       ],
       "module": "std.ml",
       "static": "PolynomialFeatures",
@@ -1605,10 +1605,10 @@
     },
     {
       "name": "fitTransform",
-      "signature": "PolynomialFeatures.fitTransform(X : DynTensor[double], bias : Bool) : DynTensor[ double ]",
+      "signature": "PolynomialFeatures.fitTransform(X : DynTensor[double], bias : Bool = false) : DynTensor[ double ]",
       "parameters": [
         "X : DynTensor[double]",
-        "bias : Bool"
+        "bias : Bool = false"
       ],
       "module": "std.ml",
       "static": "PolynomialFeatures",
@@ -1616,10 +1616,10 @@
     },
     {
       "name": "shuffleIndices",
-      "signature": "std.ml.shuffleIndices(count : Int, rng : Rng) : Array[Int]",
+      "signature": "std.ml.shuffleIndices(count : Int, mut rng : Rng) : Array[Int]",
       "parameters": [
         "count : Int",
-        "rng : Rng"
+        "mut rng : Rng"
       ],
       "module": "std.ml",
       "gated": true,
@@ -1661,12 +1661,12 @@
     },
     {
       "name": "trainTestSplit",
-      "signature": "std.ml.trainTestSplit(X : DynTensor[double], y : DynTensor[double], testCount : Int, rng : Rng) : (DynTensor[double], DynTensor[double], DynTensor[double], DynTensor[double])",
+      "signature": "std.ml.trainTestSplit(X : DynTensor[double], y : DynTensor[double], testCount : Int, mut rng : Rng) : (DynTensor[double], DynTensor[double], DynTensor[double], DynTensor[double])",
       "parameters": [
         "X : DynTensor[double]",
         "y : DynTensor[double]",
         "testCount : Int",
-        "rng : Rng"
+        "mut rng : Rng"
       ],
       "module": "std.ml",
       "gated": true,
@@ -1684,11 +1684,11 @@
     },
     {
       "name": "fit",
-      "signature": "KNeighborsClassifier.fit(X : DynTensor[double], y : DynTensor[double], neighbors : Int) : FittedKNeighborsClassifier",
+      "signature": "KNeighborsClassifier.fit(X : DynTensor[double], y : DynTensor[double], neighbors : Int = 5) : FittedKNeighborsClassifier",
       "parameters": [
         "X : DynTensor[double]",
         "y : DynTensor[double]",
-        "neighbors : Int"
+        "neighbors : Int = 5"
       ],
       "module": "std.ml",
       "static": "KNeighborsClassifier",
@@ -1716,14 +1716,14 @@
     },
     {
       "name": "fit",
-      "signature": "LogisticRegression.fit(X : DynTensor[double], y : DynTensor[double], learningRate : double, iterations : Int, fitIntercept : Bool, solver : String) : FittedLogisticRegression",
+      "signature": "LogisticRegression.fit(X : DynTensor[double], y : DynTensor[double], learningRate : double = 0.1, iterations : Int = 1000, fitIntercept : Bool = true, solver : String = \"auto\") : FittedLogisticRegression",
       "parameters": [
         "X : DynTensor[double]",
         "y : DynTensor[double]",
-        "learningRate : double",
-        "iterations : Int",
-        "fitIntercept : Bool",
-        "solver : String"
+        "learningRate : double = 0.1",
+        "iterations : Int = 1000",
+        "fitIntercept : Bool = true",
+        "solver : String = \"auto\""
       ],
       "module": "std.ml",
       "static": "LogisticRegression",
@@ -1741,11 +1741,11 @@
     },
     {
       "name": "fit",
-      "signature": "KMeans.fit(X : DynTensor[double], clusters : Int, iterations : Int) : FittedKMeans",
+      "signature": "KMeans.fit(X : DynTensor[double], clusters : Int = 3, iterations : Int = 100) : FittedKMeans",
       "parameters": [
         "X : DynTensor[double]",
-        "clusters : Int",
-        "iterations : Int"
+        "clusters : Int = 3",
+        "iterations : Int = 100"
       ],
       "module": "std.ml",
       "static": "KMeans",
@@ -1763,10 +1763,10 @@
     },
     {
       "name": "fit",
-      "signature": "PCA.fit(X : DynTensor[double], nComponents : Int) : FittedPCA",
+      "signature": "PCA.fit(X : DynTensor[double], nComponents : Int = 2) : FittedPCA",
       "parameters": [
         "X : DynTensor[double]",
-        "nComponents : Int"
+        "nComponents : Int = 2"
       ],
       "module": "std.ml",
       "static": "PCA",
@@ -1939,13 +1939,13 @@
     },
     {
       "name": "fit",
-      "signature": "DecisionTreeClassifier.fit(X : DynTensor[double], y : DynTensor[double], maxDepth : Int, minSamples : Int, rng : Rng) : FittedDecisionTreeClassifier",
+      "signature": "DecisionTreeClassifier.fit(X : DynTensor[double], y : DynTensor[double], maxDepth : Int = 8, minSamples : Int = 2, mut rng : Rng) : FittedDecisionTreeClassifier",
       "parameters": [
         "X : DynTensor[double]",
         "y : DynTensor[double]",
-        "maxDepth : Int",
-        "minSamples : Int",
-        "rng : Rng"
+        "maxDepth : Int = 8",
+        "minSamples : Int = 2",
+        "mut rng : Rng"
       ],
       "module": "std.ml",
       "static": "DecisionTreeClassifier",
@@ -1992,15 +1992,15 @@
     },
     {
       "name": "fit",
-      "signature": "RandomForestClassifier.fit(X : DynTensor[double], y : DynTensor[double], trees : Int, maxDepth : Int, minSamples : Int, features : Int, rng : Rng) : FittedRandomForestClassifier",
+      "signature": "RandomForestClassifier.fit(X : DynTensor[double], y : DynTensor[double], trees : Int = 100, maxDepth : Int = 8, minSamples : Int = 2, features : Int = 0, mut rng : Rng) : FittedRandomForestClassifier",
       "parameters": [
         "X : DynTensor[double]",
         "y : DynTensor[double]",
-        "trees : Int",
-        "maxDepth : Int",
-        "minSamples : Int",
-        "features : Int",
-        "rng : Rng"
+        "trees : Int = 100",
+        "maxDepth : Int = 8",
+        "minSamples : Int = 2",
+        "features : Int = 0",
+        "mut rng : Rng"
       ],
       "module": "std.ml",
       "static": "RandomForestClassifier",
@@ -2037,15 +2037,15 @@
     },
     {
       "name": "fit",
-      "signature": "RandomForestRegressor.fit(X : DynTensor[double], y : DynTensor[double], trees : Int, maxDepth : Int, minSamples : Int, features : Int, rng : Rng) : FittedRandomForestRegressor",
+      "signature": "RandomForestRegressor.fit(X : DynTensor[double], y : DynTensor[double], trees : Int = 100, maxDepth : Int = 8, minSamples : Int = 2, features : Int = 0, mut rng : Rng) : FittedRandomForestRegressor",
       "parameters": [
         "X : DynTensor[double]",
         "y : DynTensor[double]",
-        "trees : Int",
-        "maxDepth : Int",
-        "minSamples : Int",
-        "features : Int",
-        "rng : Rng"
+        "trees : Int = 100",
+        "maxDepth : Int = 8",
+        "minSamples : Int = 2",
+        "features : Int = 0",
+        "mut rng : Rng"
       ],
       "module": "std.ml",
       "static": "RandomForestRegressor",
@@ -2085,11 +2085,11 @@
     },
     {
       "name": "calibrationCurve",
-      "signature": "std.ml.calibrationCurve(probabilities : DynTensor[double], labels : DynTensor[double], bins : Int) : CalibrationCurve",
+      "signature": "std.ml.calibrationCurve(probabilities : DynTensor[double], labels : DynTensor[double], bins : Int = 10) : CalibrationCurve",
       "parameters": [
         "probabilities : DynTensor[double]",
         "labels : DynTensor[double]",
-        "bins : Int"
+        "bins : Int = 10"
       ],
       "module": "std.ml",
       "gated": true,
@@ -2191,12 +2191,12 @@
     },
     {
       "name": "conformalRegressor",
-      "signature": "std.ml.conformalRegressor(predictor : (DynTensor[double]) -> DynTensor[double], calibrationX : DynTensor[double], calibrationY : DynTensor[double], alpha : double) : ConformalRegressor",
+      "signature": "std.ml.conformalRegressor(move predictor : (DynTensor[double]) -> DynTensor[double], calibrationX : DynTensor[double], calibrationY : DynTensor[double], alpha : double = 0.1) : ConformalRegressor",
       "parameters": [
-        "predictor : (DynTensor[double]) -> DynTensor[double]",
+        "move predictor : (DynTensor[double]) -> DynTensor[double]",
         "calibrationX : DynTensor[double]",
         "calibrationY : DynTensor[double]",
-        "alpha : double"
+        "alpha : double = 0.1"
       ],
       "module": "std.ml",
       "gated": true,
@@ -2273,14 +2273,14 @@
     },
     {
       "name": "metropolis",
-      "signature": "std.ml.metropolis(target : (List[double]) -> double, start : List[double], steps : Int, burnIn : Int, proposalScale : double, rng : Rng) : Chains",
+      "signature": "std.ml.metropolis(target : (List[double]) -> double, start : List[double], steps : Int = 10000, burnIn : Int = 1000, proposalScale : double = 0.1, mut rng : Rng) : Chains",
       "parameters": [
         "target : (List[double]) -> double",
         "start : List[double]",
-        "steps : Int",
-        "burnIn : Int",
-        "proposalScale : double",
-        "rng : Rng"
+        "steps : Int = 10000",
+        "burnIn : Int = 1000",
+        "proposalScale : double = 0.1",
+        "mut rng : Rng"
       ],
       "module": "std.ml",
       "gated": true,
@@ -2911,9 +2911,9 @@
     },
     {
       "name": "derive",
-      "signature": "Series.derive(data : Column) : Series",
+      "signature": "Series.derive(move data : Column) : Series",
       "parameters": [
-        "data : Column"
+        "move data : Column"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3065,9 +3065,9 @@
     },
     {
       "name": "head",
-      "signature": "Series.head(n : Int) : Series",
+      "signature": "Series.head(n : Int = 5) : Series",
       "parameters": [
-        "n : Int"
+        "n : Int = 5"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3075,9 +3075,9 @@
     },
     {
       "name": "tail",
-      "signature": "Series.tail(n : Int) : Series",
+      "signature": "Series.tail(n : Int = 5) : Series",
       "parameters": [
-        "n : Int"
+        "n : Int = 5"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3299,10 +3299,10 @@
     },
     {
       "name": "sortValues",
-      "signature": "Series.sortValues(ascending : Bool, naPosition : String) : Series",
+      "signature": "Series.sortValues(ascending : Bool = true, naPosition : String = \"last\") : Series",
       "parameters": [
-        "ascending : Bool",
-        "naPosition : String"
+        "ascending : Bool = true",
+        "naPosition : String = \"last\""
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3310,10 +3310,10 @@
     },
     {
       "name": "sortIndex",
-      "signature": "Series.sortIndex(ascending : Bool, naPosition : String) : Series",
+      "signature": "Series.sortIndex(ascending : Bool = true, naPosition : String = \"last\") : Series",
       "parameters": [
-        "ascending : Bool",
-        "naPosition : String"
+        "ascending : Bool = true",
+        "naPosition : String = \"last\""
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3321,9 +3321,9 @@
     },
     {
       "name": "nlargest",
-      "signature": "Series.nlargest(n : Int) : Series",
+      "signature": "Series.nlargest(n : Int = 5) : Series",
       "parameters": [
-        "n : Int"
+        "n : Int = 5"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3331,9 +3331,9 @@
     },
     {
       "name": "nsmallest",
-      "signature": "Series.nsmallest(n : Int) : Series",
+      "signature": "Series.nsmallest(n : Int = 5) : Series",
       "parameters": [
-        "n : Int"
+        "n : Int = 5"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3665,9 +3665,9 @@
     },
     {
       "name": "round",
-      "signature": "Series.round(decimals : Int) : Series",
+      "signature": "Series.round(decimals : Int = 0) : Series",
       "parameters": [
-        "decimals : Int"
+        "decimals : Int = 0"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3705,9 +3705,9 @@
     },
     {
       "name": "item",
-      "signature": "Series.item(position : Int) : Scalar",
+      "signature": "Series.item(position : Int = 0) : Scalar",
       "parameters": [
-        "position : Int"
+        "position : Int = 0"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3723,9 +3723,9 @@
     },
     {
       "name": "isMonotonic",
-      "signature": "Series.isMonotonic(increasing : Bool) : Bool",
+      "signature": "Series.isMonotonic(increasing : Bool = true) : Bool",
       "parameters": [
-        "increasing : Bool"
+        "increasing : Bool = true"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4270,9 +4270,9 @@
     },
     {
       "name": "std",
-      "signature": "Series.std(ddof : Int) : Scalar",
+      "signature": "Series.std(ddof : Int = 1) : Scalar",
       "parameters": [
-        "ddof : Int"
+        "ddof : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4280,9 +4280,9 @@
     },
     {
       "name": "variance",
-      "signature": "Series.variance(ddof : Int) : Scalar",
+      "signature": "Series.variance(ddof : Int = 1) : Scalar",
       "parameters": [
-        "ddof : Int"
+        "ddof : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4290,9 +4290,9 @@
     },
     {
       "name": "sem",
-      "signature": "Series.sem(ddof : Int) : Scalar",
+      "signature": "Series.sem(ddof : Int = 1) : Scalar",
       "parameters": [
-        "ddof : Int"
+        "ddof : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4388,9 +4388,9 @@
     },
     {
       "name": "duplicated",
-      "signature": "Series.duplicated(keep : String) : Series",
+      "signature": "Series.duplicated(keep : String = \"first\") : Series",
       "parameters": [
-        "keep : String"
+        "keep : String = \"first\""
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4398,9 +4398,9 @@
     },
     {
       "name": "dropDuplicates",
-      "signature": "Series.dropDuplicates(keep : String) : Series",
+      "signature": "Series.dropDuplicates(keep : String = \"first\") : Series",
       "parameters": [
-        "keep : String"
+        "keep : String = \"first\""
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4408,12 +4408,12 @@
     },
     {
       "name": "valueCounts",
-      "signature": "Series.valueCounts(ascending : Bool, normalize : Bool, sort : Bool, dropNa : Bool) : Series",
+      "signature": "Series.valueCounts(ascending : Bool = false, normalize : Bool = false, sort : Bool = true, dropNa : Bool = true) : Series",
       "parameters": [
-        "ascending : Bool",
-        "normalize : Bool",
-        "sort : Bool",
-        "dropNa : Bool"
+        "ascending : Bool = false",
+        "normalize : Bool = false",
+        "sort : Bool = true",
+        "dropNa : Bool = true"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4461,9 +4461,9 @@
     },
     {
       "name": "shift",
-      "signature": "Series.shift(periods : Int) : Series",
+      "signature": "Series.shift(periods : Int = 1) : Series",
       "parameters": [
-        "periods : Int"
+        "periods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4471,9 +4471,9 @@
     },
     {
       "name": "diff",
-      "signature": "Series.diff(periods : Int) : Series",
+      "signature": "Series.diff(periods : Int = 1) : Series",
       "parameters": [
-        "periods : Int"
+        "periods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4481,9 +4481,9 @@
     },
     {
       "name": "pctChange",
-      "signature": "Series.pctChange(periods : Int) : Series",
+      "signature": "Series.pctChange(periods : Int = 1) : Series",
       "parameters": [
-        "periods : Int"
+        "periods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4491,10 +4491,10 @@
     },
     {
       "name": "rolling",
-      "signature": "Series.rolling(window : Int, minPeriods : Int) : Rolling",
+      "signature": "Series.rolling(window : Int, minPeriods : Int = -1) : Rolling",
       "parameters": [
         "window : Int",
-        "minPeriods : Int"
+        "minPeriods : Int = -1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4502,9 +4502,9 @@
     },
     {
       "name": "expanding",
-      "signature": "Series.expanding(minPeriods : Int) : Expanding",
+      "signature": "Series.expanding(minPeriods : Int = 1) : Expanding",
       "parameters": [
-        "minPeriods : Int"
+        "minPeriods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4512,11 +4512,11 @@
     },
     {
       "name": "ewm",
-      "signature": "Series.ewm(alpha : double, adjust : Bool, minPeriods : Int) : EWM",
+      "signature": "Series.ewm(alpha : double, adjust : Bool = true, minPeriods : Int = 0) : EWM",
       "parameters": [
         "alpha : double",
-        "adjust : Bool",
-        "minPeriods : Int"
+        "adjust : Bool = true",
+        "minPeriods : Int = 0"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4524,11 +4524,11 @@
     },
     {
       "name": "ewmSpan",
-      "signature": "Series.ewmSpan(span : Int, adjust : Bool, minPeriods : Int) : EWM",
+      "signature": "Series.ewmSpan(span : Int, adjust : Bool = true, minPeriods : Int = 0) : EWM",
       "parameters": [
         "span : Int",
-        "adjust : Bool",
-        "minPeriods : Int"
+        "adjust : Bool = true",
+        "minPeriods : Int = 0"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4536,11 +4536,11 @@
     },
     {
       "name": "ewmHalfLife",
-      "signature": "Series.ewmHalfLife(halflife : double, adjust : Bool, minPeriods : Int) : EWM",
+      "signature": "Series.ewmHalfLife(halflife : double, adjust : Bool = true, minPeriods : Int = 0) : EWM",
       "parameters": [
         "halflife : double",
-        "adjust : Bool",
-        "minPeriods : Int"
+        "adjust : Bool = true",
+        "minPeriods : Int = 0"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4548,11 +4548,11 @@
     },
     {
       "name": "rank",
-      "signature": "Series.rank(ascending : Bool, method : String, pct : Bool) : Series",
+      "signature": "Series.rank(ascending : Bool = true, method : String = \"average\", pct : Bool = false) : Series",
       "parameters": [
-        "ascending : Bool",
-        "method : String",
-        "pct : Bool"
+        "ascending : Bool = true",
+        "method : String = \"average\"",
+        "pct : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4703,10 +4703,10 @@
     },
     {
       "name": "cov",
-      "signature": "Series.cov(other : Series, ddof : Int) : Scalar",
+      "signature": "Series.cov(other : Series, ddof : Int = 1) : Scalar",
       "parameters": [
         "other : Series",
-        "ddof : Int"
+        "ddof : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4724,9 +4724,9 @@
     },
     {
       "name": "autocorr",
-      "signature": "Series.autocorr(lag : Int) : Scalar",
+      "signature": "Series.autocorr(lag : Int = 1) : Scalar",
       "parameters": [
-        "lag : Int"
+        "lag : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4742,11 +4742,11 @@
     },
     {
       "name": "toCsv",
-      "signature": "Series.toCsv(separator : String, header : Bool, includeIndex : Bool) : String",
+      "signature": "Series.toCsv(separator : String = \",\", header : Bool = true, includeIndex : Bool = true) : String",
       "parameters": [
-        "separator : String",
-        "header : Bool",
-        "includeIndex : Bool"
+        "separator : String = \",\"",
+        "header : Bool = true",
+        "includeIndex : Bool = true"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -5050,9 +5050,9 @@
     },
     {
       "name": "variance",
-      "signature": "EWM.variance(bias : Bool) : Series",
+      "signature": "EWM.variance(bias : Bool = false) : Series",
       "parameters": [
-        "bias : Bool"
+        "bias : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "EWM",
@@ -5060,9 +5060,9 @@
     },
     {
       "name": "std",
-      "signature": "EWM.std(bias : Bool) : Series",
+      "signature": "EWM.std(bias : Bool = false) : Series",
       "parameters": [
-        "bias : Bool"
+        "bias : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "EWM",
@@ -5521,9 +5521,9 @@
     },
     {
       "name": "head",
-      "signature": "DataFrame.head(n : Int) : DataFrame",
+      "signature": "DataFrame.head(n : Int = 5) : DataFrame",
       "parameters": [
-        "n : Int"
+        "n : Int = 5"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5531,9 +5531,9 @@
     },
     {
       "name": "tail",
-      "signature": "DataFrame.tail(n : Int) : DataFrame",
+      "signature": "DataFrame.tail(n : Int = 5) : DataFrame",
       "parameters": [
-        "n : Int"
+        "n : Int = 5"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5652,11 +5652,11 @@
     },
     {
       "name": "sortValues",
-      "signature": "DataFrame.sortValues(by : String, ascending : Bool, naPosition : String) : DataFrame or Error",
+      "signature": "DataFrame.sortValues(by : String, ascending : Bool = true, naPosition : String = \"last\") : DataFrame or Error",
       "parameters": [
         "by : String",
-        "ascending : Bool",
-        "naPosition : String"
+        "ascending : Bool = true",
+        "naPosition : String = \"last\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5664,11 +5664,11 @@
     },
     {
       "name": "sortValues",
-      "signature": "DataFrame.sortValues(by : List[String], ascending : Bool, naPosition : String) : DataFrame or Error",
+      "signature": "DataFrame.sortValues(by : List[String], ascending : Bool = true, naPosition : String = \"last\") : DataFrame or Error",
       "parameters": [
         "by : List[String]",
-        "ascending : Bool",
-        "naPosition : String"
+        "ascending : Bool = true",
+        "naPosition : String = \"last\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5676,11 +5676,11 @@
     },
     {
       "name": "sortValues",
-      "signature": "DataFrame.sortValues(by : List[String], ascending : List[Bool], naPosition : String) : DataFrame or Error",
+      "signature": "DataFrame.sortValues(by : List[String], ascending : List[Bool], naPosition : String = \"last\") : DataFrame or Error",
       "parameters": [
         "by : List[String]",
         "ascending : List[Bool]",
-        "naPosition : String"
+        "naPosition : String = \"last\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5688,10 +5688,10 @@
     },
     {
       "name": "sortIndex",
-      "signature": "DataFrame.sortIndex(ascending : Bool, naPosition : String) : DataFrame",
+      "signature": "DataFrame.sortIndex(ascending : Bool = true, naPosition : String = \"last\") : DataFrame",
       "parameters": [
-        "ascending : Bool",
-        "naPosition : String"
+        "ascending : Bool = true",
+        "naPosition : String = \"last\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5881,9 +5881,9 @@
     },
     {
       "name": "resetIndex",
-      "signature": "DataFrame.resetIndex(drop : Bool) : DataFrame",
+      "signature": "DataFrame.resetIndex(drop : Bool = false) : DataFrame",
       "parameters": [
-        "drop : Bool"
+        "drop : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5911,9 +5911,9 @@
     },
     {
       "name": "round",
-      "signature": "DataFrame.round(decimals : Int) : DataFrame",
+      "signature": "DataFrame.round(decimals : Int = 0) : DataFrame",
       "parameters": [
-        "decimals : Int"
+        "decimals : Int = 0"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5940,9 +5940,9 @@
     },
     {
       "name": "shift",
-      "signature": "DataFrame.shift(periods : Int) : DataFrame",
+      "signature": "DataFrame.shift(periods : Int = 1) : DataFrame",
       "parameters": [
-        "periods : Int"
+        "periods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5950,9 +5950,9 @@
     },
     {
       "name": "diff",
-      "signature": "DataFrame.diff(periods : Int) : DataFrame",
+      "signature": "DataFrame.diff(periods : Int = 1) : DataFrame",
       "parameters": [
-        "periods : Int"
+        "periods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -5960,9 +5960,9 @@
     },
     {
       "name": "pctChange",
-      "signature": "DataFrame.pctChange(periods : Int) : DataFrame",
+      "signature": "DataFrame.pctChange(periods : Int = 1) : DataFrame",
       "parameters": [
-        "periods : Int"
+        "periods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6002,11 +6002,11 @@
     },
     {
       "name": "rank",
-      "signature": "DataFrame.rank(ascending : Bool, method : String, pct : Bool) : DataFrame",
+      "signature": "DataFrame.rank(ascending : Bool = true, method : String = \"average\", pct : Bool = false) : DataFrame",
       "parameters": [
-        "ascending : Bool",
-        "method : String",
-        "pct : Bool"
+        "ascending : Bool = true",
+        "method : String = \"average\"",
+        "pct : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6197,10 +6197,10 @@
     },
     {
       "name": "dropNa",
-      "signature": "DataFrame.dropNa(how : String, thresh : Int) : DataFrame",
+      "signature": "DataFrame.dropNa(how : String = \"any\", thresh : Int = 0) : DataFrame",
       "parameters": [
-        "how : String",
-        "thresh : Int"
+        "how : String = \"any\"",
+        "thresh : Int = 0"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6208,11 +6208,11 @@
     },
     {
       "name": "dropNa",
-      "signature": "DataFrame.dropNa(subset : List[String], how : String, thresh : Int) : DataFrame or Error",
+      "signature": "DataFrame.dropNa(subset : List[String], how : String = \"any\", thresh : Int = 0) : DataFrame or Error",
       "parameters": [
         "subset : List[String]",
-        "how : String",
-        "thresh : Int"
+        "how : String = \"any\"",
+        "thresh : Int = 0"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6220,9 +6220,9 @@
     },
     {
       "name": "duplicated",
-      "signature": "DataFrame.duplicated(keep : String) : Series",
+      "signature": "DataFrame.duplicated(keep : String = \"first\") : Series",
       "parameters": [
-        "keep : String"
+        "keep : String = \"first\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6230,9 +6230,9 @@
     },
     {
       "name": "dropDuplicates",
-      "signature": "DataFrame.dropDuplicates(keep : String) : DataFrame",
+      "signature": "DataFrame.dropDuplicates(keep : String = \"first\") : DataFrame",
       "parameters": [
-        "keep : String"
+        "keep : String = \"first\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6240,10 +6240,10 @@
     },
     {
       "name": "dropDuplicates",
-      "signature": "DataFrame.dropDuplicates(subset : List[String], keep : String) : DataFrame or Error",
+      "signature": "DataFrame.dropDuplicates(subset : List[String], keep : String = \"first\") : DataFrame or Error",
       "parameters": [
         "subset : List[String]",
-        "keep : String"
+        "keep : String = \"first\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6451,9 +6451,9 @@
     },
     {
       "name": "cov",
-      "signature": "DataFrame.cov(ddof : Int) : DataFrame",
+      "signature": "DataFrame.cov(ddof : Int = 1) : DataFrame",
       "parameters": [
-        "ddof : Int"
+        "ddof : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6471,10 +6471,10 @@
     },
     {
       "name": "valueCounts",
-      "signature": "DataFrame.valueCounts(column : String, normalize : Bool) : Series or Error",
+      "signature": "DataFrame.valueCounts(column : String, normalize : Bool = false) : Series or Error",
       "parameters": [
         "column : String",
-        "normalize : Bool"
+        "normalize : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6482,10 +6482,10 @@
     },
     {
       "name": "valueCounts",
-      "signature": "DataFrame.valueCounts(subset : List[String], normalize : Bool) : DataFrame or Error",
+      "signature": "DataFrame.valueCounts(subset : List[String] = [], normalize : Bool = false) : DataFrame or Error",
       "parameters": [
-        "subset : List[String]",
-        "normalize : Bool"
+        "subset : List[String] = []",
+        "normalize : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6513,13 +6513,13 @@
     },
     {
       "name": "merge",
-      "signature": "DataFrame.merge(other : DataFrame, on : String, how : String, leftSuffix : String, rightSuffix : String) : DataFrame or Error",
+      "signature": "DataFrame.merge(other : DataFrame, on : String, how : String = \"inner\", leftSuffix : String = \"_x\", rightSuffix : String = \"_y\") : DataFrame or Error",
       "parameters": [
         "other : DataFrame",
         "on : String",
-        "how : String",
-        "leftSuffix : String",
-        "rightSuffix : String"
+        "how : String = \"inner\"",
+        "leftSuffix : String = \"_x\"",
+        "rightSuffix : String = \"_y\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6527,13 +6527,13 @@
     },
     {
       "name": "merge",
-      "signature": "DataFrame.merge(other : DataFrame, on : List[String], how : String, leftSuffix : String, rightSuffix : String) : DataFrame or Error",
+      "signature": "DataFrame.merge(other : DataFrame, on : List[String], how : String = \"inner\", leftSuffix : String = \"_x\", rightSuffix : String = \"_y\") : DataFrame or Error",
       "parameters": [
         "other : DataFrame",
         "on : List[String]",
-        "how : String",
-        "leftSuffix : String",
-        "rightSuffix : String"
+        "how : String = \"inner\"",
+        "leftSuffix : String = \"_x\"",
+        "rightSuffix : String = \"_y\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6541,14 +6541,14 @@
     },
     {
       "name": "merge",
-      "signature": "DataFrame.merge(other : DataFrame, leftOn : String, rightOn : String, how : String, leftSuffix : String, rightSuffix : String) : DataFrame or Error",
+      "signature": "DataFrame.merge(other : DataFrame, leftOn : String, rightOn : String, how : String = \"inner\", leftSuffix : String = \"_x\", rightSuffix : String = \"_y\") : DataFrame or Error",
       "parameters": [
         "other : DataFrame",
         "leftOn : String",
         "rightOn : String",
-        "how : String",
-        "leftSuffix : String",
-        "rightSuffix : String"
+        "how : String = \"inner\"",
+        "leftSuffix : String = \"_x\"",
+        "rightSuffix : String = \"_y\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6586,12 +6586,12 @@
     },
     {
       "name": "pivotTable",
-      "signature": "DataFrame.pivotTable(index : String, columns : String, values : String, aggfunc : String) : DataFrame or Error",
+      "signature": "DataFrame.pivotTable(index : String, columns : String, values : String, aggfunc : String = \"mean\") : DataFrame or Error",
       "parameters": [
         "index : String",
         "columns : String",
         "values : String",
-        "aggfunc : String"
+        "aggfunc : String = \"mean\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6599,12 +6599,12 @@
     },
     {
       "name": "melt",
-      "signature": "DataFrame.melt(idVars : List[String], valueVars : List[String], varName : String, valueName : String) : DataFrame or Error",
+      "signature": "DataFrame.melt(idVars : List[String] = [], valueVars : List[String] = [], varName : String = \"variable\", valueName : String = \"value\") : DataFrame or Error",
       "parameters": [
-        "idVars : List[String]",
-        "valueVars : List[String]",
-        "varName : String",
-        "valueName : String"
+        "idVars : List[String] = []",
+        "valueVars : List[String] = []",
+        "varName : String = \"variable\"",
+        "valueName : String = \"value\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6635,12 +6635,12 @@
     },
     {
       "name": "getDummies",
-      "signature": "DataFrame.getDummies(columns : List[String], prefix : String, dropFirst : Bool, dummyNa : Bool) : DataFrame or Error",
+      "signature": "DataFrame.getDummies(columns : List[String] = [], prefix : String = \"\", dropFirst : Bool = false, dummyNa : Bool = false) : DataFrame or Error",
       "parameters": [
-        "columns : List[String]",
-        "prefix : String",
-        "dropFirst : Bool",
-        "dummyNa : Bool"
+        "columns : List[String] = []",
+        "prefix : String = \"\"",
+        "dropFirst : Bool = false",
+        "dummyNa : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6664,11 +6664,11 @@
     },
     {
       "name": "toCsv",
-      "signature": "DataFrame.toCsv(separator : String, header : Bool, includeIndex : Bool) : String",
+      "signature": "DataFrame.toCsv(separator : String = \",\", header : Bool = true, includeIndex : Bool = false) : String",
       "parameters": [
-        "separator : String",
-        "header : Bool",
-        "includeIndex : Bool"
+        "separator : String = \",\"",
+        "header : Bool = true",
+        "includeIndex : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6676,13 +6676,13 @@
     },
     {
       "name": "parseCsv",
-      "signature": "DataFrame.parseCsv(text : String, separator : String, header : Bool, skipRows : Int, nRows : Int) : DataFrame",
+      "signature": "DataFrame.parseCsv(text : String, separator : String = \",\", header : Bool = true, skipRows : Int = 0, nRows : Int = -1) : DataFrame",
       "parameters": [
         "text : String",
-        "separator : String",
-        "header : Bool",
-        "skipRows : Int",
-        "nRows : Int"
+        "separator : String = \",\"",
+        "header : Bool = true",
+        "skipRows : Int = 0",
+        "nRows : Int = -1"
       ],
       "module": "std.kesdas",
       "static": "DataFrame",
@@ -6690,13 +6690,13 @@
     },
     {
       "name": "parseCsvLines",
-      "signature": "DataFrame.parseCsvLines(lines : List[String], separator : String, header : Bool, skipRows : Int, nRows : Int) : DataFrame",
+      "signature": "DataFrame.parseCsvLines(lines : List[String], separator : String = \",\", header : Bool = true, skipRows : Int = 0, nRows : Int = -1) : DataFrame",
       "parameters": [
         "lines : List[String]",
-        "separator : String",
-        "header : Bool",
-        "skipRows : Int",
-        "nRows : Int"
+        "separator : String = \",\"",
+        "header : Bool = true",
+        "skipRows : Int = 0",
+        "nRows : Int = -1"
       ],
       "module": "std.kesdas",
       "static": "DataFrame",
@@ -6741,10 +6741,10 @@
     },
     {
       "name": "rolling",
-      "signature": "DataFrame.rolling(window : Int, minPeriods : Int) : FrameRolling",
+      "signature": "DataFrame.rolling(window : Int, minPeriods : Int = -1) : FrameRolling",
       "parameters": [
         "window : Int",
-        "minPeriods : Int"
+        "minPeriods : Int = -1"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6752,9 +6752,9 @@
     },
     {
       "name": "expanding",
-      "signature": "DataFrame.expanding(minPeriods : Int) : FrameExpanding",
+      "signature": "DataFrame.expanding(minPeriods : Int = 1) : FrameExpanding",
       "parameters": [
-        "minPeriods : Int"
+        "minPeriods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6762,11 +6762,11 @@
     },
     {
       "name": "ewm",
-      "signature": "DataFrame.ewm(alpha : double, adjust : Bool, minPeriods : Int) : FrameEWM",
+      "signature": "DataFrame.ewm(alpha : double, adjust : Bool = true, minPeriods : Int = 0) : FrameEWM",
       "parameters": [
         "alpha : double",
-        "adjust : Bool",
-        "minPeriods : Int"
+        "adjust : Bool = true",
+        "minPeriods : Int = 0"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6774,11 +6774,11 @@
     },
     {
       "name": "saveCsv",
-      "signature": "DataFrame.saveCsv(path : String, separator : String, includeIndex : Bool) : void or Error with Effects",
+      "signature": "DataFrame.saveCsv(path : String, separator : String = \",\", includeIndex : Bool = false) : void or Error with Effects",
       "parameters": [
         "path : String",
-        "separator : String",
-        "includeIndex : Bool"
+        "separator : String = \",\"",
+        "includeIndex : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6794,13 +6794,13 @@
     },
     {
       "name": "readCsv",
-      "signature": "std.kesdas.readCsv(path : String, separator : String, header : Bool, skipRows : Int, nRows : Int) : DataFrame or Error with Effects",
+      "signature": "std.kesdas.readCsv(path : String, separator : String = \",\", header : Bool = true, skipRows : Int = 0, nRows : Int = -1) : DataFrame or Error with Effects",
       "parameters": [
         "path : String",
-        "separator : String",
-        "header : Bool",
-        "skipRows : Int",
-        "nRows : Int"
+        "separator : String = \",\"",
+        "header : Bool = true",
+        "skipRows : Int = 0",
+        "nRows : Int = -1"
       ],
       "module": "std.kesdas",
       "gated": true,
@@ -7004,9 +7004,9 @@
     },
     {
       "name": "variance",
-      "signature": "FrameEWM.variance(bias : Bool) : DataFrame",
+      "signature": "FrameEWM.variance(bias : Bool = false) : DataFrame",
       "parameters": [
-        "bias : Bool"
+        "bias : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "FrameEWM",
@@ -7014,9 +7014,9 @@
     },
     {
       "name": "std",
-      "signature": "FrameEWM.std(bias : Bool) : DataFrame",
+      "signature": "FrameEWM.std(bias : Bool = false) : DataFrame",
       "parameters": [
-        "bias : Bool"
+        "bias : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "FrameEWM",
@@ -7154,9 +7154,9 @@
     },
     {
       "name": "head",
-      "signature": "GroupBy.head(n : Int) : DataFrame",
+      "signature": "GroupBy.head(n : Int = 5) : DataFrame",
       "parameters": [
-        "n : Int"
+        "n : Int = 5"
       ],
       "module": "std.kesdas",
       "receiver": "GroupBy",
@@ -7164,9 +7164,9 @@
     },
     {
       "name": "tail",
-      "signature": "GroupBy.tail(n : Int) : DataFrame",
+      "signature": "GroupBy.tail(n : Int = 5) : DataFrame",
       "parameters": [
-        "n : Int"
+        "n : Int = 5"
       ],
       "module": "std.kesdas",
       "receiver": "GroupBy",
@@ -7184,9 +7184,9 @@
     },
     {
       "name": "cumCount",
-      "signature": "GroupBy.cumCount(ascending : Bool) : Series",
+      "signature": "GroupBy.cumCount(ascending : Bool = true) : Series",
       "parameters": [
-        "ascending : Bool"
+        "ascending : Bool = true"
       ],
       "module": "std.kesdas",
       "receiver": "GroupBy",
@@ -7252,10 +7252,10 @@
     },
     {
       "name": "shift",
-      "signature": "GroupBy.shift(column : String, periods : Int) : Series",
+      "signature": "GroupBy.shift(column : String, periods : Int = 1) : Series",
       "parameters": [
         "column : String",
-        "periods : Int"
+        "periods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "GroupBy",
@@ -7263,10 +7263,10 @@
     },
     {
       "name": "diff",
-      "signature": "GroupBy.diff(column : String, periods : Int) : Series",
+      "signature": "GroupBy.diff(column : String, periods : Int = 1) : Series",
       "parameters": [
         "column : String",
-        "periods : Int"
+        "periods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "GroupBy",
@@ -7274,10 +7274,10 @@
     },
     {
       "name": "pctChange",
-      "signature": "GroupBy.pctChange(column : String, periods : Int) : Series",
+      "signature": "GroupBy.pctChange(column : String, periods : Int = 1) : Series",
       "parameters": [
         "column : String",
-        "periods : Int"
+        "periods : Int = 1"
       ],
       "module": "std.kesdas",
       "receiver": "GroupBy",
@@ -7325,12 +7325,12 @@
     },
     {
       "name": "rank",
-      "signature": "GroupBy.rank(column : String, ascending : Bool, method : String, pct : Bool) : Series",
+      "signature": "GroupBy.rank(column : String, ascending : Bool = true, method : String = \"average\", pct : Bool = false) : Series",
       "parameters": [
         "column : String",
-        "ascending : Bool",
-        "method : String",
-        "pct : Bool"
+        "ascending : Bool = true",
+        "method : String = \"average\"",
+        "pct : Bool = false"
       ],
       "module": "std.kesdas",
       "receiver": "GroupBy",
@@ -7859,10 +7859,10 @@
     },
     {
       "name": "softmax",
-      "signature": "std.kesnet.softmax(x : Variable, axis : Int) : Variable",
+      "signature": "std.kesnet.softmax(x : Variable, axis : Int = 0 - 1) : Variable",
       "parameters": [
         "x : Variable",
-        "axis : Int"
+        "axis : Int = 0 - 1"
       ],
       "module": "std.kesnet",
       "gated": true,
@@ -7870,10 +7870,10 @@
     },
     {
       "name": "logSoftmax",
-      "signature": "std.kesnet.logSoftmax(x : Variable, axis : Int) : Variable",
+      "signature": "std.kesnet.logSoftmax(x : Variable, axis : Int = 0 - 1) : Variable",
       "parameters": [
         "x : Variable",
-        "axis : Int"
+        "axis : Int = 0 - 1"
       ],
       "module": "std.kesnet",
       "gated": true,
@@ -7881,11 +7881,11 @@
     },
     {
       "name": "linear",
-      "signature": "std.kesnet.linear(x : Variable, weight : Variable, bias : Option[Variable]) : Variable",
+      "signature": "std.kesnet.linear(x : Variable, weight : Variable, bias : Option[Variable] = None) : Variable",
       "parameters": [
         "x : Variable",
         "weight : Variable",
-        "bias : Option[Variable]"
+        "bias : Option[Variable] = None"
       ],
       "module": "std.kesnet",
       "gated": true,
@@ -8271,11 +8271,11 @@
     },
     {
       "name": "normalInit",
-      "signature": "std.kesnet.normalInit(weight : Variable, mean : double, sigma : double) : void",
+      "signature": "std.kesnet.normalInit(weight : Variable, mean : double = 0.0, sigma : double = 0.01) : void",
       "parameters": [
         "weight : Variable",
-        "mean : double",
-        "sigma : double"
+        "mean : double = 0.0",
+        "sigma : double = 0.01"
       ],
       "module": "std.kesnet",
       "gated": true,
@@ -8951,9 +8951,9 @@
     },
     {
       "name": "step",
-      "signature": "Scheduler.step(optimizer : Optimizer) : void",
+      "signature": "Scheduler.step(mut optimizer : Optimizer) : void",
       "parameters": [
-        "optimizer : Optimizer"
+        "mut optimizer : Optimizer"
       ],
       "module": "std.kesnet.optim",
       "receiver": "Scheduler",
@@ -8961,9 +8961,9 @@
     },
     {
       "name": "step",
-      "signature": "StepLR.step(optimizer : Optimizer) : void",
+      "signature": "StepLR.step(mut optimizer : Optimizer) : void",
       "parameters": [
-        "optimizer : Optimizer"
+        "mut optimizer : Optimizer"
       ],
       "module": "std.kesnet.optim",
       "receiver": "StepLR",
@@ -8981,9 +8981,9 @@
     },
     {
       "name": "step",
-      "signature": "MultiStepLR.step(optimizer : Optimizer) : void",
+      "signature": "MultiStepLR.step(mut optimizer : Optimizer) : void",
       "parameters": [
-        "optimizer : Optimizer"
+        "mut optimizer : Optimizer"
       ],
       "module": "std.kesnet.optim",
       "receiver": "MultiStepLR",
@@ -8991,9 +8991,9 @@
     },
     {
       "name": "step",
-      "signature": "ExponentialLR.step(optimizer : Optimizer) : void",
+      "signature": "ExponentialLR.step(mut optimizer : Optimizer) : void",
       "parameters": [
-        "optimizer : Optimizer"
+        "mut optimizer : Optimizer"
       ],
       "module": "std.kesnet.optim",
       "receiver": "ExponentialLR",
@@ -9001,9 +9001,9 @@
     },
     {
       "name": "step",
-      "signature": "CosineAnnealingLR.step(optimizer : Optimizer) : void",
+      "signature": "CosineAnnealingLR.step(mut optimizer : Optimizer) : void",
       "parameters": [
-        "optimizer : Optimizer"
+        "mut optimizer : Optimizer"
       ],
       "module": "std.kesnet.optim",
       "receiver": "CosineAnnealingLR",
@@ -9011,9 +9011,9 @@
     },
     {
       "name": "step",
-      "signature": "ReduceLROnPlateau.step(optimizer : Optimizer, metric : double) : void",
+      "signature": "ReduceLROnPlateau.step(mut optimizer : Optimizer, metric : double) : void",
       "parameters": [
-        "optimizer : Optimizer",
+        "mut optimizer : Optimizer",
         "metric : double"
       ],
       "module": "std.kesnet.optim",
@@ -9140,11 +9140,11 @@
     },
     {
       "name": "loadCheckpoint",
-      "signature": "std.kesnet.optim.loadCheckpoint(path : String, model : Module, optimizer : Optimizer) : Int or Error with Effects",
+      "signature": "std.kesnet.optim.loadCheckpoint(path : String, model : Module, mut optimizer : Optimizer) : Int or Error with Effects",
       "parameters": [
         "path : String",
         "model : Module",
-        "optimizer : Optimizer"
+        "mut optimizer : Optimizer"
       ],
       "module": "std.kesnet.optim",
       "gated": true,
@@ -9373,11 +9373,11 @@
     },
     {
       "name": "trainTestSplit",
-      "signature": "std.kesnet.data.trainTestSplit(dataset : TensorDataset, testCount : Int, seed : Int) : (TensorDataset, TensorDataset)",
+      "signature": "std.kesnet.data.trainTestSplit(dataset : TensorDataset, testCount : Int, seed : Int = 0) : (TensorDataset, TensorDataset)",
       "parameters": [
         "dataset : TensorDataset",
         "testCount : Int",
-        "seed : Int"
+        "seed : Int = 0"
       ],
       "module": "std.kesnet.data",
       "gated": true,
@@ -9938,9 +9938,9 @@
     },
     {
       "name": "addLine",
-      "signature": "Axes.addLine(line : Line2D) : void",
+      "signature": "Axes.addLine(move line : Line2D) : void",
       "parameters": [
-        "line : Line2D"
+        "move line : Line2D"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -9948,9 +9948,9 @@
     },
     {
       "name": "addPoints",
-      "signature": "Axes.addPoints(points : Points) : void",
+      "signature": "Axes.addPoints(move points : Points) : void",
       "parameters": [
-        "points : Points"
+        "move points : Points"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -9958,9 +9958,9 @@
     },
     {
       "name": "addBars",
-      "signature": "Axes.addBars(bars : Bars) : void",
+      "signature": "Axes.addBars(move bars : Bars) : void",
       "parameters": [
-        "bars : Bars"
+        "move bars : Bars"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -9968,9 +9968,9 @@
     },
     {
       "name": "addBand",
-      "signature": "Axes.addBand(band : Band) : void",
+      "signature": "Axes.addBand(move band : Band) : void",
       "parameters": [
-        "band : Band"
+        "move band : Band"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -9978,9 +9978,9 @@
     },
     {
       "name": "addErrorBars",
-      "signature": "Axes.addErrorBars(errors : ErrorBars) : void",
+      "signature": "Axes.addErrorBars(move errors : ErrorBars) : void",
       "parameters": [
-        "errors : ErrorBars"
+        "move errors : ErrorBars"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -9988,9 +9988,9 @@
     },
     {
       "name": "addBox",
-      "signature": "Axes.addBox(box : BoxPlot) : void",
+      "signature": "Axes.addBox(move box : BoxPlot) : void",
       "parameters": [
-        "box : BoxPlot"
+        "move box : BoxPlot"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -9998,9 +9998,9 @@
     },
     {
       "name": "addGuide",
-      "signature": "Axes.addGuide(guide : Guide) : void",
+      "signature": "Axes.addGuide(move guide : Guide) : void",
       "parameters": [
-        "guide : Guide"
+        "move guide : Guide"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -10008,9 +10008,9 @@
     },
     {
       "name": "addContour",
-      "signature": "Axes.addContour(contour : Contour) : void",
+      "signature": "Axes.addContour(move contour : Contour) : void",
       "parameters": [
-        "contour : Contour"
+        "move contour : Contour"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -10018,9 +10018,9 @@
     },
     {
       "name": "addHeatmap",
-      "signature": "Axes.addHeatmap(map : Heatmap) : void",
+      "signature": "Axes.addHeatmap(move map : Heatmap) : void",
       "parameters": [
-        "map : Heatmap"
+        "move map : Heatmap"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -10028,9 +10028,9 @@
     },
     {
       "name": "addPie",
-      "signature": "Axes.addPie(pie : Pie) : void",
+      "signature": "Axes.addPie(move pie : Pie) : void",
       "parameters": [
-        "pie : Pie"
+        "move pie : Pie"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -10038,9 +10038,9 @@
     },
     {
       "name": "addText",
-      "signature": "Axes.addText(text : TextMark) : void",
+      "signature": "Axes.addText(move text : TextMark) : void",
       "parameters": [
-        "text : TextMark"
+        "move text : TextMark"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -10048,9 +10048,9 @@
     },
     {
       "name": "addAnnotation",
-      "signature": "Axes.addAnnotation(annotation : Annotation) : void",
+      "signature": "Axes.addAnnotation(move annotation : Annotation) : void",
       "parameters": [
-        "annotation : Annotation"
+        "move annotation : Annotation"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -10058,9 +10058,9 @@
     },
     {
       "name": "addLegendItem",
-      "signature": "Axes.addLegendItem(item : LegendItem) : void",
+      "signature": "Axes.addLegendItem(move item : LegendItem) : void",
       "parameters": [
-        "item : LegendItem"
+        "move item : LegendItem"
       ],
       "module": "std.kesplot",
       "receiver": "Axes",
@@ -10149,10 +10149,10 @@
     },
     {
       "name": "figureTitleText",
-      "signature": "Figure.figureTitleText(text : String, size : double) : void",
+      "signature": "Figure.figureTitleText(text : String, size : double = -1.0) : void",
       "parameters": [
         "text : String",
-        "size : double"
+        "size : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10548,10 +10548,10 @@
     },
     {
       "name": "fontFamily",
-      "signature": "Figure.fontFamily(family : String, kind : String) : void",
+      "signature": "Figure.fontFamily(family : String, kind : String = \"sans\") : void",
       "parameters": [
         "family : String",
-        "kind : String"
+        "kind : String = \"sans\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10589,17 +10589,17 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(y : List[double], label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double, step : String) : void",
+      "signature": "Figure.plot(y : List[double], label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0, step : String = \"\") : void",
       "parameters": [
         "y : List[double]",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "step : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0",
+        "step : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10607,17 +10607,17 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(y : List[Int], label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double, step : String) : void",
+      "signature": "Figure.plot(y : List[Int], label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0, step : String = \"\") : void",
       "parameters": [
         "y : List[Int]",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "step : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0",
+        "step : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10625,18 +10625,18 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(x : List[double], y : List[double], label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double, step : String) : void",
+      "signature": "Figure.plot(x : List[double], y : List[double], label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0, step : String = \"\") : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "step : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0",
+        "step : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10644,18 +10644,18 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(x : List[Int], y : List[double], label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double, step : String) : void",
+      "signature": "Figure.plot(x : List[Int], y : List[double], label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0, step : String = \"\") : void",
       "parameters": [
         "x : List[Int]",
         "y : List[double]",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "step : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0",
+        "step : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10663,18 +10663,18 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(x : List[double], y : List[Int], label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double, step : String) : void",
+      "signature": "Figure.plot(x : List[double], y : List[Int], label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0, step : String = \"\") : void",
       "parameters": [
         "x : List[double]",
         "y : List[Int]",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "step : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0",
+        "step : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10682,18 +10682,18 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(x : List[Int], y : List[Int], label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double, step : String) : void",
+      "signature": "Figure.plot(x : List[Int], y : List[Int], label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0, step : String = \"\") : void",
       "parameters": [
         "x : List[Int]",
         "y : List[Int]",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "step : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0",
+        "step : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10701,18 +10701,18 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(x : List[String], y : List[double], label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double, step : String) : void",
+      "signature": "Figure.plot(x : List[String], y : List[double], label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0, step : String = \"\") : void",
       "parameters": [
         "x : List[String]",
         "y : List[double]",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "step : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0",
+        "step : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10720,18 +10720,18 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(x : List[String], y : List[Int], label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double, step : String) : void",
+      "signature": "Figure.plot(x : List[String], y : List[Int], label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0, step : String = \"\") : void",
       "parameters": [
         "x : List[String]",
         "y : List[Int]",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "step : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0",
+        "step : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10739,18 +10739,18 @@
     },
     {
       "name": "step",
-      "signature": "Figure.step(x : List[double], y : List[double], where : String, label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double) : void",
+      "signature": "Figure.step(x : List[double], y : List[double], where : String = \"pre\", label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
-        "where : String",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double"
+        "where : String = \"pre\"",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10758,18 +10758,18 @@
     },
     {
       "name": "step",
-      "signature": "Figure.step(x : List[Int], y : List[double], where : String, label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double) : void",
+      "signature": "Figure.step(x : List[Int], y : List[double], where : String = \"pre\", label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[Int]",
         "y : List[double]",
-        "where : String",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double"
+        "where : String = \"pre\"",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10777,17 +10777,17 @@
     },
     {
       "name": "plotSeries",
-      "signature": "Figure.plotSeries(series : Series, label : String, color : String, lineWidth : double, lineStyle : String, marker : String, markerSize : double, alpha : double, step : String) : void",
+      "signature": "Figure.plotSeries(series : Series, label : String = \"\", color : String = \"\", lineWidth : double = -1.0, lineStyle : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0, step : String = \"\") : void",
       "parameters": [
         "series : Series",
-        "label : String",
-        "color : String",
-        "lineWidth : double",
-        "lineStyle : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "step : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "lineWidth : double = -1.0",
+        "lineStyle : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0",
+        "step : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10816,17 +10816,17 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(x : List[double], y : List[double], label : String, color : String, marker : String, markerSize : double, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.scatter(x : List[double], y : List[double], label : String = \"\", color : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, edgeColor : String = \"\", edgeWidth : double = -1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
-        "label : String",
-        "color : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 0.8",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10834,17 +10834,17 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(x : List[Int], y : List[double], label : String, color : String, marker : String, markerSize : double, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.scatter(x : List[Int], y : List[double], label : String = \"\", color : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, edgeColor : String = \"\", edgeWidth : double = -1.0) : void",
       "parameters": [
         "x : List[Int]",
         "y : List[double]",
-        "label : String",
-        "color : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 0.8",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10852,17 +10852,17 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(x : List[double], y : List[Int], label : String, color : String, marker : String, markerSize : double, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.scatter(x : List[double], y : List[Int], label : String = \"\", color : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, edgeColor : String = \"\", edgeWidth : double = -1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[Int]",
-        "label : String",
-        "color : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 0.8",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10870,17 +10870,17 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(x : List[Int], y : List[Int], label : String, color : String, marker : String, markerSize : double, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.scatter(x : List[Int], y : List[Int], label : String = \"\", color : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, edgeColor : String = \"\", edgeWidth : double = -1.0) : void",
       "parameters": [
         "x : List[Int]",
         "y : List[Int]",
-        "label : String",
-        "color : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 0.8",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10888,17 +10888,17 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(x : List[String], y : List[double], label : String, color : String, marker : String, markerSize : double, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.scatter(x : List[String], y : List[double], label : String = \"\", color : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, edgeColor : String = \"\", edgeWidth : double = -1.0) : void",
       "parameters": [
         "x : List[String]",
         "y : List[double]",
-        "label : String",
-        "color : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 0.8",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10906,17 +10906,17 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(x : List[double], y : List[double], sizes : List[double], label : String, color : String, marker : String, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.scatter(x : List[double], y : List[double], sizes : List[double], label : String = \"\", color : String = \"\", marker : String = \"\", alpha : double = 0.8, edgeColor : String = \"\", edgeWidth : double = -1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
         "sizes : List[double]",
-        "label : String",
-        "color : String",
-        "marker : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "marker : String = \"\"",
+        "alpha : double = 0.8",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10924,14 +10924,14 @@
     },
     {
       "name": "scatterSeries",
-      "signature": "Figure.scatterSeries(series : Series, label : String, color : String, marker : String, markerSize : double, alpha : double) : void",
+      "signature": "Figure.scatterSeries(series : Series, label : String = \"\", color : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8) : void",
       "parameters": [
         "series : Series",
-        "label : String",
-        "color : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 0.8"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10959,17 +10959,17 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(labels : List[String], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void",
+      "signature": "Figure.bar(labels : List[String], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
       "parameters": [
         "labels : List[String]",
         "values : List[double]",
-        "width : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double",
-        "offset : double"
+        "width : double = -1.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 1.0",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0",
+        "offset : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10977,17 +10977,17 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(labels : List[String], values : List[Int], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void",
+      "signature": "Figure.bar(labels : List[String], values : List[Int], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
       "parameters": [
         "labels : List[String]",
         "values : List[Int]",
-        "width : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double",
-        "offset : double"
+        "width : double = -1.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 1.0",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0",
+        "offset : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -10995,17 +10995,17 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(positions : List[double], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void",
+      "signature": "Figure.bar(positions : List[double], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
       "parameters": [
         "positions : List[double]",
         "values : List[double]",
-        "width : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double",
-        "offset : double"
+        "width : double = -1.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 1.0",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0",
+        "offset : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11013,17 +11013,17 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(positions : List[Int], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void",
+      "signature": "Figure.bar(positions : List[Int], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
       "parameters": [
         "positions : List[Int]",
         "values : List[double]",
-        "width : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double",
-        "offset : double"
+        "width : double = -1.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 1.0",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0",
+        "offset : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11031,17 +11031,17 @@
     },
     {
       "name": "barh",
-      "signature": "Figure.barh(labels : List[String], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void",
+      "signature": "Figure.barh(labels : List[String], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
       "parameters": [
         "labels : List[String]",
         "values : List[double]",
-        "width : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double",
-        "offset : double"
+        "width : double = -1.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 1.0",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0",
+        "offset : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11049,17 +11049,17 @@
     },
     {
       "name": "barh",
-      "signature": "Figure.barh(labels : List[String], values : List[Int], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void",
+      "signature": "Figure.barh(labels : List[String], values : List[Int], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
       "parameters": [
         "labels : List[String]",
         "values : List[Int]",
-        "width : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double",
-        "offset : double"
+        "width : double = -1.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 1.0",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0",
+        "offset : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11086,17 +11086,17 @@
     },
     {
       "name": "fillBetween",
-      "signature": "Figure.fillBetween(x : List[double], lower : List[double], upper : List[double], label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, lineStyle : String) : void",
+      "signature": "Figure.fillBetween(x : List[double], lower : List[double], upper : List[double], label : String = \"\", color : String = \"\", alpha : double = 0.25, edgeColor : String = \"\", edgeWidth : double = 0.0, lineStyle : String = \"\") : void",
       "parameters": [
         "x : List[double]",
         "lower : List[double]",
         "upper : List[double]",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double",
-        "lineStyle : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 0.25",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0",
+        "lineStyle : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11104,17 +11104,17 @@
     },
     {
       "name": "fillBetween",
-      "signature": "Figure.fillBetween(x : List[Int], lower : List[double], upper : List[double], label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, lineStyle : String) : void",
+      "signature": "Figure.fillBetween(x : List[Int], lower : List[double], upper : List[double], label : String = \"\", color : String = \"\", alpha : double = 0.25, edgeColor : String = \"\", edgeWidth : double = 0.0, lineStyle : String = \"\") : void",
       "parameters": [
         "x : List[Int]",
         "lower : List[double]",
         "upper : List[double]",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double",
-        "lineStyle : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 0.25",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0",
+        "lineStyle : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11122,17 +11122,17 @@
     },
     {
       "name": "fillBetween",
-      "signature": "Figure.fillBetween(x : List[double], lower : List[Int], upper : List[Int], label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, lineStyle : String) : void",
+      "signature": "Figure.fillBetween(x : List[double], lower : List[Int], upper : List[Int], label : String = \"\", color : String = \"\", alpha : double = 0.25, edgeColor : String = \"\", edgeWidth : double = 0.0, lineStyle : String = \"\") : void",
       "parameters": [
         "x : List[double]",
         "lower : List[Int]",
         "upper : List[Int]",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double",
-        "lineStyle : String"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 0.25",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0",
+        "lineStyle : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11140,16 +11140,16 @@
     },
     {
       "name": "area",
-      "signature": "Figure.area(x : List[double], y : List[double], base : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.area(x : List[double], y : List[double], base : double = 0.0, label : String = \"\", color : String = \"\", alpha : double = 0.3, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
-        "base : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "base : double = 0.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 0.3",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11157,16 +11157,16 @@
     },
     {
       "name": "area",
-      "signature": "Figure.area(x : List[Int], y : List[double], base : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.area(x : List[Int], y : List[double], base : double = 0.0, label : String = \"\", color : String = \"\", alpha : double = 0.3, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
       "parameters": [
         "x : List[Int]",
         "y : List[double]",
-        "base : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "base : double = 0.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 0.3",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11197,18 +11197,18 @@
     },
     {
       "name": "errorBar",
-      "signature": "Figure.errorBar(x : List[double], y : List[double], yerr : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void",
+      "signature": "Figure.errorBar(x : List[double], y : List[double], yerr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
         "yerr : List[double]",
-        "label : String",
-        "color : String",
-        "width : double",
-        "capSize : double",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "capSize : double = -1.0",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11216,18 +11216,18 @@
     },
     {
       "name": "errorBar",
-      "signature": "Figure.errorBar(x : List[Int], y : List[double], yerr : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void",
+      "signature": "Figure.errorBar(x : List[Int], y : List[double], yerr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[Int]",
         "y : List[double]",
         "yerr : List[double]",
-        "label : String",
-        "color : String",
-        "width : double",
-        "capSize : double",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "capSize : double = -1.0",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11235,19 +11235,19 @@
     },
     {
       "name": "errorBar",
-      "signature": "Figure.errorBar(x : List[double], y : List[double], low : List[double], high : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void",
+      "signature": "Figure.errorBar(x : List[double], y : List[double], low : List[double], high : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
         "low : List[double]",
         "high : List[double]",
-        "label : String",
-        "color : String",
-        "width : double",
-        "capSize : double",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "capSize : double = -1.0",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11255,15 +11255,15 @@
     },
     {
       "name": "errorBarSeries",
-      "signature": "Figure.errorBarSeries(series : Series, yerr : List[double], label : String, color : String, width : double, marker : String, markerSize : double) : void",
+      "signature": "Figure.errorBarSeries(series : Series, yerr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, marker : String = \"\", markerSize : double = -1.0) : void",
       "parameters": [
         "series : Series",
         "yerr : List[double]",
-        "label : String",
-        "color : String",
-        "width : double",
-        "marker : String",
-        "markerSize : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11271,17 +11271,17 @@
     },
     {
       "name": "stem",
-      "signature": "Figure.stem(x : List[double], y : List[double], base : double, label : String, color : String, width : double, marker : String, markerSize : double, alpha : double) : void",
+      "signature": "Figure.stem(x : List[double], y : List[double], base : double = 0.0, label : String = \"\", color : String = \"\", width : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
-        "base : double",
-        "label : String",
-        "color : String",
-        "width : double",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double"
+        "base : double = 0.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11289,17 +11289,17 @@
     },
     {
       "name": "stem",
-      "signature": "Figure.stem(x : List[Int], y : List[double], base : double, label : String, color : String, width : double, marker : String, markerSize : double, alpha : double) : void",
+      "signature": "Figure.stem(x : List[Int], y : List[double], base : double = 0.0, label : String = \"\", color : String = \"\", width : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[Int]",
         "y : List[double]",
-        "base : double",
-        "label : String",
-        "color : String",
-        "width : double",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double"
+        "base : double = 0.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11307,18 +11307,18 @@
     },
     {
       "name": "hist",
-      "signature": "Figure.hist(values : List[double], bins : Int, density : Bool, cumulative : Bool, histType : String, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.hist(values : List[double], bins : Int = 10, density : Bool = false, cumulative : Bool = false, histType : String = \"bar\", label : String = \"\", color : String = \"\", alpha : double = 0.7, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
       "parameters": [
         "values : List[double]",
-        "bins : Int",
-        "density : Bool",
-        "cumulative : Bool",
-        "histType : String",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "bins : Int = 10",
+        "density : Bool = false",
+        "cumulative : Bool = false",
+        "histType : String = \"bar\"",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 0.7",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11326,18 +11326,18 @@
     },
     {
       "name": "hist",
-      "signature": "Figure.hist(values : List[Int], bins : Int, density : Bool, cumulative : Bool, histType : String, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.hist(values : List[Int], bins : Int = 10, density : Bool = false, cumulative : Bool = false, histType : String = \"bar\", label : String = \"\", color : String = \"\", alpha : double = 0.7, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
       "parameters": [
         "values : List[Int]",
-        "bins : Int",
-        "density : Bool",
-        "cumulative : Bool",
-        "histType : String",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "bins : Int = 10",
+        "density : Bool = false",
+        "cumulative : Bool = false",
+        "histType : String = \"bar\"",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 0.7",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11345,18 +11345,18 @@
     },
     {
       "name": "hist",
-      "signature": "Figure.hist(values : List[double], edges : List[double], density : Bool, cumulative : Bool, histType : String, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.hist(values : List[double], edges : List[double], density : Bool = false, cumulative : Bool = false, histType : String = \"bar\", label : String = \"\", color : String = \"\", alpha : double = 0.7, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
       "parameters": [
         "values : List[double]",
         "edges : List[double]",
-        "density : Bool",
-        "cumulative : Bool",
-        "histType : String",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "density : Bool = false",
+        "cumulative : Bool = false",
+        "histType : String = \"bar\"",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 0.7",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11364,16 +11364,16 @@
     },
     {
       "name": "histSeries",
-      "signature": "Figure.histSeries(series : Series, bins : Int, density : Bool, cumulative : Bool, histType : String, label : String, color : String, alpha : double) : void",
+      "signature": "Figure.histSeries(series : Series, bins : Int = 10, density : Bool = false, cumulative : Bool = false, histType : String = \"bar\", label : String = \"\", color : String = \"\", alpha : double = 0.7) : void",
       "parameters": [
         "series : Series",
-        "bins : Int",
-        "density : Bool",
-        "cumulative : Bool",
-        "histType : String",
-        "label : String",
-        "color : String",
-        "alpha : double"
+        "bins : Int = 10",
+        "density : Bool = false",
+        "cumulative : Bool = false",
+        "histType : String = \"bar\"",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 0.7"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11381,12 +11381,12 @@
     },
     {
       "name": "box",
-      "signature": "Figure.box(values : List[double], label : String, color : String, width : double) : void",
+      "signature": "Figure.box(values : List[double], label : String = \"\", color : String = \"\", width : double = -1.0) : void",
       "parameters": [
         "values : List[double]",
-        "label : String",
-        "color : String",
-        "width : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11394,12 +11394,12 @@
     },
     {
       "name": "box",
-      "signature": "Figure.box(values : List[Int], label : String, color : String, width : double) : void",
+      "signature": "Figure.box(values : List[Int], label : String = \"\", color : String = \"\", width : double = -1.0) : void",
       "parameters": [
         "values : List[Int]",
-        "label : String",
-        "color : String",
-        "width : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11407,12 +11407,12 @@
     },
     {
       "name": "boxPlot",
-      "signature": "Figure.boxPlot(groups : List[List[double]], labels : List[String], color : String, width : double) : void",
+      "signature": "Figure.boxPlot(groups : List[List[double]], labels : List[String] = [], color : String = \"\", width : double = -1.0) : void",
       "parameters": [
         "groups : List[List[double]]",
-        "labels : List[String]",
-        "color : String",
-        "width : double"
+        "labels : List[String] = []",
+        "color : String = \"\"",
+        "width : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11420,12 +11420,12 @@
     },
     {
       "name": "boxSeries",
-      "signature": "Figure.boxSeries(series : Series, label : String, color : String, width : double) : void",
+      "signature": "Figure.boxSeries(series : Series, label : String = \"\", color : String = \"\", width : double = -1.0) : void",
       "parameters": [
         "series : Series",
-        "label : String",
-        "color : String",
-        "width : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11433,15 +11433,15 @@
     },
     {
       "name": "heatmap",
-      "signature": "Figure.heatmap(matrix : List[List[double]], rowLabels : List[String], colLabels : List[String], cmap : String, colorbar : Bool, colorbarLabel : String, grid : Bool) : void",
+      "signature": "Figure.heatmap(matrix : List[List[double]], rowLabels : List[String] = [], colLabels : List[String] = [], cmap : String = \"viridis\", colorbar : Bool = true, colorbarLabel : String = \"\", grid : Bool = false) : void",
       "parameters": [
         "matrix : List[List[double]]",
-        "rowLabels : List[String]",
-        "colLabels : List[String]",
-        "cmap : String",
-        "colorbar : Bool",
-        "colorbarLabel : String",
-        "grid : Bool"
+        "rowLabels : List[String] = []",
+        "colLabels : List[String] = []",
+        "cmap : String = \"viridis\"",
+        "colorbar : Bool = true",
+        "colorbarLabel : String = \"\"",
+        "grid : Bool = false"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11449,7 +11449,7 @@
     },
     {
       "name": "heatmapScaled",
-      "signature": "Figure.heatmapScaled(matrix : List[List[double]], rowLabels : List[String], colLabels : List[String], cmap : String, vmin : double, vmax : double, colorbar : Bool, colorbarLabel : String) : void",
+      "signature": "Figure.heatmapScaled(matrix : List[List[double]], rowLabels : List[String], colLabels : List[String], cmap : String, vmin : double, vmax : double, colorbar : Bool = true, colorbarLabel : String = \"\") : void",
       "parameters": [
         "matrix : List[List[double]]",
         "rowLabels : List[String]",
@@ -11457,8 +11457,8 @@
         "cmap : String",
         "vmin : double",
         "vmax : double",
-        "colorbar : Bool",
-        "colorbarLabel : String"
+        "colorbar : Bool = true",
+        "colorbarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11466,11 +11466,11 @@
     },
     {
       "name": "imshow",
-      "signature": "Figure.imshow(matrix : List[List[double]], cmap : String, colorbar : Bool) : void",
+      "signature": "Figure.imshow(matrix : List[List[double]], cmap : String = \"viridis\", colorbar : Bool = true) : void",
       "parameters": [
         "matrix : List[List[double]]",
-        "cmap : String",
-        "colorbar : Bool"
+        "cmap : String = \"viridis\"",
+        "colorbar : Bool = true"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11478,19 +11478,19 @@
     },
     {
       "name": "pie",
-      "signature": "Figure.pie(values : List[double], labels : List[String], colors : List[String], startAngle : double, explode : List[double], donut : double, autoPercent : Bool, labelDistance : double, showLabels : Bool, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.pie(values : List[double], labels : List[String] = [], colors : List[String] = [], startAngle : double = 90.0, explode : List[double] = [], donut : double = 0.0, autoPercent : Bool = false, labelDistance : double = 1.12, showLabels : Bool = true, edgeColor : String = \"white\", edgeWidth : double = 1.0) : void",
       "parameters": [
         "values : List[double]",
-        "labels : List[String]",
-        "colors : List[String]",
-        "startAngle : double",
-        "explode : List[double]",
-        "donut : double",
-        "autoPercent : Bool",
-        "labelDistance : double",
-        "showLabels : Bool",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "labels : List[String] = []",
+        "colors : List[String] = []",
+        "startAngle : double = 90.0",
+        "explode : List[double] = []",
+        "donut : double = 0.0",
+        "autoPercent : Bool = false",
+        "labelDistance : double = 1.12",
+        "showLabels : Bool = true",
+        "edgeColor : String = \"white\"",
+        "edgeWidth : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11498,16 +11498,16 @@
     },
     {
       "name": "pie",
-      "signature": "Figure.pie(values : List[Int], labels : List[String], colors : List[String], startAngle : double, explode : List[double], donut : double, autoPercent : Bool, showLabels : Bool) : void",
+      "signature": "Figure.pie(values : List[Int], labels : List[String] = [], colors : List[String] = [], startAngle : double = 90.0, explode : List[double] = [], donut : double = 0.0, autoPercent : Bool = false, showLabels : Bool = true) : void",
       "parameters": [
         "values : List[Int]",
-        "labels : List[String]",
-        "colors : List[String]",
-        "startAngle : double",
-        "explode : List[double]",
-        "donut : double",
-        "autoPercent : Bool",
-        "showLabels : Bool"
+        "labels : List[String] = []",
+        "colors : List[String] = []",
+        "startAngle : double = 90.0",
+        "explode : List[double] = []",
+        "donut : double = 0.0",
+        "autoPercent : Bool = false",
+        "showLabels : Bool = true"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11515,19 +11515,19 @@
     },
     {
       "name": "text",
-      "signature": "Figure.text(x : double, y : double, content : String, color : String, size : double, align : String, rotation : double, weight : String, coordinate : String, family : String, alpha : double) : void",
+      "signature": "Figure.text(x : double, y : double, content : String, color : String = \"\", size : double = -1.0, align : String = \"center\", rotation : double = 0.0, weight : String = \"normal\", coordinate : String = \"data\", family : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "x : double",
         "y : double",
         "content : String",
-        "color : String",
-        "size : double",
-        "align : String",
-        "rotation : double",
-        "weight : String",
-        "coordinate : String",
-        "family : String",
-        "alpha : double"
+        "color : String = \"\"",
+        "size : double = -1.0",
+        "align : String = \"center\"",
+        "rotation : double = 0.0",
+        "weight : String = \"normal\"",
+        "coordinate : String = \"data\"",
+        "family : String = \"\"",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11535,18 +11535,18 @@
     },
     {
       "name": "textAxes",
-      "signature": "Figure.textAxes(x : double, y : double, content : String, color : String, size : double, align : String, rotation : double, weight : String, family : String, alpha : double) : void",
+      "signature": "Figure.textAxes(x : double, y : double, content : String, color : String = \"\", size : double = -1.0, align : String = \"center\", rotation : double = 0.0, weight : String = \"normal\", family : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "x : double",
         "y : double",
         "content : String",
-        "color : String",
-        "size : double",
-        "align : String",
-        "rotation : double",
-        "weight : String",
-        "family : String",
-        "alpha : double"
+        "color : String = \"\"",
+        "size : double = -1.0",
+        "align : String = \"center\"",
+        "rotation : double = 0.0",
+        "weight : String = \"normal\"",
+        "family : String = \"\"",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11610,10 +11610,10 @@
     },
     {
       "name": "save",
-      "signature": "Figure.save(path : String, dpi : Int) : void or Error with Effects",
+      "signature": "Figure.save(path : String, dpi : Int = -1) : void or Error with Effects",
       "parameters": [
         "path : String",
-        "dpi : Int"
+        "dpi : Int = -1"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11621,20 +11621,20 @@
     },
     {
       "name": "plotFrame",
-      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or Error",
+      "signature": "Figure.plotFrame(frame : DataFrame, x : String = \"\", y : List[String] = [], kind : String = \"line\", colors : List[String] = [], labels : List[String] = [], alpha : double = 1.0, lineWidth : double = -1.0, marker : String = \"\", stacked : Bool = false, edgeColor : String = \"\", edgeWidth : double = 0.0) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : List[String]",
-        "kind : String",
-        "colors : List[String]",
-        "labels : List[String]",
-        "alpha : double",
-        "lineWidth : double",
-        "marker : String",
-        "stacked : Bool",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "x : String = \"\"",
+        "y : List[String] = []",
+        "kind : String = \"line\"",
+        "colors : List[String] = []",
+        "labels : List[String] = []",
+        "alpha : double = 1.0",
+        "lineWidth : double = -1.0",
+        "marker : String = \"\"",
+        "stacked : Bool = false",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11642,20 +11642,20 @@
     },
     {
       "name": "plotFrame",
-      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or Error",
+      "signature": "Figure.plotFrame(frame : DataFrame, x : String, y : String, kind : String = \"line\", colors : List[String] = [], labels : List[String] = [], alpha : double = 1.0, lineWidth : double = -1.0, marker : String = \"\", stacked : Bool = false, edgeColor : String = \"\", edgeWidth : double = 0.0) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
         "y : String",
-        "kind : String",
-        "colors : List[String]",
-        "labels : List[String]",
-        "alpha : double",
-        "lineWidth : double",
-        "marker : String",
-        "stacked : Bool",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "kind : String = \"line\"",
+        "colors : List[String] = []",
+        "labels : List[String] = []",
+        "alpha : double = 1.0",
+        "lineWidth : double = -1.0",
+        "marker : String = \"\"",
+        "stacked : Bool = false",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11663,16 +11663,16 @@
     },
     {
       "name": "barFrame",
-      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.barFrame(frame : DataFrame, x : String = \"\", y : List[String] = [], stacked : Bool = false, horizontal : Bool = false, colors : List[String] = [], labels : List[String] = [], alpha : double = 1.0) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : List[String]",
-        "stacked : Bool",
-        "horizontal : Bool",
-        "colors : List[String]",
-        "labels : List[String]",
-        "alpha : double"
+        "x : String = \"\"",
+        "y : List[String] = []",
+        "stacked : Bool = false",
+        "horizontal : Bool = false",
+        "colors : List[String] = []",
+        "labels : List[String] = []",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11680,16 +11680,16 @@
     },
     {
       "name": "barFrame",
-      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.barFrame(frame : DataFrame, x : String, y : String, stacked : Bool = false, horizontal : Bool = false, colors : List[String] = [], labels : List[String] = [], alpha : double = 1.0) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
         "y : String",
-        "stacked : Bool",
-        "horizontal : Bool",
-        "colors : List[String]",
-        "labels : List[String]",
-        "alpha : double"
+        "stacked : Bool = false",
+        "horizontal : Bool = false",
+        "colors : List[String] = []",
+        "labels : List[String] = []",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11697,14 +11697,14 @@
     },
     {
       "name": "barhFrame",
-      "signature": "Figure.barhFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, colors : List[String], labels : List[String]) : void or Error",
+      "signature": "Figure.barhFrame(frame : DataFrame, x : String = \"\", y : List[String] = [], stacked : Bool = false, colors : List[String] = [], labels : List[String] = []) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : List[String]",
-        "stacked : Bool",
-        "colors : List[String]",
-        "labels : List[String]"
+        "x : String = \"\"",
+        "y : List[String] = []",
+        "stacked : Bool = false",
+        "colors : List[String] = []",
+        "labels : List[String] = []"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11712,14 +11712,14 @@
     },
     {
       "name": "areaFrame",
-      "signature": "Figure.areaFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.areaFrame(frame : DataFrame, x : String = \"\", y : List[String] = [], colors : List[String] = [], labels : List[String] = [], alpha : double = 0.3) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : List[String]",
-        "colors : List[String]",
-        "labels : List[String]",
-        "alpha : double"
+        "x : String = \"\"",
+        "y : List[String] = []",
+        "colors : List[String] = []",
+        "labels : List[String] = []",
+        "alpha : double = 0.3"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11727,13 +11727,13 @@
     },
     {
       "name": "stepFrame",
-      "signature": "Figure.stepFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String]) : void or Error",
+      "signature": "Figure.stepFrame(frame : DataFrame, x : String = \"\", y : List[String] = [], colors : List[String] = [], labels : List[String] = []) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : List[String]",
-        "colors : List[String]",
-        "labels : List[String]"
+        "x : String = \"\"",
+        "y : List[String] = []",
+        "colors : List[String] = []",
+        "labels : List[String] = []"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11741,18 +11741,18 @@
     },
     {
       "name": "scatterFrame",
-      "signature": "Figure.scatterFrame(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or Error",
+      "signature": "Figure.scatterFrame(frame : DataFrame, x : String = \"\", y : String = \"\", colorBy : String = \"\", sizeBy : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, label : String = \"\", cmap : String = \"viridis\") : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : String",
-        "colorBy : String",
-        "sizeBy : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "label : String",
-        "cmap : String"
+        "x : String = \"\"",
+        "y : String = \"\"",
+        "colorBy : String = \"\"",
+        "sizeBy : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 0.8",
+        "label : String = \"\"",
+        "cmap : String = \"viridis\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11760,17 +11760,17 @@
     },
     {
       "name": "histFrame",
-      "signature": "Figure.histFrame(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.histFrame(frame : DataFrame, columns : List[String] = [], bins : Int = 10, density : Bool = false, cumulative : Bool = false, histType : String = \"bar\", labels : List[String] = [], colors : List[String] = [], alpha : double = 0.6) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "columns : List[String]",
-        "bins : Int",
-        "density : Bool",
-        "cumulative : Bool",
-        "histType : String",
-        "labels : List[String]",
-        "colors : List[String]",
-        "alpha : double"
+        "columns : List[String] = []",
+        "bins : Int = 10",
+        "density : Bool = false",
+        "cumulative : Bool = false",
+        "histType : String = \"bar\"",
+        "labels : List[String] = []",
+        "colors : List[String] = []",
+        "alpha : double = 0.6"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11778,17 +11778,17 @@
     },
     {
       "name": "histFrame",
-      "signature": "Figure.histFrame(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.histFrame(frame : DataFrame, column : String, bins : Int = 10, density : Bool = false, cumulative : Bool = false, histType : String = \"bar\", labels : List[String] = [], colors : List[String] = [], alpha : double = 0.6) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "column : String",
-        "bins : Int",
-        "density : Bool",
-        "cumulative : Bool",
-        "histType : String",
-        "labels : List[String]",
-        "colors : List[String]",
-        "alpha : double"
+        "bins : Int = 10",
+        "density : Bool = false",
+        "cumulative : Bool = false",
+        "histType : String = \"bar\"",
+        "labels : List[String] = []",
+        "colors : List[String] = []",
+        "alpha : double = 0.6"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11796,13 +11796,13 @@
     },
     {
       "name": "boxFrame",
-      "signature": "Figure.boxFrame(frame : DataFrame, columns : List[String], labels : List[String], color : String, width : double) : void or Error",
+      "signature": "Figure.boxFrame(frame : DataFrame, columns : List[String] = [], labels : List[String] = [], color : String = \"\", width : double = -1.0) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "columns : List[String]",
-        "labels : List[String]",
-        "color : String",
-        "width : double"
+        "columns : List[String] = []",
+        "labels : List[String] = []",
+        "color : String = \"\"",
+        "width : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11810,13 +11810,13 @@
     },
     {
       "name": "heatmapFrame",
-      "signature": "Figure.heatmapFrame(frame : DataFrame, columns : List[String], cmap : String, colorbar : Bool, colorbarLabel : String) : void or Error",
+      "signature": "Figure.heatmapFrame(frame : DataFrame, columns : List[String] = [], cmap : String = \"viridis\", colorbar : Bool = true, colorbarLabel : String = \"\") : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "columns : List[String]",
-        "cmap : String",
-        "colorbar : Bool",
-        "colorbarLabel : String"
+        "columns : List[String] = []",
+        "cmap : String = \"viridis\"",
+        "colorbar : Bool = true",
+        "colorbarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11824,15 +11824,15 @@
     },
     {
       "name": "pieFrame",
-      "signature": "Figure.pieFrame(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or Error",
+      "signature": "Figure.pieFrame(frame : DataFrame, values : String, labels : String = \"\", colors : List[String] = [], startAngle : double = 90.0, donut : double = 0.0, autoPercent : Bool = false) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "values : String",
-        "labels : String",
-        "colors : List[String]",
-        "startAngle : double",
-        "donut : double",
-        "autoPercent : Bool"
+        "labels : String = \"\"",
+        "colors : List[String] = []",
+        "startAngle : double = 90.0",
+        "donut : double = 0.0",
+        "autoPercent : Bool = false"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11840,11 +11840,11 @@
     },
     {
       "name": "lineSeries",
-      "signature": "Figure.lineSeries(series : Series, label : String, color : String) : void",
+      "signature": "Figure.lineSeries(series : Series, label : String = \"\", color : String = \"\") : void",
       "parameters": [
         "series : Series",
-        "label : String",
-        "color : String"
+        "label : String = \"\"",
+        "color : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11852,14 +11852,14 @@
     },
     {
       "name": "hLine",
-      "signature": "Figure.hLine(y : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void",
+      "signature": "Figure.hLine(y : double, label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "y : double",
-        "label : String",
-        "color : String",
-        "width : double",
-        "lineStyle : String",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "lineStyle : String = \"\"",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11867,14 +11867,14 @@
     },
     {
       "name": "vLine",
-      "signature": "Figure.vLine(x : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void",
+      "signature": "Figure.vLine(x : double, label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "x : double",
-        "label : String",
-        "color : String",
-        "width : double",
-        "lineStyle : String",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "lineStyle : String = \"\"",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11882,14 +11882,14 @@
     },
     {
       "name": "axhline",
-      "signature": "Figure.axhline(y : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void",
+      "signature": "Figure.axhline(y : double, label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "y : double",
-        "label : String",
-        "color : String",
-        "width : double",
-        "lineStyle : String",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "lineStyle : String = \"\"",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11897,14 +11897,14 @@
     },
     {
       "name": "axvline",
-      "signature": "Figure.axvline(x : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void",
+      "signature": "Figure.axvline(x : double, label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "x : double",
-        "label : String",
-        "color : String",
-        "width : double",
-        "lineStyle : String",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "lineStyle : String = \"\"",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11912,14 +11912,14 @@
     },
     {
       "name": "hLines",
-      "signature": "Figure.hLines(values : List[double], label : String, color : String, width : double, lineStyle : String, alpha : double) : void",
+      "signature": "Figure.hLines(values : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "values : List[double]",
-        "label : String",
-        "color : String",
-        "width : double",
-        "lineStyle : String",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "lineStyle : String = \"\"",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11927,14 +11927,14 @@
     },
     {
       "name": "vLines",
-      "signature": "Figure.vLines(values : List[double], label : String, color : String, width : double, lineStyle : String, alpha : double) : void",
+      "signature": "Figure.vLines(values : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "values : List[double]",
-        "label : String",
-        "color : String",
-        "width : double",
-        "lineStyle : String",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "lineStyle : String = \"\"",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11942,14 +11942,14 @@
     },
     {
       "name": "stackPlot",
-      "signature": "Figure.stackPlot(x : List[double], series : List[List[double]], labels : List[String], colors : List[String], alpha : double, lineWidth : double) : void",
+      "signature": "Figure.stackPlot(x : List[double], series : List[List[double]], labels : List[String] = [], colors : List[String] = [], alpha : double = 0.75, lineWidth : double = 0.8) : void",
       "parameters": [
         "x : List[double]",
         "series : List[List[double]]",
-        "labels : List[String]",
-        "colors : List[String]",
-        "alpha : double",
-        "lineWidth : double"
+        "labels : List[String] = []",
+        "colors : List[String] = []",
+        "alpha : double = 0.75",
+        "lineWidth : double = 0.8"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11957,14 +11957,14 @@
     },
     {
       "name": "stackPlotFrame",
-      "signature": "Figure.stackPlotFrame(frame : DataFrame, x : String, y : List[String], labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.stackPlotFrame(frame : DataFrame, x : String = \"\", y : List[String] = [], labels : List[String] = [], colors : List[String] = [], alpha : double = 0.75) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : List[String]",
-        "labels : List[String]",
-        "colors : List[String]",
-        "alpha : double"
+        "x : String = \"\"",
+        "y : List[String] = []",
+        "labels : List[String] = []",
+        "colors : List[String] = []",
+        "alpha : double = 0.75"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -11992,19 +11992,19 @@
     },
     {
       "name": "errorBarXY",
-      "signature": "Figure.errorBarXY(x : List[double], y : List[double], xerr : List[double], yerr : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void",
+      "signature": "Figure.errorBarXY(x : List[double], y : List[double], xerr : List[double], yerr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
         "xerr : List[double]",
         "yerr : List[double]",
-        "label : String",
-        "color : String",
-        "width : double",
-        "capSize : double",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double"
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "capSize : double = -1.0",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12012,16 +12012,16 @@
     },
     {
       "name": "barh",
-      "signature": "Figure.barh(positions : List[double], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.barh(positions : List[double], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
       "parameters": [
         "positions : List[double]",
         "values : List[double]",
-        "width : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "width : double = -1.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 1.0",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12029,16 +12029,16 @@
     },
     {
       "name": "barh",
-      "signature": "Figure.barh(positions : List[Int], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void",
+      "signature": "Figure.barh(positions : List[Int], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
       "parameters": [
         "positions : List[Int]",
         "values : List[double]",
-        "width : double",
-        "label : String",
-        "color : String",
-        "alpha : double",
-        "edgeColor : String",
-        "edgeWidth : double"
+        "width : double = -1.0",
+        "label : String = \"\"",
+        "color : String = \"\"",
+        "alpha : double = 1.0",
+        "edgeColor : String = \"\"",
+        "edgeWidth : double = 0.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12046,12 +12046,12 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(x : List[double], series : List[List[double]], labels : List[String], colors : List[String]) : void",
+      "signature": "Figure.plot(x : List[double], series : List[List[double]], labels : List[String] = [], colors : List[String] = []) : void",
       "parameters": [
         "x : List[double]",
         "series : List[List[double]]",
-        "labels : List[String]",
-        "colors : List[String]"
+        "labels : List[String] = []",
+        "colors : List[String] = []"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12059,11 +12059,11 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(series : List[List[double]], labels : List[String], colors : List[String]) : void",
+      "signature": "Figure.plot(series : List[List[double]], labels : List[String] = [], colors : List[String] = []) : void",
       "parameters": [
         "series : List[List[double]]",
-        "labels : List[String]",
-        "colors : List[String]"
+        "labels : List[String] = []",
+        "colors : List[String] = []"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12071,16 +12071,16 @@
     },
     {
       "name": "contour",
-      "signature": "Figure.contour(matrix : List[List[double]], levels : Int, cmap : String, lineWidth : double, rowLabels : List[String], colLabels : List[String], colorbar : Bool, colorbarLabel : String) : void",
+      "signature": "Figure.contour(matrix : List[List[double]], levels : Int = 7, cmap : String = \"viridis\", lineWidth : double = 1.0, rowLabels : List[String] = [], colLabels : List[String] = [], colorbar : Bool = true, colorbarLabel : String = \"\") : void",
       "parameters": [
         "matrix : List[List[double]]",
-        "levels : Int",
-        "cmap : String",
-        "lineWidth : double",
-        "rowLabels : List[String]",
-        "colLabels : List[String]",
-        "colorbar : Bool",
-        "colorbarLabel : String"
+        "levels : Int = 7",
+        "cmap : String = \"viridis\"",
+        "lineWidth : double = 1.0",
+        "rowLabels : List[String] = []",
+        "colLabels : List[String] = []",
+        "colorbar : Bool = true",
+        "colorbarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12088,16 +12088,16 @@
     },
     {
       "name": "contour",
-      "signature": "Figure.contour(matrix : List[List[double]], levels : List[double], cmap : String, lineWidth : double, rowLabels : List[String], colLabels : List[String], colorbar : Bool, colorbarLabel : String) : void",
+      "signature": "Figure.contour(matrix : List[List[double]], levels : List[double], cmap : String = \"viridis\", lineWidth : double = 1.0, rowLabels : List[String] = [], colLabels : List[String] = [], colorbar : Bool = true, colorbarLabel : String = \"\") : void",
       "parameters": [
         "matrix : List[List[double]]",
         "levels : List[double]",
-        "cmap : String",
-        "lineWidth : double",
-        "rowLabels : List[String]",
-        "colLabels : List[String]",
-        "colorbar : Bool",
-        "colorbarLabel : String"
+        "cmap : String = \"viridis\"",
+        "lineWidth : double = 1.0",
+        "rowLabels : List[String] = []",
+        "colLabels : List[String] = []",
+        "colorbar : Bool = true",
+        "colorbarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12105,15 +12105,15 @@
     },
     {
       "name": "contourFrame",
-      "signature": "Figure.contourFrame(frame : DataFrame, columns : List[String], levels : Int, cmap : String, lineWidth : double, colorbar : Bool, colorbarLabel : String) : void or Error",
+      "signature": "Figure.contourFrame(frame : DataFrame, columns : List[String] = [], levels : Int = 7, cmap : String = \"viridis\", lineWidth : double = 1.0, colorbar : Bool = true, colorbarLabel : String = \"\") : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "columns : List[String]",
-        "levels : Int",
-        "cmap : String",
-        "lineWidth : double",
-        "colorbar : Bool",
-        "colorbarLabel : String"
+        "columns : List[String] = []",
+        "levels : Int = 7",
+        "cmap : String = \"viridis\"",
+        "lineWidth : double = 1.0",
+        "colorbar : Bool = true",
+        "colorbarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12121,20 +12121,20 @@
     },
     {
       "name": "annotate",
-      "signature": "Figure.annotate(text : String, xyX : double, xyY : double, textX : double, textY : double, color : String, size : double, align : String, weight : String, arrowColor : String, arrowWidth : double, alpha : double) : void",
+      "signature": "Figure.annotate(text : String, xyX : double, xyY : double, textX : double, textY : double, color : String = \"\", size : double = -1.0, align : String = \"left\", weight : String = \"normal\", arrowColor : String = \"\", arrowWidth : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "text : String",
         "xyX : double",
         "xyY : double",
         "textX : double",
         "textY : double",
-        "color : String",
-        "size : double",
-        "align : String",
-        "weight : String",
-        "arrowColor : String",
-        "arrowWidth : double",
-        "alpha : double"
+        "color : String = \"\"",
+        "size : double = -1.0",
+        "align : String = \"left\"",
+        "weight : String = \"normal\"",
+        "arrowColor : String = \"\"",
+        "arrowWidth : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12142,15 +12142,15 @@
     },
     {
       "name": "arrow",
-      "signature": "Figure.arrow(x1 : double, y1 : double, x2 : double, y2 : double, color : String, width : double, alpha : double) : void",
+      "signature": "Figure.arrow(x1 : double, y1 : double, x2 : double, y2 : double, color : String = \"\", width : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x1 : double",
         "y1 : double",
         "x2 : double",
         "y2 : double",
-        "color : String",
-        "width : double",
-        "alpha : double"
+        "color : String = \"\"",
+        "width : double = -1.0",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12158,18 +12158,18 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or Error",
+      "signature": "Figure.plot(frame : DataFrame, x : String = \"\", y : List[String] = [], kind : String = \"line\", colors : List[String] = [], labels : List[String] = [], alpha : double = 1.0, lineWidth : double = -1.0, marker : String = \"\", stacked : Bool = false) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : List[String]",
-        "kind : String",
-        "colors : List[String]",
-        "labels : List[String]",
-        "alpha : double",
-        "lineWidth : double",
-        "marker : String",
-        "stacked : Bool"
+        "x : String = \"\"",
+        "y : List[String] = []",
+        "kind : String = \"line\"",
+        "colors : List[String] = []",
+        "labels : List[String] = []",
+        "alpha : double = 1.0",
+        "lineWidth : double = -1.0",
+        "marker : String = \"\"",
+        "stacked : Bool = false"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12177,18 +12177,18 @@
     },
     {
       "name": "plot",
-      "signature": "Figure.plot(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or Error",
+      "signature": "Figure.plot(frame : DataFrame, x : String, y : String, kind : String = \"line\", colors : List[String] = [], labels : List[String] = [], alpha : double = 1.0, lineWidth : double = -1.0, marker : String = \"\", stacked : Bool = false) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
         "y : String",
-        "kind : String",
-        "colors : List[String]",
-        "labels : List[String]",
-        "alpha : double",
-        "lineWidth : double",
-        "marker : String",
-        "stacked : Bool"
+        "kind : String = \"line\"",
+        "colors : List[String] = []",
+        "labels : List[String] = []",
+        "alpha : double = 1.0",
+        "lineWidth : double = -1.0",
+        "marker : String = \"\"",
+        "stacked : Bool = false"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12196,16 +12196,16 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.bar(frame : DataFrame, x : String = \"\", y : List[String] = [], stacked : Bool = false, horizontal : Bool = false, colors : List[String] = [], labels : List[String] = [], alpha : double = 1.0) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : List[String]",
-        "stacked : Bool",
-        "horizontal : Bool",
-        "colors : List[String]",
-        "labels : List[String]",
-        "alpha : double"
+        "x : String = \"\"",
+        "y : List[String] = []",
+        "stacked : Bool = false",
+        "horizontal : Bool = false",
+        "colors : List[String] = []",
+        "labels : List[String] = []",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12213,16 +12213,16 @@
     },
     {
       "name": "bar",
-      "signature": "Figure.bar(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error",
+      "signature": "Figure.bar(frame : DataFrame, x : String, y : String, stacked : Bool = false, horizontal : Bool = false, colors : List[String] = [], labels : List[String] = [], alpha : double = 1.0) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String",
         "y : String",
-        "stacked : Bool",
-        "horizontal : Bool",
-        "colors : List[String]",
-        "labels : List[String]",
-        "alpha : double"
+        "stacked : Bool = false",
+        "horizontal : Bool = false",
+        "colors : List[String] = []",
+        "labels : List[String] = []",
+        "alpha : double = 1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12230,18 +12230,18 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or Error",
+      "signature": "Figure.scatter(frame : DataFrame, x : String = \"\", y : String = \"\", colorBy : String = \"\", sizeBy : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, label : String = \"\", cmap : String = \"viridis\") : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "x : String",
-        "y : String",
-        "colorBy : String",
-        "sizeBy : String",
-        "marker : String",
-        "markerSize : double",
-        "alpha : double",
-        "label : String",
-        "cmap : String"
+        "x : String = \"\"",
+        "y : String = \"\"",
+        "colorBy : String = \"\"",
+        "sizeBy : String = \"\"",
+        "marker : String = \"\"",
+        "markerSize : double = -1.0",
+        "alpha : double = 0.8",
+        "label : String = \"\"",
+        "cmap : String = \"viridis\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12249,17 +12249,17 @@
     },
     {
       "name": "hist",
-      "signature": "Figure.hist(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.hist(frame : DataFrame, columns : List[String] = [], bins : Int = 10, density : Bool = false, cumulative : Bool = false, histType : String = \"bar\", labels : List[String] = [], colors : List[String] = [], alpha : double = 0.6) : void or Error",
       "parameters": [
         "frame : DataFrame",
-        "columns : List[String]",
-        "bins : Int",
-        "density : Bool",
-        "cumulative : Bool",
-        "histType : String",
-        "labels : List[String]",
-        "colors : List[String]",
-        "alpha : double"
+        "columns : List[String] = []",
+        "bins : Int = 10",
+        "density : Bool = false",
+        "cumulative : Bool = false",
+        "histType : String = \"bar\"",
+        "labels : List[String] = []",
+        "colors : List[String] = []",
+        "alpha : double = 0.6"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12267,17 +12267,17 @@
     },
     {
       "name": "hist",
-      "signature": "Figure.hist(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error",
+      "signature": "Figure.hist(frame : DataFrame, column : String, bins : Int = 10, density : Bool = false, cumulative : Bool = false, histType : String = \"bar\", labels : List[String] = [], colors : List[String] = [], alpha : double = 0.6) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "column : String",
-        "bins : Int",
-        "density : Bool",
-        "cumulative : Bool",
-        "histType : String",
-        "labels : List[String]",
-        "colors : List[String]",
-        "alpha : double"
+        "bins : Int = 10",
+        "density : Bool = false",
+        "cumulative : Bool = false",
+        "histType : String = \"bar\"",
+        "labels : List[String] = []",
+        "colors : List[String] = []",
+        "alpha : double = 0.6"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12285,15 +12285,15 @@
     },
     {
       "name": "pie",
-      "signature": "Figure.pie(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or Error",
+      "signature": "Figure.pie(frame : DataFrame, values : String, labels : String = \"\", colors : List[String] = [], startAngle : double = 90.0, donut : double = 0.0, autoPercent : Bool = false) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "values : String",
-        "labels : String",
-        "colors : List[String]",
-        "startAngle : double",
-        "donut : double",
-        "autoPercent : Bool"
+        "labels : String = \"\"",
+        "colors : List[String] = []",
+        "startAngle : double = 90.0",
+        "donut : double = 0.0",
+        "autoPercent : Bool = false"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12301,10 +12301,10 @@
     },
     {
       "name": "savefig",
-      "signature": "Figure.savefig(path : String, dpi : Int) : void or Error with Effects",
+      "signature": "Figure.savefig(path : String, dpi : Int = -1) : void or Error with Effects",
       "parameters": [
         "path : String",
-        "dpi : Int"
+        "dpi : Int = -1"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12312,10 +12312,10 @@
     },
     {
       "name": "suptitle",
-      "signature": "Figure.suptitle(text : String, size : double) : void",
+      "signature": "Figure.suptitle(text : String, size : double = -1.0) : void",
       "parameters": [
         "text : String",
-        "size : double"
+        "size : double = -1.0"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12840,10 +12840,10 @@
     },
     {
       "name": "compose",
-      "signature": "std.func.compose[A, B, C](f : B -> C, g : A -> B) : A -> C",
+      "signature": "std.func.compose[A, B, C](move f : B -> C, move g : A -> B) : A -> C",
       "parameters": [
-        "f : B -> C",
-        "g : A -> B"
+        "move f : B -> C",
+        "move g : A -> B"
       ],
       "module": "std.func",
       "gated": true,
@@ -14392,11 +14392,11 @@
     },
     {
       "name": "train",
-      "signature": "Tokenizer.train(text : String, vocabularySize : Int, minimumFrequency : Int) : Tokenizer",
+      "signature": "Tokenizer.train(text : String, vocabularySize : Int, minimumFrequency : Int = 2) : Tokenizer",
       "parameters": [
         "text : String",
         "vocabularySize : Int",
-        "minimumFrequency : Int"
+        "minimumFrequency : Int = 2"
       ],
       "module": "std.tokenizer",
       "static": "Tokenizer",
@@ -14863,13 +14863,13 @@
     },
     {
       "name": "solve",
-      "signature": "std.numeric.ode.solve(f : (double, double) -> double, y0 : double, from : double, to : double, step : double) : Solution or Error",
+      "signature": "std.numeric.ode.solve(f : (double, double) -> double, y0 : double, from : double, to : double, step : double = 0.01) : Solution or Error",
       "parameters": [
         "f : (double, double) -> double",
         "y0 : double",
         "from : double",
         "to : double",
-        "step : double"
+        "step : double = 0.01"
       ],
       "module": "std.numeric.ode",
       "gated": true,
@@ -14877,15 +14877,15 @@
     },
     {
       "name": "solveAdaptive",
-      "signature": "std.numeric.ode.solveAdaptive(f : (double, double) -> double, y0 : double, from : double, to : double, tolerance : double, initialStep : double, maxSteps : Int) : Solution or Error",
+      "signature": "std.numeric.ode.solveAdaptive(f : (double, double) -> double, y0 : double, from : double, to : double, tolerance : double = 1.0e-6, initialStep : double = 0.01, maxSteps : Int = 100000) : Solution or Error",
       "parameters": [
         "f : (double, double) -> double",
         "y0 : double",
         "from : double",
         "to : double",
-        "tolerance : double",
-        "initialStep : double",
-        "maxSteps : Int"
+        "tolerance : double = 1.0e-6",
+        "initialStep : double = 0.01",
+        "maxSteps : Int = 100000"
       ],
       "module": "std.numeric.ode",
       "gated": true,
@@ -14893,13 +14893,13 @@
     },
     {
       "name": "system",
-      "signature": "std.numeric.ode.system(f : (double, List[double]) -> List[double], y0 : List[double], from : double, to : double, step : double) : SystemSolution or Error",
+      "signature": "std.numeric.ode.system(f : (double, List[double]) -> List[double], y0 : List[double], from : double, to : double, step : double = 0.01) : SystemSolution or Error",
       "parameters": [
         "f : (double, List[double]) -> List[double]",
         "y0 : List[double]",
         "from : double",
         "to : double",
-        "step : double"
+        "step : double = 0.01"
       ],
       "module": "std.numeric.ode",
       "gated": true,
@@ -15233,14 +15233,14 @@
     },
     {
       "name": "request",
-      "signature": "std.http.request(method : String, url : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "signature": "std.http.request(method : String, url : String, body : String = \"\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 67108864) : Response or Error with Effects",
       "parameters": [
         "method : String",
         "url : String",
-        "body : String",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "body : String = \"\"",
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 67108864"
       ],
       "module": "std.http",
       "gated": true,
@@ -15248,12 +15248,12 @@
     },
     {
       "name": "get",
-      "signature": "std.http.get(url : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "signature": "std.http.get(url : String, headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 67108864) : Response or Error with Effects",
       "parameters": [
         "url : String",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 67108864"
       ],
       "module": "std.http",
       "gated": true,
@@ -15272,12 +15272,12 @@
     },
     {
       "name": "getBytes",
-      "signature": "std.http.getBytes(url : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : BytesResponse or Error with Effects",
+      "signature": "std.http.getBytes(url : String, headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 67108864) : BytesResponse or Error with Effects",
       "parameters": [
         "url : String",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 67108864"
       ],
       "module": "std.http",
       "gated": true,
@@ -15285,14 +15285,14 @@
     },
     {
       "name": "post",
-      "signature": "std.http.post(url : String, body : String, contentType : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "signature": "std.http.post(url : String, body : String, contentType : String = \"application/json\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 67108864) : Response or Error with Effects",
       "parameters": [
         "url : String",
         "body : String",
-        "contentType : String",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "contentType : String = \"application/json\"",
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 67108864"
       ],
       "module": "std.http",
       "gated": true,
@@ -15300,14 +15300,14 @@
     },
     {
       "name": "request",
-      "signature": "std.http.request(method : String, url : String, body : Bytes, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "signature": "std.http.request(method : String, url : String, body : Bytes, headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 67108864) : Response or Error with Effects",
       "parameters": [
         "method : String",
         "url : String",
         "body : Bytes",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 67108864"
       ],
       "module": "std.http",
       "gated": true,
@@ -15315,14 +15315,14 @@
     },
     {
       "name": "post",
-      "signature": "std.http.post(url : String, body : Bytes, contentType : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "signature": "std.http.post(url : String, body : Bytes, contentType : String = \"application/octet-stream\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 67108864) : Response or Error with Effects",
       "parameters": [
         "url : String",
         "body : Bytes",
-        "contentType : String",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "contentType : String = \"application/octet-stream\"",
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 67108864"
       ],
       "module": "std.http",
       "gated": true,
@@ -15330,13 +15330,13 @@
     },
     {
       "name": "post",
-      "signature": "std.http.post(url : String, form : Form, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "signature": "std.http.post(url : String, form : Form, headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 67108864) : Response or Error with Effects",
       "parameters": [
         "url : String",
         "form : Form",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 67108864"
       ],
       "module": "std.http",
       "gated": true,
@@ -15344,15 +15344,15 @@
     },
     {
       "name": "stream",
-      "signature": "std.http.stream(url : String, onLine : String -> void or Error with Effects, method : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "signature": "std.http.stream(url : String, onLine : String -> void or Error with Effects, method : String = \"GET\", body : String = \"\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 1048576) : Response or Error with Effects",
       "parameters": [
         "url : String",
         "onLine : String -> void or Error with Effects",
-        "method : String",
-        "body : String",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "method : String = \"GET\"",
+        "body : String = \"\"",
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 1048576"
       ],
       "module": "std.http",
       "gated": true,
@@ -15360,15 +15360,15 @@
     },
     {
       "name": "events",
-      "signature": "std.http.events(url : String, onEvent : Event -> void or Error with Effects, method : String, body : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Response or Error with Effects",
+      "signature": "std.http.events(url : String, onEvent : Event -> void or Error with Effects, method : String = \"GET\", body : String = \"\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 1048576) : Response or Error with Effects",
       "parameters": [
         "url : String",
         "onEvent : Event -> void or Error with Effects",
-        "method : String",
-        "body : String",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "method : String = \"GET\"",
+        "body : String = \"\"",
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 1048576"
       ],
       "module": "std.http",
       "gated": true,
@@ -15376,13 +15376,13 @@
     },
     {
       "name": "download",
-      "signature": "std.http.download(url : String, path : String, progress : (Int, Option[Int]) -> void with Effects, headers : Map[String, String], timeoutMs : Int) : Response or Error with Effects",
+      "signature": "std.http.download(url : String, path : String, progress : (Int, Option[Int]) -> void with Effects = (done, total) => {}, headers : Map[String, String] = Map(), timeoutMs : Int = 30000) : Response or Error with Effects",
       "parameters": [
         "url : String",
         "path : String",
-        "progress : (Int, Option[Int]) -> void with Effects",
-        "headers : Map[String, String]",
-        "timeoutMs : Int"
+        "progress : (Int, Option[Int]) -> void with Effects = (done, total) => {}",
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000"
       ],
       "module": "std.http",
       "gated": true,
@@ -15412,12 +15412,12 @@
     },
     {
       "name": "stream",
-      "signature": "Request.stream(write : (String -> void or Error with Effects) -> void or Error with Effects, contentType : String, status : Int, headers : String) : Response or Error with Effects",
+      "signature": "Request.stream(write : (String -> void or Error with Effects) -> void or Error with Effects, contentType : String = \"text/plain; charset=utf-8\", status : Int = 200, headers : String = \"\") : Response or Error with Effects",
       "parameters": [
         "write : (String -> void or Error with Effects) -> void or Error with Effects",
-        "contentType : String",
-        "status : Int",
-        "headers : String"
+        "contentType : String = \"text/plain; charset=utf-8\"",
+        "status : Int = 200",
+        "headers : String = \"\""
       ],
       "module": "std.http",
       "receiver": "Request",
@@ -15425,10 +15425,10 @@
     },
     {
       "name": "events",
-      "signature": "Request.events(write : (Event -> void or Error with Effects) -> void or Error with Effects, headers : String) : Response or Error with Effects",
+      "signature": "Request.events(write : (Event -> void or Error with Effects) -> void or Error with Effects, headers : String = \"\") : Response or Error with Effects",
       "parameters": [
         "write : (Event -> void or Error with Effects) -> void or Error with Effects",
-        "headers : String"
+        "headers : String = \"\""
       ],
       "module": "std.http",
       "receiver": "Request",
@@ -15504,15 +15504,15 @@
     },
     {
       "name": "serve",
-      "signature": "std.http.serve(port : Int, answer : Request -> Response or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int) : void or Error with Effects",
+      "signature": "std.http.serve(port : Int, answer : Request -> Response or Error with Effects, host : String = \"127.0.0.1\", processes : Int = 1, workers : Int = 64, maxBytes : Int = 1048576, timeoutMs : Int = 30000) : void or Error with Effects",
       "parameters": [
         "port : Int",
         "answer : Request -> Response or Error with Effects",
-        "host : String",
-        "processes : Int",
-        "workers : Int",
-        "maxBytes : Int",
-        "timeoutMs : Int"
+        "host : String = \"127.0.0.1\"",
+        "processes : Int = 1",
+        "workers : Int = 64",
+        "maxBytes : Int = 1048576",
+        "timeoutMs : Int = 30000"
       ],
       "module": "std.http",
       "gated": true,
@@ -15520,15 +15520,15 @@
     },
     {
       "name": "serve",
-      "signature": "std.http.serve(port : Int, answer : Request -> BytesResponse or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int) : void or Error with Effects",
+      "signature": "std.http.serve(port : Int, answer : Request -> BytesResponse or Error with Effects, host : String = \"127.0.0.1\", processes : Int = 1, workers : Int = 64, maxBytes : Int = 1048576, timeoutMs : Int = 30000) : void or Error with Effects",
       "parameters": [
         "port : Int",
         "answer : Request -> BytesResponse or Error with Effects",
-        "host : String",
-        "processes : Int",
-        "workers : Int",
-        "maxBytes : Int",
-        "timeoutMs : Int"
+        "host : String = \"127.0.0.1\"",
+        "processes : Int = 1",
+        "workers : Int = 64",
+        "maxBytes : Int = 1048576",
+        "timeoutMs : Int = 30000"
       ],
       "module": "std.http",
       "gated": true,
@@ -15536,18 +15536,18 @@
     },
     {
       "name": "serve",
-      "signature": "std.http.serve(port : Int, answer : Request -> Response or Error with Effects, live : Live -> void or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int, lives : Int, origins : List[String]) : void or Error with Effects",
+      "signature": "std.http.serve(port : Int, answer : Request -> Response or Error with Effects, live : Live -> void or Error with Effects, host : String = \"127.0.0.1\", processes : Int = 1, workers : Int = 64, maxBytes : Int = 1048576, timeoutMs : Int = 30000, lives : Int = 1000, origins : List[String] = []) : void or Error with Effects",
       "parameters": [
         "port : Int",
         "answer : Request -> Response or Error with Effects",
         "live : Live -> void or Error with Effects",
-        "host : String",
-        "processes : Int",
-        "workers : Int",
-        "maxBytes : Int",
-        "timeoutMs : Int",
-        "lives : Int",
-        "origins : List[String]"
+        "host : String = \"127.0.0.1\"",
+        "processes : Int = 1",
+        "workers : Int = 64",
+        "maxBytes : Int = 1048576",
+        "timeoutMs : Int = 30000",
+        "lives : Int = 1000",
+        "origins : List[String] = []"
       ],
       "module": "std.http",
       "gated": true,
@@ -15555,18 +15555,18 @@
     },
     {
       "name": "serve",
-      "signature": "std.http.serve(port : Int, answer : Request -> BytesResponse or Error with Effects, live : Live -> void or Error with Effects, host : String, processes : Int, workers : Int, maxBytes : Int, timeoutMs : Int, lives : Int, origins : List[String]) : void or Error with Effects",
+      "signature": "std.http.serve(port : Int, answer : Request -> BytesResponse or Error with Effects, live : Live -> void or Error with Effects, host : String = \"127.0.0.1\", processes : Int = 1, workers : Int = 64, maxBytes : Int = 1048576, timeoutMs : Int = 30000, lives : Int = 1000, origins : List[String] = []) : void or Error with Effects",
       "parameters": [
         "port : Int",
         "answer : Request -> BytesResponse or Error with Effects",
         "live : Live -> void or Error with Effects",
-        "host : String",
-        "processes : Int",
-        "workers : Int",
-        "maxBytes : Int",
-        "timeoutMs : Int",
-        "lives : Int",
-        "origins : List[String]"
+        "host : String = \"127.0.0.1\"",
+        "processes : Int = 1",
+        "workers : Int = 64",
+        "maxBytes : Int = 1048576",
+        "timeoutMs : Int = 30000",
+        "lives : Int = 1000",
+        "origins : List[String] = []"
       ],
       "module": "std.http",
       "gated": true,
@@ -15610,9 +15610,9 @@
     },
     {
       "name": "close",
-      "signature": "Live.close(reason : String) : void with Effects",
+      "signature": "Live.close(reason : String = \"\") : void with Effects",
       "parameters": [
-        "reason : String"
+        "reason : String = \"\""
       ],
       "module": "std.http",
       "receiver": "Live",
@@ -15644,12 +15644,12 @@
     },
     {
       "name": "connect",
-      "signature": "std.http.connect(url : String, headers : Map[String, String], timeoutMs : Int, maxBytes : Int) : Live or Error with Effects",
+      "signature": "std.http.connect(url : String, headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 1048576) : Live or Error with Effects",
       "parameters": [
         "url : String",
-        "headers : Map[String, String]",
-        "timeoutMs : Int",
-        "maxBytes : Int"
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 1048576"
       ],
       "module": "std.http",
       "gated": true,
@@ -15909,10 +15909,10 @@
     },
     {
       "name": "execute",
-      "signature": "Database.execute(sql : String, values : List[SqlValue]) : Int or Error with Effects",
+      "signature": "Database.execute(sql : String, values : List[SqlValue] = []) : Int or Error with Effects",
       "parameters": [
         "sql : String",
-        "values : List[SqlValue]"
+        "values : List[SqlValue] = []"
       ],
       "module": "std.sql",
       "receiver": "Database",
@@ -15920,10 +15920,10 @@
     },
     {
       "name": "query",
-      "signature": "Database.query(sql : String, values : List[SqlValue]) : List[Row] or Error with Effects",
+      "signature": "Database.query(sql : String, values : List[SqlValue] = []) : List[Row] or Error with Effects",
       "parameters": [
         "sql : String",
-        "values : List[SqlValue]"
+        "values : List[SqlValue] = []"
       ],
       "module": "std.sql",
       "receiver": "Database",
@@ -15959,11 +15959,11 @@
     },
     {
       "name": "connect",
-      "signature": "std.sql.connect(address : String, connections : Int, timeoutMs : Int) : Database or Error with Effects",
+      "signature": "std.sql.connect(address : String, connections : Int = 10, timeoutMs : Int = 5000) : Database or Error with Effects",
       "parameters": [
         "address : String",
-        "connections : Int",
-        "timeoutMs : Int"
+        "connections : Int = 10",
+        "timeoutMs : Int = 5000"
       ],
       "module": "std.sql",
       "gated": true,
@@ -16078,11 +16078,11 @@
     },
     {
       "name": "set",
-      "signature": "Redis.set(key : String, value : String, seconds : Int) : void or Error with Effects",
+      "signature": "Redis.set(key : String, value : String, seconds : Int = 0) : void or Error with Effects",
       "parameters": [
         "key : String",
         "value : String",
-        "seconds : Int"
+        "seconds : Int = 0"
       ],
       "module": "std.redis",
       "receiver": "Redis",
@@ -16145,11 +16145,11 @@
     },
     {
       "name": "connect",
-      "signature": "std.redis.connect(address : String, connections : Int, timeoutMs : Int) : Redis or Error with Effects",
+      "signature": "std.redis.connect(address : String, connections : Int = 10, timeoutMs : Int = 5000) : Redis or Error with Effects",
       "parameters": [
         "address : String",
-        "connections : Int",
-        "timeoutMs : Int"
+        "connections : Int = 10",
+        "timeoutMs : Int = 5000"
       ],
       "module": "std.redis",
       "gated": true,
@@ -16228,13 +16228,210 @@
       "documentation": ""
     },
     {
+      "name": "hashPassword",
+      "signature": "std.crypto.hashPassword(password : String) : String or Error with Effects",
+      "parameters": [
+        "password : String"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "checkPassword",
+      "signature": "std.crypto.checkPassword(password : String, stored : String) : Bool or Error",
+      "parameters": [
+        "password : String",
+        "stored : String"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "newKey",
+      "signature": "std.crypto.newKey() : String with Effects",
+      "parameters": [],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "encrypt",
+      "signature": "std.crypto.encrypt(data : Bytes, key : String, context : String = \"\") : Bytes or Error with Effects",
+      "parameters": [
+        "data : Bytes",
+        "key : String",
+        "context : String = \"\""
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "encrypt",
+      "signature": "std.crypto.encrypt(text : String, key : String, context : String = \"\") : String or Error with Effects",
+      "parameters": [
+        "text : String",
+        "key : String",
+        "context : String = \"\""
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "decrypt",
+      "signature": "std.crypto.decrypt(data : Bytes, key : String, context : String = \"\") : Bytes or Error",
+      "parameters": [
+        "data : Bytes",
+        "key : String",
+        "context : String = \"\""
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "decrypt",
+      "signature": "std.crypto.decrypt(text : String, key : String, context : String = \"\") : String or Error",
+      "parameters": [
+        "text : String",
+        "key : String",
+        "context : String = \"\""
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "keySet",
+      "signature": "std.crypto.keySet(text : String) : KeySet or Error",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "signingKey",
+      "signature": "std.crypto.signingKey(pem : String, id : String = \"\") : SigningKey or Error",
+      "parameters": [
+        "pem : String",
+        "id : String = \"\""
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "signToken",
+      "signature": "std.crypto.signToken[T : json.Codable](claims : T, key : SigningKey) : String or Error with Effects",
+      "parameters": [
+        "claims : T",
+        "key : SigningKey"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "signToken",
+      "signature": "std.crypto.signToken[T : json.Codable](claims : T, secret : String) : String or Error",
+      "parameters": [
+        "claims : T",
+        "secret : String"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "checkToken",
+      "signature": "std.crypto.checkToken[T : json.Codable](token : String, keys : KeySet, audience : Option[String], issuer : Option[String] = None) : T or Error with Effects",
+      "parameters": [
+        "token : String",
+        "keys : KeySet",
+        "audience : Option[String]",
+        "issuer : Option[String] = None"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "checkToken",
+      "signature": "std.crypto.checkToken[T : json.Codable](token : String, secret : String, audience : Option[String], issuer : Option[String] = None) : T or Error with Effects",
+      "parameters": [
+        "token : String",
+        "secret : String",
+        "audience : Option[String]",
+        "issuer : Option[String] = None"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "PublicKey",
+      "type": true,
+      "module": "std.crypto",
+      "gated": true,
+      "signature": "record PublicKey",
+      "fields": [
+        {
+          "name": "id",
+          "type": "String"
+        },
+        {
+          "name": "rsa",
+          "type": "Bool"
+        },
+        {
+          "name": "key",
+          "type": "Bytes"
+        },
+        {
+          "name": "blob",
+          "type": "Bytes"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "KeySet",
+      "type": true,
+      "module": "std.crypto",
+      "gated": true,
+      "signature": "record KeySet",
+      "fields": [
+        {
+          "name": "keys",
+          "type": "List[PublicKey]"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "SigningKey",
+      "type": true,
+      "module": "std.crypto",
+      "gated": true,
+      "signature": "class SigningKey",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "tool",
-      "signature": "std.mcp.tool[I : json.Codable, O : json.Codable](name : String, about : String, run : (input : I) -> O or Error with Effects, readOnly : Bool) : Tool",
+      "signature": "std.mcp.tool[I : json.Codable, O : json.Codable](name : String, about : String, move run : (input : I) -> O or Error with Effects, readOnly : Bool = false) : Tool",
       "parameters": [
         "name : String",
         "about : String",
-        "run : (input : I) -> O or Error with Effects",
-        "readOnly : Bool"
+        "move run : (input : I) -> O or Error with Effects",
+        "readOnly : Bool = false"
       ],
       "module": "std.mcp",
       "gated": true,
@@ -16242,12 +16439,12 @@
     },
     {
       "name": "tool",
-      "signature": "std.mcp.tool[O : json.Codable](name : String, about : String, run : () -> O or Error with Effects, readOnly : Bool) : Tool",
+      "signature": "std.mcp.tool[O : json.Codable](name : String, about : String, move run : () -> O or Error with Effects, readOnly : Bool = false) : Tool",
       "parameters": [
         "name : String",
         "about : String",
-        "run : () -> O or Error with Effects",
-        "readOnly : Bool"
+        "move run : () -> O or Error with Effects",
+        "readOnly : Bool = false"
       ],
       "module": "std.mcp",
       "gated": true,
@@ -16293,12 +16490,12 @@
     },
     {
       "name": "serve",
-      "signature": "std.mcp.serve(name : String, version : String, tools : List[Tool], about : String) : void or Error with Effects",
+      "signature": "std.mcp.serve(name : String, version : String, move tools : List[Tool], about : String = \"\") : void or Error with Effects",
       "parameters": [
         "name : String",
         "version : String",
-        "tools : List[Tool]",
-        "about : String"
+        "move tools : List[Tool]",
+        "about : String = \"\""
       ],
       "module": "std.mcp",
       "gated": true,
@@ -16412,9 +16609,9 @@
     },
     {
       "name": "push",
-      "signature": "Stack.push(value : T) : void",
+      "signature": "Stack.push(move value : T) : void",
       "parameters": [
-        "value : T"
+        "move value : T"
       ],
       "module": "std.core",
       "receiver": "Stack",
@@ -16454,9 +16651,9 @@
     },
     {
       "name": "enqueue",
-      "signature": "Queue.enqueue(value : T) : void",
+      "signature": "Queue.enqueue(move value : T) : void",
       "parameters": [
-        "value : T"
+        "move value : T"
       ],
       "module": "std.core",
       "receiver": "Queue",
@@ -16496,9 +16693,9 @@
     },
     {
       "name": "push",
-      "signature": "MinHeap.push(value : T) : void",
+      "signature": "MinHeap.push(move value : T) : void",
       "parameters": [
-        "value : T"
+        "move value : T"
       ],
       "module": "std.core",
       "receiver": "MinHeap",
@@ -16538,9 +16735,9 @@
     },
     {
       "name": "push",
-      "signature": "MaxHeap.push(value : T) : void",
+      "signature": "MaxHeap.push(move value : T) : void",
       "parameters": [
-        "value : T"
+        "move value : T"
       ],
       "module": "std.core",
       "receiver": "MaxHeap",
@@ -16588,9 +16785,9 @@
     },
     {
       "name": "pushFront",
-      "signature": "Deque.pushFront(value : T) : void",
+      "signature": "Deque.pushFront(move value : T) : void",
       "parameters": [
-        "value : T"
+        "move value : T"
       ],
       "module": "std.core",
       "receiver": "Deque",
@@ -16598,9 +16795,9 @@
     },
     {
       "name": "pushBack",
-      "signature": "Deque.pushBack(value : T) : void",
+      "signature": "Deque.pushBack(move value : T) : void",
       "parameters": [
-        "value : T"
+        "move value : T"
       ],
       "module": "std.core",
       "receiver": "Deque",
@@ -16958,10 +17155,10 @@
     },
     {
       "name": "insert",
-      "signature": "Array[T].insert[T](index : Int, value : T) : void",
+      "signature": "Array[T].insert[T](index : Int, move value : T) : void",
       "parameters": [
         "index : Int",
-        "value : T"
+        "move value : T"
       ],
       "module": "std.core",
       "receiver": "Array[T]",
@@ -18447,6 +18644,23 @@
         "Reply",
         "Subscription",
         "connect"
+      ]
+    },
+    {
+      "path": "std.crypto",
+      "names": [
+        "KeySet",
+        "PublicKey",
+        "SigningKey",
+        "checkPassword",
+        "checkToken",
+        "decrypt",
+        "encrypt",
+        "hashPassword",
+        "keySet",
+        "newKey",
+        "signToken",
+        "signingKey"
       ]
     },
     {

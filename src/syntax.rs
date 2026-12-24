@@ -224,6 +224,15 @@ impl Node {
         })
     }
 
+    /// An `if let` without an `else`: a match whose last arm the parser added.
+    pub fn is_open_if_let(&self) -> bool {
+        self.kind == SyntaxKind::Match
+            && self
+                .children
+                .last()
+                .is_some_and(|arm| arm.kind == SyntaxKind::MatchArm && arm.span.range().is_empty())
+    }
+
     pub fn new(kind: SyntaxKind, span: Span, children: Vec<Node>) -> Self {
         Self {
             kind,

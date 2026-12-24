@@ -1079,6 +1079,21 @@ fn library_modules_and_errors_complete_their_functions_and_methods() {
             vec!["string", "int", "list", "isNull"],
         ),
         (
+            "crypto-module.kes",
+            "import std.crypto\n\ncrypto.".to_owned(),
+            vec![
+                "hashPassword",
+                "checkPassword",
+                "newKey",
+                "encrypt",
+                "decrypt",
+                "keySet",
+                "checkToken",
+                "signingKey",
+                "signToken",
+            ],
+        ),
+        (
             "mcp-module.kes",
             "import std.mcp\n\nmcp.".to_owned(),
             vec!["tool", "serve", "Tool", "Server", "Content"],

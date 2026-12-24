@@ -16907,6 +16907,8 @@ impl Checker<'_> {
         fn visit<'a>(
             node: &'a Node,
             discards_last: bool,
+            // Whether the node is an arm of an `if let` without an else.
+            open: bool,
             source: &SourceFile,
             out: &mut Vec<&'a Node>,
         ) {
@@ -16928,11 +16930,12 @@ impl Checker<'_> {
                     // A scope gives the first Error of its tasks, never its last line's value.
                     && (matches!(node.kind, K::For | K::While | K::Scope)
                         || node.kind == K::If && node.children.len() == 2 && i == 1
+                        || open
                         || void_body);
-                visit(child, discards, source, out);
+                visit(child, discards, node.is_open_if_let(), source, out);
             }
         }
-        visit(root, false, self.source, &mut discarded);
+        visit(root, false, false, self.source, &mut discarded);
         for node in discarded {
             if matches!(
                 node.kind,
@@ -18769,6 +18772,9 @@ impl Checker<'_> {
 
     fn match_expression(&mut self, node: &Node, expected: Option<&Type>) -> Type {
         let value = self.infer(&node.children[0], None);
+        // Nothing takes the value of an `if let` without an else, as with a plain `if`.
+        let open = node.is_open_if_let();
+        let expected = expected.filter(|ty| !open || !returns_void(&self.inference.resolve(ty)));
         let mut rows = vec![];
         let mut result = Type::Never;
         let before_initialization = self.initializing_fields.clone();
@@ -18832,7 +18838,9 @@ impl Checker<'_> {
                     None => self.initializing_fields.clone(),
                 };
             }
-            if let Some(expected) = expected {
+            if open {
+                result = Type::named("void");
+            } else if let Some(expected) = expected {
                 self.require(expression, expected, &found);
                 result = expected.clone();
             } else if result == Type::Never {

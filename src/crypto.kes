@@ -1,0 +1,611 @@
+// std.crypto: passwords, encryption and signed tokens. Monocypher does the hashing and the
+// encryption, and the operating system's own library checks signatures. This file reads and
+// writes the formats, so a stored password or key works in other programs too.
+//
+//     import std.crypto
+//
+//     let stored := crypto.hashPassword("correct horse")?
+//     print(crypto.checkPassword("correct horse", stored)?)
+//     let key := crypto.newKey()
+//     let secret := crypto.encrypt("meet at noon", key)?
+//     print(crypto.decrypt(secret, key)?)
+
+import std.crypto.rt as rt
+import std.encoding.{base64DecodeBytes, base64Encode, hexDecodeBytes, hmacSha256, sameSecret}
+import std.json
+import std.random.{secureBytes}
+import std.time
+
+// The cost that OWASP recommends for Argon2id: 19 MiB of memory and two passes.
+const MEMORY : Int = 19456
+
+const PASSES : Int = 2
+
+// The first byte of everything that `encrypt` makes. A later format gets another one.
+const BOX : Int = 1
+
+const NONCE : Int = 24
+
+// A device whose clock is a little wrong can still use a token.
+const LEEWAY : double = 60.0
+
+function base64(data : Bytes) : String = base64Encode(data).replace("=", "")
+
+// PASSWORDS
+
+// What to store instead of a password. Each call gives another text for the same password,
+// because it holds random salt. It takes some hundredths of a second on purpose, so that
+// guessing is slow.
+public function hashPassword(password : String) : String or Error with Effects {
+    let salt := secureBytes(16)
+    let hash := rt.argon(password.bytes(), salt, MEMORY, PASSES, 1, 32)?
+    return f"$argon2id$v=19$m={MEMORY},t={PASSES},p=1${base64(salt)}${base64(hash)}"
+}
+
+function setting(text : String, name : String) : Int or Error =
+    if text.startsWith(name + "=") then parseInt(text.slice(2, text.length()))
+    else Error("no setting")
+
+function unpadded(text : String) : Bytes or Error =
+    base64DecodeBytes(text.replace("+", "-").replace("/", "_"), urlSafe = true)
+
+// Whether the password is the one that `stored` was made from. An Error means that `stored` is
+// not a hash that Argon2id made, whatever the password.
+public function checkPassword(password : String, stored : String) : Bool or Error {
+    match matches(password, stored) {
+        Error(e) => {
+            if e.message().startsWith("std.crypto") {
+                return e
+            }
+            Error("std.crypto: the stored password is not an Argon2id hash")
+        },
+        good => good,
+    }
+}
+
+function matches(password : String, stored : String) : Bool or Error {
+    let parts := stored.split("$")
+    if parts.length() != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v=19" {
+        return Error("format")
+    }
+    let settings := parts[3].split(",")
+    if settings.length() != 3 {
+        return Error("settings")
+    }
+    let memory := setting(settings[0], "m")?
+    let passes := setting(settings[1], "t")?
+    let lanes := setting(settings[2], "p")?
+    let salt := unpadded(parts[4])?
+    let hash := unpadded(parts[5])?
+    // Larger numbers than these would stop the program or keep it busy for minutes.
+    let sane :=
+        lanes >= 1 &&
+            lanes <= 64 &&
+            memory >= 8 * lanes &&
+            memory <= 4194304 &&
+            passes >= 1 &&
+            passes <= 1000 &&
+            salt.length() >= 8 &&
+            salt.length() <= 1024 && hash.length() >= 16 && hash.length() <= 1024
+    if !sane {
+        return Error("range")
+    }
+    return sameSecret(rt.argon(password.bytes(), salt, memory, passes, lanes, hash.length())?, hash)
+}
+
+// ENCRYPTION
+
+// A new random key for `encrypt`, as text. Keep it where you keep passwords, never in the source.
+public function newKey() : String with Effects = base64Encode(secureBytes(32), urlSafe = true)
+
+function keyBytes(key : String) : Bytes or Error = match base64DecodeBytes(key, urlSafe = true) {
+    Error(_) => Error("std.crypto: the key is not one that newKey made"),
+    data =>
+        if data.length() == 32 then data
+        else Error("std.crypto: the key is not one that newKey made"),
+}
+
+// The data in a form that only the key opens. Nobody can read it or change it unnoticed; its
+// length stays visible. `context` says what the data is for, such as the user's id. The same
+// text has to be given to `decrypt`, so data that was moved to another place does not open.
+public function encrypt(
+    data : Bytes,
+    key : String,
+    context : String = "",
+) : Bytes or Error with Effects {
+    let opened := keyBytes(key)?
+    let nonce := secureBytes(NONCE)
+    return Bytes([BOX])?.concat(nonce).concat(rt.lock(opened, nonce, context.bytes(), data))
+}
+
+// The same for text. The result is text too, in the alphabet of URLs.
+public function encrypt(
+    text : String,
+    key : String,
+    context : String = "",
+) : String or Error with Effects =
+    base64Encode(encrypt(text.bytes(), key, context)?, urlSafe = true)
+
+public function decrypt(data : Bytes, key : String, context : String = "") : Bytes or Error {
+    let opened := keyBytes(key)?
+    if data.length() < 1 + NONCE + 16 || data.at(0) != BOX {
+        return Error("std.crypto: this is not something that encrypt made")
+    }
+    let nonce := data.slice(1, 1 + NONCE)
+    let (good, text) :=
+        rt.unlock(opened, nonce, context.bytes(), data.slice(1 + NONCE, data.length()))
+    if !good {
+        return Error("std.crypto: the key or the context is another one, or the data was changed")
+    }
+    return text
+}
+
+public function decrypt(text : String, key : String, context : String = "") : String or Error =
+    match base64DecodeBytes(text, urlSafe = true) {
+        Error(_) => Error("std.crypto: this is not something that encrypt made"),
+        data => decrypt(data, key, context)?.decodeUtf8(),
+    }
+
+// KEYS FOR TOKENS
+
+// DER, the format inside key files: a tag, a length and the content.
+function der(tag : Int, content : Bytes) : Bytes or Error {
+    let length := content.length()
+    let head :=
+        if length < 128 then [tag, length]
+        else if length < 256 then [tag, 129, length] else [tag, 130, length >> 8, length & 255]
+    return Bytes(head)?.concat(content)
+}
+
+// A number without a sign, as DER writes it.
+function derNumber(value : Bytes) : Bytes or Error =
+    der(2, if value.at(0) >= 128 then Bytes([0])?.concat(value) else value)
+
+function trimmed(value : Bytes) : Bytes {
+    let mut at := 0
+    while at < value.length() && value.at(at) == 0 {
+        at += 1
+    }
+    return value.slice(at, value.length())
+}
+
+function padded(value : Bytes, length : Int) : Bytes or Error {
+    let short := trimmed(value)
+    if short.length() > length {
+        return Error("std.crypto: a number in the key is too long")
+    }
+    return Bytes([0 for _ in range(length - short.length())])?.concat(short)
+}
+
+// The items inside a DER sequence, each with its tag.
+function derItems(data : Bytes) : List[(Int, Bytes)] or Error {
+    let bad := "std.crypto: the key file is damaged"
+    let items : Array[(Int, Bytes)] = Array.empty()
+    let mut at := 0
+    while at < data.length() {
+        if at + 2 > data.length() {
+            return Error(bad)
+        }
+        let tag := data.at(at)
+        let mut length := data.at(at + 1)
+        at += 2
+        if length >= 128 {
+            let more := length - 128
+            if more < 1 || more > 3 || at + more > data.length() {
+                return Error(bad)
+            }
+            length = 0
+            for (_ in range(more)) {
+                length = length * 256 + data.at(at)
+                at += 1
+            }
+        }
+        if length > data.length() - at {
+            return Error(bad)
+        }
+        items.append((tag, data.slice(at, at + length)))
+        at += length
+    }
+    return items.toList()
+}
+
+function item(items : List[(Int, Bytes)], at : Int, tag : Int) : Bytes or Error {
+    if at < items.length() {
+        let (found, content) := items[at]
+        if found == tag {
+            return content
+        }
+    }
+    return Error("std.crypto: the key file is damaged")
+}
+
+function word(n : Int) : Bytes or Error =
+    Bytes([n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255])
+
+function strong(modulus : Bytes) : void or Error {
+    let bits := modulus.length() * 8
+    if bits < 2048 || bits > 8192 {
+        return Error("std.crypto: an RSA key needs 2048 to 8192 bits")
+    }
+}
+
+// Windows reads an RSA key as a header, the exponent, the modulus and the two primes.
+function rsaBlob(name : String, e : Bytes, n : Bytes, p : Bytes, q : Bytes) : Bytes or Error {
+    let mut blob := name.bytes().concat(word(n.length() * 8)?)
+    for (part in [e, n, p, q]) {
+        blob = blob.concat(word(part.length())?)
+    }
+    for (part in [e, n, p, q]) {
+        blob = blob.concat(part)
+    }
+    return blob
+}
+
+// One key of a set. `key` and `blob` hold it in the formats that the systems read.
+public record PublicKey(id : String, rsa : Bool, key : Bytes, blob : Bytes)
+
+// The public keys of a company that signs tokens.
+public record KeySet(keys : List[PublicKey])
+
+record KeyText(
+    kty : String,
+    kid : String = "",
+    use : String = "sig",
+    alg : String = "",
+    crv : String = "",
+    n : String = "",
+    e : String = "",
+    x : String = "",
+    y : String = "",
+)
+
+record KeySetText(keys : List[KeyText])
+
+// Reads a JSON Web Key Set, the page that a sign-in service publishes at its `jwks_uri`. Keys of
+// a kind that `checkToken` does not use are left out.
+public function keySet(text : String) : KeySet or Error {
+    let read : KeySetText or Error := json.decode(text, ignoreUnknown = true)
+    let set := match read {
+        Error(e) => {
+            return Error("std.crypto: this is not a key set: " + e.message())
+        },
+        set => set,
+    }
+    let keys : Array[PublicKey] = Array.empty()
+    for (key in set.keys) {
+        if key.use != "sig" {
+            continue
+        }
+        if key.kty == "RSA" && (key.alg == "" || key.alg == "RS256") {
+            let n := trimmed(base64DecodeBytes(key.n, urlSafe = true)?)
+            let e := trimmed(base64DecodeBytes(key.e, urlSafe = true)?)
+            strong(n)?
+            if e.isEmpty() {
+                return Error("std.crypto: a key in the set has no exponent")
+            }
+            let none := "".bytes()
+            keys.append(
+                PublicKey(
+                    key.kid,
+                    true,
+                    der(48, derNumber(n)?.concat(derNumber(e)?))?,
+                    rsaBlob("RSA1", e, n, none, none)?,
+                ),
+            )
+        } else if key.kty == "EC" && key.crv == "P-256" {
+            let x := padded(base64DecodeBytes(key.x, urlSafe = true)?, 32)?
+            let y := padded(base64DecodeBytes(key.y, urlSafe = true)?, 32)?
+            let point := x.concat(y)
+            keys.append(
+                PublicKey(
+                    key.kid,
+                    false,
+                    Bytes([4])?.concat(point),
+                    "ECS1".bytes().concat(word(32)?).concat(point),
+                ),
+            )
+        }
+    }
+    if keys.length() == 0 {
+        return Error("std.crypto: the key set has no key for RS256 or ES256")
+    }
+    return KeySet(keys.toList())
+}
+
+// A private key that signs tokens.
+public class SigningKey {
+    package final id : String
+    final rsa : Bool
+    final whole : Bytes
+    final key : Bytes
+    final blob : Bytes
+
+    new(id : String, rsa : Bool, whole : Bytes, key : Bytes, blob : Bytes) {
+        this.id = id
+        this.rsa = rsa
+        this.whole = whole
+        this.key = key
+        this.blob = blob
+    }
+
+    // The algorithm's name in the header of a token.
+    package function algorithm() : String = if this.rsa then "RS256" else "ES256"
+
+    package function sign(message : Bytes) : Bytes or Error with Effects =
+        rt.sign(this.rsa, this.whole, this.key, this.blob, message)
+}
+
+// Reads the private key in a PEM file, `-----BEGIN PRIVATE KEY-----` and what follows. An RSA key
+// signs with RS256 and a P-256 key with ES256. `id` is the key's name, when the receiver asks
+// for one.
+public function signingKey(pem : String, id : String = "") : SigningKey or Error {
+    let (whole, kind) := pemKey(pem)?
+    let outer := derItems(item(derItems(whole)?, 0, 48)?)?
+    if kind == "RSA PRIVATE KEY" {
+        return rsaKey(whole, whole, id)
+    }
+    let about := derItems(item(outer, 1, 48)?)?
+    let inner := item(outer, 2, 4)?
+    let algorithm := item(about, 0, 6)?.toHex()
+    if algorithm == "2a864886f70d010101" {
+        return rsaKey(whole, inner, id)
+    }
+    if algorithm != "2a8648ce3d0201" || item(about, 1, 6)?.toHex() != "2a8648ce3d030107" {
+        return Error("std.crypto: only RSA keys and keys of the curve P-256 can sign")
+    }
+    let parts := derItems(item(derItems(inner)?, 0, 48)?)?
+    let secret := padded(item(parts, 1, 4)?, 32)?
+    for ((tag, content) in parts) {
+        if tag == 161 {
+            let point := item(derItems(content)?, 0, 3)?
+            if point.length() == 66 && point.at(0) == 0 && point.at(1) == 4 {
+                let numbers := point.slice(2, 66).concat(secret)
+                return SigningKey(
+                    id,
+                    false,
+                    whole,
+                    Bytes([4])?.concat(numbers),
+                    "ECS2".bytes().concat(word(32)?).concat(numbers),
+                )
+            }
+        }
+    }
+    return Error("std.crypto: the key file does not hold the public half of the key")
+}
+
+function pemKey(pem : String) : (Bytes, String) or Error {
+    for (kind in ["PRIVATE KEY", "RSA PRIVATE KEY"]) {
+        let begin := f"-----BEGIN {kind}-----"
+        let start := pem.find(begin)
+        if start >= 0 {
+            let rest := pem.slice(start + begin.length(), pem.length())
+            let end := rest.find(f"-----END {kind}-----")
+            if end < 0 {
+                return Error("std.crypto: the key file has no end")
+            }
+            match base64DecodeBytes(rest.slice(0, end).words().join("")) {
+                Error(_) => {
+                    return Error("std.crypto: the key file is damaged")
+                },
+                data => {
+                    return (data, kind)
+                },
+            }
+        }
+    }
+    return Error("std.crypto: the text has no line -----BEGIN PRIVATE KEY-----")
+}
+
+function rsaKey(whole : Bytes, inner : Bytes, id : String) : SigningKey or Error {
+    let numbers := derItems(item(derItems(inner)?, 0, 48)?)?
+    let n := trimmed(item(numbers, 1, 2)?)
+    let e := trimmed(item(numbers, 2, 2)?)
+    let p := trimmed(item(numbers, 4, 2)?)
+    let q := trimmed(item(numbers, 5, 2)?)
+    strong(n)?
+    return SigningKey(id, true, whole, inner, rsaBlob("RSA2", e, n, p, q)?)
+}
+
+// TOKENS
+
+record Header(alg : String, kid : String = "", crit : List[String] = [])
+
+record Times(exp : Option[double] = None, nbf : Option[double] = None, iss : Option[String] = None)
+
+record OneAudience(aud : Option[String] = None)
+
+record ManyAudiences(aud : List[String])
+
+function headerText(alg : String, id : String) : String =
+    base64Encode(
+        if id == "" then f"{{\"alg\":\"{alg}\",\"typ\":\"JWT\"}}"
+            else f"{{\"alg\":\"{alg}\",\"typ\":\"JWT\",\"kid\":{json.encode(id)}}}",
+        urlSafe = true,
+    )
+
+// The claims as JSON. A claim that is None is left out, because other libraries refuse a null.
+function claimText[T : json.Codable](claims : T) : String or Error {
+    let text := json.encode(claims).bytes()
+    if text.at(0) != 123 {
+        return Error("std.crypto: the claims of a token are a record or a Map")
+    }
+    let kept : Array[String] = Array.empty()
+    let mut start := 1
+    let mut depth := 0
+    let mut quoted := false
+    let mut at := 0
+    while at < text.length() {
+        let byte := text.at(at)
+        if quoted {
+            if byte == 92 {
+                at += 1
+            } else if byte == 34 {
+                quoted = false
+            }
+        } else if byte == 34 {
+            quoted = true
+        } else if byte == 123 || byte == 91 {
+            depth += 1
+        } else if byte == 44 && depth == 1 || byte == 125 && depth == 1 {
+            let claim := text.slice(start, at).decodeUtf8()?
+            if claim != "" && !claim.endsWith(":null") {
+                kept.append(claim)
+            }
+            start = at + 1
+        } else if byte == 125 || byte == 93 {
+            depth -= 1
+        }
+        at += 1
+    }
+    return "{" + kept.toList().join(",") + "}"
+}
+
+// A JSON Web Token that holds the claims, signed with a private key.
+public function signToken[T : json.Codable](
+    claims : T,
+    key : SigningKey,
+) : String or Error with Effects {
+    let body :=
+        headerText(key.algorithm(), key.id) + "." + base64Encode(claimText(claims)?, urlSafe = true)
+    return body + "." + base64Encode(key.sign(body.bytes())?, urlSafe = true)
+}
+
+function hs256(secret : String, body : String) : Bytes or Error {
+    if secret == "" {
+        return Error("std.crypto: the secret for tokens is empty")
+    }
+    return hexDecodeBytes(hmacSha256(secret, body))
+}
+
+// The same with a secret that both sides know (HS256). Use a long random one, such as `newKey()`.
+public function signToken[T : json.Codable](claims : T, secret : String) : String or Error {
+    let body := headerText("HS256", "") + "." + base64Encode(claimText(claims)?, urlSafe = true)
+    return body + "." + base64Encode(hs256(secret, body)?, urlSafe = true)
+}
+
+const REFUSED : String = "std.crypto: the token is refused: "
+
+// The three parts of a token: what is signed, its header and the signature.
+function tokenParts(token : String) : (String, Header, Bytes) or Error {
+    let parts := token.split(".")
+    if parts.length() == 3 {
+        let signature := base64DecodeBytes(parts[2], urlSafe = true)
+        let text := base64Decode(parts[0])
+        let read : Header or Error :=
+            match text { Error(e) => e, words => json.decode(words, ignoreUnknown = true) }
+        match (read, signature) {
+            (Error(_), _) => {},
+            (_, Error(_)) => {},
+            (header, bytes) => {
+                if !header.crit.isEmpty() {
+                    return Error(
+                        REFUSED + "its header asks for a check that this library does not know",
+                    )
+                }
+                return (parts[0] + "." + parts[1], header, bytes)
+            },
+        }
+    }
+    return Error(REFUSED + "it is not a JSON Web Token")
+}
+
+function base64Decode(part : String) : String or Error =
+    base64DecodeBytes(part, urlSafe = true)?.decodeUtf8()
+
+// The claims as text, after the checks that every token needs.
+function claims(
+    body : String,
+    audience : Option[String],
+    issuer : Option[String],
+) : String or Error with Effects {
+    let text := base64Decode(body.split(".")[1])?
+    let read : Times or Error := json.decode(text, ignoreUnknown = true)
+    let times := match read {
+        Error(_) => {
+            return Error(REFUSED + "its claims are not readable")
+        },
+        times => times,
+    }
+    let now := time.now()
+    match times.exp {
+        None => {
+            return Error(REFUSED + "it has no end")
+        },
+        Some(end) => {
+            if now > end + LEEWAY {
+                return Error(REFUSED + "it is too old")
+            }
+        },
+    }
+    if let Some(start) := times.nbf {
+        if now + LEEWAY < start {
+            return Error(REFUSED + "it is not valid yet")
+        }
+    }
+    if let Some(name) := issuer {
+        if times.iss != Some(name) {
+            return Error(REFUSED + "another issuer signed it")
+        }
+    }
+    if let Some(name) := audience {
+        if !isFor(text, name) {
+            return Error(REFUSED + "it is for another app")
+        }
+    }
+    return text
+}
+
+// The audience is one name or a list of them.
+function isFor(text : String, name : String) : Bool {
+    let one : OneAudience or Error := json.decode(text, ignoreUnknown = true)
+    let many : ManyAudiences or Error := json.decode(text, ignoreUnknown = true)
+    return match (one, many) {
+        (OneAudience(aud), _) => aud == Some(name),
+        (_, ManyAudiences(names)) => names.contains(name),
+        _ => false,
+    }
+}
+
+// The claims of a token that one of the keys signed. The token must not be too old, and it must
+// name `audience`: your app's id at the company that signs. Give None only when the company
+// writes no audience, because a token for another app would then pass. `issuer` is the company's
+// address as the token has it.
+public function checkToken[T : json.Codable](
+    token : String,
+    keys : KeySet,
+    audience : Option[String],
+    issuer : Option[String] = None,
+) : T or Error with Effects {
+    let (body, header, signature) := tokenParts(token)?
+    if header.alg != "RS256" && header.alg != "ES256" {
+        return Error(REFUSED + "it is not signed with RS256 or ES256")
+    }
+    let mut known := false
+    for (key in keys.keys) {
+        let named := header.kid == "" || key.id == "" || key.id == header.kid
+        if named && key.rsa == (header.alg == "RS256") {
+            known = true
+            if rt.verify(key.rsa, key.key, key.blob, body.bytes(), signature)? {
+                return json.decode(claims(body, audience, issuer)?, ignoreUnknown = true)
+            }
+        }
+    }
+    return Error(REFUSED + (if known then "its signature is wrong" else "no key has its id"))
+}
+
+// The same for a token that `signToken` made with a secret.
+public function checkToken[T : json.Codable](
+    token : String,
+    secret : String,
+    audience : Option[String],
+    issuer : Option[String] = None,
+) : T or Error with Effects {
+    let (body, header, signature) := tokenParts(token)?
+    if header.alg != "HS256" {
+        return Error(REFUSED + "it is not signed with HS256")
+    }
+    if !sameSecret(hs256(secret, body)?, signature) {
+        return Error(REFUSED + "its signature is wrong")
+    }
+    return json.decode(claims(body, audience, issuer)?, ignoreUnknown = true)
+}

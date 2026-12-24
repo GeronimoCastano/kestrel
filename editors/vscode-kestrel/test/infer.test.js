@@ -157,6 +157,19 @@ let words := message.text
 assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(store, kestrel.parseDocument(store)).map(b => [b.name, b.type])), {
   cache: 'Redis', known: 'Option[String]', reply: 'Reply', jobs: 'List[Reply]', visits: 'Int', news: 'Subscription', message: 'Message', words: 'String'
 });
+// Passwords, keys and tokens.
+const secrets = `import std.crypto
+let stored := crypto.hashPassword("x")?
+let same := crypto.checkPassword("x", stored)?
+let key := crypto.newKey()
+let hidden := crypto.encrypt("x", key)?
+let shown := crypto.decrypt(hidden, key)?
+let keys := crypto.keySet("{}")?
+let mine := crypto.signingKey("")?
+`;
+assert.deepStrictEqual(Object.fromEntries(infer.inferredBindings(secrets, kestrel.parseDocument(secrets)).map(b => [b.name, b.type])), {
+  stored: 'String', same: 'Bool', key: 'String', hidden: 'String', shown: 'String', keys: 'KeySet', mine: 'SigningKey'
+});
 // A handler's request keeps its types.
 const handler = `import std.http
 function answer(q : Request) : Response or Error with Effects {

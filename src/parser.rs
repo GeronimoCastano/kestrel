@@ -2810,7 +2810,8 @@ impl<'a> Parser<'a> {
     }
 
     /// `if let Some(v) := m { a } else { b }`: a match with two arms. The first binds the pattern,
-    /// and the second takes every other value (Q115).
+    /// and the second takes every other value (Q115). Without an `else`, the second arm is an
+    /// empty block that covers no text, which `Node::is_open_if_let` recognizes.
     fn if_let(&mut self, start: usize) -> PResult {
         self.bump();
         let arm_start = self.start();
@@ -2819,9 +2820,25 @@ impl<'a> Parser<'a> {
         let scrutinee = self.expr(0, false)?;
         self.soft();
         let body = self.block()?;
+        let end = body.span.end;
         let found = self.node(K::MatchArm, arm_start, vec![pattern, body]);
+        let checkpoint = self.pos;
         self.soft();
-        self.expect("else")?;
+        if !self.eat("else") {
+            self.pos = checkpoint;
+            let nothing = crate::source::Span::new(end, end);
+            let rest = Node::new(
+                K::MatchArm,
+                nothing,
+                vec![
+                    // The closing brace stands for the pattern: types are kept by span, so the
+                    // pattern and the block need spans of their own.
+                    Node::leaf(K::PatternWildcard, crate::source::Span::new(end - 1, end)),
+                    Node::leaf(K::Block, nothing),
+                ],
+            );
+            return Ok(self.node(K::Match, start, vec![scrutinee, found, rest]));
+        }
         let else_span = self.tokens[self.pos - 1].span;
         self.soft();
         let otherwise = if self.at("if") {

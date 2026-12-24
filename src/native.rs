@@ -2816,6 +2816,10 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         if program.redis_runtime {
             output.push_str(include_str!("redis_runtime.c"));
         }
+        if program.crypto_runtime {
+            output.push_str(&monocypher());
+            output.push_str(include_str!("crypto_runtime.c"));
+        }
     }
     for header in &program.c_headers {
         writeln!(output, "#include \"{header}\"").unwrap();

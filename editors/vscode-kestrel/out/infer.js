@@ -1702,7 +1702,11 @@ function postfixResult(value, model, scope, depth) {
         const typeEntry = builtins.named(name).find(entry => entry.type && entry.module === module);
         const constructor = builtins.named(name).find(entry => entry.named && entry.module === module);
         if (typeEntry && constructor) return name;
-        const functionEntry = builtins.named(name).find(entry => !entry.receiver && !entry.static && entry.module === module && entry.signature.includes('('));
+        const functionEntry = chooseOverload(
+          builtins.named(name).filter(entry => !entry.receiver && !entry.static && entry.module === module && entry.signature.includes('(')),
+          args, model, scope, depth,
+          parameter => parameter.type
+        );
         if (functionEntry) {
           const qualifiedResult = finish(functionEntry, bindArguments(functionEntry, {}, args, model, scope, depth));
           if (qualifiedResult) return qualifiedResult;

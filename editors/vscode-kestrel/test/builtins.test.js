@@ -34,7 +34,7 @@ assert(builtins.methods().some(entry => entry.name === 'startsWith' && entry.rec
 assert(builtins.methods().some(entry => entry.name === 'any' && entry.receiver === 'Iterable[T]'));
 assert(builtins.methods().some(entry => entry.name === 'isSome' && entry.receiver === 'Option[T]'));
 assert(builtins.methods().some(entry => entry.name === 'join' && entry.receiver === 'Iterable[T]' && entry.signature.endsWith(': String')));
-assert(builtins.methods().filter(entry => entry.name === 'index' && !entry.field).map(entry => entry.receiver).sort().join(',') === 'Array[T],List[T],String');
+assert(builtins.methods().filter(entry => entry.name === 'index' && !entry.field).map(entry => entry.receiver).sort().join(',') === 'Array[T],Bytes,Bytes,List[T],String');
 for (const name of ['fold', 'sum', 'product', 'enumerate', 'zip']) {
   assert(builtins.methods().some(entry => entry.name === name && entry.receiver === 'Iterable[T]'), `missing Iterable method: ${name}`);
 }

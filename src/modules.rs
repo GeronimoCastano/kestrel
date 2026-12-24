@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 36] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 37] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -288,6 +288,11 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 36] = [
         "std.redis",
         "kestrel_std_redis.kes",
         include_str!("redis.kes"),
+    ),
+    (
+        "std.crypto",
+        "kestrel_std_crypto.kes",
+        include_str!("crypto.kes"),
     ),
     ("std.mcp", "kestrel_std_mcp.kes", include_str!("mcp.kes")),
 ];
@@ -2611,6 +2616,52 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             );
             add("receive", effectful(vec![int()], reply()));
             add("unsubscribe", effectful(vec![int()], Type::named("void")));
+        }
+        // The secrets behind std.crypto, run by crypto_runtime.c. src/crypto.kes checks every
+        // length and reads the formats.
+        "std.crypto.rt" => {
+            let bytes = || Type::named("Bytes");
+            let int = || Type::named("Int");
+            let truth = || Type::named("Bool");
+            let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            // argon(password, salt, memory, passes, lanes, length)
+            add(
+                "argon",
+                Type::function(
+                    vec![bytes(), bytes(), int(), int(), int(), int()],
+                    fallible(bytes()),
+                ),
+            );
+            // lock(key, nonce, context, text) and unlock(key, nonce, context, box), which gives
+            // whether the box is as lock made it, and the text.
+            add(
+                "lock",
+                Type::function(vec![bytes(), bytes(), bytes(), bytes()], bytes()),
+            );
+            add(
+                "unlock",
+                Type::function(
+                    vec![bytes(), bytes(), bytes(), bytes()],
+                    Type::Tuple(vec![truth(), bytes()]),
+                ),
+            );
+            // verify(rsa, key, blob, message, signature)
+            add(
+                "verify",
+                Type::function(
+                    vec![truth(), bytes(), bytes(), bytes(), bytes()],
+                    fallible(truth()),
+                ),
+            );
+            // sign(rsa, whole, key, blob, message)
+            add(
+                "sign",
+                effectful(
+                    vec![truth(), bytes(), bytes(), bytes(), bytes()],
+                    fallible(bytes()),
+                ),
+            );
+            env.names.insert("Bytes".into(), "Bytes".into());
         }
         // The PNG codec behind std.image: pixel bytes and a shape in, pixels back.
         "std.image.rt" => {

@@ -36,6 +36,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.toml` | TOML 1.0 configuration text to a `Toml` value. | [documented](toml.md) |
 | `std.regex` | Regular expressions: match, search, replace, capture. | [documented](regex.md) |
 | `std.encoding` | Base64, hex, percent escapes, CRC-32, SHA-256, HMAC-SHA256 and UUIDs. | [documented](encoding.md) |
+| `std.crypto` | Passwords, encryption and signed tokens. | [documented](crypto.md) |
 | `std.binary` | Fixed-width integers, floats, varints and UTF-8 text over `Bytes`. | [documented](binary.md) |
 | `std.tokenizer` | A byte-pair tokenizer: train a vocabulary, encode text to IDs, decode it back. | [documented](tokenizer.md) |
 | `std.image` | PNG images: decode, encode, resize, crop, flips, greyscale and tensors. | [documented](image.md) |

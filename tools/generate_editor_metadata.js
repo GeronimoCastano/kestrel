@@ -41,7 +41,7 @@ for (const [module, file] of sources) {
     if (!/\bpublic\b/.test(prefix)) continue;
     const ext = extensions.find(e => e.start < f.start && f.start < e.end);
     const record = records.find(r => r.start < f.start && f.start < r.end);
-    const parameters = f.parameters.slice(ext ? 1 : 0).map(p => p.raw || `${p.name} : ${p.type}`);
+    const parameters = f.parameters.slice(ext ? 1 : 0).map(p => p.label);
     const receiver = ext ? f.parameters[0]?.type || ext.owner : record ? record.owner : (!f.static ? f.owner : '');
     const header = text.slice(f.start, f.paramsOpen).replace(/\s+/g, ' ').replace(/^function\s+/, '').trim();
     const entry = { name: f.name, signature: `${receiver || (f.static ? f.owner : module)}.${header}(${parameters.join(', ')}) : ${f.result || 'void'}`, parameters, module };

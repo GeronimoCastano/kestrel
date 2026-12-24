@@ -312,3 +312,72 @@ go()
         "v0 n0 0 n0 some\nskip 1\na\nb\n"
     );
 }
+
+#[test]
+fn if_let_without_else_does_nothing_when_the_pattern_does_not_match() {
+    let output = stdout(
+        r#"class Counter { public var n : Int = 0 }
+function first(m : Option[Int]) : Int {
+    if let Some(n) := m { return n }
+    return -1
+}
+function count(m : Option[String], mut c : Counter) {
+    if let Some(text) := m {
+        c.n += text.length()
+        c.n
+    }
+}
+print((first(Some(4)), first(None)))
+let c := Counter()
+for (m in [Some("ab"), None, Some("cde")]) { count(m, c) }
+print(c.n)
+for (m in [Some(1), None, Some(2), Some(3)]) {
+    if let Some(n) := m {
+        if n == 1 { continue }
+        if n == 3 { break }
+        print(n)
+    }
+}
+let nested : Option[Option[Int]] = Some(Some(3))
+if let Some(inner) := nested { if let Some(n) := inner { print(n) } }
+if let Some(n) := Some(3) { n + 1 }
+if let (1, s) := (1, "one") { print(s) }
+if let Some(b) := Some("a".bytes()) { b.concat(b) }
+"#,
+    );
+    assert_eq!(output, "(4, -1)\n5\n2\n3\none\n");
+    refuses(
+        "let m := Some(1)\nlet v : Int = if let Some(n) := m { n }\n",
+        "E_TYPE",
+    );
+    refuses(
+        "function f(m : Option[Int]) : Int { if let Some(n) := m { return n } }\n",
+        "E_TYPE",
+    );
+    refuses(
+        "function g() : Int or Error = 3\nif let Some(n) := Some(1) { g() }\n",
+        "E_UNUSED_ERROR",
+    );
+}
+
+#[test]
+fn bytes_from_a_tuple_or_a_method_go_into_a_union() {
+    let output = stdout(
+        r#"function two(b : Bytes) : (Bool, Bytes) = (true, b.concat(b))
+function named(b : Bytes) : Bytes or Error {
+    let (_, twice) := two(b)
+    return twice
+}
+function called(b : Bytes) : Bytes or Error = b.concat(b)
+function either(p : (String, Bytes), first : Bool) : String or Bytes {
+    let (a, b) := p
+    if first { return a }
+    return b
+}
+function kind(v : String or Bytes) : String = match v { "x" => "text", _ => "bytes" }
+print((named("ab".bytes())?.length(), called("ab".bytes())?.length()))
+print(kind(either(("x", "x".bytes()), true)) + " " + kind(either(("x", "x".bytes()), false)))
+"#,
+    );
+    assert_eq!(output, "(4, 4)\ntext bytes\n");
+}
