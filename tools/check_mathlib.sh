@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 K="${KESTREL:-./target/debug/kestrel}"
+export K
 status=0
 
-# One process reads the whole library in under two seconds.
-"$K" check --root mathlib mathlib/*.kes || status=1
-
-# Admitted proofs. --trusted always exits 0, so read its output.
-listing=$("$K" check --trusted --root mathlib mathlib/*.kes 2>/dev/null || true)
+# One process for each file, on every core. `--trusted` checks the file and also lists
+# the proofs that it admits. It always exits 0, so read what it prints.
+cores=$(getconf _NPROCESSORS_ONLN)
+listing=$(printf '%s\n' mathlib/*.kes |
+  xargs -P "$cores" -I{} sh -c '"$K" check --trusted --root mathlib "$1" 2>&1' _ {}) || status=1
+printf '%s\n' "$listing"
+if grep -q 'error\[' <<<"$listing"; then
+  status=1
+fi
+checked=$(grep -c ': checked names and supported types' <<<"$listing" || true)
+if [ "$checked" -ne "$(printf '%s\n' mathlib/*.kes | wc -l)" ]; then
+  echo "some files of the library were not checked" >&2
+  status=1
+fi
 if grep -q ': trusted ' <<<"$listing"; then
   echo "admitted proof in the library" >&2
   status=1

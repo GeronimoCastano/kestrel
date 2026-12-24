@@ -23,6 +23,10 @@ path = "src/main.rs"
 name = "front_end"
 harness = false
 
+# The tests check a library of proofs, which takes many minutes without this.
+[profile.dev]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 

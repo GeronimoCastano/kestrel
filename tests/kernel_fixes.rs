@@ -6,7 +6,7 @@ use kestrel::modules::{check_path, check_source};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 
 fn good(source: &str) {
@@ -374,13 +374,14 @@ fn k9_projects_conjunctions_and_chains_calc() {
 #[test]
 fn mathlib_checks_and_uses_no_trusted_construct() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("mathlib");
-    let mut checked = 0;
-    for entry in fs::read_dir(&root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("kes") {
-            continue;
-        }
-        let text = fs::read_to_string(&path).unwrap();
+    let entries = fs::read_dir(&root).unwrap();
+    let mut files = entries
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "kes"))
+        .collect::<Vec<_>>();
+    files.sort();
+    for path in &files {
+        let text = fs::read_to_string(path).unwrap();
         for line in text.lines() {
             let code = line.split("//").next().unwrap_or("");
             for banned in ["sorry", "axiom", "opaque", "smt"] {
@@ -393,9 +394,19 @@ fn mathlib_checks_and_uses_no_trusted_construct() {
                 );
             }
         }
-        let result = check_path(&path, &root).unwrap();
-        assert!(result.is_ok(), "{}", result.render_diagnostics());
-        checked += 1;
     }
-    assert!(checked >= 13, "the library has {checked} checked files");
+    // The files do not wait for each other, so each core takes the next one.
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get()) {
+            scope.spawn(|| {
+                while let Some(path) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let result = check_path(path, &root).unwrap();
+                    assert!(result.is_ok(), "{}", result.render_diagnostics());
+                }
+            });
+        }
+    });
+    let checked = files.len();
+    assert!(checked >= 41, "the library has {checked} checked files");
 }
