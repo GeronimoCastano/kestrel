@@ -1,11 +1,11 @@
 # Outside services
 
 Most apps use a few services that somebody else runs: an AI model, a place for files, email,
-search. Each one takes ordinary HTTP requests with JSON, so `std.http` and `std.json` are all you
+search, push messages. Each one takes ordinary HTTP requests with JSON, so `std.http` and `std.json` are all you
 need. There is no package to install or to keep up to date.
 
 [`examples/services`](https://github.com/GeronimoCastano/kestrel/tree/main/examples/services) is a
-small server for notes that uses four of them. Each has a file of its own to copy into your
+small server for notes that uses five of them. Each has a file of its own to copy into your
 project. `tests/services_example.rs` runs the server against pretend services, without an account.
 
 | File | Service | Others that work the same way |
@@ -13,6 +13,7 @@ project. `tests/services_example.rs` runs the server against pretend services, w
 | `ai.kes` | Claude, a model that answers questions | other models have their own names for the fields |
 | `storage.kes` | Files in Amazon S3 | Cloudflare R2, Backblaze B2 and most others speak S3 too |
 | `mail.kes` | Email through Resend | Postmark, Mailgun: other names for the fields |
+| `push.kes` | Push messages through Apple and Google | none: only they reach a closed app |
 | `search.kes` | Search through Meilisearch, on your own computer or theirs | Typesense, Algolia |
 
 For payments and sign-in, read [Payments](payments.md) and [Sign-in](signin.md).
@@ -93,6 +94,33 @@ Amazon's documentation.
 other mail servers trust your messages. Send from a background task when somebody waits for the
 reply: a mail service can take a second.
 
+## Push messages
+
+A message for an app that is closed goes through Apple or Google. An app made with Kestrel UI gets its
+address from [`kui.push`](https://geronimocastano.github.io/kestrel-ui/guides/notifications/) and
+sends it to your server, which keeps it with the person:
+
+```kestrel
+let message := push.Message("Ana", "Dinner at eight?", link = "chat:12", key = "chat-12")
+if !push.send(services.push, passes, address, message)? {
+    // The app is gone from that device, so delete the address.
+}
+```
+
+A tap opens the app with the `link`. A message with the same `key` as an older one takes its place.
+
+The key from Apple and the service account from Google stay on the server. The server shows them a
+pass instead, which lasts an hour. All tasks share the passes, because Apple refuses a server that
+makes a new one with every message.
+
+Messages can get lost, and Apple and Google can read them. Say that something is new, and let the app
+read the rest from your server. Send them from a background task when somebody waits for the reply.
+
+- Apple needs a paid developer account. Create a key for push notifications there, download its
+  `.p8` file, and note the key's ID and your team's ID.
+- Google needs a free Firebase project. Its console makes the file of a service account under Project
+  settings, Service accounts.
+
 ## Search
 
 PostgreSQL and SQLite can search text too, and that is enough for many apps. A search service adds
@@ -108,8 +136,12 @@ export BUCKET="https://NAME.s3.eu-central-1.amazonaws.com" BUCKET_REGION="eu-cen
 export BUCKET_ID="..." BUCKET_SECRET="..."
 export RESEND_KEY="..." MAIL_FROM="Notes <notes@your-domain.example>"
 export SEARCH="http://127.0.0.1:7700" SEARCH_KEY="..."
+export APPLE_KEY="AuthKey_ID.p8" APPLE_KEY_ID="..." APPLE_TEAM="..." APP_ID="org.example.notes"
+export GOOGLE_ACCOUNT="service-account.json"
 kestrel run main.kes
 ```
+
+Leave the last two lines out if you send no push messages.
 
 ```sh
 curl -N -d '[{"role":"user","content":"What does a kestrel eat?"}]' localhost:8080/ask

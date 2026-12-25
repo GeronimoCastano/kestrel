@@ -1,19 +1,30 @@
-// A small server for notes that uses four services: an AI model, file storage, email and search.
+// A small server for notes that uses five services: an AI model, file storage, email, search and push
+// messages.
 // docs/services.md explains it. Every key comes from the environment, so none is in the source.
 
 import ai
 import mail
+import push
 import search
 import std.datetime
+import std.fs
 import std.http
 import std.json
 import std.process
 import std.random
 import storage
 
-record Services(ai : ai.Claude, files : storage.Bucket, mail : mail.Mail, search : search.Index)
+record Services(
+    ai : ai.Claude,
+    files : storage.Bucket,
+    mail : mail.Mail,
+    search : search.Index,
+    push : push.Push,
+)
 
 record Share(email : String, title : String, link : String)
+
+record Tell(to : push.Address, message : push.Message)
 
 record NewPhoto(name : String, uploadTo : String)
 
@@ -61,9 +72,52 @@ function share(services : Services, q : http.Request) : http.Response or Error w
     return http.Response(202, "")
 }
 
+// In a real app the server reads the addresses of a person from its database. The app sends its own
+// after every start, because Apple and Google change them.
+function tell(
+    services : Services,
+    passes : push.Passes,
+    q : http.Request,
+) : http.Response or Error with Effects {
+    let tell : Tell := match json.decode(q.text()?) {
+        Error(e) => return http.Response(400, e.message()),
+        tell => tell,
+    }
+    let here := push.send(services.push, passes, tell.to, tell.message)?
+    // Gone: the app is not on that device any more, so forget the address.
+    return if here then http.Response(202, "") else http.Response(410, "")
+}
+
+// Each company is there when its key file is.
+function apple() : Option[push.Apple] or Error with Effects {
+    let file := process.env("APPLE_KEY") ?? return None
+    let api := process.env("APPLE_API")
+    return Some(
+        push.Apple(
+            setting("APP_ID")?,
+            setting("APPLE_TEAM")?,
+            setting("APPLE_KEY_ID")?,
+            fs.readFile(file)?,
+            api = api ?? "https://api.push.apple.com",
+            testApi = api ?? "https://api.sandbox.push.apple.com",
+        ),
+    )
+}
+
+function google() : Option[push.Google] or Error with Effects {
+    let file := process.env("GOOGLE_ACCOUNT") ?? return None
+    let account : push.Google :=
+        json.decode(fs.readFile(file)?, ignoreUnknown = true, snakeCase = true)?
+    return Some(account)
+}
+
 // Check who is asking before each of these in a real app: every answer of the model and every
 // email costs money, and docs/signin.md has the way to know the person.
-function reply(services : Services, q : http.Request) : http.Response or Error with Effects =
+function reply(
+    services : Services,
+    passes : push.Passes,
+    q : http.Request,
+) : http.Response or Error with Effects =
     match (q.method, q.path) {
         ("POST", "/ask") => answer(services, q),
         ("POST", "/notes") => addNote(services, q),
@@ -71,6 +125,7 @@ function reply(services : Services, q : http.Request) : http.Response or Error w
             http.Response(200, json.encode(search.find(services.search, q.param("find") ?? "")?)),
         ("POST", "/photos") => newPhoto(services),
         ("POST", "/share") => share(services, q),
+        ("POST", "/tell") => tell(services, passes, q),
         _ => http.Response(404, "not here"),
     }
 
@@ -97,5 +152,7 @@ let services :=
             setting("SEARCH_KEY")?,
             process.env("SEARCH") ?? "http://127.0.0.1:7700",
         ),
+        push.Push(apple()?, google()?),
     )
-http.serve(parseInt(process.env("PORT") ?? "8080")?, q => reply(services, q))?
+let passes : push.Passes := Mutex[Map[String, push.Pass]](Map())
+http.serve(parseInt(process.env("PORT") ?? "8080")?, q => reply(services, passes, q))?

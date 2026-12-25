@@ -1,0 +1,176 @@
+// Messages for a phone or a Mac whose app is closed, through Apple and Google. An app made with
+// Kestrel UI gets its address from `kui.push`.
+// https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns
+// https://firebase.google.com/docs/cloud-messaging/send/v1-api
+
+import std.crypto
+import std.datetime
+import std.encoding
+import std.http
+import std.json
+
+// What the app sent: whom to ask, and the address itself.
+public record Address(service : String, token : String)
+
+// `link` reaches the app when somebody taps. A message with the `key` of an older one replaces it.
+public record Message(title : String, body : String, link : String = "", key : String = "")
+
+// `app` is the app's bundle ID. `key` is the text of the file `AuthKey_ID.p8` that
+// developer.apple.com gives once, and `keyId` is the ID in its name.
+public record Apple(
+    app : String,
+    team : String,
+    keyId : String,
+    key : String,
+    api : String = "https://api.push.apple.com",
+    testApi : String = "https://api.sandbox.push.apple.com",
+)
+
+// What the file of a service account from the Firebase console holds, among other things.
+public record Google(
+    projectId : String,
+    clientEmail : String,
+    privateKey : String,
+    tokenUri : String,
+    api : String = "https://fcm.googleapis.com",
+)
+
+// The companies that your app needs.
+public record Push(apple : Option[Apple], google : Option[Google])
+
+// What the server shows Apple or Google instead of its key. It lasts an hour, and Apple refuses
+// a server that makes a new one more often than every 20 minutes.
+public record Pass(text : String, until : Int)
+
+// The passes of one server, shared by its tasks: `Mutex[Map[String, push.Pass]](Map())`.
+public alias Passes = Mutex[Map[String, Pass]]
+
+record AppleClaims(iss : String, iat : Int)
+
+record GoogleAnswer(accessToken : String)
+
+function applePass(apple : Apple) : String or Error with Effects {
+    let key := crypto.signingKey(apple.key, id = apple.keyId)?
+    return crypto.signToken(AppleClaims(apple.team, datetime.toUnix(datetime.now())), key)
+}
+
+function googlePass(google : Google) : String or Error with Effects {
+    let now := datetime.toUnix(datetime.now())
+    let claims : Map[String, json.Json] :=
+        Map(
+            "iss" => JString(google.clientEmail),
+            "scope" => JString("https://www.googleapis.com/auth/firebase.messaging"),
+            "aud" => JString(google.tokenUri),
+            "iat" => JNumber(now.toDouble()),
+            "exp" => JNumber((now + 3600).toDouble()),
+        )
+    let signed := crypto.signToken(claims, crypto.signingKey(google.privateKey)?)?
+    let grant := encoding.percentEncode("urn:ietf:params:oauth:grant-type:jwt-bearer")
+    let reply :=
+        http.post(
+            google.tokenUri,
+            f"grant_type={grant}&assertion={signed}",
+            contentType = "application/x-www-form-urlencoded",
+        )?
+    if reply.status != 200 { return Error(f"Google's sign-in answered {reply.status}") }
+    let answer : GoogleAnswer := json.decode(reply.body, ignoreUnknown = true, snakeCase = true)?
+    return answer.accessToken
+}
+
+// The pass for a company, made again after 50 minutes.
+function pass(
+    passes : Passes,
+    company : String,
+    make : () -> String or Error with Effects,
+) : String or Error with Effects {
+    using held := passes.lock()? {
+        let now := datetime.toUnix(datetime.now())
+        if let Some(old) := held.value.get(company) {
+            if old.until > now { return old.text }
+        }
+        let text := make()?
+        held.value = held.value.put(company, Pass(text, now + 3000))
+        return text
+    }
+}
+
+// Sends the message. The answer is false when the app is gone from that device: forget the address.
+public function send(
+    push : Push,
+    passes : Passes,
+    to : Address,
+    message : Message,
+) : Bool or Error with Effects {
+    let reply := match to.service {
+        "apple" | "apple-test" => sendApple(push, passes, to, message)?,
+        "google" => sendGoogle(push, passes, to, message)?,
+        other => return Error(f"no service for push messages is named {other}"),
+    }
+    if reply.status == 200 { return true }
+    let gone := if to.service == "google" then 404 else 410
+    if reply.status == gone { return false }
+    return Error(f"{to.service} refused a push message: {reply.status} {reply.body}")
+}
+
+record Words(title : String, body : String)
+
+record Aps(alert : Words, sound : String = "default")
+
+record AppleMessage(aps : Aps, link : Option[String])
+
+function sendApple(
+    push : Push,
+    passes : Passes,
+    to : Address,
+    message : Message,
+) : http.Response or Error with Effects {
+    let apple := push.apple ?? return Error("this server has no key from Apple")
+    let shown := pass(passes, "apple", move () => applePass(apple))?
+    let api := if to.service == "apple" then apple.api else apple.testApi
+    let mut headers :=
+        Map(
+            "authorization" => f"bearer {shown}",
+            "apns-topic" => apple.app,
+            "apns-push-type" => "alert",
+        )
+    if message.key != "" { headers = headers.put("apns-collapse-id", message.key) }
+    let content := AppleMessage(Aps(Words(message.title, message.body)), link(message))
+    return http.post(f"{api}/3/device/{to.token}", json.encode(content), headers = headers)
+}
+
+record Tag(tag : Option[String])
+
+record Android(notification : Tag)
+
+record GoogleMessage(
+    fid : String,
+    notification : Words,
+    data : Map[String, String],
+    android : Android,
+)
+
+record GoogleRequest(message : GoogleMessage)
+
+function sendGoogle(
+    push : Push,
+    passes : Passes,
+    to : Address,
+    message : Message,
+) : http.Response or Error with Effects {
+    let google := push.google ?? return Error("this server has no service account from Google")
+    let shown := pass(passes, "google", move () => googlePass(google))?
+    let data := if message.link == "" then Map() else Map("link" => message.link)
+    let tag := Tag(if message.key == "" then None else Some(message.key))
+    let content :=
+        GoogleRequest(
+            GoogleMessage(to.token, Words(message.title, message.body), data, Android(tag)),
+        )
+    return http.post(
+        f"{google.api}/v1/projects/{google.projectId}/messages:send",
+        json.encode(content),
+        headers = Map("Authorization" => f"Bearer {shown}"),
+    )
+}
+
+function link(message : Message) : Option[String] =
+    if message.link == "" then None else Some(message.link)

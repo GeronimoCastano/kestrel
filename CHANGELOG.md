@@ -14,6 +14,9 @@ bumps the minor number.
   `if` of a `match` arm. `xs.map(x => load(x).count)` gave zeros and `xs.filter(x => load(x).ok)` an empty
   list when the record also holds a String or a List. The compiler now also checks its own output for a value
   that is read after its scope dropped it, and stops the build when it finds one.
+- `examples/services` sends push messages through Apple and Google to phones and Macs whose app is closed.
+  The guide Outside services shows it.
+- `std.http` speaks HTTP/2 on Windows too, which Apple's service for push messages requires.
 - `??` replaces an Error too: `parseInt(text) ?? 0`, or `load(id) ?? return Error("no such user")`.
   Before, it took only an Option. On an `Option[T] or Error` it replaces the failure alone, and a
   hint shows how to write the rest.

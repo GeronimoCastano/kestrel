@@ -32,6 +32,32 @@ fn stop(reason: &str) -> String {
     )
 }
 
+/// A new private key, as Apple and Google hand them out.
+fn key(kind: &[&str]) -> String {
+    let made = std::process::Command::new("openssl")
+        .args(["genpkey", "-algorithm"])
+        .args(kind)
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    String::from_utf8(made.stdout).unwrap()
+}
+
+/// What the middle part of a token says.
+fn claims(token: &str) -> serde_json::Value {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let (mut bytes, mut held, mut bits) = (Vec::new(), 0u32, 0);
+    for letter in token.split('.').nth(1).unwrap().bytes() {
+        held = held << 6 | LETTERS.iter().position(|&l| l == letter).unwrap() as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((held >> bits) as u8);
+        }
+    }
+    serde_json::from_slice(&bytes).unwrap()
+}
+
 #[test]
 fn the_services_example_talks_to_each_service() {
     let folder = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
@@ -43,6 +69,13 @@ fn the_services_example_talks_to_each_service() {
         kept.lock().unwrap().push((head.into(), body.into()));
         match path {
             "/v1/messages" => next.lock().unwrap().clone(),
+            "/token" => (
+                200,
+                r#"{"access_token":"google-pass","expires_in":3599,"token_type":"Bearer"}"#.into(),
+            ),
+            path if path.starts_with("/3/device/") || path.starts_with("/v1/projects/") => {
+                next.lock().unwrap().clone()
+            }
             "/emails" => (200, r#"{"id":"49a3999c"}"#.into()),
             "/indexes/notes/documents?primaryKey=id" => (202, r#"{"taskUid":1}"#.into()),
             "/indexes/notes/search" => (
@@ -54,9 +87,29 @@ fn the_services_example_talks_to_each_service() {
         }
     })
     .unwrap();
+    let file = |name: &str, text: String| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let apple_key = file(
+        "AuthKey_ABC123.p8",
+        key(&["EC", "-pkeyopt", "ec_paramgen_curve:P-256"]),
+    );
+    let account = serde_json::json!({
+        "type": "service_account", "project_id": "birds", "client_email": "push@birds.example",
+        "private_key": key(&["RSA"]), "token_uri": format!("{services}/token"), "api": services,
+    });
+    let account = file("account.json", account.to_string());
     let server = Server::start(
         &program,
         &[
+            ("APPLE_KEY", &apple_key),
+            ("APPLE_KEY_ID", "ABC123"),
+            ("APPLE_TEAM", "TEAM"),
+            ("APPLE_API", &services),
+            ("APP_ID", "org.example.birds"),
+            ("GOOGLE_ACCOUNT", &account),
             ("ANTHROPIC_API_KEY", "ai-key"),
             ("ANTHROPIC_API", &services),
             ("BUCKET", "https://photos.example"),
@@ -142,4 +195,80 @@ fn the_services_example_talks_to_each_service() {
     let (status, _, body) = server.send("GET", "/notes?find=kestral", "", "");
     assert_eq!((status, body), (200, format!("[{note}]")));
     assert_eq!(last().1, r#"{"q":"kestral","limit":20}"#);
+
+    // A message for a closed app goes to the company of its address.
+    let tell = |status: u16, service: &str, extra: &str| {
+        seen.lock().unwrap().clear();
+        *answer.lock().unwrap() = (status, "{}".into());
+        let body = format!(
+            r#"{{"to":{{"service":"{service}","token":"ab12"}},"message":{{"title":"Ana","body":"Dinner?"{extra}}}}}"#
+        );
+        server.send("POST", "/tell", "", &body).0
+    };
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let rest = r#","link":"chat:12","key":"chat-12""#;
+    let mut passes = Vec::new();
+    for service in ["apple", "apple-test"] {
+        assert_eq!(tell(200, service, rest), 202);
+        let (head, sent) = last();
+        assert!(head.starts_with("POST /3/device/ab12 "), "{head}");
+        assert!(head.contains("apns-topic: org.example.birds"), "{head}");
+        assert!(head.contains("apns-push-type: alert"), "{head}");
+        assert!(head.contains("apns-collapse-id: chat-12"), "{head}");
+        let words = serde_json::json!({"title": "Ana", "body": "Dinner?"});
+        assert_eq!(
+            json(&sent),
+            serde_json::json!({"aps": {"alert": words, "sound": "default"}, "link": "chat:12"})
+        );
+        let pass = head
+            .split("bearer ")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap();
+        assert_eq!(claims(pass)["iss"], "TEAM");
+        passes.push(pass.to_owned());
+    }
+    // Apple refuses a server that shows a new token with every message.
+    assert_eq!(passes[0], passes[1]);
+
+    assert_eq!(tell(200, "google", rest), 202);
+    let (head, sent) = last();
+    assert!(
+        head.starts_with("POST /v1/projects/birds/messages:send "),
+        "{head}"
+    );
+    assert!(head.contains("Authorization: Bearer google-pass"), "{head}");
+    let message = &json(&sent)["message"];
+    assert_eq!(message["fid"], "ab12");
+    assert_eq!(message["notification"]["body"], "Dinner?");
+    assert_eq!(message["data"]["link"], "chat:12");
+    assert_eq!(message["android"]["notification"]["tag"], "chat-12");
+    let (_, asked) = last();
+    let signed = asked.split_once("&assertion=").unwrap();
+    assert_eq!(
+        signed.0,
+        "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer"
+    );
+    let claims = claims(signed.1);
+    assert_eq!(claims["iss"], "push@birds.example");
+    assert_eq!(claims["aud"], format!("{services}/token"));
+    let hour = claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap();
+    assert_eq!(hour, 3600);
+    // The second message needs no new sign-in, and one without a link carries none.
+    assert_eq!(tell(200, "google", ""), 202);
+    assert_eq!(json(&last().1)["message"]["data"], serde_json::json!({}));
+    assert!(seen.lock().unwrap().is_empty());
+
+    // The server learns that an app is gone, and does not mix that up with a failure.
+    assert_eq!(
+        (tell(410, "apple", ""), tell(404, "google", "")),
+        (410, 410)
+    );
+    assert_eq!(
+        (tell(404, "apple", ""), tell(503, "google", "")),
+        (500, 500)
+    );
+    assert_eq!(tell(200, "windows", ""), 500);
 }

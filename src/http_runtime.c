@@ -1018,6 +1018,9 @@ static bool k_http_open(KHttpHop *hop, KError *error) {
     /* Windows 8.1 and later undo gzip and deflate, unless the program asks for one itself. */
     DWORD unpack = 3; /* WINHTTP_DECOMPRESSION_FLAG_ALL */
     if (!k_http_has_header(hop, "accept-encoding")) api->set_option(request, 118 /* WINHTTP_OPTION_DECOMPRESSION */, &unpack, sizeof unpack);
+    /* Windows 10 and later speak HTTP/2 when a program asks, and some services take nothing else. */
+    DWORD newer = 1; /* WINHTTP_PROTOCOL_FLAG_HTTP2 */
+    if (secure) api->set_option(request, 133 /* WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL */, &newer, sizeof newer);
     /* No limits of its own: k_http_winhttp_wait keeps the only one. */
     DWORD forever = 0xFFFFFFFF;
     api->set_timeouts(request, 0, 0, 0, 0);
