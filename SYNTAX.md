@@ -770,6 +770,7 @@ function describe(s : Shape) : String = match s {
 - `match` checks a value against each pattern in order, and runs the first one that fits.
 - `0` and `Succ(k)` cover every `Nat`, and so do `0`, `1` and `Succ(Succ(k))`. A written number up to 64 counts as a case. Above that, add a `_` arm.
 - The compiler checks that every case is covered.
+- A name in a pattern keeps its value when an arm changes the matched variable. After `match next { Some(job) => { next = None; run(job) }, ... }` starts an arm, `job` stays the old job. A part that cannot be copied refuses such a change with `E_BORROW_CONFLICT`.
 
 A constant in a pattern matches the values equal to it:
 

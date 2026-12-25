@@ -2856,6 +2856,9 @@ impl<'a> Checker<'a> {
             )
         } else if expected == Type::named("Int") && found == Type::named("Nat") {
             "Write `.toInt()` after the Nat.".to_owned()
+        } else if expected == Type::named("void") {
+            "The last line of a body gives its value. To drop this one, write `let _ :=` before it."
+                .to_owned()
         } else {
             "Use a value of the expected type; number conversions must be explicit.".to_owned()
         };

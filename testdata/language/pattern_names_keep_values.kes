@@ -1,0 +1,101 @@
+// A name that a pattern gives to a part keeps its value when the code changes the owner.
+// Each line prints the part twice: what it was, and what the name still says.
+record Job(name : String, tries : Int)
+
+enum Step {
+    Run(job : Job, delay : Int)
+    Stop
+}
+
+class Queue {
+    public var current : Option[Job] = Some(Job("a" + 1.text(), 1))
+    public var step : Step = Run(Job("b" + 1.text(), 2), 3)
+    public mut function clear() : void {
+        this.current = None
+        this.step = Stop
+    }
+    public mut function take() : String {
+        match this.current {
+            Some(job) => {
+                this.current = None
+                job.name
+            },
+            None => "",
+        }
+    }
+    public mut function finish() : String {
+        match this.step {
+            Run(Job(name, tries), delay) if tries == 2 => {
+                this.clear()
+                f"{name} {tries} {delay}"
+            },
+            _ => "",
+        }
+    }
+    public mut function first() : String {
+        let Job(name, _) := this.current ?? Job("", 0)
+        this.clear()
+        name
+    }
+}
+
+function clears(mut queue : Queue) : Int {
+    queue.clear()
+    1
+}
+
+function methods() : void with Effects {
+    let mut one := Queue()
+    print(f"a1 {one.take()}")
+    let mut two := Queue()
+    print(f"b1 2 3 {two.finish()}")
+    let mut three := Queue()
+    print(f"a1 {three.first()}")
+    let mut four := Queue()
+    if let Some(job) := four.current {
+        let _ := clears(four)
+        print(f"a1 {job.name}")
+    }
+}
+
+function locals() : void with Effects {
+    let mut word := Some("c" + 1.text())
+    match word {
+        Some(text) => {
+            word = Some("new")
+            print(f"c1 {text}")
+        },
+        None => {},
+    }
+    let mut left := 3
+    let mut next := Some("d" + 1.text())
+    while let Some(text) := next {
+        left -= 1
+        next = if left > 0 { Some(text + "x") } else { None }
+        print(text)
+    }
+    let mut pair := ("e" + 1.text(), 1)
+    let (name, count) := pair
+    pair = ("new", 9)
+    print(f"e1 1 {name} {count}")
+    let mut last := Some("f" + 1.text())
+    let forget := () => { last = None }
+    match last {
+        Some(text) => {
+            forget()
+            print(f"f1 {text}")
+        },
+        None => {},
+    }
+    let mut table := Map("k" => "g" + 1.text())
+    match table.get("k") {
+        Some(text) => {
+            table = Map()
+            print(f"g1 {text}")
+        },
+        None => {},
+    }
+}
+
+methods()
+locals()

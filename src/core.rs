@@ -798,6 +798,8 @@ struct Compiler<'a> {
     next_task: usize,
     global_slots: BTreeMap<DeclarationId, Slot>,
     global_bindings: BTreeMap<DeclarationId, Value>,
+    /// What the code of each module changes, read once for the patterns in it.
+    changes: BTreeMap<usize, Rc<Changes>>,
 }
 
 /// Saved native identities and live bindings between successful session entries.
@@ -1827,6 +1829,23 @@ impl<'a> Compiler<'a> {
         bindings.extend(solutions.pop().unwrap());
         Some(Type::Associated(Box::new(plain), bindings))
     }
+    fn changes(&mut self, module: usize) -> Rc<Changes> {
+        if let Some(changes) = self.changes.get(&module) {
+            return changes.clone();
+        }
+        let parsed = &self.project.modules[module];
+        let mut changes = Changes::default();
+        changes.read(
+            &parsed.parsed.root,
+            &parsed.checked,
+            &parsed.parsed.source,
+            false,
+            false,
+        );
+        let changes = Rc::new(changes);
+        self.changes.insert(module, changes.clone());
+        changes
+    }
     fn holds_borrow(&self, ty: Ty, seen: &mut BTreeSet<usize>) -> bool {
         self.borrow_layout(ty, seen, true)
     }
@@ -2855,6 +2874,7 @@ impl<'a> Compiler<'a> {
         }
         Self {
             view_escapes: vec![],
+            changes: BTreeMap::new(),
             session: false,
             notebook: false,
             display_from: 0,
@@ -6197,8 +6217,69 @@ impl<'a, 'b> Builder<'a, 'b> {
             _ => self.unsupported(node, "this tuple target"),
         }
     }
-    /// The names of a pattern read their parts in place. After `let mut` they can change, so each
-    /// takes a copy. A part that moves stays where it is.
+    /// Binds a pattern whose names live through `uses`, or through the rest of the block. A name reads
+    /// its part in place, and takes a copy when the code can change what `source` reads.
+    fn bind_lasting(
+        &mut self,
+        pattern: &Node,
+        value: Value,
+        source: &Node,
+        uses: Option<&[&Node]>,
+    ) -> Result<(Test, Vec<Statement>)> {
+        let copy = self.can_change(source, &value, uses);
+        let (test, mut bindings) = self.pattern_bind(pattern, value)?;
+        if copy {
+            let before = std::mem::take(&mut self.code);
+            self.own_pattern_names(pattern, source)?;
+            bindings.append(&mut std::mem::replace(&mut self.code, before));
+        }
+        Ok((test, bindings))
+    }
+    /// Whether `uses`, or any code of this module, can change the storage that `source` reads.
+    fn can_change(&mut self, source: &Node, value: &Value, uses: Option<&[&Node]>) -> bool {
+        let borrows = matches!(value.native, Ty::Ref(_) | Ty::Dyn(_))
+            || self
+                .compiler
+                .holds_borrow(value.native, &mut BTreeSet::new());
+        if value.temporary && !borrows {
+            return false;
+        }
+        let changes = self.compiler.changes(self.module);
+        let file = &self.compiler.project.modules[self.module].parsed.source;
+        let root = changed_root(source, file);
+        // A name for a view of another value: a change of that value goes by another name.
+        let alias = match root {
+            Some(root) => self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.names.get(root))
+                .is_some_and(|value| {
+                    matches!(value.native, Ty::Ref(_))
+                        && root != "this"
+                        && !matches!(&value.atom, Atom::Slot(slot)
+                            if self.parameters.iter().any(|parameter| parameter.0 == *slot))
+                }),
+            None => true,
+        };
+        let root = root.unwrap_or(UNKNOWN);
+        let Some(uses) = uses else {
+            return alias || changes.names.contains(root);
+        };
+        let mut names = BTreeSet::new();
+        let mut calls = false;
+        for node in uses.iter().flat_map(|node| node.descendants()) {
+            changed_names(node, self.checked(), file, &mut names);
+            calls |= node.kind == K::Call;
+        }
+        names.contains(root)
+            || names.contains(UNKNOWN)
+            || alias && !names.is_empty()
+            // A lambda from before the pattern can change what it captured.
+            || calls && (changes.lambdas.contains(root) || alias && !changes.lambdas.is_empty())
+    }
+    /// The names of a pattern read their parts in place. This gives each a copy of its own. A part
+    /// that moves stays where it is, and the ownership check keeps its owner unchanged.
     fn own_pattern_names(&mut self, pattern: &Node, node: &Node) -> Result<()> {
         for name in pattern.descendants() {
             if name.kind != K::PatternName {
@@ -6211,6 +6292,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                 && !matches!(part.atom, Atom::Slot(_))
                 && crate::types::copies(&part.ty)
             {
+                let native = self.native_type(&part.ty, name)?;
+                let part = if part.native == native {
+                    part
+                } else {
+                    let copy = self.transfer(part, native, name)?;
+                    self.temporary(native, copy, name)
+                };
                 let own = self.own_slot(name, part, node)?;
                 self.scopes.last_mut().unwrap().names.insert(text, own);
             }
@@ -7650,6 +7738,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     .iter()
                     .any(|child| child.kind == K::Modifier && self.text(child) == "mut");
                 if !matches!(pattern.kind, K::PatternName | K::PatternWildcard) {
+                    let copy = mutable || self.can_change(value_node, &value, None);
                     let (test, bindings) = self.pattern_bind(pattern, value)?;
                     if let Some(otherwise) = node.child(K::Otherwise) {
                         let condition = self.temporary(Ty::Bool, Rhs::Test(test), pattern);
@@ -7659,7 +7748,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                             .push(Statement::If(condition.atom, vec![], failure));
                     }
                     self.code.extend(bindings);
-                    if mutable {
+                    if copy {
                         self.own_pattern_names(pattern, value_node)?;
                     }
                     return Ok(Value::unit());
@@ -9977,7 +10066,14 @@ impl<'a, 'b> Builder<'a, 'b> {
             } else {
                 pattern
             };
-            self.pattern_bind(pattern, value.clone())?;
+            let before = std::mem::take(&mut self.code);
+            self.bind_lasting(
+                pattern,
+                value.clone(),
+                &node.children[0],
+                Some(&arm.children[1..].iter().collect::<Vec<_>>()),
+            )?;
+            self.code = before;
             let native = self.node_native(arm.children.last().unwrap())?;
             self.scopes.pop();
             if native != Ty::Unit {
@@ -10081,7 +10177,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             for pattern in alternates {
                 let mut lowered = None;
                 let (_, cleanup) = self.isolated(|builder| {
-                    let (test, bindings) = builder.pattern_bind(pattern, value.clone())?;
+                    let (test, bindings) = builder.bind_lasting(
+                        pattern,
+                        value.clone(),
+                        &node.children[0],
+                        Some(&arm.children[1..].iter().collect::<Vec<_>>()),
+                    )?;
                     let condition = builder.temporary(Ty::Bool, Rhs::Test(test), pattern);
                     let test = std::mem::take(&mut builder.code);
                     let guard = if let Some(guard) = arm.child(K::Guard) {
@@ -11213,7 +11314,13 @@ impl<'a, 'b> Builder<'a, 'b> {
         for (arm_pattern, body) in arms_of {
             let mut lowered = None;
             let (_, cleanup) = self.isolated(|builder| {
-                let (test, bindings) = builder.pattern_bind(arm_pattern, value.clone())?;
+                let uses = body.into_iter().collect::<Vec<_>>();
+                let (test, bindings) = builder.bind_lasting(
+                    arm_pattern,
+                    value.clone(),
+                    &item.children[1],
+                    Some(&uses),
+                )?;
                 let condition = builder.temporary(Ty::Bool, Rhs::Test(test), arm_pattern);
                 let test = std::mem::take(&mut builder.code);
                 let (_, body_code) = builder.isolated(|inner| {
@@ -17490,6 +17597,81 @@ fn place_root_name<'n>(node: &'n Node, source: &'n crate::source::SourceFile) ->
                 .flatten()
         }),
         _ => None,
+    }
+}
+
+/// Stands for a changed value whose name the source does not show.
+const UNKNOWN: &str = "?";
+
+/// The names whose values the code of a module changes.
+#[derive(Default)]
+struct Changes {
+    names: BTreeSet<String>,
+    /// Those that a lambda changes, which then happens wherever it is called.
+    lambdas: BTreeSet<String>,
+}
+
+impl Changes {
+    /// `function` and `lambda` say whether the node is inside a function, and inside a lambda or a
+    /// function that another one declares.
+    fn read(
+        &mut self,
+        node: &Node,
+        checked: &Checked,
+        source: &crate::source::SourceFile,
+        function: bool,
+        lambda: bool,
+    ) {
+        let lambda = lambda || node.kind == K::Lambda || function && node.kind == K::Function;
+        let function = function || node.kind == K::Function;
+        changed_names(node, checked, source, &mut self.names);
+        if lambda {
+            changed_names(node, checked, source, &mut self.lambdas);
+        }
+        for child in &node.children {
+            self.read(child, checked, source, function, lambda);
+        }
+    }
+}
+
+/// The name whose storage a place reads: `p` for `p.items[2].size` and for `p.items.at(2)`.
+fn changed_root<'n>(node: &Node, source: &'n crate::source::SourceFile) -> Option<&'n str> {
+    let node = ungroup_node(node);
+    match node.kind {
+        K::Name => Some(source.slice(node.span)),
+        K::Member | K::Index => changed_root(node.children.first()?, source),
+        K::Call => {
+            let callee = node.children.first()?;
+            (callee.kind == K::Member)
+                .then(|| changed_root(&callee.children[0], source))
+                .flatten()
+        }
+        _ => None,
+    }
+}
+
+/// Adds the names whose values this node changes, without the nodes inside it.
+fn changed_names(
+    node: &Node,
+    checked: &Checked,
+    source: &crate::source::SourceFile,
+    names: &mut BTreeSet<String>,
+) {
+    let place = if node.kind == K::Assignment {
+        node.children.first()
+    } else if node.kind != K::Argument
+        && (checked.mutated_receivers.contains(&node.span)
+            || checked.argument_modes.get(&node.span) == Some(&Passing::Mut))
+    {
+        Some(node)
+    } else {
+        None
+    };
+    if let Some(place) = place {
+        names.insert(changed_root(place, source).unwrap_or(UNKNOWN).to_owned());
+    }
+    if let Some(roots) = checked.mutation_roots.get(&node.span) {
+        names.extend(roots.iter().cloned());
     }
 }
 

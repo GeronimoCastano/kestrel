@@ -758,3 +758,35 @@ fn a_refused_record_pattern_fails_the_run_with_its_named_diagnostic() {
     assert!(errors.contains("error[E_PATTERN_ARITY]"), "{errors}");
     assert!(errors.contains("hint:"), "{errors}");
 }
+
+#[test]
+fn the_names_of_a_pattern_keep_their_values_when_the_owner_changes() {
+    let program = lower_native(include_str!(
+        "../testdata/language/pattern_names_keep_values.kes"
+    ));
+    assert_eq!(
+        String::from_utf8(sanitized_output(&program)).unwrap(),
+        "a1 a1\nb1 2 3 b1 2 3\na1 a1\na1 a1\nc1 c1\nd1\nd1x\nd1xx\ne1 1 e1 1\nf1 f1\ng1 g1\n"
+    );
+}
+
+#[test]
+fn a_pattern_name_for_a_part_that_moves_keeps_its_owner_unchanged() {
+    for change in [
+        "match o { Some(b) => { o = None; print(b.name) }, None => {} }",
+        "if let Some(b) := o { o = None; print(b.name) }",
+    ] {
+        let source = format!(
+            "class Big(public var name : String) {{}}\nlet mut o := Some(Big(\"a\"))\n{change}\n"
+        );
+        let checked = check_source("native.kes", &source);
+        assert!(
+            checked
+                .checked
+                .diagnostics
+                .iter()
+                .any(|found| found.code == "E_BORROW_CONFLICT"),
+            "{change}"
+        );
+    }
+}

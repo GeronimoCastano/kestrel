@@ -6,6 +6,9 @@ bumps the minor number.
 
 ## Unreleased
 
+- Fixed a wrong result without an error: in `match next { Some(job) => { next = None; run(job) } }`
+  the change of `next` also emptied `job`. The same happened in `if let`, `while let` and after
+  `let (a, b) := pair`. The names of a pattern now keep their values.
 - A small proof kernel now decides every theorem. Tactics, `simp` and `smt` only suggest
   steps to it, so a mistake in one of them can no longer make a false statement pass.
   `kestrel check --trusted` also lists a proof that the kernel could not check.
