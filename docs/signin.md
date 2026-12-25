@@ -1,12 +1,34 @@
 # Sign-in
 
-People sign in with a company that already knows them: Apple, Google, GitHub or another one.
-The company checks the password or passkey. Your server learns who the person is and gives
-the app a session, a long random text that stands for "this is Ada".
+People sign in with a company that already knows them, such as Apple, Google or GitHub, or with
+an account of your own server. Your server learns who the person is and gives the app a session,
+a long random text that stands for "this is Ada".
 
 [`examples/signin`](https://github.com/GeronimoCastano/kestrel/tree/main/examples/signin) is
-the server. `tests/signin_example.rs` runs it against pretend companies, without an account.
+the server. `tests/signin_example.rs` runs it against pretend companies and a pretend device, without an
+account.
 In a Kestrel UI app, `kui.signin` is the other half.
+
+## Your own accounts
+
+`/signin/passkey` shows a page of your server, in the browser that the person uses anyway. The
+browser and the system do what people know from other sites:
+
+- They offer a saved passkey or password, and ask for Touch ID, Face ID, Windows Hello or the
+  device's code.
+- They can use a passkey that is on a phone nearby. The browser shows a code to scan.
+- They suggest a strong password for a new account, and save it.
+
+Somebody who signs in with a password is asked once whether to make a passkey. The page needs no
+entry in an app store and no developer account. While you develop, it works at
+`http://localhost:8080`. For everyone else it needs your domain with HTTPS, because a passkey
+belongs to one domain: if you change the domain, the passkeys stop working.
+
+The example does not check the email address, so the app gets an empty one. It also cannot help a
+person who loses both the passkey and the password. Both need a service that sends email, and a
+link that works once.
+
+Set `OWN_ACCOUNTS=no` to offer companies only.
 
 ## Which companies to offer
 
@@ -48,12 +70,15 @@ submit.
   it skip the signature. A token that comes from anywhere else needs its signature checked,
   and the example does not do that.
 - **The database holds no session.** It holds its SHA-256, which signs nobody in.
+- **The database holds no password.** It holds an Argon2id hash. After ten wrong passwords an
+  address waits a quarter of an hour, and a passkey still works.
+- **A wrong password and an unknown address look alike**, in the text and in the time they take.
 - **Accounts are not joined by email address.** If two companies report one address, the
   example makes two accounts. Joining them would let one company open the other's accounts.
 
 ## Use it in your server
 
-Copy `company.kes` and `accounts.kes` beside your own files. `who` tells a route who is asking:
+Copy `company.kes`, `accounts.kes`, `own.kes` and `page.kes` beside your own files. `who` tells a route who is asking:
 
 ```kestrel
 function notes(accounts : Accounts, q : Request) : Response or Error with Effects {
@@ -68,6 +93,7 @@ function notes(accounts : Accounts, q : Request) : Response or Error with Effect
 | Request | Answer |
 |---|---|
 | `GET /signin/COMPANY` | Sends the browser to the company |
+| `GET /signin/passkey` | The page for your own accounts |
 | `GET` or `POST /signin/back` | Where the company sends the browser back |
 | `POST /signin/finish` | `{"session", "name", "email"}` for a code and its verifier |
 | `GET /me` | `{"id", "name", "email"}`, or 401 |

@@ -2,6 +2,8 @@
 // to the app with a code, and the app trades the code at /signin/finish for a session.
 
 import company.{Company, Person, person, query, signInPage}
+import own.{OWN_TABLES, openPage, step}
+import std.crypto
 import std.encoding
 import std.http
 import std.io
@@ -16,6 +18,8 @@ public record Accounts(
     companies : List[Company],
     // The link scheme of the phone app, such as "com.example.shop".
     scheme : String,
+    // Whether this server has accounts of its own, with a passkey or a password.
+    own : Bool = true,
 )
 
 public const TABLES :=
@@ -24,7 +28,8 @@ public const TABLES :=
         "CREATE TABLE people (id TEXT PRIMARY KEY, company TEXT NOT NULL, subject TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, UNIQUE (company, subject))",
         "CREATE TABLE codes (code TEXT PRIMARY KEY, person TEXT NOT NULL, challenge TEXT NOT NULL, expires BIGINT NOT NULL)",
         "CREATE TABLE sessions (session TEXT PRIMARY KEY, person TEXT NOT NULL, expires BIGINT NOT NULL)",
-    ]
+    ] +
+        OWN_TABLES
 
 public record Account(id : String, name : String, email : String)
 
@@ -51,6 +56,11 @@ public function answer(accounts : Accounts, q : Request) : Response or Error wit
                 ["", "signin", name] => begin(accounts, name, q),
                 _ => Response(404, "Not found"),
             },
+        ("POST", path) => match path.split("/") {
+            ["", "signin", "passkey", name] if accounts.own =>
+                step(accounts.db, accounts.home, name, q, (row, id) => leave(accounts.db, row, id)),
+            _ => Response(404, "Not found"),
+        },
         _ => Response(404, "Not found"),
     }
 
@@ -108,17 +118,29 @@ function begin(accounts : Accounts, name : String, q : Request) : Response or Er
         return Response(400, "This sign-in link is not from the app")
     }
     let db := accounts.db
+    for (table in ["attempts", "codes", "sessions"]) {
+        db.execute(f"DELETE FROM {table} WHERE expires <= ?", [Integer(now()?)])?
+    }
+    let (state, nonce, verifier) := (fresh(), crypto.passkeyChallenge(), fresh())
+    let keep :=
+        () =>
+        db.execute(
+            "INSERT INTO attempts (state, company, nonce, verifier, challenge, app_state, back, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                ..[
+                    SqlValue.Text(value)
+                    for value in [state, name, nonce, verifier, lock, appState, back]
+                ],
+                Integer(now()? + 600),
+            ],
+        )
+    if name == "passkey" && accounts.own {
+        keep()?
+        return openPage(accounts.home, state, nonce)
+    }
     for (company in accounts.companies) {
         if company.name == name {
-            for (table in ["attempts", "codes", "sessions"]) {
-                db.execute(f"DELETE FROM {table} WHERE expires <= ?", [Integer(now()?)])?
-            }
-            let (state, nonce, verifier) := (fresh(), fresh(), fresh())
-            let values := [state, name, nonce, verifier, lock, appState, back]
-            db.execute(
-                "INSERT INTO attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [..[SqlValue.Text(value) for value in values], Integer(now()? + 600)],
-            )?
+            keep()?
             return go(signInPage(company, f"{accounts.home}/signin/back", state, nonce, verifier)?)
         }
     }
@@ -177,24 +199,36 @@ function comeBack(
                     io.eprint(f"sign-in with {name}: {e}")
                     return go(f"{back}?{query([("error", "failed"), ("state", appState)])}")
                 },
-                known => {
-                    let once := fresh()
-                    let id := remember(db, known, appleName(user))?
-                    db.execute(
-                        "INSERT INTO codes VALUES (?, ?, ?, ?)",
-                        [
-                            SqlValue.Text(stored(once)),
-                            SqlValue.Text(id),
-                            SqlValue.Text(attempt.text("challenge")?),
-                            Integer(now()? + 60),
-                        ],
-                    )?
-                    return go(f"{back}?{query([("code", once), ("state", appState)])}")
-                },
+                known => return go(goBack(db, attempt, remember(db, known, appleName(user))?)?),
             }
         }
     }
     return Response(404, "No such company")
+}
+
+// Ends the visit of a person that this server knows itself. An attempt works once.
+function leave(db : Database, attempt : Row, person : String) : String or Error with Effects {
+    let state := [SqlValue.Text(attempt.text("state")?)]
+    if db.execute("DELETE FROM attempts WHERE state = ?", state)? != 1 {
+        return Error("two requests ended one sign-in")
+    }
+    return goBack(db, attempt, person)
+}
+
+// The address that takes the browser back to the app, with a code for this person.
+function goBack(db : Database, attempt : Row, person : String) : String or Error with Effects {
+    let once := fresh()
+    db.execute(
+        "INSERT INTO codes VALUES (?, ?, ?, ?)",
+        [
+            SqlValue.Text(stored(once)),
+            SqlValue.Text(person),
+            SqlValue.Text(attempt.text("challenge")?),
+            Integer(now()? + 60),
+        ],
+    )?
+    let fields := [("code", once), ("state", attempt.text("app_state")?)]
+    return f"{attempt.text("back")?}?{query(fields)}"
 }
 
 // The account of this person, new or old. The company and its id for the person decide. Two
@@ -264,6 +298,8 @@ function remove(db : Database, q : Request) : Response or Error with Effects {
         tx => {
             tx.execute("DELETE FROM sessions WHERE person = ?", id)?
             tx.execute("DELETE FROM codes WHERE person = ?", id)?
+            tx.execute("DELETE FROM passkeys WHERE person = ?", id)?
+            tx.execute("DELETE FROM passwords WHERE person = ?", id)?
             tx.execute("DELETE FROM people WHERE id = ?", id)
         },
     )?

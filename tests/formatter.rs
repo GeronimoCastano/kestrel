@@ -277,3 +277,12 @@ fn comment_shapes_are_kept() {
     let set: BTreeSet<_> = comments(&formatted).into_iter().collect();
     assert_eq!(set.len(), 5);
 }
+
+/// A long line breaks after `??`, also before a word that leaves the function.
+#[test]
+fn a_fallback_that_leaves_may_stand_on_its_own_line() {
+    let source = "function first(texts : List[String]) : Int or Error {\n    let number := parseInt(texts.find(text => text != \"\") ?? \"\") ?? return Error(\"none of these texts is a number\")\n    return number\n}\n";
+    let once = kestrel::formatter::format_text(source).unwrap();
+    assert!(once.contains("??\n"), "{once}");
+    assert_eq!(kestrel::formatter::format_text(&once).unwrap(), once);
+}

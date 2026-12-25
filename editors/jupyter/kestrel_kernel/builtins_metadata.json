@@ -763,8 +763,10 @@
       "path": "std.crypto",
       "names": [
         "KeySet",
+        "Passkey",
         "PublicKey",
         "SigningKey",
+        "checkPasskey",
         "checkPassword",
         "checkToken",
         "decrypt",
@@ -772,6 +774,9 @@
         "hashPassword",
         "keySet",
         "newKey",
+        "newPasskey",
+        "passkeyChallenge",
+        "passkeyId",
         "signToken",
         "signingKey"
       ]
@@ -3864,6 +3869,47 @@
         "secret : String",
         "audience : Option[String]",
         "issuer : Option[String] = None"
+      ],
+      "documentation": "",
+      "module": "std.crypto"
+    },
+    {
+      "name": "passkeyId",
+      "signature": "std.crypto.passkeyId(reply : String) : String or Error",
+      "parameters": [
+        "reply : String"
+      ],
+      "documentation": "",
+      "module": "std.crypto"
+    },
+    {
+      "name": "passkeyChallenge",
+      "signature": "std.crypto.passkeyChallenge() : String with Effects",
+      "parameters": [],
+      "documentation": "",
+      "module": "std.crypto"
+    },
+    {
+      "name": "newPasskey",
+      "signature": "std.crypto.newPasskey(reply : String, challenge : String, home : String, verified : Bool = true) : Passkey or Error",
+      "parameters": [
+        "reply : String",
+        "challenge : String",
+        "home : String",
+        "verified : Bool = true"
+      ],
+      "documentation": "",
+      "module": "std.crypto"
+    },
+    {
+      "name": "checkPasskey",
+      "signature": "std.crypto.checkPasskey(reply : String, key : Passkey, challenge : String, home : String, verified : Bool = true) : Passkey or Error with Effects",
+      "parameters": [
+        "reply : String",
+        "key : Passkey",
+        "challenge : String",
+        "home : String",
+        "verified : Bool = true"
       ],
       "documentation": "",
       "module": "std.crypto"

@@ -16803,6 +16803,51 @@
       "documentation": ""
     },
     {
+      "name": "passkeyId",
+      "signature": "std.crypto.passkeyId(reply : String) : String or Error",
+      "parameters": [
+        "reply : String"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "passkeyChallenge",
+      "signature": "std.crypto.passkeyChallenge() : String with Effects",
+      "parameters": [],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "newPasskey",
+      "signature": "std.crypto.newPasskey(reply : String, challenge : String, home : String, verified : Bool = true) : Passkey or Error",
+      "parameters": [
+        "reply : String",
+        "challenge : String",
+        "home : String",
+        "verified : Bool = true"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "checkPasskey",
+      "signature": "std.crypto.checkPasskey(reply : String, key : Passkey, challenge : String, home : String, verified : Bool = true) : Passkey or Error with Effects",
+      "parameters": [
+        "reply : String",
+        "key : Passkey",
+        "challenge : String",
+        "home : String",
+        "verified : Bool = true"
+      ],
+      "module": "std.crypto",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "PublicKey",
       "type": true,
       "module": "std.crypto",
@@ -16850,6 +16895,29 @@
       "module": "std.crypto",
       "gated": true,
       "signature": "class SigningKey",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Passkey",
+      "type": true,
+      "module": "std.crypto",
+      "gated": true,
+      "signature": "record Passkey",
+      "fields": [
+        {
+          "name": "id",
+          "type": "String"
+        },
+        {
+          "name": "key",
+          "type": "String"
+        },
+        {
+          "name": "uses",
+          "type": "Int"
+        }
+      ],
       "parameters": [],
       "documentation": ""
     },
@@ -19144,8 +19212,10 @@
       "path": "std.crypto",
       "names": [
         "KeySet",
+        "Passkey",
         "PublicKey",
         "SigningKey",
+        "checkPasskey",
         "checkPassword",
         "checkToken",
         "decrypt",
@@ -19153,6 +19223,9 @@
         "hashPassword",
         "keySet",
         "newKey",
+        "newPasskey",
+        "passkeyChallenge",
+        "passkeyId",
         "signToken",
         "signingKey"
       ]

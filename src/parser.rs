@@ -2120,7 +2120,10 @@ impl<'a> Parser<'a> {
             let pipe = self.at("|>");
             let coalesce = self.at("??");
             let op = Node::leaf(K::Operator, self.bump().span);
-            // `find(id) ?? return` leaves when there is no value.
+            // `find(id) ?? return` leaves when there is no value, also when the line ends before it.
+            if coalesce {
+                self.soft();
+            }
             let leaves = coalesce && matches!(self.word(), "return" | "break" | "continue");
             let rhs = if leaves {
                 self.statement()?

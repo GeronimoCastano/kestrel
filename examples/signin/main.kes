@@ -1,4 +1,4 @@
-// A server that signs people in with Apple, Google, GitHub or another company.
+// A server that signs people in with a passkey, a password, Apple, Google, GitHub or another company.
 // docs/signin.md explains it. Set the id and the secret of each company you want.
 
 import accounts.{Accounts, TABLES, answer}
@@ -68,6 +68,7 @@ let accounts :=
         setting("SIGNIN_HOME", "http://localhost:8080"),
         companies()?,
         setting("APP_SCHEME", "com.example.shop"),
+        own = setting("OWN_ACCOUNTS", "yes") == "yes",
     )
 accounts.db.migrate(TABLES)?
 http.serve(parseInt(setting("PORT", "8080"))?, q => answer(accounts, q))?

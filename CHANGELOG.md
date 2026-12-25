@@ -26,6 +26,11 @@ bumps the minor number.
   `E_MOVE_BORROWED`.
 - `std.sql` checks the certificate of a PostgreSQL server on another computer before it sends the
   password. `?sslmode=disable` turns that off for a private network, as inside Docker.
+- `std.crypto` checks passkeys: `newPasskey` and `checkPasskey` do the server's part of signing in
+  with a fingerprint or a face. The sign-in example has a page for them that also takes passwords,
+  and the browser offers what it has saved.
+- `return`, `break` and `continue` may stand on the line after `??`. `kestrel fmt` breaks a long line
+  there, and then refused its own result.
 - The editor's member list belongs to the dot at the cursor. After a jump to another dot in an
   unchanged file it could show the members of the last one. The list after a type's name also has the
   static functions that `extend` adds.

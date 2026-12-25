@@ -431,3 +431,188 @@ fn der(plain: &[u8]) -> Vec<u8> {
     all.extend(numbers);
     all
 }
+
+/// A device with one passkey. OpenSSL signs for it.
+struct Device<'a> {
+    folder: &'a std::path::Path,
+    id: String,
+    key: String,
+}
+
+impl Device<'_> {
+    fn openssl(folder: &std::path::Path, words: &[&str]) -> Vec<u8> {
+        let output = Command::new("openssl")
+            .args(words)
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    }
+
+    fn new(folder: &std::path::Path) -> Device<'_> {
+        let make = "ecparam -name prime256v1 -genkey -noout -out device.pem";
+        Device::openssl(folder, &make.split(' ').collect::<Vec<_>>());
+        let show = "ec -in device.pem -pubout -outform DER";
+        let key = Device::openssl(folder, &show.split(' ').collect::<Vec<_>>());
+        Device {
+            folder,
+            id: base64(&[7; 32]),
+            key: base64(&key),
+        }
+    }
+
+    /// What the device and the browser say about one touch.
+    fn touch(&self, action: &str, challenge: &str, flags: u8, uses: u8) -> (String, Vec<u8>) {
+        let visit = json!({"type": action, "challenge": challenge, "origin": "http://localhost:8080", "crossOrigin": false});
+        let mut data = Sha256::digest("localhost").to_vec();
+        data.extend([flags, 0, 0, 0, uses]);
+        (visit.to_string(), data)
+    }
+
+    fn create(&self, challenge: &str) -> String {
+        let (visit, mut data) = self.touch("webauthn.create", challenge, 0x45, 1);
+        data.extend([0; 16]);
+        data.extend([0, 32]);
+        data.extend([7; 32]);
+        let response = json!({
+            "clientDataJSON": base64(visit.as_bytes()), "authenticatorData": base64(&data),
+            "publicKey": self.key, "publicKeyAlgorithm": -7, "attestationObject": "", "transports": ["internal"],
+        });
+        json!({"id": self.id, "rawId": self.id, "type": "public-key", "response": response})
+            .to_string()
+    }
+
+    fn sign(&self, challenge: &str, flags: u8, uses: u8) -> String {
+        let (visit, data) = self.touch("webauthn.get", challenge, flags, uses);
+        let mut signed = data.clone();
+        signed.extend(Sha256::digest(&visit));
+        std::fs::write(self.folder.join("signed"), signed).unwrap();
+        let words = ["dgst", "-sha256", "-sign", "device.pem", "signed"];
+        let response = json!({
+            "clientDataJSON": base64(visit.as_bytes()), "authenticatorData": base64(&data),
+            "signature": base64(&Device::openssl(self.folder, &words)), "userHandle": "",
+        });
+        json!({"id": self.id, "rawId": self.id, "type": "public-key", "response": response})
+            .to_string()
+    }
+}
+
+/// The server's own accounts. A real browser drew the page while this was written; here the test
+/// speaks for the page.
+#[test]
+fn people_can_have_an_account_with_a_passkey_or_a_password() {
+    let folder = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let program = build("signin", folder.path());
+    let database = folder.path().join("accounts.db");
+    let address = format!("sqlite:{}", database.display());
+    let server = Server::start(&program, &[("DATABASE_URL", &address)]);
+    let said = Mutex::default();
+    let browser = Browser {
+        server: &server,
+        said: &said,
+    };
+    // Opens the page, and returns the attempt and its challenge.
+    let open = || {
+        let path = format!(
+            "/signin/passkey?state=app-state&challenge={}&return={BACK}",
+            lock()
+        );
+        let (status, head, body) = server.send("GET", &path, "", "");
+        assert_eq!(status, 200, "{body}");
+        assert!(head.contains("frame-ancestors 'none'"), "{head}");
+        let start = body.split(r#"type="application/json""#).nth(1).unwrap();
+        let start = start.split_once('>').unwrap().1.split("</script>").next();
+        let start: Value = serde_json::from_str(start.unwrap()).unwrap();
+        let text = |name: &str| start[name].as_str().unwrap().to_owned();
+        (text("state"), text("challenge"))
+    };
+    let step = |name: &str, body: Value| {
+        let path = format!("/signin/passkey/{name}");
+        let (status, _, reply) = server.send("POST", &path, "", &body.to_string());
+        let reply: Value = serde_json::from_str(&reply).unwrap_or(json!(reply));
+        (status, reply)
+    };
+    // Trades the address that the page got for a session.
+    let enter = |reply: &Value| {
+        let received = fields(reply["back"].as_str().unwrap());
+        assert_eq!(received["state"], "app-state");
+        let (status, session) = browser.finish(&received["code"], VERIFIER);
+        assert_eq!(status, 200);
+        session
+    };
+
+    let device = Device::new(folder.path());
+    let (state, challenge) = open();
+    let who = json!({"state": state, "name": "Ada", "email": "Ada@Example.com ", "reply": device.create("another challenge that is long")});
+    assert_eq!(step("new", who.clone()).0, 400);
+    let mut who = who;
+    who["reply"] = json!(device.create(&challenge));
+    let (status, reply) = step("new", who.clone());
+    assert_eq!(status, 200, "{reply}");
+    let ada = enter(&reply);
+    assert_eq!(ada["name"], "Ada");
+    // Nobody checked the address, so the app does not hear of it.
+    assert_eq!(ada["email"], "");
+    // An attempt works once.
+    assert_eq!(step("new", who).0, 400);
+
+    // 0x05: somebody touched the device, and it knows who. 0x01: it did not check.
+    let (state, challenge) = open();
+    let say = |flags, uses| {
+        let reply = device.sign(&challenge, flags, uses);
+        step("use", json!({"state": state, "reply": reply}))
+    };
+    assert_eq!(say(0x01, 2).0, 403);
+    assert_eq!(say(0x04, 2).0, 403);
+    // A copy of the device counts from an older number.
+    assert_eq!(say(0x05, 1).0, 403);
+    let (status, reply) = say(0x05, 2);
+    assert_eq!(status, 200, "{reply}");
+    let session = enter(&reply)["session"].as_str().unwrap().to_owned();
+    let mine = ada["session"].as_str().unwrap();
+    assert_eq!(browser.me("GET", &session), browser.me("GET", mine));
+
+    // A password, in capitals and small letters of the address alike.
+    let (state, _) = open();
+    let mut bob = json!({"state": state, "name": "Bob", "email": "ada@example.com", "password": "correct horse battery"});
+    assert_eq!(step("new", bob.clone()).0, 409);
+    bob["email"] = json!("bob@example.com");
+    bob["password"] = json!("too short");
+    assert_eq!(step("new", bob.clone()).0, 400);
+    bob["password"] = json!("correct horse battery");
+    let (status, reply) = step("new", bob.clone());
+    assert_eq!(status, 200, "{reply}");
+    enter(&reply);
+    let (state, challenge) = open();
+    let mut words =
+        json!({"state": state, "email": "BOB@example.com", "password": "correct horse battery"});
+    // Nothing goes on before the password is right.
+    assert_eq!(step("done", json!({"state": state})).0, 404);
+    let (status, reply) = step("password", words.clone());
+    assert_eq!((status, &reply["offer"]), (200, &json!(true)));
+    assert_eq!(reply["back"], "");
+    let taken = json!({"state": state, "reply": device.create(&challenge)});
+    assert_ne!(step("add", taken).0, 200, "this passkey is Ada's");
+    let (status, reply) = step("done", json!({"state": state}));
+    assert_eq!((status, &enter(&reply)["name"]), (200, &json!("Bob")));
+
+    // Guessing ends after ten tries, for an address with an account and for any other.
+    let (state, _) = open();
+    words["state"] = json!(state);
+    words["password"] = json!("a guess of a password");
+    for email in ["bob@example.com", "nobody@example.com"] {
+        words["email"] = json!(email);
+        let tries: Vec<u16> = (0..11).map(|_| step("password", words.clone()).0).collect();
+        assert_eq!(tries, [vec![403; 10], vec![429]].concat());
+    }
+
+    // Removing the account removes its passkey.
+    assert_eq!(browser.me("DELETE", mine).0, 204);
+    let (state, challenge) = open();
+    let reply = device.sign(&challenge, 0x05, 9);
+    assert_eq!(step("use", json!({"state": state, "reply": reply})).0, 403);
+    // The database holds no password.
+    let stored = std::fs::read(&database).unwrap();
+    assert!(!stored.windows(13).any(|part| part == b"correct horse"));
+}

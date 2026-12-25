@@ -1,0 +1,200 @@
+// People with an account of this server, without a company: an email address with a passkey or a
+// password. Every step names the attempt that `begin` in accounts.kes made for one visitor.
+
+import page.{guards, page}
+import std.crypto
+import std.encoding
+import std.http
+import std.json
+import std.random
+import std.sql
+import std.time
+
+public const OWN_TABLES :=
+    [
+        "ALTER TABLE attempts ADD COLUMN person TEXT NOT NULL DEFAULT ''",
+        "CREATE TABLE passkeys (id TEXT PRIMARY KEY, person TEXT NOT NULL, key TEXT NOT NULL, uses BIGINT NOT NULL)",
+        "CREATE TABLE passwords (person TEXT PRIMARY KEY, hash TEXT NOT NULL)",
+        "CREATE TABLE misses (email TEXT NOT NULL, expires BIGINT NOT NULL)",
+        "CREATE INDEX misses_of ON misses (email, expires)",
+    ]
+
+// The hash of a password that nobody has. Checking it takes as long as a real one, so the time does
+// not tell which addresses have an account.
+const NOBODY : String =
+    "$argon2id$v=19$m=19456,t=2,p=1$bm8gc3VjaCB1c2Vy$Tm9ib2R5IGhhcyB0aGlzIHBhc3N3b3JkIGF0IGFsbCE"
+
+// How many wrong passwords one address may have in a quarter of an hour.
+const MISSES : Int = 10
+
+const LONG_ENOUGH : Int = 15
+
+record Step(
+    state : String,
+    name : String = "",
+    email : String = "",
+    password : String = "",
+    reply : String = "",
+)
+
+// `back` is the address in the app, or "" while the visit goes on. `offer` asks for a passkey.
+record Next(back : String = "", offer : Bool = false, person : String = "", name : String = "")
+
+// What `begin` does for a company, for this server's own accounts.
+public function openPage(home : String, state : String, challenge : String) : Response with Effects {
+    let nonce := random.secureBytes(16).toHex()
+    return Response(
+        200,
+        page(state, challenge, encoding.uuidV4(), hostOf(home), nonce),
+        guards(nonce),
+    )
+}
+
+function hostOf(home : String) : String = home.split("/")[2].split(":")[0]
+
+function say(next : Next) : Response =
+    Response(200, json.encode(next), "Content-Type: application/json\nCache-Control: no-store")
+
+// One step of the page. `finish` ends the attempt and gives the address in the app.
+public function step(
+    db : Database,
+    home : String,
+    name : String,
+    q : Request,
+    finish : (Row, String) -> String or Error with Effects,
+) : Response or Error with Effects {
+    let read : Step or Error := json.decode(q.text()?)
+    let sent := read ?? return Response(400, "Send JSON")
+    let now := time.now().floor().checkedToInt()?
+    let found :=
+        db.query(
+            "SELECT * FROM attempts WHERE state = ? AND company = 'passkey' AND expires > ?",
+            [SqlValue.Text(sent.state), Integer(now)],
+        )?
+    if found.length() != 1 {
+        return Response(400, "This sign-in has ended. Start again in the app.")
+    }
+    let attempt := found[0]
+    let challenge := attempt.text("nonce")?
+    let person := attempt.text("person")?
+    match name {
+        "use" => {
+            let id := crypto.passkeyId(sent.reply) ?? ""
+            for (row in db.query("SELECT * FROM passkeys WHERE id = ?", [SqlValue.Text(id)])?) {
+                let known := Passkey(id, row.text("key")?, row.int("uses")?)
+                let used :=
+                    crypto.checkPasskey(sent.reply, known, challenge, home) ??
+                        return Response(403, "The passkey was not accepted. Try again.")
+                db.execute(
+                    "UPDATE passkeys SET uses = ? WHERE id = ?",
+                    [Integer(used.uses), SqlValue.Text(id)],
+                )?
+                return say(Next(back = finish(attempt, row.text("person")?)?))
+            }
+            return Response(403, "This account no longer exists here. Create a new one.")
+        },
+        "password" => {
+            let email := plain(sent.email)
+            db.execute("DELETE FROM misses WHERE expires <= ?", [Integer(now)])?
+            let misses := db.query("SELECT 1 FROM misses WHERE email = ?", [SqlValue.Text(email)])?
+            if misses.length() >= MISSES {
+                return Response(429, "Too many tries. Wait a quarter of an hour, or use a passkey.")
+            }
+            let people :=
+                db.query(
+                    "SELECT id, name, hash FROM people JOIN passwords ON person = id WHERE company = 'passkey' AND subject = ?",
+                    [SqlValue.Text(email)],
+                )?
+            let hash := if people.isEmpty() then NOBODY else people[0].text("hash")?
+            if !crypto.checkPassword(sent.password, hash)? || people.isEmpty() {
+                db.execute(
+                    "INSERT INTO misses VALUES (?, ?)",
+                    [SqlValue.Text(email), Integer(now + 900)],
+                )?
+                return Response(403, "The email address or the password is wrong.")
+            }
+            let id := people[0].text("id")?
+            let keys := db.query("SELECT 1 FROM passkeys WHERE person = ?", [SqlValue.Text(id)])?
+            if !keys.isEmpty() {
+                return say(Next(back = finish(attempt, id)?))
+            }
+            db.execute(
+                "UPDATE attempts SET person = ? WHERE state = ?",
+                [SqlValue.Text(id), SqlValue.Text(sent.state)],
+            )?
+            return say(Next(offer = true, person = id, name = people[0].text("name")?))
+        },
+        "new" => return create(db, home, sent, attempt, challenge, finish),
+        // The two answers to the offer of a passkey, after the password.
+        "add" if person != "" => {
+            let made :=
+                crypto.newPasskey(sent.reply, challenge, home) ??
+                    return Response(400, "The passkey was not accepted. Try again.")
+            keep(db, person, made)?
+            return say(Next(back = finish(attempt, person)?))
+        },
+        "done" if person != "" => return say(Next(back = finish(attempt, person)?)),
+        _ => return Response(404, "Not found"),
+    }
+}
+
+function plain(email : String) : String = email.trim().toLower()
+
+function keep(db : Database, person : String, made : Passkey) : void or Error with Effects {
+    let _ :=
+        db.execute(
+            "INSERT INTO passkeys VALUES (?, ?, ?, ?)",
+            [
+                SqlValue.Text(made.id),
+                SqlValue.Text(person),
+                SqlValue.Text(made.key),
+                Integer(made.uses),
+            ],
+        )?
+}
+
+function create(
+    db : Database,
+    home : String,
+    sent : Step,
+    attempt : Row,
+    challenge : String,
+    finish : (Row, String) -> String or Error with Effects,
+) : Response or Error with Effects {
+    let email := plain(sent.email)
+    let name := sent.name.trim()
+    if name == "" || name.length() > 100 || !email.contains("@") || email.length() > 254 {
+        return Response(400, "Write your name and your email address.")
+    }
+    let mut made : Option[Passkey] := None
+    if sent.reply != "" {
+        let key :=
+            crypto.newPasskey(sent.reply, challenge, home) ??
+                return Response(400, "The passkey was not accepted. Try again.")
+        made = Some(key)
+    }
+    if made == None && (sent.password.length() < LONG_ENOUGH || sent.password.length() > 200) {
+        return Response(400, "Use a password with 15 to 200 characters.")
+    }
+    let hash := if made == None then crypto.hashPassword(sent.password)? else ""
+    let id := encoding.uuidV4()
+    // The table takes one account for each address, also when two people ask at once.
+    let fresh :=
+        db.execute(
+            "INSERT INTO people (id, company, subject, name, email) VALUES (?, 'passkey', ?, ?, '') ON CONFLICT (company, subject) DO NOTHING",
+            [SqlValue.Text(id), SqlValue.Text(email), SqlValue.Text(name)],
+        )?
+    if fresh == 0 {
+        return Response(409, "This address has an account. Sign in instead.")
+    }
+    if let Some(key) := made {
+        keep(db, id, key)?
+    } else {
+        let _ :=
+            db.execute(
+                "INSERT INTO passwords VALUES (?, ?)",
+                [SqlValue.Text(id), SqlValue.Text(hash)],
+            )?
+    }
+    return say(Next(back = finish(attempt, id)?))
+}

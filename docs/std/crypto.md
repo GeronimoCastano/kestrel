@@ -1,6 +1,6 @@
 # std.crypto
 
-Passwords, encryption and signed tokens. You choose what to protect, and the
+Passwords, encryption, signed tokens and passkeys. You choose what to protect, and the
 module chooses the algorithm, the settings and the random numbers. Everything it
 writes is a standard format that other languages read.
 
@@ -19,6 +19,7 @@ print(crypto.checkPassword("wrong horse", stored)?)     // false
 | Check who signed in with Apple, Google or another service | `keySet` and `checkToken` |
 | Give a visitor a pass that your own server checks later | `signToken` and `checkToken` with a secret |
 | Call a service that asks for a signed token | `signingKey` and `signToken` |
+| Sign people in with a fingerprint or a face | `passkeyChallenge`, `newPasskey` and `checkPasskey` |
 
 For a checksum or an HMAC, see [std.encoding](encoding.md). For random bytes, see
 `secureBytes` in [std.random](random.md).
@@ -218,13 +219,67 @@ function appleToken(team : String, keyId : String) : String or Error with Effect
 }
 ```
 
+## Passkeys
+
+A passkey signs a person in with a fingerprint, a face or the code of a device. The device keeps
+the secret half, and your server stores the public half, which is worth nothing to a thief. These
+functions do the server's part. The browser does the rest, and
+[Sign-in](../signin.md) has a page and a server that you can copy.
+
+```kestrel
+import std.crypto
+
+const HOME : String = "https://shop.example"
+
+// The browser made a passkey for the challenge that this visit got.
+function join(reply : String, challenge : String) : Passkey or Error =
+    crypto.newPasskey(reply, challenge, HOME)
+
+// Later: `known` comes from your database, where `crypto.passkeyId(reply)?` finds it.
+function enter(reply : String, challenge : String, known : Passkey) : Passkey or Error with Effects =
+    crypto.checkPasskey(reply, known, challenge, HOME)
+```
+
+### `passkeyChallenge() : String`
+
+A new random challenge for one visit. It needs `with Effects`. Send it to the browser, keep it on
+the server, and accept it once.
+
+### `newPasskey(reply : String, challenge : String, home : String, verified : Bool = true) : Passkey or Error`
+
+Reads the answer of `navigator.credentials.create` and gives what to store: the record
+`Passkey(id : String, key : String, uses : Int)`.
+
+| Argument | Meaning |
+|---|---|
+| `reply : String` | The text of `JSON.stringify(credential.toJSON())` in the browser. |
+| `challenge : String` | The challenge that this visit got. |
+| `home : String` | The site's address, such as `https://shop.example`. `http://localhost:8080` works while you develop. |
+| `verified : Bool` | Whether the device must have checked the person. Give `false` only when the passkey comes on top of a password. |
+
+### `checkPasskey(reply : String, key : Passkey, challenge : String, home : String, verified : Bool = true) : Passkey or Error`
+
+Checks the answer of `navigator.credentials.get`. It needs `with Effects`. The result is the
+passkey with its new count: store it in place of the old one. An Error means that the person is
+not signed in, and its text says why, for your log.
+
+### `passkeyId(reply : String) : String or Error`
+
+The passkey's `id`, to find it in your database. It proves nothing until `checkPasskey` accepts
+the reply.
+
+The checks are those of the W3C's
+[Web Authentication](https://www.w3.org/TR/webauthn-3/#sctn-rp-operations), and the tests use its
+own examples. Keys are ES256 or RS256, which Apple, Google and Microsoft use. The module does
+not read attestation, a proof of which company made the device.
+
 ## Platforms
 
 Passwords, encryption and tokens with a secret work everywhere. Signatures with
 RSA and P-256 keys use the system's own library: Security on macOS and iOS, CNG
 on Windows and OpenSSL's `libcrypto` on Linux. On Android, and on a Linux system
 without OpenSSL, `checkToken` with a `KeySet` and `signToken` with a `SigningKey`
-return an Error. Check such tokens on your server.
+return an Error, and so does `checkPasskey`. Check them on your server.
 
 ## Who wrote the cryptography
 
@@ -239,6 +294,6 @@ library that other projects use too:
 | Random bytes | The operating system |
 
 Kestrel's part is the formats around them: it reads the token, the key file and the
-stored password, and checks who signed a token, for whom and until when. Nobody
+stored password, and checks who signed a token or a passkey, for whom and until when. Nobody
 outside the project has reviewed that part. Get a security review before you use it
 for money or health data.
