@@ -822,3 +822,54 @@ fn a_small_language_model_learns_a_sentence() {
         "{output}"
     );
 }
+
+/// A `Variable` that leaves a List or a static field counts as one more owner. Without that the
+/// List frees it a second time, which only AddressSanitizer reports every time.
+#[test]
+#[cfg(not(windows))]
+fn a_variable_read_from_a_list_or_a_static_field_stays_alive() {
+    let dir = native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("program.kes");
+    fs::write(
+        &file,
+        r#"import std.kesnet
+class Shared {
+    public static var w : Variable = Variable.fromArray([3.0].toArray(), (1, 1))
+    public static final k : Variable = Variable.fromArray([5.0].toArray(), (1, 1))
+}
+let x := Variable.fromArray([3.0].toArray(), (1, 1))
+let y := Variable.fromArray([4.0].toArray(), (1, 1))
+let xs := [x, y]
+print(xs[0].item(), xs.at(1).item(), xs[0].item())
+print(match xs.get(1) { Some(v) => v.item(), None => 0.0 })
+print([v.item() for v in xs], xs[0:1][0].item())
+let (a, b) := (xs[0], xs[1])
+print((a + b).item())
+let model := kesnet.Linear(1, 1)
+model.forward(x).sum().backward()
+print(match model.parameters()[0].grad() { Some(g) => g.toArray().text(), None => "none" })
+Shared.w = Shared.w + Shared.w
+print(Shared.w.item(), Shared.w.item(), Shared.k.item() + Shared.k.item())
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["run", "--root"])
+        .arg(dir.path())
+        .arg(&file)
+        .envs([
+            ("KESTREL_SANITIZE", "1"),
+            ("ASAN_OPTIONS", "detect_leaks=0"),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "3.0 4.0 3.0\n4.0\n[3.0, 4.0] 3.0\n7.0\n[3.0]\n6.0 6.0 10.0\n"
+    );
+}

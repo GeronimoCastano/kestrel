@@ -4151,6 +4151,8 @@ pub fn run_with_args(
 pub(super) fn static_copy(program: &Program, ty: Ty, expr: &str) -> String {
     match ty {
         Ty::String => format!("k_string_copy({expr})"),
+        Ty::Error => format!("k_error_copy({expr})"),
+        Ty::Variable => format!("k_variable_copy({expr})"),
         Ty::Record(id) if copies(program, ty) => {
             format!("k_record_{id}_copy({expr})")
         }
@@ -4161,7 +4163,7 @@ pub(super) fn static_copy(program: &Program, ty: Ty, expr: &str) -> String {
 /// Drop a stored static field value before a write replaces it.
 fn static_drop(program: &Program, ty: Ty, expr: &str) -> Option<String> {
     match ty {
-        Ty::String => Some(format!("k_string_drop(&{expr});")),
+        Ty::String | Ty::Error | Ty::Variable => Some(format!("k_{}_drop(&{expr});", suffix(ty))),
         Ty::Record(id)
             if matches!(
                 program.layouts[id].kind,

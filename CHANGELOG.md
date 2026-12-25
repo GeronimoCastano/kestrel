@@ -20,6 +20,9 @@ bumps the minor number.
   different lengths in one batch.
 - Editor: the hover of a class, method or function of `std.kesnet` says what it does.
 - Fixed: `print(x)` and `f"{x}"` with a `Variable` stopped with an error from the C compiler. They show its values.
+- Fixed memory that was used after it was freed: reading a `Variable` out of a List, as in `parameters()[0]`, or
+  out of a static field released it once too often. A program could stop or show wrong numbers later.
+- Fixed sessions on Windows with the Clang of Visual Studio: the C compiler refused the session's runtime.
 - `json.schema(snakeCase = true)` describes a type with the names that `json.encode(value, snakeCase = true)`
   writes, for a service that expects `max_tokens`.
 - Editor: one unfinished line no longer silences the rest of the file. Hover, suggestions, signatures and type

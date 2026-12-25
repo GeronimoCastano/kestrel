@@ -115,12 +115,17 @@ fn monocypher() -> String {
     // Static, like the rest of the runtime: a session reads the top-level declarations to tell
     // what to export.
     for part in parts {
-        text += "\n";
-        text += &part
-            .replace("\nvoid crypto_", "\nstatic K_UNUSED void crypto_")
-            .replace("\nint crypto_", "\nstatic K_UNUSED int crypto_")
+        let mut part = part
             .replace("\nextern const", "\nstatic const")
             .replace("\nconst crypto_", "\nstatic const crypto_");
+        for result in ["void", "int", "u32", "u64", "uint32_t", "uint64_t"] {
+            part = part.replace(
+                &format!("\n{result} crypto_"),
+                &format!("\nstatic K_UNUSED {result} crypto_"),
+            );
+        }
+        text += "\n";
+        text += &part;
     }
     for name in MACROS.split_whitespace().chain(NAMES.split_whitespace()) {
         writeln!(text, "#undef {name}").unwrap();

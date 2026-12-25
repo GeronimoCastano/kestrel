@@ -181,6 +181,14 @@ fn runtime_parts(source: &str, windows: bool) -> (String, String) {
     let (mut i, mut start, mut braces, mut parens) = (0, 0, 0, 0);
     let (mut header, mut body) = (String::new(), String::new());
     let mut initializer = None;
+    // Windows refuses to export a function that a plain declaration came before. Every system
+    // checks for that, so a missing `static` in the runtime shows up in any session test.
+    let mut plain = std::collections::BTreeSet::new();
+    let function_name = |code: &str| {
+        let before = code.split('(').next().unwrap_or("").trim_end().to_owned();
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        before.rsplit(|c| !word(c)).next().unwrap_or("").to_owned()
+    };
     while i < bytes.len() {
         if let Some(end) = skip_comment(bytes, i) {
             i = end;
@@ -219,6 +227,13 @@ fn runtime_parts(source: &str, windows: bool) -> (String, String) {
                 && initializer.is_none() =>
             {
                 let prefix = &source[start..i];
+                if cfg!(debug_assertions) {
+                    let name = function_name(&without_comments(prefix));
+                    assert!(
+                        !plain.contains(&name),
+                        "The runtime declares `{name}` without `static` before it defines it"
+                    );
+                }
                 let mut depth = 1;
                 let mut end = i + 1;
                 while end < bytes.len() && depth > 0 {
@@ -277,6 +292,9 @@ fn runtime_parts(source: &str, windows: bool) -> (String, String) {
                     header.push_str(&declaration.replace("static ", external));
                     header.push_str(";\n");
                 } else if !is_static {
+                    if cfg!(debug_assertions) && function {
+                        plain.insert(function_name(&code));
+                    }
                     header.push_str(declaration);
                 }
                 start = i + 1;
@@ -852,6 +870,11 @@ mod tests {
             });
             assert_eq!(marked.count(), 2, "{name}");
         }
+    }
+    #[test]
+    #[should_panic(expected = "declares `tag` without `static`")]
+    fn a_function_declared_without_static_before_its_definition_is_refused() {
+        runtime_parts("int tag(int n);\nint tag(int n) { return n; }\n", false);
     }
     #[test]
     fn msvc_exports_list_c_names_and_mark_data() {
