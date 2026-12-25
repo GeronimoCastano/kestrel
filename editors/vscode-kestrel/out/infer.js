@@ -333,12 +333,15 @@ function signatureResult(entry) {
   return entry.signature.slice(colon + 1).replace(/^[\s]+/, '').trim();
 }
 
+const PLAIN_VIEW = /&(?=(?:Int|Nat|double|Bool|String|Bytes|BigInt|List|Map|Set|SortedSet)\b)/g;
+
 function substitute(type, bindings) {
   let result = type;
   for (const [name, value] of Object.entries(bindings)) {
     result = result.replace(new RegExp(`\\b${name}\\b`, 'g'), value);
   }
-  return result;
+  // A view of a value that copies is the value itself, so Option[&T] is Option[Int] at Int.
+  return result.replace(PLAIN_VIEW, '');
 }
 
 const MAX_DEPTH = 24;
@@ -854,7 +857,8 @@ function combineBinary(split, model, scope, depth) {
   const leftType = infer(left, model, scope, depth + 1);
   const rightType = infer(right, model, scope, depth + 1);
   if (op === '??') {
-    const inner = baseName(leftType) === 'Option' ? typeArguments(leftType)[0] || '' : errorUnion(leftType) ? leftType.replace(/\s+or\s+Error$/, '') : '';
+    // One layer comes off: the Error of `Option[T] or Error`, and then its None.
+    const inner = errorUnion(leftType) ? leftType.replace(/\s+or\s+Error$/, '') : baseName(leftType) === 'Option' ? typeArguments(leftType)[0] || '' : '';
     return inner && !unresolved(inner) ? inner : rightType;
   }
   if (!leftType || !rightType) return '';
@@ -1249,12 +1253,14 @@ function methodResult(receiver, name, args, model, scope, depth, raw = args) {
     }
   }
   // `n.half()` from an extend block, whose function takes the receiver first.
-  const added = chooseOverload(
-    model.functions.filter(item => item.extension === base && item.name === name && !item.static),
-    ['', ...args], model, scope, depth, parameter => parameter.type
-  );
-  const held = added && added.parameters[0] && matchReceiver(receiver, added.parameters[0].type);
-  if (held) {
+  // A subclass has the methods that a block adds to its parent.
+  for (const owner of typeChain(receiver, model)) {
+    const added = chooseOverload(
+      model.functions.filter(item => item.extension === owner && item.name === name && !item.static),
+      ['', ...args], model, scope, depth, parameter => parameter.type
+    );
+    const held = added && added.parameters[0] && matchReceiver(owner === base ? receiver : owner, added.parameters[0].type);
+    if (!held) continue;
     const parameters = added.parameters.slice(1).map(parameter => parameter.label);
     const bindings = bindArguments({ parameters }, held, args, model, scope, depth);
     return substitute(inferredResult(added, model, depth), bindings);

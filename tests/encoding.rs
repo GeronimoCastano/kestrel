@@ -236,3 +236,20 @@ print(data.index(part, -5))
         "Some(1)\nSome(3)\nNone\nSome(0)\nSome(6)\nNone\nNone\nNone\nSome(1)\n"
     );
 }
+
+/// The lengths around the 64-byte block, where a hash pads its last block or starts another.
+/// The expected values come from Python's hashlib and hmac.
+#[test]
+fn hashes_are_right_around_the_end_of_a_block() {
+    let output = stdout(
+        r####"import std.encoding.{sha256, hmacSha256}
+for (n in [55, 56, 63, 64, 65, 119, 128, 1000000]) {
+    print(sha256("a" * n)[0:16] + " " + hmacSha256("k" * n, "a" * n)[0:16])
+}
+"####,
+    );
+    assert_eq!(
+        output,
+        "9f4390f8d30c2dd9 e1ce614d03539058\nb35439a4ac6f0948 80cb4bd099ffd93b\n7d3e74a05d7db15b 81d1d13f607f14c6\nffe054fe7ae0cb6d be3d7fe630653ed1\n635361c48bb9eab1 3a0b0f00a7a23220\n31eba51c313a5c08 2421de9a3444220b\n6836cf13bac400e9 68e05cec8ddb7e86\ncdc76e5c9914fb92 7ce4a52d44b4a130\n"
+    );
+}

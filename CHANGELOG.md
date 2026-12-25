@@ -14,6 +14,23 @@ bumps the minor number.
   `if` of a `match` arm. `xs.map(x => load(x).count)` gave zeros and `xs.filter(x => load(x).ok)` an empty
   list when the record also holds a String or a List. The compiler now also checks its own output for a value
   that is read after its scope dropped it, and stops the build when it finds one.
+- `??` replaces an Error too: `parseInt(text) ?? 0`, or `load(id) ?? return Error("no such user")`.
+  Before, it took only an Option. On an `Option[T] or Error` it replaces the failure alone, and a
+  hint shows how to write the rest.
+- `extend` adds methods to any class, record or enum, as in
+  `extend Point { function dot(p : Point, q : Point) : double = p.x * q.x + p.y * q.y }`. Before, it
+  took only built-in types. The type's own members win, and private fields stay private.
+- `rng.choice(xs)` picks an item and `rng.shuffled(xs)` gives a List in a random order.
+- A function that returns `Option[&T]` gives a plain value for items that can be copied, so
+  `print(xs.find(x => x > 1) ?? 0)` and `stack.peek() ?? 0` work. Before, they were refused with
+  `E_MOVE_BORROWED`.
+- `std.sql` checks the certificate of a PostgreSQL server on another computer before it sends the
+  password. `?sslmode=disable` turns that off for a private network, as inside Docker.
+- The editor's member list belongs to the dot at the cursor. After a jump to another dot in an
+  unchanged file it could show the members of the last one. The list after a type's name also has the
+  static functions that `extend` adds.
+- `encoding.sha256` and `encoding.hmacSha256` use HACL*, which its authors proved correct and which
+  Python uses too. The compiler's own version is gone. Large texts take less than half the time.
 - Two classes can hold each other when a List, an Array or an Option lies between them, as in a window
   that holds a panel and a panel that holds an array of windows. The compiler refused some of these.
 - A small proof kernel now decides every theorem. Tactics, `simp` and `smt` only suggest
@@ -276,9 +293,8 @@ bumps the minor number.
 - A `BigInt` copies like an `Int`. Before, passing one on ended the use of its name.
 - `process.run(["git", "commit", "-m", message])` runs a program without a shell, so each
   argument arrives unchanged. `process.run(text)` still uses the shell.
-- `process.env(name)` returns `Option[String] or Error`, so write `process.env("HOME")?`.
-  Before, `env` and `run` could return a String that was not valid UTF-8. Both now return
-  an Error for that text.
+- `process.env` and `process.run` could return a String that was not valid UTF-8. For that text
+  `env` now gives `None` and `run` gives an Error.
 - On Windows, arguments, environment variables, file names and folder listings keep every
   character. Before, a letter outside the system's old code page became `?`, and an accent
   in an argument stopped the program.

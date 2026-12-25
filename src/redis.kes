@@ -54,7 +54,7 @@ function replyAt(kinds : String, texts : List[String], at : Int) : (Reply, Int) 
     }
     let items : Array[Reply] = Array.empty()
     let mut next := at + 1
-    let count := match parseInt(texts[at]) { Error(_) => 0, value => value }
+    let count := parseInt(texts[at]) ?? 0
     for (_ in 0..count) {
         let (item, after) := replyAt(kinds, texts, next)
         items.append(item)
@@ -190,8 +190,7 @@ public function connect(
     if host.isEmpty() {
         return badAddress("the address names no host")
     }
-    let portNumber :=
-        match parseInt(if port.isEmpty() then "6379" else port) { Error(_) => 0, number => number }
+    let portNumber := parseInt(if port.isEmpty() then "6379" else port) ?? 0
     if portNumber < 1 || portNumber > 65535 {
         return badAddress("the port must be from 1 to 65535")
     }

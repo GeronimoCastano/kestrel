@@ -171,8 +171,8 @@ function relay(room : Mutex[List[Live]], store : Redis) : void with Effects {
 function answer(q : Request) : Response or Error = Response(404, "Not found")
 
 function start() : void or Error with Effects {
-    let port := parseInt(process.env("PORT")? ?? "8080")?
-    let store := redis.connect(process.env("REDIS_URL")? ?? "redis://127.0.0.1:6379")?
+    let port := parseInt(process.env("PORT") ?? "8080")?
+    let store := redis.connect(process.env("REDIS_URL") ?? "redis://127.0.0.1:6379")?
     let room := Mutex[List[Live]]([])
     scope {
         spawn relay(room, store)

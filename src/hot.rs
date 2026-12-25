@@ -51,7 +51,7 @@ pub type HotField = (String, Option<String>);
 /// read when it exists and written only when the variable is set.
 const HELPERS: &str = "\
 function kestrelHotRead() : String or Error with Effects {
-    let path := kestrelHotProcess.env(\"KESTREL_HOT_STATE\")? ?? \"\"
+    let path := kestrelHotProcess.env(\"KESTREL_HOT_STATE\") ?? \"\"
     if path.byteLength() == 0 || !kestrelHotFs.exists(path) {
         return \"\"
     }
@@ -59,7 +59,7 @@ function kestrelHotRead() : String or Error with Effects {
 }
 
 function kestrelHotWrite(text : String) : void or Error with Effects {
-    let path := kestrelHotProcess.env(\"KESTREL_HOT_STATE\")? ?? \"\"
+    let path := kestrelHotProcess.env(\"KESTREL_HOT_STATE\") ?? \"\"
     if path.byteLength() == 0 {
         return
     }

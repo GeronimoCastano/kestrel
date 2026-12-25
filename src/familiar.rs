@@ -298,7 +298,7 @@ pub(crate) fn member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         (_, "lastIndexOf" | "findLast" | "indexOfLast") => "Write it on `xs.reversed()`.",
         (_, "containsAll" | "contains_all") => "Write `ys.all(y => xs.contains(y))`.",
         (_, "shuffle" | "shuffled" | "random" | "choice" | "sample") => {
-            "Make a generator with `Rng.seeded(7)` from `std.random`, and pick with `rng.integers(0, n)`."
+            "Make a generator with `Rng.seeded(7)` from `std.random`, then write `rng.choice(xs)` or `rng.shuffled(xs)`."
         }
         _ => "",
     };

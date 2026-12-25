@@ -229,7 +229,9 @@ public record Database(id : Int, ticket : Int, postgres : Bool) {
 
 // Opens `sqlite:FILE`, `sqlite::memory:` or `postgres://user:password@host/name`.
 // `connections` is the most that PostgreSQL gets at once from this program. `timeoutMs`
-// limits the wait for a connection and for SQLite's lock.
+// limits the wait for a connection and for SQLite's lock. A PostgreSQL server on another
+// computer must show a certificate that this one trusts. `?sslmode=disable` turns that off for a
+// network that only you can reach.
 public function connect(
     address : String,
     connections : Int = 10,

@@ -262,3 +262,48 @@ fn a_program_without_std_sql_carries_no_database_code() {
     let c = std::fs::read_to_string(&emitted).unwrap();
     assert!(!c.contains("k_sql_") && !c.contains("sqlite"));
 }
+
+/// A server that takes the first bytes of a connection and refuses encryption.
+#[cfg(unix)]
+fn plain_postgres() -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (send, seen) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut head = [0; 8];
+            if stream.read_exact(&mut head).is_ok() {
+                let _ = stream.write_all(b"N");
+                let _ = send.send(head.to_vec());
+            }
+        }
+    });
+    (port, seen)
+}
+
+#[cfg(unix)]
+#[test]
+fn postgres_on_another_computer_must_prove_who_it_is() {
+    let (port, seen) = plain_postgres();
+    // 0.0.0.0 reaches this computer, and it is none of the names for it.
+    let ask = |ending: &str| {
+        stdout(&format!(
+            "import std.sql\nmatch sql.connect(\"postgres://ana:secret@0.0.0.0:{port}/shop{ending}\") {{ Error(e) => print(e), _ => print(\"open\") }}\n"
+        ))
+    };
+    let answer = ask("");
+    if answer.contains("KESTREL_LIBPQ") {
+        eprintln!("skipped: libpq is not installed");
+        return;
+    }
+    assert!(answer.contains("?sslmode=disable"), "{answer}");
+    assert!(!answer.contains("secret"), "{answer}");
+    // The code of a request for encryption, 80877103.
+    assert_eq!(seen.recv().unwrap()[4..], [0x04, 0xd2, 0x16, 0x2f]);
+    // Version 3 of the protocol in the open, because the address asks for that.
+    let answer = ask("?sslmode=disable");
+    assert!(!answer.contains("another computer"), "{answer}");
+    assert_eq!(seen.recv().unwrap()[4..], [0, 3, 0, 0]);
+}

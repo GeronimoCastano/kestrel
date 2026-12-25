@@ -6,7 +6,7 @@ Arguments, environment, the working directory, running a command, and exiting.
 import std.process
 
 print(process.cwd())
-print(process.env("HOME")?)
+print(process.env("HOME"))
 print(process.args)
 
 let (status, output) := process.run(["echo", "hi"])?
@@ -28,17 +28,17 @@ for (arg in process.args) {
 
 ## Environment and location
 
-### `env(name : String) : Option[String] or Error`
+### `env(name : String) : Option[String]`
 
-The value of an environment variable, or `None` when it is not set. A value that
-is not UTF-8 text is an error.
+The value of an environment variable, or `None` when it is not set or is not
+UTF-8 text.
 
 | Argument | Meaning |
 |---|---|
 | `name : String` | The variable's name. |
 
 ```kestrel
-let editor := process.env("EDITOR")? ?? "vi"
+let editor := process.env("EDITOR") ?? "vi"
 ```
 
 ### `cwd() : String`

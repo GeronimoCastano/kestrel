@@ -71,8 +71,8 @@ fn a_form_from_another_language_names_the_kestrel_form() {
         ("print([1, 2].forEach(x => x))\n", "`for (x in xs)"),
         ("print([1, 2].countBy(x => x))\n", "`xs.groupBy(x => x)"),
         (
-            "record P(x : Int)\nextend P {\n    function f(p : P) : Int = p.x\n}\n",
-            "in the braces of P",
+            "trait P {}\nextend P {\n    function f(p : P) : Int = 1\n}\n",
+            "Give the trait a method with a body",
         ),
     ]);
 }
@@ -128,7 +128,6 @@ fn a_value_of_another_type_names_the_conversion() {
         ("print(o + 1)", "`o ?? fallback`"),
         ("print(xs.map(x => x))", ".toList()"),
         ("print(xs.map(x => x) == [1, 2])", ".toList()"),
-        ("print(parseInt(\"3\") ?? 0)", "`match x {"),
         ("print(n ?? 0)", "leave `??` out"),
     ] {
         hints(&[(&format!("{start}{line}\n"), expected)]);

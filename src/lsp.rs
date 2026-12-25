@@ -240,7 +240,7 @@ type CheckedCall = (Arc<Snapshot>, Vec<FunctionType>);
 type Running = Arc<Mutex<Option<(String, String)>>>;
 
 /// The members after a dot and the type before it, by URI and buffer.
-type Listed = ((String, String), (Vec<Value>, Option<String>));
+type Listed = ((String, String, usize), (Vec<Value>, Option<String>));
 
 /// What wakes the server: a message, a finished check or the end of the input.
 enum Event {
@@ -477,7 +477,7 @@ struct Server {
     unpublished: BTreeSet<String>,
     jobs: Sender<Work>,
     running: Running,
-    /// The last member list with the buffer it belongs to, less the letters after the dot.
+    /// The last member list with the buffer it belongs to, less the letters after the dot, and the place after that dot.
     listed: Option<Listed>,
     /// The signatures of the last call on a value without a name, by URI and the text up
     /// to the end of the call's name.
@@ -723,7 +723,7 @@ impl Server {
     fn edit(&mut self, uri: String, text: String) {
         self.unpublished.insert(uri.clone());
         // Another buffer may declare what this one lists.
-        self.listed.take_if(|((listed, _), _)| *listed != uri);
+        self.listed.take_if(|((listed, ..), _)| *listed != uri);
         let opened = self.documents.insert(uri.clone(), text.clone()).is_none();
         if let Some(path) = uri_to_path(&uri).map(canonical_path) {
             Arc::make_mut(&mut self.overlays).insert(path, text.clone());
@@ -1541,7 +1541,8 @@ impl Server {
             let word = text[..offset]
                 .trim_end_matches(|c: char| c.is_alphanumeric() || c == '_')
                 .len();
-            let dot = (uri.clone(), format!("{}{}", &text[..word], &text[offset..]));
+            let rest = format!("{}{}", &text[..word], &text[offset..]);
+            let dot = (uri.clone(), rest, word);
             if let Some((last, found)) = &self.listed
                 && *last == dot
             {

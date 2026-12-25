@@ -454,3 +454,22 @@ extend String {
         return count
     }
 }
+
+extend Rng {
+    /// One of the items, each as likely as the others, or None when there are none.
+    public function choice[T](mut rng : Rng, xs : List[T]) : Option[&T] =
+        if xs.isEmpty() then None else xs.get(rng.integers(0, xs.length()))
+
+    /// The items in a random order.
+    public function shuffled[T](mut rng : Rng, xs : List[T]) : List[T] {
+        let order := range(xs.length()).toArray()
+        // Fisher and Yates: each item changes places with one that is not placed yet.
+        for (at in range(order.length() - 1, 0, -1)) {
+            let other := rng.integers(0, at + 1)
+            let moved := order[at]
+            order[at] = order[other]
+            order[other] = moved
+        }
+        return xs.pick(order.toList())
+    }
+}

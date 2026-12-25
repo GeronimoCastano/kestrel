@@ -327,6 +327,22 @@ fn builtin_copies(ty: &Type) -> bool {
         || matches!(ty, Type::Function(function) if !function.receiver_mutates)
 }
 
+/// A function that returns `Option[&T]` gives an `Option[Int]` for a List of Int: a view of a value
+/// that copies is the value itself. The type of the items may be known only after the call is
+/// checked, so the view stays open until then.
+pub(crate) fn open_views(mut function: FunctionType) -> FunctionType {
+    let viewed = |ty: &Type| match ty {
+        Type::Borrow(inner) if !matches!(**inner, Type::Dynamic(_)) => {
+            Some(Type::StoredView(inner.clone()))
+        }
+        _ => None,
+    };
+    if function.result.any(&mut |part| viewed(part).is_some()) {
+        function.result = Box::new(function.result.map(&mut |part| viewed(part)));
+    }
+    function
+}
+
 /// Stored arena callables must retain the permission to change captured state.
 pub(crate) fn same_capture_permissions(a: &Type, b: &Type) -> bool {
     match (a, b) {
@@ -735,6 +751,13 @@ impl Inference {
     }
     pub fn instantiate_with_parameters(&mut self, ty: &Type) -> (Type, BTreeMap<String, Type>) {
         let mut parameters = BTreeMap::new();
+        let ty = match ty {
+            Type::Function(function) => Type::Function(open_views(function.clone())),
+            Type::Overloaded(functions) => {
+                Type::Overloaded(functions.iter().cloned().map(open_views).collect())
+            }
+            _ => ty.clone(),
+        };
         let ty = ty.map(&mut |t| {
             if let Type::Parameter(name) = t {
                 Some(

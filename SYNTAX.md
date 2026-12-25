@@ -706,12 +706,15 @@ function totalOrZero(a : String) : Int = match parse(a) {
 - `?` after a call means: if this gave an error, return that error from the current function now.
 - The current function's return type must include `Error`, or the compiler refuses the `?`. At the top level of a script, `?` prints the Error's message on standard error and ends the program with exit status 1.
 - `e.message()` gives the words of an Error for a person, such as `no such file`. An f-string shows its case too, as in `RuntimeError.Io("no such file")`. `e.context("saving")` puts words in front, and `e.cause()` gives the original back.
-- An arm or a branch that gives a value may leave the loop instead: `let line := match read() { Error(_) => break, text => text }`. `continue` and `return` work the same way.
+- An arm or a branch that gives a value may leave the loop instead: `let line := match read() { Error(e) => { print(e); break }, text => text }`. `continue` and `return` work the same way.
 - A result that can be an Error cannot be thrown away. A call such as `save()` on its own line, when `save` returns `void or Error`, reports E_UNUSED_ERROR. Pass it on with `?`, handle it with `match`, or discard it on purpose with `let _ := save()`.
 - A line that only computes a value does nothing, so it reports E_UNUSED_RESULT. `scores.put("Ada", 3)` gives a new Map; keep it with `scores = scores.put("Ada", 3)`. Show a value with `print(n + 1)`. A call that has effects, changes an object or moves a value may stand on its own line, and so may the last line of a notebook cell or of a session entry, and any line of an example in a `///` text.
 - `?` after an `Option` gives the value inside `Some`. If the value is `None`, the current function returns `None` at once, so it must return `Option`. Inside a class method, `this.left?` reads the field as a borrow, the same as a match.
-- `T?` abbreviates `Option[T]`. `user?.name` reads an optional member and `user?.greet()` calls a read-only method only when the receiver is present. Optional results are flattened. `value ?? fallback()` returns the present value or evaluates the fallback only for None. An optional member supports copyable results; use a match for owned values.
-- The right side of `??` may leave instead: `let user := find(id) ?? return Error("no such user")`. `break` and `continue` work the same way. When the value cannot be copied, `??` moves it out of the Option.
+- `T?` abbreviates `Option[T]`. `user?.name` reads an optional member and `user?.greet()` calls a read-only method only when the receiver is present. Optional results are flattened. `value ?? fallback()` returns the present value and evaluates the fallback only for None. An optional member supports copyable results; use a match for owned values.
+- `??` replaces an Error too: `let port := parseInt(text) ?? 8080`. The reason of the failure is lost, so use a match when somebody should see it.
+- `??` takes off one layer. When `load(id)` is an `Option[User] or Error`, `load(id)? ?? guest` passes the failure on and replaces None, and `(load(id) ?? None) ?? guest` replaces both. `load(id) ?? guest` is refused with E_OPTION_FALLBACK, so a forgotten `?` hides no failure.
+- `??` groups from the right: `parseInt(a) ?? parseInt(b) ?? 0` tries one after the other.
+- The right side of `??` may leave instead: `let user := find(id) ?? return Error("no such user")`. `break` and `continue` work the same way. When the value cannot be copied, `??` moves it out of the left side.
 - Existing Error propagation followed by a member, such as `parse()?.length()`, keeps its meaning when the receiver is an Error union. Use `(option?).member` to explicitly propagate None before accessing a member.
 
 - `if let Some(child) := this.left { child.size() } else { 0 }` is an expression. It works like a `match` with two arms, and `child` exists only in the first branch. Without an `else` it does nothing when the pattern does not match, and it gives no value, like a plain `if`: `if let Some(name) := user { print(name) }`.
@@ -2042,6 +2045,40 @@ let q := p.update(second = "y")          // Pair(first = 1, second = y)
 Both fields are Int and String, so `p` stays usable. In a generic function, a type parameter copies only when it is bounded by `Copy`, so `function replace[A : Copy, B : Copy](p : Pair[A, B], value : B) : Pair[A, B] = p.update(second = value)` keeps `p` readable. Without those bounds the carried-over field may move and the receiver must be owned.
 
 This is not `MutMap.update`, which changes a value stored in a map in place.
+
+## Adding methods to a type
+
+```kestrel
+import std.random.{Rng}
+
+record Point(x : double, y : double)
+
+extend Point {
+    function dot(p : Point, q : Point) : double = p.x * q.x + p.y * q.y
+    static function origin() : Point = Point(0.0, 0.0)
+}
+
+extend List {
+    public function second[T](xs : List[T]) : Option[&T] = xs.get(1)
+}
+
+extend Rng {
+    function dice(mut rng : Rng) : Int = rng.integers(1, 7)
+}
+
+print(Point(1.0, 2.0).dot(Point(3.0, 4.0)))      // 11.0
+print(Point.origin())                            // Point(x = 0.0, y = 0.0)
+print(["a", "b"].second())                       // Some(b)
+let mut rng := Rng.seeded(1)
+let roll := rng.dice()
+```
+
+- `extend` adds methods to any class, record, enum or built-in type, also to one from another module. Each function takes the value first, and `mut` there lets it change the value.
+- The method belongs to the module that writes it. `public` offers it to other modules: `import geometry` brings every method that `geometry` adds, and `import geometry.{Point}` brings those that it adds to Point.
+- It sees what any other code sees, so private fields stay private.
+- The type's own members win. A method with the name of one gets `E_EXTEND_EXISTS`, because nobody could call it.
+- A subclass has the methods added to its parent. A trait takes a method with a body instead.
+- `Option[&T]` gives the plain value when T can be copied: `["a", "b"].second() ?? ""` is a String.
 
 ## Changing values stored in a MutMap
 

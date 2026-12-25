@@ -31,6 +31,41 @@ impl Emitter<'_> {
     }
 }
 
+/// SHA-256 and HMAC from HACL*. The source stays as its authors wrote it: the few names that it
+/// takes from their own headers are defined around it, and its functions become static.
+fn hacl() -> String {
+    const NAMES: &str = "KRML_MAYBE_FOR4 KRML_MAYBE_FOR8 KRML_MAYBE_FOR16 KRML_MAYBE_UNUSED_VAR \
+        K___uint32_t_uint32_t load32_be store32_be store64_be";
+    let mut text = String::from(
+        "typedef struct { uint32_t fst, snd; } k_hacl_pair;
+static inline uint32_t k_hacl_load32(const uint8_t *b) {
+    return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
+}
+static inline void k_hacl_store32(uint8_t *b, uint32_t v) {
+    b[0] = (uint8_t)(v >> 24); b[1] = (uint8_t)(v >> 16); b[2] = (uint8_t)(v >> 8); b[3] = (uint8_t)v;
+}
+static inline void k_hacl_store64(uint8_t *b, uint64_t v) {
+    k_hacl_store32(b, (uint32_t)(v >> 32)); k_hacl_store32(b + 4, (uint32_t)v);
+}
+#define KRML_MAYBE_FOR4(i, z, n, k, x) for (uint32_t i = z; i < n; i += k) { x }
+#define KRML_MAYBE_FOR8 KRML_MAYBE_FOR4
+#define KRML_MAYBE_FOR16 KRML_MAYBE_FOR4
+#define KRML_MAYBE_UNUSED_VAR(x) (void)(x)
+#define K___uint32_t_uint32_t k_hacl_pair
+#define load32_be k_hacl_load32
+#define store32_be k_hacl_store32
+#define store64_be k_hacl_store64
+",
+    );
+    text += &include_str!("hacl_sha256.c")
+        .replace("\nvoid Hacl_", "\nstatic K_UNUSED void Hacl_")
+        .replace("\nvoid\nHacl_", "\nstatic K_UNUSED void\nHacl_");
+    for name in NAMES.split_whitespace() {
+        writeln!(text, "#undef {name}").unwrap();
+    }
+    text
+}
+
 /// The part of Monocypher that std.crypto needs, as one piece of C: hashing, Argon2id and
 /// authenticated encryption, without the curves. Every name at the top level gets the prefix k_mono_, so
 /// a program can also link another copy or include a header that uses the same name.

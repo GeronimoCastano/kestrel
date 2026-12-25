@@ -302,7 +302,7 @@ impl Checker<'_> {
         {
             return Some(Conversion {
                 hint: format!(
-                    "This can be an Error. Write `{}` to pass the error on, or handle both cases with `match`.",
+                    "This can be an Error. Write `{}` to pass the error on, `??` to give another value, or handle both cases with `match`.",
                     after(shown, "?")
                 ),
                 replacement: Some((after(shown, "?"), after(written, "?"))),

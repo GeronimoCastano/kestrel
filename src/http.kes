@@ -343,7 +343,7 @@ function partAt(body : Bytes, boundary : String, at : Option[Int]) : Option[(Str
     let start := at? + boundary.length() + 2
     let next := body.index(f"\r\n--{boundary}".bytes(), start)?
     let end := body.index("\r\n\r\n".bytes(), start)?
-    let head := match body.slice(start, end).decodeUtf8() { Error(_) => "", text => text }
+    let head := body.slice(start, end).decodeUtf8() ?? ""
     return Some((head.replace("\r\n", "\n"), end + 4, next))
 }
 

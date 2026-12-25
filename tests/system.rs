@@ -55,7 +55,7 @@ fn a_list_reaches_the_program_unchanged() {
     let output = stdout(
         &[("WORDS", program.as_os_str())],
         r####"import std.process
-let words := process.env("WORDS")? ?? ""
+let words := process.env("WORDS") ?? ""
 let hard := ["it's; echo no", "", "a \"b\" c", "$HOME %PATH%", "ends\\", "sp ace\\", "\\\"", "& | > ^ *", "é"]
 let (status, output) := process.run([words] + hard)?
 print(status)
@@ -91,14 +91,14 @@ fn bytes_that_are_not_text_never_become_a_string() {
         &[("BAD", bad)],
         r####"import std.process
 function outcome(value : String or Error) : String = match value { Error(_) => "refused", text => text }
-print(match process.env("BAD") { Error(e) => f"{e}", _ => "read" })
+print(process.env("BAD"))
 print(match process.run("printf 'x\\377y'") { Error(e) => f"{e}", _ => "read" })
 print(match process.run(["printf", "x\\377y"]) { Error(e) => f"{e}", _ => "read" })
 "####,
     );
     assert_eq!(
         output,
-        "RuntimeError.Io(\"The environment variable is not valid UTF-8 text\")\n\
+        "None\n\
          RuntimeError.Io(\"The command's output is not valid UTF-8 text\")\n\
          RuntimeError.Io(\"The command's output is not valid UTF-8 text\")\n"
     );
@@ -125,7 +125,7 @@ fn names_with_accents_survive_every_system_call() {
         &[("KESTREL_NAME", "José 東京".as_ref())],
         r####"import std.process
 import std.fs
-let name := process.env("KESTREL_NAME")? ?? ""
+let name := process.env("KESTREL_NAME") ?? ""
 print(name)
 fs.createDirs(name)?
 fs.writeFile(name + "/añadir.txt", "hola")?

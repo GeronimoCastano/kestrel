@@ -620,8 +620,8 @@ function main() : void or Error with Effects {
     time.sleep(0.01)
     print(time.monotonic() - start >= 10000000)
     print(time.now() > 1700000000.0)
-    print(process.env("PATH")?.isSome())
-    print(process.env("KESTREL_NOT_SET_ANYWHERE")?)
+    print(process.env("PATH").isSome())
+    print(process.env("KESTREL_NOT_SET_ANYWHERE"))
     print(process.cwd().length() > 0)
     let (status, output) := process.run("COMMAND")?
     print(status)

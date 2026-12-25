@@ -8,22 +8,22 @@ import std.process
 import std.sql
 
 function setting(name : String) : String or Error with Effects =
-    match process.env(name)? { Some(value) => value, None => Error(f"Set {name} first") }
+    match process.env(name) { Some(value) => value, None => Error(f"Set {name} first") }
 
 let shop :=
     Shop(
-        sql.connect(process.env("DATABASE_URL")? ?? "sqlite:shop.db")?,
+        sql.connect(process.env("DATABASE_URL") ?? "sqlite:shop.db")?,
         setting("SHOP_HOME")?,
         Stripe(
             setting("STRIPE_KEY")?,
             setting("STRIPE_WEBHOOK_SECRET")?,
-            process.env("STRIPE_API")? ?? "https://api.stripe.com",
+            process.env("STRIPE_API") ?? "https://api.stripe.com",
         ),
         PayPal(
             setting("PAYPAL_ID")?,
             setting("PAYPAL_SECRET")?,
-            process.env("PAYPAL_API")? ?? "https://api-m.sandbox.paypal.com",
+            process.env("PAYPAL_API") ?? "https://api-m.sandbox.paypal.com",
         ),
     )
 shop.db.migrate(TABLES)?
-http.serve(parseInt(process.env("PORT")? ?? "8080")?, q => answer(shop, q))?
+http.serve(parseInt(process.env("PORT") ?? "8080")?, q => answer(shop, q))?

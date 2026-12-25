@@ -619,6 +619,42 @@ let next := ["a", "b"].second()
 `;
 const extendedTypes = Object.fromEntries(infer.inferredBindings(extended, kestrel.parseDocument(extended)).map(item => [item.name, item.type]));
 assert.deepStrictEqual(extendedTypes, { unit: 'Int', part: 'double', next: 'Option[String]' });
+// `??` takes one layer off.
+const layers = `function load(n : Int) : Option[String] or Error = None
+let port := parseInt("1") ?? 8080
+let maybe := load(1) ?? None
+let text := (load(1) ?? None) ?? "guest"
+`;
+const layerTypes = Object.fromEntries(infer.inferredBindings(layers, kestrel.parseDocument(layers)).map(item => [item.name, item.type]));
+assert.deepStrictEqual(layerTypes, { port: 'Int', maybe: 'Option[String]', text: 'String' });
+// The same for types that the file or the library declares, and a view of a number is the number.
+const declared = `import std.random.{Rng}
+record Point(x : double, y : double)
+class Shape {
+    public var n : Int = 0
+    new() {}
+}
+class Cube extends Shape { new() { super() } }
+extend Point {
+    function dot(p : Point, q : Point) : double = p.x * q.x + p.y * q.y
+    static function origin() : Point = Point(0.0, 0.0)
+}
+extend Shape { function twice(s : Shape) : Int = s.n * 2 }
+extend List { function second[T](xs : List[T]) : Option[&T] = xs.get(1) }
+let made := Point.origin()
+let size := Point(1.0, 2.0).dot(made)
+let two := Cube().twice()
+let word := ["a", "b"].second() ?? ""
+let shape := [Shape()].second()
+let mut rng := Rng.seeded(7)
+let pick := rng.choice(["a"])
+let mixed := rng.shuffled([1, 2])
+`;
+const declaredTypes = Object.fromEntries(infer.inferredBindings(declared, kestrel.parseDocument(declared)).map(item => [item.name, item.type]));
+assert.deepStrictEqual(declaredTypes, {
+  n: 'Int', made: 'Point', size: 'double', two: 'Int', word: 'String', shape: 'Option[&Shape]',
+  rng: 'Rng', pick: 'Option[String]', mixed: 'List[Int]'
+});
 // A number times a vector is a vector. Two vectors have no product.
 const vectorText = `import std.algebra.{Field, VectorSpace}
 import std.rat.{Rat}

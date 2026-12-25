@@ -12336,6 +12336,26 @@
         ],
         "documentation": "Advances this generator. Integer and uniform ranges include low and exclude high. Invalid parameters stop with a message.",
         "module": "std.random"
+      },
+      {
+        "name": "choice",
+        "receiver": "Rng",
+        "signature": "Rng.choice[T](xs : List[T]) : Option[&T]",
+        "parameters": [
+          "xs : List[T]"
+        ],
+        "documentation": "One of the items, each as likely as the others, or None when there are none.",
+        "module": "std.core"
+      },
+      {
+        "name": "shuffled",
+        "receiver": "Rng",
+        "signature": "Rng.shuffled[T](xs : List[T]) : List[T]",
+        "parameters": [
+          "xs : List[T]"
+        ],
+        "documentation": "The items in a random order.",
+        "module": "std.core"
       }
     ],
     "Complex": [

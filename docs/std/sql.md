@@ -37,13 +37,21 @@ from the environment to keep the password out of your source:
 ```kestrel
 import std.process
 
-let db := sql.connect(process.env("DATABASE_URL")? ?? "sqlite:shop.db")?
+let db := sql.connect(process.env("DATABASE_URL") ?? "sqlite:shop.db")?
 ```
 
 SQLite comes with macOS and Windows. PostgreSQL needs its client library, `libpq`:
 `apt install libpq5` on Debian and Ubuntu, `brew install libpq` on macOS. If the library is
 elsewhere, put its path in `KESTREL_LIBPQ` or `KESTREL_SQLITE`. A program built with
 `--link sqlite3` uses that copy of SQLite.
+
+A PostgreSQL server on another computer must show a certificate that this computer trusts, and
+the password goes nowhere before that. `libpq` alone would send it to any server that answers.
+Two endings of the address change this:
+
+- `?sslrootcert=ca.pem` trusts the certificate in that file. Hosts such as Amazon RDS give you one.
+- `?sslmode=disable` connects without encryption. Use it only when nobody else can reach the
+  network between the two, as in a private Docker network: `postgres://app:password@db/shop?sslmode=disable`.
 
 `connect` turns on foreign keys in SQLite, which ignores `REFERENCES` without that.
 

@@ -241,7 +241,8 @@ pub fn members_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Vec<Memb
     // checker's record of the expression comes first. A type name reached as a
     // constructor names statics, not a value's members.
     let expression = expression_type(checked, node.span);
-    if let Some(Type::Constructor(class, _)) = expression
+    if let Some(Type::Constructor(class, _) | Type::Named(class, _)) = expression
+        && (names_type(checked, name) || matches!(expression, Some(Type::Constructor(..))))
         && let Some(definition) = checked.environment.definitions.get(class).or_else(|| {
             checked
                 .environment
@@ -250,7 +251,7 @@ pub fn members_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Vec<Memb
                 .and_then(|id| checked.environment.definitions.get(id))
         })
     {
-        return static_members(definition, &parsed.source);
+        return type_members(checked, definition, &parsed.source, name);
     }
     if let Some(class) = expression.and_then(named_class) {
         return instance_members(checked, &parsed.source, &class);
@@ -266,7 +267,7 @@ pub fn members_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Vec<Memb
     if let Some(id) = checked.environment.names.get(name)
         && let Some(definition) = checked.environment.definitions.get(id)
     {
-        return static_members(definition, &parsed.source);
+        return type_members(checked, definition, &parsed.source, name);
     }
     let mut members = extended_members(&checked.environment, name);
     for id in parameter_traits(parsed, &checked.environment, name, offset) {
@@ -280,8 +281,36 @@ pub fn members_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Vec<Memb
     members
 }
 
-/// The static functions and the theorems that extend blocks give a built-in
-/// type, such as `Int.one` and `Int.assoc`.
+/// Whether `name` stands for a type. `Point.origin()` records the type Point for its first word,
+/// as it does for a value.
+fn names_type(checked: &Checked, name: &str) -> bool {
+    let value = checked.environment.values.get(name);
+    checked.environment.names.contains_key(name)
+        && !matches!(
+            value.map(|symbol| &symbol.ty),
+            Some(Type::Named(..) | Type::Borrow(_))
+        )
+}
+
+/// What follows the name of a declared type: its own static functions and those of extend blocks.
+fn type_members(
+    checked: &Checked,
+    definition: &Definition,
+    source: &SourceFile,
+    name: &str,
+) -> Vec<Member> {
+    let mut members = static_members(definition, source);
+    for member in extended_members(&checked.environment, name) {
+        if members.iter().all(|known| known.name != member.name) {
+            members.push(member);
+        }
+    }
+    sort_members(&mut members);
+    members
+}
+
+/// The static functions and the theorems that extend blocks give a type, such
+/// as `Int.one` and `Int.assoc`.
 fn extended_members(environment: &crate::checker::Environment, name: &str) -> Vec<Member> {
     let mut members = vec![];
     for (key, symbol) in &environment.values {
@@ -380,6 +409,9 @@ pub fn value_ending_at<'a>(parsed: &Parsed, checked: &'a Checked, end: usize) ->
                 )
         })
         .min_by_key(|node| node.span.start)?;
+    if value.kind == K::Name && names_type(checked, parsed.source.slice(value.span)) {
+        return None;
+    }
     expression_type(checked, value.span)
 }
 
@@ -461,25 +493,39 @@ fn instance_members(checked: &Checked, source: &SourceFile, class: &str) -> Vec<
             });
         }
     }
-    let prefix = format!("{class}.");
-    for (key, symbol) in &checked.environment.values {
-        let Some(name) = key.strip_prefix(&prefix) else {
-            continue;
-        };
-        if name.contains('.')
-            || members.iter().any(|member| member.name == name)
-            || definition.is_some_and(|definition| hidden(definition, source, name))
-        {
-            continue;
+    // What extend blocks add to the type, and to each class that it extends.
+    let environment = &checked.environment;
+    let id = match environment.names.get(class) {
+        Some(id) if !definitions.contains_key(class) => id.as_str(),
+        _ => class,
+    };
+    for id in environment.lineage(id) {
+        let prefix = format!("{}.", crate::checker::short_name(&id));
+        for (key, symbol) in environment.values.range(prefix.clone()..) {
+            let Some(name) = key.strip_prefix(&prefix) else {
+                break;
+            };
+            let is_static = matches!(&symbol.ty, Type::Function(function)
+                if matches!(&function.callable, Some(Callable::Declaration { kind, .. })
+                    if *kind == DeclarationKind::StaticMethod));
+            if name.contains('.')
+                || is_static
+                || members.iter().any(|member| member.name == name)
+                || definition.is_some_and(|definition| hidden(definition, source, name))
+            {
+                continue;
+            }
+            if let Some(ty) = environment.added_to(&id, &symbol.ty) {
+                members.push(Member {
+                    name: name.into(),
+                    text: ty.to_string(),
+                    kind: match &ty {
+                        Type::Function(_) | Type::Overloaded(_) => MemberKind::Method,
+                        _ => MemberKind::Field,
+                    },
+                });
+            }
         }
-        members.push(Member {
-            name: name.into(),
-            text: symbol.ty.to_string(),
-            kind: match &symbol.ty {
-                Type::Function(_) | Type::Overloaded(_) => MemberKind::Method,
-                _ => MemberKind::Field,
-            },
-        });
     }
     // A class of the same name that a file declares has only its own members, and those of every
     // Iterable when it is one.

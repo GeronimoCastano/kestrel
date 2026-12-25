@@ -85,6 +85,23 @@ An integer in `[low, high)`.
 let roll := rng.integers(1, 7)   // 1 to 6
 ```
 
+### `choice(xs : List[T]) : Option[&T]`
+
+One of the items, each as likely as the others, or `None` for an empty list.
+
+```kestrel
+let greeting := rng.choice(["Hello", "Hi", "Good morning"]) ?? "Hello"
+```
+
+### `shuffled(xs : List[T]) : List[T]`
+
+The items in a random order. The list itself stays as it is.
+
+```kestrel
+let deck := rng.shuffled(cards)
+let three := rng.shuffled(["Ada", "Ben", "Cleo", "Dan"]).take(3)
+```
+
 ## Notes
 
 - `Rng` is not cryptographically secure. Use `secureBytes` for keys and tokens.

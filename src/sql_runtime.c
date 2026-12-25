@@ -169,6 +169,7 @@ typedef struct {
     char *(*affected)(void *);
     int (*transaction)(const void *);
     void (*(*set_notice)(void *, void (*)(void *, const char *), void *))(void *, const char *);
+    int (*version)(void);
 } KPostgres;
 static KPostgres k_postgres;
 static bool k_sqlite_ready, k_postgres_ready;
@@ -243,7 +244,7 @@ static bool k_sql_load(bool postgres, KError *error) {
                 && k_sql_symbol(l, "PQfname", &p->name) && k_sql_symbol(l, "PQgetvalue", &p->value)
                 && k_sql_symbol(l, "PQgetlength", &p->length) && k_sql_symbol(l, "PQgetisnull", &p->is_null)
                 && k_sql_symbol(l, "PQcmdTuples", &p->affected) && k_sql_symbol(l, "PQtransactionStatus", &p->transaction)
-                && k_sql_symbol(l, "PQsetNoticeProcessor", &p->set_notice);
+                && k_sql_symbol(l, "PQsetNoticeProcessor", &p->set_notice) && k_sql_symbol(l, "PQlibVersion", &p->version);
             k_postgres_ready = ok;
         } else {
             ok = true;
@@ -486,6 +487,42 @@ static bool k_postgres_run(void *link, const char *sql, const KSqlValue *values,
 /* libpq would print notices, such as "table exists, skipping", on the program's stderr. */
 static void k_postgres_quiet(void *data, const char *message) { (void)data; (void)message; }
 
+/* Whether a PostgreSQL address names this computer: a socket, localhost or 127.x. */
+static bool k_postgres_here(const char *address) {
+    const char *at = strstr(address, "://") + 3;
+    const char *end = at + strcspn(at, "/?");
+    if (strstr(end, "host=") || strstr(end, "hostaddr=")) return false;
+    for (const char *c = at; c < end; ++c)
+        if (*c == '@') at = c + 1;
+    while (true) {
+        size_t length = 0;
+        while (at + length < end && at[length] != ',') ++length;
+        static const char *const names[] = { "localhost", "127.0.0.1", "[::1]" };
+        bool here = !length || *at == ':' || !strncmp(at, "%2F", 3) || !strncmp(at, "%2f", 3);
+        for (size_t i = 0; i < sizeof names / sizeof *names && !here; ++i) {
+            size_t size = strlen(names[i]);
+            here = length >= size && !strncmp(at, names[i], size) && (length == size || at[size] == ':');
+        }
+        if (!here) return false;
+        if (at + length == end) return true;
+        at += length + 1;
+    }
+}
+
+/* The certificates that this computer trusts. libpq knows the word "system" since version 16. */
+static const char *k_postgres_roots(void) {
+    if (k_postgres.version() >= 160000) return "system";
+    const char *chosen = getenv("SSL_CERT_FILE");
+    static const char *const files[] = {
+        "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem", NULL };
+    if (chosen && *chosen) return chosen;
+    for (const char *const *file = files; *file; ++file) {
+        FILE *found = fopen(*file, "r");
+        if (found) { fclose(found); return *file; }
+    }
+    return NULL;
+}
+
 /* A new connection, or NULL with `error` set. */
 static void *k_sql_connect(const KSqlPool *pool, KError *error) {
     if (!pool->postgres) {
@@ -511,14 +548,32 @@ static void *k_sql_connect(const KSqlPool *pool, KError *error) {
     char seconds[24];
     /* libpq reads 1 as 2 seconds. The address may set its own value, since it comes later. */
     snprintf(seconds, sizeof seconds, "%lld", (long long)((pool->timeout_ms + 999) / 1000));
-    const char *const keys[] = { "connect_timeout", "fallback_application_name", "dbname", "client_encoding", NULL };
-    const char *const values[] = { seconds, "kestrel", pool->target, "UTF8", NULL };
+    const char *keys[8] = { "connect_timeout", "fallback_application_name" }, *values[8] = { seconds, "kestrel" };
+    int used = 2;
+    /* libpq by itself sends the password to any server that answers, without a word. The address or
+       libpq's own variables may ask for that. */
+    const char *mode = getenv("PGSSLMODE"), *roots = getenv("PGSSLROOTCERT");
+    bool chosen = strstr(pool->target, "sslmode=") || (mode && *mode);
+    bool checked = !chosen && !k_postgres_here(pool->target);
+    if (checked) {
+        keys[used] = "sslmode"; values[used++] = "verify-full";
+        if (!strstr(pool->target, "sslrootcert=") && !(roots && *roots) && (roots = k_postgres_roots())) {
+            keys[used] = "sslrootcert"; values[used++] = roots;
+        }
+    }
+    keys[used] = "dbname"; values[used++] = pool->target;
+    keys[used] = "client_encoding"; values[used] = "UTF8";
     void *link = p->connect(keys, values, 1);
     if (link && p->status(link) == 0) {
         p->set_notice(link, k_postgres_quiet, NULL);
         return link;
     }
-    k_sql_failf(error, "std.sql: cannot connect to PostgreSQL: %s", link ? p->error_message(link) : "out of memory");
+    const char *message = link ? p->error_message(link) : "out of memory";
+    bool about = checked && (strstr(message, "SSL") || strstr(message, "certificate"));
+    int length = (int)strlen(message);
+    while (length && (message[length - 1] == '\n' || message[length - 1] == '.')) --length;
+    k_sql_failf(error, "std.sql: cannot connect to PostgreSQL: %.*s%s", length, message, about
+        ? ". A server on another computer must have a certificate that this computer trusts. Give the path of your own with ?sslrootcert=FILE, or write ?sslmode=disable when only you can reach the network between them" : "");
     if (link) p->finish(link);
     return NULL;
 }

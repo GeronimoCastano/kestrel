@@ -17894,6 +17894,26 @@
       "documentation": "How many characters a reader sees."
     },
     {
+      "name": "choice",
+      "signature": "Rng.choice[T](xs : List[T]) : Option[&T]",
+      "parameters": [
+        "xs : List[T]"
+      ],
+      "module": "std.core",
+      "receiver": "Rng",
+      "documentation": "One of the items, each as likely as the others, or None when there are none."
+    },
+    {
+      "name": "shuffled",
+      "signature": "Rng.shuffled[T](xs : List[T]) : List[T]",
+      "parameters": [
+        "xs : List[T]"
+      ],
+      "module": "std.core",
+      "receiver": "Rng",
+      "documentation": "The items in a random order."
+    },
+    {
       "name": "TextCursor",
       "type": true,
       "module": "std.core",

@@ -430,18 +430,14 @@ static K_UNUSED void k_os_write(KString text, bool error_stream) {
         k_fatal("Cannot write output");
     funlockfile(stream);
 }
-/* 1 with a value, 0 when the variable is not set, and -1 when it holds bytes that are not text. */
-static K_UNUSED int k_os_env(KString name, KString *value, KError *error) {
+/* False when the variable is not set, or holds bytes that are not text. */
+static K_UNUSED bool k_os_env(KString name, KString *value) {
     char *key = k_c_text(name);
     const char *found = getenv(key);
     free(key);
-    if (!found) return 0;
-    if (!k_valid_utf8((KString){(char *)found, strlen(found), NULL})) {
-        *error = k_runtime_error(3, K_TEXT("The environment variable is not valid UTF-8 text"));
-        return -1;
-    }
+    if (!found || !k_valid_utf8((KString){(char *)found, strlen(found), NULL})) return false;
     *value = k_string_bytes(found, strlen(found));
-    return 1;
+    return true;
 }
 static K_UNUSED KString k_os_cwd(void) {
     char buffer[4096];

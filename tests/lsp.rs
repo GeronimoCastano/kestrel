@@ -3075,3 +3075,77 @@ fn patterns_in_lambdas_and_while_let_have_types_and_a_chain_completes_on_its_own
     assert!(label.contains("fold"), "{response}");
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn methods_that_a_block_adds_to_a_type_work_like_its_own() {
+    let directory = root();
+    std::fs::write(
+        directory.path().join("shapes.kes"),
+        "public record Point(x : Int, y : Int)\n/// Swaps the two sides.\nextend Point { public function flipped(p : Point) : Point = Point(p.y, p.x) }\n",
+    )
+    .unwrap();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "main.kes");
+    let text = "import std.random.{Rng}
+import shapes.{Point}
+
+class Shape { new() {} }
+class Cube extends Shape { new() { super() } }
+extend Shape { function grown(s : Shape, by : Int = 1) : Int = by }
+extend Point { static function origin() : Point = Point(0, 0) }
+
+let p := Point.origin().flipped()
+let size := Cube().grown(2)
+let mut rng := Rng.seeded(1)
+let pick := rng.choice([1, 2]) ?? 0
+";
+    client.open(&uri, text);
+    let mut ask = |id: u64, method: &str, at: Value| {
+        let params = json!({"textDocument": {"uri": uri}, "position": at});
+        client.request(id, method, params)
+    };
+    // A value offers the added methods, and the type the added static functions.
+    for (id, name, within, expected) in [
+        (2, ".flipped", 1, "flipped"),
+        (3, "Cube().grown", 7, "grown"),
+        (4, "rng.choice", 4, "shuffled"),
+        (5, "Point.origin", 6, "origin"),
+    ] {
+        let found = ask(id, "textDocument/completion", position(text, name, within));
+        let found = labels(&found);
+        assert!(found.iter().any(|label| label == expected), "{found:?}");
+        assert_eq!(expected == "origin", found.iter().any(|l| l == "origin"));
+    }
+    for (id, name, within, expected) in [
+        (6, ".flipped", 3, "Point"),
+        (7, "Cube().grown", 9, "Int"),
+        (8, "rng.choice", 6, "Option[Int]"),
+    ] {
+        let hover = ask(id, "textDocument/hover", position(text, name, within));
+        let value = hover["result"]["contents"]["value"].as_str().unwrap();
+        assert!(value.contains(expected), "{value}");
+    }
+    let found = ask(9, "textDocument/definition", position(text, "().grown", 4));
+    assert_eq!(start(&found["result"][0]), (5, 24), "{found}");
+    let found = ask(10, "textDocument/definition", position(text, ".flipped", 3));
+    assert!(
+        found["result"][0]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("shapes.kes"),
+        "{found}"
+    );
+    // The value before the dot is no argument.
+    let help = ask(
+        11,
+        "textDocument/signatureHelp",
+        position(text, "grown(2", 7),
+    );
+    let label = help["result"]["signatures"][0]["label"].as_str().unwrap();
+    assert!(
+        label.contains("by : Int") && !label.contains("Shape"),
+        "{label}"
+    );
+    assert_eq!(client.finish(), 0);
+}

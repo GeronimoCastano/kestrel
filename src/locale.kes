@@ -371,7 +371,7 @@ function find(items : String, name : String) : String {
     ""
 }
 
-function toInt(digits : String) : Int = match parseInt(digits) { Error(_) => 0, value => value }
+function toInt(digits : String) : Int = parseInt(digits) ?? 0
 
 // Whether a whole number passes a test such as `n%10=2..4,6` or `n!=1`.
 function holds(test : String, n : Int) : Bool {

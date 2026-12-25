@@ -1786,20 +1786,16 @@ impl<'a> Checker<'a> {
     }
 
     fn bind_receiver(&self, ty: Type, receiver: &Type) -> Type {
+        let bind = |function: FunctionType| {
+            let mut function = crate::types::open_views(function);
+            function.receiver = Some(Box::new(receiver.clone()));
+            function
+        };
         match ty {
-            Type::Function(mut function) => {
-                function.receiver = Some(Box::new(receiver.clone()));
-                Type::Function(function)
+            Type::Function(function) => Type::Function(bind(function)),
+            Type::Overloaded(functions) => {
+                Type::Overloaded(functions.into_iter().map(bind).collect())
             }
-            Type::Overloaded(functions) => Type::Overloaded(
-                functions
-                    .into_iter()
-                    .map(|mut function| {
-                        function.receiver = Some(Box::new(receiver.clone()));
-                        function
-                    })
-                    .collect(),
-            ),
             other => other,
         }
     }
@@ -3619,6 +3615,42 @@ impl<'a> Checker<'a> {
             }
         }
     }
+    /// A method that an extend block adds to a declared type. The type's own members always win, so
+    /// a name that the type has already would never be called.
+    fn check_added_method(&mut self, node: &Node, id: &str, expected: &str) {
+        let name = self.named_child(node);
+        if self.environment.definitions[id].kind == K::Trait {
+            self.error(
+                node,
+                "E_EXTEND_RECEIVER",
+                format!("`{expected}` is a trait, and `extend` adds methods to a type."),
+                "Give the trait a method with a body, or write a function of its own.",
+            );
+            return;
+        }
+        let mut owner = Some(id.to_owned());
+        while let Some(current) = owner {
+            let Some(definition) = self.environment.definitions.get(&current) else {
+                break;
+            };
+            if definition.methods.contains_key(&name) || definition.fields.contains_key(&name) {
+                let place = short_name(&current).to_owned();
+                self.error(
+                    node,
+                    "E_EXTEND_EXISTS",
+                    format!("`{place}` has its own `{name}`, so this one would never be called."),
+                    "Give the method another name.",
+                );
+                return;
+            }
+            owner = definition
+                .parent
+                .as_ref()
+                .and_then(base_name)
+                .map(str::to_owned);
+        }
+    }
+
     /// The name a top-level function is stored under: `List.take` for one in `extend List`.
     fn function_key(&self, node: &Node) -> String {
         let name = self.named_child(node);
@@ -4124,31 +4156,31 @@ impl<'a> Checker<'a> {
                             .parameters
                             .first()
                             .map(|p| self.inference.resolve(&p.ty));
-                        if first
+                        // `extend Point` for a type that Kestrel code declares: the block names it as
+                        // its declaration does, and the parameter has its full name.
+                        let declared = first
+                            .as_ref()
+                            .and_then(base_name)
+                            .filter(|id| {
+                                short_name(id) == expected
+                                    && self.environment.definitions.contains_key(*id)
+                            })
+                            .map(str::to_owned);
+                        if let Some(id) = declared {
+                            self.check_added_method(node, &id, &expected);
+                        } else if first
                             .as_ref()
                             .and_then(base_name)
                             .is_none_or(|b| b != expected)
                             && !(expected == "Error" && first.as_ref().is_some_and(contains_error))
                         {
-                            let declared = first.as_ref().and_then(base_name).is_some_and(|name| {
-                                name.rsplit('.').next() == Some(expected.as_str())
-                                    && self.environment.definitions.contains_key(name)
-                            });
-                            let (message, hint) = if declared {
-                                (
-                                    format!(
-                                        "`extend` adds methods to a built-in type, and {expected} is declared in Kestrel."
-                                    ),
-                                    format!(
-                                        "Write the method in the braces of {expected}, or as a function of its own."
-                                    ),
-                                )
-                            } else {
-                                (
-                                    format!("A function in `extend {expected}` takes a {expected} as its first parameter."),
-                                    "Write the receiver first, such as `function take[T](xs : List[T], n : Int)`.".to_owned(),
-                                )
-                            };
+                            let message = format!(
+                                "A function in `extend {expected}` takes a {expected} as its first parameter."
+                            );
+                            let hint = format!(
+                                "Write the receiver first, such as `function {}(value : {expected})`.",
+                                self.named_child(node)
+                            );
                             self.error(node, "E_EXTEND_RECEIVER", message, &hint);
                         }
                     }
@@ -10529,30 +10561,61 @@ impl Checker<'_> {
                 }
             }
             K::Coalesce => {
-                let option = self.infer(&node.children[0], None);
-                let option = self.inference.resolve(&option);
-                let args = match &option {
-                    Type::Named(name, args) if name == "Option" && args.len() == 1 => args,
+                let left = self.infer(&node.children[0], None);
+                let left = self.inference.resolve(&left);
+                // `??` takes one layer off: None of an Option, or the Error of a value or Error.
+                let mut fails = false;
+                let item = match &left {
+                    Type::Named(name, args) if name == "Option" && args.len() == 1 => {
+                        args[0].clone()
+                    }
+                    Type::Union(parts) if parts.iter().any(|part| self.is_error_type(part)) => {
+                        fails = true;
+                        let mut values: Vec<_> = parts
+                            .iter()
+                            .filter(|part| !self.is_error_type(part))
+                            .cloned()
+                            .collect();
+                        if values.len() != 1 {
+                            self.error(
+                                node,
+                                "E_OPTION_FALLBACK",
+                                format!("`??` needs one kind of value on its left side, and this is {left}."),
+                                "Handle each case in a match.",
+                            );
+                            return Type::Invalid;
+                        }
+                        values.remove(0)
+                    }
                     Type::Invalid => return Type::Invalid,
                     other => {
-                        let fails = matches!(other, Type::Union(parts) if parts.contains(&Type::named("Error")));
                         self.error(
                             node,
                             "E_OPTION_FALLBACK",
-                            format!("The left side of `??` must be an Option, and this is {other}."),
-                            if fails {
-                                "Pass the error on with `?`, or choose the value yourself: `match x { Error(_) => 0, n => n }`."
-                            } else {
-                                "This value is always there, so leave `??` out."
-                            },
+                            format!("The left side of `??` must be an Option or a value or Error, and this is {other}."),
+                            "This value is always there, so leave `??` out.",
                         );
                         return Type::Invalid;
                     }
                 };
-                let item = &args[0];
-                let fallback = self.infer(&node.children[2], Some(item));
-                self.require(&node.children[2], item, &fallback);
-                self.inference.resolve(item)
+                let fallback = self.infer(&node.children[2], Some(&item));
+                let given = self.inference.resolve(&fallback);
+                if fails
+                    && is_option_type(&self.inference.resolve(&item))
+                    && !is_option_type(&given)
+                    && !matches!(given, Type::Variable(_) | Type::Never | Type::Invalid)
+                {
+                    let source = self.text(&node.children[0]).to_owned();
+                    self.error(
+                        node,
+                        "E_OPTION_FALLBACK",
+                        "The left side can fail and can also give None, and `??` replaces the failure alone.",
+                        &format!("Pass the failure on with `{source}? ?? ...`, or replace both with `({source} ?? None) ?? ...`."),
+                    );
+                    return Type::Invalid;
+                }
+                self.require(&node.children[2], &item, &fallback);
+                self.inference.resolve(&item)
             }
             K::Unary => {
                 let operator = self.text(&node.children[0]).to_owned();
@@ -15737,16 +15800,15 @@ impl Checker<'_> {
             let ty = self.bind_receiver(ty, &dispatch_receiver);
             return builtin_callable(ty, base_name(&receiver).unwrap_or("protocol"), &name);
         }
-        if let Some(base) = base_name(&receiver)
-            .map(str::to_owned)
-            .or_else(|| contains_error(&receiver).then(|| "Error".to_owned()))
-            && let Some(symbol) = self
-                .environment
-                .values
-                .get(&format!("{base}.{name}"))
-                .cloned()
-        {
-            return self.extension_member(node, &receiver, symbol.ty);
+        let class = base_name(&receiver);
+        let added = class.and_then(|id| self.environment.added_method(id, &name));
+        let added = added.or_else(|| {
+            let error = contains_error(&receiver) && class.is_none();
+            let symbol = self.environment.values.get(&format!("Error.{name}"));
+            symbol.filter(|_| error).map(|symbol| symbol.ty.clone())
+        });
+        if let Some(ty) = added {
+            return self.extension_member(node, &receiver, ty);
         }
         if let Some(ty) = self.listed_member(node, &receiver, &name) {
             return ty;
@@ -15863,7 +15925,7 @@ impl Checker<'_> {
             known.extend(definition.fields.keys().map(String::as_str));
             known.extend(definition.methods.keys().map(String::as_str));
         }
-        let prefix = format!("{base}.");
+        let prefix = format!("{}.", short_name(base));
         known.extend(
             self.environment
                 .values
@@ -17629,6 +17691,53 @@ fn argument_order(
     }
     Some(order)
 }
+impl Environment {
+    /// The type `id`, then each class that it extends.
+    pub(crate) fn lineage(&self, id: &str) -> Vec<String> {
+        let mut found = vec![id.to_owned()];
+        while let Some(parent) = self
+            .definitions
+            .get(&found[found.len() - 1])
+            .and_then(|definition| definition.parent.as_ref())
+            .and_then(base_name)
+            && !found.iter().any(|known| known == parent)
+        {
+            found.push(parent.to_owned());
+        }
+        found
+    }
+
+    /// The method `name` that an extend block adds to the type `id` or to a class that it extends.
+    pub(crate) fn added_method(&self, id: &str, name: &str) -> Option<Type> {
+        self.lineage(id).iter().find_map(|id| {
+            let symbol = self.values.get(&format!("{}.{name}", short_name(id)))?;
+            self.added_to(id, &symbol.ty)
+        })
+    }
+
+    /// What `ty`, a function stored as `Point.dot`, offers to the type `id`. Two modules may each
+    /// have a type named Point, so the first parameter decides.
+    pub(crate) fn added_to(&self, id: &str, ty: &Type) -> Option<Type> {
+        if !self.definitions.contains_key(id) {
+            return Some(ty.clone());
+        }
+        let mut functions = match ty {
+            Type::Function(function) => vec![function.clone()],
+            Type::Overloaded(functions) => functions.clone(),
+            _ => return None,
+        };
+        functions.retain(|function| {
+            let first = function.parameters.first();
+            first.and_then(|p| base_name(&p.ty)) == Some(id)
+        });
+        (!functions.is_empty()).then(|| overload(functions))
+    }
+}
+
+/// `Point` for the type `shapes.Point`.
+pub(crate) fn short_name(id: &str) -> &str {
+    id.rsplit('.').next().unwrap_or(id)
+}
 fn base_name(ty: &Type) -> Option<&str> {
     match ty {
         Type::Named(name, _) => Some(name),
@@ -17930,7 +18039,7 @@ fn without_capture_permissions(ty: &Type) -> Type {
     })
 }
 
-fn overload(mut methods: Vec<FunctionType>) -> Type {
+pub(crate) fn overload(mut methods: Vec<FunctionType>) -> Type {
     if methods.len() == 1 {
         Type::Function(methods.remove(0))
     } else {

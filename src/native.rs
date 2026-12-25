@@ -1053,8 +1053,7 @@ impl Emitter<'_> {
             "process.cwd" => "k_os_cwd()".into(),
             "process.program" => "k_os_program()".into(),
             "process.env" => {
-                let (id, success, failure, field) = self.fallible_cases(ty)?;
-                let Some(Ty::Record(option)) = field else {
+                let Ty::Record(option) = ty else {
                     return Err("env needs an Option result".into());
                 };
                 let cases = self.program.layouts[option]
@@ -1070,7 +1069,7 @@ impl Emitter<'_> {
                     .position(|case| case.name == "None")
                     .ok_or("None")?;
                 format!(
-                    "(({{ KString value_; KError error_; int found_ = k_os_env({}, &value_, &error_); found_ < 0 ? k_aggregate_{id}_{failure}(error_) : k_aggregate_{id}_{success}(found_ ? k_aggregate_{option}_{some}(value_) : k_aggregate_{option}_{none}()); }}))",
+                    "(({{ KString value_; k_os_env({}, &value_) ? k_aggregate_{option}_{some}(value_) : k_aggregate_{option}_{none}(); }}))",
                     arg(0)
                 )
             }
@@ -2824,6 +2823,10 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
         }
         if program.redis_runtime {
             output.push_str(include_str!("redis_runtime.c"));
+        }
+        if program.hash_runtime {
+            output.push_str(&hacl());
+            output.push_str(include_str!("hash_runtime.c"));
         }
         if program.crypto_runtime {
             output.push_str(&monocypher());

@@ -18,6 +18,13 @@ impl Emitter<'_> {
         if let Some(operation) = operation.strip_prefix("redis.rt.") {
             return self.redis_rhs(operation, atoms, result, at);
         }
+        if operation == "encoding.rt.sha256" {
+            return Ok(format!("k_hash_sha256({})", self.atom(&atoms[0])));
+        }
+        if operation == "encoding.rt.hmac" {
+            let (key, message) = (self.atom(&atoms[0]), self.atom(&atoms[1]));
+            return Ok(format!("k_hash_hmac({key}, {message})"));
+        }
         if let Some(operation) = operation.strip_prefix("crypto.rt.") {
             return self.crypto_rhs(operation, atoms, result);
         }

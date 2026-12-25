@@ -530,6 +530,8 @@ pub struct Program {
     pub sql_runtime: bool,
     /// The program imports std.redis, so its C includes the Redis runtime.
     pub redis_runtime: bool,
+    /// The program imports std.encoding, so its C includes SHA-256 and HMAC.
+    pub hash_runtime: bool,
     /// The program imports std.crypto, so its C includes Monocypher.
     pub crypto_runtime: bool,
     /// The program imports std.datetime, so its C can read the system's time zones.
@@ -1157,6 +1159,10 @@ fn lower_inner(
             .modules
             .iter()
             .any(|module| module.parsed.source.name == "std.redis"),
+        hash_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.encoding"),
         crypto_runtime: project
             .modules
             .iter()
@@ -9167,20 +9173,25 @@ impl<'a, 'b> Builder<'a, 'b> {
     fn coalesce(&mut self, node: &Node) -> Result<Value> {
         let value = self.expression(&node.children[0])?;
         let (Ty::Record(layout) | Ty::Ref(layout)) = value.native else {
-            return self.unsupported(node, "fallback on a non-Option value");
+            return self.unsupported(node, "fallback on this value");
         };
-        let Some((some, native)) = self.compiler.layouts[layout]
-            .kind
-            .cases()
-            .and_then(|cases| {
-                cases
-                    .iter()
-                    .enumerate()
-                    .find(|(_, case)| case.name == "Some")
-            })
-            .map(|(index, case)| (index, case.fields.first().copied().unwrap_or(Ty::Unit)))
-        else {
-            return self.unsupported(node, "fallback on an Option without Some");
+        // The case that holds the value: Some, or the part of a value or Error that is no error.
+        let kind = &self.compiler.layouts[layout].kind;
+        let present = match kind {
+            LayoutKind::Union(parts, _) => parts
+                .iter()
+                .position(|part| !self.compiler.is_error_type(part)),
+            _ => kind
+                .cases()
+                .and_then(|cases| cases.iter().position(|case| case.name == "Some")),
+        };
+        let Some((some, native)) = present.zip(kind.cases()).map(|(index, cases)| {
+            (
+                index,
+                cases[index].fields.first().copied().unwrap_or(Ty::Unit),
+            )
+        }) else {
+            return self.unsupported(node, "fallback on a type without a value");
         };
         let condition = self.temporary(
             Ty::Bool,
@@ -14683,10 +14694,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
             // The databases sit behind std.sql.rt and std.redis.rt, and run in sql_runtime.c
-            // and redis_runtime.c. std.crypto.rt runs in crypto_runtime.c.
+            // and redis_runtime.c. std.crypto.rt runs in crypto_runtime.c, and
+            // std.encoding.rt in hash_runtime.c.
             if name.starts_with("std.sql.rt.")
                 || name.starts_with("std.redis.rt.")
                 || name.starts_with("std.crypto.rt.")
+                || name.starts_with("std.encoding.rt.")
             {
                 self.native_type(&Type::named("std.core.RuntimeError"), node)?;
                 return self.numerical_call_value(name, values, &selected.signature, result, node);

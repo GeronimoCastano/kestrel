@@ -1536,6 +1536,13 @@ impl Loader {
                         ));
                     }
                     bind_own_theorems(&imported, original_name, selected_name, &mut environment);
+                    bind_own_methods(
+                        selected,
+                        &imported,
+                        original_name,
+                        &mut environment,
+                        &mut diagnostics,
+                    );
                     if let Some(theorem) = theorem
                         && environment
                             .theorems
@@ -2063,20 +2070,7 @@ fn bind_namespace(
     );
     for (name, value) in &imported.values {
         if name.contains('.') && name.chars().next().is_some_and(char::is_uppercase) {
-            if environment
-                .values
-                .get(name)
-                .is_some_and(|previous| previous.ty != value.ty)
-            {
-                diagnostics.push(diag(
-                    node,
-                    "E_AMBIGUOUS_EXTENSION",
-                    &format!("Several imports provide extension `{name}`."),
-                    "Import only one implementation of this extension.",
-                ));
-            } else {
-                environment.values.insert(name.clone(), value.clone());
-            }
+            bind_extension(node, name, value, environment, diagnostics);
         }
         environment
             .values
@@ -2147,6 +2141,63 @@ fn bind_namespace(
         environment
             .theorems
             .insert(format!("{alias}.{name}"), theorem.clone());
+    }
+}
+
+/// Brings in a method of an extend block, such as `Point.dot`. Two modules may each add one of the
+/// same name when their types or their parameters differ.
+fn bind_extension(
+    node: &Node,
+    name: &str,
+    added: &Symbol,
+    environment: &mut Environment,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let functions = |ty: &Type| match ty {
+        Type::Function(function) => vec![function.clone()],
+        Type::Overloaded(functions) => functions.clone(),
+        _ => vec![],
+    };
+    let Some(known) = environment.values.get_mut(name) else {
+        environment.values.insert(name.to_owned(), added.clone());
+        return;
+    };
+    let mut all = functions(&known.ty);
+    for function in functions(&added.ty) {
+        if all.contains(&function) {
+            continue;
+        }
+        if all.iter().any(|other| other.same_parameters(&function)) {
+            diagnostics.push(diag(
+                node,
+                "E_AMBIGUOUS_EXTENSION",
+                &format!("Several imports provide extension `{name}`."),
+                "Import only one implementation of this extension.",
+            ));
+            return;
+        }
+        all.push(function);
+    }
+    known.ty = checker::overload(all);
+}
+
+/// Brings in the methods that the module of an imported type adds to it in an extend block.
+fn bind_own_methods(
+    node: &Node,
+    imported: &Environment,
+    original: &str,
+    environment: &mut Environment,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let Some(id) = imported.names.get(original) else {
+        return;
+    };
+    let prefix = format!("{}.", id.rsplit('.').next().unwrap_or(id));
+    for (name, value) in imported.values.range(prefix.clone()..) {
+        if !name.starts_with(&prefix) {
+            break;
+        }
+        bind_extension(node, name, value, environment, diagnostics);
     }
 }
 
@@ -2410,13 +2461,7 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             );
             add(
                 "env",
-                effectful(
-                    vec![string()],
-                    Type::union(
-                        Type::applied("Option", vec![string()]),
-                        Type::named("Error"),
-                    ),
-                ),
+                effectful(vec![string()], Type::applied("Option", vec![string()])),
             );
             add("cwd", effectful(vec![], string()));
             // run gives a command's exit status and standard output. A String goes through the
@@ -2677,6 +2722,13 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             );
             add("receive", effectful(vec![int()], reply()));
             add("unsubscribe", effectful(vec![int()], Type::named("void")));
+        }
+        // The hashes behind std.encoding, run by hash_runtime.c.
+        "std.encoding.rt" => {
+            let bytes = || Type::named("Bytes");
+            add("sha256", Type::function(vec![bytes()], bytes()));
+            add("hmac", Type::function(vec![bytes(), bytes()], bytes()));
+            env.names.insert("Bytes".into(), "Bytes".into());
         }
         // The secrets behind std.crypto, run by crypto_runtime.c. src/crypto.kes checks every
         // length and reads the formats.
@@ -3346,6 +3398,13 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
                 for name in &names.children {
                     let name_text = parsed.source.slice(name.span);
                     bind_own_theorems(&standard, name_text, name_text, &mut environment);
+                    bind_own_methods(
+                        name,
+                        &standard,
+                        name_text,
+                        &mut environment,
+                        &mut diagnostics,
+                    );
                     if let Some(value) = standard.values.get(name_text) {
                         environment.values.insert(name_text.into(), value.clone());
                     } else if let Some(ty) = standard.names.get(name_text) {

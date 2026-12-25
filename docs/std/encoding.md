@@ -220,8 +220,10 @@ print(encoding.uuidV7(1700000000001, rng))   // 018bcfe5-6801-77e8-89fb-84e88e33
   `percentDecode(percentEncode(x))` return `x`.
 - `percentDecode` does not treat `+` as a space. A form body that uses `+` for
   spaces needs the `+` characters replaced with `%20` before decoding.
-- SHA-256 and HMAC-SHA256 use the compiler's own SHA-256 implementation; there
-  is no OpenSSL dependency.
+- SHA-256 and HMAC-SHA256 come from [HACL*](https://github.com/hacl-star/hacl-star),
+  which Python's `hashlib` uses too. Its authors proved that the code computes what
+  the standard says and that its time does not depend on the secrets. It is part of
+  your program, so there is no OpenSSL dependency.
 - `uuidV7` values sort in text order because the timestamp is the prefix. The
   random rest is not ordered.
 - With an `Rng`, the UUIDs repeat for the same seed, which suits tests. Do not use

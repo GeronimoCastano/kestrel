@@ -1,6 +1,8 @@
 // The standard data structures. The compiler loads this file into every program, so these
 // names need no import. Each one keeps its items in an Array (Q112).
 
+import std.random.{Rng}
+
 // A class takes part in brackets by naming these traits: `g[k]` calls at(k), and
 // `g[k] = v` calls setAt(k, v) with the same mut permission as an Array slot.
 public trait Indexable[Key, Item] {

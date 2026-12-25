@@ -86,7 +86,7 @@ public function content[O : json.Codable](value : O) : List[Content] {
     if form.text == "{\"type\":\"null\"}" { return [Content.Text("Done.")] }
     if form.text != "{\"type\":\"string\"}" { return [Content.Text(text)] }
     let plain : String or Error := json.decode(text)
-    return [Content.Text(match plain { Error(_) => text, words => words })]
+    return [Content.Text(plain ?? text)]
 }
 
 // The `output` of a tool that answers with a value of this schema. The protocol gives an answer
@@ -317,8 +317,7 @@ function lasting(current : Bool) : List[(String, Json)] =
         ..if current then [("ttlMs", JNumber(60000.0)), ("cacheScope", JString("private"))] else [],
     ]
 
-function formJson(form : String) : Json =
-    match json.parse(form) { Error(_) => JObject([]), value => value }
+function formJson(form : String) : Json = json.parse(form) ?? JObject([])
 
 function description(tool : Tool) : Json =
     JObject(

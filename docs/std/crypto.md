@@ -226,6 +226,19 @@ on Windows and OpenSSL's `libcrypto` on Linux. On Android, and on a Linux system
 without OpenSSL, `checkToken` with a `KeySet` and `signToken` with a `SigningKey`
 return an Error. Check such tokens on your server.
 
-The hashing and the encryption come from
-[Monocypher](https://monocypher.org), which is part of the programs that use this
-module.
+## Who wrote the cryptography
+
+Kestrel has no cipher, hash or signature code of its own. Each part comes from a
+library that other projects use too:
+
+| Part | Comes from |
+|---|---|
+| Argon2id and XChaCha20-Poly1305 | [Monocypher](https://monocypher.org) 4.0.3. Cure53 [audited](https://monocypher.org/quality-assurance/audit) version 3 of the library in 2020. |
+| SHA-256 and HMAC, for tokens with a secret | [HACL*](https://github.com/hacl-star/hacl-star), which is proved correct |
+| RSA and P-256 signatures | The operating system |
+| Random bytes | The operating system |
+
+Kestrel's part is the formats around them: it reads the token, the key file and the
+stored password, and checks who signed a token, for whom and until when. Nobody
+outside the project has reviewed that part. Get a security review before you use it
+for money or health data.
