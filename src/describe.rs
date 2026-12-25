@@ -35,6 +35,9 @@ pub struct Snapshot {
     pub path: String,
     /// Whether the proofs of its imports are still being checked.
     pub unproved: bool,
+    /// The check of `text` itself when it does not parse. `module` then holds the types of a
+    /// copy with spaces for the unfinished lines.
+    pub unfinished: Option<ModuleCheck>,
 }
 
 /// A declaration and the file it is written in.
@@ -84,6 +87,11 @@ pub struct ShortSignature {
 }
 
 impl Snapshot {
+    /// What the checker says about the text as it is written.
+    pub fn written(&self) -> &ModuleCheck {
+        self.unfinished.as_ref().unwrap_or(&self.module)
+    }
+
     pub(crate) fn file(&self, name: &str) -> Option<&Parsed> {
         if self.module.parsed.source.name == name {
             return Some(&self.module.parsed);
@@ -1565,6 +1573,7 @@ mod tests {
         assert!(module.checked.is_ok(), "{:?}", module.checked.diagnostics);
         Snapshot {
             unproved: false,
+            unfinished: None,
             text: text.to_owned(),
             module,
             library: BTreeMap::new(),

@@ -166,6 +166,7 @@ fn each_file(
         };
         let snapshot = Snapshot {
             unproved: false,
+            unfinished: None,
             text,
             module,
             library: checks.library(),
@@ -311,6 +312,7 @@ fn rename(
         }
         let snapshot = Snapshot {
             unproved: false,
+            unfinished: None,
             text,
             module,
             library: checks.library(),

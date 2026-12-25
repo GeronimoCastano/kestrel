@@ -6,6 +6,9 @@ bumps the minor number.
 
 ## Unreleased
 
+- Editor: one unfinished line no longer silences the rest of the file. Hover, suggestions, signatures and type
+  hints answer for every other line, also in a file that never parsed, and a proof with an unfinished line shows
+  its goals together with the syntax error.
 - Fixed a wrong result without an error: in `match next { Some(job) => { next = None; run(job) } }`
   the change of `next` also emptied `job`. The same happened in `if let`, `while let` and after
   `let (a, b) := pair`. The names of a pattern now keep their values.

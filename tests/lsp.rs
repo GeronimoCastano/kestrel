@@ -2271,6 +2271,48 @@ fn a_half_typed_file_answers_from_its_last_good_check() {
     assert_eq!(client.finish(), 0);
 }
 
+/// A file with an unfinished line answers for all its other lines, also when it never parsed
+/// before, and publishes only what is wrong with the unfinished line.
+#[test]
+fn an_unfinished_line_leaves_the_rest_of_the_file_its_types() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "unfinished.kes");
+    let text = "function first(words : List[String]) : Int {\n    words.\n}\n\nfunction second(n : Int) : Int {\n    let twice := n * 2\n    let wrong : String := n\n    twice.\n}\n";
+    client.open(&uri, text);
+    let published = client.diagnostics(&uri);
+    let codes = published.iter().map(|d| &d["code"]).collect::<Vec<_>>();
+    assert!(!codes.is_empty(), "{published:?}");
+    assert!(codes.iter().all(|code| *code == "E_NAME"), "{published:?}");
+    let document = json!({"uri": uri});
+    let hover = client.request(
+        2,
+        "textDocument/hover",
+        json!({"textDocument": document, "position": position(text, "twice :=", 1)}),
+    );
+    let value = hover["result"]["contents"]["value"].to_string();
+    assert!(value.contains("twice : Int"), "{hover}");
+    for (id, line) in [(3, "words."), (4, "twice.")] {
+        let found = client.request(
+            id,
+            "textDocument/completion",
+            json!({"textDocument": document, "position": position(text, line, line.len())}),
+        );
+        let wanted = if id == 3 { "List[String]" } else { "Int" };
+        assert_eq!(found["result"]["receiver"], wanted, "{found}");
+    }
+    let hints = client.request(
+        5,
+        "textDocument/inlayHint",
+        json!({"textDocument": document, "range": {
+            "start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0},
+        }}),
+    );
+    assert_eq!(hints["result"][0]["label"], ": Int", "{hints}");
+    assert_eq!(client.finish(), 0);
+}
+
 #[test]
 fn hover_in_a_proof_shows_the_goal_state_after_any_name_hover() {
     let directory = root();
@@ -2377,6 +2419,19 @@ fn kestrel_goals_answers_with_the_fields_of_the_goals_op() {
     assert!(!client.diagnostics(&uri).is_empty());
     let state = ask(&mut client, 4, text, "rfl rfl");
     assert!(state.to_string().contains("E_"), "{state}");
+    // It is not complete either, though the lines before the unfinished one prove it.
+    let text = "theorem same(n : Int) : n = n by {\n    rfl\n    have h := (\n}\n\ntheorem other(n : Int) : n = n by {\n    rfl\n}\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 4}, "contentChanges": [{"text": text}]}),
+    );
+    assert!(!client.diagnostics(&uri).is_empty());
+    let state = ask(&mut client, 5, text, "rfl");
+    assert_eq!(state["complete"], false, "{state}");
+    assert!(state["error"].to_string().contains("E_"), "{state}");
+    let state = ask(&mut client, 6, &text.replacen("rfl", "...", 1), "rfl");
+    assert_eq!(state["theorem"], "other", "{state}");
+    assert_eq!(state["complete"], true, "{state}");
     assert_eq!(client.finish(), 0);
 }
 

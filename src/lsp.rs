@@ -34,6 +34,7 @@ use crate::{
     syntax::{Node, SyntaxKind as K},
     types::{FunctionType, Parameter, Passing, Type},
 };
+mod repair;
 mod scan;
 
 use serde_json::{Map, Value, json};
@@ -426,25 +427,40 @@ fn start_scanner(events: Sender<Event>) -> Result<Sender<scan::Job>, String> {
 /// question, so a panic on one odd buffer costs that buffer its diagnostics and
 /// nothing else.
 fn check(checks: &mut CheckCache, root: &Path, job: &Job) -> Option<Snapshot> {
-    let (module, unproved) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let mut check = |text: &str| {
         // A buffer that is not a file, such as an unsaved one the client named
         // `untitled:`, is still worth checking: only the imports that need a
         // folder to resolve from go missing.
         uri_to_path(&job.uri)
             .and_then(|path| {
                 checks
-                    .draft_text_with(&path, root, job.text.clone(), &job.overlays)
+                    .draft_text_with(&path, root, text.to_owned(), &job.overlays)
                     .ok()
             })
-            .unwrap_or_else(|| (check_source("-", &job.text), false))
-    }))
-    .ok()?;
+            .unwrap_or_else(|| (check_source("-", text), false))
+    };
+    let (module, unproved, unfinished) =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (module, unproved) = check(&job.text);
+            if module.parsed.is_ok() {
+                return (module, unproved, None);
+            }
+            match repair::without_unfinished_lines(&job.text) {
+                Some(copy) => {
+                    let (types, unproved) = check(&copy);
+                    (types, unproved, Some(module))
+                }
+                None => (module, unproved, None),
+            }
+        }))
+        .ok()?;
     Some(Snapshot {
         text: job.text.clone(),
         module,
         library: checks.library(),
         path: file_key(&job.uri),
         unproved,
+        unfinished,
     })
 }
 
@@ -760,7 +776,7 @@ impl Server {
         let diagnostics = snapshot
             .iter()
             .flat_map(|snapshot| {
-                let module = &snapshot.module;
+                let module = snapshot.written();
                 module
                     .checked
                     .diagnostics
@@ -770,7 +786,9 @@ impl Server {
             .collect::<Vec<_>>();
         if let Some(snapshot) = snapshot {
             let snapshot = Arc::new(snapshot);
-            if snapshot.module.parsed.is_ok() {
+            // A whole text knows more than one with lines left out.
+            let whole = |snapshot: &Snapshot| snapshot.written().parsed.is_ok();
+            if whole(&snapshot) || self.parsed.get(&uri).is_none_or(|last| !whole(last)) {
                 self.parsed.insert(uri.clone(), Arc::clone(&snapshot));
             }
             self.snapshots.insert(uri.clone(), snapshot);
@@ -1092,7 +1110,7 @@ impl Server {
                 "The file changed while it was checked. Try again.".into()
             ));
         }
-        if !snapshot.module.parsed.is_ok() {
+        if !snapshot.written().parsed.is_ok() {
             return Ok(Err(
                 "This file does not parse. Fix its syntax before renaming.".into(),
             ));
@@ -1235,6 +1253,7 @@ impl Server {
             let at = describe::mapped_offset(&snapshot.text, &text, offset)?;
             let mut found = snapshot.describe(at)?;
             if !snapshot.unproved
+                && snapshot.unfinished.is_none()
                 && let Some(kept) = promise_text(&snapshot.module.checked, &snapshot.text, &found)
             {
                 if !found.documentation.is_empty() {
@@ -1260,7 +1279,7 @@ impl Server {
         // Inside a proof the goal state at the cursor follows the name's own hover.
         let goal = self
             .checked_at(&uri, &text, offset, output)?
-            .and_then(|(snapshot, at)| goal_markdown(&server::goals_json(&snapshot.module, at)));
+            .and_then(|(snapshot, at)| goal_markdown(&goals(&snapshot, at)));
         let mut parts = vec![];
         let mut hover = json!({});
         if let Some((found, span)) = found {
@@ -1312,7 +1331,7 @@ impl Server {
         };
         Ok(match self.checked_at(&uri, &text, offset, output)? {
             Some((snapshot, at)) => {
-                let mut found = server::goals_json(&snapshot.module, at);
+                let mut found = goals(&snapshot, at);
                 found["unproved"] = json!(snapshot.unproved);
                 found
             }
@@ -1349,7 +1368,7 @@ impl Server {
             .and_then(|params| params.get("context")?.get("diagnostics")?.as_array())
             .cloned()
             .unwrap_or_default();
-        let actions = server::quick_fixes(&snapshot.module, start, end)
+        let actions = server::quick_fixes(snapshot.written(), start, end)
             .into_iter()
             .map(|fix| {
                 let span = lsp_range(&source, fix.span);
@@ -1956,6 +1975,33 @@ fn valid_name(name: &str) -> Result<(), String> {
 
 /// The goal state of a proof as markdown: each open goal in a fenced block, then
 /// the note that says why no goal is open. `None` outside a proof.
+/// The proof state at a position. A proof with an unfinished line has the goals of its other
+/// lines. It is not complete, and the syntax error says why.
+fn goals(snapshot: &Snapshot, at: usize) -> Value {
+    let mut state = server::goals_json(&snapshot.module, at);
+    if state["inTheorem"] != true {
+        return state;
+    }
+    let root = &snapshot.module.parsed.root;
+    let theorem = root
+        .descendants()
+        .into_iter()
+        .find(|node| node.kind == K::Theorem && node.span.start <= at && at <= node.span.end);
+    let syntax = snapshot.unfinished.iter().find_map(|written| {
+        let mut found = written.parsed.diagnostics.iter();
+        found.find(|error| {
+            theorem.is_none_or(|node| {
+                node.span.start <= error.span.start && error.span.start <= node.span.end
+            })
+        })
+    });
+    if let Some(syntax) = syntax {
+        state["error"] = json!(format!("{}: {}", syntax.code, syntax.message));
+        state["complete"] = json!(false);
+    }
+    state
+}
+
 fn goal_markdown(state: &Value) -> Option<String> {
     if state["theorem"].as_str().unwrap_or_default().is_empty() {
         return None;
