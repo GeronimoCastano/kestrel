@@ -573,36 +573,18 @@ impl Runtime {
         let directory =
             TemporaryDirectory::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
         let path = directory.path();
-        let source = [
-            include_str!("platform_runtime.c"),
-            include_str!("runtime.c"),
-            include_str!("blas_runtime.c"),
-            include_str!("bigint_runtime.c"),
-            include_str!("tensor_runtime.c"),
-            include_str!("numerical_runtime.c"),
-            include_str!("probability_runtime.c"),
-            include_str!("unicode_data.c"),
-            include_str!("unicode_runtime.c"),
-            include_str!("sort_runtime.c"),
-            include_str!("system_runtime.c"),
-            include_str!("regex_runtime.c"),
-            include_str!("image_runtime.c"),
-            include_str!("http_runtime.c"),
-            include_str!("live_runtime.c"),
-            &super::http_parser(),
-            include_str!("http_server_runtime.c"),
-            include_str!("sql_runtime.c"),
-            include_str!("redis_runtime.c"),
-        ]
-        .join("\n");
+        let source = super::runtime_source(None, None) + &super::image_runtime(false);
+        let codec = super::image_codec(path)?;
         let (header, body) = runtime_parts(&source, cfg!(windows));
         fs::write(path.join("runtime.h"), format!("#pragma once\n{header}"))
             .map_err(|e| e.to_string())?;
-        fs::write(path.join("runtime.c"), body).map_err(|e| e.to_string())?;
+        let mut flags = clang(false);
+        flags.arg("-DK_SESSION_RUNTIME");
+        let library = super::objects::object("session", &body, flags, path)?;
         let mut runtime = clang(true);
         runtime
-            .arg("-DK_SESSION_RUNTIME")
-            .arg(path.join("runtime.c"))
+            .arg(library)
+            .arg(codec)
             .args(if cfg!(windows) { None } else { Some("-lm") })
             .arg("-o")
             .arg(path.join(dylib("kestrel_runtime")));
@@ -752,7 +734,7 @@ impl Runtime {
                 "so"
             }
         ));
-        fs::write(&source, emit(program, true)?).map_err(|e| e.to_string())?;
+        fs::write(&source, emit(program, super::Target::Session)?).map_err(|e| e.to_string())?;
         let mut command = clang(true);
         command
             .arg(&source)

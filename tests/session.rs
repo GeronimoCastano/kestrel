@@ -1297,3 +1297,27 @@ fn records_and_enums_display_with_the_names_the_user_wrote() {
         "P(x = 1, y = 2)\n[R, G]\nP(x = 5)\n",
     );
 }
+
+/// A session has the whole runtime, because any entry may import any module.
+#[test]
+fn every_library_module_with_its_own_runtime_works_in_a_session() {
+    shows(
+        r#"import std.encoding
+encoding.sha256("hello")
+import std.crypto
+crypto.hashPassword("secret")?.startsWith("$argon2id$")
+import std.datetime
+datetime.zone("Europe/Berlin")?.name
+import std.image
+Image.of(2, 2, 1, Bytes([0, 0, 200, 200])?)?.resize(1, 1)?.pixel(0, 0)
+"e\u{301}a".graphemes().length()
+import std.kesnet
+let x := Variable.fromArray([3.0].toArray(), (1, 1))
+let model := kesnet.Linear(1, 1)
+model.forward(x).sum().backward()
+match model.parameters()[0].grad() { Some(g) => g.toArray().text(), None => "none" }
+:quit
+"#,
+        "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\ntrue\nEurope/Berlin\n[100]\n2\n[3.0]\n",
+    );
+}

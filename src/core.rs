@@ -539,6 +539,7 @@ pub struct Program {
     pub crypto_runtime: bool,
     /// The program imports std.datetime, so its C can read the system's time zones.
     pub zone_runtime: bool,
+    pub image_runtime: bool,
     /// Emit the call trace that a runtime stop prints after its message. Off by default,
     /// so a plain build's C carries no trace code.
     pub trace: bool,
@@ -1181,6 +1182,10 @@ fn lower_inner(
             .modules
             .iter()
             .any(|module| module.parsed.source.name == "std.datetime"),
+        image_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.image"),
     };
     prepare_tail_calls(&mut program, project)?;
     Ok(program)
@@ -14716,8 +14721,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.native_type(&Type::named("std.core.RuntimeError"), node)?;
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
-            // The PNG codec sits behind std.image.rt, whose fixed signatures the
-            // module table declares, and runs in image_runtime.c.
+            // Pictures sit behind std.image.rt, whose fixed signatures the module table
+            // declares, and run in image_runtime.c.
             if name.starts_with("std.image.rt.") {
                 self.native_type(&Type::named("std.core.RuntimeError"), node)?;
                 return self.numerical_call_value(name, values, &selected.signature, result, node);

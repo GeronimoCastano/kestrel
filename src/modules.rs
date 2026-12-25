@@ -2776,7 +2776,7 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             );
             env.names.insert("Bytes".into(), "Bytes".into());
         }
-        // The PNG codec behind std.image: pixel bytes and a shape in, pixels back.
+        // Pictures behind std.image: the bytes of a file or of its pixels and a shape.
         "std.image.rt" => {
             let bytes = || Type::named("Bytes");
             let int = || Type::named("Int");
@@ -2791,6 +2791,23 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             add(
                 "encode",
                 Type::function(vec![bytes(), int(), int(), int()], fallible(bytes())),
+            );
+            add("grey", Type::function(vec![bytes(), int()], bytes()));
+            // The pixels, their width and channels, then the corner and size of the part.
+            add(
+                "crop",
+                Type::function(
+                    vec![bytes(), int(), int(), int(), int(), int(), int()],
+                    bytes(),
+                ),
+            );
+            add(
+                "flip",
+                Type::function(vec![bytes(), int(), int(), Type::named("Bool")], bytes()),
+            );
+            add(
+                "resize",
+                Type::function(vec![bytes(), int(), int(), int(), int(), int()], bytes()),
             );
             env.names.insert("Bytes".into(), "Bytes".into());
         }

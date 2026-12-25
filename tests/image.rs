@@ -1,4 +1,4 @@
-//! std.image: the PNG codec and the pixel operations built on top of it.
+//! std.image: reading PNG and JPEG, writing PNG, and the operations on pixels.
 use kestrel::modules::check_source;
 use std::process::{Command, Output};
 
@@ -65,28 +65,18 @@ const PALETTE_RGB: &str = "89504e470d0a1a0a0000000d49484452000000020000000208030
 // that order, so a wrong predictor shows up in a later row as well.
 const FILTERS: &str = "89504e470d0a1a0a0000000d4948445200000005000000050802000000020db1b20000005b49444154789c015000afff00e7eee7615ef35f30e49b482e15cae701500720ce0b415dfd8c2cd277d0b59b02b224ca70bec9079288ec2ebfc037380393b0ad77364726ca7f41b74daa99040418677da20732922a8ec83aa0c9f43c0b4c252a1050ed5c0000000049454e44ae426082";
 
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
-        }
-    }
-    crc ^ 0xffff_ffff
-}
+// A 24x16 JPEG with 4:2:0 chroma: three squares of red, green and blue over white, black and
+// grey. Its Exif data says that the camera was held on its side.
+const JPEG: &str = "ffd8ffe000104a46494600010100000100010000ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffdb0043001b12141714111b1716171e1c1b2028422b28252528513a3d3042605565645f555d5b6a7899816a7190735b5d85b586909ea3abadab6780bcc9baa6c799a8aba4ffdb0043011c1e1e2823284e2b2b4ea46e5d6ea4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4ffc00011080010001803012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00a357eba0af3bac654afd47897ededd2c5ca2b568af4beb5e44729fffd9";
 
-// Rebuilds the IHDR of a valid PNG with another depth, colour type or interlace,
-// keeping the chunk valid so that only the field under test is refused.
-fn patched(png: &[u8], depth: u8, colour: u8, interlace: u8) -> Vec<u8> {
-    let mut out = png.to_vec();
-    out[24] = depth;
-    out[25] = colour;
-    out[28] = interlace;
-    let crc = crc32(&out[12..29]);
-    out[29..33].copy_from_slice(&crc.to_be_bytes());
-    out
-}
+// 2x1 grey with alpha: 100 opaque, 50 transparent.
+const GREY_ALPHA: &str = "89504e470d0a1a0a0000000d49484452000000020000000108040000005e2bb7010000000d4944415478da6348f96fc4000004f60196654068b80000000049454e44ae426082";
+
+// 2x1 RGB at 16 bits per channel: ffff 0000 8000, 0100 0200 0300.
+const DEEP: &str = "89504e470d0a1a0a0000000d49484452000000020000000110020000002bd0349e000000154944415478da63f8ff9f81a18181918189819901001b0a0285375a7c4d0000000049454e44ae426082";
+
+// 3x3 grey in the seven passes of Adam7: 0, 20, 40 and so on.
+const INTERLACED: &str = "89504e470d0a1a0a0000000d49484452000000030000000308000000010444daf5000000174944415478da636060d060a858c020c2d0c36013900200113f02d15c28c4680000000049454e44ae426082";
 
 const PIXELS: &str = "import std.image\n\
 \n\
@@ -337,39 +327,136 @@ fn a_crop_outside_the_image_is_refused() {
 }
 
 #[test]
-fn a_bad_crc_is_refused_with_its_chunk() {
-    let mut broken = hex(KNOWN);
-    broken[50] ^= 1;
-    let output = stdout(&[("case.png", &broken)], REFUSAL);
-    assert_eq!(output, "png: chunk IDAT has a bad CRC-32\n");
+fn a_shrunk_image_averages_every_pixel() {
+    // Columns of black and white, four to one: a sample of two of them would keep one color.
+    let output = stdout(
+        &[],
+        "import std.image\n\
+         let stripes := Image.of(16, 1, 1, Bytes([if i % 4 == 0 then 255 else 0 for i in 0..16])?)?\n\
+         let small := stripes.resize(4, 1)?\n\
+         print([small.pixel(x, 0).at(0) for x in 0..4])\n\
+         let edge := Image.of(2, 1, 4, Bytes([200, 0, 0, 255, 0, 255, 0, 0])?)?\n\
+         print(edge.resize(1, 1)?.pixel(0, 0))\n\
+         print(edge.resize(3, 1)?.pixel(1, 0))\n",
+    );
+    let lines = output.lines().collect::<Vec<_>>();
+    let shares: Vec<i32> = lines[0]
+        .trim_matches(['[', ']'])
+        .split(", ")
+        .map(|value| value.parse().unwrap())
+        .collect();
+    assert!(
+        shares.iter().all(|value| (40..=90).contains(value)),
+        "{output}"
+    );
+    // Green under the transparent pixel stays out of the red one.
+    assert_eq!(&lines[1..], ["[200, 0, 0, 128]"; 2]);
 }
 
 #[test]
-fn a_truncated_file_is_refused() {
-    let known = hex(KNOWN);
-    let output = stdout(&[("case.png", &known[..known.len() - 20])], REFUSAL);
-    assert_eq!(output, "png: the file ends in the middle of a chunk\n");
+fn a_photo_comes_out_upright() {
+    let output = stdout(
+        &[("photo.jpg", &hex(JPEG))],
+        "import std.image\n\
+         let photo := image.read(\"photo.jpg\")?\n\
+         print(photo.text())\n\
+         for ((x, y) in [(12, 3), (12, 12), (12, 20), (3, 3), (3, 12), (3, 20)]) { print(photo.pixel(x, y)) }\n",
+    );
+    let mut lines = output.lines();
+    assert_eq!(lines.next(), Some("Image(16 x 24, RGB)"));
+    let wanted = [
+        [200, 30, 30],
+        [30, 200, 30],
+        [30, 30, 200],
+        [240, 240, 240],
+        [10, 10, 10],
+        [120, 120, 120],
+    ];
+    for (line, wanted) in lines.zip(wanted) {
+        let found = line.trim_matches(['[', ']']).split(", ");
+        for (found, wanted) in found.zip(wanted) {
+            let found: i32 = found.parse().unwrap();
+            assert!((found - wanted).abs() < 40, "{output}");
+        }
+    }
 }
 
 #[test]
-fn an_interlaced_image_is_refused() {
-    let output = stdout(&[("case.png", &patched(&hex(KNOWN), 8, 2, 1))], REFUSAL);
+fn the_bytes_say_which_format_a_file_has() {
+    let output = stdout(
+        &[
+            // The name plays no part.
+            ("a.png", &hex(JPEG)),
+            ("b", &hex(GREY_ALPHA)),
+            ("c", &hex(DEEP)),
+            ("d", &hex(INTERLACED)),
+            ("e", b"RIFF\x10\0\0\0WEBPVP8 "),
+        ],
+        "import std.image\n\
+         function show(path : String) : void with Effects =\n\
+             match image.read(path) {\n\
+                 Error(e) => print(e.message()),\n\
+                 p => if p.width() > 9 { print(p.text(), p.width() * p.height()) } else { print(p.text(), [p.pixel(x, y) for y in 0..p.height() for x in 0..p.width()]) },\n\
+             }\n\
+         for (path in [\"a.png\", \"b\", \"c\", \"d\", \"e\"]) { show(path) }\n",
+    );
     assert_eq!(
         output,
-        "png: an interlaced image (Adam7) is not supported\n"
+        "Image(16 x 24, RGB) 384\n\
+         Image(2 x 1, RGBA) [[100, 100, 100, 255], [50, 50, 50, 0]]\n\
+         Image(2 x 1, RGB) [[255, 0, 128], [1, 2, 3]]\n\
+         Image(3 x 3, Grey) [[0], [20], [40], [60], [80], [100], [120], [140], [160]]\n\
+         the data is not a PNG or JPEG image\n"
     );
 }
 
 #[test]
-fn a_sixteen_bit_image_is_refused() {
-    let output = stdout(&[("case.png", &patched(&hex(KNOWN), 16, 2, 0))], REFUSAL);
-    assert_eq!(output, "png: a bit depth of 16 is not supported\n");
+fn read_png_refuses_the_other_formats() {
+    let output = stdout(&[("case.png", &hex(JPEG))], REFUSAL);
+    assert_eq!(output, "the data is not a PNG image\n");
 }
 
 #[test]
-fn an_unsupported_colour_type_is_refused() {
-    let output = stdout(&[("case.png", &patched(&hex(KNOWN), 8, 4, 0))], REFUSAL);
-    assert_eq!(output, "png: colour type 4 is not supported\n");
+fn a_damaged_file_is_refused() {
+    let mut broken = hex(KNOWN);
+    broken[50] ^= 1;
+    let output = stdout(&[("case.png", &broken)], REFUSAL);
+    assert_eq!(output, "PNG: the file is damaged (zlib: bad checksum)\n");
+    for (file, name) in [(KNOWN, "PNG"), (JPEG, "JPEG")] {
+        let whole = hex(file);
+        let output = stdout(
+            &[("case", &whole[..whole.len() - 30])],
+            &REFUSAL
+                .replace("readPng", "read")
+                .replace("case.png", "case"),
+        );
+        assert_eq!(output, format!("{name}: the file is cut short\n"));
+    }
+}
+
+/// The C that `--emit-c` writes stands alone, with the decoder in it.
+#[test]
+fn the_written_c_has_the_decoder() {
+    let dir = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    std::fs::write(dir.path().join("photo.jpg"), hex(JPEG)).unwrap();
+    std::fs::write(
+        dir.path().join("main.kes"),
+        "import std.image\nprint(image.read(\"photo.jpg\")?.text())\n",
+    )
+    .unwrap();
+    let run = |command: &mut Command| {
+        let output = command.current_dir(dir.path()).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["build", "main.kes", "--emit-c", "main.c"]));
+    let text = std::fs::read_to_string(dir.path().join("main.c")).unwrap();
+    assert!(text.contains("k_wuffs_jpeg__decoder__decode_frame"));
 }
 
 #[test]

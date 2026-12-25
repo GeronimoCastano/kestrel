@@ -6,6 +6,15 @@ bumps the minor number.
 
 ## Unreleased
 
+- `std.image` reads JPEG: `image.read(path)` and `image.parse(bytes)` take PNG and JPEG files, and a phone's photo
+  comes out upright. PNG files may now be interlaced, have 16 bits per channel or grey with alpha.
+  Google's Wuffs, whose language rules out memory errors, replaces our own PNG decoder. The messages for a damaged
+  PNG file changed with it.
+- `Image.resize` averages every pixel when it shrinks a picture. Before, it read four of them, so a small copy of
+  a photo looked jagged. Results for smaller sizes change, and a 12-megapixel photo takes 63 ms instead of 6.
+  On that photo `flipHorizontal` takes 40 ms instead of 3 s, and `grayscale` 8 ms instead of 400.
+- Fixed `std.crypto`, `std.encoding.sha256`, `std.datetime.zone` and gradients in a session and in Jupyter: they
+  stopped with errors from the C compiler. A session also starts in half a second instead of 2.6, after the first time.
 - `json.schema(snakeCase = true)` describes a type with the names that `json.encode(value, snakeCase = true)`
   writes, for a service that expects `max_tokens`.
 - Editor: one unfinished line no longer silences the rest of the file. Hover, suggestions, signatures and type

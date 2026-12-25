@@ -1,17 +1,17 @@
 # std.image
 
-PNG images as 8-bit pixels, with the operations a first vision pipeline needs:
-decode, encode, resize, crop, flips, greyscale and tensors.
+PNG and JPEG pictures as 8-bit pixels, with the operations a first vision
+pipeline needs: read, write, resize, crop, flips, greyscale and tensors.
 
 ```kestrel
 import std.image
 
-let picture := image.readPng("logo.png")?
-print(picture.text())                  // Image(640 x 480, RGB)
-print(picture.pixel(0, 0))             // [255, 0, 0]
+let photo := image.read("beach.jpg")?
+print(photo.text())                  // Image(4032 x 3024, RGB)
+print(photo.pixel(0, 0))             // [203, 224, 241]
 
-let grey := picture.grayscale()
-image.writePng(grey, "logo-grey.png")?
+let small := photo.resize(400, 300)?
+image.writePng(small, "beach-small.png")?
 ```
 
 A pixel holds one byte per channel, from 0 to 255. The pixels are stored row by
@@ -20,38 +20,51 @@ image has 1 channel (grey), 3 (RGB) or 4 (RGBA).
 
 ## Reading and writing
 
-### `readPng(path : String) : Image or Error with Effects`
+### `read(path : String) : Image or Error with Effects`
 
-The image the file holds.
+The image that a PNG or JPEG file holds. The bytes say which format it is,
+so the name of the file plays no part.
 
 | Argument | Meaning |
 |---|---|
-| `path : String` | The PNG file to read. |
+| `path : String` | The file to read. |
 
 ```kestrel
-match image.readPng("photo.png") {
-    picture => print(picture.text()),
+match image.read("photo.jpg") {
     RuntimeError.Io(message) => print(message),
     RuntimeError.Parse(message) => print(message),
-    _ => print("other error"),
+    Error(e) => print(e.message()),
+    picture => print(picture.text()),
 }
 ```
 
-A missing or unreadable file is `RuntimeError.Io`. A file the codec refuses is
-`RuntimeError.Parse`, and the message names what was found.
+A missing or unreadable file is `RuntimeError.Io`. A file that is no such image
+is `RuntimeError.Parse`, and the message says what is wrong.
 
-### `parsePng(bytes : Bytes) : Image or Error`
+A phone stores a photo the way its sensor saw it and notes how it was held. `read`
+follows that note, so the picture is upright.
 
-The image the bytes describe, without touching the file system.
+### `parse(bytes : Bytes) : Image or Error`
+
+The image the bytes describe, without touching the file system, for a download
+or an upload.
 
 | Argument | Meaning |
 |---|---|
-| `bytes : Bytes` | The complete contents of a PNG file. |
+| `bytes : Bytes` | The complete contents of a PNG or JPEG file. |
 
 ```kestrel
-let data := fs.readBytes("photo.png")?
-let picture := image.parsePng(data)?
+let data := fs.readBytes("photo.jpg")?
+let picture := image.parse(data)?
 ```
+
+### `readPng(path : String) : Image or Error with Effects`
+
+Like `read`, for a program that takes PNG files and no other format.
+
+### `parsePng(bytes : Bytes) : Image or Error`
+
+Like `parse`, for PNG data and no other format.
 
 ### `writePng(image : Image, path : String) : void or Error with Effects`
 
@@ -82,25 +95,23 @@ print(png.length())
 The encoder writes 8-bit grey, RGB or RGBA with filter None, so the output is
 larger than a photo editor's file but every PNG reader accepts it.
 
-### What the codec reads
+### What a file may hold
 
-The decoder reads 8-bit PNGs with colour type 0 (grey), 2 (RGB), 3 (palette,
-with `PLTE` and `tRNS`) and 6 (RGBA). It checks the CRC-32 of every chunk and
-the Adler-32 of the compressed stream.
-
-Every refusal is an error that names what it found:
-
-| What the file holds | The message |
+| Format | What is read |
 |---|---|
-| Interlaced (Adam7) | `png: an interlaced image (Adam7) is not supported` |
-| A bit depth other than 8, such as 16 | `png: a bit depth of 16 is not supported` |
-| Colour type 4 (grey and alpha), or any type other than 0, 2, 3 and 6 | `png: colour type 4 is not supported` |
-| A chunk whose CRC-32 does not match | `png: chunk IDAT has a bad CRC-32` |
-| A file that ends inside a chunk | `png: the file ends in the middle of a chunk` |
-| A compressed stream that is short or long | `png: the image data is shorter than the header says` |
-| A `tRNS` chunk on grey, RGB or RGBA | `png: a tRNS chunk on a grey, RGB or RGBA image is not supported` |
-| A palette index past the palette | `png: a palette index is outside the palette` |
-| Data after `IEND` | `png: the file has data after the IEND chunk` |
+| PNG | Every color type and bit depth, interlaced or not. 16-bit channels keep their upper 8 bits. |
+| JPEG | Baseline and progressive, in grey, color and CMYK. |
+
+A grey file gives one channel, a file with transparency four, and every other
+file three. The data may come from anywhere: [Wuffs](https://github.com/google/wuffs)
+reads it, a library in a language that rules out reads and writes outside a buffer.
+
+| What is wrong with the file | The message |
+|---|---|
+| It is something else, such as a WebP image | `the data is not a PNG or JPEG image` |
+| It ends too early | `JPEG: the file is cut short` |
+| Its contents contradict each other | `PNG: the file is damaged (zlib: bad checksum)` |
+| It claims more than 268 million pixels | `PNG: the image has 60000 x 60000 pixels, and 1 to 268 million are supported` |
 
 ## The Image type
 
@@ -121,8 +132,8 @@ let white := Image.of(2, 2, 3, Bytes([255, 255, 255, 255, 255, 255, 255, 255, 25
 print(white.text())    // Image(2 x 2, RGB)
 ```
 
-`Image(...)` itself is private: `readPng`, `parsePng` and `Image.of` are the
-three ways an image comes into being.
+`Image(...)` itself is private. An image comes from a file, from `Image.of` or from
+a tensor.
 
 | Method | Returns | Meaning |
 |---|---|---|
@@ -179,7 +190,7 @@ print(picture.grayscale().text())   // Image(640 x 480, Grey)
 
 ### `resize(width : Int, height : Int) : Image or Error`
 
-Bilinear resampling to the given size.
+The image at another size, with linear resampling.
 
 | Argument | Meaning |
 |---|---|
@@ -191,9 +202,10 @@ let small := picture.resize(320, 240)?
 print(small.text())       // Image(320 x 240, RGB)
 ```
 
-A destination pixel samples at its own centre. The edges clamp, so enlarging
-repeats the border while the corners stay exact, and shrinking averages what
-falls between the source pixels. A zero or negative size is an error.
+A larger image blends the neighbors of each new pixel. A smaller one averages every
+pixel that the new one stands for, so a photo at thumbnail size stays smooth. The
+color under a transparent pixel does not show in its neighbors. The result matches
+`BILINEAR` of Pillow, up to rounding. A zero or negative size is an error.
 
 ### `crop(x : Int, y : Int, width : Int, height : Int) : Image or Error`
 
@@ -229,9 +241,9 @@ let upsideDown := picture.flipVertical()
 
 ## Notes
 
-- The codec is a C11 decoder and encoder inside the compiler; the module above
-  it is Kestrel. A program needs no library, no image package and no network.
-- `readPng` and `writePng` are the only functions here with `Effects`. Every
-  other operation works on the pixels in memory.
+- A program needs no library, no image package and no network. The first build with
+  `std.image` compiles the decoder, which takes a few seconds, and later builds reuse it.
+- The functions that name a file are the only ones here with `Effects`. Every other
+  operation works on the pixels in memory.
 - Images are immutable. Each operation returns a new image and leaves its input
   alone.

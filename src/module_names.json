@@ -38,7 +38,7 @@
 "std.binary": ["BinaryReader","BinaryWriter"],
 "std.graph": ["Digraph","Graph","PlanTree","SearchResult","aStar","andOr","breadthFirst","connectedComponents","depthFirst","dijkstra","greedyBestFirst","hasCycle","shortestPath","stronglyConnected","topologicalSort","weightedAStar"],
 "std.tokenizer": ["Tokenizer"],
-"std.image": ["Image","encodePng","parsePng","readPng","writePng"],
+"std.image": ["Image","encodePng","parse","parsePng","read","readPng","writePng"],
 "std.str.text": ["TfIdf","tfidf","wordNgrams","words"],
 "std.numeric.ode": ["OdeError","Solution","SystemSolution","solve","solveAdaptive","system","until"],
 "std.kesdas.sql": ["SqlError","run"],

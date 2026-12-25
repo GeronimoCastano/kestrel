@@ -15039,6 +15039,26 @@
       "documentation": ""
     },
     {
+      "name": "parse",
+      "signature": "std.image.parse(bytes : Bytes) : Image or Error",
+      "parameters": [
+        "bytes : Bytes"
+      ],
+      "module": "std.image",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "read",
+      "signature": "std.image.read(path : String) : Image or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "module": "std.image",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "parsePng",
       "signature": "std.image.parsePng(bytes : Bytes) : Image or Error",
       "parameters": [
@@ -19137,7 +19157,9 @@
       "names": [
         "Image",
         "encodePng",
+        "parse",
         "parsePng",
+        "read",
         "readPng",
         "writePng"
       ]

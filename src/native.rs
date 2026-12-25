@@ -13,6 +13,8 @@ mod dead;
 mod maps;
 #[path = "native_moves.rs"]
 mod moves;
+#[path = "native_objects.rs"]
+mod objects;
 #[path = "native_python.rs"]
 mod python;
 #[path = "native_resources.rs"]
@@ -2729,7 +2731,7 @@ fn prototype(function: &Function, index: usize) -> String {
 }
 
 pub fn emit_c(program: &Program) -> Result<String, String> {
-    emit(program, false)
+    emit(program, Target::Alone)
 }
 
 /// picohttpparser as one piece of C, for the server in std.http. Its functions get names of
@@ -2767,7 +2769,88 @@ pub(crate) const PYTHON_HEADER: &str = "\
 #include <Python.h>
 ";
 
-fn emit(program: &Program, session: bool) -> Result<String, String> {
+/// What the emitted C stands with.
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    /// Nothing: the file has the whole runtime.
+    Alone,
+    /// The objects that `build_at` links to it.
+    Linked,
+    /// The runtime library of a session.
+    Session,
+}
+
+/// The C runtime. A program has the parts that it uses. A session has every part, as a later
+/// entry may import any module, and brings its own Python and no traces.
+fn runtime_source(program: Option<&Program>, trace: Option<&trace::Analysis>) -> String {
+    let uses = |part: fn(&Program) -> bool| program.is_none_or(part);
+    let mut output = String::new();
+    for part in [
+        include_str!("platform_runtime.c"),
+        include_str!("runtime.c"),
+        include_str!("blas_runtime.c"),
+        include_str!("bigint_runtime.c"),
+        include_str!("tensor_runtime.c"),
+        include_str!("autograd_runtime.c"),
+        include_str!("numerical_runtime.c"),
+        include_str!("probability_runtime.c"),
+    ] {
+        output.push_str(part);
+    }
+    if program.is_some_and(|program| !program.python_sites.is_empty()) {
+        output.push_str(include_str!("python_runtime.c"));
+    }
+    for part in [
+        include_str!("unicode_data.c"),
+        include_str!("unicode_runtime.c"),
+        include_str!("grapheme_data.c"),
+        include_str!("grapheme_runtime.c"),
+        include_str!("sort_runtime.c"),
+        include_str!("system_runtime.c"),
+    ] {
+        output.push_str(part);
+    }
+    if let Some(analysis) = trace {
+        // A threaded program keeps one frame list per thread.
+        if analysis.threads {
+            output.push_str("#define K_TRACE_THREADS\n");
+        }
+        output.push_str(include_str!("trace_runtime.c"));
+    }
+    output.push_str(include_str!("regex_runtime.c"));
+    // Only a program that imports std.http carries the transfer, so the others have
+    // no reference to libcurl or WinHTTP.
+    if uses(|program| program.http_runtime) {
+        output.push_str(include_str!("http_runtime.c"));
+        output.push_str(include_str!("live_runtime.c"));
+        output.push_str(&http_parser());
+        output.push_str(include_str!("http_server_runtime.c"));
+    }
+    if uses(|program| program.sql_runtime) {
+        if program.is_some_and(|p| p.c_libraries.iter().any(|name| name == "sqlite3")) {
+            output.push_str("#define K_SQLITE_LINKED\n");
+        }
+        output.push_str(include_str!("sql_runtime.c"));
+    }
+    if uses(|program| program.redis_runtime) {
+        output.push_str(include_str!("redis_runtime.c"));
+    }
+    if uses(|program| program.hash_runtime) {
+        output.push_str(&hacl());
+        output.push_str(include_str!("hash_runtime.c"));
+    }
+    if uses(|program| program.crypto_runtime) {
+        output.push_str(&monocypher());
+        output.push_str(include_str!("crypto_runtime.c"));
+    }
+    if uses(|program| program.zone_runtime) {
+        output.push_str(include_str!("zone_runtime.c"));
+    }
+    output
+}
+
+fn emit(program: &Program, target: Target) -> Result<String, String> {
+    let session = target == Target::Session;
     let trace = (program.trace && !session).then(|| trace::Analysis::new(program));
     let python = !program.python_sites.is_empty();
     let mut output = if python {
@@ -2781,59 +2864,9 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
             output.push_str("#include \"kestrel_python.h\"\n");
         }
     } else {
-        output.push_str(include_str!("platform_runtime.c"));
-        output.push_str(include_str!("runtime.c"));
-        output.push_str(include_str!("blas_runtime.c"));
-        output.push_str(include_str!("bigint_runtime.c"));
-        output.push_str(include_str!("tensor_runtime.c"));
-        output.push_str(include_str!("autograd_runtime.c"));
-        output.push_str(include_str!("numerical_runtime.c"));
-        output.push_str(include_str!("probability_runtime.c"));
-        if python {
-            output.push_str(include_str!("python_runtime.c"));
-        }
-        output.push_str(include_str!("unicode_data.c"));
-        output.push_str(include_str!("unicode_runtime.c"));
-        output.push_str(include_str!("grapheme_data.c"));
-        output.push_str(include_str!("grapheme_runtime.c"));
-        output.push_str(include_str!("sort_runtime.c"));
-        output.push_str(include_str!("system_runtime.c"));
-        if let Some(analysis) = &trace {
-            // A threaded program keeps one frame list per thread.
-            if analysis.threads {
-                output.push_str("#define K_TRACE_THREADS\n");
-            }
-            output.push_str(include_str!("trace_runtime.c"));
-        }
-        output.push_str(include_str!("regex_runtime.c"));
-        output.push_str(include_str!("image_runtime.c"));
-        // Only a program that imports std.http carries the transfer, so the others have
-        // no reference to libcurl or WinHTTP.
-        if program.http_runtime {
-            output.push_str(include_str!("http_runtime.c"));
-            output.push_str(include_str!("live_runtime.c"));
-            output.push_str(&http_parser());
-            output.push_str(include_str!("http_server_runtime.c"));
-        }
-        if program.sql_runtime {
-            if program.c_libraries.iter().any(|name| name == "sqlite3") {
-                output.push_str("#define K_SQLITE_LINKED\n");
-            }
-            output.push_str(include_str!("sql_runtime.c"));
-        }
-        if program.redis_runtime {
-            output.push_str(include_str!("redis_runtime.c"));
-        }
-        if program.hash_runtime {
-            output.push_str(&hacl());
-            output.push_str(include_str!("hash_runtime.c"));
-        }
-        if program.crypto_runtime {
-            output.push_str(&monocypher());
-            output.push_str(include_str!("crypto_runtime.c"));
-        }
-        if program.zone_runtime {
-            output.push_str(include_str!("zone_runtime.c"));
+        output.push_str(&runtime_source(Some(program), trace.as_ref()));
+        if program.image_runtime {
+            output.push_str(&image_runtime(target == Target::Alone));
         }
     }
     for header in &program.c_headers {
@@ -3906,7 +3939,7 @@ pub fn build_quickly(program: &Program, destination: &Path) -> Result<(), String
 
 fn build_at(program: &Program, destination: &Path, flags: &[&str]) -> Result<(), String> {
     let destination = &executable_path(destination);
-    let source = emit_c(program)?;
+    let source = emit(program, Target::Linked)?;
     let parent = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -3926,6 +3959,9 @@ fn build_at(program: &Program, destination: &Path, flags: &[&str]) -> Result<(),
         let object = temp.path.join(format!("source{index}.o"));
         compile_source(source, &includes, flags[0], &object)?;
         objects.push(object);
+    }
+    if program.image_runtime {
+        objects.push(image_codec(&temp.path)?);
     }
     let output = clang_command()
         .args(thread_flags())

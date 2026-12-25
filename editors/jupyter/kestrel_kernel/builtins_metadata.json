@@ -684,7 +684,9 @@
       "names": [
         "Image",
         "encodePng",
+        "parse",
         "parsePng",
+        "read",
         "readPng",
         "writePng"
       ]
@@ -3359,6 +3361,24 @@
       "signature": "std.image.encodePng(image : Image) : Bytes or Error",
       "parameters": [
         "image : Image"
+      ],
+      "documentation": "",
+      "module": "std.image"
+    },
+    {
+      "name": "parse",
+      "signature": "std.image.parse(bytes : Bytes) : Image or Error",
+      "parameters": [
+        "bytes : Bytes"
+      ],
+      "documentation": "",
+      "module": "std.image"
+    },
+    {
+      "name": "read",
+      "signature": "std.image.read(path : String) : Image or Error with Effects",
+      "parameters": [
+        "path : String"
       ],
       "documentation": "",
       "module": "std.image"
