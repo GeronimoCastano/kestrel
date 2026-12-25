@@ -230,6 +230,8 @@ optimizer.step()
 | `kesnet.linear` | `std.kesnet.linear(x : Variable, weight : Variable, bias : Option[Variable]) : Variable` | A linear transform of a variable. |
 | `kesnet.mseLoss` | `std.kesnet.mseLoss(prediction : Variable, target : Variable) : Variable` | Mean squared error as a loss value. |
 | `kesnet.l1Loss` | `std.kesnet.l1Loss(prediction : Variable, target : Variable) : Variable` | Mean absolute error as a loss value. |
+| `kesnet.causalMask` | `std.kesnet.causalMask(steps : Int) : Variable` | A mask that hides later steps, shaped `(steps, steps)`. |
+| `kesnet.paddingMask` | `std.kesnet.paddingMask(lengths : List[Int], steps : Int) : Variable` | A mask that hides the filler behind short sequences, shaped `(batch, 1, 1, steps)`. |
 | `kesnet.crossEntropy` | `std.kesnet.crossEntropy(logits : Variable, target : Variable) : Variable` | Softmax then negative log-likelihood. |
 | `kesnet.nllLoss` | `std.kesnet.nllLoss(logProbabilities : Variable, target : Variable) : Variable` | Negative log-likelihood of normalised logits. |
 | `kesnet.binaryCrossEntropy` | `std.kesnet.binaryCrossEntropy(logits : Variable, target : Variable) : Variable` | Binary cross-entropy from logits. |
@@ -305,12 +307,14 @@ optimizer.step()
 | Member | Signature | What it does |
 |---|---|---|
 | `kesnet.MultiheadAttention.forward` | `MultiheadAttention.forward(x : Variable) : Variable` | The forward pass of the module. |
+| `kesnet.MultiheadAttention.attend` | `MultiheadAttention.attend(x : Variable, mask : Option[Variable] = None) : Variable` | The forward pass with a mask that is added to the attention scores. |
 
 ### TransformerEncoderLayer
 
 | Member | Signature | What it does |
 |---|---|---|
 | `kesnet.TransformerEncoderLayer.forward` | `TransformerEncoderLayer.forward(x : Variable) : Variable` | The forward pass of the module. |
+| `kesnet.TransformerEncoderLayer.attend` | `TransformerEncoderLayer.attend(x : Variable, mask : Option[Variable] = None) : Variable` | The forward pass with a mask that is added to the attention scores. |
 
 ### TransformerEncoder
 

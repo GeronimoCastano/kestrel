@@ -127,6 +127,7 @@
         "accuracy",
         "binaryCrossEntropy",
         "cat",
+        "causalMask",
         "crossEntropy",
         "gelu",
         "kaimingUniform",
@@ -140,6 +141,7 @@
         "nllLoss",
         "normalInit",
         "onesInit",
+        "paddingMask",
         "relu",
         "saveParameters",
         "sigmoid",
@@ -2886,6 +2888,25 @@
       ],
       "documentation": "",
       "module": "std.ml"
+    },
+    {
+      "name": "causalMask",
+      "signature": "std.kesnet.causalMask(steps : Int) : Variable",
+      "parameters": [
+        "steps : Int"
+      ],
+      "documentation": "A mask for `attend` in which every step sees itself and the steps before it, shaped `(steps, steps)`.",
+      "module": "std.kesnet"
+    },
+    {
+      "name": "paddingMask",
+      "signature": "std.kesnet.paddingMask(lengths : List[Int], steps : Int) : Variable",
+      "parameters": [
+        "lengths : List[Int]",
+        "steps : Int"
+      ],
+      "documentation": "A mask for `attend` that hides the filler behind the end of each sequence, shaped `(batch, 1, 1, steps)`. `lengths` holds the real length of every sequence, at least 1.",
+      "module": "std.kesnet"
     },
     {
       "name": "version",
@@ -19903,6 +19924,17 @@
         ],
         "documentation": "Member of MultiheadAttention.",
         "module": "std.kesnet"
+      },
+      {
+        "name": "attend",
+        "receiver": "MultiheadAttention",
+        "signature": "MultiheadAttention.attend(x : Variable, mask : Option[Variable] = None) : Variable",
+        "parameters": [
+          "x : Variable",
+          "mask : Option[Variable] = None"
+        ],
+        "documentation": "`forward` with a mask that is added to the scores: 0 where a step may look, minus infinity where it may not. It broadcasts to `(batch, heads, steps, steps)`.",
+        "module": "std.kesnet"
       }
     ],
     "TransformerEncoderLayer": [
@@ -19914,6 +19946,17 @@
           "x : Variable"
         ],
         "documentation": "Member of TransformerEncoderLayer.",
+        "module": "std.kesnet"
+      },
+      {
+        "name": "attend",
+        "receiver": "TransformerEncoderLayer",
+        "signature": "TransformerEncoderLayer.attend(x : Variable, mask : Option[Variable] = None) : Variable",
+        "parameters": [
+          "x : Variable",
+          "mask : Option[Variable] = None"
+        ],
+        "documentation": "`forward` with a mask for the attention.",
         "module": "std.kesnet"
       }
     ],

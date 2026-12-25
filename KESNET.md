@@ -162,8 +162,8 @@ unless noted.
 | `GroupNorm` | `GroupNorm(groups, channels, eps = 1e-5, affine = true)` | normalizes each channel group over its spatial positions |
 | `Embedding` | `Embedding(rows, dimension)` | `forward(indices)` expects integer-valued `Variable`s |
 | `Dropout` | `Dropout(p = 0.5)` | uses the global training flag; scales by `1/(1-p)` |
-| `MultiheadAttention` | `MultiheadAttention(embedDim, heads, bias = true)` | self-attention only, no mask |
-| `TransformerEncoderLayer` | `(embedDim, heads, feedforwardDim = 4*embedDim, dropout = 0.1)` | pre-norm, batch-first `(batch, time, features)` |
+| `MultiheadAttention` | `MultiheadAttention(embedDim, heads, bias = true, causal = false)` | self-attention; [masks](#attention-masks) |
+| `TransformerEncoderLayer` | `(embedDim, heads, feedforwardDim = 4*embedDim, dropout = 0.1, causal = false)` | pre-norm, batch-first `(batch, time, features)` |
 | `TransformerEncoder` | `TransformerEncoder(layers)` | a stack of encoder layers |
 | `LSTM`, `GRU`, `RNN` | `(inputSize, hiddenSize, bias = true)` | one layer, sequence-first `(steps, batch, features)` |
 | `LSTMCell`, `GRUCell`, `RNNCell` | `(inputSize, hiddenSize, bias = true)` | single-step `step(...)` |
@@ -172,6 +172,25 @@ unless noted.
 | `ModuleList` | `ModuleList(layers)` | same run order, for explicit use |
 | `Identity`, `Flatten` | `Identity()`, `Flatten(startDim = 1)` | |
 | Activations | `ReLU`, `LeakyReLU(slope = 0.01)`, `ELU(alpha = 1.0)`, `GELU`, `SiLU`, `Sigmoid`, `Tanh`, `Softmax(axis = -1)`, `LogSoftmax(axis = -1)` | |
+
+### Attention masks
+
+A model that writes text must not see the words that it should predict. `causal = true` hides them: every step
+sees itself and the steps before it. A stack of `TransformerEncoderLayer(width, heads, causal = true)` between an
+`Embedding` and a `Linear` is a small GPT, as in [`kesnetgpt.kes`](testdata/language/kesnetgpt.kes).
+
+Sentences of different lengths share a batch when you fill the short ones up. `paddingMask(lengths, steps)`
+hides that filler from the attention:
+
+```kestrel
+let layer := TransformerEncoderLayer(8, 2)
+let x := Variable.randn((2, 5, 8))
+let y := layer.attend(x, Some(paddingMask([5, 3], 5)))
+```
+
+`attend(x, mask)` exists on `MultiheadAttention` and `TransformerEncoderLayer`. A mask of your own holds 0 where a
+step may look and minus infinity where it may not, and broadcasts to `(batch, heads, steps, steps)`.
+`causalMask(steps)` gives the mask that `causal = true` uses.
 
 Functional equivalents live in `std.kesnet`: `relu`, `sigmoid`, `tanh`, `gelu`,
 `silu`, `softmax`, `logSoftmax`, `linear`, `mseLoss`, `l1Loss`, `crossEntropy`,
@@ -335,7 +354,7 @@ precision autocast.
 
 Not implemented: higher-order gradients (`create_graph`), in-place autograd with
 version checks beyond leaf updates, sparse tensors, FFTs, `ConvTranspose2d`,
-`Conv1d`, multi-layer or bidirectional RNNs, attention masks,
+`Conv1d`, multi-layer or bidirectional RNNs,
 `DataLoader` worker processes, distributed training, a JIT, and quantization.
 
 `@` handles rank 1 and 2 only; `bmm` handles rank 3. Batched matrix products for
@@ -349,6 +368,8 @@ arbitrary leading dimensions are written by reshaping to rank 3.
   with cross entropy.
 - [`examples/kesnettransformer.kes`](testdata/language/kesnettransformer.kes) — a
   transformer encoder trained on a tiny sequence task.
+- [`examples/kesnetgpt.kes`](testdata/language/kesnetgpt.kes) — a small language model that learns a sentence
+  and writes it.
 - [`examples/kesnetrnn.kes`](testdata/language/kesnetrnn.kes) — an LSTM sequence
   regressor.
 - [`examples/kesnetdata.kes`](testdata/language/kesnetdata.kes) — a `kesdas` DataFrame,

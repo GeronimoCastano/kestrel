@@ -576,6 +576,17 @@ static KString k_ad_text(KVariable value, KLocation loc) {
     return k_tensor_text(&view, loc);
 }
 
+/* print, f"{x}" and the text of a list, an Option or a record that holds one. */
+static KString k_text_variable(KVariable value) {
+    return k_ad_text(value, (KLocation){"print", 0, 0, ""});
+}
+
+static void k_print_variable(KVariable value) {
+    KString text = k_text_variable(value);
+    k_print_string(text);
+    k_string_drop(&text);
+}
+
 static KString k_ad_debug(KVariable value, KLocation loc) {
     if (!value.node) return K_TEXT("Variable[empty]");
     KString text = k_ad_tensor_text_node(value.node, loc);

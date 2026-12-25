@@ -65,7 +65,7 @@ This is the guide. The [reference](kesnet-api.md) lists every member of `std.kes
 | Convolution | `Conv2d`, `MaxPool2d`, `AvgPool2d`, `AdaptiveAvgPool2d` |
 | Normalisation | `BatchNorm1d`, `BatchNorm2d`, `LayerNorm`, `GroupNorm` |
 | Sequence | `Sequential`, `ModuleList` |
-| Attention | `Embedding`, `MultiheadAttention`, `TransformerEncoderLayer`, `TransformerEncoder` |
+| Attention | `Embedding`, `MultiheadAttention`, `TransformerEncoderLayer`, `TransformerEncoder`; `causal = true`, `causalMask` and `paddingMask` hide steps |
 | Recurrent | `RNNCell`, `RNN`, `LSTMCell`, `LSTM`, `GRUCell`, `GRU` |
 
 Every layer is a `Module`, so it can go into `Sequential`.

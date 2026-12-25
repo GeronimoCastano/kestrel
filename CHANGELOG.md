@@ -15,6 +15,10 @@ bumps the minor number.
   On that photo `flipHorizontal` takes 40 ms instead of 3 s, and `grayscale` 8 ms instead of 400.
 - Fixed `std.crypto`, `std.encoding.sha256`, `std.datetime.zone` and gradients in a session and in Jupyter: they
   stopped with errors from the C compiler. A session also starts in half a second instead of 2.6, after the first time.
+- Attention masks in `std.kesnet`: `causal = true` on `MultiheadAttention` and `TransformerEncoderLayer` hides later
+  steps, so you can train a small GPT, and `attend(x, Some(paddingMask(lengths, steps)))` puts sentences of
+  different lengths in one batch.
+- Fixed: `print(x)` and `f"{x}"` with a `Variable` stopped with an error from the C compiler. They show its values.
 - `json.schema(snakeCase = true)` describes a type with the names that `json.encode(value, snakeCase = true)`
   writes, for a service that expects `max_tokens`.
 - Editor: one unfinished line no longer silences the rest of the file. Hover, suggestions, signatures and type

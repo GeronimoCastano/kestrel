@@ -639,6 +639,25 @@ public class Embedding extends Module {
 
 // ------------------------------------------------------------------ attention and transformers
 
+/// A mask for `attend` in which every step sees itself and the steps before it, shaped
+/// `(steps, steps)`.
+public function causalMask(steps : Int) : Variable {
+    let hidden := -1.0 / 0.0
+    let values := [if column <= row then 0.0 else hidden for row in 0..steps for column in 0..steps]
+    Variable.fromArray(values.toArray(), (steps, steps))
+}
+
+/// A mask for `attend` that hides the filler behind the end of each sequence, shaped
+/// `(batch, 1, 1, steps)`. `lengths` holds the real length of every sequence, at least 1.
+public function paddingMask(lengths : List[Int], steps : Int) : Variable {
+    let hidden := -1.0 / 0.0
+    let values :=
+        [if step < length.max(1) then 0.0 else hidden for length in lengths for step in 0..steps]
+    Variable.fromArray(values.toArray(), (lengths.length(), 1, 1, steps))
+}
+
+/// Self-attention over `(batch, steps, features)`. With `causal = true` no step sees a later one, as a
+/// model that predicts the next word needs.
 public class MultiheadAttention extends Module {
     public var query : Linear
     public var key : Linear
@@ -648,14 +667,16 @@ public class MultiheadAttention extends Module {
     public var heads : Int
     public var headDim : Int
     public var useBias : Bool
+    public var causal : Bool
 
-    new(embedDim : Int, heads : Int, bias : Bool = true) {
+    new(embedDim : Int, heads : Int, bias : Bool = true, causal : Bool = false) {
         this.registered = Array.empty()
         this.trainingMode = true
         this.embedDim = embedDim
         this.heads = heads
         this.headDim = embedDim / heads
         this.useBias = bias
+        this.causal = causal
         this.query = Linear(embedDim, embedDim, bias)
         this.key = Linear(embedDim, embedDim, bias)
         this.value = Linear(embedDim, embedDim, bias)
@@ -667,7 +688,11 @@ public class MultiheadAttention extends Module {
     }
 
     @override
-    public function forward(x : Variable) : Variable {
+    public function forward(x : Variable) : Variable = this.attend(x)
+
+    /// `forward` with a mask that is added to the scores: 0 where a step may look, minus infinity where
+    /// it may not. It broadcasts to `(batch, heads, steps, steps)`.
+    public function attend(x : Variable, mask : Option[Variable] = None) : Variable {
         let shape := x.shape()
         let batch := shape[0]
         let steps := shape[1]
@@ -686,7 +711,15 @@ public class MultiheadAttention extends Module {
             )
         let scale := 1.0 / this.headDim.toDouble().sqrt()
         let scores := q.bmm(k.transpose(1, 2)) * scale
-        let weights := scores.softmax(0 - 1)
+        let past := if this.causal { scores + causalMask(steps) } else { scores }
+        let seen := if let Some(hidden) := mask {
+            (past.reshape((batch, this.heads, steps, steps)) + hidden).reshape(
+                (flatBatch, steps, steps),
+            )
+        } else {
+            past
+        }
+        let weights := seen.softmax(0 - 1)
         let attended :=
             weights.bmm(v).reshape((batch, this.heads, steps, this.headDim)).transpose(1, 2).reshape(
                 (batch, steps, this.embedDim),
@@ -704,12 +737,18 @@ public class TransformerEncoderLayer extends Module {
     public var dropout : Dropout
     public var feedforwardDim : Int
 
-    new(embedDim : Int, heads : Int, feedforwardDim : Int = 0, dropout : double = 0.1) {
+    new(
+        embedDim : Int,
+        heads : Int,
+        feedforwardDim : Int = 0,
+        dropout : double = 0.1,
+        causal : Bool = false,
+    ) {
         this.registered = Array.empty()
         this.trainingMode = true
         let inner := if feedforwardDim <= 0 then embedDim * 4 else feedforwardDim
         this.feedforwardDim = inner
-        this.attention = MultiheadAttention(embedDim, heads)
+        this.attention = MultiheadAttention(embedDim, heads, causal = causal)
         this.norm1 = LayerNorm(embedDim)
         this.norm2 = LayerNorm(embedDim)
         this.linear1 = Linear(embedDim, inner)
@@ -723,8 +762,11 @@ public class TransformerEncoderLayer extends Module {
     }
 
     @override
-    public function forward(x : Variable) : Variable {
-        let attended := this.attention.forward(this.norm1.forward(x))
+    public function forward(x : Variable) : Variable = this.attend(x)
+
+    /// `forward` with a mask for the attention.
+    public function attend(x : Variable, mask : Option[Variable] = None) : Variable {
+        let attended := this.attention.attend(this.norm1.forward(x), mask)
         let afterAttention := x + this.dropout.forward(attended)
         let fed :=
             this.linear2.forward(

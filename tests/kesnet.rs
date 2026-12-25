@@ -770,3 +770,55 @@ for (step in range(5)) {
         assert!((value - want).abs() < 1e-6, "{value} against {want}");
     }
 }
+
+#[test]
+fn attention_masks_hide_later_steps_and_filler() {
+    let output = run_program(
+        r#"
+import std.kesnet.{MultiheadAttention, TransformerEncoderLayer, causalMask, paddingMask}
+
+public function gap(a : Variable, b : Variable) : double = (a - b).abs().max().item()
+
+// A later step changes nothing before it.
+let layer := TransformerEncoderLayer(8, 2, 16, 0.0, causal = true)
+let x := Variable.randn((2, 5, 8))
+let other := x.slice(1, 0, 3).cat(Variable.randn((2, 2, 8)), 1)
+print("causal", gap(layer.forward(x).slice(1, 0, 3), layer.forward(other).slice(1, 0, 3)) < 1e-12)
+print("later differs", gap(layer.forward(x), layer.forward(other)) > 1e-3)
+let both := TransformerEncoderLayer(8, 2, 16, 0.0)
+print("open sees all", gap(both.forward(x).slice(1, 0, 3), both.forward(other).slice(1, 0, 3)) > 1e-6)
+
+// The filler behind a short sequence changes nothing.
+let short := x.slice(0, 1, 2).slice(1, 0, 3)
+let padded := both.attend(x, Some(paddingMask([5, 3], 5)))
+print("padding", gap(padded.slice(0, 1, 2).slice(1, 0, 3), both.forward(short)) < 1e-12)
+print("full row", gap(padded.slice(0, 0, 1), both.forward(x.slice(0, 0, 1))) < 1e-12)
+
+// The switch and the mask are the same thing, and gradients stay finite.
+let attention := MultiheadAttention(8, 2)
+let byMask := attention.attend(x, Some(causalMask(5)))
+attention.causal = true
+print("same", gap(attention.forward(x), byMask) < 1e-15)
+byMask.sum().backward()
+let slope := attention.query.weight.gradVariable().abs().sum().item()
+print("finite", slope > 0.0 && slope < 1e6)
+print(causalMask(2), [Variable.scalar(2.5)], Some(Variable.ones((2,))), f"{Variable.zeros((1, 2))}")
+print(paddingMask([1, 2], 2))
+"#,
+    );
+    assert_eq!(
+        output,
+        "causal true\nlater differs true\nopen sees all true\npadding true\nfull row true\nsame true\nfinite true\n\
+         [[0.0, -inf],\n [0.0, 0.0]] [2.5] Some([1.0, 1.0]) [[0.0, 0.0]]\n\
+         [[[[0.0, -inf]]],\n [[[0.0, 0.0]]]]\n"
+    );
+}
+
+#[test]
+fn a_small_language_model_learns_a_sentence() {
+    let output = run_program(include_str!("../testdata/language/kesnetgpt.kes"));
+    assert!(
+        output.ends_with("\nthe quick brown fox jumps over the lazy dog. \n"),
+        "{output}"
+    );
+}

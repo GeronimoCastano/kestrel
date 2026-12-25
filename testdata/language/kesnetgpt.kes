@@ -1,0 +1,76 @@
+// A small language model: it learns a sentence letter by letter and then writes it.
+// Run with: kestrel run testdata/language/kesnetgpt.kes
+import std.kesnet.{Embedding, LayerNorm, Linear, Module, TransformerEncoderLayer, crossEntropy}
+import std.kesnet.optim.{AdamW}
+import std.random.{Rng}
+
+public class TinyGpt extends Module {
+    public var tokens : Embedding
+    public var places : Embedding
+    public var first : TransformerEncoderLayer
+    public var second : TransformerEncoderLayer
+    public var norm : LayerNorm
+    public var head : Linear
+
+    new(vocabulary : Int, context : Int, width : Int) {
+        this.registered = Array.empty()
+        this.trainingMode = true
+        this.tokens = Embedding(vocabulary, width)
+        this.places = Embedding(context, width)
+        this.first = TransformerEncoderLayer(width, 4, dropout = 0.0, causal = true)
+        this.second = TransformerEncoderLayer(width, 4, dropout = 0.0, causal = true)
+        this.norm = LayerNorm(width)
+        this.head = Linear(width, vocabulary)
+        this.registered =
+            (
+                this.tokens.parameters() +
+                    this.places.parameters() +
+                    this.first.parameters() +
+                    this.second.parameters() + this.norm.parameters() + this.head.parameters()
+            ).toArray()
+    }
+
+    @override
+    public function forward(ids : Variable) : Variable {
+        let x := this.tokens.forward(ids) + this.places.forward(Variable.arange(0, ids.shape()[1]))
+        this.head.forward(this.norm.forward(this.second.forward(this.first.forward(x))))
+    }
+}
+
+Variable.seed(9)
+let text := "the quick brown fox jumps over the lazy dog. "
+let letters := text.chars().toSet().toList().sorted()
+let ids := [letters.index(c) ?? 0 for c in (text * 3).chars()]
+let steps := 24
+let mut rng := Rng.seeded(7)
+let model := TinyGpt(letters.length(), steps, 32)
+let mut optimizer := AdamW(model.parameters(), 0.003)
+for (epoch in 0..120) {
+    let starts := [rng.integers(0, 44) for _ in 0..8]
+    let x :=
+        Variable.fromArray(
+            [ids[s + i].toDouble() for s in starts for i in 0..steps].toArray(),
+            (8, steps),
+        )
+    let y :=
+        Variable.fromArray(
+            [ids[s + i + 1].toDouble() for s in starts for i in 0..steps].toArray(),
+            (8 * steps,),
+        )
+    let loss := crossEntropy(model.forward(x).reshape((8 * steps, letters.length())), y)
+    optimizer.zeroGrad()
+    loss.backward()
+    optimizer.step()
+    if epoch % 40 == 0 || epoch == 119 { print(epoch, loss.item()) }
+}
+let mut written := [letters.index(c) ?? 0 for c in "the q".chars()]
+for (_ in 0..40) {
+    let seen := written[(written.length() - steps).max(0):]
+    let scores :=
+        model.forward(
+            Variable.fromArray([i.toDouble() for i in seen].toArray(), (1, seen.length())),
+        )
+    let last := scores.slice(1, seen.length() - 1, seen.length())
+    written = written + [last.argmax().item().toInt()]
+}
+print([letters[i] for i in written].join(""))
