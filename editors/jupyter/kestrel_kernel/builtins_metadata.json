@@ -4260,8 +4260,10 @@
     },
     {
       "name": "schema",
-      "signature": "std.json.schema() : JsonSchema[T]",
-      "parameters": [],
+      "signature": "std.json.schema(snakeCase : Bool = false) : JsonSchema[T]",
+      "parameters": [
+        "snakeCase : Bool = false"
+      ],
       "documentation": "",
       "module": "std.json"
     },

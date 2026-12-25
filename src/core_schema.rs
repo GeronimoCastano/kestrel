@@ -60,9 +60,22 @@ fn schema_name(ty: &Type) -> String {
 /// Types that contain themselves are written once under `$defs`.
 #[derive(Default)]
 struct SchemaNames {
+    /// The names of fields and cases are in snake_case, as `encode` writes them on request.
+    snake_case: bool,
     open: Vec<String>,
     referred: BTreeSet<String>,
     definitions: BTreeMap<String, String>,
+}
+
+impl SchemaNames {
+    /// The name of a field or a case in the JSON text.
+    fn written(&self, name: &str) -> String {
+        if self.snake_case {
+            crate::strings::separated(name, '_')
+        } else {
+            name.to_owned()
+        }
+    }
 }
 
 impl Builder<'_, '_> {
@@ -91,8 +104,13 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// `json.schema()` makes a `Schema[T]`, whose text the compiler writes here.
-    fn json_schema_call(&mut self, result: &Type, node: &Node) -> Result<Value> {
+    /// `json.schema(snakeCase)` makes a `Schema[T]`, whose text the compiler writes here.
+    fn json_schema_call(
+        &mut self,
+        snake_case: Atom,
+        result: &Type,
+        node: &Node,
+    ) -> Result<Value> {
         let result = self.mono.apply(result);
         let Type::Named(_, arguments) = &result else {
             return self.unsupported(node, "this json.schema call");
@@ -100,21 +118,14 @@ impl Builder<'_, '_> {
         let Some(target) = arguments.first().cloned() else {
             return self.unsupported(node, "this json.schema call");
         };
-        let mut names = SchemaNames::default();
-        let mut text = self.type_schema(&target, &mut names, node)?;
-        if !names.definitions.is_empty() {
-            // The type itself stays at the top, because a tool's schema must say `object` there.
-            if let Some(own) = names.definitions.get(&schema_name(&target)) {
-                text = own.clone();
+        let text = match snake_case {
+            Atom::Bool(snake_case) => Atom::Text(self.schema_text(&target, snake_case, node)?),
+            flag => {
+                let snake = self.schema_text(&target, true, node)?;
+                let plain = self.schema_text(&target, false, node)?;
+                self.json_choice(flag, snake, plain, node)
             }
-            let definitions: Vec<(&str, String)> = names
-                .definitions
-                .iter()
-                .map(|(name, schema)| (name.as_str(), schema.clone()))
-                .collect();
-            text.pop();
-            text = format!("{text},\"$defs\":{}}}", json_members(&definitions));
-        }
+        };
         let native = self.native_type(&result, node)?;
         let Ty::Record(id) = native else {
             return self.unsupported(node, "this json.schema call");
@@ -124,7 +135,7 @@ impl Builder<'_, '_> {
         self.code.push(Statement::Store(
             Atom::Field(Box::new(Atom::Slot(schema)), 0, field),
             field,
-            Rhs::Copy(Atom::Text(text)),
+            Rhs::Copy(text),
             self.location(node),
         ));
         Ok(Value {
@@ -135,6 +146,29 @@ impl Builder<'_, '_> {
             temporary: true,
             callable: None,
         })
+    }
+
+    /// The schema of a type as text, with the types that contain themselves under `$defs`.
+    fn schema_text(&mut self, target: &Type, snake_case: bool, node: &Node) -> Result<String> {
+        let mut names = SchemaNames {
+            snake_case,
+            ..SchemaNames::default()
+        };
+        let mut text = self.type_schema(target, &mut names, node)?;
+        if !names.definitions.is_empty() {
+            // The type itself stays at the top, because a tool's schema must say `object` there.
+            if let Some(own) = names.definitions.get(&schema_name(target)) {
+                text = own.clone();
+            }
+            let definitions: Vec<(&str, String)> = names
+                .definitions
+                .iter()
+                .map(|(name, schema)| (name.as_str(), schema.clone()))
+                .collect();
+            text.pop();
+            text = format!("{text},\"$defs\":{}}}", json_members(&definitions));
+        }
+        Ok(text)
     }
 
     fn type_schema(&mut self, ty: &Type, names: &mut SchemaNames, node: &Node) -> Result<String> {
@@ -247,8 +281,9 @@ impl Builder<'_, '_> {
             let mut plain = vec![];
             let mut forms = vec![];
             for case in &definition.variants {
+                let written = names.written(&case.name);
                 if case.fields.is_empty() {
-                    plain.push(json_text(&case.name));
+                    plain.push(json_text(&written));
                     continue;
                 }
                 let payload: Vec<Type> = case
@@ -259,8 +294,8 @@ impl Builder<'_, '_> {
                 let payload = self.type_schema(&Type::Tuple(payload), names, node)?;
                 forms.push(json_members(&[
                     ("type", json_text("object")),
-                    ("properties", json_members(&[(&case.name, payload)])),
-                    ("required", format!("[{}]", json_text(&case.name))),
+                    ("properties", json_members(&[(&written, payload)])),
+                    ("required", format!("[{}]", json_text(&written))),
                     ("additionalProperties", "false".to_owned()),
                 ]));
             }
@@ -304,7 +339,7 @@ impl Builder<'_, '_> {
             let default = written
                 .as_ref()
                 .and_then(|written| written.default_text(field))
-                .and_then(|text| self.default_schema(ty, &text));
+                .and_then(|text| self.default_schema(ty, &text, names));
             let extra: Vec<(&str, String)> = doc
                 .map(|text| ("description", json_text(&text)))
                 .into_iter()
@@ -324,13 +359,17 @@ impl Builder<'_, '_> {
                     format!("{},{}", &extra[..extra.len() - 1], &schema[1..])
                 };
             }
-            properties.push((field.as_str(), schema));
+            properties.push((names.written(field), schema));
             let optional = matches!(ty, Type::Named(name, _) if name == "Option");
             if !has_default && !optional {
-                required.push(json_text(field));
+                required.push(json_text(&names.written(field)));
             }
         }
         members.push(("type", json_text("object")));
+        let properties: Vec<(&str, String)> = properties
+            .iter()
+            .map(|(field, schema)| (field.as_str(), schema.clone()))
+            .collect();
         members.push(("properties", json_members(&properties)));
         if !required.is_empty() {
             members.push(("required", format!("[{}]", required.join(","))));
@@ -340,7 +379,7 @@ impl Builder<'_, '_> {
     }
 
     /// A default as JSON, when it is a literal or a case without a payload.
-    fn default_schema(&self, ty: &Type, text: &str) -> Option<String> {
+    fn default_schema(&self, ty: &Type, text: &str, names: &SchemaNames) -> Option<String> {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
             return Some(value.to_string());
         }
@@ -356,7 +395,7 @@ impl Builder<'_, '_> {
             .variants
             .iter()
             .any(|variant| variant.name == case && variant.fields.is_empty());
-        found.then(|| json_text(case))
+        found.then(|| json_text(&names.written(case)))
     }
 }
 

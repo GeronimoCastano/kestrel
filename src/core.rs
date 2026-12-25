@@ -11998,9 +11998,9 @@ impl<'a, 'b> Builder<'a, 'b> {
         {
             return Ok(self.temporary(Ty::String, Rhs::Copy(Atom::Text(String::new())), node));
         }
-        // The options of json.encode and json.decode are false when omitted.
+        // The options of json.encode, json.decode and json.schema are false when omitted.
         if let Callable::Builtin(name) = &selected.target
-            && (name == "std.json.encode" || name == "std.json.decode")
+            && name.starts_with("std.json.")
         {
             return Ok(Value {
                 keepalive: BTreeSet::new(),
@@ -14418,7 +14418,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 return self.json_call(name == "std.json.encode", values, result_type, node);
             }
             if name == "std.json.schema" {
-                return self.json_schema_call(&result_type, node);
+                let snake_case = values.into_iter().next().map(|flag| flag.atom);
+                let snake_case = snake_case.unwrap_or(Atom::Bool(false));
+                return self.json_schema_call(snake_case, &result_type, node);
             }
             if let Some(kind) = name.strip_prefix("std.args.") {
                 return self.args_call(kind, values, node);

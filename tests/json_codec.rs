@@ -710,6 +710,44 @@ print(mixed.text)
     assert_eq!(mixed["properties"]["d"], serde_json::json!({}));
 }
 
+/// The schema has the names that `encode` writes with the same option.
+#[test]
+fn a_schema_has_snake_case_names_on_request() {
+    let text = stdout(
+        r#"
+import std.json
+enum StopReason { EndTurn, ToolUse(Call) }
+record Call(toolName : String)
+record Reply(stopReason : StopReason = StopReason.EndTurn, outputTokens : Int, nextReplies : List[Reply] = [])
+let snake : JsonSchema[Reply] := json.schema(snakeCase = true)
+print(snake.text)
+print(json.encode(Reply(StopReason.EndTurn, 12), snakeCase = true))
+function shape[T : json.Codable](_value : T, snakeCase : Bool) : JsonSchema[T] = json.schema(snakeCase = snakeCase)
+print(shape(Reply(StopReason.EndTurn, 1), true).text == snake.text)
+let plain : JsonSchema[Reply] := json.schema()
+print(shape(Reply(StopReason.EndTurn, 1), false).text == plain.text)
+print(plain.text.contains("outputTokens") && !plain.text.contains("output_tokens"))
+"#,
+    );
+    let lines = text.lines().collect::<Vec<_>>();
+    let schema = serde_json::from_str::<serde_json::Value>(lines[0]).unwrap();
+    assert_eq!(schema["required"], serde_json::json!(["output_tokens"]));
+    let stop = &schema["properties"]["stop_reason"];
+    assert_eq!(stop["default"], "end_turn", "{schema}");
+    assert_eq!(stop["anyOf"][0]["enum"], serde_json::json!(["end_turn"]));
+    let call = &stop["anyOf"][1]["properties"]["tool_use"]["prefixItems"][0];
+    assert_eq!(call["required"], serde_json::json!(["tool_name"]));
+    let written = serde_json::from_str::<serde_json::Value>(lines[1]).unwrap();
+    for name in written.as_object().unwrap().keys() {
+        assert!(schema["properties"].get(name).is_some(), "{name}: {schema}");
+    }
+    assert_eq!(&lines[2..], ["true"; 3]);
+    refuses(
+        "import std.json\nrecord User(userId : Int, userID : Int)\nlet s : JsonSchema[User] := json.schema(snakeCase = true)",
+        "E_JSON_TYPE",
+    );
+}
+
 /// Identifiers from other systems often need more digits than a `double` keeps.
 #[test]
 fn whole_numbers_past_the_exact_range_keep_their_digits() {

@@ -226,7 +226,7 @@ print(json.encode(event?.data))
 {"n":1}
 ```
 
-### `schema() : JsonSchema[T]`
+### `schema(snakeCase : Bool = false) : JsonSchema[T]`
 
 The [JSON Schema](https://json-schema.org) (2020-12) of the values that `decode` accepts for
 `T`. The type comes from the annotation, and the compiler writes the text, so reading `text`
@@ -252,6 +252,9 @@ print(place.text)
 The `///` text of a record, an enum or a field becomes its description. A field is required
 unless it has a default or is an `Option`. A type that contains itself is written under
 `$defs`.
+
+With `snakeCase = true` the schema has the names that `encode` writes with the same option: the
+field `maxTokens` is `max_tokens`. See [Names with underscores](#names-with-underscores).
 
 ## Codable: any type with a JSON form
 

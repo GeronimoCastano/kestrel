@@ -6,6 +6,8 @@ bumps the minor number.
 
 ## Unreleased
 
+- `json.schema(snakeCase = true)` describes a type with the names that `json.encode(value, snakeCase = true)`
+  writes, for a service that expects `max_tokens`.
 - Editor: one unfinished line no longer silences the rest of the file. Hover, suggestions, signatures and type
   hints answer for every other line, also in a file that never parsed, and a proof with an unfinished line shows
   its goals together with the syntax error.

@@ -1488,18 +1488,18 @@ pub(crate) fn json_builtin_type(name: &str) -> Type {
         default: false,
         passing: Passing::Borrow,
     };
+    // The options are false when omitted: names as the type writes them, and an Error for a
+    // key that no field has.
+    let option = |name: &str| Parameter {
+        default: true,
+        ..parameter(name, Type::named("Bool"))
+    };
     let (parameters, result) = if name == "schema" {
         (
-            vec![],
+            vec![option("snakeCase")],
             Type::applied(SCHEMA, vec![Type::Parameter("T".into())]),
         )
     } else {
-        // The options are false when omitted: names as the type writes them, and an Error for a
-        // key that no field has.
-        let option = |name: &str| Parameter {
-            default: true,
-            ..parameter(name, Type::named("Bool"))
-        };
         let value = Type::Parameter("T".into());
         if name == "encode" {
             (
@@ -15111,11 +15111,10 @@ impl Checker<'_> {
             span: node.span,
             name,
             ty: ty.unwrap_or(Type::Invalid),
-            snake_case: name != "schema"
-                && matches!(
-                    call.arguments.last(),
-                    Some(crate::resolution::Argument::Supplied { .. })
-                ),
+            snake_case: matches!(
+                call.arguments.last(),
+                Some(crate::resolution::Argument::Supplied { .. })
+            ),
             codable: self.codable_parameters(),
         });
     }

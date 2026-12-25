@@ -245,18 +245,26 @@ impl Builder<'_, '_> {
     /// call asked for that.
     fn json_name(&mut self, name: &str, node: &Node) -> Result<Atom> {
         let snake = crate::strings::separated(name, '_');
-        let same = snake == name;
-        let (written, snake) = (Atom::Text(name.into()), Atom::Text(snake));
-        match self.json_options.snake_case.clone() {
-            Atom::Bool(true) => Ok(snake),
-            flag if !same && !matches!(flag, Atom::Bool(false)) => {
+        let snake_case = self.json_options.snake_case.clone();
+        Ok(self.json_choice(snake_case, snake, name.into(), node))
+    }
+
+    /// One of two texts, by an option of the call. The program chooses only when it has to.
+    fn json_choice(&mut self, flag: Atom, yes: String, no: String, node: &Node) -> Atom {
+        match flag {
+            Atom::Bool(true) => Atom::Text(yes),
+            Atom::Bool(false) => Atom::Text(no),
+            _ if yes == no => Atom::Text(no),
+            flag => {
                 let output = self.local(Ty::String, false, true);
-                let set = |atom| Statement::Set(output, Rhs::Copy(atom), self.location(node));
-                let (yes, no) = (vec![set(snake)], vec![set(written)]);
+                let set = |text| {
+                    let text = Rhs::Copy(Atom::Text(text));
+                    vec![Statement::Set(output, text, self.location(node))]
+                };
+                let (yes, no) = (set(yes), set(no));
                 self.code.push(Statement::If(flag, yes, no));
-                Ok(Atom::Slot(output))
+                Atom::Slot(output)
             }
-            _ => Ok(written),
         }
     }
 
