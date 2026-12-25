@@ -644,6 +644,7 @@ public class Account {
 - A class with at least one instance field, initializers for every instance field and no declared constructor or base type gets an implicit `new() {}`. Each construction evaluates the initializers afresh. Explicit constructors keep their behavior.
 - `new(...)` builds the object. `this` means the current object.
 - `final` fields are set once. `var` fields can change.
+- A class can hold its own class, also through another class, when a List, an Array or an Option lies between them: `public var next : Option[Job] = None`. A field `next : Job` has no end, and the compiler refuses it with `E_NATIVE_TYPE`.
 - A private field may be declared inside the constructor with `final this.name : Type := value` or `var this.name : Type := value`, as in `new(start : Int) { final this.start : Int := start }`. The declaration is a direct statement of `new`, needs a written type, and is private. Public and package fields stay in the class body. A class with constructor-declared fields cannot be extended, because constructors do not chain and a subclass could not initialize those private fields.
 - A class can declare its constructor parameters and fields together:
 

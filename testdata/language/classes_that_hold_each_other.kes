@@ -1,0 +1,92 @@
+class Note {
+    public var text : String = "n"
+    new() {}
+}
+
+class Win[S] {
+    public final key : String
+    public var ui : Ui[S]
+    public var view : (state : S, mut ui : Ui[S]) -> Int
+    new(key : String, move ui : Ui[S], move view : (state : S, mut ui : Ui[S]) -> Int) {
+        this.key = key
+        this.ui = ui
+        this.view = view
+    }
+}
+
+class Ui[S] {
+    public var updates : Note
+    public var windows : Array[Win[S]]
+    public var count : Int = 0
+    new() {
+        this.updates = Note()
+        this.windows = Array.empty()
+    }
+}
+
+class App {
+    public var n : Int = 3
+    new() {}
+}
+
+function start[S](state : S, move view : (state : S, mut ui : Ui[S]) -> Int) : Int {
+    let ui := Ui[S]()
+    ui.updates = Note()
+    let inner := Ui[S]()
+    ui.windows.append(Win("a", inner, view))
+    ui.windows[0].ui.count += 2
+    ui.windows[0].ui.count + ui.count
+}
+
+print(start(App(), (s, mut ui) => s.n + ui.count))
+
+class Leaf {
+    public var name : String
+    public var tree : Tree
+    public var back : Array[Holder]
+    new(name : String, move tree : Tree) {
+        this.name = name
+        this.tree = tree
+        this.back = Array.empty()
+    }
+}
+
+enum Tree {
+    Empty,
+    Branch(Leaf),
+    Many(Int, Array[Leaf]),
+}
+
+class Holder {
+    public var leaf : Leaf
+    public var next : Option[Holder] = None
+    new(move leaf : Leaf) { this.leaf = leaf }
+}
+
+class First {
+    public var second : Option[Second] = None
+    public var n : Int = 1
+    new() {}
+}
+
+class Second {
+    public var first : First
+    new(move first : First) { this.first = first }
+}
+
+function depth(tree : Tree) : Int =
+    match tree {
+        Empty => 0,
+        Branch(leaf) => 1 + depth(leaf.tree),
+        Many(n, leaves) => n + leaves.length(),
+    }
+
+let leaf := Leaf("a", Tree.Branch(Leaf("b", Tree.Many(5, Array.empty()))))
+let holder := Holder(Leaf("h", Tree.Empty))
+leaf.back.append(holder)
+leaf.back[0].next = Some(Holder(Leaf("deep", Tree.Branch(Leaf("x", Tree.Empty)))))
+print(depth(leaf.tree))
+if let Some(next) := leaf.back[0].next { print(f"{next.leaf.name} {depth(next.leaf.tree)}") }
+let first := First()
+first.second = Some(Second(First()))
+if let Some(second) := first.second { print(second.first.n) }

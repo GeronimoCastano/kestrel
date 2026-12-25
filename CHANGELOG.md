@@ -9,6 +9,8 @@ bumps the minor number.
 - Fixed a wrong result without an error: in `match next { Some(job) => { next = None; run(job) } }`
   the change of `next` also emptied `job`. The same happened in `if let`, `while let` and after
   `let (a, b) := pair`. The names of a pattern now keep their values.
+- Two classes can hold each other when a List, an Array or an Option lies between them, as in a window
+  that holds a panel and a panel that holds an array of windows. The compiler refused some of these.
 - A small proof kernel now decides every theorem. Tactics, `simp` and `smt` only suggest
   steps to it, so a mistake in one of them can no longer make a false statement pass.
   `kestrel check --trusted` also lists a proof that the kernel could not check.

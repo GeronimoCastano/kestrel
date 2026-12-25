@@ -783,6 +783,8 @@ struct Compiler<'a> {
     /// arguments after the declared ones (REVIEW 1.4).
     local_functions: BTreeMap<DeclarationId, LocalFunction>,
     building_layouts: BTreeSet<usize>,
+    /// Classes that hold themselves by value, which has no size.
+    endless_layouts: BTreeSet<usize>,
     project: &'a ProjectCheck,
     nodes: Vec<BTreeMap<Span, &'a Node>>,
     types: Vec<BTreeMap<Span, Type>>,
@@ -1167,6 +1169,9 @@ fn lower_inner(
     prepare_tail_calls(&mut program, project)?;
     Ok(program)
 }
+
+const HOLDS_ITSELF: &str =
+    "A class cannot hold its own class in a field without an Option or a List around it.";
 
 impl<'a> Compiler<'a> {
     fn is_trait_default(&self, declaration: &DeclarationId) -> bool {
@@ -1913,6 +1918,15 @@ impl<'a> Compiler<'a> {
             }),
         }
     }
+    /// Whether a value of `child` would lie inside a layout that is still being built, or inside `outer`.
+    /// Such a value needs a box, since its size is not known.
+    fn inside_unfinished(&self, child: usize, outer: usize) -> bool {
+        self.building_layouts
+            .iter()
+            .chain([&outer])
+            .any(|target| self.by_value_reaches(child, *target, &mut BTreeSet::new()))
+    }
+
     fn by_value_reaches(&self, from: usize, target: usize, seen: &mut BTreeSet<usize>) -> bool {
         if from == target {
             return true;
@@ -2354,6 +2368,9 @@ impl<'a> Compiler<'a> {
             layout_key(ty)
         };
         if let Some(id) = self.layout_ids.get(&key) {
+            if self.endless_layouts.contains(id) {
+                return Err(HOLDS_ITSELF.into());
+            }
             if matches!(self.layouts[*id].kind, LayoutKind::ArenaRef) {
                 return Ok(Ty::ArenaRef(*id));
             }
@@ -2547,8 +2564,7 @@ impl<'a> Compiler<'a> {
             });
             let item = self.layout_type(&args[0])?;
             let item = if let Ty::Record(child) = item
-                && (self.building_layouts.contains(&child)
-                    || self.by_value_reaches(child, id, &mut BTreeSet::new()))
+                && self.inside_unfinished(child, id)
             {
                 Ty::Boxed(child)
             } else {
@@ -2607,7 +2623,7 @@ impl<'a> Compiler<'a> {
                     let native = self.stored_type(&ty.replace_parameters(&substitutions))?;
                     fields.push(
                         if let Ty::Record(child) = native
-                            && self.building_layouts.contains(&child)
+                            && self.inside_unfinished(child, id)
                         {
                             Ty::Boxed(child)
                         } else {
@@ -2688,12 +2704,6 @@ impl<'a> Compiler<'a> {
                 return Err("Shadowing inherited fields needs a language rule before it can have a native layout.".into());
             }
             let ty = self.stored_type(&ty.replace_parameters(&substitutions))?;
-            if matches!(ty, Ty::Record(child) if self.building_layouts.contains(&child)) {
-                return Err(
-                    "A class cannot hold its own class in a field without an Option or a List around it."
-                        .into(),
-                );
-            }
             fields.push(Field {
                 name: name.clone(),
                 ty,
@@ -2701,6 +2711,18 @@ impl<'a> Compiler<'a> {
         }
         self.layouts[id].fields = fields;
         self.building_layouts.remove(&id);
+        // A field between the two may keep its items outside the object, as an Array does, so only the finished
+        // fields tell whether the class holds itself.
+        let mut seen = BTreeSet::new();
+        if self.layouts[id].fields.iter().any(
+            |field| matches!(field.ty, Ty::Record(child) if self.by_value_reaches(child, id, &mut seen)),
+        ) {
+            // Every class of the circle, so that whichever is asked for next gives the same message.
+            seen.retain(|child| self.by_value_reaches(*child, id, &mut BTreeSet::new()));
+            self.endless_layouts.extend(seen);
+            self.endless_layouts.insert(id);
+            return Err(HOLDS_ITSELF.into());
+        }
         Ok(Ty::Record(id))
     }
     fn ancestor(&self, ty: &Type, owner: &str) -> Option<Type> {
@@ -2897,6 +2919,7 @@ impl<'a> Compiler<'a> {
             json_decoders: BTreeMap::new(),
             local_functions: BTreeMap::new(),
             building_layouts: BTreeSet::new(),
+            endless_layouts: BTreeSet::new(),
             project,
             nodes,
             types,

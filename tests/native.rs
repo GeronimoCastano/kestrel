@@ -10521,3 +10521,38 @@ scope {
         "610\n25\n20\n50\n"
     );
 }
+
+#[test]
+fn classes_can_hold_each_other_with_a_list_or_an_option_between_them() {
+    prints(
+        include_str!("../testdata/language/classes_that_hold_each_other.kes"),
+        "2\n6\ndeep 1\n1\n",
+    );
+}
+
+#[test]
+fn a_class_that_holds_itself_with_nothing_between_is_refused() {
+    for source in [
+        "class A {\n    public var b : B\n    new(move b : B) { this.b = b }\n}\n\
+         class B {\n    public var a : A\n    new(move a : A) { this.a = a }\n}\n\
+         function make() : A = make()\nlet a := make()\n",
+        "class A {\n    public var pair : (A, Int)\n    new(move pair : (A, Int)) { this.pair = pair }\n}\n\
+         function make() : A = make()\nlet a := make()\n",
+    ] {
+        let project = ProjectCheck {
+            modules: vec![check_source("circle.kes", source)],
+        };
+        assert!(project.is_ok(), "{}", project.render_diagnostics());
+        let errors = core::lower(&project).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.diagnostic.code == "E_NATIVE_TYPE"
+                    && error
+                        .diagnostic
+                        .message
+                        .contains("without an Option or a List around it")),
+            "{errors:#?}"
+        );
+    }
+}
