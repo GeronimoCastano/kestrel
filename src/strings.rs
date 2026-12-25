@@ -631,3 +631,30 @@ pub fn template_pieces(template: &str) -> Result<Vec<TemplatePiece>, String> {
     }
     Ok(pieces)
 }
+
+/// The words of a camelCase name in lower case, with `separator` between them: with `-`, `outDir`
+/// becomes `out-dir` and `HTTPPort` becomes `http-port`. Underscores become separators too.
+pub(crate) fn separated(name: &str, separator: char) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::new();
+    for (index, &ch) in chars.iter().enumerate() {
+        if ch == '_' {
+            out.push(separator);
+        } else if ch.is_uppercase() {
+            let before = index.checked_sub(1).map(|i| chars[i]);
+            let after = chars.get(index + 1).copied();
+            let starts_word = match before {
+                Some(prev) if prev.is_lowercase() || prev.is_ascii_digit() => true,
+                Some(prev) => prev.is_uppercase() && after.is_some_and(char::is_lowercase),
+                None => false,
+            };
+            if starts_word {
+                out.push(separator);
+            }
+            out.extend(ch.to_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}

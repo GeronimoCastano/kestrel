@@ -24,6 +24,9 @@ bumps the minor number.
 - A function that returns `Option[&T]` gives a plain value for items that can be copied, so
   `print(xs.find(x => x > 1) ?? 0)` and `stack.peek() ?? 0` work. Before, they were refused with
   `E_MOVE_BORROWED`.
+- `json.encode(value, snakeCase = true)` and `json.decode(text, snakeCase = true)` use names such as
+  `max_tokens` for `maxTokens`, as most web services write them.
+- A new guide, "Outside services", with an example server that uses an AI model, S3 storage, email and search.
 - `std.sql` checks the certificate of a PostgreSQL server on another computer before it sends the
   password. `?sslmode=disable` turns that off for a private network, as inside Docker.
 - `name ?? "" != "y"` is still an error, because `??` takes everything on its right. The message now says so

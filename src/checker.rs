@@ -1493,23 +1493,29 @@ pub(crate) fn json_builtin_type(name: &str) -> Type {
             vec![],
             Type::applied(SCHEMA, vec![Type::Parameter("T".into())]),
         )
-    } else if name == "encode" {
-        (
-            vec![parameter("value", Type::Parameter("T".into()))],
-            Type::named("String"),
-        )
     } else {
-        // `ignoreUnknown` is optional: false refuses a key that no field has.
-        let ignore_unknown = Parameter {
-            name: Some("ignoreUnknown".into()),
-            ty: Type::named("Bool"),
+        // The options are false when omitted: names as the type writes them, and an Error for a
+        // key that no field has.
+        let option = |name: &str| Parameter {
             default: true,
-            passing: Passing::Borrow,
+            ..parameter(name, Type::named("Bool"))
         };
-        (
-            vec![parameter("text", Type::named("String")), ignore_unknown],
-            Type::union(Type::Parameter("T".into()), Type::named("Error")),
-        )
+        let value = Type::Parameter("T".into());
+        if name == "encode" {
+            (
+                vec![parameter("value", value), option("snakeCase")],
+                Type::named("String"),
+            )
+        } else {
+            (
+                vec![
+                    parameter("text", Type::named("String")),
+                    option("ignoreUnknown"),
+                    option("snakeCase"),
+                ],
+                Type::union(value, Type::named("Error")),
+            )
+        }
     };
     let mut function =
         match Type::function(parameters.iter().map(|p| p.ty.clone()).collect(), result) {
@@ -1526,8 +1532,18 @@ struct JsonCall {
     span: Span,
     name: &'static str,
     ty: Type,
+    /// The call has the argument `snakeCase`.
+    snake_case: bool,
     /// The type parameters that `json.Codable` bounds where the call is written.
     codable: BTreeSet<String>,
+}
+
+/// How a type is checked for its JSON form.
+#[derive(Clone, Copy, Default)]
+struct JsonRules {
+    encode: bool,
+    /// The names become snake_case, so no two of them may be the same then.
+    snake_case: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -7657,7 +7673,12 @@ impl Checker<'_> {
             return wanted.is_empty().then_some(plain);
         }
         if trait_name == CODABLE {
-            let form = self.json_form(&ty, false, &self.codable_parameters(), &mut BTreeSet::new());
+            let form = self.json_form(
+                &ty,
+                JsonRules::default(),
+                &self.codable_parameters(),
+                &mut BTreeSet::new(),
+            );
             return (wanted.is_empty() && form.is_ok()).then_some(plain);
         }
         // A tensor prints its entries, so it satisfies Text.
@@ -15090,6 +15111,11 @@ impl Checker<'_> {
             span: node.span,
             name,
             ty: ty.unwrap_or(Type::Invalid),
+            snake_case: name != "schema"
+                && matches!(
+                    call.arguments.last(),
+                    Some(crate::resolution::Argument::Supplied { .. })
+                ),
             codable: self.codable_parameters(),
         });
     }
@@ -15184,6 +15210,7 @@ impl Checker<'_> {
                 span,
                 name,
                 ty,
+                snake_case,
                 codable,
             } = call;
             let ty = self.inference.resolve(&ty);
@@ -15205,7 +15232,11 @@ impl Checker<'_> {
                 );
                 continue;
             }
-            let form = self.json_form(&ty, name == "encode", &codable, &mut BTreeSet::new());
+            let rules = JsonRules {
+                encode: name == "encode",
+                snake_case,
+            };
+            let form = self.json_form(&ty, rules, &codable, &mut BTreeSet::new());
             if let Err(reason) = form {
                 self.diagnostics.push(
                     Diagnostic::new(
@@ -15251,7 +15282,15 @@ impl Checker<'_> {
                 .into_iter()
                 .map(|(field, field_ty)| {
                     let reason = self
-                        .json_form(&field_ty, !restores, &BTreeSet::new(), &mut BTreeSet::new())
+                        .json_form(
+                            &field_ty,
+                            JsonRules {
+                                encode: !restores,
+                                ..JsonRules::default()
+                            },
+                            &BTreeSet::new(),
+                            &mut BTreeSet::new(),
+                        )
                         .err();
                     (field, reason)
                 })
@@ -15309,7 +15348,7 @@ impl Checker<'_> {
     fn json_form(
         &self,
         ty: &Type,
-        encode: bool,
+        rules: JsonRules,
         codable: &BTreeSet<String>,
         seen: &mut BTreeSet<String>,
     ) -> std::result::Result<(), String> {
@@ -15317,11 +15356,11 @@ impl Checker<'_> {
             Type::Named(name, args) => match name.as_str() {
                 "Int" | "Nat" | "double" | "Bool" | "String" if args.is_empty() => Ok(()),
                 "Option" | "List" | "Set" if args.len() == 1 => {
-                    self.json_form(&args[0], encode, codable, seen)
+                    self.json_form(&args[0], rules, codable, seen)
                 }
                 // A hot build also keeps an Array, which a normal program's JSON refuses.
                 "Array" if args.len() == 1 && crate::hot::enabled() => {
-                    self.json_form(&args[0], encode, codable, seen)
+                    self.json_form(&args[0], rules, codable, seen)
                 }
                 "Map" if args.len() == 2 => {
                     if args[0] != Type::named("String") {
@@ -15329,21 +15368,21 @@ impl Checker<'_> {
                             "`{ty}`, because a Map becomes an object only with String keys"
                         ));
                     }
-                    self.json_form(&args[1], encode, codable, seen)
+                    self.json_form(&args[1], rules, codable, seen)
                 }
-                _ => self.json_named(ty, name, args, encode, codable, seen),
+                _ => self.json_named(ty, name, args, rules, codable, seen),
             },
             Type::Tuple(parts) => {
                 for part in parts {
-                    self.json_form(part, encode, codable, seen)?;
+                    self.json_form(part, rules, codable, seen)?;
                 }
                 Ok(())
             }
             Type::Borrow(inner) | Type::StoredView(inner) => {
-                if !encode {
+                if !rules.encode {
                     return Err(format!("`{ty}`"));
                 }
-                self.json_form(inner, encode, codable, seen)
+                self.json_form(inner, rules, codable, seen)
             }
             Type::Parameter(name) | Type::Rigid(name) if codable.contains(name) => Ok(()),
             Type::Parameter(name) | Type::Rigid(name) => Err(format!(
@@ -15360,7 +15399,7 @@ impl Checker<'_> {
         ty: &Type,
         name: &str,
         args: &[Type],
-        encode: bool,
+        rules: JsonRules,
         codable: &BTreeSet<String>,
         seen: &mut BTreeSet<String>,
     ) -> std::result::Result<(), String> {
@@ -15381,12 +15420,28 @@ impl Checker<'_> {
             .cloned()
             .zip(args.iter().cloned())
             .collect();
+        if rules.snake_case {
+            let names: Vec<&String> = if definition.kind == K::Enum {
+                definition.variants.iter().map(|case| &case.name).collect()
+            } else {
+                definition.fields.keys().collect()
+            };
+            let mut written = BTreeMap::new();
+            for name in names {
+                let snake = crate::strings::separated(name, '_');
+                if let Some(other) = written.insert(snake.clone(), name) {
+                    return Err(format!(
+                        "`{ty}` with `snakeCase`, because `{other}` and `{name}` both become `{snake}`"
+                    ));
+                }
+            }
+        }
         if definition.kind == K::Enum {
             for variant in &definition.variants {
                 for field in &variant.fields {
                     self.json_form(
                         &field.replace_parameters(&substitutions),
-                        encode,
+                        rules,
                         codable,
                         seen,
                     )?;
@@ -15397,7 +15452,7 @@ impl Checker<'_> {
         for field in definition.fields.values() {
             self.json_form(
                 &field.replace_parameters(&substitutions),
-                encode,
+                rules,
                 codable,
                 seen,
             )?;

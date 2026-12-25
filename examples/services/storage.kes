@@ -1,0 +1,126 @@
+// Files in a bucket that speaks S3: Amazon S3, Cloudflare R2, Backblaze B2, MinIO and others.
+// Each request carries a signature, "AWS Signature Version 4":
+// https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-authenticating-requests.html
+
+import std.datetime
+import std.encoding
+import std.http
+
+public record Bucket(
+    // With the bucket's name in it: "https://photos.s3.eu-central-1.amazonaws.com", or
+    // "https://ACCOUNT.r2.cloudflarestorage.com/photos".
+    address : String,
+    region : String,
+    id : String,
+    secret : String,
+)
+
+// What the parts of a signature have in common.
+record Stamp(day : String, time : String, area : String)
+
+function stamp(bucket : Bucket, now : Int) : Stamp {
+    let t := datetime.fromUnix(now)
+    let day := f"{t.year:04d}{t.month:02d}{t.day:02d}"
+    return Stamp(
+        day,
+        f"{day}T{t.hour:02d}{t.minute:02d}{t.second:02d}Z",
+        f"{day}/{bucket.region}/s3/aws4_request",
+    )
+}
+
+function sign(bucket : Bucket, stamp : Stamp, request : String) : String or Error {
+    let mut key := ("AWS4" + bucket.secret).bytes()
+    for (part in [stamp.day, bucket.region, "s3", "aws4_request"]) {
+        key = encoding.hexDecodeBytes(encoding.hmacSha256(key, part.bytes()))?
+    }
+    let text := f"AWS4-HMAC-SHA256\n{stamp.time}\n{stamp.area}\n{encoding.sha256(request)}"
+    return encoding.hmacSha256(key, text.bytes())
+}
+
+// The host of the bucket and the path of a file in it. A name can hold any character.
+function place(bucket : Bucket, name : String) : (String, String) or Error {
+    let parts := bucket.address.split("://")
+    if parts.length() != 2 {
+        return Error("the address of the bucket needs https://")
+    }
+    let host := parts[1].split("/")[0]
+    let folder := parts[1].slice(host.length(), parts[1].length())
+    let path := name.split("/").map(encoding.percentEncode).join("/")
+    return (host, f"{folder}/{path}")
+}
+
+// An address that lets anybody read one file, or write it with method "PUT", for `seconds`.
+// An app uploads a large picture through such an address, past your server.
+public function link(
+    bucket : Bucket,
+    name : String,
+    now : Int,
+    method : String = "GET",
+    seconds : Int = 600,
+) : String or Error {
+    let (host, path) := place(bucket, name)?
+    let stamp := stamp(bucket, now)
+    let query :=
+        [
+            "X-Amz-Algorithm=AWS4-HMAC-SHA256",
+            "X-Amz-Credential=" + encoding.percentEncode(f"{bucket.id}/{stamp.area}"),
+            "X-Amz-Date=" + stamp.time,
+            f"X-Amz-Expires={seconds}",
+            "X-Amz-SignedHeaders=host",
+        ].join("&")
+    let request := f"{method}\n{path}\n{query}\nhost:{host}\n\nhost\nUNSIGNED-PAYLOAD"
+    let scheme := bucket.address.split("://")[0]
+    return f"{scheme}://{host}{path}?{query}&X-Amz-Signature={sign(bucket, stamp, request)?}"
+}
+
+// The address and the headers of a request that the bucket accepts for a few minutes.
+function signed(
+    bucket : Bucket,
+    method : String,
+    name : String,
+    body : Bytes,
+) : (String, Map[String, String]) or Error with Effects {
+    let (host, path) := place(bucket, name)?
+    let stamp := stamp(bucket, datetime.toUnix(datetime.now()))
+    let hash := encoding.sha256(body)
+    let names := "host;x-amz-content-sha256;x-amz-date"
+    let lines := f"host:{host}\nx-amz-content-sha256:{hash}\nx-amz-date:{stamp.time}\n"
+    let signature := sign(bucket, stamp, f"{method}\n{path}\n\n{lines}\n{names}\n{hash}")?
+    let who := f"AWS4-HMAC-SHA256 Credential={bucket.id}/{stamp.area}"
+    let headers :=
+        Map(
+            "x-amz-content-sha256" => hash,
+            "x-amz-date" => stamp.time,
+            "Authorization" => f"{who}, SignedHeaders={names}, Signature={signature}",
+        )
+    return (f"{bucket.address.split("://")[0]}://{host}{path}", headers)
+}
+
+public function save(
+    bucket : Bucket,
+    name : String,
+    data : Bytes,
+    kind : String = "application/octet-stream",
+) : void or Error with Effects {
+    let (url, headers) := signed(bucket, "PUT", name, data)?
+    let reply := http.request("PUT", url, data, headers.put("Content-Type", kind))?
+    if reply.status != 200 { return Error(f"the storage answered {reply.status} to {name}") }
+}
+
+// None when there is no such file.
+public function load(bucket : Bucket, name : String) : Option[Bytes] or Error with Effects {
+    let (url, headers) := signed(bucket, "GET", name, "".bytes())?
+    let reply := http.getBytes(url, headers)?
+    return match reply.status {
+        200 => Some(reply.body),
+        404 => None,
+        status => Error(f"the storage answered {status} to {name}"),
+    }
+}
+
+// Removing a file that is not there works too.
+public function remove(bucket : Bucket, name : String) : void or Error with Effects {
+    let (url, headers) := signed(bucket, "DELETE", name, "".bytes())?
+    let reply := http.request("DELETE", url, "", headers)?
+    if reply.status != 204 { return Error(f"the storage answered {reply.status} to {name}") }
+}

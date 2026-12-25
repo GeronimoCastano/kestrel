@@ -9,6 +9,22 @@
 // An `Int` or `Nat` outside the range a double holds exactly is written as a JSON
 // string; reading one accepts both the number and that string.
 
+/// The options of `json.encode` and `json.decode`, each a Bool.
+#[derive(Clone)]
+struct JsonOptions {
+    ignore_unknown: Atom,
+    snake_case: Atom,
+}
+
+impl Default for JsonOptions {
+    fn default() -> Self {
+        Self {
+            ignore_unknown: Atom::Bool(false),
+            snake_case: Atom::Bool(false),
+        }
+    }
+}
+
 /// The `T or Error` union a decode builds, and where its cases sit.
 #[derive(Clone, Copy)]
 struct JsonUnion {
@@ -225,6 +241,25 @@ impl Builder<'_, '_> {
         Ok(output)
     }
 
+    /// The name of a field or an enum case in JSON text: as written, or in snake_case when the
+    /// call asked for that.
+    fn json_name(&mut self, name: &str, node: &Node) -> Result<Atom> {
+        let snake = crate::strings::separated(name, '_');
+        let same = snake == name;
+        let (written, snake) = (Atom::Text(name.into()), Atom::Text(snake));
+        match self.json_options.snake_case.clone() {
+            Atom::Bool(true) => Ok(snake),
+            flag if !same && !matches!(flag, Atom::Bool(false)) => {
+                let output = self.local(Ty::String, false, true);
+                let set = |atom| Statement::Set(output, Rhs::Copy(atom), self.location(node));
+                let (yes, no) = (vec![set(snake)], vec![set(written)]);
+                self.code.push(Statement::If(flag, yes, no));
+                Ok(Atom::Slot(output))
+            }
+            _ => Ok(written),
+        }
+    }
+
     /// A decode error naming the expected type and the kind of value found.
     fn json_mismatch(
         &mut self,
@@ -266,17 +301,30 @@ impl Builder<'_, '_> {
         // In a generic function the target names its type parameters.
         let target = self.mono.apply(target);
         if encode {
+            // json.encode(value, snakeCase)
+            let snake_case = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
             let Some(value) = values.pop() else {
                 return self.error(node, "E_NATIVE_JSON", "json.encode needs one argument.");
             };
-            let json = self.json_encode(value, node)?;
-            return self.json_static_call("stringify", json, node);
+            let options = JsonOptions {
+                snake_case,
+                ..JsonOptions::default()
+            };
+            let previous = std::mem::replace(&mut self.json_options, options);
+            let json = self.json_encode(value, node);
+            self.json_options = previous;
+            return self.json_static_call("stringify", json?, node);
         }
-        // json.decode(text, ignoreUnknown): the flag is the last argument.
-        let ignore = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
+        // json.decode(text, ignoreUnknown, snakeCase)
+        let snake_case = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
+        let ignore_unknown = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
         let text = values.pop().unwrap_or_else(Value::unit);
         let parsed = self.json_static_call("parseExact", text, node)?;
-        self.json_read(parsed, &target, ignore, node)
+        let options = JsonOptions {
+            ignore_unknown,
+            snake_case,
+        };
+        self.json_read(parsed, &target, options, node)
     }
 
     /// Reads a `Json or Error` value into `target`, returning a `target or Error` union. Used by
@@ -285,7 +333,7 @@ impl Builder<'_, '_> {
         &mut self,
         parsed: Value,
         target: &Type,
-        ignore: Atom,
+        options: JsonOptions,
         node: &Node,
     ) -> Result<Value> {
         let json_ty = Type::named("std.json.Json");
@@ -300,7 +348,7 @@ impl Builder<'_, '_> {
                 .push(Statement::Set(output, rhs, builder.location(node)));
             Ok(Value::unit())
         })?;
-        let previous = self.json_ignore.replace(ignore);
+        let previous = std::mem::replace(&mut self.json_options, options);
         let success = self.isolated(|builder| {
             let decoded = builder.json_decode(target, json, node)?;
             builder.code.push(Statement::Set(
@@ -310,7 +358,7 @@ impl Builder<'_, '_> {
             ));
             Ok(Value::unit())
         });
-        self.json_ignore = previous;
+        self.json_options = previous;
         let (_, success_code) = success?;
         self.code
             .push(Statement::If(failed.atom, error_code, success_code));
@@ -429,9 +477,16 @@ impl Builder<'_, '_> {
                 let (_, native, _) = self.json_type(node)?;
                 let index = self.json_encoder(id, node)?;
                 let argument = self.json_view(value);
+                let snake_case = self.json_options.snake_case.clone();
                 Ok(self.temporary(
                     native,
-                    Rhs::Call(index, vec![(argument.atom, Passing::Borrow)]),
+                    Rhs::Call(
+                        index,
+                        vec![
+                            (argument.atom, Passing::Borrow),
+                            (snake_case, Passing::Borrow),
+                        ],
+                    ),
                     node,
                 ))
             }
@@ -628,12 +683,7 @@ impl Builder<'_, '_> {
     }
 
     /// One `(name, value)` pair of a JSON object.
-    fn json_pair(&mut self, name: &str, value: Value, node: &Node) -> Result<Value> {
-        self.json_pair_atom(Atom::Text(name.into()), value, node)
-    }
-
-    /// One `(name, value)` pair with a computed name, for Map keys.
-    fn json_pair_atom(&mut self, name: Atom, value: Value, node: &Node) -> Result<Value> {
+    fn json_pair(&mut self, name: Atom, value: Value, node: &Node) -> Result<Value> {
         let native = self.native_type(&self.json_pair_type(), node)?;
         let Ty::Record(id) = native else {
             return self.unsupported(node, "the (String, Json) layout");
@@ -744,6 +794,11 @@ impl Builder<'_, '_> {
             temporary: false,
             callable: None,
         };
+        let snake_case = builder.local(Ty::Bool, true, false);
+        builder
+            .parameters
+            .push((snake_case, Ty::Bool, Passing::Borrow));
+        builder.json_options.snake_case = Atom::Slot(snake_case);
         let encoded = builder.json_encode_layout(value, node)?;
         builder.return_value(encoded, node)?;
         let function = builder.finish();
@@ -771,7 +826,8 @@ impl Builder<'_, '_> {
                         callable: None,
                     };
                     let json = self.json_encode(item, node)?;
-                    pairs.push(self.json_pair(&field.name, json, node)?);
+                    let name = self.json_name(&field.name, node)?;
+                    pairs.push(self.json_pair(name, json, node)?);
                 }
                 let native = self.native_type(
                     &Type::applied("List", vec![self.json_pair_type()]),
@@ -793,8 +849,9 @@ impl Builder<'_, '_> {
                 for (index, case) in cases.iter().enumerate() {
                     let selected = self.json_is_case(&value, index, node)?;
                     let (_, code) = self.isolated(|builder| {
+                        let name = builder.json_name(&case.name, node)?;
                         let json = if case.fields.is_empty() {
-                            builder.json_string_node(Atom::Text(case.name.clone()), node)?
+                            builder.json_string_node(name, node)?
                         } else {
                             let mut items = vec![];
                             for (position, native) in case.fields.iter().enumerate() {
@@ -816,7 +873,7 @@ impl Builder<'_, '_> {
                             let json_native = builder.json_type(node)?.1;
                             let list = builder.json_list(json_native, items, node)?;
                             let array = builder.json_array_node(list, node)?;
-                            let pair = builder.json_pair(&case.name, array, node)?;
+                            let pair = builder.json_pair(name, array, node)?;
                             let pair_native = builder.native_type(&builder.json_pair_type(), node)?;
                             let list = builder.json_list(pair_native, vec![pair], node)?;
                             builder.json_object_node(list, node)?
@@ -888,7 +945,7 @@ impl Builder<'_, '_> {
                         callable: None,
                     };
                     let json = builder.json_encode(val, node)?;
-                    let pair = builder.json_pair_atom(key.atom, json, node)?;
+                    let pair = builder.json_pair(key.atom, json, node)?;
                     builder.append_list(pairs_id, &mut output, pair, None, node)
                 })?;
                 self.json_object_node(output, node)
@@ -953,12 +1010,16 @@ impl Builder<'_, '_> {
         };
         let index = self.json_decoder(id, node)?;
         let view = self.json_view(json.clone());
-        let ignore = self.json_ignore.clone().unwrap_or(Atom::Bool(false));
+        let options = self.json_options.clone();
         Ok(self.temporary(
             union.native,
             Rhs::Call(
                 index,
-                vec![(view.atom, Passing::Borrow), (ignore, Passing::Borrow)],
+                vec![
+                    (view.atom, Passing::Borrow),
+                    (options.ignore_unknown, Passing::Borrow),
+                    (options.snake_case, Passing::Borrow),
+                ],
             ),
             node,
         ))
@@ -991,11 +1052,15 @@ impl Builder<'_, '_> {
         builder
             .parameters
             .push((slot, Ty::Ref(json_id), Passing::Borrow));
-        let ignore = builder.local(Ty::Bool, true, false);
-        builder
-            .parameters
-            .push((ignore, Ty::Bool, Passing::Borrow));
-        builder.json_ignore = Some(Atom::Slot(ignore));
+        let [ignore, snake_case] = [(); 2].map(|()| {
+            let flag = builder.local(Ty::Bool, true, false);
+            builder.parameters.push((flag, Ty::Bool, Passing::Borrow));
+            Atom::Slot(flag)
+        });
+        builder.json_options = JsonOptions {
+            ignore_unknown: ignore,
+            snake_case,
+        };
         let json = Value {
             keepalive: BTreeSet::new(),
             native: Ty::Ref(json_id),
@@ -1118,6 +1183,10 @@ impl Builder<'_, '_> {
                 ));
                 seen.push(flag);
             }
+            let mut names = vec![];
+            for field in &fields {
+                names.push(builder.json_name(&field.name, node)?);
+            }
             let entries = builder.json_payload(json, object, entries_native);
             let fields_for_loop = fields.clone();
             let seen_for_loop = seen.clone();
@@ -1140,14 +1209,14 @@ impl Builder<'_, '_> {
                 };
                 let _ = pair_native;
                 let mut tests = vec![];
-                for field in &fields_for_loop {
+                for name in &names {
                     tests.push(builder.temporary(
                         Ty::Bool,
                         Rhs::Binary(
                             "==".into(),
                             Ty::String,
                             key.atom.clone(),
-                            Atom::Text(field.name.clone()),
+                            name.clone(),
                         ),
                         node,
                     ));
@@ -1201,7 +1270,7 @@ impl Builder<'_, '_> {
                     Ok(Value::unit())
                 })?;
                 // With ignoreUnknown, an entry that no field has is skipped, whole.
-                let ignore = builder.json_ignore.clone().unwrap_or(Atom::Bool(false));
+                let ignore = builder.json_options.ignore_unknown.clone();
                 let mut otherwise = vec![Statement::If(ignore, vec![], refused)];
                 while let Some(block) = blocks.pop() {
                     let test = tests.pop().unwrap();
@@ -1260,10 +1329,11 @@ impl Builder<'_, '_> {
                     }
                     let failed = builder.json_fail(
                         union,
-                        vec![Atom::Text(format!(
-                            "JSON: {target} is missing field \"{}\".",
-                            field.name
-                        ))],
+                        vec![
+                            Atom::Text(format!("JSON: {target} is missing field \"")),
+                            names[index].clone(),
+                            Atom::Text("\".".into()),
+                        ],
                         node,
                     )?;
                     builder.return_value(failed, node)?;
@@ -1408,13 +1478,14 @@ impl Builder<'_, '_> {
                 if !case.fields.is_empty() {
                     continue;
                 }
+                let name = builder.json_name(&case.name, node)?;
                 let equal = builder.temporary(
                     Ty::Bool,
                     Rhs::Binary(
                         "==".into(),
                         Ty::String,
                         text.atom.clone(),
-                        Atom::Text(case.name.clone()),
+                        name,
                     ),
                     node,
                 );
@@ -1497,13 +1568,14 @@ impl Builder<'_, '_> {
                     if case.fields.is_empty() {
                         continue;
                     }
+                    let name = builder.json_name(&case.name, node)?;
                     let equal = builder.temporary(
                         Ty::Bool,
                         Rhs::Binary(
                             "==".into(),
                             Ty::String,
                             key.atom.clone(),
-                            Atom::Text(case.name.clone()),
+                            name,
                         ),
                         node,
                     );

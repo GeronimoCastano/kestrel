@@ -1,0 +1,84 @@
+// An answer from Claude, word by word. The key belongs to the server: an app holds no secrets.
+// https://platform.claude.com/docs/en/api/messages describes the service.
+
+import std.http
+import std.json
+
+public record Claude(
+    key : String,
+    // What the assistant is for. The person who asks does not see it.
+    task : String,
+    model : String = "claude-opus-5-6",
+    api : String = "https://api.anthropic.com",
+)
+
+// One message of a conversation. `role` is "user" or "assistant".
+public record Turn(role : String, content : String)
+
+// `complete` is false when the answer reached its largest length.
+public record Answer(text : String, complete : Bool)
+
+record Question(
+    model : String,
+    maxTokens : Int,
+    stream : Bool,
+    system : String,
+    messages : List[Turn],
+    // Another model answers when this one declines a harmless question by mistake.
+    fallbacks : String,
+)
+
+record Change(text : String = "", stopReason : Option[String] = None)
+
+record Problem(message : String = "")
+
+// One event of the answer. It has more parts, and this example needs only these.
+record Step(delta : Change = Change(), error : Problem = Problem())
+
+record Refused(error : Problem)
+
+// Asks with the whole conversation so far, and gives each piece of the answer to `onText` as it
+// arrives. The service keeps no memory of earlier questions.
+public function ask(
+    claude : Claude,
+    turns : List[Turn],
+    mut onText : String -> void or Error with Effects,
+) : Answer or Error with Effects {
+    let question := Question(claude.model, 64000, true, claude.task, turns, "default")
+    let pieces : Array[String] := Array.empty()
+    let mut stop := ""
+    let reply := http.events(
+        claude.api + "/v1/messages",
+        event => {
+            let step : Step := json.decode(event.data, ignoreUnknown = true, snakeCase = true)?
+            if event.name == "error" {
+                return Error("the assistant stopped: " + step.error.message)
+            }
+            if !step.delta.text.isEmpty() {
+                pieces.append(step.delta.text)
+                onText(step.delta.text)?
+            }
+            stop = step.delta.stopReason ?? stop
+        },
+        method = "POST",
+        body = json.encode(question, snakeCase = true),
+        headers =
+            Map(
+                "x-api-key" => claude.key,
+                "anthropic-version" => "2026-10-21",
+                "anthropic-beta" => "server-side-fallback-2026-07-01",
+            ),
+        // The longest silence. The service sends a sign of life while the model thinks.
+        timeoutMs = 120000,
+    )?
+    if reply.status != 200 {
+        let why : Refused or Error := json.decode(reply.body, ignoreUnknown = true)
+        let message := match why { Error(_) => "", refused => refused.error.message }
+        return Error(f"the assistant answered {reply.status}: {message}")
+    }
+    return match stop {
+        "" => Error("the answer ended too early"),
+        "refusal" => Error("the assistant cannot help with this"),
+        _ => Answer(pieces.join(""), stop != "max_tokens"),
+    }
+}

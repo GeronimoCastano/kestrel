@@ -18302,9 +18302,10 @@
       "name": "encode",
       "gated": true,
       "parameters": [
-        "value : T"
+        "value : T",
+        "snakeCase : Bool = false"
       ],
-      "signature": "std.json.encode(value : T) : String",
+      "signature": "std.json.encode(value : T, snakeCase : Bool = false) : String",
       "documentation": "",
       "qualified": true
     },
@@ -18314,9 +18315,10 @@
       "gated": true,
       "parameters": [
         "text : String",
-        "ignoreUnknown : Bool = false"
+        "ignoreUnknown : Bool = false",
+        "snakeCase : Bool = false"
       ],
-      "signature": "std.json.decode(text : String, ignoreUnknown : Bool = false) : T or Error",
+      "signature": "std.json.decode(text : String, ignoreUnknown : Bool = false, snakeCase : Bool = false) : T or Error",
       "documentation": "",
       "qualified": true
     },

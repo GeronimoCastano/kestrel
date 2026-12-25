@@ -3396,9 +3396,9 @@ struct Builder<'a, 'b> {
     result_boxes: BTreeSet<Slot>,
     result_box_calls: BTreeMap<Slot, usize>,
     active_defaults: BTreeSet<(DeclarationId, usize)>,
-    /// The `ignoreUnknown` flag of the json.decode call being lowered, or of the JSON
-    /// decoder this function builds. Nested decoders receive it from here.
-    json_ignore: Option<Atom>,
+    /// The options of the JSON call being lowered, or of the JSON helper this function builds.
+    /// Nested helpers receive them from here.
+    json_options: JsonOptions,
     ensures: Vec<Node>,
     ensures_names: BTreeMap<String, Value>,
     checking_ensures: bool,
@@ -3573,7 +3573,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             display_render: false,
             plain_strings: false,
             active_defaults: BTreeSet::new(),
-            json_ignore: None,
+            json_options: JsonOptions::default(),
             ensures: vec![],
             ensures_names: BTreeMap::new(),
             checking_ensures: false,
@@ -11988,9 +11988,9 @@ impl<'a, 'b> Builder<'a, 'b> {
         {
             return Ok(self.temporary(Ty::String, Rhs::Copy(Atom::Text(String::new())), node));
         }
-        // An omitted `ignoreUnknown` in json.decode is false.
+        // The options of json.encode and json.decode are false when omitted.
         if let Callable::Builtin(name) = &selected.target
-            && name == "std.json.decode"
+            && (name == "std.json.encode" || name == "std.json.decode")
         {
             return Ok(Value {
                 keepalive: BTreeSet::new(),

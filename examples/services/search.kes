@@ -1,0 +1,44 @@
+// A search that forgives typing errors, through Meilisearch.
+// https://www.meilisearch.com/docs/reference/api/overview describes the requests.
+
+import std.http
+import std.json
+
+public record Index(name : String, key : String, api : String = "http://127.0.0.1:7700")
+
+public record Note(id : String, title : String, text : String)
+
+record Query(q : String, limit : Int)
+
+record Found(hits : List[Note])
+
+function headers(index : Index) : Map[String, String] =
+    Map("Authorization" => f"Bearer {index.key}")
+
+// Adds a note, or replaces the one with the same id. It shows up in the search a moment later.
+public function add(index : Index, note : Note) : void or Error with Effects {
+    let reply :=
+        http.post(
+            f"{index.api}/indexes/{index.name}/documents?primaryKey=id",
+            json.encode([note]),
+            headers = headers(index),
+        )?
+    if reply.status != 202 { return Error(f"the search answered {reply.status} to a new note") }
+}
+
+// The best notes come first.
+public function find(
+    index : Index,
+    words : String,
+    limit : Int = 20,
+) : List[Note] or Error with Effects {
+    let reply :=
+        http.post(
+            f"{index.api}/indexes/{index.name}/search",
+            json.encode(Query(words, limit)),
+            headers = headers(index),
+        )?
+    if reply.status != 200 { return Error(f"the search answered {reply.status}") }
+    let found : Found := json.decode(reply.body, ignoreUnknown = true)?
+    return found.hits
+}

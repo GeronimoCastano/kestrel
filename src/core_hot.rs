@@ -48,7 +48,7 @@ impl Builder<'_, '_> {
                 callable: None,
             };
             let json = self.json_encode(item, node)?;
-            pairs.push(self.json_pair(&field.name, json, node)?);
+            pairs.push(self.json_pair(Atom::Text(field.name.clone()), json, node)?);
         }
         let native = self.native_type(&Type::applied("List", vec![self.json_pair_type()]), node)?;
         let Ty::Record(list) = native else {
@@ -109,12 +109,16 @@ impl Builder<'_, '_> {
             node,
         );
         // A nested class or record that lost a field still fits: its other fields are read.
-        let previous = self.json_ignore.replace(Atom::Bool(true));
+        let options = JsonOptions {
+            ignore_unknown: Atom::Bool(true),
+            ..JsonOptions::default()
+        };
+        let previous = std::mem::replace(&mut self.json_options, options);
         let saved = self.isolated(|builder| {
             builder.restore_text(output, &text, &layout, &fields, node)?;
             Ok(Value::unit())
         });
-        self.json_ignore = previous;
+        self.json_options = previous;
         let (_, saved) = saved?;
         self.code.push(Statement::If(empty.atom, vec![], saved));
         Ok(Value {

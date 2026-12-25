@@ -42,7 +42,7 @@ impl Builder<'_, '_> {
             "read" => {
                 let parsed =
                     self.std_call("std.args", "readWords", vec![schema, runtime_name], node)?;
-                self.json_read(parsed, &target, Atom::Bool(false), node)
+                self.json_read(parsed, &target, JsonOptions::default(), node)
             }
             _ => {
                 let words = match values.next() {
@@ -52,7 +52,7 @@ impl Builder<'_, '_> {
                     }
                 };
                 let parsed = self.std_call("std.args", "decodeWords", vec![schema, words], node)?;
-                self.json_read(parsed, &target, Atom::Bool(false), node)
+                self.json_read(parsed, &target, JsonOptions::default(), node)
             }
         }
     }

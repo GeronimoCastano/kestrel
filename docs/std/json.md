@@ -86,7 +86,7 @@ text as `stringify`.
 print(json.pretty(value, indent = 4))
 ```
 
-### `encode(value : T) : String`
+### `encode(value : T, snakeCase : Bool = false) : String`
 
 Writes `value` as compact JSON text. `T` is the static type of the argument, and
 the compiler builds the traversal from it.
@@ -94,6 +94,7 @@ the compiler builds the traversal from it.
 | Argument | Meaning |
 |---|---|
 | `value : T` | The value to write; any type in the table below. |
+| `snakeCase : Bool` | `true` writes `maxTokens` as `max_tokens`. See [Names with underscores](#names-with-underscores). |
 
 ```kestrel
 record Point(x : Int, y : Int)
@@ -127,7 +128,7 @@ The written names are the field names and the case names. `json.encode` refuses
 a type with no JSON form at check time (`E_JSON_TYPE`): a class, a function
 value, an `Array`, or a `Map` whose keys are not `String`.
 
-### `decode(text : String) : T or Error`
+### `decode(text : String, ignoreUnknown : Bool = false, snakeCase : Bool = false) : T or Error`
 
 Reads `text` as `T`. Kestrel calls cannot take type arguments, so the target type
 comes from the expected type of the expression.
@@ -185,6 +186,31 @@ print(p.x + p.y)
 ```text
 1
 ```
+
+#### Names with underscores
+
+Many web services write `max_tokens` where Kestrel writes `maxTokens`. With `snakeCase = true`,
+`encode` writes such names and `decode` expects them, at every level. Enum cases change too, so
+`EndTurn` is `"end_turn"`. The keys of a `Map` are data and stay as they are.
+
+```kestrel
+enum StopReason { EndTurn, MaxTokens }
+
+record Reply(stopReason : StopReason, outputTokens : Int)
+
+let text := json.encode(Reply(StopReason.EndTurn, 12), snakeCase = true)
+print(text)
+let reply : Reply := json.decode(text, snakeCase = true)?
+print(reply.stopReason)
+```
+
+```text
+{"stop_reason":"end_turn","output_tokens":12}
+EndTurn
+```
+
+An abbreviation is one word: `imageURL` is `image_url`. Two names that become the same one, such
+as `userId` and `userID`, are refused (`E_JSON_TYPE`).
 
 A field of type `json.Json` keeps whatever the text holds there, so a program can
 read the rest later, once another field says what it is.

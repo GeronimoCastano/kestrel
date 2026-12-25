@@ -1,0 +1,27 @@
+// An email through Resend. Postmark, Mailgun and others take almost the same request.
+// https://resend.com/docs/api-reference/emails/send-email describes it.
+
+import std.http
+import std.json
+
+public record Mail(key : String, from : String, api : String = "https://api.resend.com")
+
+record Letter(from : String, to : List[String], subject : String, text : String)
+
+// `once` names this email. The same name again within a day sends nothing new, so a request that
+// got no reply can go out again.
+public function send(
+    mail : Mail,
+    to : String,
+    subject : String,
+    text : String,
+    once : String,
+) : void or Error with Effects {
+    let reply :=
+        http.post(
+            mail.api + "/emails",
+            json.encode(Letter(mail.from, [to], subject, text)),
+            headers = Map("Authorization" => f"Bearer {mail.key}", "Idempotency-Key" => once),
+        )?
+    if reply.status != 200 { return Error(f"the mail service answered {reply.status}") }
+}

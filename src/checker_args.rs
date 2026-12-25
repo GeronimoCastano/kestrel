@@ -87,28 +87,7 @@ pub(crate) struct ArgsProblem {
 
 /// `outDir` becomes `out-dir`, and `HTTPPort` becomes `http-port`. Underscores become hyphens.
 pub(crate) fn kebab_case(name: &str) -> String {
-    let chars: Vec<char> = name.chars().collect();
-    let mut out = String::new();
-    for (index, &ch) in chars.iter().enumerate() {
-        if ch == '_' {
-            out.push('-');
-        } else if ch.is_uppercase() {
-            let before = index.checked_sub(1).map(|i| chars[i]);
-            let after = chars.get(index + 1).copied();
-            let starts_word = match before {
-                Some(prev) if prev.is_lowercase() || prev.is_ascii_digit() => true,
-                Some(prev) => prev.is_uppercase() && after.is_some_and(char::is_lowercase),
-                None => false,
-            };
-            if starts_word {
-                out.push('-');
-            }
-            out.extend(ch.to_lowercase());
-        } else {
-            out.push(ch);
-        }
-    }
-    out
+    crate::strings::separated(name, '-')
 }
 
 /// The scalar a field type reads as, or `None` when args cannot read it.

@@ -73,6 +73,7 @@ nav:
   - Guides:
       - Payments: payments.md
       - Sign-in: signin.md
+      - Outside services: services.md
   - Standard library:
       - Overview: std/index.md
       - Core:

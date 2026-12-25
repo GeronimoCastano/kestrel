@@ -82,7 +82,7 @@ for (const [name, params, result] of [['assertError',['value : T'],'void'],['ass
 // The compiler writes these from a type, so their modules hold no declaration of them. A program
 // calls them through the module, as in `json.decode(text)`, and cannot import one by name.
 const written = entries.length;
-for (const [name, params, result] of [['encode',['value : T'],'String'],['decode',['text : String','ignoreUnknown : Bool = false'],'T or Error'],['schema',[],'JsonSchema[T]']]) native('std.json',name,params,result);
+for (const [name, params, result] of [['encode',['value : T','snakeCase : Bool = false'],'String'],['decode',['text : String','ignoreUnknown : Bool = false','snakeCase : Bool = false'],'T or Error'],['schema',[],'JsonSchema[T]']]) native('std.json',name,params,result);
 native('std.args','read',[],'T or Error',true); native('std.args','decode',['words : List[String]'],'T or Error'); native('std.args','help',['value : T','program : String = ""'],'String');
 for (const entry of entries.slice(written)) entry.qualified = true;
 function method(receiver,name,parameters,result) { add({receiver,name,parameters,signature:`${receiver}.${name}(${parameters.join(', ')}) : ${result}`,module:'std.core'}); }

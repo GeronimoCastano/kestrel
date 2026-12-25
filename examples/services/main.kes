@@ -1,0 +1,101 @@
+// A small server for notes that uses four services: an AI model, file storage, email and search.
+// docs/services.md explains it. Every key comes from the environment, so none is in the source.
+
+import ai
+import mail
+import search
+import std.datetime
+import std.http
+import std.json
+import std.process
+import std.random
+import storage
+
+record Services(ai : ai.Claude, files : storage.Bucket, mail : mail.Mail, search : search.Index)
+
+record Share(email : String, title : String, link : String)
+
+record NewPhoto(name : String, uploadTo : String)
+
+function setting(name : String) : String or Error with Effects =
+    match process.env(name) { Some(value) => value, None => Error(f"Set {name} first") }
+
+// The answer arrives in the app piece by piece, as `http.events` reads it.
+function answer(services : Services, q : http.Request) : http.Response or Error with Effects {
+    let turns : List[ai.Turn] := match json.decode(q.text()?) {
+        Error(e) => return http.Response(400, e.message()),
+        turns => turns,
+    }
+    return q.events(
+        send => {
+            let whole := ai.ask(services.ai, turns, text => send(http.Event(text)))?
+            send(http.Event(if whole.complete then "" else "cut", name = "end"))?
+        },
+    )
+}
+
+function addNote(services : Services, q : http.Request) : http.Response or Error with Effects {
+    let note : search.Note := match json.decode(q.text()?) {
+        Error(e) => return http.Response(400, e.message()),
+        note => note,
+    }
+    search.add(services.search, note)?
+    return http.Response(201, json.encode(note))
+}
+
+// The server picks the file's name, so nobody can write over somebody else's file.
+function newPhoto(services : Services) : http.Response or Error with Effects {
+    let name := f"photos/{random.secureBytes(16).toHex()}"
+    let now := datetime.toUnix(datetime.now())
+    let link := storage.link(services.files, name, now, method = "PUT")?
+    return http.Response(201, json.encode(NewPhoto(name, link)))
+}
+
+function share(services : Services, q : http.Request) : http.Response or Error with Effects {
+    let share : Share := match json.decode(q.text()?) {
+        Error(e) => return http.Response(400, e.message()),
+        share => share,
+    }
+    let text := f"Somebody shared a note with you: {share.link}"
+    mail.send(services.mail, share.email, share.title, text, f"{share.email} {share.link}")?
+    return http.Response(202, "")
+}
+
+// Check who is asking before each of these in a real app: every answer of the model and every
+// email costs money, and docs/signin.md has the way to know the person.
+function reply(services : Services, q : http.Request) : http.Response or Error with Effects =
+    match (q.method, q.path) {
+        ("POST", "/ask") => answer(services, q),
+        ("POST", "/notes") => addNote(services, q),
+        ("GET", "/notes") =>
+            http.Response(200, json.encode(search.find(services.search, q.param("find") ?? "")?)),
+        ("POST", "/photos") => newPhoto(services),
+        ("POST", "/share") => share(services, q),
+        _ => http.Response(404, "not here"),
+    }
+
+let services :=
+    Services(
+        ai.Claude(
+            setting("ANTHROPIC_API_KEY")?,
+            "You help people with their notes. Answer in a few sentences.",
+            api = process.env("ANTHROPIC_API") ?? "https://api.anthropic.com",
+        ),
+        storage.Bucket(
+            setting("BUCKET")?,
+            process.env("BUCKET_REGION") ?? "auto",
+            setting("BUCKET_ID")?,
+            setting("BUCKET_SECRET")?,
+        ),
+        mail.Mail(
+            setting("RESEND_KEY")?,
+            setting("MAIL_FROM")?,
+            process.env("RESEND_API") ?? "https://api.resend.com",
+        ),
+        search.Index(
+            "notes",
+            setting("SEARCH_KEY")?,
+            process.env("SEARCH") ?? "http://127.0.0.1:7700",
+        ),
+    )
+http.serve(parseInt(process.env("PORT") ?? "8080")?, q => reply(services, q))?

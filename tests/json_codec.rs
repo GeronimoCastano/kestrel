@@ -495,6 +495,70 @@ fn an_unknown_argument_name_or_a_non_bool_flag_is_refused() {
 }
 
 #[test]
+fn snake_case_changes_the_names_of_fields_and_cases_both_ways() {
+    let output = stdout(
+        r####"import std.json
+
+enum StopReason { EndTurn, WideCircle(double) }
+record Usage(inputTokens : Int, outputTokens : Int = 7)
+record Reply(
+    stopReason : StopReason,
+    usage : List[Usage],
+    byName : Map[String, Usage],
+    shape : StopReason,
+    imageURL : Option[String] = None,
+    sha256Sum : String = "",
+)
+
+let r := Reply(StopReason.EndTurn, [Usage(1)], Map("someKey" => Usage(2)), StopReason.WideCircle(0.5))
+let text := json.encode(r, snakeCase = true)
+print(text)
+let back : Reply := json.decode(text, snakeCase = true)?
+print(back == r)
+
+function same[T : json.Codable](value : T, snake : Bool) : T or Error =
+    json.decode(json.encode(value, snakeCase = snake), snakeCase = snake)
+print(same(r, true)? == r, same(r, false)? == r)
+
+function failure(result : Usage or Error) : String =
+    match result { Error(e) => e.message(), usage => usage.text() }
+print(failure(json.decode("{\"output_tokens\":1}", snakeCase = true)))
+print(failure(json.decode("{\"inputTokens\":1}", snakeCase = true)))
+print(failure(json.decode("{\"input_tokens\":1}")))
+print(failure(json.decode("{\"input_tokens\":1,\"a_b\":2}", ignoreUnknown = true, snakeCase = true)))
+"####,
+    );
+    assert_eq!(
+        output,
+        r#"{"stop_reason":"end_turn","usage":[{"input_tokens":1,"output_tokens":7}],"by_name":{"someKey":{"input_tokens":2,"output_tokens":7}},"shape":{"wide_circle":[0.5]},"image_url":null,"sha256_sum":""}
+true
+true true
+JSON: Usage is missing field "input_tokens".
+JSON: Usage has no field "inputTokens".
+JSON: Usage has no field "input_tokens".
+Usage(inputTokens = 1, outputTokens = 7)
+"#
+    );
+}
+
+#[test]
+fn snake_case_refuses_two_names_that_become_one() {
+    let program =
+        "import std.json\nrecord P(userId : Int, userID : Int)\nprint(json.encode(P(1, 2)";
+    let messages = refuses(&format!("{program}, snakeCase = true))\n"), "E_JSON_TYPE");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("both become `user_id`")),
+        "{messages:?}"
+    );
+    assert_eq!(
+        stdout(&format!("{program}))\n")),
+        "{\"userId\":1,\"userID\":2}\n"
+    );
+}
+
+#[test]
 fn a_json_field_keeps_whatever_the_text_holds() {
     let output = stdout(
         r####"import std.json
