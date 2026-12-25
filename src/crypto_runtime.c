@@ -5,9 +5,6 @@
 
 #ifdef _WIN32
 #include <bcrypt.h>
-#ifdef _MSC_VER
-#pragma comment(lib, "bcrypt")
-#endif
 #endif
 
 /* Argon2id. The Kestrel side checks the ranges; memory is in KiB. */
@@ -48,6 +45,15 @@ static bool k_crypto_fail(KError *error, const char *words) {
     return false;
 }
 
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__) && !defined(__ANDROID__)
+static bool k_crypto_symbol(void *library, const char *name, void *slot) {
+    void *symbol = library ? dlsym(library, name) : NULL;
+    if (symbol) memcpy(slot, &symbol, sizeof symbol);
+    return symbol != NULL;
+}
+static pthread_once_t k_crypto_once = PTHREAD_ONCE_INIT;
+#endif
+
 #if defined(__APPLE__) || defined(__linux__) && !defined(__ANDROID__)
 /* A token holds an elliptic-curve signature as two numbers of 32 bytes. These systems use DER,
    where each is an INTEGER without leading zeros. */
@@ -84,12 +90,6 @@ static bool k_crypto_pair(const unsigned char *der, size_t length, unsigned char
     }
     return true;
 }
-static bool k_crypto_symbol(void *library, const char *name, void *slot) {
-    void *symbol = library ? dlsym(library, name) : NULL;
-    if (symbol) memcpy(slot, &symbol, sizeof symbol);
-    return symbol != NULL;
-}
-static pthread_once_t k_crypto_once = PTHREAD_ONCE_INIT;
 #endif
 
 /* `key` is a PKCS #1 public key for RSA, and the point 4, x, y for the curve P-256. A private
@@ -182,21 +182,50 @@ static bool k_crypto_sign(bool rsa, KString whole, KString key, KString blob, KS
     return read || k_crypto_fail(error, "std.crypto: the system wrote a signature of an unknown form");
 }
 #elif defined(_WIN32)
-/* The part of CNG that is needed. bcrypt is in every Windows since Vista. */
+/* The part of CNG that is needed. bcrypt is in every Windows since Vista. Loaded like the other
+   libraries, so no toolchain has to be told to link it. */
+static struct {
+    __typeof__(&BCryptOpenAlgorithmProvider) provider;
+    __typeof__(&BCryptCloseAlgorithmProvider) free_provider;
+    __typeof__(&BCryptCreateHash) hash_start;
+    __typeof__(&BCryptHashData) hash_add;
+    __typeof__(&BCryptFinishHash) hash_end;
+    __typeof__(&BCryptDestroyHash) hash_free;
+    __typeof__(&BCryptImportKeyPair) read_key;
+    __typeof__(&BCryptDestroyKey) free_key;
+    __typeof__(&BCryptVerifySignature) verify;
+    __typeof__(&BCryptSignHash) sign;
+    bool ready;
+} k_bcrypt;
+static void k_bcrypt_load(void) {
+    void *library = dlopen("bcrypt.dll", RTLD_NOW);
+    k_bcrypt.ready = k_crypto_symbol(library, "BCryptOpenAlgorithmProvider", &k_bcrypt.provider)
+        && k_crypto_symbol(library, "BCryptCloseAlgorithmProvider", &k_bcrypt.free_provider)
+        && k_crypto_symbol(library, "BCryptCreateHash", &k_bcrypt.hash_start)
+        && k_crypto_symbol(library, "BCryptHashData", &k_bcrypt.hash_add)
+        && k_crypto_symbol(library, "BCryptFinishHash", &k_bcrypt.hash_end)
+        && k_crypto_symbol(library, "BCryptDestroyHash", &k_bcrypt.hash_free)
+        && k_crypto_symbol(library, "BCryptImportKeyPair", &k_bcrypt.read_key)
+        && k_crypto_symbol(library, "BCryptDestroyKey", &k_bcrypt.free_key)
+        && k_crypto_symbol(library, "BCryptVerifySignature", &k_bcrypt.verify)
+        && k_crypto_symbol(library, "BCryptSignHash", &k_bcrypt.sign);
+}
 static bool k_cng(bool rsa, bool private, KString blob, KString message, void **algorithm, void **key, unsigned char digest[32], KError *error) {
     BCRYPT_ALG_HANDLE hash = NULL;
     *algorithm = *key = NULL;
-    if (BCryptOpenAlgorithmProvider(&hash, BCRYPT_SHA256_ALGORITHM, NULL, 0)) return k_crypto_fail(error, "std.crypto: Windows has no SHA-256");
+    pthread_once(&k_crypto_once, k_bcrypt_load);
+    if (!k_bcrypt.ready) return k_crypto_fail(error, "std.crypto: bcrypt.dll could not be loaded");
+    if (k_bcrypt.provider(&hash, BCRYPT_SHA256_ALGORITHM, NULL, 0)) return k_crypto_fail(error, "std.crypto: Windows has no SHA-256");
     BCRYPT_HASH_HANDLE state = NULL;
-    bool hashed = message.length <= ULONG_MAX && !BCryptCreateHash(hash, &state, NULL, 0, NULL, 0, 0)
-        && !BCryptHashData(state, (PUCHAR)message.data, (ULONG)message.length, 0) && !BCryptFinishHash(state, digest, 32, 0);
-    if (state) BCryptDestroyHash(state);
-    BCryptCloseAlgorithmProvider(hash, 0);
+    bool hashed = message.length <= ULONG_MAX && !k_bcrypt.hash_start(hash, &state, NULL, 0, NULL, 0, 0)
+        && !k_bcrypt.hash_add(state, (PUCHAR)message.data, (ULONG)message.length, 0) && !k_bcrypt.hash_end(state, digest, 32, 0);
+    if (state) k_bcrypt.hash_free(state);
+    k_bcrypt.free_provider(hash, 0);
     if (!hashed) return k_crypto_fail(error, "std.crypto: Windows could not hash the token");
     LPCWSTR form = rsa ? private ? BCRYPT_RSAPRIVATE_BLOB : BCRYPT_RSAPUBLIC_BLOB : private ? BCRYPT_ECCPRIVATE_BLOB : BCRYPT_ECCPUBLIC_BLOB;
-    if (!BCryptOpenAlgorithmProvider(algorithm, rsa ? BCRYPT_RSA_ALGORITHM : BCRYPT_ECDSA_P256_ALGORITHM, NULL, 0)
-        && !BCryptImportKeyPair(*algorithm, NULL, form, key, (PUCHAR)blob.data, (ULONG)blob.length, 0)) return true;
-    if (*algorithm) BCryptCloseAlgorithmProvider(*algorithm, 0);
+    if (!k_bcrypt.provider(algorithm, rsa ? BCRYPT_RSA_ALGORITHM : BCRYPT_ECDSA_P256_ALGORITHM, NULL, 0)
+        && !k_bcrypt.read_key(*algorithm, NULL, form, key, (PUCHAR)blob.data, (ULONG)blob.length, 0)) return true;
+    if (*algorithm) k_bcrypt.free_provider(*algorithm, 0);
     return k_crypto_fail(error, "std.crypto: the system cannot read the key");
 }
 static bool k_crypto_verify(bool rsa, KString key, KString blob, KString message, KString signature, bool *good, KError *error) {
@@ -207,9 +236,9 @@ static bool k_crypto_verify(bool rsa, KString key, KString blob, KString message
     unsigned char digest[32];
     if (!k_cng(rsa, false, blob, message, &algorithm, &made, digest, error)) return false;
     BCRYPT_PKCS1_PADDING_INFO padding = {BCRYPT_SHA256_ALGORITHM};
-    *good = !BCryptVerifySignature(made, rsa ? &padding : NULL, digest, sizeof digest, (PUCHAR)signature.data, (ULONG)signature.length, rsa ? BCRYPT_PAD_PKCS1 : 0);
-    BCryptDestroyKey(made);
-    BCryptCloseAlgorithmProvider(algorithm, 0);
+    *good = !k_bcrypt.verify(made, rsa ? &padding : NULL, digest, sizeof digest, (PUCHAR)signature.data, (ULONG)signature.length, rsa ? BCRYPT_PAD_PKCS1 : 0);
+    k_bcrypt.free_key(made);
+    k_bcrypt.free_provider(algorithm, 0);
     return true;
 }
 static bool k_crypto_sign(bool rsa, KString whole, KString key, KString blob, KString message, KString *signature, KError *error) {
@@ -219,9 +248,9 @@ static bool k_crypto_sign(bool rsa, KString whole, KString key, KString blob, KS
     ULONG length = 0;
     if (!k_cng(rsa, true, blob, message, &algorithm, &made, digest, error)) return false;
     BCRYPT_PKCS1_PADDING_INFO padding = {BCRYPT_SHA256_ALGORITHM};
-    bool signed_ = !BCryptSignHash(made, rsa ? &padding : NULL, digest, sizeof digest, mark, sizeof mark, &length, rsa ? BCRYPT_PAD_PKCS1 : 0);
-    BCryptDestroyKey(made);
-    BCryptCloseAlgorithmProvider(algorithm, 0);
+    bool signed_ = !k_bcrypt.sign(made, rsa ? &padding : NULL, digest, sizeof digest, mark, sizeof mark, &length, rsa ? BCRYPT_PAD_PKCS1 : 0);
+    k_bcrypt.free_key(made);
+    k_bcrypt.free_provider(algorithm, 0);
     if (!signed_) return k_crypto_fail(error, "std.crypto: the system could not sign with this key");
     *signature = k_string_bytes((const char *)mark, length);
     return true;
