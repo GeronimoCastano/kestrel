@@ -166,9 +166,9 @@ const entries = [
     name: 'print',
     module: 'std.core',
     named: true,
-    signature: 'print[T : Text](value : T) : void with Effects',
-    parameters: ['value : T'],
-    documentation: 'Writes a value through its Text implementation. This is outside work, so the calling function needs `with Effects`.'
+    signature: 'print[T : Text](value : T, ..., sep : String = " ") : void with Effects',
+    parameters: ['value : T', '...', 'sep : String = " "'],
+    documentation: 'Writes its values on one line, with `sep` between them. Each value needs a Text implementation, and values of different types may stand together. `print()` writes an empty line, and `io.write` writes text without ending the line. This is outside work, so the calling function needs `with Effects`.'
   },
   {
     name: 'parseInt',

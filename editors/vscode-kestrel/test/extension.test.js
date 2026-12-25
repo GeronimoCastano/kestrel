@@ -165,11 +165,11 @@ assert.strictEqual(registered.signature.provideSignatureHelp(document, declarati
 const printOffset = source.indexOf('print(') + 'print('.length;
 const printSignature = registered.signature.provideSignatureHelp(document, printOffset);
 assert(printSignature);
-assert.strictEqual(printSignature.signatures[0].label, 'print[T : Text](value : T) : void with Effects');
+assert.strictEqual(printSignature.signatures[0].label, 'print[T : Text](value : T, ..., sep : String = " ") : void with Effects');
 
 const printHover = registered.hover.provideHover(document, source.indexOf('print') + 2);
 assert(printHover);
-assert(printHover.contents.value.includes('print[T : Text](value : T) : void with Effects'));
+assert(printHover.contents.value.includes('print[T : Text](value : T, ..., sep : String = " ") : void with Effects'));
 
 const printItems = registered.completion.provideCompletionItems(document, source.indexOf('print') + 'print'.length);
 assert(printItems.some(item => item.label === 'print'));

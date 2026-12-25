@@ -28,10 +28,11 @@ use crate::{
     navigation::{self, Target},
     parse_file,
     paths::CanonicalPath,
+    resolution::Callable,
     server,
     source::{SourceFile, Span},
     syntax::{Node, SyntaxKind as K},
-    types::{FunctionType, Type},
+    types::{FunctionType, Parameter, Passing, Type},
 };
 mod scan;
 
@@ -2068,7 +2069,21 @@ fn written_signatures(snapshot: &Snapshot, text: &str, call: &WrittenCall) -> Ve
     let receiver = call
         .receiver
         .map(|span| snapshot.receiver(text, span.start));
-    snapshot.callables(name, receiver.as_ref())
+    let mut found = snapshot.callables(name, receiver.as_ref());
+    for signature in found.iter_mut().filter(|signature| is_print(signature)) {
+        signature.parameters.push(Parameter {
+            name: Some("sep".into()),
+            ty: Type::named("String"),
+            default: true,
+            passing: Passing::Borrow,
+        });
+    }
+    found
+}
+
+/// `print` takes any number of values, and its declared type names one of them.
+fn is_print(signature: &FunctionType) -> bool {
+    matches!(&signature.callable, Some(Callable::Builtin(name)) if name == "std.core.print")
 }
 
 fn parameter_index(signature: &FunctionType, name: &str) -> Option<usize> {
@@ -2082,6 +2097,7 @@ fn parameter_index(signature: &FunctionType, name: &str) -> Option<usize> {
 fn active_parameter(signature: &FunctionType, call: &WrittenCall) -> Option<usize> {
     match &call.current {
         Some(name) => parameter_index(signature, name),
+        None if is_print(signature) => Some(0),
         None => (call.argument < signature.parameters.len()).then_some(call.argument),
     }
 }

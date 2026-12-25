@@ -134,6 +134,20 @@ fn a_value_of_another_type_names_the_conversion() {
     }
 }
 
+#[test]
+fn print_says_how_it_differs_from_other_languages() {
+    hints(&[
+        ("print(1, end = \"\")\n", "`io.write(text)` writes text"),
+        ("print(1, 2, separator = \"\")\n", "`sep = \", \"`"),
+        ("print(1, sep = 3)\n", "Write `\"3\"`"),
+        ("print(\"x\", parseInt(\"3\"))\n", "`parseInt(\"3\")?`"),
+        (
+            "class Dark { new() {} }\nprint(1, Dark())\n",
+            "Declare has Text",
+        ),
+    ]);
+}
+
 /// An error is often the first of several about the same mistake. The others say nothing new.
 #[test]
 fn one_mistake_gives_one_error() {

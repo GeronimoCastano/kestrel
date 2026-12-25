@@ -16306,6 +16306,37 @@ impl<'a, 'b> Builder<'a, 'b> {
                     })),
                 });
             }
+            let separated = selected
+                .signature
+                .parameters
+                .last()
+                .is_some_and(|parameter| parameter.name.as_deref() == Some("sep"));
+            if name == "std.core.print" && (values.len() != 1 || separated) {
+                let separator = if separated {
+                    values.pop().unwrap().atom
+                } else {
+                    Atom::Text(" ".into())
+                };
+                let mut parts = vec![];
+                let previous = std::mem::replace(&mut self.display_render, true);
+                for value in values {
+                    if !parts.is_empty() {
+                        parts.push(separator.clone());
+                    }
+                    let value = self.borrow_value(value);
+                    match self.format_piece(value, None, node) {
+                        Ok(piece) => parts.push(piece),
+                        Err(error) => {
+                            self.display_render = previous;
+                            return Err(error);
+                        }
+                    }
+                }
+                self.display_render = previous;
+                let line = self.temporary(Ty::String, Rhs::Join(parts), node);
+                self.code.push(Statement::Print(Ty::String, line.atom));
+                return Ok(Value::unit());
+            }
             if short == "print" && values.len() == 1 {
                 let value = values.remove(0);
                 let value = if matches!(

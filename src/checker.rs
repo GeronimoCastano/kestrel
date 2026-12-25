@@ -13230,6 +13230,99 @@ impl Checker<'_> {
         Some(self.apply(node, Type::Function(function), &arguments, expected))
     }
 
+    /// `print(a, b, sep = ", ")`, and `print()` for an empty line. A call with one value is an
+    /// ordinary call.
+    fn print_call(&mut self, node: &Node, expected: Option<&Type>) -> Option<Type> {
+        let callee = ungroup(&node.children[0]);
+        let inputs = &node.children[1..];
+        let plain = |input: &Node| {
+            input.kind == K::Argument
+                || input.kind == K::NamedArgument && self.text(&input.children[0]) == "value"
+        };
+        if callee.kind != K::Name
+            || self.text(callee) != "print"
+            || self.scopes.iter().any(|scope| scope.contains_key("print"))
+            || !matches!(
+                self.environment.values.get("print").map(|symbol| &symbol.reference),
+                Some(Some(Reference::Builtin(name))) if name == "std.core.print"
+            )
+            || matches!(inputs, [only] if plain(only))
+            || inputs.iter().any(|input| {
+                input.kind == K::ArrowArgument
+                    || input
+                        .children
+                        .last()
+                        .is_some_and(|value| value.kind == K::Hole)
+            })
+        {
+            return None;
+        }
+        let mut arguments = vec![];
+        let mut parameters = vec![];
+        for input in inputs {
+            let value = input.children.last().unwrap();
+            let name = (input.kind == K::NamedArgument).then(|| self.text(&input.children[0]));
+            let named = name.map(str::to_owned);
+            if let Some(name) = &named
+                && (name != "sep"
+                    || arguments
+                        .iter()
+                        .any(|(known, ..): &(Option<String>, _, _, _)| known.is_some()))
+            {
+                let (message, hint) = match name.as_str() {
+                    "sep" => (
+                        "`print` gets `sep` more than once.".to_owned(),
+                        "Pass it once.",
+                    ),
+                    "end" => (
+                        "`print` has no parameter named `end`.".to_owned(),
+                        "`io.write(text)` writes text without ending the line. Import `std.io`.",
+                    ),
+                    _ => (
+                        format!("`print` has no parameter named `{name}`."),
+                        "Write the values in order, and `sep = \", \"` for what stands between them.",
+                    ),
+                };
+                self.error(input, "E_CALL_ARGUMENTS", message, hint);
+                return Some(Type::Invalid);
+            }
+            let wanted = named.as_ref().map(|_| Type::named("String"));
+            let ty = self.infer(value, wanted.as_ref());
+            if let Some(wanted) = &wanted {
+                self.require(value, wanted, &ty);
+            } else if !self.implements(&ty, &Type::named("Text"), &mut BTreeSet::new()) {
+                let otherwise = "Declare has Text and write text() : String.";
+                let (hint, fixes) = self.unwrap_hint(value, &ty, otherwise);
+                self.error_with_fixes(
+                    value,
+                    "E_TEXT_REQUIRED",
+                    format!("{} does not provide Text.", self.inference.resolve(&ty)),
+                    &hint,
+                    fixes,
+                );
+            }
+            parameters.push(Parameter {
+                name: named.clone(),
+                ty: ty.clone(),
+                default: false,
+                passing: Passing::Borrow,
+            });
+            arguments.push((named, ty, value, false));
+        }
+        let function = FunctionType {
+            parameters,
+            result: Box::new(Type::named("void")),
+            bounds: BTreeMap::new(),
+            requirements: vec![],
+            effects: true,
+            asynchronous: false,
+            receiver_mutates: false,
+            callable: Some(Callable::Builtin("std.core.print".into())),
+            receiver: None,
+        };
+        Some(self.apply(node, Type::Function(function), &arguments, expected))
+    }
+
     fn optional_call(&mut self, node: &Node, expected: Option<&Type>) -> Type {
         let receiver = &node.children[0].children[0];
         let ty = self.infer(receiver, None);
@@ -13368,6 +13461,9 @@ impl Checker<'_> {
                 return result;
             }
             if let Some(result) = self.format_call(node, expected) {
+                return result;
+            }
+            if let Some(result) = self.print_call(node, expected) {
                 return result;
             }
         }

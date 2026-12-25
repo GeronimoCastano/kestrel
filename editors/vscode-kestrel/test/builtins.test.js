@@ -13,7 +13,7 @@ for (const name of [
 
 assert.strictEqual(
   builtins.named('print')[0].signature,
-  'print[T : Text](value : T) : void with Effects'
+  'print[T : Text](value : T, ..., sep : String = " ") : void with Effects'
 );
 assert(builtins.methods().some(entry => entry.name === 'length'));
 assert(builtins.methods().some(entry => entry.name === 'map'));

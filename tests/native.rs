@@ -6645,6 +6645,32 @@ fn print_accepts_its_named_value_argument() {
 }
 
 #[test]
+fn print_takes_any_number_of_values() {
+    prints(
+        r#"
+record Point(x : Int, y : Int)
+class Named {
+    has Text
+    final name : String
+    new(name : String) { this.name = name }
+    public function text() : String = "<" + this.name + ">"
+}
+print("a", 2.5, true, 1e20)
+print()
+let ada := Named("Ada")
+print(Point(1, 2), [1, 2], ada, sep = " | ")
+print("one", sep = "!")
+let sep := "/"
+for (n in 1..=2) { print(n, n * n, "x" + sep, sep = sep + sep) }
+let show := (n : Int) => print("n is", n)
+show(3)
+print(parseInt("x") ?? 0, ada)
+"#,
+        "a 2.5 true 1e+20\n\nPoint(x = 1, y = 2) | [1, 2] | <Ada>\none\n1//1//x/\n2//4//x/\nn is 3\n0 <Ada>\n",
+    );
+}
+
+#[test]
 fn increment_and_decrement_update_local_field_and_array_places() {
     prints(
         r#"

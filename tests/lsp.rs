@@ -3149,3 +3149,25 @@ let pick := rng.choice([1, 2]) ?? 0
     );
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn argument_help_for_print_stays_on_its_values() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "show.kes");
+    let text = "print(1, \"two\", 3, sep = \"-\")\n";
+    client.open(&uri, text);
+    for (id, name, active) in [(2, "1,", 0), (3, "\"two\"", 0), (4, "\"-\"", 1)] {
+        let params = json!({"textDocument": {"uri": uri}, "position": position(text, name, 0)});
+        let help = client.request(id, "textDocument/signatureHelp", params);
+        let signature = &help["result"]["signatures"][0];
+        let label = signature["label"].as_str().unwrap();
+        assert!(
+            label.contains("value : ") && label.contains("sep : String"),
+            "{label}"
+        );
+        assert_eq!(signature["activeParameter"], active, "{help}");
+    }
+    assert_eq!(client.finish(), 0);
+}
