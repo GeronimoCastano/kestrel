@@ -584,6 +584,18 @@
       ]
     },
     {
+      "path": "std.markdown",
+      "names": [
+        "Align",
+        "Block",
+        "Inline",
+        "Item",
+        "parse",
+        "plainText",
+        "toHtml"
+      ]
+    },
+    {
       "path": "std.encoding",
       "names": [
         "base64Decode",
@@ -2284,6 +2296,42 @@
       ],
       "documentation": "",
       "module": "std.csv"
+    },
+    {
+      "name": "parse",
+      "signature": "std.markdown.parse(text : String) : List[Block]",
+      "parameters": [
+        "text : String"
+      ],
+      "documentation": "Reads a document. Every text is valid Markdown, so there is no Error.",
+      "module": "std.markdown"
+    },
+    {
+      "name": "toHtml",
+      "signature": "std.markdown.toHtml(text : String) : String",
+      "parameters": [
+        "text : String"
+      ],
+      "documentation": "The document as HTML, for a web page or an e-mail. HTML in the text is escaped, and a link with `javascript:` or a similar scheme loses its address.",
+      "module": "std.markdown"
+    },
+    {
+      "name": "toHtml",
+      "signature": "std.markdown.toHtml(blocks : List[Block]) : String",
+      "parameters": [
+        "blocks : List[Block]"
+      ],
+      "documentation": "The HTML of blocks that `parse` gave, perhaps after a change.",
+      "module": "std.markdown"
+    },
+    {
+      "name": "plainText",
+      "signature": "std.markdown.plainText(parts : List[Inline]) : String",
+      "parameters": [
+        "parts : List[Inline]"
+      ],
+      "documentation": "The words of some parts without their form, for a title or a search.",
+      "module": "std.markdown"
     },
     {
       "name": "base64Encode",
@@ -20729,6 +20777,59 @@
         "parameters": [],
         "documentation": "",
         "module": "std.toml"
+      }
+    ],
+    "Frame": [
+      {
+        "name": "holds",
+        "receiver": "Frame",
+        "signature": "Frame.holds(kind : Kind) : Bool",
+        "parameters": [
+          "kind : Kind"
+        ],
+        "documentation": "",
+        "module": "std.markdown"
+      },
+      {
+        "name": "add",
+        "receiver": "Frame",
+        "signature": "Frame.add(block : Block, end : Int) : void",
+        "parameters": [
+          "block : Block",
+          "end : Int"
+        ],
+        "documentation": "",
+        "module": "std.markdown"
+      }
+    ],
+    "BlockReader": [
+      {
+        "name": "read",
+        "receiver": "BlockReader",
+        "signature": "BlockReader.read(line : String) : void",
+        "parameters": [
+          "line : String"
+        ],
+        "documentation": "",
+        "module": "std.markdown"
+      },
+      {
+        "name": "finish",
+        "receiver": "BlockReader",
+        "signature": "BlockReader.finish() : List[Block]",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.markdown"
+      }
+    ],
+    "InlineReader": [
+      {
+        "name": "read",
+        "receiver": "InlineReader",
+        "signature": "InlineReader.read() : List[Inline]",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.markdown"
       }
     ],
     "JsonReader": [

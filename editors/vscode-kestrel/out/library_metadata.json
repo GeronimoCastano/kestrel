@@ -301,6 +301,139 @@
       "documentation": ""
     },
     {
+      "name": "parse",
+      "signature": "std.markdown.parse(text : String) : List[Block]",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.markdown",
+      "gated": true,
+      "documentation": "Reads a document. Every text is valid Markdown, so there is no Error."
+    },
+    {
+      "name": "toHtml",
+      "signature": "std.markdown.toHtml(text : String) : String",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.markdown",
+      "gated": true,
+      "documentation": "The document as HTML, for a web page or an e-mail. HTML in the text is escaped, and a link with `javascript:` or a similar scheme loses its address."
+    },
+    {
+      "name": "toHtml",
+      "signature": "std.markdown.toHtml(blocks : List[Block]) : String",
+      "parameters": [
+        "blocks : List[Block]"
+      ],
+      "module": "std.markdown",
+      "gated": true,
+      "documentation": "The HTML of blocks that `parse` gave, perhaps after a change."
+    },
+    {
+      "name": "plainText",
+      "signature": "std.markdown.plainText(parts : List[Inline]) : String",
+      "parameters": [
+        "parts : List[Inline]"
+      ],
+      "module": "std.markdown",
+      "gated": true,
+      "documentation": "The words of some parts without their form, for a title or a search."
+    },
+    {
+      "name": "holds",
+      "signature": "Frame.holds(kind : Kind) : Bool",
+      "parameters": [
+        "kind : Kind"
+      ],
+      "module": "std.markdown",
+      "receiver": "Frame",
+      "documentation": ""
+    },
+    {
+      "name": "add",
+      "signature": "Frame.add(block : Block, end : Int) : void",
+      "parameters": [
+        "block : Block",
+        "end : Int"
+      ],
+      "module": "std.markdown",
+      "receiver": "Frame",
+      "documentation": ""
+    },
+    {
+      "name": "read",
+      "signature": "BlockReader.read(line : String) : void",
+      "parameters": [
+        "line : String"
+      ],
+      "module": "std.markdown",
+      "receiver": "BlockReader",
+      "documentation": ""
+    },
+    {
+      "name": "finish",
+      "signature": "BlockReader.finish() : List[Block]",
+      "parameters": [],
+      "module": "std.markdown",
+      "receiver": "BlockReader",
+      "documentation": ""
+    },
+    {
+      "name": "read",
+      "signature": "InlineReader.read() : List[Inline]",
+      "parameters": [],
+      "module": "std.markdown",
+      "receiver": "InlineReader",
+      "documentation": ""
+    },
+    {
+      "name": "Inline",
+      "type": true,
+      "module": "std.markdown",
+      "gated": true,
+      "signature": "enum Inline",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Align",
+      "type": true,
+      "module": "std.markdown",
+      "gated": true,
+      "signature": "enum Align",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Item",
+      "type": true,
+      "module": "std.markdown",
+      "gated": true,
+      "signature": "record Item",
+      "fields": [
+        {
+          "name": "done",
+          "type": "Option[Bool]"
+        },
+        {
+          "name": "blocks",
+          "type": "List[Block]"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Block",
+      "type": true,
+      "module": "std.markdown",
+      "gated": true,
+      "signature": "enum Block",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "base64Encode",
       "signature": "std.encoding.base64Encode(data : Bytes, urlSafe : Bool = false) : String",
       "parameters": [
@@ -18197,6 +18330,18 @@
         "parse",
         "parseRecords",
         "write"
+      ]
+    },
+    {
+      "path": "std.markdown",
+      "names": [
+        "Align",
+        "Block",
+        "Inline",
+        "Item",
+        "parse",
+        "plainText",
+        "toHtml"
       ]
     },
     {

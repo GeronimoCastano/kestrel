@@ -1,0 +1,1724 @@
+// std.markdown: Markdown text to a tree of blocks, and to HTML.
+//
+//     for (block in markdown.parse("# Hello")) { print(block) }
+//     let page := markdown.toHtml("Some *text*")
+//
+// It reads CommonMark with the tables, task lists, struck text and bare links of GitHub.
+// HTML in the text stays text: toHtml escapes it, so a comment by a stranger cannot
+// bring a script. Reading takes two passes, as the specification describes: lines become blocks,
+// and once every link definition is known, the text of each block becomes its parts.
+
+/// A part of a line of text. A line break in the source stays `\n` inside `Text`.
+public enum Inline {
+    Text(value : String)
+    Code(value : String)
+    Emphasis(parts : List[Inline])
+    Strong(parts : List[Inline])
+    Strike(parts : List[Inline])
+    Link(url : String, title : String, parts : List[Inline])
+    Image(url : String, title : String, alt : String)
+    Break
+}
+
+/// How a column of a table is aligned.
+public enum Align { Start, Center, End, Default }
+
+/// One entry of a list. `done` tells whether the box of a task is ticked, and is `None` without a box.
+public record Item(done : Option[Bool], blocks : List[Block])
+
+/// A block of a document, from top to bottom.
+public enum Block {
+    Heading(level : Int, parts : List[Inline])
+    Paragraph(parts : List[Inline])
+    CodeBlock(language : String, code : String)
+    Quote(blocks : List[Block])
+    Items(start : Option[Int], tight : Bool, items : List[Item])
+    Table(columns : List[Align], header : List[List[Inline]], rows : List[List[List[Inline]]])
+    Rule
+}
+
+/// Reads a document. Every text is valid Markdown, so there is no Error.
+public function parse(text : String) : List[Block] {
+    let reader := BlockReader()
+    for (line in lines(text)) { reader.read(line) }
+    let blocks := reader.finish()
+    [finished(block, reader.links) for block in blocks].toList()
+}
+
+/// The document as HTML, for a web page or an e-mail.
+///
+/// HTML in the text is escaped, and a link with `javascript:` or a similar scheme loses its address.
+public function toHtml(text : String) : String = toHtml(parse(text))
+
+/// The HTML of blocks that `parse` gave, perhaps after a change.
+public function toHtml(blocks : List[Block]) : String {
+    let out : Array[String] = Array.empty()
+    writeBlocks(blocks, false, out)
+    joinTexts(out.toList())
+}
+
+/// The words of some parts without their form, for a title or a search.
+public function plainText(parts : List[Inline]) : String =
+    joinTexts(
+        [
+            match part {
+                // A line break in the source is a space, as in a browser.
+                Inline.Text(value) => value.replace("\n", " "),
+                Inline.Code(value) => value,
+                Inline.Emphasis(inner) => plainText(inner),
+                Inline.Strong(inner) => plainText(inner),
+                Inline.Strike(inner) => plainText(inner),
+                Inline.Link(_, _, inner) => plainText(inner),
+                Inline.Image(_, _, alt) => alt,
+                Inline.Break => "\n",
+            }
+            for part in parts
+        ].toList(),
+    )
+
+function joinTexts(texts : List[String]) : String = texts.join("")
+
+// How deep quotes, lists and emphasis go. A deeper mark stays text, so no document can use up the stack.
+const DEEPEST : Int = 100
+
+// The bytes of the marks. Every one is ASCII, so byte positions between them are character positions.
+const TAB : Int = 9
+
+const NEWLINE : Int = 10
+
+const SPACE : Int = 32
+
+const BANG : Int = 33
+
+const QUOTE : Int = 34
+
+const HASH : Int = 35
+
+const AMPERSAND : Int = 38
+
+const APOSTROPHE : Int = 39
+
+const OPEN : Int = 40
+
+const CLOSE : Int = 41
+
+const STAR : Int = 42
+
+const PLUS : Int = 43
+
+const MINUS : Int = 45
+
+const COLON : Int = 58
+
+const LESS : Int = 60
+
+const EQUAL : Int = 61
+
+const GREATER : Int = 62
+
+const BRACKET : Int = 91
+
+const BACKSLASH : Int = 92
+
+const UNBRACKET : Int = 93
+
+const UNDERSCORE : Int = 95
+
+const TICK : Int = 96
+
+const BAR : Int = 124
+
+const TILDE : Int = 126
+
+function byte(text : String, at : Int) : Int =
+    if at >= 0 && at < text.byteLength() then text.byteAt(at) else -1
+
+function isBlank(b : Int) : Bool = b == SPACE || b == TAB
+
+function isDigit(b : Int) : Bool = b >= 48 && b <= 57
+
+function isLetter(b : Int) : Bool = b >= 97 && b <= 122 || b >= 65 && b <= 90
+
+function isMark(b : Int) : Bool =
+    b >= 33 && b <= 47 || b >= 58 && b <= 64 || b >= 91 && b <= 96 || b >= 123 && b <= 126
+
+// The place after the bytes `b` that start at `at`.
+function skip(text : String, at : Int, b : Int) : Int {
+    let mut i := at
+    while byte(text, i) == b { i += 1 }
+    i
+}
+
+function skipBlanks(text : String, at : Int) : Int {
+    let mut i := at
+    while isBlank(byte(text, i)) { i += 1 }
+    i
+}
+
+// Blanks with line breaks.
+function skipSpace(text : String, at : Int) : Int {
+    let mut i := at
+    while isBlank(byte(text, i)) || byte(text, i) == NEWLINE { i += 1 }
+    i
+}
+
+function from(text : String, at : Int) : String = text.byteSlice(at, text.byteLength())
+
+function lines(text : String) : List[String] {
+    let clean :=
+        if text.contains("\r") then text.replace("\r\n", "\n").replace("\r", "\n") else text
+    let all :=
+        (if clean.contains("\u0000") then clean.replace("\u0000", "\ufffd") else clean).split("\n").toList()
+    if !all.isEmpty() && all[all.length() - 1] == "" { all[:all.length() - 1] } else { all }
+}
+
+// ---- Blocks ----
+
+enum Kind { Document, Quoted, Listed, Entry, Prose, Fenced, Indented, Rows, Comment }
+
+// A block that later lines can still add to.
+class Frame {
+    public final kind : Kind
+    public final begin : Int
+    // The last line that belongs to it.
+    public var end : Int
+    public var blocks : Array[Block]
+    public var lines : Array[String]
+    public var items : Array[Item]
+    // A blank line stood between two of its children.
+    public var gap : Bool = false
+    public var children : Int = 0
+    public var childEnd : Int = 0
+    // Of a list: its marker's byte and its first number. Of a fence: its byte, length and indentation.
+    public var mark : Int = 0
+    public var start : Option[Int] = None
+    public var size : Int = 0
+    public var indent : Int = 0
+    public var language : String = ""
+    public var columns : List[Align] = []
+
+    new(kind : Kind, line : Int) {
+        this.kind = kind
+        this.begin = line
+        this.end = line
+        this.blocks = Array.empty()
+        this.lines = Array.empty()
+        this.items = Array.empty()
+    }
+
+    public function holds(kind : Kind) : Bool =
+        match this.kind {
+            Kind.Document => kind != Kind.Entry,
+            Kind.Quoted => kind != Kind.Entry,
+            Kind.Entry => kind != Kind.Entry,
+            Kind.Listed => kind == Kind.Entry,
+            _ => false,
+        }
+
+    public mut function add(block : Block, end : Int) : void {
+        this.blocks.append(block)
+        this.childEnd = end
+    }
+}
+
+class BlockReader {
+    public var links : Map[String, (String, String)]
+    var open : Array[Frame]
+    var line : String = ""
+    var number : Int = 0
+    // The place in the line, in bytes and in columns, where a tab goes to the next multiple of 4.
+    var at : Int = 0
+    var column : Int = 0
+    var halfTab : Bool = false
+    // The next byte that is no blank.
+    var next : Int = 0
+    var nextColumn : Int = 0
+
+    new() {
+        this.links = Map()
+        this.open = Array.empty()
+        this.open.append(Frame(Kind.Document, 0))
+    }
+
+    function top() : Int = this.open.length() - 1
+
+    mut function look() : void {
+        this.next = this.at
+        this.nextColumn = this.column
+        while isBlank(byte(this.line, this.next)) {
+            this.nextColumn += if byte(this.line, this.next) == TAB then 4 - this.nextColumn % 4
+                else 1
+            this.next += 1
+        }
+    }
+
+    function indent() : Int = this.nextColumn - this.column
+
+    function blank() : Bool = this.next >= this.line.byteLength()
+
+    mut function toNext() : void {
+        this.at = this.next
+        this.column = this.nextColumn
+        this.halfTab = false
+    }
+
+    // Goes on by some columns, perhaps into the middle of a tab.
+    mut function forward(columns : Int) : void {
+        let mut left := columns
+        while left > 0 && this.at < this.line.byteLength() {
+            if byte(this.line, this.at) == TAB {
+                let width := 4 - this.column % 4
+                this.halfTab = width > left
+                let step := if width > left then left else width
+                this.column += step
+                if !this.halfTab { this.at += 1 }
+                left -= step
+            } else {
+                this.halfTab = false
+                this.at += 1
+                this.column += 1
+                left -= 1
+            }
+        }
+    }
+
+    // The rest of the line. A tab that was taken in part gives the spaces that are left of it.
+    function rest() : String =
+        if this.halfTab then " " * (4 - this.column % 4) + from(this.line, this.at + 1)
+        else from(this.line, this.at)
+
+    // Whether the line goes on the open block at `depth`; moves past the block's marker.
+    mut function continues(depth : Int) : Bool {
+        this.look()
+        match this.open[depth].kind {
+            Kind.Quoted => {
+                if this.indent() > 3 || byte(this.line, this.next) != GREATER { return false }
+                this.toNext()
+                this.forward(1)
+                if isBlank(byte(this.line, this.at)) { this.forward(1) }
+                this.open[depth].end = this.number
+                true
+            },
+            Kind.Entry => {
+                let width := this.open[depth].indent
+                if this.blank() && this.open[depth].children == 0 { return false }
+                if this.indent() < width {
+                    if this.blank() { this.toNext() }
+                    return this.blank()
+                }
+                this.forward(width)
+                true
+            },
+            Kind.Fenced => {
+                let mut left := this.open[depth].indent
+                while left > 0 && isBlank(byte(this.line, this.at)) {
+                    this.forward(1)
+                    left -= 1
+                }
+                true
+            },
+            Kind.Indented => {
+                if this.indent() >= 4 {
+                    this.forward(4)
+                    return true
+                }
+                if this.blank() { this.toNext() }
+                this.blank()
+            },
+            Kind.Prose => !this.blank(),
+            // A table of thousands of columns and short rows would fill the memory with empty cells.
+            Kind.Rows => !this.blank() && this.open[depth].size < 10_000,
+            // A comment ends after the line that holds its `-->`.
+            Kind.Comment => !this.open[depth].gap,
+            _ => true,
+        }
+    }
+
+    // Whether the line ends the fence at `depth`.
+    function closesFence(depth : Int) : Bool {
+        let mark := this.open[depth].mark
+        if this.indent() > 3 || byte(this.line, this.next) != mark { return false }
+        let after := skip(this.line, this.next, mark)
+        after - this.next >= this.open[depth].size &&
+            skipBlanks(this.line, after) == this.line.byteLength()
+    }
+
+    public mut function read(line : String) : void {
+        this.line = line
+        this.number += 1
+        this.at = 0
+        this.column = 0
+        this.halfTab = false
+        // How many of the open blocks this line belongs to.
+        let mut kept := 1
+        while kept <= this.top() {
+            if this.open[kept].kind == Kind.Fenced {
+                this.look()
+                if this.closesFence(kept) {
+                    this.open[kept].end = this.number
+                    this.closeTo(kept)
+                    return
+                }
+            }
+            if !this.continues(kept) { break }
+            kept += 1
+        }
+        let mut whole := kept > this.top()
+        let kind := this.open[kept - 1].kind
+        if kind != Kind.Fenced && kind != Kind.Indented && kind != Kind.Comment {
+            while true {
+                this.look()
+                let begun := this.starts(kept)
+                if begun == 0 {
+                    this.toNext()
+                    break
+                }
+                whole = true
+                kept = this.open.length()
+                // A heading, a rule or the first line of a table or a fence is a whole line.
+                if begun == 2 { return }
+                if this.open[kept - 1].kind == Kind.Indented { break }
+            }
+        }
+        this.look()
+        // A paragraph goes on without the markers of the blocks around it.
+        if !whole && !this.blank() && this.open[this.top()].kind == Kind.Prose {
+            this.addLine(this.top())
+            return
+        }
+        this.closeTo(kept)
+        match this.open[kept - 1].kind {
+            Kind.Prose => { this.addLine(kept - 1) },
+            Kind.Rows => {
+                this.addLine(kept - 1)
+                let empty := this.open[kept - 1].columns.length() - cells(this.line).length()
+                if empty > 0 { this.open[kept - 1].size += empty }
+            },
+            Kind.Fenced => { this.addLine(kept - 1) },
+            Kind.Indented => { this.addLine(kept - 1) },
+            Kind.Comment => { this.open[kept - 1].gap = this.line.contains("-->") },
+            _ => {
+                if !this.blank() {
+                    this.begin(Kind.Prose)
+                    this.addLine(this.top())
+                }
+            },
+        }
+    }
+
+    mut function addLine(depth : Int) : void {
+        let text := this.rest()
+        let kind := this.open[depth].kind
+        this.open[depth].lines.append(text)
+        if kind != Kind.Indented || !this.blank() { this.open[depth].end = this.number }
+    }
+
+    // Opens a block inside the innermost one that can hold it.
+    mut function begin(kind : Kind) : void {
+        while !this.open[this.top()].holds(kind) { this.closeTo(this.top()) }
+        let parent := this.top()
+        if this.open[parent].children > 0 && this.open[parent].childEnd < this.number - 1 {
+            this.open[parent].gap = true
+        }
+        this.open[parent].children += 1
+        this.open.append(Frame(kind, this.number))
+    }
+
+    // A block of one line.
+    mut function put(block : Block) : void {
+        this.begin(Kind.Prose)
+        let _ := this.open.pop()
+        this.open[this.top()].add(block, this.number)
+    }
+
+    // Tries the blocks that can start here: 0 when none does, 1 for one that goes on in this line, 2 for a whole line.
+    mut function starts(kept : Int) : Int {
+        let b := byte(this.line, this.next)
+        let kind := this.open[kept - 1].kind
+        if this.blank() { return 0 }
+        if this.indent() >= 4 {
+            if kind == Kind.Prose ||
+                kind == Kind.Rows ||
+                (kept <= this.top() && this.open[this.top()].kind == Kind.Prose) { return 0 }
+            this.closeTo(kept)
+            this.forward(4)
+            this.begin(Kind.Indented)
+            return 1
+        }
+        let deep := kept > DEEPEST
+        if b == GREATER && !deep {
+            this.closeTo(kept)
+            this.toNext()
+            this.forward(1)
+            if isBlank(byte(this.line, this.at)) { this.forward(1) }
+            this.begin(Kind.Quoted)
+            return 1
+        }
+        if startsAt(this.line, this.next, "<!--") {
+            this.closeTo(kept)
+            this.begin(Kind.Comment)
+            let depth := this.top()
+            this.open[depth].gap = this.line.contains("-->")
+            return 2
+        }
+        if b == HASH {
+            let after := skip(this.line, this.next, HASH)
+            let level := after - this.next
+            if level <= 6 && (after == this.line.byteLength() || isBlank(byte(this.line, after))) {
+                this.closeTo(kept)
+                this.put(Block.Heading(level, raw(withoutHashes(from(this.line, after)))))
+                return 2
+            }
+        }
+        if b == TICK || b == TILDE {
+            let after := skip(this.line, this.next, b)
+            let words := from(this.line, after)
+            if after - this.next >= 3 && !(b == TICK && words.contains("`")) {
+                this.closeTo(kept)
+                this.begin(Kind.Fenced)
+                let depth := this.top()
+                this.open[depth].mark = b
+                this.open[depth].size = after - this.next
+                this.open[depth].indent = this.indent()
+                let info := unescaped(words.trim())
+                this.open[depth].language = info.split(" ").toList()[0]
+                return 2
+            }
+        }
+        if kind == Kind.Prose &&
+            (b == EQUAL || b == MINUS) &&
+            skipBlanks(this.line, skip(this.line, this.next, b)) == this.line.byteLength() {
+                let text := this.withoutLinks(joined(this.open[kept - 1].lines))
+                if text != "" {
+                    this.closeTo(kept)
+                    let _ := this.open.pop()
+                    this.open[this.top()].add(
+                        Block.Heading(if b == EQUAL then 1 else 2, raw(text)),
+                        this.number,
+                    )
+                    return 2
+                }
+            }
+        if kind == Kind.Prose && (b == BAR || b == MINUS || b == COLON) && this.startsTable(kept) {
+            return 2
+        }
+        if (b == STAR || b == MINUS || b == UNDERSCORE) && isRule(this.line, this.next, b) {
+            this.closeTo(kept)
+            this.put(Block.Rule)
+            return 2
+        }
+        if !deep && this.startsEntry(kept) { 1 } else { 0 }
+    }
+
+    // The line under a table's header, such as `| --- | :-: |`.
+    mut function startsTable(kept : Int) : Bool {
+        if !this.line.contains("|") { return false }
+        let mut columns : List[Align] := []
+        for (cell in cells(from(this.line, this.next))) {
+            let left := cell.startsWith(":")
+            let right := cell.endsWith(":") && cell.byteLength() > 1
+            let dashes :=
+                cell.byteSlice(if left then 1 else 0, cell.byteLength() - (if right then 1 else 0))
+            if dashes == "" || skip(dashes, 0, MINUS) != dashes.byteLength() { return false }
+            columns =
+                columns +
+                    [
+                        if left && right then Align.Center
+                            else if left then Align.Start
+                            else if right then Align.End else Align.Default
+                    ]
+        }
+        let count := this.open[kept - 1].lines.length()
+        let above := cells(this.open[kept - 1].lines[count - 1]).length()
+        if above != columns.length() || !this.open[kept - 1].lines[count - 1].contains("|") {
+            return false
+        }
+        this.closeTo(kept)
+        let header := this.open[kept - 1].lines.pop() ?? ""
+        if count == 1 { let _ := this.open.pop() } else {
+            this.open[kept - 1].end = this.number - 2
+        }
+        this.begin(Kind.Rows)
+        let table := this.top()
+        this.open[table].columns = columns
+        this.open[table].lines.append(header)
+        true
+    }
+
+    // The marker of a list entry, such as `-` or `12.`.
+    mut function startsEntry(kept : Int) : Bool {
+        let first := byte(this.line, this.next)
+        let mut after := this.next
+        let mut start : Option[Int] := None
+        if first == STAR || first == PLUS || first == MINUS {
+            after += 1
+        } else {
+            let mut value := 0
+            while isDigit(byte(this.line, after)) && after - this.next < 9 {
+                value = value * 10 + byte(this.line, after) - 48
+                after += 1
+            }
+            let sign := byte(this.line, after)
+            if after == this.next || (sign != 46 && sign != CLOSE) { return false }
+            after += 1
+            start = Some(value)
+        }
+        let end := after == this.line.byteLength()
+        if !end && !isBlank(byte(this.line, after)) { return false }
+        // Only a list that starts at 1 and says something can stand right below a paragraph.
+        if this.open[kept - 1].kind == Kind.Prose &&
+            (skipBlanks(this.line, after) == this.line.byteLength() || start.unwrapOr(1) != 1) {
+                return false
+            }
+        let mark := byte(this.line, after - 1)
+        let offset := this.indent()
+        let size := after - this.next
+        this.closeTo(kept)
+        this.toNext()
+        this.forward(size)
+        this.look()
+        let mut width := this.indent()
+        if width >= 5 || width < 1 || this.blank() { width = 1 }
+        this.forward(width)
+        if this.open[this.top()].kind != Kind.Listed || this.open[this.top()].mark != mark {
+            this.begin(Kind.Listed)
+            this.open[this.top()].mark = mark
+            this.open[this.top()].start = start
+        }
+        this.begin(Kind.Entry)
+        this.open[this.top()].indent = offset + size + width
+        true
+    }
+
+    // Ends the open blocks from `depth` on.
+    mut function closeTo(depth : Int) : void {
+        while this.open.length() > depth {
+            match this.open.pop() {
+                Some(frame) => { this.close(frame) },
+                None => {},
+            }
+        }
+    }
+
+    mut function close(frame : Frame) : void {
+        let end := if frame.childEnd > frame.end then frame.childEnd else frame.end
+        let parent := this.top()
+        match frame.kind {
+            Kind.Prose => {
+                let text := this.withoutLinks(joined(frame.lines))
+                if text != "" { this.open[parent].add(Block.Paragraph(raw(text)), end) } else {
+                    this.open[parent].childEnd = end
+                }
+            },
+            Kind.Fenced => {
+                this.open[parent].add(
+                    Block.CodeBlock(frame.language, coded(frame.lines.toList())),
+                    end,
+                )
+            },
+            Kind.Indented => {
+                let mut code := frame.lines.toList()
+                while !code.isEmpty() && code[code.length() - 1].trim() == "" {
+                    code = code[:code.length() - 1]
+                }
+                this.open[parent].add(Block.CodeBlock("", coded(code)), end)
+            },
+            Kind.Quoted => { this.open[parent].add(Block.Quote(frame.blocks.toList()), end) },
+            Kind.Entry => {
+                let (done, blocks) := task(frame.blocks.toList())
+                this.open[parent].items.append(Item(done, blocks))
+                this.open[parent].childEnd = end
+                if frame.gap { this.open[parent].gap = true }
+            },
+            Kind.Listed => {
+                this.open[parent].add(
+                    Block.Items(frame.start, !frame.gap, frame.items.toList()),
+                    end,
+                )
+            },
+            Kind.Rows => {
+                let width := frame.columns.length()
+                let rows := [filled(cells(line), width) for line in frame.lines].toList()
+                this.open[parent].add(Block.Table(frame.columns, rows[0], rows[1:]), end)
+            },
+            _ => {},
+        }
+    }
+
+    public mut function finish() : List[Block] {
+        this.closeTo(1)
+        this.open[0].blocks.toList()
+    }
+
+    // Takes the link definitions, `[name]: address "title"`, from the start of a paragraph.
+    mut function withoutLinks(text : String) : String {
+        let mut rest := text
+        while byte(rest, 0) == BRACKET {
+            match definition(rest) {
+                Some((name, address, title, after)) => {
+                    if !this.links.contains(name) {
+                        this.links = this.links.put(name, (address, title))
+                    }
+                    rest = from(rest, after).lstrip()
+                },
+                None => { break },
+            }
+        }
+        rest
+    }
+}
+
+// Text whose parts are read later, when all links are known.
+function raw(text : String) : List[Inline] = [Inline.Text(text)]
+
+function joined(lines : Array[String]) : String = lines.toList().join("\n").rstrip()
+
+function coded(lines : List[String]) : String =
+    if lines.isEmpty() then "" else lines.join("\n") + "\n"
+
+function withoutHashes(text : String) : String {
+    let words := text.trim()
+    let mut end := words.byteLength()
+    while end > 0 && byte(words, end - 1) == HASH { end -= 1 }
+    if end == 0 { "" } else if isBlank(byte(words, end - 1)) { words.byteSlice(0, end).rstrip() } else {
+        words
+    }
+}
+
+function isRule(line : String, at : Int, mark : Int) : Bool {
+    let mut count := 0
+    let mut i := at
+    while i < line.byteLength() {
+        let b := byte(line, i)
+        if b == mark { count += 1 } else if !isBlank(b) { return false }
+        i += 1
+    }
+    count >= 3
+}
+
+// The cells of a table's line. `\|` is a bar inside a cell.
+function cells(line : String) : List[String] {
+    let text := line.trim()
+    let mut out : List[String] := []
+    let mut start := if byte(text, 0) == BAR then 1 else 0
+    let mut i := start
+    while i < text.byteLength() {
+        let b := byte(text, i)
+        if b == BACKSLASH { i += 1 } else if b == BAR {
+            out = out + [text.byteSlice(start, i).trim().replace("\\|", "|")]
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < text.byteLength() { out + [from(text, start).trim().replace("\\|", "|")] } else {
+        out
+    }
+}
+
+function filled(row : List[String], width : Int) : List[List[Inline]] =
+    [raw(if i < row.length() then row[i] else "") for i in range(width)].toList()
+
+// The box of a task, `[ ]` or `[x]`, at the start of an entry.
+function task(blocks : List[Block]) : (Option[Bool], List[Block]) {
+    if blocks.isEmpty() { return (None, blocks) }
+    match blocks[0] {
+        Block.Paragraph([Inline.Text(text)]) => {
+            let sign := byte(text, 1)
+            if byte(text, 0) != BRACKET ||
+                byte(text, 2) != UNBRACKET ||
+                !(isBlank(byte(text, 3)) || byte(text, 3) == NEWLINE) ||
+                !(sign == SPACE || sign == 120 || sign == 88) { return (None, blocks) }
+            (Some(sign != SPACE), [Block.Paragraph(raw(from(text, 4).lstrip())), ..blocks[1:]])
+        },
+        _ => (None, blocks),
+    }
+}
+
+// Reads the text of a block and of the blocks inside it.
+function finished(block : Block, links : Map[String, (String, String)]) : Block =
+    match block {
+        Block.Heading(level, parts) => Block.Heading(level, inlines(parts, links)),
+        Block.Paragraph(parts) => Block.Paragraph(inlines(parts, links)),
+        Block.Quote(blocks) => Block.Quote([finished(inner, links) for inner in blocks].toList()),
+        Block.Items(start, tight, items) =>
+            Block.Items(
+                start,
+                tight,
+                [
+                    Item(item.done, [finished(inner, links) for inner in item.blocks].toList())
+                    for item in items
+                ].toList(),
+            ),
+        Block.Table(columns, header, rows) =>
+            Block.Table(
+                columns,
+                [inlines(cell, links) for cell in header].toList(),
+                [[inlines(cell, links) for cell in row].toList() for row in rows].toList(),
+            ),
+        other => other,
+    }
+
+function inlines(parts : List[Inline], links : Map[String, (String, String)]) : List[Inline] =
+    match parts {
+        [Inline.Text(text)] => if text == "" then [] else InlineReader(text, links).read(),
+        _ => parts,
+    }
+
+// ---- Links ----
+
+// The name of a link definition, however it is spaced and capitalised.
+function linkName(label : String) : String =
+    [word for word in label.replace("\n", " ").replace("\t", " ").split(" ") if word != ""].toList().join(
+        " ",
+    ).toLower()
+
+// The end of a `[label]` that starts at `at`, after its bracket, or -1.
+function labelEnd(text : String, at : Int) : Int {
+    if byte(text, at) != BRACKET { return -1 }
+    let mut i := at + 1
+    while i < text.byteLength() && i - at <= 1000 {
+        let b := byte(text, i)
+        if b == BRACKET { return -1 }
+        if b == UNBRACKET { return i + 1 }
+        i += if b == BACKSLASH && isMark(byte(text, i + 1)) then 2 else 1
+    }
+    -1
+}
+
+// A link's address at `at` and the place after it.
+function address(text : String, at : Int) : Option[(String, Int)] {
+    let mut i := at
+    if byte(text, at) == LESS {
+        i += 1
+        while true {
+            let b := byte(text, i)
+            if b < 0 || b == NEWLINE || b == LESS { return None }
+            if b == GREATER { return Some((unescaped(text.byteSlice(at + 1, i)), i + 1)) }
+            i += if b == BACKSLASH && isMark(byte(text, i + 1)) then 2 else 1
+        }
+    }
+    let mut depth := 0
+    while true {
+        let b := byte(text, i)
+        if b <= SPACE || b == 127 { break }
+        if b == BACKSLASH && isMark(byte(text, i + 1)) {
+            i += 2
+            continue
+        }
+        if b == OPEN {
+            depth += 1
+            if depth > 32 { return None }
+        }
+        if b == CLOSE {
+            if depth == 0 { break }
+            depth -= 1
+        }
+        i += 1
+    }
+    if depth != 0 { None } else { Some((unescaped(text.byteSlice(at, i)), i)) }
+}
+
+// A link's title in quotes or brackets at `at` and the place after it.
+function linkTitle(text : String, at : Int) : Option[(String, Int)] {
+    let first := byte(text, at)
+    if first != QUOTE && first != APOSTROPHE && first != OPEN { return None }
+    let last := if first == OPEN then CLOSE else first
+    let mut i := at + 1
+    while i < text.byteLength() {
+        let b := byte(text, i)
+        if b == last { return Some((unescaped(text.byteSlice(at + 1, i)), i + 1)) }
+        if b == OPEN && first == OPEN { return None }
+        i += if b == BACKSLASH && isMark(byte(text, i + 1)) then 2 else 1
+    }
+    None
+}
+
+// The end of the line when only blanks follow, or -1.
+function lineEnd(text : String, at : Int) : Int {
+    let i := skipBlanks(text, at)
+    if i == text.byteLength() { i } else if byte(text, i) == NEWLINE { i + 1 } else { -1 }
+}
+
+// The name, the address and the title of the definition at the start of a text, and the place after it.
+function definition(text : String) : Option[(String, String, String, Int)] {
+    let end := labelEnd(text, 0)
+    if end < 0 || byte(text, end) != COLON { return None }
+    let name := linkName(text.byteSlice(1, end - 1))
+    let start := skipSpace(text, end + 1)
+    let (to, after) := address(text, start) ?? return None
+    if name == "" || after == start { return None }
+    let space := skipSpace(text, after)
+    if space > after {
+        match linkTitle(text, space) {
+            Some((title, titled)) => {
+                let whole := lineEnd(text, titled)
+                if whole >= 0 { return Some((name, to, title, whole)) }
+            },
+            None => {},
+        }
+    }
+    let whole := lineEnd(text, after)
+    if whole < 0 { None } else { Some((name, to, "", whole)) }
+}
+
+// ---- Escapes ----
+
+// A text without its backslashes and with the characters that its entities name.
+function unescaped(text : String) : String {
+    if !text.contains("\\") && !text.contains("&") { return text }
+    let out : Array[String] = Array.empty()
+    let mut start := 0
+    let mut i := 0
+    while i < text.byteLength() {
+        let b := byte(text, i)
+        if b == BACKSLASH && isMark(byte(text, i + 1)) {
+            out.append(text.byteSlice(start, i))
+            start = i + 1
+            i += 2
+        } else if b == AMPERSAND {
+            match entity(text, i) {
+                Some((letter, after)) => {
+                    out.append(text.byteSlice(start, i))
+                    out.append(letter)
+                    start = after
+                    i = after
+                },
+                None => { i += 1 },
+            }
+        } else {
+            i += 1
+        }
+    }
+    out.append(from(text, start))
+    joinTexts(out.toList())
+}
+
+// The names that people write. HTML has two thousand more, which stay as they are.
+const ENTITIES : Map[String, String] =
+    Map(
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" => "'",
+        "nbsp" => "\u00a0",
+        "copy" => "©",
+        "reg" => "®",
+        "trade" => "™",
+        "hellip" => "…",
+        "mdash" => "—",
+        "ndash" => "–",
+        "lsquo" => "‘",
+        "rsquo" => "’",
+        "ldquo" => "“",
+        "rdquo" => "”",
+        "laquo" => "«",
+        "raquo" => "»",
+        "bull" => "•",
+        "middot" => "·",
+        "times" => "×",
+        "divide" => "÷",
+        "deg" => "°",
+        "plusmn" => "±",
+        "micro" => "µ",
+        "para" => "¶",
+        "sect" => "§",
+        "euro" => "€",
+        "pound" => "£",
+        "yen" => "¥",
+        "cent" => "¢",
+        "frac12" => "½",
+        "frac14" => "¼",
+        "frac34" => "¾",
+        "larr" => "←",
+        "rarr" => "→",
+        "uarr" => "↑",
+        "darr" => "↓",
+        "harr" => "↔",
+        "ne" => "≠",
+        "le" => "≤",
+        "ge" => "≥",
+        "infin" => "∞",
+        "check" => "✓",
+        "auml" => "ä",
+        "ouml" => "ö",
+        "uuml" => "ü",
+        "Auml" => "Ä",
+        "Ouml" => "Ö",
+        "Uuml" => "Ü",
+        "szlig" => "ß",
+        "eacute" => "é",
+        "egrave" => "è",
+        "aacute" => "á",
+        "iacute" => "í",
+        "oacute" => "ó",
+        "uacute" => "ú",
+        "ntilde" => "ñ",
+        "ccedil" => "ç",
+        "shy" => "\u00ad",
+        "ensp" => "\u2002",
+        "emsp" => "\u2003",
+        "thinsp" => "\u2009",
+        "zwnj" => "\u200c",
+    )
+
+// The character of an entity such as `&amp;` or `&#35;` at `at`, and the place after it.
+function entity(text : String, at : Int) : Option[(String, Int)] {
+    let mut i := at + 1
+    if byte(text, i) == HASH {
+        let hex := byte(text, i + 1) == 120 || byte(text, i + 1) == 88
+        i += if hex then 2 else 1
+        let start := i
+        let mut code := 0
+        while i - start < 7 {
+            let b := byte(text, i)
+            let digit :=
+                if isDigit(b) then b - 48
+                else if hex && b >= 97 && b <= 102 then b - 87
+                else if hex && b >= 65 && b <= 70 then b - 55 else -1
+            if digit < 0 { break }
+            code = code * (if hex then 16 else 10) + digit
+            i += 1
+        }
+        if i == start || byte(text, i) != 59 || (hex && i - start > 6) { return None }
+        let known := code > 0 && code <= 1114111 && !(code >= 55296 && code <= 57343)
+        return Some((if known then code.chr() else "\ufffd", i + 1))
+    }
+    while isLetter(byte(text, i)) || isDigit(byte(text, i)) { i += 1 }
+    if byte(text, i) != 59 { return None }
+    let letter := ENTITIES.get(text.byteSlice(at + 1, i)) ?? return None
+    Some((letter, i + 1))
+}
+
+// ---- Parts of a line ----
+
+// A run of `*`, `_` or `~` that may begin or end something.
+class Run {
+    public final node : Int
+    public final mark : Int
+    public final size : Int
+    public final opens : Bool
+    public final closes : Bool
+    public var left : Int
+    public var gone : Bool = false
+
+    new(node : Int, mark : Int, size : Int, opens : Bool, closes : Bool) {
+        this.node = node
+        this.mark = mark
+        this.size = size
+        this.opens = opens
+        this.closes = closes
+        this.left = size
+    }
+}
+
+// A `[` or `![` that waits for its other end.
+record Waiting(node : Int, at : Int, image : Bool, runs : Int, active : Bool, inner : Bool)
+
+class InlineReader {
+    final text : String
+    final links : Map[String, (String, String)]
+    var at : Int = 0
+    // The parts so far, as a list in which each knows its neighbours, so that wrapping some takes no copying.
+    var nodes : Array[Option[Inline]]
+    var after : Array[Int]
+    var before : Array[Int]
+    // How many parts stand inside each other in a node.
+    var depths : Array[Int]
+    var runs : Array[Run]
+    var waiting : Array[Waiting]
+    // Lengths of backtick runs that nothing closes.
+    var openTicks : Set[Int] = Set()
+
+    new(text : String, links : Map[String, (String, String)]) {
+        this.text = text
+        this.links = links
+        this.nodes = Array.empty()
+        this.after = Array.empty()
+        this.before = Array.empty()
+        this.depths = Array.empty()
+        this.runs = Array.empty()
+        this.waiting = Array.empty()
+        // Node 0 stands before the first and 1 after the last.
+        this.nodes.append(None)
+        this.after.append(1)
+        this.before.append(-1)
+        this.depths.append(0)
+        this.depths.append(0)
+        this.nodes.append(None)
+        this.after.append(-1)
+        this.before.append(0)
+    }
+
+    mut function push(part : Inline) : Int {
+        let id := this.nodes.length()
+        let last := this.before[1]
+        this.nodes.append(Some(part))
+        this.depths.append(0)
+        this.after.append(1)
+        this.before.append(last)
+        this.after[last] = id
+        this.before[1] = id
+        id
+    }
+
+    mut function pushText(text : String) : Int = this.push(Inline.Text(text))
+
+    mut function remove(node : Int) : void {
+        this.after[this.before[node]] = this.after[node]
+        this.before[this.after[node]] = this.before[node]
+    }
+
+    // The parts between two nodes. Neighbouring texts become one.
+    function between(start : Int, end : Int) : List[Inline] {
+        let out : Array[Inline] = Array.empty()
+        let words : Array[String] = Array.empty()
+        let mut node := this.after[start]
+        while node != end {
+            match this.nodes[node] {
+                Some(Inline.Text(text)) => {
+                    if text != "" { words.append(text) }
+                },
+                Some(part) => {
+                    if words.length() > 0 { out.append(Inline.Text(joinTexts(words.toList()))) }
+                    words.clear()
+                    out.append(part)
+                },
+                None => {},
+            }
+            node = this.after[node]
+        }
+        if words.length() > 0 { out.append(Inline.Text(joinTexts(words.toList()))) }
+        out.toList()
+    }
+
+    // How deep the parts between two nodes go.
+    function depth(start : Int, end : Int) : Int {
+        let mut most := 0
+        let mut node := this.after[start]
+        while node != end {
+            most = most.max(this.depths[node])
+            node = this.after[node]
+        }
+        most
+    }
+
+    // Puts one part in the place of those between two nodes.
+    mut function wrap(start : Int, end : Int, part : Inline) : void {
+        let id := this.nodes.length()
+        this.depths.append(this.depth(start, end) + 1)
+        this.nodes.append(Some(part))
+        this.after.append(end)
+        this.before.append(start)
+        this.after[start] = id
+        this.before[end] = id
+    }
+
+    public mut function read() : List[Inline] {
+        let text := this.text
+        while this.at < text.byteLength() {
+            let b := byte(text, this.at)
+            if b == NEWLINE { this.lineBreak() } else if b == BACKSLASH { this.backslash() } else if b ==
+                TICK { this.code() } else if b == STAR || b == UNDERSCORE || b == TILDE {
+                    this.run(b)
+                } else if b == BANG && byte(text, this.at + 1) == BRACKET {
+                    this.bracket(true)
+                } else if b == BRACKET { this.bracket(false) } else if b == UNBRACKET {
+                    this.closing()
+                } else if b == LESS { this.angle() } else if b == AMPERSAND { this.ampersand() } else {
+                    this.words()
+                }
+        }
+        this.emphasis(0)
+        this.between(0, 1)
+    }
+
+    // Ordinary text up to the next mark, with the addresses in it.
+    mut function words() : void {
+        let text := this.text
+        let start := this.at
+        let mut i := start
+        while i < text.byteLength() {
+            let b := byte(text, i)
+            if b == NEWLINE ||
+                b == BACKSLASH ||
+                b == TICK ||
+                b == STAR ||
+                b == UNDERSCORE ||
+                b == TILDE ||
+                b == BRACKET ||
+                b == UNBRACKET ||
+                b == LESS || b == AMPERSAND || (b == BANG && byte(text, i + 1) == BRACKET) { break }
+            if (b == 104 || b == 119) && this.bareLink(start, i) { return }
+            i += 1
+        }
+        this.at = i
+        let _ := this.pushText(text.byteSlice(start, i))
+    }
+
+    // An address without marks around it, such as https://example.com or www.example.com.
+    mut function bareLink(start : Int, at : Int) : Bool {
+        let text := this.text
+        let before := byte(text, at - 1)
+        if !(
+            at == 0 ||
+                before == SPACE ||
+                before == TAB ||
+                before == NEWLINE ||
+                before == OPEN || before == STAR || before == UNDERSCORE || before == TILDE
+        ) { return false }
+        let web := startsAt(text, at, "www.")
+        let host :=
+            if web then at
+            else if startsAt(text, at, "https://") then at + 8
+            else if startsAt(text, at, "http://") then at + 7 else -1
+        if host < 0 { return false }
+        let mut end := host
+        while byte(text, end) > SPACE && byte(text, end) != LESS && byte(text, end) != 127 {
+            end += 1
+        }
+        // The marks after an address belong to the sentence, and so does a bracket that nothing opened.
+        while end > host {
+            let b := byte(text, end - 1)
+            if b == 63 ||
+                b == BANG ||
+                b == 46 ||
+                b == 44 ||
+                b == COLON ||
+                b == STAR ||
+                b == UNDERSCORE || b == TILDE || b == QUOTE || b == APOSTROPHE || b == 59 {
+                    end -= 1
+                } else if b == CLOSE && count(text, host, end, CLOSE) > count(text, host, end, OPEN) {
+                    end -= 1
+                } else { break }
+        }
+        let site := text.byteSlice(host, end).split("/").toList()[0]
+        if !isLetter(byte(site, 0)) && !isDigit(byte(site, 0)) || (web && site.byteLength() <= 4) {
+            return false
+        }
+        let _ := this.pushText(text.byteSlice(start, at))
+        let address := text.byteSlice(at, end)
+        let _ :=
+            this.push(
+                Inline.Link(
+                    if web then "http://" + address else address,
+                    "",
+                    [Inline.Text(address)],
+                ),
+            )
+        this.at = end
+        true
+    }
+
+    mut function lineBreak() : void {
+        // Two spaces before the end of a line ask for a break there.
+        let last := this.before[1]
+        let mut hard := false
+        match this.nodes[last] {
+            Some(Inline.Text(words)) => {
+                hard = words.endsWith("  ")
+                if words.endsWith(" ") {
+                    this.nodes[last] = Some(Inline.Text(withoutSpaces(words)))
+                }
+            },
+            _ => {},
+        }
+        let _ := this.push(if hard then Inline.Break else Inline.Text("\n"))
+        this.at = skipBlanks(this.text, this.at + 1)
+    }
+
+    mut function backslash() : void {
+        let next := byte(this.text, this.at + 1)
+        if next == NEWLINE {
+            let _ := this.push(Inline.Break)
+            this.at = skipBlanks(this.text, this.at + 2)
+        } else if isMark(next) {
+            let _ := this.pushText(this.text.byteSlice(this.at + 1, this.at + 2))
+            this.at += 2
+        } else {
+            let _ := this.pushText("\\")
+            this.at += 1
+        }
+    }
+
+    mut function ampersand() : void {
+        match entity(this.text, this.at) {
+            Some((letter, after)) => {
+                let _ := this.pushText(letter)
+                this.at = after
+            },
+            None => {
+                let _ := this.pushText("&")
+                this.at += 1
+            },
+        }
+    }
+
+    mut function code() : void {
+        let text := this.text
+        let start := skip(text, this.at, TICK)
+        let size := start - this.at
+        let mut i := if this.openTicks.contains(size) then text.byteLength() else start
+        while i < text.byteLength() {
+            if byte(text, i) != TICK {
+                i += 1
+                continue
+            }
+            let end := skip(text, i, TICK)
+            if end - i == size {
+                let inside := text.byteSlice(start, i).replace("\n", " ")
+                let spaced := inside.startsWith(" ") && inside.endsWith(" ") && inside.trim() != ""
+                let _ :=
+                    this.push(
+                        Inline.Code(
+                            if spaced then inside.byteSlice(1, inside.byteLength() - 1) else inside,
+                        ),
+                    )
+                this.at = end
+                return
+            }
+            i = end
+        }
+        this.openTicks = this.openTicks.add(size)
+        let _ := this.pushText(text.byteSlice(this.at, start))
+        this.at = start
+    }
+
+    // `<https://example.com>` and `<ada@example.com>`. A comment vanishes and any other `<` is text.
+    mut function angle() : void {
+        let text := this.text
+        if startsAt(text, this.at, "<!--") {
+            let close := from(text, this.at + 2).find("-->")
+            if close >= 0 {
+                this.at += 2 + from(text, this.at + 2).split("-->").toList()[0].byteLength() + 3
+                return
+            }
+        }
+        let mut end := this.at + 1
+        while byte(text, end) > SPACE && byte(text, end) != GREATER && byte(text, end) != LESS {
+            end += 1
+        }
+        if byte(text, end) == GREATER {
+            let inside := text.byteSlice(this.at + 1, end)
+            let scheme := isAddress(inside)
+            if scheme || isMail(inside) {
+                let _ :=
+                    this.push(
+                        Inline.Link(
+                            if scheme then inside else "mailto:" + inside,
+                            "",
+                            [Inline.Text(inside)],
+                        ),
+                    )
+                this.at = end + 1
+                return
+            }
+        }
+        let _ := this.pushText("<")
+        this.at += 1
+    }
+
+    mut function run(mark : Int) : void {
+        let text := this.text
+        let end := skip(text, this.at, mark)
+        let size := end - this.at
+        let before := classBefore(text, this.at)
+        let after := classAfter(text, end)
+        // Something can begin before a word and end after one.
+        let left := after != 0 && (after != 1 || before != 2)
+        let right := before != 0 && (before != 1 || after != 2)
+        let opens := if mark == UNDERSCORE then left && (!right || before == 1) else left
+        let closes := if mark == UNDERSCORE then right && (!left || after == 1) else right
+        let node := this.pushText(text.byteSlice(this.at, end))
+        if mark != TILDE || size <= 2 { this.runs.append(Run(node, mark, size, opens, closes)) }
+        this.at = end
+    }
+
+    // Pairs the runs from `first` on and wraps what is between them.
+    mut function emphasis(first : Int) : void {
+        // For each sort of end, the place before which no beginning fits it.
+        let floor := [first for _ in range(18)].toArray()
+        let mut c := first
+        while c < this.runs.length() {
+            if !this.runs[c].closes || this.runs[c].left == 0 || this.runs[c].gone {
+                c += 1
+                continue
+            }
+            let mark := this.runs[c].mark
+            let size := this.runs[c].size
+            let sort :=
+                (if mark == STAR then 0 else if mark == UNDERSCORE then 6 else 12) +
+                    (if this.runs[c].opens then 3 else 0) + size % 3
+            let mut o := c - 1
+            while o >= floor[sort] {
+                if this.runs[o].mark == mark &&
+                    this.runs[o].opens && !this.runs[o].gone && this.runs[o].left > 0 {
+                        let odd :=
+                            (this.runs[o].closes || this.runs[c].opens) &&
+                                (this.runs[o].size + size) % 3 == 0 &&
+                                !(this.runs[o].size % 3 == 0 && size % 3 == 0)
+                        if if mark == TILDE then this.runs[o].size == size else !odd { break }
+                    }
+                o -= 1
+            }
+            if o < floor[sort] {
+                floor[sort] = c
+                if !this.runs[c].opens { this.runs[c].gone = true }
+                c += 1
+                continue
+            }
+            let both := this.runs[o].left >= 2 && this.runs[c].left >= 2
+            let used := if mark == TILDE then size else if both then 2 else 1
+            let from := this.runs[o].node
+            let to := this.runs[c].node
+            if this.depth(from, to) >= DEEPEST {
+                this.runs[c].gone = true
+                continue
+            }
+            for (between in range(o + 1, c)) { this.runs[between].gone = true }
+            let inner := this.between(from, to)
+            this.wrap(
+                from,
+                to,
+                if mark == TILDE then Inline.Strike(inner)
+                    else if both then Inline.Strong(inner) else Inline.Emphasis(inner),
+            )
+            this.shorten(o, used)
+            this.shorten(c, used)
+            if this.runs[c].left == 0 { c += 1 }
+        }
+        while this.runs.length() > first { let _ := this.runs.pop() }
+    }
+
+    mut function shorten(run : Int, used : Int) : void {
+        let left := this.runs[run].left - used
+        let node := this.runs[run].node
+        this.runs[run].left = left
+        if left == 0 { this.remove(node) } else {
+            match this.nodes[node] {
+                Some(Inline.Text(words)) => {
+                    this.nodes[node] = Some(Inline.Text(words.byteSlice(0, left)))
+                },
+                _ => {},
+            }
+        }
+    }
+
+    mut function bracket(image : Bool) : void {
+        let last := this.waiting.length() - 1
+        if last >= 0 { this.waiting[last] = this.waiting[last].update(inner = true) }
+        let node := this.pushText(if image then "![" else "[")
+        this.at += if image then 2 else 1
+        this.waiting.append(Waiting(node, this.at, image, this.runs.length(), true, false))
+    }
+
+    // A `]`: the end of a link or an image when an address follows or a definition has its name.
+    mut function closing() : void {
+        let text := this.text
+        let at := this.at
+        this.at += 1
+        let begun := this.waiting.pop() ?? {
+            let _ := this.pushText("]")
+            return
+        }
+        let found :=
+            if begun.active && this.depth(begun.node, 1) < DEEPEST then this.target(begun, at)
+            else Option.None
+        let (to, title, end) := found ?? {
+            let _ := this.pushText("]")
+            return
+        }
+        this.emphasis(begun.runs)
+        let parts := this.between(begun.node, 1)
+        this.wrap(
+            begun.node,
+            1,
+            if begun.image then Inline.Image(to, title, plainText(parts))
+                else Inline.Link(to, title, unlinked(parts)),
+        )
+        this.remove(begun.node)
+        this.at = end
+        // A link holds no other link.
+        if !begun.image {
+            for (i in range(this.waiting.length())) {
+                if !this.waiting[i].image {
+                    this.waiting[i] = this.waiting[i].update(active = false)
+                }
+            }
+        }
+    }
+
+    // The address and the title for the bracket that ends at `at`, and the place after them.
+    function target(begun : Waiting, at : Int) : Option[(String, String, Int)] {
+        let text := this.text
+        if byte(text, at + 1) == OPEN {
+            let start := skipSpace(text, at + 2)
+            match address(text, start) {
+                Some((to, after)) => {
+                    let space := skipSpace(text, after)
+                    if byte(text, space) == CLOSE { return Some((to, "", space + 1)) }
+                    if space > after {
+                        match linkTitle(text, space) {
+                            Some((title, titled)) => {
+                                let end := skipSpace(text, titled)
+                                if byte(text, end) == CLOSE { return Some((to, title, end + 1)) }
+                            },
+                            None => {},
+                        }
+                    }
+                },
+                None => {},
+            }
+        }
+        let after := labelEnd(text, at + 1)
+        // `[text][name]` names a definition; `[name][]` and `[name]` are their own name.
+        let own := after < 0 || after == at + 3
+        if own && begun.inner { return None }
+        let name :=
+            linkName(
+                if own then text.byteSlice(begun.at, at) else text.byteSlice(at + 2, after - 1),
+            )
+        let (to, title) := this.links.get(name) ?? return None
+        Some((to, title, if after < 0 then at + 1 else after))
+    }
+}
+
+// Whether `word`, which is ASCII, stands at a place.
+function startsAt(text : String, at : Int, word : String) : Bool {
+    for (i in 0..word.byteLength()) {
+        if byte(text, at + i) != word.byteAt(i) { return false }
+    }
+    true
+}
+
+function count(text : String, start : Int, end : Int, b : Int) : Int {
+    let mut n := 0
+    for (i in range(start, end)) {
+        if byte(text, i) == b { n += 1 }
+    }
+    n
+}
+
+function withoutSpaces(words : String) : String {
+    let mut end := words.byteLength()
+    while byte(words, end - 1) == SPACE { end -= 1 }
+    words.byteSlice(0, end)
+}
+
+function unlinked(parts : List[Inline]) : List[Inline] =
+    parts.flatMap(part => match part { Inline.Link(_, _, inner) => inner, other => [other] }).toList()
+
+// `scheme:rest`, with a scheme of 2 to 32 letters, digits, `+`, `.` and `-`.
+function isAddress(text : String) : Bool {
+    let mut i := 0
+    while isLetter(byte(text, i)) ||
+        i > 0 &&
+            (
+                isDigit(byte(text, i)) ||
+                    byte(text, i) == PLUS || byte(text, i) == 46 || byte(text, i) == MINUS
+            ) { i += 1 }
+    i >= 2 && i <= 32 && byte(text, i) == COLON
+}
+
+function isMail(text : String) : Bool {
+    let parts := text.split("@").toList()
+    if parts.length() != 2 || parts[0] == "" { return false }
+    let name := range(parts[0].byteLength()).all(
+        i => {
+            let b := byte(parts[0], i)
+            isLetter(b) ||
+                isDigit(b) ||
+                (isMark(b) && !"\"(),:;<>@[\\]".contains(parts[0].byteSlice(i, i + 1)))
+        },
+    )
+    name &&
+        parts[1].split(".").all(
+            label =>
+                label != "" &&
+                    label.byteLength() <= 63 &&
+                    !label.startsWith("-") &&
+                    !label.endsWith("-") &&
+                    range(label.byteLength()).all(
+                        i =>
+                            isLetter(byte(label, i)) ||
+                                isDigit(byte(label, i)) || byte(label, i) == MINUS,
+                    ),
+        )
+}
+
+// What a character is to emphasis: 0 a space or the end, 1 a mark, 2 anything else.
+function sortOf(code : Int) : Int =
+    if code < 0 ||
+        code == SPACE ||
+        code >= 9 && code <= 13 ||
+        code == 160 ||
+        code == 5760 ||
+        code >= 8192 && code <= 8202 || code == 8239 || code == 8287 || code == 12288 then 0
+    else if code < 128 then (if isMark(code) then 1 else 2)
+    else if code >= 161 &&
+            code <= 191 &&
+            code != 170 &&
+            code != 178 &&
+            code != 179 &&
+            code != 181 && code != 185 && code != 186 && !(code >= 188 && code <= 190) ||
+        code == 215 || code == 247 then 1
+    else if code >= 8208 && code <= 8286 ||
+        code >= 8352 && code <= 8399 ||
+        code >= 8448 && code <= 9311 && code >= 8592 ||
+        code >= 9472 && code <= 11263 ||
+        code >= 12289 && code <= 12291 || code >= 12296 && code <= 12336 then 1
+    else if code >= 65281 && code <= 65295 ||
+        code >= 65306 && code <= 65312 || code >= 127744 && code <= 129791 then 1
+    else 2
+
+function classBefore(text : String, at : Int) : Int {
+    if at == 0 { return 0 }
+    let mut start := at - 1
+    while start > 0 && byte(text, start) >= 128 && byte(text, start) < 192 { start -= 1 }
+    sortOf(text.byteSlice(start, at).ord())
+}
+
+function classAfter(text : String, at : Int) : Int {
+    let first := byte(text, at)
+    if first < 128 { return sortOf(first) }
+    sortOf(
+        text.byteSlice(at, at + (if first >= 240 then 4 else if first >= 224 then 3 else 2)).ord(),
+    )
+}
+
+// ---- HTML ----
+
+function escaped(text : String) : String =
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+// An address for an attribute. One that would run a program is left out.
+function safeAddress(url : String) : String {
+    let scheme := joinTexts(url.split("").filter(c => c > " ").take(20).toList()).toLower()
+    let picture :=
+        ["data:image/png", "data:image/gif", "data:image/jpeg", "data:image/webp"].any(
+            kind => scheme.startsWith(kind.slice(0, 15)),
+        )
+    if !picture &&
+        ["javascript:", "vbscript:", "file:", "data:"].any(word => scheme.startsWith(word)) {
+            return ""
+        }
+    let out : Array[String] = Array.empty()
+    // The start of the bytes that stay as they are.
+    let mut start := 0
+    for (i in range(url.byteLength())) {
+        let b := byte(url, i)
+        if b <= SPACE ||
+            b >= 127 ||
+            b == QUOTE ||
+            b == LESS ||
+            b == GREATER ||
+            b == BACKSLASH ||
+            b == TICK || b == BRACKET || b == UNBRACKET || b == 94 || b >= 123 && b <= 125 {
+                if i > start { out.append(url.byteSlice(start, i)) }
+                out.append("%" + b.toHex().toUpper().padStart(2, "0"))
+                start = i + 1
+            }
+    }
+    if start < url.byteLength() { out.append(from(url, start)) }
+    escaped(joinTexts(out.toList()))
+}
+
+function titled(title : String) : String =
+    if title == "" then "" else f" title=\"{escaped(title)}\""
+
+function partsHtml(parts : List[Inline]) : String =
+    joinTexts(
+        [
+            match part {
+                Inline.Text(value) => escaped(value),
+                Inline.Code(value) => f"<code>{escaped(value)}</code>",
+                Inline.Emphasis(inner) => f"<em>{partsHtml(inner)}</em>",
+                Inline.Strong(inner) => f"<strong>{partsHtml(inner)}</strong>",
+                Inline.Strike(inner) => f"<del>{partsHtml(inner)}</del>",
+                Inline.Link(url, title, inner) =>
+                    f"<a href=\"{safeAddress(url)}\"{titled(title)}>{partsHtml(inner)}</a>",
+                Inline.Image(url, title, alt) =>
+                    f"<img src=\"{safeAddress(url)}\" alt=\"{escaped(alt)}\"{titled(title)} />",
+                Inline.Break => "<br />\n",
+            }
+            for part in parts
+        ].toList(),
+    )
+
+// Starts a new line, unless the last one is complete.
+function newLine(mut out : Array[String]) : void {
+    if out.length() > 0 && !out[out.length() - 1].endsWith("\n") { out.append("\n") }
+}
+
+function writeBlocks(blocks : List[Block], tight : Bool, mut out : Array[String]) : void {
+    for (block in blocks) {
+        match block {
+            Block.Paragraph(parts) if tight => { out.append(partsHtml(parts)) },
+            _ => { newLine(out) },
+        }
+        match block {
+            Block.Heading(level, parts) => {
+                out.append(f"<h{level}>{partsHtml(parts)}</h{level}>\n")
+            },
+            Block.Paragraph(parts) => {
+                if !tight { out.append(f"<p>{partsHtml(parts)}</p>\n") }
+            },
+            Block.CodeBlock(language, code) => {
+                let mark :=
+                    if language == "" then "" else f" class=\"language-{escaped(language)}\""
+                out.append(f"<pre><code{mark}>{escaped(code)}</code></pre>\n")
+            },
+            Block.Quote(inner) => {
+                out.append("<blockquote>\n")
+                writeBlocks(inner, false, out)
+                out.append("</blockquote>\n")
+            },
+            Block.Items(start, close, items) => {
+                let name := if start.isSome() then "ol" else "ul"
+                let first := start.unwrapOr(1)
+                out.append(if first == 1 then f"<{name}>\n" else f"<{name} start=\"{first}\">\n")
+                for (item in items) {
+                    let box :=
+                        match item.done {
+                            Some(true) => "<input type=\"checkbox\" checked=\"\" disabled=\"\" /> ",
+                            Some(false) => "<input type=\"checkbox\" disabled=\"\" /> ",
+                            None => "",
+                        }
+                    out.append("<li>" + box)
+                    writeBlocks(item.blocks, close, out)
+                    out.append("</li>\n")
+                }
+                out.append(f"</{name}>\n")
+            },
+            Block.Table(columns, header, rows) => {
+                out.append("<table>\n<thead>\n")
+                writeRow("th", header, columns, out)
+                out.append("</thead>\n")
+                if !rows.isEmpty() { out.append("<tbody>\n") }
+                for (row in rows) { writeRow("td", row, columns, out) }
+                out.append(if rows.isEmpty() then "</table>\n" else "</tbody>\n</table>\n")
+            },
+            Block.Rule => { out.append("<hr />\n") },
+        }
+    }
+}
+
+function writeRow(
+    name : String,
+    row : List[List[Inline]],
+    columns : List[Align],
+    mut out : Array[String],
+) : void {
+    out.append("<tr>\n")
+    for ((i, cell) in row.enumerate()) {
+        let side :=
+            match columns[i] {
+                Align.Start => " align=\"left\"",
+                Align.Center => " align=\"center\"",
+                Align.End => " align=\"right\"",
+                Align.Default => "",
+            }
+        out.append(f"<{name}{side}>{partsHtml(cell)}</{name}>\n")
+    }
+    out.append("</tr>\n")
+}

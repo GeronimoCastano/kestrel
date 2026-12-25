@@ -89,6 +89,7 @@ nav:
           - std.json: std/json.md
           - std.csv: std/csv.md
           - std.toml: std/toml.md
+          - std.markdown: std/markdown.md
           - std.regex: std/regex.md
           - std.encoding: std/encoding.md
           - std.crypto: std/crypto.md
