@@ -33,6 +33,12 @@ bumps the minor number.
 - `std.markdown` reads Markdown with the tables, task lists and struck text of GitHub.
   `markdown.toHtml(text)` gives HTML that is safe to show, also for a stranger's text, and
   `markdown.parse(text)` gives a tree of blocks for an app that draws its own.
+- `std.locale` writes numbers, amounts, dates and plurals as each language does. `locale("de")?`
+  gives a locale, `l.money(12.5, "EUR")` gives `12,50 €`, `l.parseNumber(text)` reads what a person
+  typed, and `chooseLocale(wanted, among)` picks the best of the languages that your texts have. The
+  page of `std.locale` shows how to translate an app so that a missing text does not compile.
+- The names of `let mut (a, b) := pair` and of a record pattern after `let mut` can change. The
+  checker took such an assignment and the compiler then refused it.
 - A line that computes a value and drops it, such as `scores.put("Ada", 3)` or `n + 1`, is an
   error, `E_UNUSED_RESULT`. A Map, a Set, a List and a record give a new value, so such a line
   did nothing. The hint shows the line that keeps it, `scores = scores.put("Ada", 3)`. This

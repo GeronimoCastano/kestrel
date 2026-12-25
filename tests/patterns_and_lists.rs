@@ -574,3 +574,49 @@ fn a_whole_double_becomes_an_int_and_a_fraction_stops() {
     let found = checked("let p := (1, 2)\nprint(p.0)\n").render_diagnostics();
     assert!(found.contains("`[0]`"), "{found}");
 }
+
+#[test]
+fn the_names_of_a_mutable_pattern_can_change() {
+    let output = stdout(
+        r#"record P(x : Int, s : String)
+class Counter { public var n : Int = 1 }
+function f() : void with Effects {
+    let mut (a, xs) := (1, [1, 2])
+    let old := xs
+    a += 1
+    xs = xs + [3]
+    print(f"{a} {xs} {old}")
+    let p := P(1, "k")
+    let mut P(x, s) := p
+    x = 5
+    s = s + "!"
+    print(f"{x} {s} {p}")
+    let mut (m, (n, t)) := (Map("a" => 1), (2, "z"))
+    let bump := () => { n = n + 1; m = m.put("b", n) }
+    bump()
+    bump()
+    t = t * 3
+    print(f"{m} {n} {t}")
+    let mut (counter, c) := (Counter(), 2)
+    c = c + counter.n
+    counter.n = 7
+    print(f"{counter.n} {c}")
+    for (i in 0..2) {
+        let mut (k, w) := (i, "w")
+        k = k * 2
+        w = w + k.text()
+        print(w)
+    }
+}
+f()
+let mut (q, r) := (1, "top")
+q += 4
+r = r + "s"
+print(f"{q} {r}")
+"#,
+    );
+    assert_eq!(
+        output,
+        "2 [1, 2, 3] [1, 2]\n5 k! P(x = 1, s = k)\nMap(a => 1, b => 4) 4 zzz\n7 3\nw0\nw2\n5 tops\n"
+    );
+}

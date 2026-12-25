@@ -1,0 +1,450 @@
+// std.locale: numbers, dates and amounts as each language writes them.
+//
+//     let de := locale("de-DE")?
+//     print(de.number(1234567.891))                  // 1.234.567,891
+//     print(de.money(12.5, "EUR"))                   // 12,50 €
+//     print(de.date(day, DateStyle.Long))            // 25. Dezember 2026
+//     print(de.plural(3, "Notizen", one = "Notiz"))  // Notizen
+//
+// The data comes from Unicode and is part of the program, so every computer gives the same text.
+
+import std.datetime.{DateTime, dayOfWeek}
+import std.locale.data.{DIGITS, LOCALES}
+
+// What each field of a line of LOCALES holds. tools/generate_locales.py writes them in this order.
+const ZERO : Int = 2
+const POINT : Int = 3
+const GROUP : Int = 4
+const MINUS : Int = 5
+const LEAST_GROUP : Int = 6
+// Three digits: the size of the groups of a number, a percentage and an amount of money.
+const GROUP_SIZE : Int = 7
+const PERCENT : Int = 8
+const MONEY : Int = 9
+const MONEY_LETTERS : Int = 10
+const MONEY_POINT : Int = 11
+const MONEY_GROUP : Int = 12
+const SYMBOLS : Int = 13
+const DATES : Int = 14
+const TIME : Int = 20
+const TIME_SECONDS : Int = 21
+// Around a short date, and then around a long one.
+const DATE_TIME : Int = 22
+const MONTHS : Int = 24
+const MONTHS_ALONE : Int = 25
+const MONTHS_SHORT : Int = 26
+const WEEKDAYS : Int = 27
+const WEEKDAYS_ALONE : Int = 28
+const WEEKDAYS_SHORT : Int = 29
+const HALF_DAYS : Int = 30
+const FIRST_WEEKDAY : Int = 31
+const PLURALS : Int = 32
+const NOW : Int = 33
+const RELATIVE : Int = 34
+const FIELDS : Int = 46
+
+const NUMBER : Int = 0
+const SHARE : Int = 1
+const AMOUNT : Int = 2
+
+/// How much of a date to show. For 25 December 2026 in English:
+public enum DateStyle {
+    /// `12/25/26`
+    Short,
+    /// `Dec 25, 2026`
+    Medium,
+    /// `December 25, 2026`
+    Long,
+    /// `Friday, December 25, 2026`
+    Full,
+    /// `Dec 25`
+    MonthDay,
+    /// `December 2026`
+    Month,
+}
+
+/// The habits of one language in one place, such as German in Switzerland. `locale` and `chooseLocale` give one.
+///
+/// `tag` is its short name, such as `de-CH`. `language` leaves out the country: `de`, or `zh-Hant` where
+/// the script makes two languages. The methods read `fields`.
+public record Locale(tag : String, language : String, fields : List[String]) {
+    /// A whole number, with its thousands apart.
+    public function number(value : Int) : String {
+        let digits := value.text()
+        if value < 0 then this.signed(this.digits(this.grouped(digits[1:], NUMBER))) else this.digits(this.grouped(digits, NUMBER))
+    }
+
+    /// A number with up to three digits after the point.
+    public function number(value : double) : String {
+        let text := this.amount(value, NUMBER, 0, 3)
+        if negative(text) then this.signed(text[1:]) else text
+    }
+
+    /// A number with exactly `digits` digits after the point.
+    public function number(value : double, digits : Int) : String {
+        let text := this.amount(value, NUMBER, digits, digits)
+        if negative(text) then this.signed(text[1:]) else text
+    }
+
+    /// A share of one as a percentage: `0.256` gives `26%`.
+    public function percent(value : double, digits : Int = 0) : String {
+        let text := this.amount(value, SHARE, digits, digits)
+        let shown := this.fields.at(PERCENT).replace("0", if negative(text) then text[1:] else text)
+        if negative(text) then this.signed(shown) else shown
+    }
+
+    /// An amount of money. `currency` is a code of three letters, such as `EUR`. The currency gives the number
+    /// of digits: two for the euro, none for the yen. For an amount in cents, pass `cents.toDouble() / 100.0`.
+    public function money(value : double, currency : String) : String {
+        let code := currency.toUpper()
+        let digits := match find(DIGITS, code) { "" => 2, some => some.ord() - 48 }
+        let symbol := match find(this.fields.at(SYMBOLS), code) { "" => code, some => some }
+        let text := this.amount(value, AMOUNT, digits, digits)
+        // A symbol of letters, such as CHF, stands apart from the amount.
+        let before := this.fields.at(MONEY).split("0").at(0).contains("¤")
+        let beside := if before then symbol[symbol.length() - 1:] else symbol[:1]
+        let forms := this.fields.at(if letters(beside) then MONEY_LETTERS else MONEY).split("~")
+        if !negative(text) { return forms.at(0).replace("0", text).replace("¤", symbol) }
+        forms.at(1).replace("-", this.fields.at(MINUS)).replace("0", text[1:]).replace("¤", symbol)
+    }
+
+    /// Reads a number that a person typed, such as `1.234,5` in German. The groups are optional. A text that
+    /// is not a number in this language is an Error.
+    public function parseNumber(text : String) : double or Error {
+        let refused := Error(f"\"{text}\" is not a number")
+        let zero := this.fields.at(ZERO).ord()
+        let (point, group) := (this.fields.at(POINT), this.fields.at(GROUP))
+        let indian := this.fields.at(GROUP_SIZE).startsWith("2")
+        let mut plain := ""
+        // The digits since the last group, or -1 before the first group.
+        let mut run := -1
+        let mut whole := true
+        let mut count := 0
+        for (letter in text.trim().chars()) {
+            let code := letter.ord()
+            let digit := if code >= 48 && code <= 57 then code - 48 else code - zero
+            if digit >= 0 && digit <= 9 {
+                plain = plain + digit.text()
+                count = count + 1
+                if whole && run >= 0 { run = run + 1 }
+            } else if letter == point && whole {
+                if run >= 0 && run != 3 { return refused }
+                whole = false
+                run = -1
+                plain = plain + "."
+            } else if whole && count > 0 && (letter == group || space(letter) && space(group) || letter == "'" && group == "’" || letter == "’" && group == "'") {
+                if run >= 0 && run != 3 && !(indian && run == 2) || count > 3 && run < 0 { return refused }
+                run = 0
+            } else if (letter == "-" || letter == "−") && plain == "" {
+                plain = "-"
+            } else if !mark(letter) {
+                return refused
+            }
+        }
+        if count == 0 || run >= 0 && run != 3 { return refused }
+        if plain.startsWith("-") { plain = "-0" + plain[1:] } else { plain = "0" + plain }
+        parseDouble(if plain.endsWith(".") then plain + "0" else plain)
+    }
+
+    /// A date.
+    public function date(day : DateTime, style : DateStyle = DateStyle.Medium) : String {
+        let at := match style {
+            DateStyle.Short => 0,
+            DateStyle.Medium => 1,
+            DateStyle.Long => 2,
+            DateStyle.Full => 3,
+            DateStyle.MonthDay => 4,
+            DateStyle.Month => 5,
+        }
+        this.draw(this.fields.at(DATES + at), day)
+    }
+
+    /// A time of day, such as `14:05` or `2:05 PM`.
+    public function time(at : DateTime, seconds : Bool = false) : String =
+        this.draw(this.fields.at(if seconds then TIME_SECONDS else TIME), at)
+
+    /// A date and its time of day.
+    public function dateTime(at : DateTime, style : DateStyle = DateStyle.Medium) : String {
+        let long := style == DateStyle.Long || style == DateStyle.Full
+        this.fields.at(if long then DATE_TIME + 1 else DATE_TIME).replace("{1}", this.date(at, style)).replace("{0}", this.time(at))
+    }
+
+    /// How far away a moment is, in whole units: `-7200` gives `2 hours ago` and `86400` gives `in 1 day`.
+    /// Less than a minute gives `now`.
+    public function relative(seconds : Int) : String {
+        let far := seconds.abs()
+        if far < 60 { return this.fields.at(NOW) }
+        let (unit, count) := if far < 3600 then (0, far / 60)
+            else if far < 86400 then (1, far / 3600)
+            else if far < 7 * 86400 then (2, far / 86400)
+            else if far < 30 * 86400 then (3, far / (7 * 86400))
+            else if far < 365 * 86400 then (4, (far / (30 * 86400)).min(11))
+            else (5, far / (365 * 86400))
+        let forms := this.fields.at(RELATIVE + 2 * unit + (if seconds > 0 then 1 else 0))
+        let form := match find(forms, this.category(count)) { "" => find(forms, "other"), some => some }
+        form.replace("{0}", this.number(count))
+    }
+
+    /// Picks the text that goes with a count. English has `one` and `other`; other languages have more, and some
+    /// have only `other`. A form that you leave out gives `other`.
+    public function plural(count : Int, other : String, zero : String = "", one : String = "", two : String = "",
+                           few : String = "", many : String = "") : String {
+        let form := match this.category(count) { "zero" => zero, "one" => one, "two" => two, "few" => few, "many" => many, _ => other }
+        if form == "" then other else form
+    }
+
+    /// The months from January, as they stand alone.
+    public function months() : List[String] = this.fields.at(MONTHS_ALONE).split("~")
+
+    /// The weekdays from Monday, as `dayOfWeek` counts them.
+    public function weekdays() : List[String] = this.fields.at(WEEKDAYS_ALONE).split("~")
+
+    /// The weekdays from Monday in a few letters, for the top of a calendar.
+    public function shortWeekdays() : List[String] = this.fields.at(WEEKDAYS_SHORT).split("~")
+
+    /// The day that a week starts with: 0 for Monday, 5 for Saturday, 6 for Sunday.
+    public function firstWeekday() : Int = this.fields.at(FIRST_WEEKDAY).ord() - 48
+
+    /// Whether the script runs from right to left.
+    public function rightToLeft() : Bool = ["ar", "fa", "he", "ps", "ur"].contains(this.language)
+
+    // The digits of this language in place of 0 to 9.
+    function digits(text : String) : String {
+        let zero := this.fields.at(ZERO)
+        if zero == "0" { return text }
+        text.chars().map(letter => {
+            let digit := letter.ord() - 48
+            if digit >= 0 && digit <= 9 then (zero.ord() + digit).chr() else letter
+        }).join("")
+    }
+
+    function signed(text : String) : String = this.fields.at(MINUS) + text
+
+    // Digits with a mark between the groups. `kind` is NUMBER, SHARE or AMOUNT.
+    function grouped(digits : String, kind : Int) : String {
+        let mark := this.fields.at(if kind == AMOUNT then MONEY_GROUP else GROUP)
+        let length := digits.length()
+        if length < 3 + (this.fields.at(LEAST_GROUP).ord() - 48) { return digits }
+        let size := this.fields.at(GROUP_SIZE).byteAt(kind) - 48
+        let mut end := length - 3
+        let mut text := digits[end:]
+        while end > 0 {
+            let start := (end - size).max(0)
+            text = digits[start:end] + mark + text
+            end = start
+        }
+        text
+    }
+
+    // A number with `least` to `most` digits after the point, and a plain `-` in front when it is below 0.
+    function amount(value : double, kind : Int, least : Int, most : Int) : String {
+        if value.isNaN() { return "NaN" }
+        if !value.isFinite() { return if value < 0.0 then "-∞" else "∞" }
+        let (whole, rest) := rounded(value.abs(), most.max(0).min(20), if kind == SHARE then 2 else 0)
+        let mut keep := rest.length()
+        while keep > least && rest.byteAt(keep - 1) == 48 { keep = keep - 1 }
+        let point := this.fields.at(if kind == AMOUNT then MONEY_POINT else POINT)
+        let shown := this.digits(this.grouped(whole, kind)) + (if keep > 0 then point + this.digits(rest[:keep]) else "")
+        let nothing := (whole + rest).replace("0", "") == ""
+        if value < 0.0 && !nothing then "-" + shown else shown
+    }
+
+    function draw(pattern : String, t : DateTime) : String {
+        let letters := pattern.chars().toList()
+        let mut text := ""
+        let mut i := 0
+        let mut quoted := false
+        while i < letters.length() {
+            let letter := letters.at(i)
+            let mut run := 1
+            while i + run < letters.length() && letters.at(i + run) == letter { run = run + 1 }
+            if letter == "'" {
+                quoted = !quoted
+                run = 1
+            } else if quoted {
+                run = 1
+                text = text + letter
+            } else {
+                text = text + match letter {
+                    "y" => this.digits(if run == 2 then f"{t.year.mod(100):02d}" else t.year.text()),
+                    "M" | "L" => match run {
+                        1 | 2 => this.padded(t.month, run),
+                        3 => this.item(MONTHS_SHORT, t.month - 1),
+                        _ => this.item(if letter == "L" then MONTHS_ALONE else MONTHS, t.month - 1),
+                    },
+                    "d" => this.padded(t.day, run),
+                    "E" => this.item(WEEKDAYS, dayOfWeek(t)),
+                    "H" => this.padded(t.hour, run),
+                    "h" => this.padded((t.hour + 11) % 12 + 1, run),
+                    "m" => this.padded(t.minute, run),
+                    "s" => this.padded(t.second, run),
+                    "a" => this.item(HALF_DAYS, if t.hour < 12 then 0 else 1),
+                    _ => letter * run,
+                }
+            }
+            i = i + run
+        }
+        text
+    }
+
+    function padded(value : Int, width : Int) : String = this.digits(value.text().padStart(width, "0"))
+
+    function item(field : Int, at : Int) : String = this.fields.at(field).split("~").at(at)
+
+    // The plural form of a whole number: zero, one, two, few, many or other.
+    function category(count : Int) : String {
+        let n := count.abs()
+        for (rule in this.fields.at(PLURALS).split("~")) {
+            if let Some((name, tests)) := split(rule, ":") {
+                if tests.split("/").any(way => way.split("&").all(test => holds(test, n))) { return name }
+            }
+        }
+        "other"
+    }
+}
+
+function letters(text : String) : Bool = text.toLower() != text.toUpper()
+
+function negative(text : String) : Bool = text.startsWith("-")
+
+// Languages part thousands with several kinds of space, and a keyboard has one.
+function space(letter : String) : Bool = letter == " " || letter == "\u00a0" || letter == "\u202f"
+
+// Marks without a width, which some languages put around a sign.
+function mark(letter : String) : Bool = letter == "\u200e" || letter == "\u200f" || letter == "\u061c"
+
+function split(text : String, at : String) : Option[(String, String)] {
+    let parts := text.split(at)
+    if parts.length() < 2 then None else Some((parts.at(0), parts[1:].join(at)))
+}
+
+// The value of a name in `A=1~B=2`, or an empty text.
+function find(items : String, name : String) : String {
+    for (item in items.split("~")) {
+        if item.startsWith(name + "=") { return item[name.length() + 1:] }
+    }
+    ""
+}
+
+function toInt(digits : String) : Int = match parseInt(digits) { Error(_) => 0, value => value }
+
+// Whether a whole number passes a test such as `n%10=2..4,6` or `n!=1`.
+function holds(test : String, n : Int) : Bool {
+    let unequal := test.contains("!=")
+    if let Some((left, right)) := split(test, if unequal then "!=" else "=") {
+        let value := match split(left, "%") { Some((_, by)) => n % toInt(by), None => n }
+        let found := right.split(",").any(part => match split(part, "..") {
+            Some((low, high)) => value >= toInt(low) && value <= toInt(high),
+            None => value == toInt(part),
+        })
+        return found != unequal
+    }
+    false
+}
+
+// The digits before and after the point, rounded as people round: 0.125 to two digits gives 0.13. It rounds the
+// digits that `print` shows, so 1.005 gives 1.01.
+function rounded(value : double, digits : Int, shift : Int) : (String, String) {
+    let shown := value.text()
+    let (number, power) := match split(shown, "e") { Some((front, by)) => (front, toInt(by.replace("+", ""))), None => (shown, 0) }
+    let (whole, rest) := match split(number, ".") { Some((a, b)) => (a, b), None => (number, "") }
+    // All digits, and how many of them stand before the point.
+    let mut all := whole + rest
+    let mut before := whole.length() + power + shift
+    if before < 1 {
+        all = "0" * (1 - before) + all
+        before = 1
+    }
+    let last := before + digits
+    all = all.padEnd(last + 1, "0")
+    let up := all.byteAt(last) >= 53
+    let mut kept := all[:last]
+    if up {
+        let mut at := last - 1
+        while at >= 0 && kept.byteAt(at) == 57 { at = at - 1 }
+        let nines := "0" * (last - 1 - at)
+        if at < 0 {
+            kept = "1" + nines
+            before = before + 1
+        } else {
+            kept = kept[:at] + (kept.byteAt(at) - 47).text() + nines
+        }
+    }
+    let mut start := 0
+    while start < before - 1 && kept.byteAt(start) == 48 { start = start + 1 }
+    (kept[start:before], kept[before:])
+}
+
+// A tag as LOCALES writes it: `de_ch.UTF-8` gives `de-CH`.
+function tidy(tag : String) : List[String] {
+    let parts := tag.trim().split(".").at(0).split("@").at(0).replace("_", "-").split("-")
+    let mut found : List[String] := []
+    for ((i, part) in parts.enumerate()) {
+        found = found + [if i == 0 then renamed(part.toLower())
+                         else if part.length() == 4 then part[:1].toUpper() + part[1:].toLower()
+                         else part.toUpper()]
+    }
+    if found.at(0) == "zh" && found[1:].any(part => part == "TW" || part == "HK" || part == "MO") && !found.contains("Hans") && !found.contains("Hant") {
+        return ["zh", "Hant"] + found[1:]
+    }
+    found.filter(part => part != "Hans" && part != "Cyrl").toList()
+}
+
+function renamed(language : String) : String =
+    match language { "no" => "nb", "iw" => "he", "in" => "id", "tl" => "fil", _ => language }
+
+// The fields of an exact tag, with the values that its line leaves to its parent or to the field before.
+function fieldsOf(tag : String) : Option[List[String]] {
+    for (line in LOCALES) {
+        if line.startsWith(tag + "|") {
+            let own := line.split("|")
+            let above := if own.at(1) == "" then own else fieldsOf(own.at(1))?
+            let mut fields : List[String] := []
+            for (i in 0..FIELDS) {
+                let field := if i < own.length() then own.at(i) else ""
+                fields = fields + [match field { "" => above.at(i), "<" => fields.at(i - 1), _ => field }]
+            }
+            return Some(fields)
+        }
+    }
+    None
+}
+
+function read(tag : String) : Option[Locale] {
+    let fields := fieldsOf(tag)?
+    let parts := tag.split("-")
+    Some(Locale(tag, if parts.length() > 1 && parts.at(1).length() == 4 then parts[:2].join("-") else parts.at(0), fields))
+}
+
+// The nearest known locale: `de-LU` gives `de`.
+function nearest(tag : String) : Option[Locale] {
+    let mut parts := tidy(tag)
+    // Spanish in the Americas has habits of its own.
+    let american := parts.length() == 2 && parts.at(0) == "es" && !["ES", "EA", "IC", "GQ", "PH"].contains(parts.at(1))
+    while !parts.isEmpty() {
+        if american && parts.length() == 1 { return read("es-419") }
+        if let Some(found) := read(parts.join("-")) { return Some(found) }
+        parts = parts[:parts.length() - 1]
+    }
+    None
+}
+
+/// The locale of a tag such as `de`, `pt-BR` or `zh-Hant`. A country without data of its own gives its language.
+/// A language that `std.locale` does not know is an Error.
+public function locale(tag : String) : Locale or Error =
+    match nearest(tag) { Some(found) => found, None => Error(f"No locale for \"{tag}\"") }
+
+/// The best locale for a person. `wanted` holds the person's languages with the favourite first, as a system
+/// gives them, and `among` the languages that your texts have.
+///
+/// The locale keeps the person's country, so a Swiss gets German texts with Swiss numbers. When nothing matches,
+/// it is the first of `among`, or English. An empty `among` takes any language.
+public function chooseLocale(wanted : List[String], among : List[String] = []) : Locale {
+    let known := among.map(tag => nearest(tag)).toList()
+    for (tag in wanted) {
+        if let Some(found) := nearest(tag) {
+            if among.isEmpty() || known.any(own => match own { Some(one) => one.language == found.language, None => false }) { return found }
+        }
+    }
+    match nearest(if among.isEmpty() then "en" else among.at(0)) { Some(found) => found, None => chooseLocale(["en"]) }
+}

@@ -129,6 +129,7 @@ nav:
           - std.args: std/args.md
           - std.time: std/time.md
           - std.datetime: std/datetime.md
+          - std.locale: std/locale.md
           - std.process: std/process.md
           - std.http: std/http.md
           - std.sql: std/sql.md

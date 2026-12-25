@@ -596,6 +596,15 @@
       ]
     },
     {
+      "path": "std.locale",
+      "names": [
+        "DateStyle",
+        "Locale",
+        "chooseLocale",
+        "locale"
+      ]
+    },
+    {
       "path": "std.encoding",
       "names": [
         "base64Decode",
@@ -2332,6 +2341,25 @@
       ],
       "documentation": "The words of some parts without their form, for a title or a search.",
       "module": "std.markdown"
+    },
+    {
+      "name": "locale",
+      "signature": "std.locale.locale(tag : String) : Locale or Error",
+      "parameters": [
+        "tag : String"
+      ],
+      "documentation": "The locale of a tag such as `de`, `pt-BR` or `zh-Hant`. A country without data of its own gives its language. A language that `std.locale` does not know is an Error.",
+      "module": "std.locale"
+    },
+    {
+      "name": "chooseLocale",
+      "signature": "std.locale.chooseLocale(wanted : List[String], among : List[String] = []) : Locale",
+      "parameters": [
+        "wanted : List[String]",
+        "among : List[String] = []"
+      ],
+      "documentation": "The best locale for a person. `wanted` holds the person's languages with the favourite first, as a system gives them, and `among` the languages that your texts have. The locale keeps the person's country, so a Swiss gets German texts with Swiss numbers. When nothing matches, it is the first of `among`, or English. An empty `among` takes any language.",
+      "module": "std.locale"
     },
     {
       "name": "base64Encode",
@@ -20830,6 +20858,170 @@
         "parameters": [],
         "documentation": "",
         "module": "std.markdown"
+      }
+    ],
+    "Locale": [
+      {
+        "name": "number",
+        "receiver": "Locale",
+        "signature": "Locale.number(value : Int) : String",
+        "parameters": [
+          "value : Int"
+        ],
+        "documentation": "A whole number, with its thousands apart.",
+        "module": "std.locale"
+      },
+      {
+        "name": "number",
+        "receiver": "Locale",
+        "signature": "Locale.number(value : double) : String",
+        "parameters": [
+          "value : double"
+        ],
+        "documentation": "A number with up to three digits after the point.",
+        "module": "std.locale"
+      },
+      {
+        "name": "number",
+        "receiver": "Locale",
+        "signature": "Locale.number(value : double, digits : Int) : String",
+        "parameters": [
+          "value : double",
+          "digits : Int"
+        ],
+        "documentation": "A number with exactly `digits` digits after the point.",
+        "module": "std.locale"
+      },
+      {
+        "name": "percent",
+        "receiver": "Locale",
+        "signature": "Locale.percent(value : double, digits : Int = 0) : String",
+        "parameters": [
+          "value : double",
+          "digits : Int = 0"
+        ],
+        "documentation": "A share of one as a percentage: `0.256` gives `26%`.",
+        "module": "std.locale"
+      },
+      {
+        "name": "money",
+        "receiver": "Locale",
+        "signature": "Locale.money(value : double, currency : String) : String",
+        "parameters": [
+          "value : double",
+          "currency : String"
+        ],
+        "documentation": "An amount of money. `currency` is a code of three letters, such as `EUR`. The currency gives the number of digits: two for the euro, none for the yen. For an amount in cents, pass `cents.toDouble() / 100.0`.",
+        "module": "std.locale"
+      },
+      {
+        "name": "parseNumber",
+        "receiver": "Locale",
+        "signature": "Locale.parseNumber(text : String) : double or Error",
+        "parameters": [
+          "text : String"
+        ],
+        "documentation": "Reads a number that a person typed, such as `1.234,5` in German. The groups are optional. A text that is not a number in this language is an Error.",
+        "module": "std.locale"
+      },
+      {
+        "name": "date",
+        "receiver": "Locale",
+        "signature": "Locale.date(day : DateTime, style : DateStyle = DateStyle.Medium) : String",
+        "parameters": [
+          "day : DateTime",
+          "style : DateStyle = DateStyle.Medium"
+        ],
+        "documentation": "A date.",
+        "module": "std.locale"
+      },
+      {
+        "name": "time",
+        "receiver": "Locale",
+        "signature": "Locale.time(at : DateTime, seconds : Bool = false) : String",
+        "parameters": [
+          "at : DateTime",
+          "seconds : Bool = false"
+        ],
+        "documentation": "A time of day, such as `14:05` or `2:05 PM`.",
+        "module": "std.locale"
+      },
+      {
+        "name": "dateTime",
+        "receiver": "Locale",
+        "signature": "Locale.dateTime(at : DateTime, style : DateStyle = DateStyle.Medium) : String",
+        "parameters": [
+          "at : DateTime",
+          "style : DateStyle = DateStyle.Medium"
+        ],
+        "documentation": "A date and its time of day.",
+        "module": "std.locale"
+      },
+      {
+        "name": "relative",
+        "receiver": "Locale",
+        "signature": "Locale.relative(seconds : Int) : String",
+        "parameters": [
+          "seconds : Int"
+        ],
+        "documentation": "How far away a moment is, in whole units: `-7200` gives `2 hours ago` and `86400` gives `in 1 day`. Less than a minute gives `now`.",
+        "module": "std.locale"
+      },
+      {
+        "name": "plural",
+        "receiver": "Locale",
+        "signature": "Locale.plural(count : Int, other : String, zero : String = \"\", one : String = \"\", two : String = \"\", few : String = \"\", many : String = \"\") : String",
+        "parameters": [
+          "count : Int",
+          "other : String",
+          "zero : String = \"\"",
+          "one : String = \"\"",
+          "two : String = \"\"",
+          "few : String = \"\"",
+          "many : String = \"\""
+        ],
+        "documentation": "Picks the text that goes with a count. English has `one` and `other`; other languages have more, and some have only `other`. A form that you leave out gives `other`.",
+        "module": "std.locale"
+      },
+      {
+        "name": "months",
+        "receiver": "Locale",
+        "signature": "Locale.months() : List[String]",
+        "parameters": [],
+        "documentation": "The months from January, as they stand alone.",
+        "module": "std.locale"
+      },
+      {
+        "name": "weekdays",
+        "receiver": "Locale",
+        "signature": "Locale.weekdays() : List[String]",
+        "parameters": [],
+        "documentation": "The weekdays from Monday, as `dayOfWeek` counts them.",
+        "module": "std.locale"
+      },
+      {
+        "name": "shortWeekdays",
+        "receiver": "Locale",
+        "signature": "Locale.shortWeekdays() : List[String]",
+        "parameters": [],
+        "documentation": "The weekdays from Monday in a few letters, for the top of a calendar.",
+        "module": "std.locale"
+      },
+      {
+        "name": "firstWeekday",
+        "receiver": "Locale",
+        "signature": "Locale.firstWeekday() : Int",
+        "parameters": [],
+        "documentation": "The day that a week starts with: 0 for Monday, 5 for Saturday, 6 for Sunday.",
+        "module": "std.locale"
+      },
+      {
+        "name": "rightToLeft",
+        "receiver": "Locale",
+        "signature": "Locale.rightToLeft() : Bool",
+        "parameters": [],
+        "documentation": "Whether the script runs from right to left.",
+        "module": "std.locale"
       }
     ],
     "JsonReader": [

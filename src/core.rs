@@ -6197,6 +6197,74 @@ impl<'a, 'b> Builder<'a, 'b> {
             _ => self.unsupported(node, "this tuple target"),
         }
     }
+    /// The names of a pattern read their parts in place. After `let mut` they can change, so each
+    /// takes a copy. A part that moves stays where it is.
+    fn own_pattern_names(&mut self, pattern: &Node, node: &Node) -> Result<()> {
+        for name in pattern.descendants() {
+            if name.kind != K::PatternName {
+                continue;
+            }
+            let text = self.text(name.children.first().unwrap_or(name)).to_owned();
+            let part = self.scopes.last().unwrap().names.get(&text).cloned();
+            if let Some(part) = part
+                && part.callable.is_none()
+                && !matches!(part.atom, Atom::Slot(_))
+                && crate::types::copies(&part.ty)
+            {
+                let own = self.own_slot(name, part, node)?;
+                self.scopes.last_mut().unwrap().names.insert(text, own);
+            }
+        }
+        Ok(())
+    }
+    /// Gives the name that `pattern` declares a storage of its own.
+    fn own_slot(&mut self, pattern: &Node, value: Value, value_node: &Node) -> Result<Value> {
+        let expected = self
+            .checked()
+            .binding_types
+            .get(&pattern.span)
+            .map(|ty| self.mono.apply(ty));
+        let ty = if let Some(expected) = expected.filter(|expected| *expected != value.ty) {
+            self.native_type(&expected, pattern)?
+        } else {
+            value.native
+        };
+        let slot = if self.entry && self.scopes.len() == 1 {
+            let slot = Slot {
+                id: self.compiler.globals.len(),
+                global: true,
+            };
+            self.compiler.globals.push(ty);
+            let file = self.compiler.project.modules[self.module]
+                .parsed
+                .source
+                .name
+                .clone();
+            self.compiler.global_slots.insert(
+                DeclarationId {
+                    file,
+                    span: pattern.span,
+                },
+                slot,
+            );
+            if ty.owns() {
+                self.scopes.last_mut().unwrap().owned.push(slot);
+            }
+            slot
+        } else {
+            self.local(ty, false, ty.owns())
+        };
+        let owners = value.keepalive.clone();
+        self.assign(slot, value, value_node)?;
+        Ok(Value {
+            keepalive: owners,
+            native: ty,
+            atom: Atom::Slot(slot),
+            ty: self.compiler.source_type(ty),
+            temporary: false,
+            callable: None,
+        })
+    }
     fn assign(&mut self, slot: Slot, value: Value, node: &Node) -> Result<()> {
         let depth = if slot.global {
             0
@@ -7577,6 +7645,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                     .find(|n| n.kind != K::Otherwise)
                     .unwrap();
                 let value = self.expression(value_node)?;
+                let mutable = node
+                    .children
+                    .iter()
+                    .any(|child| child.kind == K::Modifier && self.text(child) == "mut");
                 if !matches!(pattern.kind, K::PatternName | K::PatternWildcard) {
                     let (test, bindings) = self.pattern_bind(pattern, value)?;
                     if let Some(otherwise) = node.child(K::Otherwise) {
@@ -7587,6 +7659,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                             .push(Statement::If(condition.atom, vec![], failure));
                     }
                     self.code.extend(bindings);
+                    if mutable {
+                        self.own_pattern_names(pattern, value_node)?;
+                    }
                     return Ok(Value::unit());
                 }
                 if pattern.kind == K::PatternWildcard {
@@ -7595,10 +7670,6 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let name = self
                     .text(pattern.children.first().unwrap_or(pattern))
                     .to_owned();
-                let mutable = node
-                    .children
-                    .iter()
-                    .any(|child| child.kind == K::Modifier && self.text(child) == "mut");
                 // A changing function variable needs run-time storage.
                 let value = if mutable && value.callable.is_some() {
                     let ty = value.ty.clone();
@@ -7626,52 +7697,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 {
                     value
                 } else {
-                    let expected = self
-                        .checked()
-                        .binding_types
-                        .get(&pattern.span)
-                        .map(|ty| self.mono.apply(ty));
-                    let ty =
-                        if let Some(expected) = expected.filter(|expected| *expected != value.ty) {
-                            self.native_type(&expected, pattern)?
-                        } else {
-                            value.native
-                        };
-                    let slot = if self.entry && self.scopes.len() == 1 {
-                        let slot = Slot {
-                            id: self.compiler.globals.len(),
-                            global: true,
-                        };
-                        self.compiler.globals.push(ty);
-                        let file = self.compiler.project.modules[self.module]
-                            .parsed
-                            .source
-                            .name
-                            .clone();
-                        self.compiler.global_slots.insert(
-                            DeclarationId {
-                                file,
-                                span: pattern.span,
-                            },
-                            slot,
-                        );
-                        if ty.owns() {
-                            self.scopes.last_mut().unwrap().owned.push(slot);
-                        }
-                        slot
-                    } else {
-                        self.local(ty, false, ty.owns())
-                    };
-                    let owners = value.keepalive.clone();
-                    self.assign(slot, value, value_node)?;
-                    Value {
-                        keepalive: owners,
-                        native: ty,
-                        atom: Atom::Slot(slot),
-                        ty: self.compiler.source_type(ty),
-                        temporary: false,
-                        callable: None,
-                    }
+                    self.own_slot(pattern, value, value_node)?
                 };
                 self.scopes.last_mut().unwrap().names.insert(name, value);
                 Ok(Value::unit())
