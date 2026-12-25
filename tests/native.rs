@@ -3322,7 +3322,7 @@ print(empty.length())
             "Array index out of range",
         ),
         (
-            "let a := Array(2, 0)\na[-1] = 3",
+            "let a := Array(2, 0)\nlet i := -1\na[i] = 3",
             "Array index out of range",
         ),
         (

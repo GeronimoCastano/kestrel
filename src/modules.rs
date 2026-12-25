@@ -1458,9 +1458,10 @@ impl Loader {
                         Some(replacement) => {
                             format!("`{name}` was replaced by `{replacement}`.")
                         }
-                        None => removed_module(&name)
-                            .unwrap_or("Check the module path, or import the standard module by its full `std.` name.")
-                            .into(),
+                        None => match removed_module(&name) {
+                            Some(removed) => removed.into(),
+                            None => unknown_module(&name),
+                        },
                     };
                     diagnostics.push(diag(
                         node,
@@ -1505,7 +1506,7 @@ impl Loader {
                     let ty = imported.names.get(original_name);
                     let theorem = imported.theorems.get(original_name);
                     if value.is_none() && ty.is_none() && theorem.is_none() {
-                        diagnostics.push(diag(selected, "E_PRIVATE_IMPORT", &format!("`{selected_name}` is not an accessible export of `{name}`."), "Mark the declaration public, or package for another file in the same folder."));
+                        diagnostics.push(private_import(selected, selected_name, &name, &imported));
                         continue;
                     }
                     if let Some(value) = value
@@ -2174,6 +2175,45 @@ fn bind_own_theorems(
             environment.theorems.insert(name, theorem.clone());
         }
     }
+}
+
+/// The error for a name in the braces of an import that the module does not have.
+fn private_import(node: &Node, name: &str, module: &str, exports: &Environment) -> Diagnostic {
+    let known = exports.values.keys().chain(exports.names.keys());
+    let near = crate::familiar::export(module, name, known.map(String::as_str));
+    let (hint, near) = near.unwrap_or_else(|| {
+        let hint = if module.starts_with("std.") {
+            "The module's page in the documentation lists what it has."
+        } else {
+            "Mark the declaration public, or package for another file in the same folder."
+        };
+        (hint.into(), None)
+    });
+    let fix = near.map(|near| crate::actions::rename_fix(node, near));
+    let message = format!("`{name}` is not an accessible export of `{module}`.");
+    diag(node, "E_PRIVATE_IMPORT", &message, &hint).with_fixes(fix.into_iter().collect())
+}
+
+/// The hint for an import of a module that does not exist.
+fn unknown_module(name: &str) -> String {
+    let full = if name.starts_with("std.") {
+        name.to_owned()
+    } else {
+        format!("std.{name}")
+    };
+    // The names compare without `std.`, which would hide a short name's mistakes.
+    let short = full.trim_start_matches("std.");
+    let known = standard_module_names();
+    known
+        .iter()
+        .filter_map(|module| module.strip_prefix("std."))
+        .map(|module| (crate::familiar::edit_distance(module, short), module))
+        .filter(|(mistakes, _)| *mistakes <= 1.max(short.len() / 4))
+        .min()
+        .map_or_else(
+            || "Check the module path. It starts at the project's folder, or with `std.` for the standard library.".into(),
+            |(_, module)| format!("Did you mean `std.{module}`?"),
+        )
 }
 
 fn diag(node: &Node, code: &'static str, message: &str, hint: &str) -> Diagnostic {
@@ -3315,12 +3355,8 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
                             .theorems
                             .insert(name_text.into(), theorem.clone());
                     } else {
-                        diagnostics.push(diag(
-                            name,
-                            "E_PRIVATE_IMPORT",
-                            "This standard module does not export the selected name.",
-                            "Use a specified standard-library name.",
-                        ));
+                        let module = crate::lexer::path_name(parsed.source.slice(head.span));
+                        diagnostics.push(private_import(name, name_text, &module, &standard));
                     }
                 }
             } else {

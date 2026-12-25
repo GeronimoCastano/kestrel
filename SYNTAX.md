@@ -547,6 +547,8 @@ fast.put("a", 1)               // changes fast in place
 - A `Map` never changes. `put` returns a new map.
 - `MutMap` changes in place, for loops where speed matters. `remove(key)` returns whether the
   key was there, and `clear()` takes out every entry.
+- `pairs.toMap()` makes a Map from pairs, as in `names.zip(ages).toMap()` or
+  `users.map(u => (u.id, u.name)).toMap()`. For a key that comes twice, the later pair stays.
 - A map gives its entries as pairs: `m.sorted(key = p => p[1])`. `keys`, `values` and `entries`
   return Lists.
 - A lookup returns an `Option`, so a missing key is handled, not treated as a failure.
@@ -567,6 +569,8 @@ let ordered := SortedSet(3, 1, 2)   // always 1, 2, 3
 - A `Set` never changes. `add` and `remove` return a new set.
 - `MutSet` has `add`, `clear`, and `remove`, which returns whether the value was there.
 - `Set` makes no promise about order. `SortedSet` always keeps its elements in order.
+- `xs.toSet()` makes a Set from the items of a List, an Array, a range or a lazy sequence. `Set(xs)`
+  is a set that holds one list.
 
 ## Concurrency
 
@@ -875,6 +879,7 @@ let path := r"C:\temp\new"             // raw: backslashes stay
 print(path)                            // C:\temp\new
 ```
 
+- An escape starts with a backslash: `\n`, `\t`, `\"`, `\\`, `\u03bb` with four hexadecimal digits, and `\u{1F600}` with the number of any Unicode character. In an f-string, `{{` and `}}` are braces.
 - `"""` opens a block string that runs over several lines. Its escapes work as they do in `"…"`. The line break after the opening quotes goes, and so does the line break before closing quotes that stand on their own line. The closing quotes' indentation comes off every later line. A line indented less than the closing quotes is an error.
 - `r"…"` is a raw string: backslashes are plain text, and the string ends at the next quote. `r"""…"""` is a raw block string.
 - `f"{x=}"` prints the source text, `=`, and the value in debug form: `x=3`, or `s="hi"` for a string. A format spec replaces the debug form, so `f"{x=:.2f}"` prints `x=3.00`.

@@ -1,0 +1,120 @@
+// Every form that a hint suggests, so that a hint never names one that does not exist.
+import std.json
+import std.math
+import std.math.{PI, sqrt}
+import std.numeric.stats.{mean, median}
+import std.random.{Rng}
+import std.regex
+
+record Item(name : String, price : double)
+
+record Point(x : double, y : double)
+
+function twice(x : Int) : Int = x * 2
+
+function half(x : Int) : Int or Error {
+    if x % 2 == 1 {
+        return Error("odd")
+    }
+    x / 2
+}
+
+function first[T](xs : List[T]) : List[T] = xs[:1]
+
+let mut xs := [3, 1, 2]
+let ys := [1, 2]
+xs = xs + [4]
+print(xs + ys == [..xs, ..ys])
+print([0, ..xs])
+print(xs[-2:])
+print(xs[:-1])
+print(xs[1:])
+print(xs.last())
+print(xs[xs.length() - 1])
+print(xs.sorted().reversed())
+print(xs.sorted(key = x => -x))
+print(xs.filter(x => !(x > 2)).toList())
+print(!xs.any(x => x > 9))
+print(!xs.isEmpty())
+print(xs.zip(ys).map(((x, y)) => x + y).toList())
+print(xs.enumerate().map(((i, x)) => i * x).toList())
+print(xs.flatMap(x => match half(x) { Error(_) => [], y => [y] }))
+print(xs.groupBy(x => x).mapValues(found => found.length()).get(3))
+print([Item("a", 1.5), Item("b", 2.0)].map(x => x.price).sum())
+print(ys.all(y => xs.contains(y)))
+print(xs.toSet().intersection(ys.toSet()).length())
+print(ys.toSet().isSubset(xs.toSet()))
+let a := Set([1, 2])
+let b := Set([2, 3])
+print(a.difference(b).union(b.difference(a)).length())
+for ((i, x) in xs.enumerate()) {
+    print(f"{i}: {x}")
+}
+for (i in 0..2) {
+    print(i)
+}
+for (i in 0..=1) {
+    print(i)
+}
+let mut m := Map("a" => 1, "b" => 2)
+m = m.put("c", 3)
+m = m.put("a", (m.get("a") ?? 0) + 1)
+print(m.get("a") ?? 0)
+print(m.values().any(v => v == 3))
+let text := "hello"
+print(text[:3])
+print(text[-3:])
+print(text.slice(1, 3))
+print(text * 2)
+print("A".casefold() == "a".casefold())
+print(regex.compile("[0-9]+")?.isMatch("a1"))
+let n := 12
+print(f"{n:,d} {n:03d} {n ** 2} {n.toDouble().sqrt():.2f} {n.isqrt()}")
+let x := 2.5
+print(f"{x:.2f}")
+print(x.round().toInt())
+print(!x.isFinite())
+print(n.toDouble())
+print(parseInt("4")?)
+print(parseDouble("4.5")?)
+print(n.text())
+print(math.sin(0.0))
+print(sqrt(4.0) < PI)
+print(mean([1.0, 2.0])?)
+print(median([1.0, 2.0])?)
+let rng := Rng.seeded(7)
+print(rng.integers(0, 3) < 3)
+let found := [1, 2].find(x => x > 1)
+if let Some(value) := found {
+    print(value)
+}
+print(found ?? 0)
+let kept : Option[Int] = None
+print(kept ?? 3)
+let (left, right) := (1, 2)
+let mut p := left
+let mut q := right
+(p, q) = (q, p)
+print((p, q))
+print(if true && !false || false then 1 else 2)
+let squares := [x * 2 for x in ys]
+print(squares.toList())
+let word : String = json.encode([1, 2])
+let numbers : List[Int] = json.decode(word)?
+print(numbers)
+print(first(numbers))
+print(twice(3))
+print(Point(1.0, 2.0).x)
+let list : Array[Int] = Array.empty()
+list.append(5)
+list[0] = 6
+print(list[0])
+let counts : MutMap[String, Int] = MutMap()
+let seen : MutSet[Int] = MutSet()
+print(counts.length() + seen.length())
+print(true.text())
+print(n != 0)
+let kinds := match parseInt("x") { Error(_) => 0, n => n }
+print(kinds)
+print(rng.integers(0, 1))
+print(["a", "bb"].map(x => (x, x.length())).toMap().length())

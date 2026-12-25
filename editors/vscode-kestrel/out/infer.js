@@ -393,11 +393,18 @@ function receiverBindings(actual, formal) {
   const formalArgs = typeArguments(formal);
   if (actualArgs.length !== formalArgs.length) return null;
   const values = {};
-  formalArgs.forEach((formal, index) => {
+  for (const [index, formal] of formalArgs.entries()) {
     // `shape` is the tensor's dimension variable, so `Tensor[double, shape]` binds it as well.
     const name = formal.trim();
     if (/^[A-Z]$/.test(name) || name === 'shape') values[name] = actualArgs[index].trim();
-  });
+    // `List[(K, V)]` applies only to a list of pairs, and binds both of their types.
+    if (/^\(.*\)$/.test(name)) {
+      const parts = tupleParts(actualArgs[index]);
+      const names = tupleParts(name);
+      if (parts.length !== names.length) return null;
+      names.forEach((part, i) => { if (/^[A-Z]$/.test(part)) values[part] = parts[i]; });
+    }
+  }
   return values;
 }
 
@@ -420,11 +427,11 @@ function typeChain(type, model) {
   return chain;
 }
 
-// `Iterable[T]` methods apply to every collection and lazy sequence, with its element bound to T.
+// `Iterable[T]` stands for every collection and lazy sequence, with its element bound to T.
 function matchReceiver(actual, formal) {
   if (baseName(formal) === 'Iterable') {
     const element = elementType(actual);
-    return element ? { T: element } : null;
+    return element ? { [typeArguments(formal)[0] || 'T']: element } : null;
   }
   return receiverBindings(actual, formal);
 }
@@ -958,9 +965,12 @@ function bindArguments(entry, initial, args, model, scope, depth) {
       }
       return;
     }
-    if (/^[A-Z]$/.test(declared) && !(declared in bindings)) {
-      const type = infer(argument, model, scope, depth + 1);
-      if (type) bindings[declared] = type;
+    if (!unresolved(substitute(declared, bindings))) return;
+    // `T`, or a type that holds it, as the `Iterable[B]` that zip takes.
+    const type = infer(argument, model, scope, depth + 1);
+    const values = /^[A-Z]$/.test(declared) ? { [declared]: type } : matchReceiver(type, declared);
+    for (const [key, value] of Object.entries((type && values) || {})) {
+      if (!(key in bindings)) bindings[key] = value;
     }
   });
   return bindings;

@@ -226,7 +226,7 @@ fn a_type_error_is_published_with_its_code_and_range() {
         diagnostic["message"]
             .as_str()
             .unwrap()
-            .contains("Use a value of the expected type"),
+            .contains("Write `\"1\"`."),
         "{diagnostic}"
     );
     assert_eq!(client.finish(), 0);

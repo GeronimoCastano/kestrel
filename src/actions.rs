@@ -29,6 +29,72 @@ pub(crate) struct Fix {
     pub edits: Vec<Edit>,
 }
 
+/// Replaces a misspelled name.
+pub(crate) fn rename_fix(node: &Node, name: &str) -> Fix {
+    Fix {
+        title: format!("Change to `{name}`"),
+        edits: vec![Edit {
+            span: node.span,
+            text: name.into(),
+        }],
+    }
+}
+
+/// Adds an import line such as `import std.random.{Rng}`, or its name to an import of the module
+/// that the file has. A new line goes below the other imports, or below the comment that opens the
+/// file.
+pub(crate) fn import_fix(source: &SourceFile, line: &str) -> Fix {
+    let title = format!("Add `{line}`");
+    let text = &source.text;
+    let braces = line
+        .strip_suffix('}')
+        .and_then(|line| line.split_once(".{"));
+    let (mut at, mut place, mut opening) = (0, 0, true);
+    for written in text.split_inclusive('\n') {
+        let end = at + written.len();
+        let content = written.trim_end();
+        if let Some((module, name)) = braces
+            && let Some(names) = content
+                .strip_prefix(module)
+                .and_then(|rest| rest.strip_prefix(".{"))
+            && let Some(names) = names.strip_suffix('}')
+        {
+            let comma = if names.trim().is_empty() { "" } else { ", " };
+            let close = at + content.len() - 1;
+            return Fix {
+                title,
+                edits: vec![Edit {
+                    span: Span::new(close, close),
+                    text: format!("{comma}{name}"),
+                }],
+            };
+        }
+        let header =
+            content == "boundary" || content.starts_with("//") && !content.starts_with("///");
+        opening &= header;
+        if opening || content.starts_with("import ") {
+            place = end;
+        }
+        at = end;
+    }
+    let start = if place > 0 && !text[..place].ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    };
+    // An empty line parts the imports from the code.
+    let rest = &text[place..];
+    let joined = rest.is_empty() || rest.starts_with(['\n', '\r']) || rest.starts_with("import ");
+    let gap = if joined { "" } else { "\n" };
+    Fix {
+        title,
+        edits: vec![Edit {
+            span: Span::new(place, place),
+            text: format!("{start}{line}\n{gap}"),
+        }],
+    }
+}
+
 /// Where text goes when it is added just before a node's closing brace.
 struct Insertion {
     at: usize,
@@ -648,6 +714,63 @@ mod tests {
             applied.contains("    public function area() : double"),
             "{applied}"
         );
+    }
+
+    /// The file after its first quick fix.
+    fn fixed(source: &str) -> String {
+        let module = check_source("-", source);
+        let mut fixes = module
+            .checked
+            .diagnostics
+            .iter()
+            .flat_map(|found| &found.fixes);
+        let fix = fixes.next().unwrap_or_else(|| panic!("{source}"));
+        let mut text = source.to_owned();
+        for edit in fix.edits.iter().rev() {
+            text.replace_range(edit.span.range(), &edit.text);
+        }
+        text
+    }
+
+    #[test]
+    fn a_fix_for_a_name_or_a_type_gives_a_program_that_checks() {
+        for (source, expected) in [
+            ("pritn(1)\n", "print(1)\n"),
+            (
+                "let r := Rng.seeded(1)\n",
+                "import std.random.{Rng}\n\nlet r := Rng.seeded(1)\n",
+            ),
+            (
+                "// A tool.\nimport std.math.{PI}\n\nprint(log2(PI))\n",
+                "// A tool.\nimport std.math.{PI, log2}\n\nprint(log2(PI))\n",
+            ),
+            ("import std.random.{Rgn}\n", "import std.random.{Rng}\n"),
+            (
+                "function f(x : double) : double = x\nlet n := 3\nprint(f(n + 1))\n",
+                "function f(x : double) : double = x\nlet n := 3\nprint(f(n.toDouble() + 1))\n",
+            ),
+            (
+                "let n := 3\nprint(n * 2.5)\n",
+                "let n := 3\nprint(n.toDouble() * 2.5)\n",
+            ),
+            (
+                "function f(o : Option[Int]) : Int = o ?? 0\nprint(f(3))\n",
+                "function f(o : Option[Int]) : Int = o ?? 0\nprint(f(Some(3)))\n",
+            ),
+            (
+                "print([1].map(x => x))\n",
+                "print([1].map(x => x).toList())\n",
+            ),
+        ] {
+            let text = fixed(source);
+            assert_eq!(text, expected);
+            let module = check_source("-", &text);
+            assert!(
+                module.checked.diagnostics.is_empty(),
+                "{text}\n{:#?}",
+                module.checked.diagnostics
+            );
+        }
     }
 
     #[test]

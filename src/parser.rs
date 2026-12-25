@@ -207,9 +207,42 @@ impl<'a> Parser<'a> {
             self.bump();
         }
     }
+    /// What to write here instead of a form from another language.
+    fn familiar_form(&self, code: &str) -> Option<String> {
+        if !matches!(
+            code,
+            "E_EXPECTED" | "E_SEPARATOR" | "E_EXPRESSION" | "E_NAME" | "E_DECLARATION"
+        ) {
+            return None;
+        }
+        let word = |token: &Token| &self.text[token.span.range()];
+        let on_line = |token: &&Token| !matches!(token.kind, TokenKind::Newline | TokenKind::Eof);
+        // An error at the end of the input is about the last line that has words.
+        let ended = self.eof() || self.newline();
+        let before: Vec<_> = self.tokens[..self.pos]
+            .iter()
+            .rev()
+            .skip_while(|token| ended && token.kind == TokenKind::Newline)
+            .take_while(on_line)
+            .map(word)
+            .collect();
+        let after: Vec<_> = self.tokens[self.pos..]
+            .iter()
+            .skip(1)
+            .take_while(on_line)
+            .map(word)
+            .collect();
+        crate::familiar::syntax(&before, self.word(), &after)
+    }
     fn err(&mut self, code: &'static str, message: impl Into<String>, hint: &str) {
+        // The lexer has said what is wrong with such a character.
+        if self.token().kind == TokenKind::Invalid {
+            return;
+        }
         let mut diagnostic = Diagnostic::new(code, message, self.token().span);
-        if !hint.is_empty() {
+        if let Some(form) = self.familiar_form(code) {
+            diagnostic = diagnostic.with_hint(form);
+        } else if !hint.is_empty() {
             diagnostic = diagnostic.with_hint(hint);
         }
         self.diagnostics.push(diagnostic);
@@ -2975,7 +3008,19 @@ impl<'a> Parser<'a> {
             }
             children.push(self.expr(0, true)?);
             self.soft();
-            self.expect("else")?;
+            if !self.eat("else") {
+                let found = if self.eof() {
+                    "the end of the input".into()
+                } else {
+                    format!("`{}`", self.word())
+                };
+                self.err(
+                    "E_EXPECTED",
+                    format!("Expected `else`, found {found}."),
+                    "Both sides give a value, as in `if test then 1 else 2`. For a step, write `if test { ... }`.",
+                );
+                return Err(());
+            }
             children.push(self.expr(0, true)?);
         } else {
             let mut body = self.block()?;
@@ -4175,10 +4220,7 @@ impl<'a> Parser<'a> {
         let bytes = self.text.as_bytes();
         while i < content_end {
             if bytes[i] == b'\\' {
-                i += 1;
-                if i < content_end {
-                    i += self.text[i..content_end].chars().next().unwrap().len_utf8();
-                }
+                i = crate::strings::escape_end(self.text, i).min(content_end);
                 continue;
             }
             if (bytes[i] == b'{' || bytes[i] == b'}')

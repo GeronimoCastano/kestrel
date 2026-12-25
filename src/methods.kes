@@ -135,6 +135,25 @@ extend List {
         return [xs.slice(i, i + size) for i in range(0, xs.length() - size + 1)]
     }
 
+    /// The different items, as a Set.
+    public function toSet[T : Equals + Copy](xs : List[T]) : Set[T] {
+        let mut out : Set[T] = Set()
+        for (x in xs) {
+            out = out.add(x)
+        }
+        return out
+    }
+
+    /// The pairs as a Map from the first value to the second. For a key that comes twice, the
+    /// later pair stays.
+    public function toMap[K : Equals + Copy, V : Copy](pairs : List[(K, V)]) : Map[K, V] {
+        let mut out : Map[K, V] = Map()
+        for ((key, value) in pairs) {
+            out = out.put(key, value)
+        }
+        return out
+    }
+
     /// The items under the key that `key` gives each of them, in order.
     public function groupBy[T, K : Equals + Copy](xs : List[T], key : T -> K) : Map[K, List[T]] {
         let positions : MutMap[K, List[Int]] = MutMap()

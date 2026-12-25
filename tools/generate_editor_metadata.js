@@ -52,7 +52,7 @@ for (const [module, file] of sources) {
     add(entry);
   }
   // An import can name a theorem, which no program calls.
-  for (const m of clean.matchAll(/\bpublic\s+theorem\s+([A-Za-z]\w*)/g)) {
+  for (const m of clean.matchAll(/^public\s+theorem\s+([A-Za-z]\w*)/gm)) {
     const names = moduleMap.get(module) || new Set(); names.add(m[1]); moduleMap.set(module, names);
   }
   for (const m of clean.matchAll(/\bpublic\s+(class|enum|record|trait)\s+([A-Z]\w*)(\[[^\n{]*?\])?/g)) {
@@ -79,9 +79,12 @@ for (const [name, params, result] of [['args',[],'List[String]'],['env',['name :
 for (const [name, params, result] of [['now',[],'double'],['monotonic',[],'Int'],['sleep',['seconds : double'],'void']]) native('std.time',name,params,result,true);
 for (const [name, params, result] of [['write',['text : String'],'void'],['eprint',['text : String'],'void'],['flush',[],'void'],['input',['prompt : String'],'String or Error']]) native('std.io',name,params,result,true);
 for (const [name, params, result] of [['assertError',['value : T'],'void'],['assertTrue',['value : Bool'],'void'],['assertFalse',['value : Bool'],'void'],['assertNotEq',['a : T','b : T'],'void'],['assertNear',['a : double','b : double','tolerance : double'],'void']]) native('std.test',name,params,result);
-// The compiler writes these from a type, so their modules hold no declaration of them.
+// The compiler writes these from a type, so their modules hold no declaration of them. A program
+// calls them through the module, as in `json.decode(text)`, and cannot import one by name.
+const written = entries.length;
 for (const [name, params, result] of [['encode',['value : T'],'String'],['decode',['text : String','ignoreUnknown : Bool = false'],'T or Error'],['schema',[],'JsonSchema[T]']]) native('std.json',name,params,result);
 native('std.args','read',[],'T or Error',true); native('std.args','decode',['words : List[String]'],'T or Error'); native('std.args','help',['value : T','program : String = ""'],'String');
+for (const entry of entries.slice(written)) entry.qualified = true;
 function method(receiver,name,parameters,result) { add({receiver,name,parameters,signature:`${receiver}.${name}(${parameters.join(', ')}) : ${result}`,module:'std.core'}); }
 for(const [name,params,result] of [['slice',['start : Int','end : Int'],'String'],['reversed',[],'String'],['ord',[],'Int'],['byteLength',[],'Int'],['byteAt',['at : Int'],'Int'],['byteSlice',['start : Int','end : Int'],'String'],['lines',[],'List[String]'],['words',[],'List[String]'],['padStart',['width : Int','fill : String = " "'],'String'],['padEnd',['width : Int','fill : String = " "'],'String'],['bytes',[],'Bytes'],['nextCharBoundary',['at : Int'],'Int'],['nextGraphemeBoundary',['at : Int'],'Int']]) method('String',name,params,result);
 for(const [name,params,result] of [['length',[],'Int'],['isEmpty',[],'Bool'],['get',['at : Int'],'Option[Int]'],['at',['at : Int'],'Int'],['slice',['start : Int','end : Int'],'Bytes'],['concat',['other : Bytes'],'Bytes'],['index',['part : Bytes'],'Option[Int]'],['index',['part : Bytes','from : Int'],'Option[Int]'],['toList',[],'List[Int]'],['toHex',[],'String'],['decodeUtf8',[],'String or Error']]) method('Bytes',name,params,result);

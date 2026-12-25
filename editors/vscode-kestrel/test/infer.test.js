@@ -27,6 +27,16 @@ const annotated = infer.inferredBindings('let list : List[Int] = [1]\n', kestrel
 assert.strictEqual(annotated[0].annotation, 'List[Int]');
 assert.strictEqual(annotated[0].type, 'List[Int]');
 
+const made = `let a := [1, 2].toSet()
+let b := (0..3).toSet()
+let c := ["x"].zip([1]).toMap()
+let words := ["a", "b"]
+let d := words.map(w => (w, w.length())).toMap()
+let e := [1, 2].toMap()
+`;
+assert.deepStrictEqual(infer.inferredBindings(made, kestrel.parseDocument(made)).map(binding => binding.type || ''),
+  ['Set[Int]', 'Set[Int]', 'Map[String, Int]', 'List[String]', 'Map[String, Int]', '']);
+
 const map = infer.inferredBindings('let table := Map(1 => "a", 2 => "b")\n', kestrel.parseDocument('let table := Map(1 => "a", 2 => "b")\n'));
 assert.strictEqual(map[0].type, 'Map[Int, String]');
 

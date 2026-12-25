@@ -164,7 +164,7 @@ function extensionWiring() {
     assert.strictEqual(items[0].range.start.line, 0);
     assert.strictEqual(items[0].range.start.character, 17);
     assert.strictEqual(items[0].range.end.character, 18);
-    assert(items[0].message.includes('hint: Use a value of the expected type'));
+    assert(items[0].message.includes('hint: Write `"1"`'));
 
     text = 'let a : String = "fine"\n';
     changed({ document });

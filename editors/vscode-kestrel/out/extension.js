@@ -323,7 +323,7 @@ function importCompletionItems(document, context) {
       ));
     // A parent module can also export names. `import std.kesnet.` offers both
     // `optim`/`data` and `{Linear}`.
-    for (const name of modules.names(canonicalBase).filter(name => name.startsWith(context.prefix))) {
+    for (const name of modules.importable(canonicalBase).filter(name => name.startsWith(context.prefix))) {
       if (items.some(item => item.label === name)) continue;
       items.push(importItem(
         document,
@@ -337,7 +337,7 @@ function importCompletionItems(document, context) {
     return items;
   }
   if (context.kind === 'members') {
-    return [...new Set([...modules.names(context.module), ...projectImports.exportedNames(document.uri?.fsPath ? checkRoot(document) : '', context.module)])]
+    return [...new Set([...modules.importable(context.module), ...projectImports.exportedNames(document.uri?.fsPath ? checkRoot(document) : '', context.module)])]
       .filter(name => name.startsWith(context.prefix))
       .map(name => {
         const kind = name === 'PI' || name === 'E'
@@ -353,7 +353,7 @@ function importCompletionItems(document, context) {
         );
       });
   }
-  return [...new Set([...modules.names(context.module), ...projectImports.exportedNames(document.uri?.fsPath ? checkRoot(document) : '', context.module)])]
+  return [...new Set([...modules.importable(context.module), ...projectImports.exportedNames(document.uri?.fsPath ? checkRoot(document) : '', context.module)])]
     .filter(name => !context.selected.has(name) && name.startsWith(context.prefix))
     .map(name => {
       const kind = name === 'PI' || name === 'E'

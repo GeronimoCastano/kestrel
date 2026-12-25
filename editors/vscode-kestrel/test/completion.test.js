@@ -207,6 +207,13 @@ for (const name of ['variance', 'stddev', 'covariance']) assert(statistics.inclu
 assert(labelsAfter('import std.random.{Rng}\nRng.').includes('seeded'));
 assert(labelsAfter('import std.random.{').includes('seed'));
 assert(labelsAfter('import std.random.{').includes('secureBytes'));
+// Only names that an import can take: no fields, and no function that the compiler writes itself.
+assert(labelsAfter('import std.kesnet.{').includes('Linear'));
+assert(!labelsAfter('import std.kesnet.{').includes('dropout'));
+assert(labelsAfter('import std.json.{').includes('parse'));
+assert(!labelsAfter('import std.json.{').includes('decode'));
+assert(labelsAfter('import std.json\njson.').includes('decode'));
+assert(labelsAfter('let xs := [1, 2]\nxs.').includes('toSet'));
 assert(labelsAfter('import std.http\nhttp.').includes('serve'));
 for (const name of ['method', 'path', 'text', 'param', 'cookie']) assert(labelsAfter('import std.http\nfunction answer(q : Request) : Response or Error {\n    q.').includes(name), name);
 for (const name of ['send', 'receive', 'close', 'problem', 'request']) assert(labelsAfter('import std.http\nfunction room(live : Live) : void or Error with Effects {\n    live.').includes(name), name);

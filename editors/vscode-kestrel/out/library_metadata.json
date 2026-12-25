@@ -17542,6 +17542,22 @@
       "documentation": "Every run of `size` neighbouring items."
     },
     {
+      "name": "toSet",
+      "signature": "List[T].toSet[T : Equals + Copy]() : Set[T]",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "List[T]",
+      "documentation": "The different items, as a Set."
+    },
+    {
+      "name": "toMap",
+      "signature": "List[(K, V)].toMap[K : Equals + Copy, V : Copy]() : Map[K, V]",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "List[(K, V)]",
+      "documentation": "The pairs as a Map from the first value to the second. For a key that comes twice, the later pair stays."
+    },
+    {
       "name": "groupBy",
       "signature": "List[T].groupBy[T, K : Equals + Copy](key : T -> K) : Map[K, List[T]]",
       "parameters": [
@@ -18201,7 +18217,8 @@
         "value : T"
       ],
       "signature": "std.json.encode(value : T) : String",
-      "documentation": ""
+      "documentation": "",
+      "qualified": true
     },
     {
       "module": "std.json",
@@ -18212,7 +18229,8 @@
         "ignoreUnknown : Bool = false"
       ],
       "signature": "std.json.decode(text : String, ignoreUnknown : Bool = false) : T or Error",
-      "documentation": ""
+      "documentation": "",
+      "qualified": true
     },
     {
       "module": "std.json",
@@ -18220,7 +18238,8 @@
       "gated": true,
       "parameters": [],
       "signature": "std.json.schema() : JsonSchema[T]",
-      "documentation": ""
+      "documentation": "",
+      "qualified": true
     },
     {
       "module": "std.args",
@@ -18228,7 +18247,8 @@
       "gated": true,
       "parameters": [],
       "signature": "std.args.read() : T or Error with Effects",
-      "documentation": ""
+      "documentation": "",
+      "qualified": true
     },
     {
       "module": "std.args",
@@ -18238,7 +18258,8 @@
         "words : List[String]"
       ],
       "signature": "std.args.decode(words : List[String]) : T or Error",
-      "documentation": ""
+      "documentation": "",
+      "qualified": true
     },
     {
       "module": "std.args",
@@ -18249,7 +18270,8 @@
         "program : String = \"\""
       ],
       "signature": "std.args.help(value : T, program : String = \"\") : String",
-      "documentation": ""
+      "documentation": "",
+      "qualified": true
     },
     {
       "receiver": "String",
@@ -18875,7 +18897,6 @@
     {
       "path": "std.real",
       "names": [
-        "archimedes",
         "boundedMultiples",
         "boundsAbove",
         "complete",

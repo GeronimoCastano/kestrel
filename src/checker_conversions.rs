@@ -243,3 +243,221 @@ impl Checker<'_> {
         Some(result)
     }
 }
+
+/// What to write for a value of another type: the hint, and a fix when one form is right for most
+/// programs. The fix holds the form as its title shows it and the text that replaces the value.
+struct Conversion {
+    hint: String,
+    replacement: Option<(String, String)>,
+}
+
+impl Checker<'_> {
+    /// How `node`, which has the type `found`, becomes a value of the type `expected`.
+    fn conversion(&self, node: &Node, expected: &Type, found: &Type) -> Option<Conversion> {
+        let expected = owned_type(&self.inference.resolve(expected));
+        let found = owned_type(&self.inference.resolve(found));
+        let node = argument_value(node);
+        let written = self.text(node);
+        // A long value keeps its place in the fix, and the hint calls it `value`.
+        let short = written.chars().count() <= 32 && !written.contains('\n');
+        let shown = if short { written } else { "value" };
+        let whole = matches!(
+            node.kind,
+            K::Name
+                | K::Member
+                | K::Call
+                | K::Index
+                | K::List
+                | K::Literal | K::FormatString
+        );
+        // `(a + b).toDouble()`, but `n.toDouble()`.
+        let after = |value: &str, form: &str| {
+            if whole || value == "value" {
+                format!("{value}{form}")
+            } else {
+                format!("({value}){form}")
+            }
+        };
+        let write = |form: &dyn Fn(&str) -> String| Conversion {
+            hint: format!("Write `{}`.", form(shown)),
+            replacement: Some((form(shown), form(written))),
+        };
+        let method = |form: &str| write(&|value| after(value, form));
+        let named = |ty: &Type, name: &str| *ty == Type::named(name);
+        let whole_number = named(&found, "Int") || named(&found, "Nat");
+        let digits = node.kind == K::Literal && whole_number;
+
+        if let Type::Lazy(..) = &found {
+            return (!matches!(expected, Type::Lazy(..) | Type::Function(_))).then(|| Conversion {
+                hint: format!(
+                    "A lazy sequence works out its items when they are read. Write `{}` for a List.",
+                    after(shown, ".toList()")
+                ),
+                replacement: Some((after(shown, ".toList()"), after(written, ".toList()"))),
+            });
+        }
+        if let Type::Union(parts) = &found
+            && parts.iter().any(|part| named(part, "Error"))
+            && !matches!(expected, Type::Union(_))
+        {
+            return Some(Conversion {
+                hint: format!(
+                    "This can be an Error. Write `{}` to pass the error on, or handle both cases with `match`.",
+                    after(shown, "?")
+                ),
+                replacement: Some((after(shown, "?"), after(written, "?"))),
+            });
+        }
+        let option = |ty: &Type| match ty {
+            Type::Named(name, args) if name == "Option" && args.len() == 1 => Some(args[0].clone()),
+            _ => None,
+        };
+        if let (Some(item), None) = (option(&found), option(&expected))
+            && self.inference.clone().unify(&item, &expected)
+        {
+            return Some(Conversion {
+                hint: format!(
+                    "This can be None. Write `{} ?? fallback`, or handle both cases with `match`.",
+                    after(shown, "")
+                ),
+                replacement: None,
+            });
+        }
+        if let (Some(item), None) = (option(&expected), option(&found))
+            && self.inference.clone().unify(&item, &found)
+        {
+            return Some(write(&|value| format!("Some({value})")));
+        }
+        if named(&expected, "double") && digits {
+            return Some(write(&|value| format!("{value}.0")));
+        }
+        if named(&expected, "double") && whole_number {
+            return Some(method(".toDouble()"));
+        }
+        if named(&expected, "Int") && named(&found, "double") {
+            return Some(method(".round().toInt()"));
+        }
+        if named(&expected, "Int") && named(&found, "Nat") {
+            return Some(method(".toInt()"));
+        }
+        if named(&expected, "Int") && named(&found, "String") {
+            return Some(write(&|value| format!("parseInt({value})?")));
+        }
+        if named(&expected, "double") && named(&found, "String") {
+            return Some(write(&|value| format!("parseDouble({value})?")));
+        }
+        if named(&expected, "String") && digits {
+            return Some(write(&|value| format!("\"{value}\"")));
+        }
+        if named(&expected, "String")
+            && (whole_number || named(&found, "double") || named(&found, "Bool"))
+        {
+            return Some(method(".text()"));
+        }
+        if named(&expected, "Bool") && whole_number {
+            return Some(write(&|value| format!("{value} != 0")));
+        }
+        if let (Type::Named(set, items), Type::Named(list, others)) = (&expected, &found)
+            && set == "Set"
+            && matches!(list.as_str(), "List" | "Array")
+            && items == others
+        {
+            return Some(method(".toSet()"));
+        }
+        if let Type::Named(list, items) = &expected
+            && list == "List"
+            && let [item] = items.as_slice()
+        {
+            if let Type::Named(name, args) = &found
+                && matches!(name.as_str(), "Set" | "Array")
+                && *args == [item.clone()]
+            {
+                return Some(method(".toList()"));
+            }
+            if !matches!(item, Type::Variable(_)) && *item == found {
+                return Some(write(&|value| format!("[{value}]")));
+            }
+        }
+        None
+    }
+
+    /// The hint and the quick fix for a value of another type.
+    fn convert_hint(
+        &self,
+        node: &Node,
+        expected: &Type,
+        found: &Type,
+        otherwise: &str,
+    ) -> (String, Vec<crate::actions::Fix>) {
+        match self.conversion(node, expected, found) {
+            Some(Conversion { hint, replacement }) => {
+                let fix = replacement.map(|(shown, text)| crate::actions::Fix {
+                    title: format!("Change to `{shown}`"),
+                    ..crate::actions::rename_fix(argument_value(node), &text)
+                });
+                (hint, fix.into_iter().collect())
+            }
+            None => (otherwise.into(), vec![]),
+        }
+    }
+
+    /// The hint for an operator whose sides differ: one side becomes the type of the other. A
+    /// number next to a double becomes one, and a text next to a number is read as one.
+    fn convert_sides(
+        &self,
+        sides: &[Node],
+        left: &Type,
+        right: &Type,
+        otherwise: &str,
+    ) -> (String, Vec<crate::actions::Fix>) {
+        let (Some(first), Some(last)) = (sides.first(), sides.last()) else {
+            return (otherwise.into(), vec![]);
+        };
+        let rank = |ty: &Type| match owned_type(&self.inference.resolve(ty)) {
+            Type::Named(name, _) if name == "Option" => 3,
+            Type::Named(name, _) if name == "double" => 2,
+            Type::Named(name, _) if matches!(name.as_str(), "Int" | "Nat") => 1,
+            Type::Lazy(..) => -1,
+            _ => 0,
+        };
+        if rank(left) >= rank(right) {
+            self.convert_hint(last, left, right, otherwise)
+        } else {
+            self.convert_hint(first, right, left, otherwise)
+        }
+    }
+
+    /// The hint when a value lacks something that the value inside it, or its items, would have:
+    /// `o + 1` for an Option, or `print(xs.map(f))` for a lazy sequence.
+    fn unwrap_hint(
+        &self,
+        node: &Node,
+        found: &Type,
+        otherwise: &str,
+    ) -> (String, Vec<crate::actions::Fix>) {
+        let inner = match owned_type(&self.inference.resolve(found)) {
+            Type::Named(name, args) if name == "Option" && args.len() == 1 => args[0].clone(),
+            Type::Lazy(item, _) => Type::applied("List", vec![(*item).clone()]),
+            // Any type without an Error in it gives the same hint.
+            Type::Union(_) => Type::named("Bool"),
+            _ => return (otherwise.into(), vec![]),
+        };
+        self.convert_hint(node, &inner, found, otherwise)
+    }
+}
+
+/// The value of an argument or of a group in parentheses.
+fn argument_value(node: &Node) -> &Node {
+    match ungroup(node) {
+        argument if argument.kind == K::Argument => ungroup(&argument.children[0]),
+        value => value,
+    }
+}
+
+/// The type of a value without the borrows around it.
+fn owned_type(ty: &Type) -> Type {
+    match ty {
+        Type::Borrow(inner) | Type::StoredView(inner) => owned_type(inner),
+        other => other.clone(),
+    }
+}

@@ -632,3 +632,56 @@ fn an_answer_outlives_the_value_it_was_read_from() {
          [2, 3]\n2\n3\nSome(4)\n"
     );
 }
+
+#[test]
+fn a_list_becomes_a_set_or_a_map() {
+    assert_eq!(
+        printed_by_file(
+            r#"
+print([3, 1, 3].toSet().length())
+print((0..5).toSet().contains(4))
+print([1, 2, 3].map(x => x % 2).toSet().length())
+print(Array(3, "a").toSet().length())
+let ages := ["Ada", "Bo"].zip([36, 41]).toMap()
+print(ages.get("Bo"))
+print(ages.entries().toMap() == ages)
+print([("a", 1), ("a", 2)].toMap().get("a"))
+let empty : Map[String, Int] = [].toMap()
+print(empty.length())
+"#
+        ),
+        "2\ntrue\n2\n1\nSome(41)\ntrue\nSome(2)\n0\n"
+    );
+}
+
+#[test]
+fn an_escape_names_any_character() {
+    assert_eq!(
+        stdout(
+            r#"
+print("caf\u{e9} \u{1F600} \u{41}\u03bb")
+let n := 3
+print(f"\u{2713} {n} \u{1f44d}")
+print("\u{1F600}" == "\ud83d\ude00")
+print("""
+    \u{41}{n}
+    """)
+"#
+        ),
+        "café 😀 Aλ\n✓ 3 👍\ntrue\nA{n}\n"
+    );
+    for text in [
+        "\\u{}",
+        "\\u{110000}",
+        "\\u{d800}",
+        "\\u{12",
+        "\\u{0000041}",
+    ] {
+        let module = check_source("test.kes", format!("print(\"{text}\")\n"));
+        assert_eq!(module.checked.diagnostics.len(), 1, "{text}");
+        assert_eq!(
+            module.checked.diagnostics[0].code, "E_STRING_ESCAPE",
+            "{text}"
+        );
+    }
+}

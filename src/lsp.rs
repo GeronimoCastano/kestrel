@@ -2774,7 +2774,7 @@ fn module_path_items(source: &SourceFile, typed: Span) -> Vec<Value> {
 
 /// The exported names of a standard module, filtered by the prefix before the
 /// cursor. Inside a selective import the items replace the partial name; after
-/// a module path they insert themselves in braces, as `import std.json.{encode}`.
+/// a module path they insert themselves in braces, as `import std.json.{parse}`.
 fn imported_name_items(
     source: &SourceFile,
     module: &str,

@@ -85,9 +85,14 @@ for (const type of TYPES.sort()) {
 const output = { module: 'builtins', modules, functions, constructors, statics, methods, fields };
 const rows = Object.entries(members).map(([type, list]) =>
   `${JSON.stringify(type)}: [\n${list.map(entry => `  ${JSON.stringify(entry)}`).join(',\n')}\n]`);
+// The compiler says which module to import for a name that a file uses without it.
+// The names of `std.core` are in scope everywhere.
+const exported = modules.filter(module => module.path !== 'std.core').map(module =>
+  `${JSON.stringify(module.path)}: ${JSON.stringify([...new Set(standardModules.importable(module.path))].sort())}`);
 const files = [
   ['editors/jupyter/kestrel_kernel/builtins_metadata.json', `${JSON.stringify(output, null, 2)}\n`],
-  ['src/builtin_members.json', `{\n${rows.join(',\n')}\n}\n`]
+  ['src/builtin_members.json', `{\n${rows.join(',\n')}\n}\n`],
+  ['src/module_names.json', `{\n${exported.join(',\n')}\n}\n`]
 ];
 for (const [name, text] of files) {
   const target = path.join(root, name);

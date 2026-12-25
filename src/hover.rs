@@ -511,6 +511,15 @@ fn instance_members(checked: &Checked, source: &SourceFile, class: &str) -> Vec<
 /// declares: each has its name, its signature and one line about it.
 /// `tools/export_builtins_metadata.js` writes the table.
 pub(crate) fn builtin_members(class: &str) -> &'static [[String; 3]] {
+    builtin_table().get(class).map_or(&[], Vec::as_slice)
+}
+
+/// The names of those types.
+pub(crate) fn builtin_types<'a>() -> impl Iterator<Item = &'a str> {
+    builtin_table().keys().map(String::as_str)
+}
+
+fn builtin_table() -> &'static BTreeMap<String, Vec<[String; 3]>> {
     static TABLE: LazyLock<BTreeMap<String, Vec<[String; 3]>>> = LazyLock::new(|| {
         let table: serde_json::Value =
             serde_json::from_str(include_str!("builtin_members.json")).expect("the table is JSON");
@@ -531,7 +540,7 @@ pub(crate) fn builtin_members(class: &str) -> &'static [[String; 3]] {
             .map(|(class, list)| (class.clone(), rows(list)))
             .collect()
     });
-    TABLE.get(class).map_or(&[], Vec::as_slice)
+    &TABLE
 }
 
 /// Whether another file declares `name` and keeps it from this one. In its own file a

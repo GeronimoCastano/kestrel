@@ -28,11 +28,21 @@ const modules = [
   { path: 'std.test', names: ['assertEq'] }
 ];
 
-for (const generated of require('./library_metadata.json').modules) {
+// A module written in Kestrel exports what its source declares. The tables above hold the names
+// that the compiler adds itself to `std.core` and `std.test`.
+const library = require('./library_metadata.json');
+for (const generated of library.modules) {
   const existing = modules.find(module => module.path === generated.path);
-  if (existing) existing.names = [...new Set([...existing.names, ...generated.names])];
+  if (existing && ['std.core', 'std.test'].includes(existing.path)) {
+    existing.names = [...new Set([...existing.names, ...generated.names])];
+  } else if (existing) existing.names = generated.names;
   else modules.push(generated);
 }
+
+// Functions such as `json.decode`, which a program calls through the module only.
+const qualified = new Set(library.entries
+  .filter(entry => entry.qualified)
+  .map(entry => `${entry.module}.${entry.name}`));
 
 const byPath = new Map(modules.map(module => [module.path, module]));
 
@@ -40,4 +50,9 @@ function names(path) {
   return byPath.get(path)?.names || [];
 }
 
-module.exports = { modules, names };
+// The names that `import std.json.{...}` can take.
+function importable(path) {
+  return names(path).filter(name => !qualified.has(`${path}.${name}`));
+}
+
+module.exports = { modules, names, importable };

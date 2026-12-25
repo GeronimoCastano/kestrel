@@ -275,8 +275,25 @@ pub(crate) fn validate_block(
 }
 
 fn error(offset: usize, start: usize, end: usize, message: &str) -> Diagnostic {
-    Diagnostic::new("E_STRING_ESCAPE", message, Span::new(offset + start, offset + end))
-        .with_hint("Use JSON escapes such as \\n, \\t, \\\" or \\u03bb; Unicode surrogate pairs must be complete.")
+    Diagnostic::new(
+        "E_STRING_ESCAPE",
+        message,
+        Span::new(offset + start, offset + end),
+    )
+    .with_hint("Use \\n, \\t, \\\", \\\\, \\u03bb or \\u{1F600}.")
+}
+
+/// The index after the escape whose backslash stands at `at`. The braces of `\u{1F600}` belong to the
+/// escape, so a formatted text finds no value in them.
+pub(crate) fn escape_end(text: &str, at: usize) -> usize {
+    let rest = &text[at + 1..];
+    if let Some(digits) = rest.strip_prefix("u{") {
+        let count = digits.bytes().take_while(u8::is_ascii_hexdigit).count();
+        if digits.as_bytes().get(count) == Some(&b'}') {
+            return at + 3 + count + 1;
+        }
+    }
+    at + 1 + rest.chars().next().map_or(0, char::len_utf8)
 }
 
 fn hex(text: &str, offset: usize, start: usize) -> Result<u32, Diagnostic> {
@@ -291,7 +308,7 @@ fn hex(text: &str, offset: usize, start: usize) -> Result<u32, Diagnostic> {
             offset,
             start.saturating_sub(2),
             boundary,
-            "A Unicode escape needs exactly four hexadecimal digits.",
+            "A Unicode escape needs four hexadecimal digits, or a number in braces.",
         ));
     }
     Ok(digits.iter().fold(0, |n, digit| {
@@ -330,6 +347,27 @@ fn scan(
                 b'n' => '\n',
                 b'r' => '\r',
                 b't' => '\t',
+                b'u' if bytes.get(i) == Some(&b'{') => {
+                    let close = escape_end(text, start);
+                    let digits = text.get(i + 1..close - 1).unwrap_or("");
+                    let scalar = u32::from_str_radix(digits, 16)
+                        .ok()
+                        .and_then(char::from_u32);
+                    let Some(scalar) = scalar.filter(|_| digits.len() <= 6) else {
+                        let shown = bytes[i..]
+                            .iter()
+                            .position(|byte| matches!(byte, b'}' | b'"' | b'\n'));
+                        let end = shown.map_or(text.len(), |length| i + length);
+                        return Err(error(
+                            offset,
+                            start,
+                            end,
+                            "The braces hold the number of a Unicode character, from 0 to 10FFFF.",
+                        ));
+                    };
+                    i = close;
+                    scalar
+                }
                 b'u' => {
                     let first = hex(text, offset, i)?;
                     i += 4;
@@ -418,10 +456,7 @@ fn validate_formatted_in(
     let bytes = text.as_bytes();
     while i < end {
         if bytes[i] == b'\\' {
-            i += 1;
-            if i < end {
-                i += text[i..end].chars().next().unwrap().len_utf8();
-            }
+            i = escape_end(text, i).min(end);
         } else if matches!(bytes[i], b'{' | b'}') && bytes.get(i + 1) == Some(&bytes[i]) {
             i += 2;
         } else if bytes[i] == b'{' {

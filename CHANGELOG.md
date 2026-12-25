@@ -58,6 +58,15 @@ bumps the minor number.
 - `http.post(url, Form(fields, files))` uploads files, and `q.file("photo")` reads them on the
   server. A request body can be `Bytes`.
 - `Bytes` has `index`.
+- `xs.toSet()` gives the different items of a List, an Array, a range or a lazy sequence as a Set, and
+  `pairs.toMap()` makes a Map from pairs, as in `names.zip(ages).toMap()`.
+- `"\u{1F600}"` writes any character by its number. `\u03bb` still works.
+- An error says what to write. A type error names the conversion, such as `n.toDouble()`, `Some(n)` or
+  `load()?`; a misspelled name suggests the nearest one; a library name says which module to import; and a
+  form from Python, JavaScript, Kotlin, Swift or Rust names the Kestrel form. An editor offers most of these
+  as a quick fix.
+- `xs[-1]` with a written negative number is an error, `E_INDEX_NEGATIVE`. It always stopped the program.
+- After `import std.kesnet.{`, the editor no longer offers names that cannot be imported.
 - `fs.rename` replaces an existing file on Windows too.
 - On Windows, a server that stops in the middle of a reply without a length gives a timeout
   Error. Before, `std.http` returned the part that had arrived as the whole reply.

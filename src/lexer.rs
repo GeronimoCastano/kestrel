@@ -274,12 +274,36 @@ pub(crate) fn lex_range(text: &str, start: usize, end: usize) -> Lexed {
                 TokenKind::Symbol
             }
             _ => {
-                i += ch.len_utf8();
-                diagnostics.push(Diagnostic::new(
+                let line = &text[i..end];
+                let line = &line[..line.find('\n').unwrap_or(line.len())];
+                let quoted = |quote: char| line[1..].find(quote).map(|close| &line[1..close + 1]);
+                let hint = match ch {
+                    // One error for the whole text, and not one for each of its words.
+                    '\'' | '`' if quoted(ch).is_some() => {
+                        let inner = quoted(ch).unwrap_or_default();
+                        i += inner.len() + 2;
+                        let formatted = if inner.contains("${") { "f" } else { "" };
+                        let inner = inner.replace("${", "{").replace('"', "\\\"");
+                        Some(format!(
+                            "Write text in double quotes: `{formatted}\"{inner}\"`."
+                        ))
+                    }
+                    '#' => {
+                        i += line.trim_end().len();
+                        Some("A comment starts with `//`.".into())
+                    }
+                    _ => {
+                        i += ch.len_utf8();
+                        None
+                    }
+                };
+                let mut diagnostic = Diagnostic::new(
                     "E_CHARACTER",
                     format!("Unexpected character {ch:?}."),
                     Span::new(start, i),
-                ));
+                );
+                diagnostic.hint = hint;
+                diagnostics.push(diagnostic);
                 TokenKind::Invalid
             }
         };
@@ -399,12 +423,7 @@ pub(crate) fn string_end(
     let mut i = quote + 1;
     while i < end {
         match bytes[i] {
-            b'\\' => {
-                i += 1;
-                if i < end {
-                    i += text[i..end].chars().next().unwrap().len_utf8();
-                }
-            }
+            b'\\' => i = crate::strings::escape_end(text, i).min(end),
             b'"' => return (i + 1, true),
             b'\n' | b'\r' => return (i, false),
             b'{' if formatted => {
@@ -464,12 +483,7 @@ pub(crate) fn block_end(
     let mut i = content;
     while i < end {
         match bytes[i] {
-            b'\\' => {
-                i += 1;
-                if i < end {
-                    i += text[i..end].chars().next().unwrap().len_utf8();
-                }
-            }
+            b'\\' => i = crate::strings::escape_end(text, i).min(end),
             b'"' if text[i..end].starts_with("\"\"\"") => return (i + 3, true),
             b'{' if formatted => {
                 if i + 1 < end && bytes[i + 1] == b'{' {

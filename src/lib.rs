@@ -7,6 +7,7 @@ pub mod describe;
 pub mod diagnostic;
 pub mod doc;
 pub mod doctor;
+mod familiar;
 pub mod formatter;
 pub mod game;
 pub mod hot;

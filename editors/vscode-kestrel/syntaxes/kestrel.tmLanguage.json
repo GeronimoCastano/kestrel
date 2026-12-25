@@ -217,7 +217,7 @@
           "patterns": [
             {
               "name": "constant.character.escape.kestrel",
-              "match": "\\\\."
+              "match": "\\\\(u\\{[0-9A-Fa-f]*\\}|.)"
             }
           ]
         },
@@ -238,7 +238,7 @@
           "patterns": [
             {
               "name": "constant.character.escape.kestrel",
-              "match": "\\\\."
+              "match": "\\\\(u\\{[0-9A-Fa-f]*\\}|.)"
             }
           ]
         }
@@ -248,7 +248,7 @@
       "patterns": [
         {
           "name": "constant.character.escape.kestrel",
-          "match": "\\\\."
+          "match": "\\\\(u\\{[0-9A-Fa-f]*\\}|.)"
         },
         {
           "name": "constant.character.escape.kestrel",

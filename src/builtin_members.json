@@ -58,6 +58,8 @@
   ["text","text() : String","The value’s text."],
   ["toArray","toArray() : Array[T]","Collects a traversal into a new mutable Array. The element type must be copyable."],
   ["toList","toList() : List[T]","Collects a traversal into a List."],
+  ["toMap","toMap[K : Equals + Copy, V : Copy]() : Map[K, V]","The pairs as a Map from the first value to the second. For a key that comes twice, the later pair stays."],
+  ["toSet","toSet[T : Equals + Copy]() : Set[T]","The different items, as a Set."],
   ["windows","windows[T](size : Int) : List[List[T]]","Every run of `size` neighbouring items."],
   ["zip","zip(other : Iterable[B]) : List[(T, B)]","Pairs items by position with the other iterable’s items, and stops at the shorter one. Eager, so the items must be copyable."]
 ],
@@ -173,6 +175,8 @@
   ["takeWhile","takeWhile[T](test : T -> Bool) : List[T]","The items before the first one that fails `test`."],
   ["toArray","toArray() : Array[T]","Collects a traversal into a new mutable Array. The element type must be copyable."],
   ["toList","toList() : List[T]","Collects a traversal into a List."],
+  ["toMap","toMap[K : Equals + Copy, V : Copy]() : Map[K, V]","The pairs as a Map from the first value to the second. For a key that comes twice, the later pair stays."],
+  ["toSet","toSet[T : Equals + Copy]() : Set[T]","The different items, as a Set."],
   ["windows","windows[T](size : Int) : List[List[T]]","Every run of `size` neighbouring items."],
   ["zip","zip(other : Iterable[B]) : List[(T, B)]","Pairs items by position with the other iterable’s items, and stops at the shorter one. Eager, so the items must be copyable."]
 ],
@@ -221,6 +225,8 @@
   ["text","text() : String","The value’s text."],
   ["toArray","toArray() : Array[T]","Collects a traversal into a new mutable Array. The element type must be copyable."],
   ["toList","toList() : List[T]","Collects a traversal into a List."],
+  ["toMap","toMap[K : Equals + Copy, V : Copy]() : Map[K, V]","The pairs as a Map from the first value to the second. For a key that comes twice, the later pair stays."],
+  ["toSet","toSet[T : Equals + Copy]() : Set[T]","The different items, as a Set."],
   ["windows","windows[T](size : Int) : List[List[T]]","Every run of `size` neighbouring items."],
   ["zip","zip(other : Iterable[B]) : List[(T, B)]","Pairs items by position with the other iterable’s items, and stops at the shorter one. Eager, so the items must be copyable."]
 ],
@@ -274,6 +280,8 @@
   ["text","text() : String","The value’s text."],
   ["toArray","toArray() : Array[T]","Collects a traversal into a new mutable Array. The element type must be copyable."],
   ["toList","toList() : List[T]","Collects a traversal into a List."],
+  ["toMap","toMap[K : Equals + Copy, V : Copy]() : Map[K, V]","The pairs as a Map from the first value to the second. For a key that comes twice, the later pair stays."],
+  ["toSet","toSet[T : Equals + Copy]() : Set[T]","The different items, as a Set."],
   ["values","values[K, V : Copy]() : List[V]","The values, in the order of iteration."],
   ["windows","windows[T](size : Int) : List[List[T]]","Every run of `size` neighbouring items."],
   ["zip","zip(other : Iterable[B]) : List[(T, B)]","Pairs items by position with the other iterable’s items, and stops at the shorter one. Eager, so the items must be copyable."]
@@ -326,6 +334,8 @@
   ["text","text() : String","The value’s text."],
   ["toArray","toArray() : Array[T]","Collects a traversal into a new mutable Array. The element type must be copyable."],
   ["toList","toList() : List[T]","Collects a traversal into a List."],
+  ["toMap","toMap[K : Equals + Copy, V : Copy]() : Map[K, V]","The pairs as a Map from the first value to the second. For a key that comes twice, the later pair stays."],
+  ["toSet","toSet[T : Equals + Copy]() : Set[T]","The different items, as a Set."],
   ["update","update(key : K, change : (V) -> V) : Bool","Changes the stored value and returns whether the key was present. A number, String or record is replaced by the result of change; an object with var fields reaches change as a mut parameter and changes in place."],
   ["values","values[K, V : Copy]() : List[V]","The values, in the order of iteration."],
   ["windows","windows[T](size : Int) : List[List[T]]","Every run of `size` neighbouring items."],
@@ -379,6 +389,8 @@
   ["text","text() : String","The value’s text."],
   ["toArray","toArray() : Array[T]","Collects a traversal into a new mutable Array. The element type must be copyable."],
   ["toList","toList() : List[T]","Collects a traversal into a List."],
+  ["toMap","toMap[K : Equals + Copy, V : Copy]() : Map[K, V]","The pairs as a Map from the first value to the second. For a key that comes twice, the later pair stays."],
+  ["toSet","toSet[T : Equals + Copy]() : Set[T]","The different items, as a Set."],
   ["windows","windows[T](size : Int) : List[List[T]]","Every run of `size` neighbouring items."],
   ["zip","zip(other : Iterable[B]) : List[(T, B)]","Pairs items by position with the other iterable’s items, and stops at the shorter one. Eager, so the items must be copyable."]
 ],
@@ -457,6 +469,8 @@
   ["text","text() : String","The value’s text."],
   ["toArray","toArray() : Array[T]","Collects a traversal into a new mutable Array. The element type must be copyable."],
   ["toList","toList() : List[T]","Collects a traversal into a List."],
+  ["toMap","toMap[K : Equals + Copy, V : Copy]() : Map[K, V]","The pairs as a Map from the first value to the second. For a key that comes twice, the later pair stays."],
+  ["toSet","toSet[T : Equals + Copy]() : Set[T]","The different items, as a Set."],
   ["union","union[T : Equals + Copy](other : Set[T]) : Set[T]","A new set with the values of both sets."],
   ["windows","windows[T](size : Int) : List[List[T]]","Every run of `size` neighbouring items."],
   ["zip","zip(other : Iterable[B]) : List[(T, B)]","Pairs items by position with the other iterable’s items, and stops at the shorter one. Eager, so the items must be copyable."]
@@ -508,6 +522,8 @@
   ["text","text() : String","The value’s text."],
   ["toArray","toArray() : Array[T]","Collects a traversal into a new mutable Array. The element type must be copyable."],
   ["toList","toList() : List[T]","Collects a traversal into a List."],
+  ["toMap","toMap[K : Equals + Copy, V : Copy]() : Map[K, V]","The pairs as a Map from the first value to the second. For a key that comes twice, the later pair stays."],
+  ["toSet","toSet[T : Equals + Copy]() : Set[T]","The different items, as a Set."],
   ["windows","windows[T](size : Int) : List[List[T]]","Every run of `size` neighbouring items."],
   ["zip","zip(other : Iterable[B]) : List[(T, B)]","Pairs items by position with the other iterable’s items, and stops at the shorter one. Eager, so the items must be copyable."]
 ],

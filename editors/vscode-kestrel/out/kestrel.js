@@ -455,7 +455,9 @@ function stringEnd(text, quote, depth = 0) {
   let i = quote + (block ? 3 : 1);
   while (i < text.length) {
     if (text[i] === '\\' && prefix !== 'r') {
-      i += 2;
+      // The braces of `\u{1F600}` belong to the escape and hold no expression.
+      const braces = /^\\u\{[0-9A-Fa-f]*\}/.exec(text.slice(i, i + 16));
+      i += braces ? braces[0].length : 2;
       continue;
     }
     if (block ? text.startsWith('"""', i) : text[i] === '"') return i + (block ? 3 : 1);

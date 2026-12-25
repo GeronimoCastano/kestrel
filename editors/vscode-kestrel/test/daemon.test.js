@@ -67,7 +67,7 @@ async function main() {
   assert.strictEqual(broken.diagnostics[0].code, 'E_TYPE');
   assert.strictEqual(broken.diagnostics[0].line, 1);
   assert.strictEqual(broken.diagnostics[0].column, 18);
-  assert(broken.diagnostics[0].hint.includes('expected type'));
+  assert(broken.diagnostics[0].hint.includes('Write `"1"`'));
 
   // Live goals come from the same warm process and the same proof kernel.
   const proof = 'function add(a : Nat, b : Nat) : Nat = match a {\n    Zero => b,\n    Succ(k) => Succ(add(k, b)),\n}\ntheorem addZeroR(n : Nat) : add(n, Zero) = n by {\n    induction n {\n        Zero => { rfl }\n        Succ(k) ih => { simp [ih] }\n    }\n}\n';
