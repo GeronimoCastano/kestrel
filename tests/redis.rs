@@ -44,35 +44,58 @@ fn server(tls: bool) -> Option<Server> {
         eprintln!("skipped: redis-server is not installed");
         return None;
     }
-    let port = free_port();
-    let mut command = Command::new("redis-server");
-    command
-        .current_dir(&folder)
-        .args(["--save", "", "--bind", "127.0.0.1"]);
-    command.args(["--requirepass", "p@ss word"]);
     if tls {
         certificate(&folder, "localhost", "good");
         certificate(&folder, "other.test", "other");
+    }
+    // Another program can take the port before Redis does. That server ends at once, so try a new port.
+    for _ in 0..5 {
+        let port = free_port();
+        if let Some(child) = start(&folder, port, tls) {
+            return Some(Server {
+                child,
+                port,
+                folder,
+                _files: files,
+            });
+        }
+    }
+    panic!("redis-server did not start");
+}
+
+/// Starts Redis and waits until its own log says that it is ready. A connection would not prove that: it
+/// can reach the server of another test on the same port.
+fn start(folder: &Path, port: u16, tls: bool) -> Option<Child> {
+    let log = folder.join(format!("redis-{port}.log"));
+    let mut command = Command::new("redis-server");
+    command
+        .current_dir(folder)
+        .args(["--save", "", "--bind", "127.0.0.1"])
+        .arg("--logfile")
+        .arg(&log);
+    command.args(["--requirepass", "p@ss word"]);
+    if tls {
         command.args(["--port", "0", "--tls-port", &port.to_string()]);
         command.args(["--tls-cert-file", "good.pem", "--tls-key-file", "good.key"]);
         command.args(["--tls-auth-clients", "no"]);
     } else {
         command.args(["--port", &port.to_string()]);
     }
-    let child = command.stdout(Stdio::null()).spawn().unwrap();
-    let server = Server {
-        child,
-        port,
-        folder,
-        _files: files,
-    };
-    for _ in 0..200 {
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return Some(server);
+    let mut child = command.stdout(Stdio::null()).spawn().unwrap();
+    for _ in 0..400 {
+        let said = std::fs::read_to_string(&log).unwrap_or_default();
+        if said.contains("eady to accept connections") {
+            return Some(child);
+        }
+        if child.try_wait().unwrap().is_some() {
+            eprintln!("redis-server ended on port {port}: {said}");
+            return None;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    panic!("redis-server did not start on port {port}");
+    let _ = child.kill();
+    let _ = child.wait();
+    None
 }
 
 /// A certificate that signs itself, for one host name.
@@ -305,25 +328,30 @@ match redis.connect("rediss://:p%40ss%20word@{host}:PORT") {{
 
 /// Starts the chat server of docs/std/redis.md, built once, on a port of its own.
 fn chat(program: &Path, server: &Server) -> (Child, u16) {
-    let port = free_port();
-    let mut child = Command::new(program)
-        .env("PORT", port.to_string())
-        .env(
-            "REDIS_URL",
-            format!("redis://:p%40ss%20word@127.0.0.1:{}", server.port),
-        )
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    for _ in 0..200 {
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return (child, port);
+    let address = format!("redis://:p%40ss%20word@127.0.0.1:{}", server.port);
+    // A server whose port is taken ends at once.
+    for _ in 0..5 {
+        let port = free_port();
+        let mut child = Command::new(program)
+            .env("PORT", port.to_string())
+            .env("REDIS_URL", &address)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        for _ in 0..400 {
+            let answers = TcpStream::connect(("127.0.0.1", port)).is_ok();
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            if answers {
+                return (child, port);
+            }
+            std::thread::sleep(Duration::from_millis(25));
         }
-        std::thread::sleep(Duration::from_millis(25));
+        let _ = child.kill();
+        let _ = child.wait();
     }
-    let _ = child.kill();
-    let _ = child.wait();
-    panic!("the chat server did not start on port {port}");
+    panic!("the chat server did not start");
 }
 
 #[test]
