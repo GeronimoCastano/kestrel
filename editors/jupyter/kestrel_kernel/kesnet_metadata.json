@@ -145,6 +145,8 @@
     "Embedding",
     "numEmbeddings",
     "embeddingDim",
+    "causalMask",
+    "paddingMask",
     "MultiheadAttention",
     "query",
     "key",
@@ -154,6 +156,8 @@
     "heads",
     "headDim",
     "useBias",
+    "causal",
+    "attend",
     "TransformerEncoderLayer",
     "attention",
     "norm1",
@@ -295,7 +299,7 @@
         "parameters": [
           "parameter : Variable"
         ],
-        "documentation": "Member of Module."
+        "documentation": "Registers one trainable value. Registering the same Variable twice is harmless for gradients but makes an optimizer visit it twice; register each parameter once."
       },
       {
         "name": "parameters",
@@ -367,7 +371,7 @@
         "receiver": "Module",
         "signature": "Module.summary() : String",
         "parameters": [],
-        "documentation": "Member of Module."
+        "documentation": "Names and shapes, one line per registered parameter. It is intentionally simple: Kestrel has no reflection over subclass fields."
       }
     ],
     "Identity": [
@@ -793,6 +797,19 @@
           "x : Variable"
         ],
         "documentation": "Member of MultiheadAttention."
+      },
+      {
+        "name": "attend",
+        "module": "std.kesnet",
+        "gated": true,
+        "named": true,
+        "receiver": "MultiheadAttention",
+        "signature": "MultiheadAttention.attend(x : Variable, mask : Option[Variable] = None) : Variable",
+        "parameters": [
+          "x : Variable",
+          "mask : Option[Variable] = None"
+        ],
+        "documentation": "`forward` with a mask that is added to the scores: 0 where a step may look, minus infinity where it may not. It broadcasts to `(batch, heads, steps, steps)`."
       }
     ],
     "TransformerEncoderLayer": [
@@ -807,6 +824,19 @@
           "x : Variable"
         ],
         "documentation": "Member of TransformerEncoderLayer."
+      },
+      {
+        "name": "attend",
+        "module": "std.kesnet",
+        "gated": true,
+        "named": true,
+        "receiver": "TransformerEncoderLayer",
+        "signature": "TransformerEncoderLayer.attend(x : Variable, mask : Option[Variable] = None) : Variable",
+        "parameters": [
+          "x : Variable",
+          "mask : Option[Variable] = None"
+        ],
+        "documentation": "`forward` with a mask for the attention."
       }
     ],
     "TransformerEncoder": [
@@ -1036,7 +1066,7 @@
         "receiver": "Optimizer",
         "signature": "Optimizer.stateArrays() : List[Variable]",
         "parameters": [],
-        "documentation": "Member of Optimizer."
+        "documentation": "The per-parameter buffers that a checkpoint has to carry, in a stable order. An optimizer without state returns an empty list."
       },
       {
         "name": "restoreState",
@@ -1048,7 +1078,7 @@
         "parameters": [
           "sources : List[Variable]"
         ],
-        "documentation": "Member of Optimizer."
+        "documentation": "Copies buffers written by `stateArrays` back into this optimizer. The caller passes the same list, in the same order, that `stateArrays` returned when the checkpoint was saved."
       }
     ],
     "SGD": [
@@ -1300,7 +1330,7 @@
         "parameters": [
           "optimizer : Optimizer"
         ],
-        "documentation": "Member of Scheduler."
+        "documentation": "The rate the optimizer holds now."
       },
       {
         "name": "steps",
@@ -1310,7 +1340,7 @@
         "receiver": "Scheduler",
         "signature": "Scheduler.steps() : Int",
         "parameters": [],
-        "documentation": "Member of Scheduler."
+        "documentation": "How many times `step` has run."
       },
       {
         "name": "step",
@@ -1419,7 +1449,7 @@
         "parameters": [
           "metric : double"
         ],
-        "documentation": "Member of EarlyStopping."
+        "documentation": "Records one metric value and reports whether training should stop. The first call always starts the run; an improvement of at least `minDelta` clears the counter."
       },
       {
         "name": "best",
@@ -1464,7 +1494,7 @@
           "input : Variable",
           "target : Variable"
         ],
-        "documentation": "Member of Trainer."
+        "documentation": "One forward pass, loss, backward pass and optimizer update. Returns the scalar loss of the batch and records it in `history`."
       },
       {
         "name": "epoch",
@@ -1476,7 +1506,7 @@
         "parameters": [
           "pairs : List[(Variable, Variable)]"
         ],
-        "documentation": "Member of Trainer."
+        "documentation": "Runs every pair through `batch` and returns the mean batch loss."
       },
       {
         "name": "history",
@@ -3194,7 +3224,7 @@
         "named": true,
         "signature": "Module() : Module",
         "parameters": [],
-        "documentation": "Constructs a Module."
+        "documentation": "The base class for models and layers. Parameters are registered explicitly (Kestrel has no field reflection): call `addParameter` in the constructor."
       }
     ],
     "Identity": [
@@ -3379,7 +3409,7 @@
         "parameters": [
           "layers : List[Box[dyn Network]]"
         ],
-        "documentation": "Constructs a ModuleList."
+        "documentation": "A homogeneous list of layers. Use `Sequential` for a run; this type is for code that needs to apply or inspect layers explicitly."
       }
     ],
     "MSELoss": [
@@ -3743,7 +3773,7 @@
           "epsilon : double = 0.00001",
           "affine : Bool = true"
         ],
-        "documentation": "Constructs a GroupNorm."
+        "documentation": "Group normalization: each sample's channels are split into equal groups and every group is normalized over its channels and spatial positions."
       }
     ],
     "Embedding": [
@@ -3760,19 +3790,47 @@
         "documentation": "Constructs a Embedding."
       }
     ],
+    "causalMask": [
+      {
+        "name": "causalMask",
+        "module": "std.kesnet",
+        "gated": true,
+        "named": true,
+        "signature": "causalMask(steps : Int) : Variable",
+        "parameters": [
+          "steps : Int"
+        ],
+        "documentation": "A mask for `attend` in which every step sees itself and the steps before it, shaped `(steps, steps)`."
+      }
+    ],
+    "paddingMask": [
+      {
+        "name": "paddingMask",
+        "module": "std.kesnet",
+        "gated": true,
+        "named": true,
+        "signature": "paddingMask(lengths : List[Int], steps : Int) : Variable",
+        "parameters": [
+          "lengths : List[Int]",
+          "steps : Int"
+        ],
+        "documentation": "A mask for `attend` that hides the filler behind the end of each sequence, shaped `(batch, 1, 1, steps)`. `lengths` holds the real length of every sequence, at least 1."
+      }
+    ],
     "MultiheadAttention": [
       {
         "name": "MultiheadAttention",
         "module": "std.kesnet",
         "gated": true,
         "named": true,
-        "signature": "MultiheadAttention(embedDim : Int, heads : Int, bias : Bool = true) : MultiheadAttention",
+        "signature": "MultiheadAttention(embedDim : Int, heads : Int, bias : Bool = true, causal : Bool = false) : MultiheadAttention",
         "parameters": [
           "embedDim : Int",
           "heads : Int",
-          "bias : Bool = true"
+          "bias : Bool = true",
+          "causal : Bool = false"
         ],
-        "documentation": "Constructs a MultiheadAttention."
+        "documentation": "Self-attention over `(batch, steps, features)`. With `causal = true` no step sees a later one, as a model that predicts the next word needs."
       }
     ],
     "TransformerEncoderLayer": [
@@ -3781,12 +3839,13 @@
         "module": "std.kesnet",
         "gated": true,
         "named": true,
-        "signature": "TransformerEncoderLayer(embedDim : Int, heads : Int, feedforwardDim : Int = 0, dropout : double = 0.1) : TransformerEncoderLayer",
+        "signature": "TransformerEncoderLayer(embedDim : Int, heads : Int, feedforwardDim : Int = 0, dropout : double = 0.1, causal : Bool = false) : TransformerEncoderLayer",
         "parameters": [
           "embedDim : Int",
           "heads : Int",
           "feedforwardDim : Int = 0",
-          "dropout : double = 0.1"
+          "dropout : double = 0.1",
+          "causal : Bool = false"
         ],
         "documentation": "Constructs a TransformerEncoderLayer."
       }
@@ -3816,7 +3875,7 @@
           "hiddenSize : Int",
           "bias : Bool = true"
         ],
-        "documentation": "Constructs a LSTMCell."
+        "documentation": "One LSTM step. Four input projections and four hidden projections are kept separate so no gate slicing is needed; the arithmetic is the standard LSTM."
       }
     ],
     "LSTM": [
@@ -3846,7 +3905,7 @@
           "hiddenSize : Int",
           "bias : Bool = true"
         ],
-        "documentation": "Constructs a GRUCell."
+        "documentation": "One GRU step with reset and update gates."
       }
     ],
     "GRU": [
@@ -3861,7 +3920,7 @@
           "hiddenSize : Int",
           "bias : Bool = true"
         ],
-        "documentation": "Constructs a GRU."
+        "documentation": "A one-layer GRU over a `(steps, batch, features)` sequence."
       }
     ],
     "RNNCell": [
@@ -3876,7 +3935,7 @@
           "hiddenSize : Int",
           "bias : Bool = true"
         ],
-        "documentation": "Constructs a RNNCell."
+        "documentation": "A simple tanh RNN cell."
       }
     ],
     "RNN": [
@@ -3891,7 +3950,7 @@
           "hiddenSize : Int",
           "bias : Bool = true"
         ],
-        "documentation": "Constructs a RNN."
+        "documentation": "A one-layer tanh RNN over a `(steps, batch, features)` sequence."
       }
     ],
     "cat": [
@@ -3905,7 +3964,7 @@
           "values : List[Variable]",
           "axis : Int"
         ],
-        "documentation": "Free function from std.kesnet."
+        "documentation": "Concatenates a nonempty list of Variables along an existing axis."
       }
     ],
     "stack": [
@@ -3919,7 +3978,7 @@
           "values : List[Variable]",
           "axis : Int"
         ],
-        "documentation": "Free function from std.kesnet."
+        "documentation": "Stacks a nonempty list of equal-shaped Variables along a new axis."
       }
     ],
     "saveParameters": [
@@ -3933,7 +3992,7 @@
           "module : Module",
           "path : String"
         ],
-        "documentation": "Free function from std.kesnet."
+        "documentation": "Writes every parameter in `Module.parameters()` order to `path.0`, `path.1`, and so on. Loading must use the same model and the same order."
       }
     ],
     "loadParameters": [
@@ -3947,7 +4006,7 @@
           "module : Module",
           "path : String"
         ],
-        "documentation": "Free function from std.kesnet."
+        "documentation": "Copies parameter values from files written by `saveParameters`."
       }
     ],
     "accuracy": [
@@ -3961,7 +4020,7 @@
           "logits : Variable",
           "targets : Variable"
         ],
-        "documentation": "Free function from std.kesnet."
+        "documentation": "Fraction of rows whose highest logit matches the integer target. `logits` is `(rows, classes)` and `targets` is `(rows,)` or `(rows, 1)`."
       }
     ],
     "meanAbsoluteError": [
@@ -3975,7 +4034,7 @@
           "prediction : Variable",
           "target : Variable"
         ],
-        "documentation": "Free function from std.kesnet."
+        "documentation": "Mean absolute error, convenient for regression reports."
       }
     ],
     "meanSquaredError": [
@@ -4072,7 +4131,7 @@
           "outputs : Int",
           "move activation : Box[dyn Network] = box(ReLU())"
         ],
-        "documentation": "Constructs a MLP."
+        "documentation": "A compact model with one hidden layer and a linear output. Useful for quick experiments; write a class when the model needs a custom forward pass."
       }
     ],
     "Optimizer": [
@@ -4086,7 +4145,7 @@
           "parameters : List[Variable]",
           "learningRate : double = 0.01"
         ],
-        "documentation": "Constructs a Optimizer."
+        "documentation": "Shared optimizer surface. Subclasses write `step`."
       }
     ],
     "SGD": [
@@ -4103,7 +4162,7 @@
           "weightDecay : double = 0.0",
           "nesterov : Bool = false"
         ],
-        "documentation": "Constructs a SGD."
+        "documentation": "Stochastic gradient descent with optional momentum, Nesterov momentum and L2 weight decay."
       }
     ],
     "Adam": [
@@ -4121,7 +4180,7 @@
           "epsilon : double = 0.00000001",
           "weightDecay : double = 0.0"
         ],
-        "documentation": "Constructs a Adam."
+        "documentation": "Adam with bias-corrected first and second moments."
       }
     ],
     "AdamW": [
@@ -4139,7 +4198,7 @@
           "epsilon : double = 0.00000001",
           "weightDecay : double = 0.01"
         ],
-        "documentation": "Constructs a AdamW."
+        "documentation": "AdamW: Adam's moments with decoupled weight decay."
       }
     ],
     "RMSprop": [
@@ -4157,7 +4216,7 @@
           "weightDecay : double = 0.0",
           "momentum : double = 0.0"
         ],
-        "documentation": "Constructs a RMSprop."
+        "documentation": "RMSprop: a leaky average of squared gradients."
       }
     ],
     "Adagrad": [
@@ -4173,7 +4232,7 @@
           "epsilon : double = 0.00000001",
           "weightDecay : double = 0.0"
         ],
-        "documentation": "Constructs a Adagrad."
+        "documentation": "Adagrad: accumulated squared gradients, one per parameter."
       }
     ],
     "Adadelta": [
@@ -4190,7 +4249,7 @@
           "epsilon : double = 0.000001",
           "weightDecay : double = 0.0"
         ],
-        "documentation": "Constructs a Adadelta."
+        "documentation": "Adadelta: a window of accumulated gradients and updates."
       }
     ],
     "Adamax": [
@@ -4208,7 +4267,7 @@
           "epsilon : double = 0.00000001",
           "weightDecay : double = 0.0"
         ],
-        "documentation": "Constructs a Adamax."
+        "documentation": "Adamax: Adam with an infinite norm for the second moment."
       }
     ],
     "Scheduler": [
@@ -4219,7 +4278,7 @@
         "named": true,
         "signature": "Scheduler() : Scheduler",
         "parameters": [],
-        "documentation": "Constructs a Scheduler."
+        "documentation": "The shared surface of the fixed-step schedules. A schedule counts its own steps; `step` receives the optimizer, advances the schedule and writes the new rate into it. Passing the optimizer keeps one schedule usable with a `Trainer`, which already owns its optimizer."
       }
     ],
     "StepLR": [
@@ -4233,7 +4292,7 @@
           "stepSize : Int",
           "gamma : double = 0.1"
         ],
-        "documentation": "Constructs a StepLR."
+        "documentation": "StepLR multiplies the current rate by `gamma` every `stepSize` steps. Step 1 keeps the initial rate; step `stepSize` applies the first factor."
       }
     ],
     "MultiStepLR": [
@@ -4247,7 +4306,7 @@
           "milestones : List[Int]",
           "gamma : double = 0.1"
         ],
-        "documentation": "Constructs a MultiStepLR."
+        "documentation": "MultiStepLR multiplies the current rate by `gamma` once after each milestone has passed."
       }
     ],
     "ExponentialLR": [
@@ -4260,7 +4319,7 @@
         "parameters": [
           "gamma : double"
         ],
-        "documentation": "Constructs a ExponentialLR."
+        "documentation": "ExponentialLR multiplies the current rate by `gamma` on every step."
       }
     ],
     "CosineAnnealingLR": [
@@ -4275,7 +4334,7 @@
           "initial : double",
           "minimum : double = 0.0"
         ],
-        "documentation": "Constructs a CosineAnnealingLR."
+        "documentation": "CosineAnnealingLR follows a half cosine from `initial` to `minimum` over `totalSteps` steps, and stays at `minimum` after the last step."
       }
     ],
     "ReduceLROnPlateau": [
@@ -4290,7 +4349,7 @@
           "patience : Int = 10",
           "minimum : double = 0.000001"
         ],
-        "documentation": "Constructs a ReduceLROnPlateau."
+        "documentation": "ReduceLROnPlateau lowers the rate when a metric stops improving. It is driven by `step(optimizer, metric)` rather than by a fixed schedule."
       }
     ],
     "warmupRate": [
@@ -4305,7 +4364,7 @@
           "step : Int",
           "warmupSteps : Int"
         ],
-        "documentation": "Free function from std.kesnet.optim."
+        "documentation": "A linear warmup followed by a constant rate; return this from `warmupRate` and assign it to an optimizer."
       }
     ],
     "clipGradNorm": [
@@ -4319,7 +4378,7 @@
           "parameters : List[Variable]",
           "maxNorm : double"
         ],
-        "documentation": "Free function from std.kesnet.optim."
+        "documentation": "Scales every gradient down so the global L2 norm is at most `maxNorm`, and returns the norm measured before clipping. A non-positive `maxNorm` leaves the gradients alone."
       }
     ],
     "clipGradValue": [
@@ -4333,7 +4392,7 @@
           "parameters : List[Variable]",
           "maxValue : double"
         ],
-        "documentation": "Free function from std.kesnet.optim."
+        "documentation": "Clamps every gradient element into `[-maxValue, maxValue]`. A negative `maxValue` leaves the gradients alone."
       }
     ],
     "EarlyStopping": [
@@ -4347,7 +4406,7 @@
           "patience : Int = 5",
           "minDelta : double = 0.0"
         ],
-        "documentation": "Constructs a EarlyStopping."
+        "documentation": "Stops training when a metric has not improved by `minDelta` for `patience` consecutive calls. Lower metric values are better."
       }
     ],
     "Trainer": [
@@ -4362,7 +4421,7 @@
           "move optimizer : O",
           "move loss : L"
         ],
-        "documentation": "Constructs a Trainer."
+        "documentation": "One model, one optimizer and one loss, with a history of the batch losses. The trainer owns the three values it is built from. The type parameters keep the concrete classes, so the fields can be handed to `saveCheckpoint`."
       }
     ],
     "saveCheckpoint": [
@@ -4378,7 +4437,7 @@
           "optimizer : Optimizer",
           "step : Int"
         ],
-        "documentation": "Free function from std.kesnet.optim."
+        "documentation": "Writes the model parameters, the optimizer state and the step count next to `path`. Tensors use the names `path.model.N` and `path.optimizer.N`; the step count is the text file `path.step`."
       }
     ],
     "loadCheckpoint": [
@@ -4393,7 +4452,7 @@
           "model : Module",
           "mut optimizer : Optimizer"
         ],
-        "documentation": "Free function from std.kesnet.optim."
+        "documentation": "Restores a checkpoint written by `saveCheckpoint` and returns its step count. Every expected file is checked before the first tensor is read, so a missing checkpoint reports an `Error` instead of a runtime trap."
       }
     ],
     "TensorDataset": [
@@ -4407,7 +4466,7 @@
           "move features : DynTensor[double]",
           "move targets : DynTensor[double]"
         ],
-        "documentation": "Constructs a TensorDataset."
+        "documentation": "Rows of features and targets, both numeric. Features are rank 2 (rows by columns); targets are rank 1 (labels) or rank 2 (one-hot/regression values)."
       }
     ],
     "DataLoader": [
@@ -4424,7 +4483,7 @@
           "dropLast : Bool = false",
           "seed : Int = 0"
         ],
-        "documentation": "Constructs a DataLoader."
+        "documentation": "Deterministic batches. `shuffle` uses a seeded generator and advances its epoch after every `batches` call, so consecutive epochs differ and a run is reproducible from `seed`."
       }
     ],
     "fromDataFrame": [
@@ -4439,7 +4498,7 @@
           "features : List[String]",
           "target : String"
         ],
-        "documentation": "Free function from std.kesnet.data."
+        "documentation": "Builds a dataset from named DataFrame columns. All columns must be numeric; kesdas reports a missing column as Error before any tensor is made."
       }
     ],
     "trainTestSplit": [
@@ -4454,7 +4513,7 @@
           "testCount : Int",
           "seed : Int = 0"
         ],
-        "documentation": "Free function from std.kesnet.data."
+        "documentation": "Splits rows into training and testing datasets. The first `testCount` rows after a seeded shuffle are held out; a negative count holds out nothing."
       }
     ]
   },
@@ -4565,7 +4624,8 @@
       "embedDim": "Int",
       "heads": "Int",
       "headDim": "Int",
-      "useBias": "Bool"
+      "useBias": "Bool",
+      "causal": "Bool"
     },
     "TransformerEncoderLayer": {
       "attention": "MultiheadAttention",
@@ -4864,6 +4924,8 @@
         "Embedding",
         "numEmbeddings",
         "embeddingDim",
+        "causalMask",
+        "paddingMask",
         "MultiheadAttention",
         "query",
         "key",
@@ -4873,6 +4935,8 @@
         "heads",
         "headDim",
         "useBias",
+        "causal",
+        "attend",
         "TransformerEncoderLayer",
         "attention",
         "norm1",

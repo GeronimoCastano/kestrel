@@ -18,6 +18,7 @@ bumps the minor number.
 - Attention masks in `std.kesnet`: `causal = true` on `MultiheadAttention` and `TransformerEncoderLayer` hides later
   steps, so you can train a small GPT, and `attend(x, Some(paddingMask(lengths, steps)))` puts sentences of
   different lengths in one batch.
+- Editor: the hover of a class, method or function of `std.kesnet` says what it does.
 - Fixed: `print(x)` and `f"{x}"` with a `Variable` stopped with an error from the C compiler. They show its values.
 - `json.schema(snakeCase = true)` describes a type with the names that `json.encode(value, snakeCase = true)`
   writes, for a service that expects `max_tokens`.

@@ -9,7 +9,7 @@ const entries = [
     "type": true,
     "signature": "Optimizer",
     "parameters": [],
-    "documentation": "Imported Optimizer from std.kesnet.optim."
+    "documentation": "Shared optimizer surface. Subclasses write `step`."
   },
   {
     "name": "parameters",
@@ -41,7 +41,7 @@ const entries = [
       "parameters : List[Variable]",
       "learningRate : double = 0.01"
     ],
-    "documentation": "Constructs a Optimizer."
+    "documentation": "Shared optimizer surface. Subclasses write `step`."
   },
   {
     "name": "zeroGrad",
@@ -103,7 +103,7 @@ const entries = [
     "receiver": "Optimizer",
     "signature": "Optimizer.stateArrays() : List[Variable]",
     "parameters": [],
-    "documentation": "Member of Optimizer."
+    "documentation": "The per-parameter buffers that a checkpoint has to carry, in a stable order. An optimizer without state returns an empty list."
   },
   {
     "name": "restoreState",
@@ -115,7 +115,7 @@ const entries = [
     "parameters": [
       "sources : List[Variable]"
     ],
-    "documentation": "Member of Optimizer."
+    "documentation": "Copies buffers written by `stateArrays` back into this optimizer. The caller passes the same list, in the same order, that `stateArrays` returned when the checkpoint was saved."
   },
   {
     "name": "SGD",
@@ -124,7 +124,7 @@ const entries = [
     "type": true,
     "signature": "SGD",
     "parameters": [],
-    "documentation": "Imported SGD from std.kesnet.optim."
+    "documentation": "Stochastic gradient descent with optional momentum, Nesterov momentum and L2 weight decay."
   },
   {
     "name": "momentum",
@@ -179,7 +179,7 @@ const entries = [
       "weightDecay : double = 0.0",
       "nesterov : Bool = false"
     ],
-    "documentation": "Constructs a SGD."
+    "documentation": "Stochastic gradient descent with optional momentum, Nesterov momentum and L2 weight decay."
   },
   {
     "name": "step",
@@ -220,7 +220,7 @@ const entries = [
     "type": true,
     "signature": "Adam",
     "parameters": [],
-    "documentation": "Imported Adam from std.kesnet.optim."
+    "documentation": "Adam with bias-corrected first and second moments."
   },
   {
     "name": "beta1",
@@ -306,7 +306,7 @@ const entries = [
       "epsilon : double = 0.00000001",
       "weightDecay : double = 0.0"
     ],
-    "documentation": "Constructs a Adam."
+    "documentation": "Adam with bias-corrected first and second moments."
   },
   {
     "name": "step",
@@ -347,7 +347,7 @@ const entries = [
     "type": true,
     "signature": "AdamW",
     "parameters": [],
-    "documentation": "Imported AdamW from std.kesnet.optim."
+    "documentation": "AdamW: Adam's moments with decoupled weight decay."
   },
   {
     "name": "beta1",
@@ -433,7 +433,7 @@ const entries = [
       "epsilon : double = 0.00000001",
       "weightDecay : double = 0.01"
     ],
-    "documentation": "Constructs a AdamW."
+    "documentation": "AdamW: Adam's moments with decoupled weight decay."
   },
   {
     "name": "step",
@@ -474,7 +474,7 @@ const entries = [
     "type": true,
     "signature": "RMSprop",
     "parameters": [],
-    "documentation": "Imported RMSprop from std.kesnet.optim."
+    "documentation": "RMSprop: a leaky average of squared gradients."
   },
   {
     "name": "alpha",
@@ -550,7 +550,7 @@ const entries = [
       "weightDecay : double = 0.0",
       "momentum : double = 0.0"
     ],
-    "documentation": "Constructs a RMSprop."
+    "documentation": "RMSprop: a leaky average of squared gradients."
   },
   {
     "name": "step",
@@ -591,7 +591,7 @@ const entries = [
     "type": true,
     "signature": "Adagrad",
     "parameters": [],
-    "documentation": "Imported Adagrad from std.kesnet.optim."
+    "documentation": "Adagrad: accumulated squared gradients, one per parameter."
   },
   {
     "name": "epsilon",
@@ -635,7 +635,7 @@ const entries = [
       "epsilon : double = 0.00000001",
       "weightDecay : double = 0.0"
     ],
-    "documentation": "Constructs a Adagrad."
+    "documentation": "Adagrad: accumulated squared gradients, one per parameter."
   },
   {
     "name": "step",
@@ -676,7 +676,7 @@ const entries = [
     "type": true,
     "signature": "Adadelta",
     "parameters": [],
-    "documentation": "Imported Adadelta from std.kesnet.optim."
+    "documentation": "Adadelta: a window of accumulated gradients and updates."
   },
   {
     "name": "rho",
@@ -741,7 +741,7 @@ const entries = [
       "epsilon : double = 0.000001",
       "weightDecay : double = 0.0"
     ],
-    "documentation": "Constructs a Adadelta."
+    "documentation": "Adadelta: a window of accumulated gradients and updates."
   },
   {
     "name": "step",
@@ -782,7 +782,7 @@ const entries = [
     "type": true,
     "signature": "Adamax",
     "parameters": [],
-    "documentation": "Imported Adamax from std.kesnet.optim."
+    "documentation": "Adamax: Adam with an infinite norm for the second moment."
   },
   {
     "name": "beta1",
@@ -868,7 +868,7 @@ const entries = [
       "epsilon : double = 0.00000001",
       "weightDecay : double = 0.0"
     ],
-    "documentation": "Constructs a Adamax."
+    "documentation": "Adamax: Adam with an infinite norm for the second moment."
   },
   {
     "name": "step",
@@ -909,7 +909,7 @@ const entries = [
     "type": true,
     "signature": "Scheduler",
     "parameters": [],
-    "documentation": "Imported Scheduler from std.kesnet.optim."
+    "documentation": "The shared surface of the fixed-step schedules. A schedule counts its own steps; `step` receives the optimizer, advances the schedule and writes the new rate into it. Passing the optimizer keeps one schedule usable with a `Trainer`, which already owns its optimizer."
   },
   {
     "name": "completedSteps",
@@ -928,7 +928,7 @@ const entries = [
     "named": true,
     "signature": "Scheduler() : Scheduler",
     "parameters": [],
-    "documentation": "Constructs a Scheduler."
+    "documentation": "The shared surface of the fixed-step schedules. A schedule counts its own steps; `step` receives the optimizer, advances the schedule and writes the new rate into it. Passing the optimizer keeps one schedule usable with a `Trainer`, which already owns its optimizer."
   },
   {
     "name": "learningRate",
@@ -940,7 +940,7 @@ const entries = [
     "parameters": [
       "optimizer : Optimizer"
     ],
-    "documentation": "Member of Scheduler."
+    "documentation": "The rate the optimizer holds now."
   },
   {
     "name": "steps",
@@ -950,7 +950,7 @@ const entries = [
     "receiver": "Scheduler",
     "signature": "Scheduler.steps() : Int",
     "parameters": [],
-    "documentation": "Member of Scheduler."
+    "documentation": "How many times `step` has run."
   },
   {
     "name": "step",
@@ -971,7 +971,7 @@ const entries = [
     "type": true,
     "signature": "StepLR",
     "parameters": [],
-    "documentation": "Imported StepLR from std.kesnet.optim."
+    "documentation": "StepLR multiplies the current rate by `gamma` every `stepSize` steps. Step 1 keeps the initial rate; step `stepSize` applies the first factor."
   },
   {
     "name": "stepSize",
@@ -1003,7 +1003,7 @@ const entries = [
       "stepSize : Int",
       "gamma : double = 0.1"
     ],
-    "documentation": "Constructs a StepLR."
+    "documentation": "StepLR multiplies the current rate by `gamma` every `stepSize` steps. Step 1 keeps the initial rate; step `stepSize` applies the first factor."
   },
   {
     "name": "step",
@@ -1036,7 +1036,7 @@ const entries = [
     "type": true,
     "signature": "MultiStepLR",
     "parameters": [],
-    "documentation": "Imported MultiStepLR from std.kesnet.optim."
+    "documentation": "MultiStepLR multiplies the current rate by `gamma` once after each milestone has passed."
   },
   {
     "name": "milestones",
@@ -1068,7 +1068,7 @@ const entries = [
       "milestones : List[Int]",
       "gamma : double = 0.1"
     ],
-    "documentation": "Constructs a MultiStepLR."
+    "documentation": "MultiStepLR multiplies the current rate by `gamma` once after each milestone has passed."
   },
   {
     "name": "step",
@@ -1089,7 +1089,7 @@ const entries = [
     "type": true,
     "signature": "ExponentialLR",
     "parameters": [],
-    "documentation": "Imported ExponentialLR from std.kesnet.optim."
+    "documentation": "ExponentialLR multiplies the current rate by `gamma` on every step."
   },
   {
     "name": "gamma",
@@ -1110,7 +1110,7 @@ const entries = [
     "parameters": [
       "gamma : double"
     ],
-    "documentation": "Constructs a ExponentialLR."
+    "documentation": "ExponentialLR multiplies the current rate by `gamma` on every step."
   },
   {
     "name": "step",
@@ -1131,7 +1131,7 @@ const entries = [
     "type": true,
     "signature": "CosineAnnealingLR",
     "parameters": [],
-    "documentation": "Imported CosineAnnealingLR from std.kesnet.optim."
+    "documentation": "CosineAnnealingLR follows a half cosine from `initial` to `minimum` over `totalSteps` steps, and stays at `minimum` after the last step."
   },
   {
     "name": "totalSteps",
@@ -1174,7 +1174,7 @@ const entries = [
       "initial : double",
       "minimum : double = 0.0"
     ],
-    "documentation": "Constructs a CosineAnnealingLR."
+    "documentation": "CosineAnnealingLR follows a half cosine from `initial` to `minimum` over `totalSteps` steps, and stays at `minimum` after the last step."
   },
   {
     "name": "step",
@@ -1195,7 +1195,7 @@ const entries = [
     "type": true,
     "signature": "ReduceLROnPlateau",
     "parameters": [],
-    "documentation": "Imported ReduceLROnPlateau from std.kesnet.optim."
+    "documentation": "ReduceLROnPlateau lowers the rate when a metric stops improving. It is driven by `step(optimizer, metric)` rather than by a fixed schedule."
   },
   {
     "name": "factor",
@@ -1258,7 +1258,7 @@ const entries = [
       "patience : Int = 10",
       "minimum : double = 0.000001"
     ],
-    "documentation": "Constructs a ReduceLROnPlateau."
+    "documentation": "ReduceLROnPlateau lowers the rate when a metric stops improving. It is driven by `step(optimizer, metric)` rather than by a fixed schedule."
   },
   {
     "name": "step",
@@ -1284,7 +1284,7 @@ const entries = [
       "step : Int",
       "warmupSteps : Int"
     ],
-    "documentation": "Free function from std.kesnet.optim."
+    "documentation": "A linear warmup followed by a constant rate; return this from `warmupRate` and assign it to an optimizer."
   },
   {
     "name": "clipGradNorm",
@@ -1296,7 +1296,7 @@ const entries = [
       "parameters : List[Variable]",
       "maxNorm : double"
     ],
-    "documentation": "Free function from std.kesnet.optim."
+    "documentation": "Scales every gradient down so the global L2 norm is at most `maxNorm`, and returns the norm measured before clipping. A non-positive `maxNorm` leaves the gradients alone."
   },
   {
     "name": "clipGradValue",
@@ -1308,7 +1308,7 @@ const entries = [
       "parameters : List[Variable]",
       "maxValue : double"
     ],
-    "documentation": "Free function from std.kesnet.optim."
+    "documentation": "Clamps every gradient element into `[-maxValue, maxValue]`. A negative `maxValue` leaves the gradients alone."
   },
   {
     "name": "EarlyStopping",
@@ -1317,7 +1317,7 @@ const entries = [
     "type": true,
     "signature": "EarlyStopping",
     "parameters": [],
-    "documentation": "Imported EarlyStopping from std.kesnet.optim."
+    "documentation": "Stops training when a metric has not improved by `minDelta` for `patience` consecutive calls. Lower metric values are better."
   },
   {
     "name": "patience",
@@ -1379,7 +1379,7 @@ const entries = [
       "patience : Int = 5",
       "minDelta : double = 0.0"
     ],
-    "documentation": "Constructs a EarlyStopping."
+    "documentation": "Stops training when a metric has not improved by `minDelta` for `patience` consecutive calls. Lower metric values are better."
   },
   {
     "name": "shouldStop",
@@ -1391,7 +1391,7 @@ const entries = [
     "parameters": [
       "metric : double"
     ],
-    "documentation": "Member of EarlyStopping."
+    "documentation": "Records one metric value and reports whether training should stop. The first call always starts the run; an improvement of at least `minDelta` clears the counter."
   },
   {
     "name": "best",
@@ -1430,7 +1430,7 @@ const entries = [
     "type": true,
     "signature": "Trainer",
     "parameters": [],
-    "documentation": "Imported Trainer from std.kesnet.optim."
+    "documentation": "One model, one optimizer and one loss, with a history of the batch losses. The trainer owns the three values it is built from. The type parameters keep the concrete classes, so the fields can be handed to `saveCheckpoint`."
   },
   {
     "name": "model",
@@ -1493,7 +1493,7 @@ const entries = [
       "move optimizer : O",
       "move loss : L"
     ],
-    "documentation": "Constructs a Trainer."
+    "documentation": "One model, one optimizer and one loss, with a history of the batch losses. The trainer owns the three values it is built from. The type parameters keep the concrete classes, so the fields can be handed to `saveCheckpoint`."
   },
   {
     "name": "batch",
@@ -1506,7 +1506,7 @@ const entries = [
       "input : Variable",
       "target : Variable"
     ],
-    "documentation": "Member of Trainer."
+    "documentation": "One forward pass, loss, backward pass and optimizer update. Returns the scalar loss of the batch and records it in `history`."
   },
   {
     "name": "epoch",
@@ -1518,7 +1518,7 @@ const entries = [
     "parameters": [
       "pairs : List[(Variable, Variable)]"
     ],
-    "documentation": "Member of Trainer."
+    "documentation": "Runs every pair through `batch` and returns the mean batch loss."
   },
   {
     "name": "history",
@@ -1552,7 +1552,7 @@ const entries = [
       "optimizer : Optimizer",
       "step : Int"
     ],
-    "documentation": "Free function from std.kesnet.optim."
+    "documentation": "Writes the model parameters, the optimizer state and the step count next to `path`. Tensors use the names `path.model.N` and `path.optimizer.N`; the step count is the text file `path.step`."
   },
   {
     "name": "loadCheckpoint",
@@ -1565,7 +1565,7 @@ const entries = [
       "model : Module",
       "mut optimizer : Optimizer"
     ],
-    "documentation": "Free function from std.kesnet.optim."
+    "documentation": "Restores a checkpoint written by `saveCheckpoint` and returns its step count. Every expected file is checked before the first tensor is read, so a missing checkpoint reports an `Error` instead of a runtime trap."
   }
 ];
 

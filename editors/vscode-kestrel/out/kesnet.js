@@ -9,7 +9,7 @@ const entries = [
     "type": true,
     "signature": "Module",
     "parameters": [],
-    "documentation": "Imported Module from std.kesnet."
+    "documentation": "The base class for models and layers. Parameters are registered explicitly (Kestrel has no field reflection): call `addParameter` in the constructor."
   },
   {
     "name": "registered",
@@ -38,7 +38,7 @@ const entries = [
     "named": true,
     "signature": "Module() : Module",
     "parameters": [],
-    "documentation": "Constructs a Module."
+    "documentation": "The base class for models and layers. Parameters are registered explicitly (Kestrel has no field reflection): call `addParameter` in the constructor."
   },
   {
     "name": "addParameter",
@@ -50,7 +50,7 @@ const entries = [
     "parameters": [
       "parameter : Variable"
     ],
-    "documentation": "Member of Module."
+    "documentation": "Registers one trainable value. Registering the same Variable twice is harmless for gradients but makes an optimizer visit it twice; register each parameter once."
   },
   {
     "name": "parameters",
@@ -122,7 +122,7 @@ const entries = [
     "receiver": "Module",
     "signature": "Module.summary() : String",
     "parameters": [],
-    "documentation": "Member of Module."
+    "documentation": "Names and shapes, one line per registered parameter. It is intentionally simple: Kestrel has no reflection over subclass fields."
   },
   {
     "name": "Identity",
@@ -689,7 +689,7 @@ const entries = [
     "type": true,
     "signature": "ModuleList",
     "parameters": [],
-    "documentation": "Imported ModuleList from std.kesnet."
+    "documentation": "A homogeneous list of layers. Use `Sequential` for a run; this type is for code that needs to apply or inspect layers explicitly."
   },
   {
     "name": "layers",
@@ -710,7 +710,7 @@ const entries = [
     "parameters": [
       "layers : List[Box[dyn Network]]"
     ],
-    "documentation": "Constructs a ModuleList."
+    "documentation": "A homogeneous list of layers. Use `Sequential` for a run; this type is for code that needs to apply or inspect layers explicitly."
   },
   {
     "name": "forward",
@@ -1606,7 +1606,7 @@ const entries = [
     "type": true,
     "signature": "GroupNorm",
     "parameters": [],
-    "documentation": "Imported GroupNorm from std.kesnet."
+    "documentation": "Group normalization: each sample's channels are split into equal groups and every group is normalized over its channels and spatial positions."
   },
   {
     "name": "weight",
@@ -1680,7 +1680,7 @@ const entries = [
       "epsilon : double = 0.00001",
       "affine : Bool = true"
     ],
-    "documentation": "Constructs a GroupNorm."
+    "documentation": "Group normalization: each sample's channels are split into equal groups and every group is normalized over its channels and spatial positions."
   },
   {
     "name": "forward",
@@ -1758,13 +1758,36 @@ const entries = [
     "documentation": "Member of Embedding."
   },
   {
+    "name": "causalMask",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "causalMask(steps : Int) : Variable",
+    "parameters": [
+      "steps : Int"
+    ],
+    "documentation": "A mask for `attend` in which every step sees itself and the steps before it, shaped `(steps, steps)`."
+  },
+  {
+    "name": "paddingMask",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "paddingMask(lengths : List[Int], steps : Int) : Variable",
+    "parameters": [
+      "lengths : List[Int]",
+      "steps : Int"
+    ],
+    "documentation": "A mask for `attend` that hides the filler behind the end of each sequence, shaped `(batch, 1, 1, steps)`. `lengths` holds the real length of every sequence, at least 1."
+  },
+  {
     "name": "MultiheadAttention",
     "module": "std.kesnet",
     "gated": true,
     "type": true,
     "signature": "MultiheadAttention",
     "parameters": [],
-    "documentation": "Imported MultiheadAttention from std.kesnet."
+    "documentation": "Self-attention over `(batch, steps, features)`. With `causal = true` no step sees a later one, as a model that predicts the next word needs."
   },
   {
     "name": "query",
@@ -1847,17 +1870,28 @@ const entries = [
     "documentation": "Field useBias of MultiheadAttention."
   },
   {
+    "name": "causal",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "MultiheadAttention",
+    "field": true,
+    "signature": "MultiheadAttention.causal : Bool",
+    "parameters": [],
+    "documentation": "Field causal of MultiheadAttention."
+  },
+  {
     "name": "MultiheadAttention",
     "module": "std.kesnet",
     "gated": true,
     "named": true,
-    "signature": "MultiheadAttention(embedDim : Int, heads : Int, bias : Bool = true) : MultiheadAttention",
+    "signature": "MultiheadAttention(embedDim : Int, heads : Int, bias : Bool = true, causal : Bool = false) : MultiheadAttention",
     "parameters": [
       "embedDim : Int",
       "heads : Int",
-      "bias : Bool = true"
+      "bias : Bool = true",
+      "causal : Bool = false"
     ],
-    "documentation": "Constructs a MultiheadAttention."
+    "documentation": "Self-attention over `(batch, steps, features)`. With `causal = true` no step sees a later one, as a model that predicts the next word needs."
   },
   {
     "name": "forward",
@@ -1870,6 +1904,19 @@ const entries = [
       "x : Variable"
     ],
     "documentation": "Member of MultiheadAttention."
+  },
+  {
+    "name": "attend",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "MultiheadAttention",
+    "signature": "MultiheadAttention.attend(x : Variable, mask : Option[Variable] = None) : Variable",
+    "parameters": [
+      "x : Variable",
+      "mask : Option[Variable] = None"
+    ],
+    "documentation": "`forward` with a mask that is added to the scores: 0 where a step may look, minus infinity where it may not. It broadcasts to `(batch, heads, steps, steps)`."
   },
   {
     "name": "TransformerEncoderLayer",
@@ -1955,12 +2002,13 @@ const entries = [
     "module": "std.kesnet",
     "gated": true,
     "named": true,
-    "signature": "TransformerEncoderLayer(embedDim : Int, heads : Int, feedforwardDim : Int = 0, dropout : double = 0.1) : TransformerEncoderLayer",
+    "signature": "TransformerEncoderLayer(embedDim : Int, heads : Int, feedforwardDim : Int = 0, dropout : double = 0.1, causal : Bool = false) : TransformerEncoderLayer",
     "parameters": [
       "embedDim : Int",
       "heads : Int",
       "feedforwardDim : Int = 0",
-      "dropout : double = 0.1"
+      "dropout : double = 0.1",
+      "causal : Bool = false"
     ],
     "documentation": "Constructs a TransformerEncoderLayer."
   },
@@ -1975,6 +2023,19 @@ const entries = [
       "x : Variable"
     ],
     "documentation": "Member of TransformerEncoderLayer."
+  },
+  {
+    "name": "attend",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "TransformerEncoderLayer",
+    "signature": "TransformerEncoderLayer.attend(x : Variable, mask : Option[Variable] = None) : Variable",
+    "parameters": [
+      "x : Variable",
+      "mask : Option[Variable] = None"
+    ],
+    "documentation": "`forward` with a mask for the attention."
   },
   {
     "name": "TransformerEncoder",
@@ -2025,7 +2086,7 @@ const entries = [
     "type": true,
     "signature": "LSTMCell",
     "parameters": [],
-    "documentation": "Imported LSTMCell from std.kesnet."
+    "documentation": "One LSTM step. Four input projections and four hidden projections are kept separate so no gate slicing is needed; the arithmetic is the standard LSTM."
   },
   {
     "name": "inputGates",
@@ -2078,7 +2139,7 @@ const entries = [
       "hiddenSize : Int",
       "bias : Bool = true"
     ],
-    "documentation": "Constructs a LSTMCell."
+    "documentation": "One LSTM step. Four input projections and four hidden projections are kept separate so no gate slicing is needed; the arithmetic is the standard LSTM."
   },
   {
     "name": "step",
@@ -2191,7 +2252,7 @@ const entries = [
     "type": true,
     "signature": "GRUCell",
     "parameters": [],
-    "documentation": "Imported GRUCell from std.kesnet."
+    "documentation": "One GRU step with reset and update gates."
   },
   {
     "name": "inputReset",
@@ -2274,7 +2335,7 @@ const entries = [
       "hiddenSize : Int",
       "bias : Bool = true"
     ],
-    "documentation": "Constructs a GRUCell."
+    "documentation": "One GRU step with reset and update gates."
   },
   {
     "name": "step",
@@ -2308,7 +2369,7 @@ const entries = [
     "type": true,
     "signature": "GRU",
     "parameters": [],
-    "documentation": "Imported GRU from std.kesnet."
+    "documentation": "A one-layer GRU over a `(steps, batch, features)` sequence."
   },
   {
     "name": "cell",
@@ -2341,7 +2402,7 @@ const entries = [
       "hiddenSize : Int",
       "bias : Bool = true"
     ],
-    "documentation": "Constructs a GRU."
+    "documentation": "A one-layer GRU over a `(steps, batch, features)` sequence."
   },
   {
     "name": "forward",
@@ -2362,7 +2423,7 @@ const entries = [
     "type": true,
     "signature": "RNNCell",
     "parameters": [],
-    "documentation": "Imported RNNCell from std.kesnet."
+    "documentation": "A simple tanh RNN cell."
   },
   {
     "name": "inputProjection",
@@ -2405,7 +2466,7 @@ const entries = [
       "hiddenSize : Int",
       "bias : Bool = true"
     ],
-    "documentation": "Constructs a RNNCell."
+    "documentation": "A simple tanh RNN cell."
   },
   {
     "name": "step",
@@ -2439,7 +2500,7 @@ const entries = [
     "type": true,
     "signature": "RNN",
     "parameters": [],
-    "documentation": "Imported RNN from std.kesnet."
+    "documentation": "A one-layer tanh RNN over a `(steps, batch, features)` sequence."
   },
   {
     "name": "cell",
@@ -2472,7 +2533,7 @@ const entries = [
       "hiddenSize : Int",
       "bias : Bool = true"
     ],
-    "documentation": "Constructs a RNN."
+    "documentation": "A one-layer tanh RNN over a `(steps, batch, features)` sequence."
   },
   {
     "name": "forward",
@@ -2496,7 +2557,7 @@ const entries = [
       "values : List[Variable]",
       "axis : Int"
     ],
-    "documentation": "Free function from std.kesnet."
+    "documentation": "Concatenates a nonempty list of Variables along an existing axis."
   },
   {
     "name": "stack",
@@ -2508,7 +2569,7 @@ const entries = [
       "values : List[Variable]",
       "axis : Int"
     ],
-    "documentation": "Free function from std.kesnet."
+    "documentation": "Stacks a nonempty list of equal-shaped Variables along a new axis."
   },
   {
     "name": "saveParameters",
@@ -2520,7 +2581,7 @@ const entries = [
       "module : Module",
       "path : String"
     ],
-    "documentation": "Free function from std.kesnet."
+    "documentation": "Writes every parameter in `Module.parameters()` order to `path.0`, `path.1`, and so on. Loading must use the same model and the same order."
   },
   {
     "name": "loadParameters",
@@ -2532,7 +2593,7 @@ const entries = [
       "module : Module",
       "path : String"
     ],
-    "documentation": "Free function from std.kesnet."
+    "documentation": "Copies parameter values from files written by `saveParameters`."
   },
   {
     "name": "accuracy",
@@ -2544,7 +2605,7 @@ const entries = [
       "logits : Variable",
       "targets : Variable"
     ],
-    "documentation": "Free function from std.kesnet."
+    "documentation": "Fraction of rows whose highest logit matches the integer target. `logits` is `(rows, classes)` and `targets` is `(rows,)` or `(rows, 1)`."
   },
   {
     "name": "meanAbsoluteError",
@@ -2556,7 +2617,7 @@ const entries = [
       "prediction : Variable",
       "target : Variable"
     ],
-    "documentation": "Free function from std.kesnet."
+    "documentation": "Mean absolute error, convenient for regression reports."
   },
   {
     "name": "meanSquaredError",
@@ -2634,7 +2695,7 @@ const entries = [
     "type": true,
     "signature": "MLP",
     "parameters": [],
-    "documentation": "Imported MLP from std.kesnet."
+    "documentation": "A compact model with one hidden layer and a linear output. Useful for quick experiments; write a class when the model needs a custom forward pass."
   },
   {
     "name": "first",
@@ -2678,7 +2739,7 @@ const entries = [
       "outputs : Int",
       "move activation : Box[dyn Network] = box(ReLU())"
     ],
-    "documentation": "Constructs a MLP."
+    "documentation": "A compact model with one hidden layer and a linear output. Useful for quick experiments; write a class when the model needs a custom forward pass."
   },
   {
     "name": "forward",
@@ -2779,6 +2840,8 @@ const names = [
   "Embedding",
   "numEmbeddings",
   "embeddingDim",
+  "causalMask",
+  "paddingMask",
   "MultiheadAttention",
   "query",
   "key",
@@ -2788,6 +2851,8 @@ const names = [
   "heads",
   "headDim",
   "useBias",
+  "causal",
+  "attend",
   "TransformerEncoderLayer",
   "attention",
   "norm1",

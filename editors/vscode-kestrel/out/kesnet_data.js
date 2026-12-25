@@ -9,7 +9,7 @@ const entries = [
     "type": true,
     "signature": "TensorDataset",
     "parameters": [],
-    "documentation": "Imported TensorDataset from std.kesnet.data."
+    "documentation": "Rows of features and targets, both numeric. Features are rank 2 (rows by columns); targets are rank 1 (labels) or rank 2 (one-hot/regression values)."
   },
   {
     "name": "features",
@@ -41,7 +41,7 @@ const entries = [
       "move features : DynTensor[double]",
       "move targets : DynTensor[double]"
     ],
-    "documentation": "Constructs a TensorDataset."
+    "documentation": "Rows of features and targets, both numeric. Features are rank 2 (rows by columns); targets are rank 1 (labels) or rank 2 (one-hot/regression values)."
   },
   {
     "name": "length",
@@ -90,7 +90,7 @@ const entries = [
     "type": true,
     "signature": "DataLoader",
     "parameters": [],
-    "documentation": "Imported DataLoader from std.kesnet.data."
+    "documentation": "Deterministic batches. `shuffle` uses a seeded generator and advances its epoch after every `batches` call, so consecutive epochs differ and a run is reproducible from `seed`."
   },
   {
     "name": "dataset",
@@ -165,7 +165,7 @@ const entries = [
       "dropLast : Bool = false",
       "seed : Int = 0"
     ],
-    "documentation": "Constructs a DataLoader."
+    "documentation": "Deterministic batches. `shuffle` uses a seeded generator and advances its epoch after every `batches` call, so consecutive epochs differ and a run is reproducible from `seed`."
   },
   {
     "name": "batches",
@@ -208,7 +208,7 @@ const entries = [
       "features : List[String]",
       "target : String"
     ],
-    "documentation": "Free function from std.kesnet.data."
+    "documentation": "Builds a dataset from named DataFrame columns. All columns must be numeric; kesdas reports a missing column as Error before any tensor is made."
   },
   {
     "name": "trainTestSplit",
@@ -221,7 +221,7 @@ const entries = [
       "testCount : Int",
       "seed : Int = 0"
     ],
-    "documentation": "Free function from std.kesnet.data."
+    "documentation": "Splits rows into training and testing datasets. The first `testCount` rows after a seeded shuffle are held out; a negative count holds out nothing."
   }
 ];
 

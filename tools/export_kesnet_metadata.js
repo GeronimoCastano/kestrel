@@ -75,6 +75,18 @@ function splitTopLevel(text) {
   return parts;
 }
 
+// The `///` lines above a declaration, as one paragraph for each block of text. Empty without any.
+function described(text, at) {
+  const lines = text.slice(0, text.lastIndexOf('\n', at) + 1).split('\n').slice(0, -1);
+  const found = [];
+  while (lines.length) {
+    const line = lines.pop().trim();
+    if (line.startsWith('///')) found.unshift(line.slice(3).trim());
+    else if (found.length || !line.startsWith('@')) break;
+  }
+  return found.join(' ').replace(/\s+/g, ' ').trim();
+}
+
 function parseSource(source, moduleName) {
   const entries = [];
   const names = [];
@@ -82,23 +94,23 @@ function parseSource(source, moduleName) {
   const fieldTypes = new Map();
   const parents = {};
   const add = entry => { entries.push(entry); if (!names.includes(entry.name)) names.push(entry.name); };
-  const typeEntry = name => {
+  const typeEntry = (name, about) => {
     if (!types.includes(name)) types.push(name);
-    add({ name, module: moduleName, gated: true, type: true, signature: name, parameters: [], documentation: `Imported ${name} from ${moduleName}.` });
+    add({ name, module: moduleName, gated: true, type: true, signature: name, parameters: [], documentation: about || `Imported ${name} from ${moduleName}.` });
   };
   const fieldEntry = (owner, name, type) => {
     add({ name, module: moduleName, gated: true, receiver: owner, field: true, signature: `${owner}.${name} : ${type}`, parameters: [], documentation: `Field ${name} of ${owner}.` });
     fieldTypes.set(`${owner}.${name}`, type);
   };
-  const methodEntry = (owner, name, parameters, result, staticMethod) => {
+  const methodEntry = (owner, name, parameters, result, staticMethod, about) => {
     const signature = `${owner}.${name}(${parameters.join(', ')})${result ? ` : ${result}` : ''}`;
-    add({ name, module: moduleName, gated: true, named: true, receiver: staticMethod ? undefined : owner, static: staticMethod ? owner : undefined, signature, parameters, documentation: `Member of ${owner}.` });
+    add({ name, module: moduleName, gated: true, named: true, receiver: staticMethod ? undefined : owner, static: staticMethod ? owner : undefined, signature, parameters, documentation: about || `Member of ${owner}.` });
   };
-  const constructorEntry = (owner, parameters, result) => {
-    add({ name: owner, module: moduleName, gated: true, named: true, signature: `${owner}(${parameters.join(', ')}) : ${result || owner}`, parameters, documentation: `Constructs a ${owner}.` });
+  const constructorEntry = (owner, parameters, result, about) => {
+    add({ name: owner, module: moduleName, gated: true, named: true, signature: `${owner}(${parameters.join(', ')}) : ${result || owner}`, parameters, documentation: about || `Constructs a ${owner}.` });
   };
-  const functionEntry = (name, parameters, result) => {
-    add({ name, module: moduleName, gated: true, named: true, signature: `${name}(${parameters.join(', ')}) : ${result || 'void'}`, parameters, documentation: `Free function from ${moduleName}.` });
+  const functionEntry = (name, parameters, result, about) => {
+    add({ name, module: moduleName, gated: true, named: true, signature: `${name}(${parameters.join(', ')}) : ${result || 'void'}`, parameters, documentation: about || `Free function from ${moduleName}.` });
   };
 
   let i = 0;
@@ -112,7 +124,7 @@ function parseSource(source, moduleName) {
       const close = brace < 0 ? -1 : matching(source, brace, '{', '}');
       if (close < 0) break;
       if (classMatch) {
-        typeEntry(name);
+        typeEntry(name, described(source, i));
         const header = source.slice(i, source.indexOf('{', i));
         const parent = /\bextends\s+([A-Z][A-Za-z0-9_]*)/.exec(header);
         if (parent) parents[name] = parent[1];
@@ -134,7 +146,7 @@ function parseSource(source, moduleName) {
         if (nextCtor < nextMethod) {
           const open = body.indexOf('(', nextCtor);
           const sig = signatureFrom(body, open);
-          if (sig) constructorEntry(name, sig.parameters, sig.result);
+          if (sig) constructorEntry(name, sig.parameters, sig.result, described(body, nextCtor) || described(source, i));
           cursor = open + 1;
         } else {
           const open = method.index + method[0].length - 1;
@@ -144,7 +156,7 @@ function parseSource(source, moduleName) {
             // A function without an access modifier is package-private; still
             // useful for class metadata, but only public methods get entries.
             const publicMethod = /public/.test(body.slice(cursor + method.index, cursor + method.index + method[0].length));
-            if (publicMethod) methodEntry(name, method[3], sig.parameters, sig.result, staticMethod);
+            if (publicMethod) methodEntry(name, method[3], sig.parameters, sig.result, staticMethod, described(body, nextMethod));
           }
           cursor = cursor + open + 1;
         }
@@ -155,7 +167,7 @@ function parseSource(source, moduleName) {
     if (freeMatch) {
       const open = source.indexOf('(', i);
       const sig = signatureFrom(source, open);
-      if (sig) functionEntry(freeMatch[1], sig.parameters, sig.result);
+      if (sig) functionEntry(freeMatch[1], sig.parameters, sig.result, described(source, i));
       i = open + 1;
       continue;
     }
