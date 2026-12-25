@@ -71,7 +71,8 @@ public record Locale(tag : String, language : String, fields : List[String]) {
     /// A whole number, with its thousands apart.
     public function number(value : Int) : String {
         let digits := value.text()
-        if value < 0 then this.signed(this.digits(this.grouped(digits[1:], NUMBER))) else this.digits(this.grouped(digits, NUMBER))
+        if value < 0 then this.signed(this.digits(this.grouped(digits[1:], NUMBER)))
+            else this.digits(this.grouped(digits, NUMBER))
     }
 
     /// A number with up to three digits after the point.
@@ -132,8 +133,10 @@ public record Locale(tag : String, language : String, fields : List[String]) {
                 whole = false
                 run = -1
                 plain = plain + "."
-            } else if whole && count > 0 && (letter == group || space(letter) && space(group) || letter == "'" && group == "’" || letter == "’" && group == "'") {
-                if run >= 0 && run != 3 && !(indian && run == 2) || count > 3 && run < 0 { return refused }
+            } else if whole && count > 0 && sameMark(letter, group) {
+                if run >= 0 && run != 3 && !(indian && run == 2) || count > 3 && run < 0 {
+                    return refused
+                }
                 run = 0
             } else if (letter == "-" || letter == "−") && plain == "" {
                 plain = "-"
@@ -148,14 +151,15 @@ public record Locale(tag : String, language : String, fields : List[String]) {
 
     /// A date.
     public function date(day : DateTime, style : DateStyle = DateStyle.Medium) : String {
-        let at := match style {
-            DateStyle.Short => 0,
-            DateStyle.Medium => 1,
-            DateStyle.Long => 2,
-            DateStyle.Full => 3,
-            DateStyle.MonthDay => 4,
-            DateStyle.Month => 5,
-        }
+        let at :=
+            match style {
+                DateStyle.Short => 0,
+                DateStyle.Medium => 1,
+                DateStyle.Long => 2,
+                DateStyle.Full => 3,
+                DateStyle.MonthDay => 4,
+                DateStyle.Month => 5,
+            }
         this.draw(this.fields.at(DATES + at), day)
     }
 
@@ -166,7 +170,10 @@ public record Locale(tag : String, language : String, fields : List[String]) {
     /// A date and its time of day.
     public function dateTime(at : DateTime, style : DateStyle = DateStyle.Medium) : String {
         let long := style == DateStyle.Long || style == DateStyle.Full
-        this.fields.at(if long then DATE_TIME + 1 else DATE_TIME).replace("{1}", this.date(at, style)).replace("{0}", this.time(at))
+        this.fields.at(if long then DATE_TIME + 1 else DATE_TIME).replace(
+            "{1}",
+            this.date(at, style),
+        ).replace("{0}", this.time(at))
     }
 
     /// How far away a moment is, in whole units: `-7200` gives `2 hours ago` and `86400` gives `in 1 day`.
@@ -174,22 +181,39 @@ public record Locale(tag : String, language : String, fields : List[String]) {
     public function relative(seconds : Int) : String {
         let far := seconds.abs()
         if far < 60 { return this.fields.at(NOW) }
-        let (unit, count) := if far < 3600 then (0, far / 60)
+        let (unit, count) :=
+            if far < 3600 then (0, far / 60)
             else if far < 86400 then (1, far / 3600)
             else if far < 7 * 86400 then (2, far / 86400)
             else if far < 30 * 86400 then (3, far / (7 * 86400))
             else if far < 365 * 86400 then (4, (far / (30 * 86400)).min(11))
             else (5, far / (365 * 86400))
         let forms := this.fields.at(RELATIVE + 2 * unit + (if seconds > 0 then 1 else 0))
-        let form := match find(forms, this.category(count)) { "" => find(forms, "other"), some => some }
+        let form :=
+            match find(forms, this.category(count)) { "" => find(forms, "other"), some => some }
         form.replace("{0}", this.number(count))
     }
 
     /// Picks the text that goes with a count. English has `one` and `other`; other languages have more, and some
     /// have only `other`. A form that you leave out gives `other`.
-    public function plural(count : Int, other : String, zero : String = "", one : String = "", two : String = "",
-                           few : String = "", many : String = "") : String {
-        let form := match this.category(count) { "zero" => zero, "one" => one, "two" => two, "few" => few, "many" => many, _ => other }
+    public function plural(
+        count : Int,
+        other : String,
+        zero : String = "",
+        one : String = "",
+        two : String = "",
+        few : String = "",
+        many : String = "",
+    ) : String {
+        let form :=
+            match this.category(count) {
+                "zero" => zero,
+                "one" => one,
+                "two" => two,
+                "few" => few,
+                "many" => many,
+                _ => other,
+            }
         if form == "" then other else form
     }
 
@@ -212,10 +236,12 @@ public record Locale(tag : String, language : String, fields : List[String]) {
     function digits(text : String) : String {
         let zero := this.fields.at(ZERO)
         if zero == "0" { return text }
-        text.chars().map(letter => {
-            let digit := letter.ord() - 48
-            if digit >= 0 && digit <= 9 then (zero.ord() + digit).chr() else letter
-        }).join("")
+        text.chars().map(
+            letter => {
+                let digit := letter.ord() - 48
+                if digit >= 0 && digit <= 9 then (zero.ord() + digit).chr() else letter
+            },
+        ).join("")
     }
 
     function signed(text : String) : String = this.fields.at(MINUS) + text
@@ -240,11 +266,14 @@ public record Locale(tag : String, language : String, fields : List[String]) {
     function amount(value : double, kind : Int, least : Int, most : Int) : String {
         if value.isNaN() { return "NaN" }
         if !value.isFinite() { return if value < 0.0 then "-∞" else "∞" }
-        let (whole, rest) := rounded(value.abs(), most.max(0).min(20), if kind == SHARE then 2 else 0)
+        let (whole, rest) :=
+            rounded(value.abs(), most.max(0).min(20), if kind == SHARE then 2 else 0)
         let mut keep := rest.length()
         while keep > least && rest.byteAt(keep - 1) == 48 { keep = keep - 1 }
         let point := this.fields.at(if kind == AMOUNT then MONEY_POINT else POINT)
-        let shown := this.digits(this.grouped(whole, kind)) + (if keep > 0 then point + this.digits(rest[:keep]) else "")
+        let shown :=
+            this.digits(this.grouped(whole, kind)) +
+                (if keep > 0 then point + this.digits(rest[:keep]) else "")
         let nothing := (whole + rest).replace("0", "") == ""
         if value < 0.0 && !nothing then "-" + shown else shown
     }
@@ -266,12 +295,18 @@ public record Locale(tag : String, language : String, fields : List[String]) {
                 text = text + letter
             } else {
                 text = text + match letter {
-                    "y" => this.digits(if run == 2 then f"{t.year.mod(100):02d}" else t.year.text()),
-                    "M" | "L" => match run {
-                        1 | 2 => this.padded(t.month, run),
-                        3 => this.item(MONTHS_SHORT, t.month - 1),
-                        _ => this.item(if letter == "L" then MONTHS_ALONE else MONTHS, t.month - 1),
-                    },
+                    "y" =>
+                        this.digits(if run == 2 then f"{t.year.mod(100):02d}" else t.year.text()),
+                    "M" | "L" =>
+                        match run {
+                            1 | 2 => this.padded(t.month, run),
+                            3 => this.item(MONTHS_SHORT, t.month - 1),
+                            _ =>
+                                this.item(
+                                    if letter == "L" then MONTHS_ALONE else MONTHS,
+                                    t.month - 1,
+                                ),
+                        },
                     "d" => this.padded(t.day, run),
                     "E" => this.item(WEEKDAYS, dayOfWeek(t)),
                     "H" => this.padded(t.hour, run),
@@ -287,7 +322,8 @@ public record Locale(tag : String, language : String, fields : List[String]) {
         text
     }
 
-    function padded(value : Int, width : Int) : String = this.digits(value.text().padStart(width, "0"))
+    function padded(value : Int, width : Int) : String =
+        this.digits(value.text().padStart(width, "0"))
 
     function item(field : Int, at : Int) : String = this.fields.at(field).split("~").at(at)
 
@@ -296,7 +332,9 @@ public record Locale(tag : String, language : String, fields : List[String]) {
         let n := count.abs()
         for (rule in this.fields.at(PLURALS).split("~")) {
             if let Some((name, tests)) := split(rule, ":") {
-                if tests.split("/").any(way => way.split("&").all(test => holds(test, n))) { return name }
+                if tests.split("/").any(way => way.split("&").all(test => holds(test, n))) {
+                    return name
+                }
             }
         }
         "other"
@@ -310,8 +348,15 @@ function negative(text : String) : Bool = text.startsWith("-")
 // Languages part thousands with several kinds of space, and a keyboard has one.
 function space(letter : String) : Bool = letter == " " || letter == "\u00a0" || letter == "\u202f"
 
+// Whether a person who types `letter` means `group`, whichever space or apostrophe the keyboard has.
+function sameMark(letter : String, group : String) : Bool =
+    letter == group || space(letter) && space(group) || apostrophe(letter) && apostrophe(group)
+
+function apostrophe(letter : String) : Bool = letter == "'" || letter == "’"
+
 // Marks without a width, which some languages put around a sign.
-function mark(letter : String) : Bool = letter == "\u200e" || letter == "\u200f" || letter == "\u061c"
+function mark(letter : String) : Bool =
+    letter == "\u200e" || letter == "\u200f" || letter == "\u061c"
 
 function split(text : String, at : String) : Option[(String, String)] {
     let parts := text.split(at)
@@ -333,10 +378,14 @@ function holds(test : String, n : Int) : Bool {
     let unequal := test.contains("!=")
     if let Some((left, right)) := split(test, if unequal then "!=" else "=") {
         let value := match split(left, "%") { Some((_, by)) => n % toInt(by), None => n }
-        let found := right.split(",").any(part => match split(part, "..") {
-            Some((low, high)) => value >= toInt(low) && value <= toInt(high),
-            None => value == toInt(part),
-        })
+        let found :=
+            right.split(",").any(
+                part =>
+                    match split(part, "..") {
+                        Some((low, high)) => value >= toInt(low) && value <= toInt(high),
+                        None => value == toInt(part),
+                    },
+            )
         return found != unequal
     }
     false
@@ -346,7 +395,11 @@ function holds(test : String, n : Int) : Bool {
 // digits that `print` shows, so 1.005 gives 1.01.
 function rounded(value : double, digits : Int, shift : Int) : (String, String) {
     let shown := value.text()
-    let (number, power) := match split(shown, "e") { Some((front, by)) => (front, toInt(by.replace("+", ""))), None => (shown, 0) }
+    let (number, power) :=
+        match split(shown, "e") {
+            Some((front, by)) => (front, toInt(by.replace("+", ""))),
+            None => (shown, 0),
+        }
     let (whole, rest) := match split(number, ".") { Some((a, b)) => (a, b), None => (number, "") }
     // All digits, and how many of them stand before the point.
     let mut all := whole + rest
@@ -380,13 +433,19 @@ function tidy(tag : String) : List[String] {
     let parts := tag.trim().split(".").at(0).split("@").at(0).replace("_", "-").split("-")
     let mut found : List[String] := []
     for ((i, part) in parts.enumerate()) {
-        found = found + [if i == 0 then renamed(part.toLower())
-                         else if part.length() == 4 then part[:1].toUpper() + part[1:].toLower()
-                         else part.toUpper()]
+        found =
+            found +
+                [
+                    if i == 0 then renamed(part.toLower())
+                        else if part.length() == 4 then part[:1].toUpper() + part[1:].toLower()
+                        else part.toUpper()
+                ]
     }
-    if found.at(0) == "zh" && found[1:].any(part => part == "TW" || part == "HK" || part == "MO") && !found.contains("Hans") && !found.contains("Hant") {
-        return ["zh", "Hant"] + found[1:]
-    }
+    if found.at(0) == "zh" &&
+        found[1:].any(part => part == "TW" || part == "HK" || part == "MO") &&
+        !found.contains("Hans") && !found.contains("Hant") {
+            return ["zh", "Hant"] + found[1:]
+        }
     found.filter(part => part != "Hans" && part != "Cyrl").toList()
 }
 
@@ -402,7 +461,9 @@ function fieldsOf(tag : String) : Option[List[String]] {
             let mut fields : List[String] := []
             for (i in 0..FIELDS) {
                 let field := if i < own.length() then own.at(i) else ""
-                fields = fields + [match field { "" => above.at(i), "<" => fields.at(i - 1), _ => field }]
+                fields =
+                    fields +
+                        [match field { "" => above.at(i), "<" => fields.at(i - 1), _ => field }]
             }
             return Some(fields)
         }
@@ -413,14 +474,23 @@ function fieldsOf(tag : String) : Option[List[String]] {
 function read(tag : String) : Option[Locale] {
     let fields := fieldsOf(tag)?
     let parts := tag.split("-")
-    Some(Locale(tag, if parts.length() > 1 && parts.at(1).length() == 4 then parts[:2].join("-") else parts.at(0), fields))
+    Some(
+        Locale(
+            tag,
+            if parts.length() > 1 && parts.at(1).length() == 4 then parts[:2].join("-")
+                else parts.at(0),
+            fields,
+        ),
+    )
 }
 
 // The nearest known locale: `de-LU` gives `de`.
 function nearest(tag : String) : Option[Locale] {
     let mut parts := tidy(tag)
     // Spanish in the Americas has habits of its own.
-    let american := parts.length() == 2 && parts.at(0) == "es" && !["ES", "EA", "IC", "GQ", "PH"].contains(parts.at(1))
+    let american :=
+        parts.length() == 2 &&
+            parts.at(0) == "es" && !["ES", "EA", "IC", "GQ", "PH"].contains(parts.at(1))
     while !parts.isEmpty() {
         if american && parts.length() == 1 { return read("es-419") }
         if let Some(found) := read(parts.join("-")) { return Some(found) }
@@ -443,8 +513,14 @@ public function chooseLocale(wanted : List[String], among : List[String] = []) :
     let known := among.map(tag => nearest(tag)).toList()
     for (tag in wanted) {
         if let Some(found) := nearest(tag) {
-            if among.isEmpty() || known.any(own => match own { Some(one) => one.language == found.language, None => false }) { return found }
+            if among.isEmpty() ||
+                known.any(
+                    own => match own { Some(one) => one.language == found.language, None => false },
+                ) { return found }
         }
     }
-    match nearest(if among.isEmpty() then "en" else among.at(0)) { Some(found) => found, None => chooseLocale(["en"]) }
+    match nearest(if among.isEmpty() then "en" else among.at(0)) {
+        Some(found) => found,
+        None => chooseLocale(["en"]),
+    }
 }

@@ -675,10 +675,24 @@ fn root_blank(previous: Option<&Item>, current: &Item) -> usize {
     if attribute_only(&previous.elements) && current.kind == ItemKind::Declaration {
         return 0;
     }
+    // Related constants can stand together, so their author decides.
+    if names_a_value(&previous.elements) && names_a_value(&current.elements) {
+        return current.blank_before.min(1);
+    }
     if current.kind == ItemKind::Declaration && previous.kind == ItemKind::Declaration {
         return 1;
     }
     current.blank_before.min(1)
+}
+
+/// Whether an item is a constant or an alias.
+fn names_a_value(elements: &[Element]) -> bool {
+    let mut words = elements.iter().map_while(|element| match element {
+        Element::Atom(atom) => Some(atom.text.as_str()),
+        _ => None,
+    });
+    let first = words.find(|word| !matches!(*word, "public" | "private" | "package"));
+    matches!(first, Some("const" | "alias"))
 }
 
 fn first_text(elements: &[Element]) -> Option<&str> {
@@ -2239,6 +2253,13 @@ mod tests {
         same(
             "function a() : Int = 1\nfunction b() : Int = 2\n",
             "function a() : Int = 1\n\nfunction b() : Int = 2\n",
+        );
+        // Constants can stand together, with or without a comment.
+        let constants = "const A : Int = 1\npublic const B : Int = 2\n// The third.\nconst C : Int = 3\n\nconst D : Int = 4\nalias E = Int\n";
+        same(constants, constants);
+        same(
+            "const A : Int = 1\n\n\nconst B : Int = 2\nfunction b() : Int = 2\n",
+            "const A : Int = 1\n\nconst B : Int = 2\n\nfunction b() : Int = 2\n",
         );
     }
 }

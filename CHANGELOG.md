@@ -39,6 +39,7 @@ bumps the minor number.
   page of `std.locale` shows how to translate an app so that a missing text does not compile.
 - The names of `let mut (a, b) := pair` and of a record pattern after `let mut` can change. The
   checker took such an assignment and the compiler then refused it.
+- `kestrel fmt` lets related constants stand together. It put an empty line between them.
 - A line that computes a value and drops it, such as `scores.put("Ada", 3)` or `n + 1`, is an
   error, `E_UNUSED_RESULT`. A Map, a Set, a List and a record give a new value, so such a line
   did nothing. The hint shows the line that keeps it, `scores = scores.put("Ada", 3)`. This

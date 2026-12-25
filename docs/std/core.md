@@ -140,7 +140,7 @@ print(t.toList())    // [1.0, 2.0, 3.0, 4.0]
 | `graphemeLength()` | The number of visible characters. |
 | `split(separator)`, `lines()`, `words()` | Splitting. |
 | `padStart(n, fill)`, `padEnd(n, fill)` | Padding. |
-| `reversed()`, `ord()` | A reversed copy, and the code point. |
+| `reversed()`, `ord()` | A reversed copy, and the code point. `97.chr()` is the character of a code point. |
 | `nextCharBoundary(i)`, `nextGraphemeBoundary(i)` | The next safe cut. |
 
 ## Bytes

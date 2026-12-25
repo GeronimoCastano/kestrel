@@ -58,23 +58,22 @@ public function toHtml(blocks : List[Block]) : String {
 }
 
 /// The words of some parts without their form, for a title or a search.
-public function plainText(parts : List[Inline]) : String =
-    joinTexts(
-        [
-            match part {
-                // A line break in the source is a space, as in a browser.
-                Inline.Text(value) => value.replace("\n", " "),
-                Inline.Code(value) => value,
-                Inline.Emphasis(inner) => plainText(inner),
-                Inline.Strong(inner) => plainText(inner),
-                Inline.Strike(inner) => plainText(inner),
-                Inline.Link(_, _, inner) => plainText(inner),
-                Inline.Image(_, _, alt) => alt,
-                Inline.Break => "\n",
-            }
-            for part in parts
-        ].toList(),
-    )
+public function plainText(parts : List[Inline]) : String = joinTexts(
+    [
+        match part {
+            // A line break in the source is a space, as in a browser.
+            Inline.Text(value) => value.replace("\n", " "),
+            Inline.Code(value) => value,
+            Inline.Emphasis(inner) => plainText(inner),
+            Inline.Strong(inner) => plainText(inner),
+            Inline.Strike(inner) => plainText(inner),
+            Inline.Link(_, _, inner) => plainText(inner),
+            Inline.Image(_, _, alt) => alt,
+            Inline.Break => "\n",
+        }
+        for part in parts
+    ].toList(),
+)
 
 function joinTexts(texts : List[String]) : String = texts.join("")
 
