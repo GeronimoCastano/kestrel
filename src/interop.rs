@@ -156,6 +156,26 @@ pub struct Header {
     pub callbacks: Vec<CCallback>,
 }
 
+/// The files that implement a project header: those with its name beside it. The ending
+/// says where a file belongs. C is for every platform, Objective-C and Swift for Apple's,
+/// and Java for Android, whose packager compiles it.
+pub fn files_beside(header: &Path) -> Vec<PathBuf> {
+    if header.extension().is_none_or(|ending| ending != "h") {
+        return vec![];
+    }
+    ["c", "m", "swift", "java"]
+        .into_iter()
+        .map(|ending| header.with_extension(ending))
+        .filter(|source| source.is_file())
+        .collect()
+}
+
+/// Whether a build for this computer compiles `source`, one of [`files_beside`].
+pub fn builds_here(source: &Path) -> bool {
+    let ending = source.extension().unwrap_or_default();
+    ending == "c" || cfg!(target_os = "macos") && (ending == "m" || ending == "swift")
+}
+
 pub(crate) fn header_path(header: &str, directories: &[PathBuf]) -> Option<PathBuf> {
     directories
         .iter()

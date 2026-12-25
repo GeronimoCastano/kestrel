@@ -6,7 +6,10 @@
 //! working directory, and the same sorted list goes into the manifest that
 //! packagers read.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// What a resource path may look like. Every refusal carries it as the hint.
 pub const HINT: &str = "Write a relative path with forward slashes, as in \"assets/icons/home.svg\": no drive letter, no leading slash, and no `..` or empty segment.";
@@ -114,10 +117,18 @@ pub fn package_name(file: &Path) -> Option<String> {
         .map(|package| package.name)
 }
 
-/// The manifest text packagers read: the package name or null, then the sorted,
+/// The manifest text packagers read: the files beside C headers, for every platform, that
+/// implement what the program calls; the package name or null; and the sorted,
 /// deduplicated resource paths.
-pub fn manifest(package: Option<&str>, resources: &[String]) -> String {
+pub fn manifest(package: Option<&str>, resources: &[String], native: &[PathBuf]) -> String {
     let mut object = serde_json::Map::new();
+    object.insert(
+        "native".into(),
+        native
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect(),
+    );
     object.insert(
         "package".into(),
         package.map_or(serde_json::Value::Null, serde_json::Value::from),
@@ -141,8 +152,9 @@ pub fn write_manifest(
     path: &Path,
     package: Option<&str>,
     resources: &[String],
+    native: &[PathBuf],
 ) -> Result<(), String> {
-    fs::write(path, manifest(package, resources))
+    fs::write(path, manifest(package, resources, native))
         .map_err(|error| format!("Cannot write {}: {error}", path.display()))
 }
 
@@ -192,9 +204,12 @@ mod tests {
     fn the_manifest_is_sorted_compact_json_with_a_trailing_newline() {
         let resources = vec!["a/b.png".to_owned(), "z.txt".to_owned()];
         assert_eq!(
-            manifest(Some("demo"), &resources),
-            "{\"package\":\"demo\",\"resources\":[\"a/b.png\",\"z.txt\"]}\n"
+            manifest(Some("demo"), &resources, &["lib/a.m".into()]),
+            "{\"native\":[\"lib/a.m\"],\"package\":\"demo\",\"resources\":[\"a/b.png\",\"z.txt\"]}\n"
         );
-        assert_eq!(manifest(None, &[]), "{\"package\":null,\"resources\":[]}\n");
+        assert_eq!(
+            manifest(None, &[], &[]),
+            "{\"native\":[],\"package\":null,\"resources\":[]}\n"
+        );
     }
 }

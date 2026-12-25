@@ -741,11 +741,22 @@ fn is_type(kind: K) -> bool {
     )
 }
 
-/// The documentation block of a declaration as prose, without its markers.
+/// The documentation block of a declaration as prose, without its markers. `ignore` on a fence is for
+/// `kestrel test`, and Markdown renderers that expect one word there show the whole block as text.
 fn prose(parsed: &Parsed, node: &Node) -> Option<String> {
     let text = doc_block(parsed, node)?;
-    let text = text.trim_matches('\n');
-    (!text.is_empty()).then(|| text.to_owned())
+    let text = text
+        .trim_matches('\n')
+        .split('\n')
+        .map(
+            |line| match line.trim_end().strip_suffix("```kestrel ignore") {
+                Some(indent) => format!("{indent}```kestrel"),
+                None => line.to_owned(),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!text.is_empty()).then_some(text)
 }
 
 /// Every `.kes` file under `folder`, sorted, skipping hidden entries, nested
@@ -943,6 +954,14 @@ mod tests {
         );
         assert!(page.contains("One."), "{page}");
         assert!(!page.contains("///"), "{page}");
+    }
+
+    #[test]
+    fn a_fence_that_tests_skip_is_an_ordinary_one_on_the_page() {
+        let text = "/// Sends it.\n///\n/// ```kestrel ignore\n/// send(1)?\n/// ```\npublic function send(a : Int) : Int = a\n";
+        let page = rendered(text);
+        assert!(page.contains("```kestrel\nsend(1)?\n```"), "{page}");
+        assert!(!page.contains("ignore"), "{page}");
     }
 
     #[test]

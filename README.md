@@ -435,8 +435,10 @@ Any file argument accepts `-` for standard input. `check --stdin-path FILE -`
 treats that input as an unsaved version of `FILE`, which is how the editor checks
 a buffer you have not saved. `build --emit-c PATH` writes
 the generated C and stops; add `-o` to link the program too. `run --emit-c PATH`
-keeps the C of the program it runs. `--manifest FILE` writes the JSON list of files declared with
-[`fs.resource`](docs/std/fs.md), which a packager copies beside the executable.
+keeps the C of the program it runs. `--manifest FILE` writes JSON for a packager: under
+`resources` the files declared with [`fs.resource`](docs/std/fs.md), which go beside the
+executable, and under `native` the [files beside C headers](SYNTAX.md#calling-c-and-python),
+which it compiles for a phone.
 When a program stops with a
 runtime error, `run` and `test` print the calls that led to it; `--no-trace` turns
 that off, and `build --trace` adds it to a saved executable. `build --hot` makes a

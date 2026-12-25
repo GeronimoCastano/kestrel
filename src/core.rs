@@ -496,8 +496,11 @@ pub struct Program {
     /// Headers named by `import c`, and the folders searched for them.
     pub c_headers: Vec<String>,
     pub c_include_dirs: Vec<std::path::PathBuf>,
-    /// C files beside project headers, and system libraries named by `--link` (Q51).
+    /// The files beside project headers that this platform compiles, and system libraries
+    /// named by `--link` (Q51).
     pub c_sources: Vec<std::path::PathBuf>,
+    /// The files beside project headers for every platform, which packagers read.
+    pub native_files: Vec<std::path::PathBuf>,
     pub c_libraries: Vec<String>,
     /// Whether the program calls C. Importing a header alone needs no library.
     pub calls_c: bool,
@@ -1098,15 +1101,21 @@ fn lower_inner(
             c_include_dirs.push(folder.to_owned());
         }
     }
-    let mut c_sources = vec![];
+    let mut native_files = vec![];
     for header in &c_headers {
         for folder in &c_include_dirs {
-            let source = folder.join(header).with_extension("c");
-            if header.ends_with(".h") && source.is_file() && !c_sources.contains(&source) {
-                c_sources.push(source);
+            for source in crate::interop::files_beside(&folder.join(header)) {
+                if !native_files.contains(&source) {
+                    native_files.push(source);
+                }
             }
         }
     }
+    let c_sources = native_files
+        .iter()
+        .filter(|source| crate::interop::builds_here(source))
+        .cloned()
+        .collect();
     let mut program = Program {
         copyable_layouts: compiler
             .layouts
@@ -1121,6 +1130,7 @@ fn lower_inner(
         c_headers,
         c_include_dirs,
         c_sources,
+        native_files,
         c_libraries: if cfg!(target_os = "linux") {
             vec!["dl".into()]
         } else {

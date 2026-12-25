@@ -575,7 +575,7 @@ fn the_manifest_names_the_package_and_the_sorted_resources() {
     let text = fs::read_to_string(&manifest).unwrap();
     assert_eq!(
         text,
-        "{\"package\":\"fixture\",\"resources\":[\"assets/icons/home.svg\",\"assets/logo.png\"]}\n"
+        "{\"native\":[],\"package\":\"fixture\",\"resources\":[\"assets/icons/home.svg\",\"assets/logo.png\"]}\n"
     );
     // The generated C keeps the same order in its string constants.
     let c = fs::read_to_string(&emitted).unwrap();
@@ -603,7 +603,7 @@ fn the_manifest_names_the_package_and_the_sorted_resources() {
     );
     assert_eq!(
         fs::read_to_string(&empty).unwrap(),
-        "{\"package\":null,\"resources\":[]}\n"
+        "{\"native\":[],\"package\":null,\"resources\":[]}\n"
     );
 
     // A missing argument and the run command refuse the flag.

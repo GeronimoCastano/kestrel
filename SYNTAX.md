@@ -276,6 +276,13 @@ function sum(values : Array[double]) : double with Effects = unsafe { arr_sum(va
 print(sum([1.5, 2.5].toArray()))   // 4.0
 ```
 
+- A header of your own can have its functions in a file beside it with the same
+  name, and `build`, `run` and `test` compile that file. `lib/power.c` belongs to
+  every platform, `lib/power.m` and `lib/power.swift` to macOS and iOS, and
+  `lib/power.java` to Android. An Objective-C file links the frameworks that it
+  imports with `@import`. A Swift file sees the types of the header and gives a
+  function its C name with `@_cdecl("power_level")`. A phone app needs a packager
+  for these files, which reads their paths from `kestrel build --manifest FILE`.
 - `handle Name : double` declares an opaque value that a boundary file makes and
   passes on. Other files receive it through an import, pass it to functions,
   compare it with `==` and `!=`, and read its double with `toDouble()`. Only the

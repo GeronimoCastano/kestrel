@@ -1189,6 +1189,12 @@ fn native_command(
         .iter()
         .filter(|m| m.parsed.source.name != "-")
         .map(|m| PathBuf::from(&m.parsed.source.name))
+        .chain(
+            program
+                .native_files
+                .iter()
+                .filter_map(|p| p.canonical().ok()),
+        )
         .collect::<Vec<_>>();
     // The C compiler and the running program need the memory more than this command does.
     drop(checked);
@@ -1227,7 +1233,18 @@ fn native_command(
             PathBuf::from(path)
         };
         let package = kestrel::resources::package_name(&package_file);
-        kestrel::resources::write_manifest(manifest_path, package.as_deref(), &program.resources)?;
+        let native = program
+            .native_files
+            .iter()
+            .map(std::path::absolute)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        kestrel::resources::write_manifest(
+            manifest_path,
+            package.as_deref(),
+            &program.resources,
+            &native,
+        )?;
     }
     if command == "build" && !executable {
         if let Some(path) = &artifacts.c {

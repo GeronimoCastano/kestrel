@@ -3924,23 +3924,7 @@ fn build_at(program: &Program, destination: &Path, flags: &[&str]) -> Result<(),
     let mut objects = vec![];
     for (index, source) in program.c_sources.iter().enumerate() {
         let object = temp.path.join(format!("source{index}.o"));
-        let output = clang_command()
-            .args(["-std=c11", flags[0], "-c"])
-            .args(sanitizer_flags())
-            .args(thread_flags())
-            .arg(source)
-            .args(&includes)
-            .arg("-o")
-            .arg(&object)
-            .output()
-            .map_err(|e| missing_clang(&e))?;
-        if !output.status.success() {
-            return Err(format!(
-                "Compiling {} failed:\n{}",
-                source.display(),
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
+        compile_source(source, &includes, flags[0], &object)?;
         objects.push(object);
     }
     let output = clang_command()
@@ -3951,6 +3935,7 @@ fn build_at(program: &Program, destination: &Path, flags: &[&str]) -> Result<(),
         .arg(&c_path)
         .args(&objects)
         .args(&includes)
+        .args(swift_link_flags(&program.c_sources)?)
         .args(python_flags(program)?)
         // Leak checks need every block from malloc, so the collection pool is off for them.
         .args(
@@ -3994,6 +3979,97 @@ fn build_at(program: &Program, destination: &Path, flags: &[&str]) -> Result<(),
     }
     fs::rename(&binary, destination)
         .map_err(|e| format!("Cannot save {}: {e}", destination.display()))
+}
+
+/// Compiles one file beside a project header into an object. An Objective-C file manages
+/// its own memory and links the frameworks that it imports. Swift reads the header, so it
+/// can use the types there.
+fn compile_source(
+    source: &Path,
+    includes: &[&std::ffi::OsStr],
+    optimisation: &str,
+    object: &Path,
+) -> Result<(), String> {
+    let ending = source.extension().unwrap_or_default();
+    let output = if ending == "swift" {
+        let speed = if optimisation == "-O0" {
+            "-Onone"
+        } else {
+            "-O"
+        };
+        Command::new("xcrun")
+            .args(["swiftc", "-parse-as-library", "-emit-object", speed])
+            .arg("-import-objc-header")
+            .arg(source.with_extension("h"))
+            .arg("-module-name")
+            .arg(source.file_stem().unwrap_or_default())
+            .args(includes)
+            .arg(source)
+            .arg("-o")
+            .arg(object)
+            .output()
+            .map_err(|e| missing_swift(&e))?
+    } else {
+        let language: &[&str] = if ending == "m" {
+            &["-fobjc-arc", "-fmodules"]
+        } else {
+            &["-std=c11"]
+        };
+        clang_command()
+            .args(language)
+            .args([optimisation, "-c"])
+            .args(sanitizer_flags())
+            .args(thread_flags())
+            .arg(source)
+            .args(includes)
+            .arg("-o")
+            .arg(object)
+            .output()
+            .map_err(|e| missing_clang(&e))?
+    };
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "Compiling {} failed:\n{}",
+        source.display(),
+        String::from_utf8_lossy(&output.stderr)
+    ))
+}
+
+fn missing_swift(error: &std::io::Error) -> String {
+    format!(
+        "Cannot start the Swift compiler: {error}. Install the Command Line Tools with `xcode-select --install`."
+    )
+}
+
+/// Where the linker finds the libraries that a Swift object names. They are part of macOS.
+fn swift_link_flags(sources: &[PathBuf]) -> Result<Vec<std::ffi::OsString>, String> {
+    let swift = |source: &PathBuf| source.extension().is_some_and(|ending| ending == "swift");
+    if !sources.iter().any(swift) {
+        return Ok(vec![]);
+    }
+    let ask = |arguments: &[&str]| {
+        let output = Command::new("xcrun")
+            .args(arguments)
+            .output()
+            .map_err(|e| missing_swift(&e))?;
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        Ok::<_, String>(PathBuf::from(path))
+    };
+    let compiler = ask(&["--find", "swiftc"])?;
+    let folders = [
+        ask(&["--show-sdk-path"])?.join("usr/lib/swift"),
+        compiler.with_file_name("../lib/swift/macosx"),
+    ];
+    Ok(folders
+        .into_iter()
+        .map(|folder| {
+            let mut flag = std::ffi::OsString::from("-L");
+            flag.push(folder);
+            flag
+        })
+        .collect())
 }
 
 pub fn write_c(program: &Program, destination: &Path) -> Result<(), String> {

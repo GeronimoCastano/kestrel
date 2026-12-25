@@ -14,6 +14,9 @@ bumps the minor number.
   `if` of a `match` arm. `xs.map(x => load(x).count)` gave zeros and `xs.filter(x => load(x).ok)` an empty
   list when the record also holds a String or a List. The compiler now also checks its own output for a value
   that is read after its scope dropped it, and stops the build when it finds one.
+- `import c "lib/power.h"` also builds `lib/power.m` and `lib/power.swift` on a Mac, as it builds
+  `lib/power.c` everywhere. `kestrel build --manifest FILE` lists these files and `lib/power.java` under
+  `native`, so a packager can build them for phones.
 - `examples/services` sends push messages through Apple and Google to phones and Macs whose app is closed.
   The guide Outside services shows it.
 - `std.http` speaks HTTP/2 on Windows too, which Apple's service for push messages requires.
@@ -382,6 +385,8 @@ bumps the minor number.
   constant of the file used to be a new name, and now compares with the constant.
 - `+` joins a List and a lazy sequence, so `xs.filter(f) + [9]` needs no `toList()`.
 - `std.math` has `atan2(y, x)`.
+- `kestrel doc` writes an example marked `ignore` as an ordinary code block. Some Markdown renderers printed
+  such a block as text.
 - A crash in C code is reported as `native code crashed`, and the system then ends the
   program with its usual signal. Before, the program reported a stack overflow.
 - `check` refuses a List built from items that an Array or a map keeps, such as

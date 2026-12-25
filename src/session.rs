@@ -861,9 +861,10 @@ impl Session {
         history.remap_locations(&mut program);
         program.c_include_dirs.push(self.root.clone());
         for header in &program.c_headers {
-            let source = self.root.join(header).with_extension("c");
-            if header.ends_with(".h") && source.is_file() && !program.c_sources.contains(&source) {
-                program.c_sources.push(source);
+            for source in crate::interop::files_beside(&self.root.join(header)) {
+                if crate::interop::builds_here(&source) && !program.c_sources.contains(&source) {
+                    program.c_sources.push(source);
+                }
             }
         }
         program.c_libraries = self.libraries.clone();

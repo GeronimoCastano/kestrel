@@ -410,7 +410,15 @@ fn project_library<'a>(
     };
     let mut command = toolchain(true);
     let link = if !cfg!(windows) {
-        command.arg(source);
+        if source.extension().is_some_and(|ending| ending == "c") {
+            command.arg(source);
+        } else {
+            let object = folder.join(format!("{name}.o"));
+            super::compile_source(source, &includes().collect::<Vec<_>>(), "-O0", &object)?;
+            command
+                .arg(&object)
+                .args(super::swift_link_flags(&[source.to_owned()])?);
+        }
         library.clone()
     } else if super::mingw() {
         let implib = folder.join(format!("lib{name}.dll.a"));
