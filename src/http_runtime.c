@@ -43,7 +43,7 @@ typedef struct {
     KHttpText body_out, headers_out;
     char *location;
     /* An open transfer. libcurl: the easy handle, the multi handle and the header list.
-       WinHTTP: the request, the connection and the session. */
+       WinHTTP: a KHttpWait, the connection and the session. */
     void *transfer, *link, *support;
     bool stream; /* `max_bytes` does not apply, and the time limit covers one silence. */
     bool headed, over;
@@ -696,6 +696,7 @@ typedef BOOL(WINAPI *KWinHttpSetTimeouts)(HINTERNET, int, int, int, int);
 typedef BOOL(WINAPI *KWinHttpSetOption)(HINTERNET, DWORD, LPVOID, DWORD);
 typedef BOOL(WINAPI *KWinHttpCrackUrl)(LPCWSTR, DWORD, DWORD, LPURL_COMPONENTS);
 typedef BOOL(WINAPI *KWinHttpAddRequestHeaders)(HINTERNET, LPCWSTR, DWORD, DWORD);
+typedef WINHTTP_STATUS_CALLBACK(WINAPI *KWinHttpSetStatusCallback)(HINTERNET, WINHTTP_STATUS_CALLBACK, DWORD, DWORD_PTR);
 
 typedef struct {
     KWinHttpOpen open;
@@ -711,6 +712,7 @@ typedef struct {
     KWinHttpSetOption set_option;
     KWinHttpCrackUrl crack_url;
     KWinHttpAddRequestHeaders add_headers;
+    KWinHttpSetStatusCallback set_callback;
 } KHttpWinHttp;
 
 static KHttpWinHttp k_http_winhttp;
@@ -747,6 +749,7 @@ static bool k_http_winhttp_open(KHttpWinHttp *api) {
     K_HTTP_SYMBOL(set_option, "WinHttpSetOption");
     K_HTTP_SYMBOL(crack_url, "WinHttpCrackUrl");
     K_HTTP_SYMBOL(add_headers, "WinHttpAddRequestHeaders");
+    K_HTTP_SYMBOL(set_callback, "WinHttpSetStatusCallback");
     return true;
 }
 
@@ -768,6 +771,53 @@ static wchar_t *k_http_wide(const char *text, size_t length) {
     MultiByteToWideChar(CP_UTF8, 0, text, (int)length, wide, needed);
     wide[needed] = L'\0';
     return wide;
+}
+
+/* A request that runs while its thread waits. A blocking read in WinHTTP can outlast the time limit
+   it was given by seconds, so the wait happens here, against the clock of the call. */
+typedef struct {
+    HINTERNET request;
+    HANDLE done, closed;
+    DWORD code, amount; /* The result of the last step, set before `done`. */
+    bool sending;       /* WinHTTP may still read the program's body. */
+    LONG volatile users;
+    char chunk[16384];
+} KHttpWait;
+
+/* Both the program and WinHTTP hold a request, and the last one to leave frees it. */
+static void k_http_winhttp_leave(KHttpWait *wait) {
+    if (InterlockedDecrement(&wait->users) > 0) return;
+    if (wait->done) CloseHandle(wait->done);
+    if (wait->closed) CloseHandle(wait->closed);
+    free(wait);
+}
+
+/* WinHTTP calls this from its own threads. HANDLE_CLOSING is the last call for a request. */
+static void CALLBACK k_http_winhttp_step(HINTERNET handle, DWORD_PTR context, DWORD status, LPVOID information, DWORD length) {
+    KHttpWait *wait = (KHttpWait *)context;
+    (void)handle;
+    if (!wait) return;
+    switch (status) {
+    case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING:
+        SetEvent(wait->closed);
+        k_http_winhttp_leave(wait);
+        return;
+    case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR:
+        wait->code = ((WINHTTP_ASYNC_RESULT *)information)->dwError;
+        break;
+    case WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE:
+        wait->amount = *(DWORD *)information;
+        break;
+    case WINHTTP_CALLBACK_STATUS_READ_COMPLETE:
+        wait->amount = length;
+        break;
+    case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+    case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE:
+        break;
+    default:
+        return;
+    }
+    SetEvent(wait->done);
 }
 
 /* Reads the response header block, one CRLF line at a time. */
@@ -800,9 +850,10 @@ static void k_http_winhttp_block(KHttpWinHttp *api, void *request, KHttpHop *hop
 
 /* The message for a failed WinHTTP call, naming what failed. */
 static bool k_http_winhttp_failed(KHttpHop *hop, DWORD code, KError *error) {
-    if (code == WSAETIMEDOUT) code = ERROR_WINHTTP_TIMEOUT;
     if (hop->too_large) return k_http_failf(error, "std.http: the response from %s is larger than %lld bytes", hop->host, (long long)hop->max_bytes);
     if (hop->cancelled) return k_http_failf(error, "std.http: the request to %s was cancelled", hop->host);
+    /* Windows can give up on a connection before the time limit does. */
+    if (code == ERROR_WINHTTP_TIMEOUT && k_http_now_ms() < hop->deadline) code = ERROR_WINHTTP_CANNOT_CONNECT;
     if (code == ERROR_WINHTTP_TIMEOUT && hop->stream && hop->headed)
         return k_http_failf(error, "std.http: %s sent nothing for %lld ms", hop->host, (long long)hop->timeout_total);
     if (code == ERROR_WINHTTP_TIMEOUT) return k_http_failf(error, "std.http: the request to %s timed out after %lld ms", hop->host, (long long)hop->timeout_total);
@@ -851,42 +902,53 @@ static wchar_t *k_http_winhttp_headers(KHttpHop *hop) {
 
 /* Closes the hop's transfer, whether it has ended or not. */
 static void k_http_shut(KHttpHop *hop) {
-    if (hop->transfer) k_http_winhttp.close_handle(hop->transfer);
+    KHttpWait *wait = hop->transfer;
+    if (wait) {
+        /* A step that still runs ends on a thread of WinHTTP, and nobody waits for it unless it
+           reads the body, which belongs to the program. */
+        if (wait->request && k_http_winhttp.close_handle(wait->request) && wait->sending) WaitForSingleObject(wait->closed, INFINITE);
+        k_http_winhttp_leave(wait);
+    }
     if (hop->link) k_http_winhttp.close_handle(hop->link);
     if (hop->support) k_http_winhttp.close_handle(hop->support);
     hop->transfer = hop->link = hop->support = NULL;
 }
 
+/* Waits for the step that `started` tells about, until the deadline or a cancel. After a
+   failure the step may still run, so the only thing left to do is k_http_shut. */
+static bool k_http_winhttp_wait(KHttpHop *hop, BOOL started, KError *error) {
+    KHttpWait *wait = hop->transfer;
+    if (!started) return k_http_winhttp_failed(hop, GetLastError(), error);
+    for (;;) {
+        int64_t left = hop->deadline - k_http_now_ms();
+        if (left < 0) left = 0;
+        if (WaitForSingleObject(wait->done, left < 50 ? (DWORD)left : 50) == WAIT_OBJECT_0)
+            return !wait->code || k_http_winhttp_failed(hop, wait->code, error);
+        if (k_task_cancelled()) {
+            hop->cancelled = true;
+            return k_http_winhttp_failed(hop, 0, error);
+        }
+        if (left == 0) return k_http_winhttp_failed(hop, ERROR_WINHTTP_TIMEOUT, error);
+    }
+}
+
 /* Waits until more of the reply's body has arrived or it is over. */
 static bool k_http_more(KHttpHop *hop, KError *error) {
     KHttpWinHttp *api = &k_http_winhttp;
+    KHttpWait *wait = hop->transfer;
     if (hop->over) return true;
-    int64_t remaining = hop->deadline - k_http_now_ms();
-    if (remaining <= 0) return k_http_winhttp_failed(hop, ERROR_WINHTTP_TIMEOUT, error);
-    DWORD wait = remaining > INT_MAX ? INT_MAX : (DWORD)remaining;
-    api->set_option(hop->transfer, WINHTTP_OPTION_RECEIVE_TIMEOUT, &wait, sizeof wait);
-    DWORD available = 0, read = 0;
-    bool ok = api->query_data(hop->transfer, &available);
-    DWORD code = ok ? 0 : GetLastError();
-    if (k_task_cancelled()) {
-        hop->cancelled = true;
-        return k_http_winhttp_failed(hop, 0, error);
-    }
-    if (!ok) return k_http_winhttp_failed(hop, code, error);
+    if (!k_http_winhttp_wait(hop, api->query_data(wait->request, NULL), error)) return false;
+    DWORD available = wait->amount;
     if (!hop->stream && (size_t)available > (size_t)hop->max_bytes - hop->body_out.length) {
         hop->too_large = true;
         return k_http_winhttp_failed(hop, 0, error);
     }
     if (available) {
-        char chunk[16384];
-        if (!api->read_data(hop->transfer, chunk, available < sizeof chunk ? available : (DWORD)sizeof chunk, &read))
-            return k_http_winhttp_failed(hop, GetLastError(), error);
-        if (!k_http_text_add(&hop->body_out, chunk, read)) k_fatal("Out of memory");
+        DWORD size = available < sizeof wait->chunk ? available : (DWORD)sizeof wait->chunk;
+        if (!k_http_winhttp_wait(hop, api->read_data(wait->request, wait->chunk, size, NULL), error)) return false;
+        if (!k_http_text_add(&hop->body_out, wait->chunk, wait->amount)) k_fatal("Out of memory");
     }
-    hop->over = read == 0;
-    /* A reply without a length ends when the server closes the connection, and WinHTTP can report its
-       own timeout as that end. The clock tells the two apart; 50 ms cover a timer that fires early. */
-    if (hop->over && k_http_now_ms() + 50 >= hop->deadline) return k_http_winhttp_failed(hop, ERROR_WINHTTP_TIMEOUT, error);
+    hop->over = wait->amount == 0;
     return true;
 }
 
@@ -894,7 +956,12 @@ static bool k_http_more(KHttpHop *hop, KError *error) {
 static bool k_http_open(KHttpHop *hop, KError *error) {
     KHttpWinHttp *api = &k_http_winhttp;
     bool ok = false;
-    void *session = NULL, *connection = NULL, *request = NULL;
+    HINTERNET session = NULL, connection = NULL, request = NULL;
+    KHttpWait *wait = hop->transfer = calloc(1, sizeof *wait);
+    if (!wait) k_fatal("Out of memory");
+    wait->users = 1;
+    wait->done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    wait->closed = CreateEventW(NULL, TRUE, FALSE, NULL);
     wchar_t *url = k_http_wide(hop->url, strlen(hop->url));
     wchar_t *verb = k_http_wide(hop->method, strlen(hop->method));
     wchar_t *headers = k_http_winhttp_headers(hop);
@@ -903,6 +970,10 @@ static bool k_http_open(KHttpHop *hop, KError *error) {
     memset(&parts, 0, sizeof parts);
     parts.dwStructSize = sizeof parts;
     parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength = (DWORD)-1;
+    if (!wait->done || !wait->closed) {
+        k_http_winhttp_failed(hop, GetLastError(), error);
+        goto done;
+    }
     if (!api->crack_url(url, 0, 0, &parts)) {
         k_http_failf(error, "std.http: the URL is not valid");
         goto done;
@@ -915,7 +986,7 @@ static bool k_http_open(KHttpHop *hop, KError *error) {
     memcpy(object, parts.lpszUrlPath, (parts.dwUrlPathLength + parts.dwExtraInfoLength) * sizeof *object);
     object[parts.dwUrlPathLength + parts.dwExtraInfoLength] = L'\0';
     bool secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
-    session = api->open(L"Kestrel", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    session = api->open(L"Kestrel", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
     if (!session) {
         k_http_winhttp_failed(hop, GetLastError(), error);
         goto done;
@@ -931,32 +1002,37 @@ static bool k_http_open(KHttpHop *hop, KError *error) {
         k_http_winhttp_failed(hop, GetLastError(), error);
         goto done;
     }
+    DWORD_PTR context = (DWORD_PTR)wait;
+    if (!api->set_option(request, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof context) ||
+        api->set_callback(request, k_http_winhttp_step, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0) ==
+            WINHTTP_INVALID_STATUS_CALLBACK) {
+        k_http_winhttp_failed(hop, GetLastError(), error);
+        api->close_handle(request);
+        goto done;
+    }
+    wait->request = request;
+    wait->users = 2;
     /* Redirects are followed by this file, so WinHTTP must not follow them itself. */
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     api->set_option(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof policy);
     /* Windows 8.1 and later undo gzip and deflate, unless the program asks for one itself. */
     DWORD unpack = 3; /* WINHTTP_DECOMPRESSION_FLAG_ALL */
     if (!k_http_has_header(hop, "accept-encoding")) api->set_option(request, 118 /* WINHTTP_OPTION_DECOMPRESSION */, &unpack, sizeof unpack);
-    int milliseconds = hop->timeout_ms > INT_MAX ? INT_MAX : (int)hop->timeout_ms;
-    /* WinHTTP does not document waiting again after a receive timeout, so each wait gets
-       the time that is left. Cancellation takes effect between chunks of the body. */
-    api->set_timeouts(request, milliseconds, milliseconds, milliseconds, milliseconds);
+    /* No limits of its own: k_http_winhttp_wait keeps the only one. */
+    DWORD forever = 0xFFFFFFFF;
+    api->set_timeouts(request, 0, 0, 0, 0);
+    api->set_option(request, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &forever, sizeof forever);
     if (headers[0] && !api->add_headers(request, headers, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
         k_http_winhttp_failed(hop, GetLastError(), error);
         goto done;
     }
     LPVOID body = hop->send_body ? (LPVOID)hop->body : WINHTTP_NO_REQUEST_DATA;
     DWORD body_length = hop->send_body ? (DWORD)hop->body_length : 0;
-    if (!api->send_request(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, body, body_length, body_length, 0)) {
-        k_http_winhttp_failed(hop, GetLastError(), error);
+    wait->sending = body_length > 0;
+    if (!k_http_winhttp_wait(hop, api->send_request(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, body, body_length, body_length, context), error))
         goto done;
-    }
-    if (!api->receive_response(request, NULL)) {
-        DWORD code = GetLastError();
-        if (k_task_cancelled()) hop->cancelled = true;
-        k_http_winhttp_failed(hop, code, error);
-        goto done;
-    }
+    wait->sending = false;
+    if (!k_http_winhttp_wait(hop, api->receive_response(request, NULL), error)) goto done;
     DWORD status = 0, status_size = sizeof status;
     api->query_headers(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX);
     k_http_winhttp_block(api, request, hop);
@@ -978,7 +1054,6 @@ static bool k_http_open(KHttpHop *hop, KError *error) {
     }
     ok = true;
 done:
-    hop->transfer = request;
     hop->link = connection;
     hop->support = session;
     free(url);

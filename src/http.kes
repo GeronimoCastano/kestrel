@@ -395,7 +395,7 @@ public record Event(data : String, name : String = "message", id : String = "")
 // hours, and `maxBytes` limits one line. To stop earlier, cancel the task.
 public function stream(
     url : String,
-    onLine : String -> void or Error with Effects,
+    mut onLine : String -> void or Error with Effects,
     method : String = "GET",
     body : String = "",
     headers : Map[String, String] = Map(),
@@ -426,7 +426,7 @@ public function stream(
 // The rules are those of `stream`.
 public function events(
     url : String,
-    onEvent : Event -> void or Error with Effects,
+    mut onEvent : Event -> void or Error with Effects,
     method : String = "GET",
     body : String = "",
     headers : Map[String, String] = Map(),
@@ -465,7 +465,7 @@ function eventText(event : Event) : String or Error {
 
 function readEvents(
     reply : Int,
-    onEvent : Event -> void or Error with Effects,
+    mut onEvent : Event -> void or Error with Effects,
     maxBytes : Int,
 ) : void or Error with Effects {
     let mut data := ""
@@ -517,7 +517,7 @@ function readEvents(
 public function download(
     url : String,
     path : String,
-    progress : (Int, Option[Int]) -> void with Effects = (done, total) => {},
+    mut progress : (Int, Option[Int]) -> void with Effects = (done, total) => {},
     headers : Map[String, String] = Map(),
     timeoutMs : Int = 30000,
 ) : Response or Error with Effects {
@@ -555,7 +555,7 @@ function save(
     reply : Int,
     headers : String,
     path : String,
-    progress : (Int, Option[Int]) -> void with Effects,
+    mut progress : (Int, Option[Int]) -> void with Effects,
 ) : void or Error with Effects {
     fs.writeBytes(path, "".bytes())?
     let total :=
@@ -583,7 +583,7 @@ function follow(
     headers : Map[String, String],
     timeoutMs : Int,
     maxBytes : Int,
-    read : (Int, String) -> void or Error with Effects,
+    mut read : (Int, String) -> void or Error with Effects,
 ) : Response or Error with Effects {
     checkMethod(method)?
     checkUrl(url)?

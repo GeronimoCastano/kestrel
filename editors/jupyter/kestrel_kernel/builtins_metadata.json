@@ -3638,10 +3638,10 @@
     },
     {
       "name": "stream",
-      "signature": "std.http.stream(url : String, onLine : String -> void or Error with Effects, method : String = \"GET\", body : String = \"\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 1048576) : Response or Error with Effects",
+      "signature": "std.http.stream(url : String, mut onLine : String -> void or Error with Effects, method : String = \"GET\", body : String = \"\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 1048576) : Response or Error with Effects",
       "parameters": [
         "url : String",
-        "onLine : String -> void or Error with Effects",
+        "mut onLine : String -> void or Error with Effects",
         "method : String = \"GET\"",
         "body : String = \"\"",
         "headers : Map[String, String] = Map()",
@@ -3653,10 +3653,10 @@
     },
     {
       "name": "events",
-      "signature": "std.http.events(url : String, onEvent : Event -> void or Error with Effects, method : String = \"GET\", body : String = \"\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 1048576) : Response or Error with Effects",
+      "signature": "std.http.events(url : String, mut onEvent : Event -> void or Error with Effects, method : String = \"GET\", body : String = \"\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 1048576) : Response or Error with Effects",
       "parameters": [
         "url : String",
-        "onEvent : Event -> void or Error with Effects",
+        "mut onEvent : Event -> void or Error with Effects",
         "method : String = \"GET\"",
         "body : String = \"\"",
         "headers : Map[String, String] = Map()",
@@ -3668,11 +3668,11 @@
     },
     {
       "name": "download",
-      "signature": "std.http.download(url : String, path : String, progress : (Int, Option[Int]) -> void with Effects = (done, total) => {}, headers : Map[String, String] = Map(), timeoutMs : Int = 30000) : Response or Error with Effects",
+      "signature": "std.http.download(url : String, path : String, mut progress : (Int, Option[Int]) -> void with Effects = (done, total) => {}, headers : Map[String, String] = Map(), timeoutMs : Int = 30000) : Response or Error with Effects",
       "parameters": [
         "url : String",
         "path : String",
-        "progress : (Int, Option[Int]) -> void with Effects = (done, total) => {}",
+        "mut progress : (Int, Option[Int]) -> void with Effects = (done, total) => {}",
         "headers : Map[String, String] = Map()",
         "timeoutMs : Int = 30000"
       ],

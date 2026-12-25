@@ -37,6 +37,8 @@ bumps the minor number.
 - `fs.rename` replaces an existing file on Windows too.
 - On Windows, a server that stops in the middle of a reply without a length gives a timeout
   Error. Before, `std.http` returned the part that had arrived as the whole reply.
+- On Windows, `timeoutMs` ends a request on time and `cancel` stops one that waits for a silent
+  server. Before, both could take seconds longer.
 - A function that calls a callback and returns its Error compiles. Before, `return e` was
   refused as a borrow when the callback got a lambda.
 - A callback with a parameter such as `String or Error` takes a plain `Error` or a plain

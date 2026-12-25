@@ -1031,11 +1031,16 @@ import std.http
 
 let reply := http.stream("ORIGIN/lines", line => { print(f"[{line}]") })?
 print(f"{reply.status} [{reply.body}]")
+let lines : Array[String] := Array.empty()
+let mut events := 0
+http.stream("ORIGIN/lines", line => { lines.append(line) })?
+http.events("ORIGIN/events", event => { events += 1 })?
+print(f"{lines.length()} lines and {events} events")
 print(http.stream("ORIGIN/missing", line => { print("never") })?.body)
 let echo := http.stream("ORIGIN/echo", line => { print(line) }, method = "PUT", body = "{}")?
 "#
         )),
-        "[one]\n[two]\n[]\n[l\u{e9}st]\n200 []\nnope\nPUT|{}|-|-|application/json\n"
+        "[one]\n[two]\n[]\n[l\u{e9}st]\n200 []\n4 lines and 3 events\nnope\nPUT|{}|-|-|application/json\n"
     );
 }
 
@@ -1071,7 +1076,7 @@ fn a_stream_that_stops_early_is_an_error() {
 import std.http
 import std.time
 
-function show(path : String, use : String -> void or Error with Effects, limit : Int = 1000) : void with Effects {
+function show(path : String, mut use : String -> void or Error with Effects, limit : Int = 1000) : void with Effects {
     match http.stream("ORIGIN" + path, use, timeoutMs = 400, maxBytes = limit) {
         Error(e) => print(e.message()),
         _ => print("no error"),
@@ -1082,10 +1087,13 @@ let started := time.monotonic()
 show("/quiet", line => { print(line) })
 let took := (time.monotonic() - started) / 1_000_000
 print(if took < 2500 { "gave up in time" } else { f"gave up after {took} ms" })
+let again := time.monotonic()
 match http.get("ORIGIN/quiet", timeoutMs = 400) {
     Error(e) => print(e.message()),
     reply => print(f"a cut reply: {reply.body}"),
 }
+let waited := (time.monotonic() - again) / 1_000_000
+print(if waited < 2500 { "gave up in time" } else { f"gave up after {waited} ms" })
 show("/lines", line => Error("I have enough"))
 show("/big", line => {})
 show("/bad-utf8", line => {})
@@ -1101,9 +1109,10 @@ show("/bad-utf8", line => {})
     assert!(lines[3].contains("sent nothing for 400 ms"), "{text}");
     assert_eq!(lines[4], "gave up in time", "{text}");
     assert!(lines[5].contains("timed out after 400 ms"), "{text}");
-    assert_eq!(lines[6], "I have enough");
-    assert!(lines[7].contains("is longer than 1000 bytes"), "{text}");
-    assert!(lines[8].contains("is not valid UTF-8 text"), "{text}");
+    assert_eq!(lines[6], "gave up in time", "{text}");
+    assert_eq!(lines[7], "I have enough");
+    assert!(lines[8].contains("is longer than 1000 bytes"), "{text}");
+    assert!(lines[9].contains("is not valid UTF-8 text"), "{text}");
 }
 
 #[test]
@@ -1129,6 +1138,33 @@ print("after")
     ));
     assert_eq!(text, "after\n");
     assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn cancelling_a_task_stops_a_request_to_a_silent_server() {
+    let site = site();
+    assert_eq!(
+        stdout(&program(
+            &site,
+            r#"
+import std.http
+import std.time
+
+function read() : void or Error with Effects {
+    let _ := http.get("ORIGIN/quiet")?
+}
+let started := time.monotonic()
+let _ := scope {
+    let work := async read()
+    time.sleep(0.3)
+    cancel work
+}
+let took := (time.monotonic() - started) / 1_000_000
+print(if took < 2500 { "stopped" } else { f"stopped after {took} ms" })
+"#,
+        )),
+        "stopped\n"
+    );
 }
 
 #[test]

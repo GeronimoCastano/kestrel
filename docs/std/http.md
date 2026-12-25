@@ -119,6 +119,13 @@ JSON lines, or for text that a server writes slowly.
 http.stream("https://example.org/log", line => { print(line) })?
 ```
 
+The function may change what is around it, for example to keep the lines:
+
+```kestrel
+let lines : Array[String] := Array.empty()
+http.stream("https://example.org/log", line => { lines.append(line) })?
+```
+
 - An Error from the function ends the request and comes back from `stream`. So does a
   connection that breaks before the reply is complete.
 - `timeoutMs` limits each wait and not the whole reply, so a stream can last for hours.
@@ -237,10 +244,8 @@ scope {
 }?
 ```
 
-`cancel` stops a request, and the awaited result is an Error. On macOS and Linux,
-a cancel stops a transfer that is still receiving data soon after the cancel. On
-Windows, a cancel takes effect between chunks of the body, so a request that is
-still waiting for its reply ends when the reply starts or the time runs out.
+`cancel` stops a request, and the awaited result is an Error. It takes effect
+within a fraction of a second, also while the request waits for a silent server.
 
 ## Platform notes
 
