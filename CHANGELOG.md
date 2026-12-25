@@ -9,6 +9,11 @@ bumps the minor number.
 - Fixed a wrong result without an error: in `match next { Some(job) => { next = None; run(job) } }`
   the change of `next` also emptied `job`. The same happened in `if let`, `while let` and after
   `let (a, b) := pair`. The names of a pattern now keep their values.
+- Fixed wrong results without an error, present since at least 0.11.0. `on && f()?` was always false when `f`
+  returns `Bool or Error`, and so were `on && load(n).ok` and the same after `||`, in a `while` and in the
+  `if` of a `match` arm. `xs.map(x => load(x).count)` gave zeros and `xs.filter(x => load(x).ok)` an empty
+  list when the record also holds a String or a List. The compiler now also checks its own output for a value
+  that is read after its scope dropped it, and stops the build when it finds one.
 - Two classes can hold each other when a List, an Array or an Option lies between them, as in a window
   that holds a panel and a panel that holds an array of windows. The compiler refused some of these.
 - A small proof kernel now decides every theorem. Tactics, `simp` and `smt` only suggest

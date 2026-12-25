@@ -8,14 +8,14 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The loops a statement sits inside, outermost first.
-type LoopPath = Vec<usize>;
+pub(super) type LoopPath = Vec<usize>;
 
 #[derive(Default)]
-struct Uses {
+pub(super) struct Uses {
     /// Every place a slot is named, except where it is assigned or dropped.
-    mentions: BTreeMap<Slot, usize>,
+    pub(super) mentions: BTreeMap<Slot, usize>,
     /// The loops around each assignment to a slot.
-    sets: BTreeMap<Slot, Vec<LoopPath>>,
+    pub(super) sets: BTreeMap<Slot, Vec<LoopPath>>,
     /// The loops around each place a slot is itself a part of a new value.
     parts: BTreeMap<Slot, Vec<LoopPath>>,
 }
@@ -53,7 +53,7 @@ fn mention(slot: Slot, uses: &mut Uses) {
     *uses.mentions.entry(slot).or_default() += 1;
 }
 
-fn atom(atom: &Atom, uses: &mut Uses) {
+pub(super) fn atom(atom: &Atom, uses: &mut Uses) {
     match atom {
         Atom::Slot(slot) => mention(*slot, uses),
         Atom::Int(_)
@@ -110,7 +110,7 @@ fn test(test: &Test, uses: &mut Uses) {
     }
 }
 
-fn rhs(rhs: &Rhs, path: &LoopPath, uses: &mut Uses) {
+pub(super) fn rhs(rhs: &Rhs, path: &LoopPath, uses: &mut Uses) {
     match rhs {
         Rhs::StaticRead(_) => {}
         Rhs::Copy(a)
@@ -188,7 +188,7 @@ fn cleanups(cleanups: &[Cleanup], uses: &mut Uses) {
     }
 }
 
-fn statements(code: &[Statement], path: &mut LoopPath, uses: &mut Uses) {
+pub(super) fn statements(code: &[Statement], path: &mut LoopPath, uses: &mut Uses) {
     for statement in code {
         match statement {
             Statement::Set(slot, value, _) => {

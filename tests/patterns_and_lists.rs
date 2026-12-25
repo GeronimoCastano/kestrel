@@ -620,3 +620,15 @@ print(f"{q} {r}")
         "2 [1, 2, 3] [1, 2]\n5 k! P(x = 1, s = k)\nMap(a => 1, b => 4) 4 zzz\n7 3\nw0\nw2\n5 tops\n"
     );
 }
+
+#[test]
+fn an_answer_outlives_the_value_it_was_read_from() {
+    assert_eq!(
+        printed_by_file(include_str!(
+            "../testdata/language/answers_from_short_lived_values.kes"
+        )),
+        "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nif\n9\ni4\n2\n\
+         [2, 3]\n[1, 2, 3]\n[i1, i2, i3]\n2\ntrue\nSome(2)\n6\n[3, 2, 1]\n([2, 3], [1])\n\
+         [2, 3]\n2\n3\nSome(4)\n"
+    );
+}

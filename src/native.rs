@@ -7,6 +7,8 @@ use crate::{
 };
 #[path = "native_collections.rs"]
 mod collections;
+#[path = "native_dead.rs"]
+mod dead;
 #[path = "native_maps.rs"]
 mod maps;
 #[path = "native_moves.rs"]
@@ -2971,6 +2973,19 @@ fn emit(program: &Program, session: bool) -> Result<String, String> {
                 )
                 .unwrap();
             }
+        }
+        if let Some(slot) = dead::dead_read(&program.globals, function) {
+            let place = function
+                .origin
+                .as_ref()
+                .map(|origin| format!(" in {}:{}", origin.file, origin.line))
+                .unwrap_or_default();
+            return Err(format!(
+                "E_NATIVE_LOWERING: `{}`{place} reads a value after its scope dropped it (slot {}). \
+                 This is a mistake in the compiler, not in your program. Please report it with \
+                 the function: https://github.com/GeronimoCastano/kestrel/issues",
+                function.name, slot.id
+            ));
         }
         let mut emitter = Emitter {
             program,

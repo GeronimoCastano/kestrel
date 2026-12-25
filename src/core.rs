@@ -7033,6 +7033,18 @@ impl<'a, 'b> Builder<'a, 'b> {
         let code = std::mem::replace(&mut self.code, outer);
         result.map(|value| (value, code))
     }
+    /// A Bool that decides a branch, with the code that computes it. The answer gets its own
+    /// slot, because the scope ends before anyone reads it, and with it the values it came from.
+    fn isolated_condition(&mut self, node: &Node) -> Result<(Atom, Vec<Statement>)> {
+        let (value, code) = self.isolated(|builder| {
+            let value = builder.expression(node)?;
+            if value.native != Ty::Bool || matches!(value.atom, Atom::Bool(_)) {
+                return Ok(value);
+            }
+            Ok(builder.temporary(Ty::Bool, Rhs::Copy(value.atom), node))
+        })?;
+        Ok((value.atom, code))
+    }
     fn lookup(&self, name: &str) -> Option<Value> {
         self.scopes
             .iter()
@@ -8095,11 +8107,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                     && self.checked().resolved_calls.contains_key(&node.span);
                 if matches!(operator.as_str(), "&&" | "||") && !overloaded_logical {
                     let slot = self.local(Ty::Bool, false, false);
-                    let (right, mut right_code) =
-                        self.isolated(|builder| builder.expression(&node.children[2]))?;
+                    let (right, mut right_code) = self.isolated_condition(&node.children[2])?;
                     right_code.push(Statement::Set(
                         slot,
-                        Rhs::Copy(right.atom),
+                        Rhs::Copy(right),
                         self.location(node),
                     ));
                     let constant = vec![Statement::Set(
@@ -10209,9 +10220,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     let condition = builder.temporary(Ty::Bool, Rhs::Test(test), pattern);
                     let test = std::mem::take(&mut builder.code);
                     let guard = if let Some(guard) = arm.child(K::Guard) {
-                        let (value, code) =
-                            builder.isolated(|builder| builder.expression(&guard.children[0]))?;
-                        Some((code, value.atom))
+                        let (value, code) = builder.isolated_condition(&guard.children[0])?;
+                        Some((code, value))
                     } else {
                         None
                     };
@@ -11437,8 +11447,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         };
         let id = self.next_loop;
         self.next_loop += 1;
-        let (condition, condition_code) =
-            self.isolated(|builder| builder.expression(condition_node))?;
+        let (condition, condition_code) = self.isolated_condition(condition_node)?;
         self.loops.push((id, self.scopes.len()));
         let (_, body) =
             self.isolated(|builder| builder.expression(node.children.last().unwrap()))?;
@@ -11451,7 +11460,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.code.push(Statement::Loop {
             id,
             condition: condition_code,
-            value: condition.atom,
+            value: condition,
             body,
             step,
         });
@@ -17115,6 +17124,15 @@ impl<'a, 'b> Builder<'a, 'b> {
                 temporary: true,
                 callable: None,
             }
+        } else if value.native != Ty::Unit
+            && value.callable.is_none()
+            && !ends_with_return(&self.code)
+        {
+            // The answer is read after the scope ends, so it cannot stay inside a value
+            // that the body made.
+            let value = self.freeze(value, call)?;
+            self.promote_owners(&value.keepalive, self.scopes.len() - 2);
+            value
         } else {
             value
         };

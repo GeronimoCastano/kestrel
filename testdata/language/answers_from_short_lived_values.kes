@@ -1,0 +1,57 @@
+// The answer of each expression comes out of a value that lives only inside it.
+record Item(ok : Bool, name : String, n : Int)
+
+class Panel {
+    public var ok : Bool = true
+    public var name : String = "panel"
+}
+
+function above(n : Int) : Bool or Error = n > 1
+
+function item(n : Int) : Item = Item(n > 1, f"i{n}", n)
+
+function loaded(n : Int) : Item or Error = item(n)
+
+function found(n : Int) : Option[Item] = if n > 0 then Some(item(n)) else None
+
+function conditions(on : Bool) : void or Error with Effects {
+    print(on && above(2)?)
+    print(!on || above(2)?)
+    print(on && item(2).ok)
+    print(!on || loaded(2)?.ok)
+    print(on && (found(2) ?? item(0)).ok)
+    print(on && Panel().ok)
+    print(on && above(3)? && item(4).ok && !(above(0)?))
+    if on && above(2)? { print("if") } else { print("wrong") }
+    let mut steps := 0
+    while item(4 - steps).ok { steps += 1 }
+    while on && steps < 9 && above(5)? { steps += 1 }
+    print(steps)
+    let named := match found(4) {
+        Some(x) if loaded(x.n)?.ok => x.name,
+        Some(_) => "wrong",
+        None => "none",
+    }
+    print(named)
+    let mut skipped := 0
+    for (i in 0..4) {
+        if on && above(i)? { continue }
+        skipped += 1
+    }
+    print(skipped)
+}
+
+conditions(true)?
+let xs := [1, 2, 3]
+print(xs.filter(x => item(x).ok).toList())
+print(xs.map(x => item(x).n).toList())
+print(xs.map(x => item(x).name).toList())
+print(xs.count(x => item(x).ok))
+print(xs.any(x => item(x).ok))
+print(xs.find(x => item(x).ok))
+print(xs.fold(0, (sum, x) => sum + item(x).n))
+print(xs.sorted(key = x => 0 - item(x).n))
+print(xs.partition(x => item(x).ok))
+print([item(x).n for x in xs if item(x).ok].toList())
+for (x in xs.filter(x => item(x).ok)) { print(x) }
+print(Some(4).map(x => item(x).n))
