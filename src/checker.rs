@@ -10614,6 +10614,35 @@ impl Checker<'_> {
                     );
                     return Type::Invalid;
                 }
+                let item = self.inference.resolve(&item);
+                // `a ?? b != c` is `a ?? (b != c)`, which hardly anybody means.
+                if node.children[2].kind == K::Binary
+                    && given == Type::named("Bool")
+                    && item != given
+                    && !matches!(item, Type::Variable(_) | Type::Invalid)
+                {
+                    let compared = &node.children[2];
+                    let first = self.infer(&compared.children[0], Some(&item));
+                    if self.inference.resolve(&first) == item {
+                        let grouped = format!(
+                            "({} ?? {}) {} {}",
+                            self.text(&node.children[0]),
+                            self.text(&compared.children[0]),
+                            self.text(&compared.children[1]),
+                            self.text(&compared.children[2]),
+                        );
+                        self.error(
+                            node,
+                            "E_TYPE",
+                            format!(
+                                "`??` takes everything on its right, so its fallback here is `{}`.",
+                                self.text(compared)
+                            ),
+                            &format!("Write `{grouped}`."),
+                        );
+                        return Type::Invalid;
+                    }
+                }
                 self.require(&node.children[2], &item, &fallback);
                 self.inference.resolve(&item)
             }

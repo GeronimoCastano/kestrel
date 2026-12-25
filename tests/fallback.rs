@@ -99,4 +99,13 @@ fn a_fallback_hides_no_second_layer() {
         "function two(n : Int) : Int or String or Error = 1\nprint(two(1) ?? 2)\n",
         "Handle each case in a match",
     );
+    // A comparison binds tighter than `??`, so the hint shows where the brackets go.
+    refused(
+        "let a : Option[String] = Some(\"x\")\nif a ?? \"\" != \"y\" { print(1) }\n",
+        "Write `(a ?? \"\") != \"y\"`.",
+    );
+    refused(
+        "print(parseInt(\"3\") ?? 0 > 2)\n",
+        "Write `(parseInt(\"3\") ?? 0) > 2`.",
+    );
 }

@@ -26,6 +26,8 @@ bumps the minor number.
   `E_MOVE_BORROWED`.
 - `std.sql` checks the certificate of a PostgreSQL server on another computer before it sends the
   password. `?sslmode=disable` turns that off for a private network, as inside Docker.
+- `name ?? "" != "y"` is still an error, because `??` takes everything on its right. The message now says so
+  and shows where the brackets go.
 - `print` takes any number of values: `print(name, age)` writes them with a space between, and
   `print(a, b, sep = ", ")` with a comma. `print()` writes an empty line.
 - `std.crypto` checks passkeys: `newPasskey` and `checkPasskey` do the server's part of signing in
