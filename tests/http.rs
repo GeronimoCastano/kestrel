@@ -1069,6 +1069,7 @@ fn a_stream_that_stops_early_is_an_error() {
         &site,
         r#"
 import std.http
+import std.time
 
 function show(path : String, use : String -> void or Error with Effects, limit : Int = 1000) : void with Effects {
     match http.stream("ORIGIN" + path, use, timeoutMs = 400, maxBytes = limit) {
@@ -1077,7 +1078,14 @@ function show(path : String, use : String -> void or Error with Effects, limit :
     }
 }
 show("/cut", line => { print(line) })
+let started := time.monotonic()
 show("/quiet", line => { print(line) })
+let took := (time.monotonic() - started) / 1_000_000
+print(if took < 2500 { "gave up in time" } else { f"gave up after {took} ms" })
+match http.get("ORIGIN/quiet", timeoutMs = 400) {
+    Error(e) => print(e.message()),
+    reply => print(f"a cut reply: {reply.body}"),
+}
 show("/lines", line => Error("I have enough"))
 show("/big", line => {})
 show("/bad-utf8", line => {})
@@ -1091,9 +1099,11 @@ show("/bad-utf8", line => {})
     );
     assert_eq!(lines[2], "first");
     assert!(lines[3].contains("sent nothing for 400 ms"), "{text}");
-    assert_eq!(lines[4], "I have enough");
-    assert!(lines[5].contains("is longer than 1000 bytes"), "{text}");
-    assert!(lines[6].contains("is not valid UTF-8 text"), "{text}");
+    assert_eq!(lines[4], "gave up in time", "{text}");
+    assert!(lines[5].contains("timed out after 400 ms"), "{text}");
+    assert_eq!(lines[6], "I have enough");
+    assert!(lines[7].contains("is longer than 1000 bytes"), "{text}");
+    assert!(lines[8].contains("is not valid UTF-8 text"), "{text}");
 }
 
 #[test]

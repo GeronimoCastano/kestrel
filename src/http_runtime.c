@@ -800,6 +800,7 @@ static void k_http_winhttp_block(KHttpWinHttp *api, void *request, KHttpHop *hop
 
 /* The message for a failed WinHTTP call, naming what failed. */
 static bool k_http_winhttp_failed(KHttpHop *hop, DWORD code, KError *error) {
+    if (code == WSAETIMEDOUT) code = ERROR_WINHTTP_TIMEOUT;
     if (hop->too_large) return k_http_failf(error, "std.http: the response from %s is larger than %lld bytes", hop->host, (long long)hop->max_bytes);
     if (hop->cancelled) return k_http_failf(error, "std.http: the request to %s was cancelled", hop->host);
     if (code == ERROR_WINHTTP_TIMEOUT && hop->stream && hop->headed)
@@ -883,6 +884,9 @@ static bool k_http_more(KHttpHop *hop, KError *error) {
         if (!k_http_text_add(&hop->body_out, chunk, read)) k_fatal("Out of memory");
     }
     hop->over = read == 0;
+    /* A reply without a length ends when the server closes the connection, and WinHTTP can report its
+       own timeout as that end. The clock tells the two apart; 50 ms cover a timer that fires early. */
+    if (hop->over && k_http_now_ms() + 50 >= hop->deadline) return k_http_winhttp_failed(hop, ERROR_WINHTTP_TIMEOUT, error);
     return true;
 }
 
