@@ -17,4 +17,4 @@ function total(a : String, b : String) : Int or Error {
 function totalOrZero(a : String) : Int =
     match parse(a) { Parse(msg) => 0, NotFound(msg) => 0, n => n }
 let _ := total("", "1")
-totalOrZero("")
+print(totalOrZero(""))

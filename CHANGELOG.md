@@ -30,6 +30,13 @@ bumps the minor number.
 - `std.http` reads a reply while it arrives. `http.events(url, event => ...)` follows an event
   stream, such as the answer of an AI service, `http.stream` hands over each line, and
   `http.download` saves a file with progress. Replies may arrive compressed.
+- `std.markdown` reads Markdown with the tables, task lists and struck text of GitHub.
+  `markdown.toHtml(text)` gives HTML that is safe to show, also for a stranger's text, and
+  `markdown.parse(text)` gives a tree of blocks for an app that draws its own.
+- A line that computes a value and drops it, such as `scores.put("Ada", 3)` or `n + 1`, is an
+  error, `E_UNUSED_RESULT`. A Map, a Set, a List and a record give a new value, so such a line
+  did nothing. The hint shows the line that keeps it, `scores = scores.put("Ada", 3)`. This
+  refuses some programs that compiled before.
 - A handler of `http.serve` can answer in pieces with `q.stream` and `q.events`.
 - `http.post(url, Form(fields, files))` uploads files, and `q.file("photo")` reads them on the
   server. A request body can be `Bytes`.

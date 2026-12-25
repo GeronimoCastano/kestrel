@@ -830,13 +830,18 @@ pub fn run_with(
                 cases.push(failure(format!("Cannot write the doctest file: {error}\n")));
                 continue;
             }
-            let project = match modules::check_path(&path, &package) {
+            let mut project = match modules::check_path(&path, &package) {
                 Ok(project) => project,
                 Err(error) => {
                     cases.push(failure(format!("Cannot check the doctest: {error}\n")));
                     continue;
                 }
             };
+            // An example may show a value on a line of its own, as a notebook cell does.
+            if let Some(module) = project.modules.last_mut() {
+                let found = &mut module.checked.diagnostics;
+                found.retain(|diagnostic| diagnostic.code != "E_UNUSED_RESULT");
+            }
             if !project.is_ok() {
                 cases.push(failure(project.render_diagnostics()));
                 continue;

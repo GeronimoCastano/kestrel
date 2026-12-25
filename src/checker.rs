@@ -836,6 +836,7 @@ pub(crate) fn check_in(
             }
         }
     }
+    let unused = std::mem::take(&mut checker.unused);
     let mut checked = package_checked(checker, expression_types);
     // The proof kernel runs only when the selected branch is well-typed, so an
     // inactive branch's kernel pass follows the same rule.
@@ -874,6 +875,7 @@ pub(crate) fn check_in(
             }
         }
     }
+    checked.diagnostics.extend(unused);
     // The unselected branches of an item-level `when` are checked too, so a
     // branch cannot rot on the platform nobody builds.
     let inactive = check_inactive_items(parsed, module, &checked.environment, kernel_ready);
@@ -1376,6 +1378,14 @@ struct Checker<'a> {
     rigid_parameters: BTreeSet<String>,
     associated_names: BTreeSet<String>,
     rigid_indices: BTreeSet<String>,
+    /// Expressions that do outside work or change something. Dropping their result is fine.
+    acting: BTreeSet<Span>,
+    /// Functions declared inside a block.
+    inner_functions: BTreeSet<Span>,
+    /// Lines that drop a value. They come last, so they hide no other check.
+    unused: Vec<Diagnostic>,
+    /// Each `p.update(x = 1)` on a record, which gives a new record.
+    record_updates: BTreeSet<Span>,
     effects_allowed: bool,
     effects_observed: bool,
     receiver_mutable: bool,
@@ -1629,6 +1639,10 @@ impl<'a> Checker<'a> {
             rigid_parameters: BTreeSet::new(),
             associated_names: BTreeSet::new(),
             rigid_indices: BTreeSet::new(),
+            acting: BTreeSet::new(),
+            inner_functions: BTreeSet::new(),
+            unused: vec![],
+            record_updates: BTreeSet::new(),
             effects_allowed: true,
             effects_observed: false,
             receiver_mutable: false,
@@ -1933,6 +1947,7 @@ impl<'a> Checker<'a> {
 
     fn require_effect(&mut self, node: &Node, operation: &str) {
         self.effects_observed = true;
+        self.acting.insert(node.span);
         if !self.effects_allowed {
             self.error(
                 node,
@@ -2281,6 +2296,7 @@ impl<'a> Checker<'a> {
     }
 
     fn require_mutable_receiver(&mut self, node: &Node, receiver: &Node) {
+        self.acting.insert(node.span);
         let roots = self.place_roots(receiver);
         for root in &roots {
             self.note_mutation(root);
@@ -14626,6 +14642,7 @@ impl Checker<'_> {
         if invalid {
             return Type::Invalid;
         }
+        self.record_updates.insert(node.span);
         let Some(callee) = node.children.first().map(ungroup) else {
             return Type::Invalid;
         };
@@ -16923,6 +16940,12 @@ impl Checker<'_> {
     }
 }
 
+/// `xs` in `xs.sorted()`.
+fn receiver_of(call: &Node) -> Option<&Node> {
+    let callee = call.children.first().filter(|_| call.kind == K::Call)?;
+    callee.children.first().filter(|_| callee.kind == K::Member)
+}
+
 impl Checker<'_> {
     /// An expression whose value is thrown away cannot hide a failure: a result that
     /// includes Error must be matched, propagated with `?`, or discarded with `let _ :=`.
@@ -16971,6 +16994,13 @@ impl Checker<'_> {
             }
         }
         visit(root, false, false, self.source, &mut discarded);
+        for block in root.descendants().filter(|node| node.kind == K::Block) {
+            for function in block.children.iter().filter(|c| c.kind == K::Function) {
+                let name = function.child(K::Name).map(|name| name.span);
+                self.inner_functions.extend(name);
+                self.inner_functions.insert(function.span);
+            }
+        }
         for node in discarded {
             if matches!(
                 node.kind,
@@ -16992,8 +17022,12 @@ impl Checker<'_> {
             let Some(ty) = types.get(&node.span) else {
                 continue;
             };
-            let Type::Union(parts) = ty else { continue };
+            let Type::Union(parts) = ty else {
+                self.unused_result(node, ty, &types);
+                continue;
+            };
             if !parts.iter().any(|part| self.is_error_type(part)) {
+                self.unused_result(node, ty, &types);
                 continue;
             }
             self.diagnostics.push(
@@ -17006,6 +17040,146 @@ impl Checker<'_> {
             );
         }
     }
+    /// A line that only computes a value has no effect once that value is dropped, as in
+    /// `scores.put("Ada", 3)`, which gives a new Map.
+    fn unused_result(&mut self, node: &Node, ty: &Type, types: &BTreeMap<Span, &Type>) {
+        if matches!(ty, Type::Invalid | Type::Never | Type::Variable(_))
+            || *ty == Type::named("void")
+            || !self.only_computes(node, types)
+        {
+            return;
+        }
+        let text = |node: &Node| self.source.slice(node.span).trim().to_owned();
+        let hint = match receiver_of(node) {
+            Some(receiver)
+                if place_root(receiver, self.source).is_some()
+                    && types.get(&receiver.span) == Some(&ty) =>
+            {
+                let receiver = text(receiver);
+                format!(
+                    "Keep it with `{receiver} = {}`, or remove this line.",
+                    text(node)
+                )
+            }
+            _ => "Show it with `print`, name it with `let`, or remove this line.".to_owned(),
+        };
+        self.unused.push(
+            Diagnostic::new(
+                "E_UNUSED_RESULT",
+                format!("This line computes a value of type `{ty}` and drops it."),
+                node.span,
+            )
+            .with_hint(hint),
+        );
+    }
+
+    /// Whether an expression changes nothing and does no outside work. Only forms that are
+    /// known to be so count.
+    fn only_computes(&self, node: &Node, types: &BTreeMap<Span, &Type>) -> bool {
+        if self.acting.contains(&node.span) {
+            return false;
+        }
+        match node.kind {
+            K::Call if self.record_updates.contains(&node.span) => {}
+            K::Lambda
+            | K::Name
+            | K::Operator
+            | K::Literal
+            | K::FormatText
+            | K::FormatSpec
+            | K::FormatDebug => {
+                return true;
+            }
+            K::Call | K::Pipe => {
+                let Some(call) = self.resolved_calls.get(&node.span) else {
+                    return false;
+                };
+                // A lambda or a function inside a function can change what it captured, and its
+                // type does not say so. A function of a file captures nothing that can change.
+                let known = match &call.target {
+                    Callable::Builtin(_) => true,
+                    Callable::Declaration { id, .. } => {
+                        id.file != self.source.name || !self.inner_functions.contains(&id.span)
+                    }
+                    _ => false,
+                };
+                if !known {
+                    return false;
+                }
+                let signature = &call.signature;
+                let takes = |p: &Parameter| p.passing != Passing::Borrow;
+                let receiver = receiver_of(node)
+                    .and_then(|receiver| types.get(&receiver.span))
+                    .filter(|ty| !matches!(ty, Type::Namespace(_) | Type::Constructor(..)));
+                // The methods of a String, a List or a Map say in their type what they change.
+                let plain = receiver.is_some_and(|ty| self.is_plain(ty, false));
+                if signature.effects
+                    || signature.asynchronous
+                    || signature.receiver_mutates
+                    || !plain && signature.parameters.iter().any(takes)
+                {
+                    return false;
+                }
+                // An object can change without a `mut`, as a tensor does in `weights.fill_(0.0)`.
+                let mut given = node.children.iter().skip(1).filter_map(|argument| {
+                    types.get(&argument.children.last().unwrap_or(argument).span)
+                });
+                if !plain && (receiver.is_some() || !given.all(|ty| self.is_plain(ty, true))) {
+                    return false;
+                }
+            }
+            K::Group
+            | K::Tuple
+            | K::List
+            | K::SetLiteral
+            | K::Argument
+            | K::NamedArgument
+            | K::Index
+            | K::Slice
+            | K::Range
+            | K::RangeInclusive
+            | K::Member
+            | K::OptionalMember
+            | K::Unary
+            | K::Binary
+            | K::Coalesce
+            | K::FormatString
+            | K::Interpolation => {}
+            _ => return false,
+        }
+        node.children
+            .iter()
+            .all(|child| self.only_computes(child, types))
+    }
+
+    /// Whether a type is a value of the language itself, such as an Int or a List. With
+    /// `parts`, what it holds must be one too.
+    fn is_plain(&self, ty: &Type, parts: bool) -> bool {
+        match ty {
+            Type::Borrow(inner) | Type::StoredView(inner) => self.is_plain(inner, parts),
+            Type::Tuple(items) | Type::Union(items) => {
+                !parts || items.iter().all(|item| self.is_plain(item, parts))
+            }
+            Type::Named(name, arguments) => {
+                matches!(
+                    name.as_str(),
+                    "Int"
+                        | "double"
+                        | "Bool"
+                        | "String"
+                        | "Bytes"
+                        | "List"
+                        | "Map"
+                        | "Set"
+                        | "SortedSet"
+                        | "SortedMap"
+                        | "Option"
+                ) && (!parts || arguments.iter().all(|item| self.is_plain(item, parts)))
+            }
+            _ => false,
+        }
+    }
+
     /// Whether a function's declared result can carry an Error, including a named
     /// error enum such as `Int or AppError`.
     fn returns_some_error(&self, ty: &Type) -> bool {

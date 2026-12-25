@@ -153,7 +153,7 @@ fn postconditions_check_in_imported_bodies_and_header_cycles() {
             "lib.kes",
             "public function checked(n : Int) : Int ensures result == n = n",
         ),
-        ("main.kes", "import lib.{checked}\nchecked(3)"),
+        ("main.kes", "import lib.{checked}\nprint(checked(3))"),
         (
             "a.kes",
             "import b.{other}\npublic function value() : Int ensures result > 0 = 1",
@@ -274,8 +274,8 @@ fn private_declarations_do_not_leak_through_imports() {
 fn package_visibility_is_limited_to_the_same_folder() {
     let project = Project::new(&[
         ("lib.kes", "package function shared() : Int = 1"),
-        ("main.kes", "import lib.{shared}\nshared()"),
-        ("other/main.kes", "import lib.{shared}\nshared()"),
+        ("main.kes", "import lib.{shared}\nprint(shared())"),
+        ("other/main.kes", "import lib.{shared}\nprint(shared())"),
     ]);
     let result = project.check("main.kes");
     assert!(result.is_ok(), "{}", result.render_diagnostics());
@@ -903,7 +903,7 @@ fn module_namespaces_are_not_values_and_functions_stay_qualified() {
     }
     let result = check_source(
         "namespaces.kes",
-        "import std . math as m\nimport std . collections as c\nlet xs : c . List[Int] = [1,2]\nm.sqrt(4.0)",
+        "import std . math as m\nimport std . collections as c\nlet xs : c . List[Int] = [1,2]\nprint(m.sqrt(4.0))",
     );
     assert!(result.checked.is_ok(), "{:?}", result.checked.diagnostics);
 }
@@ -947,7 +947,7 @@ fn namespace_calls_keep_borrow_summaries_for_same_named_exports() {
     );
     fs::write(
         project.0.join("main.kes"),
-        "import left as a\nfunction make() : Int -> Int = a.add(2,_)\nlet f := make()\nf(3)",
+        "import left as a\nfunction make() : Int -> Int = a.add(2,_)\nlet f := make()\nprint(f(3))",
     )
     .unwrap();
     let result = project.check("main.kes");
@@ -986,7 +986,7 @@ fn namespace_calls_cannot_erase_theorem_requirements() {
             "import math as m\nlet n : Nat = 1\nm.checked(n)",
             Some("E_PROOF_ASSUMPTION"),
         ),
-        ("import math as m\nm.checked(true)", None),
+        ("import math as m\nprint(m.checked(true))", None),
     ] {
         let project = Project::new(&[("math.kes", library), ("main.kes", source)]);
         let result = project.check("main.kes");
@@ -1323,7 +1323,10 @@ fn imported_defaults_retain_their_lifetime_and_definition_scope() {
             "recursive.kes",
             "public function recursive(n : Int = recursive()) : Int = n",
         ),
-        ("cycle.kes", "import recursive.{recursive}\nrecursive()"),
+        (
+            "cycle.kes",
+            "import recursive.{recursive}\nprint(recursive())",
+        ),
     ]);
     let good = project.check("good.kes");
     assert!(good.is_ok(), "{}", good.render_diagnostics());
@@ -1465,7 +1468,7 @@ fn typed_default_arguments_work_in_import_cycles_from_every_entry() {
             "b.kes",
             "import a.{value}\npublic function other(n : Int = value()) : Int = n",
         ),
-        ("main.kes", "import a.{value}\nvalue()"),
+        ("main.kes", "import a.{value}\nprint(value())"),
     ]);
     let checked = recursive.check("main.kes");
     assert!(checked.is_ok(), "{}", checked.render_diagnostics());
@@ -1676,7 +1679,7 @@ fn imported_array_factories_preserve_borrows_in_the_element_fields() {
         ),
         (
             "good.kes",
-            "import values.{Point,panels}\nlet p:=Point(\"kept\")\nlet values:=panels(p)\nvalues[0].point.label",
+            "import values.{Point,panels}\nlet p:=Point(\"kept\")\nlet values:=panels(p)\nprint(values[0].point.label)",
         ),
     ]);
     assert!(

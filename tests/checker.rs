@@ -293,13 +293,13 @@ let y : Int = x ?? 0
 #[test]
 fn static_final_fields_are_lazy_immutable_type_members() {
     good(
-        "class C { public static final count : Int = 2 + 3\npublic static final text : String = \"a\" + \"b\"\npublic static final items : List[Int] = [1, 2]\nnew() {} }\nprint(C.count)\nprint(C.text)\nC.items.length()",
+        "class C { public static final count : Int = 2 + 3\npublic static final text : String = \"a\" + \"b\"\npublic static final items : List[Int] = [1, 2]\nnew() {} }\nprint(C.count)\nprint(C.text)\nprint(C.items.length())",
     );
     good(
-        "class C { public static final base : Int = 10\npublic static final doubled : Int = C.base * 2\nnew() {} }\nC.doubled",
+        "class C { public static final base : Int = 10\npublic static final doubled : Int = C.base * 2\nnew() {} }\nprint(C.doubled)",
     );
     good(
-        "class C { private static final secret : Int = 1\nnew() {}\npublic static function read() : Int = C.secret }\nC.read()",
+        "class C { private static final secret : Int = 1\nnew() {}\npublic static function read() : Int = C.secret }\nprint(C.read())",
     );
     refuses(
         "class C { public static final value : MutMap[String, Int] = MutMap()\nnew() {} }",
@@ -882,13 +882,13 @@ fn argument_errors_name_the_mistake() {
 #[test]
 fn named_and_default_arguments_are_checked() {
     good(
-        "function scaled(x : double, scale : double = 1.0) : double = x * scale\nscaled(2.0)\nscaled(2.0, scale = 3.0)",
+        "function scaled(x : double, scale : double = 1.0) : double = x * scale\nprint(scaled(2.0))\nprint(scaled(2.0, scale = 3.0))",
     );
     refuses(
         "function scaled(x : double) : double = x\nscaled(y = 2.0)",
         "E_CALL_ARGUMENTS",
     );
-    good("function scaled(x : double) : double = x\nscaled(2)");
+    good("function scaled(x : double) : double = x\nprint(scaled(2))");
     refuses(
         "function scaled(x : double) : double = x\nscaled(\"2\")",
         "E_CALL_ARGUMENTS",
@@ -1094,10 +1094,10 @@ fn generic_classes_enforce_bounds_and_keep_them_in_methods() {
 #[test]
 fn annotated_partial_calls_and_generic_bounds_survive_aliasing() {
     good(
-        "function add(a : Int, b : Int) : Int = a + b\nlet plusOne : Int -> Int = add(1, _)\nplusOne(2)",
+        "function add(a : Int, b : Int) : Int = a + b\nlet plusOne : Int -> Int = add(1, _)\nprint(plusOne(2))",
     );
     good(
-        "function show[T : Text](x : T) : String = x.text()\nlet formatter := show(_)\nformatter(1)",
+        "function show[T : Text](x : T) : String = x.text()\nlet formatter := show(_)\nprint(formatter(1))",
     );
     refuses(
         "class Point { new() {} }\nfunction show[T : Text](x : T) : String = x.text()\nlet formatter := show(_)\nformatter(Point())",
@@ -1213,7 +1213,7 @@ fn generic_functions_can_be_passed_as_function_values() {
     good(
         "function same(x : T) : T = x\nfunction apply(f : T -> U, x : T) : U = f(x)\nlet n : Int = apply(same, 3)\nlet b : Bool = apply(same, true)",
     );
-    good("function same(x : T) : T = x\nlet f : Int -> Int = same\nf(3)");
+    good("function same(x : T) : T = x\nlet f : Int -> Int = same\nprint(f(3))");
 }
 
 #[test]
@@ -1323,7 +1323,7 @@ fn mutable_storage_keeps_one_element_type_across_uses() {
 #[test]
 fn immutable_map_updates_have_new_collection_types() {
     good(
-        "let empty : Map[String, Int] = Map()\nlet updated := empty.put(\"a\", 1)\nfunction get(m : Map[String, Int]) : Int = match m.get(\"a\") { Some(v) => v, None => 0, }\nget(empty)\nget(updated)",
+        "let empty : Map[String, Int] = Map()\nlet updated := empty.put(\"a\", 1)\nfunction get(m : Map[String, Int]) : Int = match m.get(\"a\") { Some(v) => v, None => 0, }\nprint(get(empty))\nprint(get(updated))",
     );
 }
 
@@ -1668,12 +1668,12 @@ fn collection_equality_constraints_are_preserved() {
         "class Value { new() {} }\nlet xs := [Value()]\nlet contains := xs.contains\ncontains(Value())",
         "E_TRAIT_BOUND",
     );
-    good("let s := Set(1, 2)\nlet add := s.add\nadd(3)");
+    good("let s := Set(1, 2)\nlet add := s.add\nprint(add(3))");
 }
 
 #[test]
 fn script_functions_capture_only_earlier_immutable_values_and_constants() {
-    good("let n := 3\nfunction value() : Int = n\nvalue()");
+    good("let n := 3\nfunction value() : Int = n\nprint(value())");
     good("const MAX_TIME : Int = 10\nfunction value() : Int = MAX_TIME");
     refuses(
         "let mut n := 3\nfunction value() : Int with Effects = n",
@@ -1683,7 +1683,7 @@ fn script_functions_capture_only_earlier_immutable_values_and_constants() {
         "let m := MutMap()\nfunction value() : Option[Int] = m.get(\"a\")",
         "E_SCRIPT_MUTABLE_CAPTURE",
     );
-    good("let mut n := 3\nfunction value(n : Int) : Int = n\nvalue(n)");
+    good("let mut n := 3\nfunction value(n : Int) : Int = n\nprint(value(n))");
     refuses("function value() : Int = n\nlet n := 3", "E_UNKNOWN_NAME");
 }
 
@@ -1882,7 +1882,7 @@ fn parameter_modes_survive_function_values_and_partial_application() {
 #[test]
 fn sorted_sets_require_pure_comparable_methods_instead_of_equality() {
     good(
-        "class Key { has Comparable\npublic final number : Int\nnew(n : Int) { this.number = n }\npublic function compare(other : Key) : Int = this.number - other.number }\nlet keys := SortedSet(Key(1),Key(2))\nlet more := keys.add(Key(3))\nkeys.contains(Key(1))",
+        "class Key { has Comparable\npublic final number : Int\nnew(n : Int) { this.number = n }\npublic function compare(other : Key) : Int = this.number - other.number }\nlet keys := SortedSet(Key(1),Key(2))\nlet more := keys.add(Key(3))\nprint(keys.contains(Key(1)))",
     );
     refuses(
         "class Key { has Comparable\npublic function compare(other : Key) : Bool = true }",
@@ -1896,7 +1896,7 @@ fn sorted_sets_require_pure_comparable_methods_instead_of_equality() {
         "class Key { has Equals\nnew() {}\npublic function equals(other : Key) : Bool = true }\nlet keys := SortedSet(Key())",
         "E_TRAIT_BOUND",
     );
-    good("function order[T : Comparable](a : T, b : T) : Int = a.compare(b)\norder(1,2)");
+    good("function order[T : Comparable](a : T, b : T) : Int = a.compare(b)\nprint(order(1,2))");
 }
 
 #[test]
@@ -2391,7 +2391,7 @@ fn defaults_produce_values_and_lambdas_keep_their_own_returns() {
         "E_DEFAULT_CONTROL",
     );
     good("function f(n : Int or Error = parseInt(\"bad\")) : Int or Error = n?");
-    good("function f(g : Int -> Int = (n : Int) => {return n}) : Int = g(3)\nf()");
+    good("function f(g : Int -> Int = (n : Int) => {return n}) : Int = g(3)\nprint(f())");
 }
 
 #[test]
@@ -2470,7 +2470,7 @@ fn dynamic_views_preserve_mutability_for_script_captures_and_final_fields() {
         "E_FINAL_TYPE",
     );
     good(&format!(
-        "{ERASED_MUTATION}class Holder {{final value : Box[dyn ReadOnly]}}\nlet value : Box[dyn ReadOnly]=box(Tally())\nfunction read() : Int=value.current()\nread()"
+        "{ERASED_MUTATION}class Holder {{final value : Box[dyn ReadOnly]}}\nlet value : Box[dyn ReadOnly]=box(Tally())\nfunction read() : Int=value.current()\nprint(read())"
     ));
     good(&format!(
         "{ERASED_MUTATION}let value : Box[dyn Mutable]=box(Tally())\nfunction change(mut value : Box[dyn Mutable]) : void=value.bump()\nchange(value)"
@@ -2493,9 +2493,9 @@ fn mutating_callables_and_hidden_cursors_are_mutable_script_values() {
         "let cursor:=[1,2].items()\nfunction read() : Option[Int]=cursor.next()",
         "E_SCRIPT_MUTABLE_CAPTURE",
     );
-    good("let f:=move (n : Int) => n + 1\nfunction read() : Int=f(1)\nread()");
+    good("let f:=move (n : Int) => n + 1\nfunction read() : Int=f(1)\nprint(read())");
     good(
-        "let sequence:=[1,2].map(n => n + 1)\nfunction read() : List[Int]=sequence.toList()\nread()",
+        "let sequence:=[1,2].map(n => n + 1)\nfunction read() : List[Int]=sequence.toList()\nprint(read())",
     );
 }
 
@@ -3504,5 +3504,59 @@ fn a_record_of_functions_over_a_class_is_not_mutable() {
     refuses(
         "record Box[T](value : T)\nrecord Two(first : Box[Int], second : Box[Array[Int]])",
         "E_FINAL_TYPE",
+    );
+}
+
+#[test]
+fn a_line_that_drops_a_value_is_refused() {
+    let shapes = "record Point(x : Int, y : Int)\nclass Counter { var n : Int = 0; public mut function next() : Int { this.n += 1; this.n }; public function now() : Int = this.n }\nfunction half(n : Int) : Int = n / 2\nlet c := Counter()\nlet n := 3\nlet p := Point(1, 2)\nlet m := Map(\"a\" => 1)\nlet s := Set(1)\n";
+    for (line, hint) in [
+        ("n + 1", "Show it with `print`"),
+        ("n == 1", "Show it with `print`"),
+        ("p.x", "Show it with `print`"),
+        ("half(n)", "Show it with `print`"),
+        ("half(half(n))", "Show it with `print`"),
+        ("[1, 2].map(x => x + 1)", "Show it with `print`"),
+        ("f\"{n}\"", "Show it with `print`"),
+        (
+            "m.put(\"b\", 2)",
+            "Keep it with `m = m.put(\"b\", 2)`, or remove this line.",
+        ),
+        ("s.add(4)", "Keep it with `s = s.add(4)`"),
+        ("p.update(y = 3)", "Keep it with `p = p.update(y = 3)`"),
+        ("for (i in 0..3) { n + i }", "Show it with `print`"),
+        ("if n > 1 { n }", "Show it with `print`"),
+    ] {
+        let source = format!("{shapes}{line}");
+        let found = checked(&source).diagnostics;
+        assert!(
+            found.len() == 1
+                && found[0].code == "E_UNUSED_RESULT"
+                && found[0].hint.as_ref().unwrap().contains(hint),
+            "{line}\n{found:#?}"
+        );
+    }
+    // Each of these can do something, so it may stand on its own line.
+    for line in [
+        "c.next()",
+        "c.now()",
+        "half(c.next())",
+        "let xs := Array([1]); xs.pop()",
+        "function f(mut c : Counter) : Int = c.next()\nf(c)",
+        "function f() : Int with Effects { print(1); 2 }\nf()",
+        "function f(c : Counter) : Int = c.now()\nf(c)",
+        "function f() : Int { let a := Array([1])\nfunction grow() : Int { a.append(2); 1 }\ngrow()\nlet g := grow\ng()\na.length() }\nprint(f())",
+        "let f := move () => c.next()\nf()",
+        "let _ := half(n)",
+        "function g(m : Map[String, Int]) { m.put(\"b\", 2) }\nprint(g(m))",
+    ] {
+        good(&format!("{shapes}{line}"));
+    }
+    // A mistake in ownership still shows beside it.
+    refuses(
+        &format!(
+            "{shapes}function take(move c : Counter) : void {{}}\ntake(c)\nm.put(\"b\", 2)\nprint(c.now())"
+        ),
+        "E_USE_AFTER_MOVE",
     );
 }

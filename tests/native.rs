@@ -863,8 +863,9 @@ fn postcondition_failures_stop_at_implicit_and_early_returns() {
     let output = execute("function quiet() : void ensures false {}\nquiet()");
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Postcondition failed: false"));
-    let output =
-        execute("function broken() : Int ensures result >= 0 ensures result < 5 = 7\nbroken()");
+    let output = execute(
+        "function broken() : Int ensures result >= 0 ensures result < 5 = 7\nprint(broken())",
+    );
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Postcondition failed: result < 5"));
 }
@@ -1568,11 +1569,7 @@ fn native_assertions_report_both_values_on_failure() {
 
 #[test]
 fn classes_and_stored_borrows_compile_without_heap_boxing() {
-    let source = format!(
-        "{}\nprint(p.area())",
-        include_str!("../testdata/language/panel.kes")
-    );
-    let program = lower(&source);
+    let program = lower(include_str!("../testdata/language/panel.kes"));
     assert!(program.layouts.len() >= 2);
     let generated = native::emit_c(&program).unwrap();
     assert!(generated.contains("struct KRecord_") && generated.contains("KRecord_0 *"));
@@ -1588,7 +1585,7 @@ fn classes_and_stored_borrows_compile_without_heap_boxing() {
 #[test]
 fn class_text_and_debug_fallback_execute_user_methods() {
     let source = format!(
-        "{}\nprint(f\"{{p:?}}\")\nprint(p)",
+        "{}\nprint(p)",
         include_str!("../testdata/language/debug.kes")
     );
     prints(&source, "square of side 2.0\nsquare of side 2.0\n");
@@ -1791,7 +1788,6 @@ print(match value { End => 0, Link(_) => 1, })
 fn typed_errors_propagate_and_widen_to_the_open_error_root() {
     let source = format!(
         r#"{}
-print(totalOrZero(""))
 print(totalOrZero("ok"))
 print(match total("", "1") {{ Parse(msg) => "parse: " + msg, n => n.text(), _ => "other", }})
 print(match total("ok", "ok") {{ Parse(msg) => "bad", n => n.text(), _ => "other", }})
@@ -2565,8 +2561,6 @@ print(total)
 fn persistent_maps_keep_old_values_first_equal_keys_and_borrowed_payloads() {
     let source = format!(
         r#"{}
-print(m.get("b"))
-print(n.get("b"))
 class Key {{has Equals
 public final id : Int
 public final label : String
@@ -3241,38 +3235,25 @@ print(firstBig([1, 7, 9]))
     );
 }
 
-/// A fixture whose last `last` lines are values a session would show, printed instead.
-fn fixture_with_prints(name: &str, last: usize) -> String {
-    let text = fs::read_to_string(format!(
+fn fixture(name: &str) -> String {
+    fs::read_to_string(format!(
         "{}/testdata/language/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .unwrap();
-    let lines = text.lines().collect::<Vec<_>>();
-    let split = lines.len() - last;
-    let shown = lines[split..].iter().map(|line| format!("print({line})"));
-    lines[..split]
-        .iter()
-        .map(|line| line.to_string())
-        .chain(shown)
-        .collect::<Vec<_>>()
-        .join("\n")
+    .unwrap()
 }
 
 #[test]
 fn every_runtime_acceptance_fixture_produces_its_expected_result() {
-    prints(&fixture_with_prints("braces.kes", 0), "{1, 2}\n");
-    prints(&fixture_with_prints("double-zero.kes", 1), "false\n");
-    prints(&fixture_with_prints("panel.kes", 1), "4.0\n");
-    prints(&fixture_with_prints("debug.kes", 1), "square of side 2.0\n");
-    prints(
-        &fixture_with_prints("persistent-map.kes", 2),
-        "None\nSome(2)\n",
-    );
-    prints(&fixture_with_prints("scope.kes", 1), "Some(5)\n");
-    let errors = fixture_with_prints("errors.kes", 0);
+    prints(&fixture("braces.kes"), "{1, 2}\n");
+    prints(&fixture("double-zero.kes"), "false\n");
+    prints(&fixture("panel.kes"), "4.0\n");
+    prints(&fixture("debug.kes"), "square of side 2.0\n");
+    prints(&fixture("persistent-map.kes"), "None\nSome(2)\n");
+    prints(&fixture("scope.kes"), "Some(5)\n");
+    let errors = fixture("errors.kes");
     let errors = errors.replace(
-        "let _ := total(\"\", \"1\")\ntotalOrZero(\"\")",
+        "let _ := total(\"\", \"1\")\nprint(totalOrZero(\"\"))",
         "print(match total(\"\", \"1\") { Parse(m) => f\"Parse(\\\"{m}\\\")\", n => n.text(), _ => \"other\", })\nprint(totalOrZero(\"\"))",
     );
     prints(&errors, "Parse(\"\")\n0\n");
@@ -5324,7 +5305,7 @@ fn earlier_plain_parameters_feed_defaults_without_consuming_string_storage() {
         "9\nsupplied\ndefault\n6\n",
     );
     for source in [
-        "function f(n : Int = n) : Int = n\nf()",
+        "function f(n : Int = n) : Int = n\nprint(f())",
         "function f(a : Int, mut b : Int = a) : Int = b\nf(1)",
         "class Counter {public final n : Int\nnew() {this.n=1}\npublic function f(values : List[Int] = [this.n]) : Int=values.length()}\nCounter().f()",
     ] {

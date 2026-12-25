@@ -59,8 +59,9 @@ fn generic_calls_record_concrete_and_enclosing_rigid_arguments() {
 
 #[test]
 fn parameter_order_and_source_evaluation_order_are_distinct() {
-    let (parsed, checked) =
-        checked("function f(a : Int, b : Int, c : Int = 3) : Int = a + b + c\nf(b = 2, a = 1)");
+    let (parsed, checked) = checked(
+        "function f(a : Int, b : Int, c : Int = 3) : Int = a + b + c\nprint(f(b = 2, a = 1))",
+    );
     let selected = call(&parsed, &checked, "f(b = 2, a = 1)");
     assert_eq!(
         selected
@@ -86,7 +87,7 @@ fn parameter_order_and_source_evaluation_order_are_distinct() {
 #[test]
 fn partial_application_and_lambda_calls_preserve_closure_locations() {
     let (parsed, checked) = checked(
-        "function add(a : Int, b : Int) : Int = a + b\nlet later := add(1, _)\nlater(2)\nlet twice := x => x * 2\ntwice(3)",
+        "function add(a : Int, b : Int) : Int = a + b\nlet later := add(1, _)\nprint(later(2))\nlet twice := x => x * 2\nprint(twice(3))",
     );
     assert!(call(&parsed, &checked, "add(1, _)").partial);
     let Callable::Closure(id) = &call(&parsed, &checked, "later(2)").target else {
@@ -102,7 +103,7 @@ fn partial_application_and_lambda_calls_preserve_closure_locations() {
 #[test]
 fn function_parameters_and_runtime_function_choices_remain_indirect() {
     let (parsed, checked) = checked(
-        "function one(x : Int) : Int = x + 1\nfunction two(x : Int) : Int = x + 2\nfunction apply(f : Int -> Int) : Int = f(1)\nlet mut changing := one\nchanging = two\nchanging(3)\nlet copied := changing\ncopied(4)\nlet chosen := if true then one else two\nchosen(5)",
+        "function one(x : Int) : Int = x + 1\nfunction two(x : Int) : Int = x + 2\nfunction apply(f : Int -> Int) : Int = f(1)\nlet mut changing := one\nchanging = two\nprint(changing(3))\nlet copied := changing\nprint(copied(4))\nlet chosen := if true then one else two\nprint(chosen(5))",
     );
     for expression in ["f(1)", "changing(3)", "copied(4)", "chosen(5)"] {
         assert_eq!(
@@ -177,7 +178,7 @@ fn enum_case_constructors_are_scoped_declarations() {
 #[test]
 fn builtins_and_map_entries_have_typed_calls() {
     let (parsed, checked) = checked(
-        "import std.math.{abs}\nlet key := \"a\"\nlet m := Map(key => 1, \"b\" => 2)\nlet v := m.get(key)\nabs(-1.0)\nprint(v)",
+        "import std.math.{abs}\nlet key := \"a\"\nlet m := Map(key => 1, \"b\" => 2)\nlet v := m.get(key)\nprint(abs(-1.0))\nprint(v)",
     );
     let entries = call(&parsed, &checked, "Map(key => 1, \"b\" => 2)");
     assert_eq!(

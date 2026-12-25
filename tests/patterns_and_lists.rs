@@ -331,7 +331,6 @@ function first(m : Option[Int]) : Int {
 function count(m : Option[String], mut c : Counter) {
     if let Some(text) := m {
         c.n += text.length()
-        c.n
     }
 }
 print((first(Some(4)), first(None)))
@@ -347,12 +346,12 @@ for (m in [Some(1), None, Some(2), Some(3)]) {
 }
 let nested : Option[Option[Int]] = Some(Some(3))
 if let Some(inner) := nested { if let Some(n) := inner { print(n) } }
-if let Some(n) := Some(3) { n + 1 }
+if let Some(n) := Some(3) { print(n + 1) }
 if let (1, s) := (1, "one") { print(s) }
-if let Some(b) := Some("a".bytes()) { b.concat(b) }
+if let Some(b) := Some("a".bytes()) { let _ := b.concat(b) }
 "#,
     );
-    assert_eq!(output, "(4, -1)\n5\n2\n3\none\n");
+    assert_eq!(output, "(4, -1)\n5\n2\n3\n4\none\n");
     refuses(
         "let m := Some(1)\nlet v : Int = if let Some(n) := m { n }\n",
         "E_TYPE",

@@ -11,4 +11,4 @@ class Panel {
 }
 let sq := Square(2.0)
 let p := Panel(sq)
-p.area()
+print(p.area())

@@ -424,14 +424,14 @@ fn borrowing_lambdas_cannot_escape_without_move() {
         "E_USE_AFTER_MOVE",
     );
     good(&counter(
-        "let c := Counter()\nlet f := () => c.current()\nf()\nc.current()",
+        "let c := Counter()\nlet f := () => c.current()\nprint(f())\nc.current()",
     ));
     refuses(
         &counter("let c := Counter()\nlet f := () => own(c)"),
         "E_MOVE_BORROWED",
     );
     refuses(
-        &counter("let c := Counter()\nlet f := () => c.current()\nown(c)\nf()"),
+        &counter("let c := Counter()\nlet f := () => c.current()\nown(c)\nprint(f())"),
         "E_BORROW_CONFLICT",
     );
 }
@@ -516,7 +516,7 @@ fn mixed_subclass_results_keep_each_possible_owner_borrowed() {
         "E_BORROW_CONFLICT",
     );
     good(&format!(
-        "{source}let square:=Square()\nlet base:=Figure()\nlet view:=choose(square,base,true)\nview.n\nconsume(square)"
+        "{source}let square:=Square()\nlet base:=Figure()\nlet view:=choose(square,base,true)\nprint(view.n)\nconsume(square)"
     ));
     refuses(
         &format!(
@@ -534,7 +534,7 @@ fn omitted_default_arguments_keep_temporary_borrows_visible() {
         "E_BORROW_TEMPORARY",
     );
     good(&format!(
-        "{source}let p:=identity()\np.label\nfunction text() : String = identity().label"
+        "{source}let p:=identity()\nprint(p.label)\nfunction text() : String = identity().label"
     ));
     let list = "function first(values : List[Point] = [Point(\"item\")]) : Point = match values { [item, ..rest] => item, [] => Point(\"empty\"), }\n";
     refuses(
@@ -556,10 +556,10 @@ fn omitted_default_arguments_keep_temporary_borrows_visible() {
 fn defaults_borrowing_script_values_keep_their_actual_owner() {
     let source = "class Point {public final label : String\nnew(label : String) {this.label=label}}\nlet point:=Point(\"global\")\nfunction identity(p : Point = point) : Point = p\nfunction make() : Point = identity()\nfunction consume(move p : Point) : void {}\n";
     good(&format!(
-        "{source}let view:=make()\nview.label\nconsume(point)"
+        "{source}let view:=make()\nprint(view.label)\nconsume(point)"
     ));
     refuses(
-        &format!("{source}let view:=make()\nconsume(point)\nview.label"),
+        &format!("{source}let view:=make()\nconsume(point)\nprint(view.label)"),
         "E_BORROW_CONFLICT",
     );
     refuses(
@@ -569,7 +569,7 @@ fn defaults_borrowing_script_values_keep_their_actual_owner() {
     let getter =
         "function get() : Point = point\nfunction indirect(p : Point = get()) : Point = p\n";
     good(&format!(
-        "{source}{getter}function view() : Point = indirect()\nview().label"
+        "{source}{getter}function view() : Point = indirect()\nprint(view().label)"
     ));
     refuses(
         &format!("{source}{getter}function take(move p : Point = get()) : void {{}}\ntake()"),
@@ -587,7 +587,7 @@ fn recursive_default_expansion_has_a_bounded_refusal() {
         "function a(n : Int = b()) : Int = n\nfunction b(n : Int = a()) : Int = n\na()",
         "E_DEFAULT_RECURSION",
     );
-    good("function step(n : Int = step(1)) : Int = n + 1\nstep()");
+    good("function step(n : Int = step(1)) : Int = n + 1\nprint(step())");
 }
 
 #[test]
@@ -767,7 +767,7 @@ fn results_of_borrowing_closures_keep_the_capture_owner() {
 fn lists_of_trait_object_views_keep_their_owners_borrowed() {
     let shape = "trait Area { function area() : double }\nclass Disk { has Area\nnew() {}\npublic function area() : double = 1.0 }\nfunction consume(move d : Disk) : void {}\n";
     good(&format!(
-        "{shape}let d := Disk()\nlet views : List[&dyn Area] = [d]\nfor (v in views) {{ v.area() }}\nd.area()"
+        "{shape}let d := Disk()\nlet views : List[&dyn Area] = [d]\nfor (v in views) {{ print(v.area()) }}\nprint(d.area())"
     ));
     refuses(
         &format!("{shape}let views : List[&dyn Area] = {{ let d := Disk()\n[d] }}\nviews"),
@@ -1074,10 +1074,10 @@ fn reusable_partials_cannot_consume_noncopyable_captures() {
         "{source}let f:=take(_,_)\nf(Point(),1)\nf(Point(),2)"
     ));
     good(
-        "function take(move value : String,n : Int) : String=value\nlet f:=take(\"a\"+\"b\",_)\nf(1)\nf(2)",
+        "function take(move value : String,n : Int) : String=value\nlet f:=take(\"a\"+\"b\",_)\nprint(f(1))\nprint(f(2))",
     );
     good(
-        "class Point {new() {}}\nfunction take(n : Int,move p : Point=Point()) : Int=n\nlet f:=take(_)\nf(1)\nf(2)",
+        "class Point {new() {}}\nfunction take(n : Int,move p : Point=Point()) : Int=n\nlet f:=take(_)\nprint(f(1))\nprint(f(2))",
     );
 }
 
@@ -1182,7 +1182,9 @@ fn named_function_values_keep_transitive_script_capture_loans() {
         &format!("{header}consume(p)\nlet f:=read\nf(1)"),
         "E_USE_AFTER_MOVE",
     );
-    good(&format!("{header}let f:=keep(read)\nf(1)\nconsume(p)"));
+    good(&format!(
+        "{header}let f:=keep(read)\nprint(f(1))\nconsume(p)"
+    ));
 }
 
 #[test]
@@ -1223,7 +1225,7 @@ fn foreign_named_callbacks_pin_script_storage() {
         refuses(&format!("{header}{body}"), "E_BORROW_CONFLICT");
     }
     good(&format!(
-        "{header}let result : String or Error=py.str(read)\np.label"
+        "{header}let result : String or Error=py.str(read)\nprint(p.label)"
     ));
 }
 
@@ -1268,7 +1270,7 @@ fn nested_move_captures_cannot_consume_an_outer_closures_owner() {
         "E_LAMBDA_ESCAPE",
     );
     good(&format!(
-        "{header}let p:=Point(\"heap\")\nfunction read() : String {{let f:=move () => p.label\nf()}}\nread()"
+        "{header}let p:=Point(\"heap\")\nfunction read() : String {{let f:=move () => p.label\nf()}}\nprint(read())"
     ));
 }
 
@@ -1289,7 +1291,7 @@ fn stored_borrows_survive_global_views_and_container_factories() {
         "E_BORROW_ESCAPE",
     );
     good(&format!(
-        "{header}{array}let p:=Point(\"heap\")\nlet values:=panels(p)\nvalues[0].point.label"
+        "{header}{array}let p:=Point(\"heap\")\nlet values:=panels(p)\nprint(values[0].point.label)"
     ));
     refuses(
         &format!(
@@ -1303,7 +1305,7 @@ fn stored_borrows_survive_global_views_and_container_factories() {
 fn trait_views_borrow_source_storage_and_cannot_return_copied_parameters() {
     let header = "class Point {has Text\npublic final label : String\nnew(label : String) {this.label=label}\npublic function text() : String=this.label}\nfunction consume(move p : Point) : void {}\n";
     good(&format!(
-        "{header}let p:=Point(\"heap\")\nlet view : &dyn Text=p\np.label\nview.text()"
+        "{header}let p:=Point(\"heap\")\nlet view : &dyn Text=p\nprint(p.label)\nview.text()"
     ));
     refuses(
         &format!("{header}let p:=Point(\"heap\")\nlet view : &dyn Text=p\nconsume(p)\nview.text()"),
@@ -1346,7 +1348,7 @@ fn trait_views_borrow_source_storage_and_cannot_return_copied_parameters() {
         "{header}function view(value : Point) : &dyn Text=value\nlet p:=Point(\"heap\")\nlet v:=view(p)\nv.text()"
     ));
     good(
-        "function identity(value : &dyn Text) : &dyn Text=value\nlet text:=\"heap\"+\" text\"\nlet view:=identity(text)\nview.text()\ntext",
+        "function identity(value : &dyn Text) : &dyn Text=value\nlet text:=\"heap\"+\" text\"\nlet view:=identity(text)\nview.text()\nprint(text)",
     );
 }
 
