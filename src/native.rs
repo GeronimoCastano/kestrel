@@ -4025,7 +4025,8 @@ fn build_at(
             .map_err(|e| missing_clang(&e))
     };
     let from_parts = program_parts.map(|files| link(&files)).transpose()?;
-    let output = match from_parts.filter(|output| output.status.success()) {
+    let output = match from_parts.filter(|output| output.status.success() || !blames_parts(output))
+    {
         Some(output) => output,
         None => link(std::slice::from_ref(&c_path))?,
     };
@@ -4057,6 +4058,17 @@ fn build_at(
     }
     fs::rename(&binary, destination)
         .map_err(|e| format!("Cannot save {}: {e}", destination.display()))
+}
+
+/// Whether a failed link names a function or variable of the program itself, whose names start with
+/// `k_`. Any other name is missing from the project's C libraries, in parts and whole.
+fn blames_parts(output: &std::process::Output) -> bool {
+    let named = ["\"_k_", "`k_", "'k_", "symbol: k_", "symbol k_"];
+    compiler_messages(output).lines().any(|line| {
+        line.contains("duplicate symbol")
+            || line.contains("multiple definition")
+            || named.iter().any(|name| line.contains(name))
+    })
 }
 
 /// Compiles the parts of a program at the same time. `None` when one does not compile: the build

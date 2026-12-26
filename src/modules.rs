@@ -12,6 +12,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    thread::JoinHandle,
 };
 
 pub use crate::package_lock::{fetch_packages, update_package};
@@ -768,7 +769,12 @@ struct Loader {
     overlay_stamps: BTreeMap<PathBuf, Stamp>,
     /// The modules each planned module imports.
     graph: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    headers: EarlyHeaders,
 }
+
+/// The C headers that Clang already reads while the first modules are checked, by the module that
+/// imports them and their name.
+type EarlyHeaders = BTreeMap<(PathBuf, String), JoinHandle<Result<crate::interop::Header, String>>>;
 
 impl Loader {
     fn new(root: PathBuf) -> io::Result<Self> {
@@ -797,6 +803,7 @@ impl Loader {
             stamps: BTreeMap::new(),
             overlay_stamps: BTreeMap::new(),
             graph: BTreeMap::new(),
+            headers: BTreeMap::new(),
         })
     }
 
@@ -1058,7 +1065,48 @@ impl Loader {
             }
         }
         self.graph = graph;
-        self.settle_reusable()
+        self.settle_reusable()?;
+        self.read_headers();
+        Ok(())
+    }
+
+    /// Starts to read the C headers of the modules that this check will check. Clang takes longer
+    /// for one header than the checker for a module.
+    fn read_headers(&mut self) {
+        let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+        for (path, parsed) in &self.pending {
+            if self.reusable.contains_key(path) || !parsed.is_ok() {
+                continue;
+            }
+            let imports = parsed.root.children.iter().filter(|node| {
+                let head = node.children.first();
+                node.kind == K::Import
+                    && head.is_some_and(|head| {
+                        matches!(parsed.source.slice(head.span), "c" | "trusted")
+                    })
+            });
+            for header in imports.filter_map(|node| foreign_name(node, parsed)) {
+                if self.headers.len() == cores {
+                    return;
+                }
+                let directories = self.header_directories(path);
+                self.headers
+                    .entry((path.clone(), header.clone()))
+                    .or_insert_with(|| {
+                        std::thread::spawn(move || {
+                            crate::interop::read_header(&header, &directories)
+                        })
+                    });
+            }
+        }
+    }
+
+    /// Where a C header that `path` imports may be.
+    fn header_directories(&self, path: &Path) -> [PathBuf; 2] {
+        [
+            path.parent().unwrap_or(&self.root).to_owned(),
+            self.source_root(path),
+        ]
     }
 
     fn load(&mut self, path: &Path) -> io::Result<usize> {
@@ -1325,7 +1373,6 @@ impl Loader {
     ) -> io::Result<(Environment, Vec<Diagnostic>)> {
         let session = self.session.as_ref().is_some_and(|(root, _)| root == path);
         let package = self.package_folder(path);
-        let source_root = self.source_root(path);
         let mut environment = Environment::default();
         let mut diagnostics = vec![];
         let mut after_imports = false;
@@ -1364,14 +1411,13 @@ impl Loader {
                 };
                 let name = crate::lexer::path_name(parsed.source.slice(head.span));
                 if matches!(name.as_str(), "c" | "python" | "trusted") {
-                    let directories = [
-                        path.parent().unwrap_or(&self.root).to_owned(),
-                        source_root.clone(),
-                    ];
+                    let early = foreign_name(node, parsed)
+                        .and_then(|header| self.headers.remove(&(path.to_owned(), header)));
                     foreign_import(
                         node,
                         parsed,
-                        &directories,
+                        &self.header_directories(path),
+                        early,
                         &mut environment,
                         &mut diagnostics,
                     );
@@ -3101,6 +3147,7 @@ fn foreign_import(
     node: &Node,
     parsed: &Parsed,
     directories: &[PathBuf],
+    early: Option<JoinHandle<Result<crate::interop::Header, String>>>,
     environment: &mut Environment,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -3160,7 +3207,10 @@ fn foreign_import(
         );
         return;
     }
-    let header = match crate::interop::read_header(&target, directories) {
+    let header = early
+        .and_then(|header| header.join().ok())
+        .unwrap_or_else(|| crate::interop::read_header(&target, directories));
+    let header = match header {
         Ok(header) => header,
         Err(message) => {
             diagnostics.push(diag(
@@ -3509,6 +3559,7 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
                 import,
                 parsed,
                 &directories,
+                None,
                 &mut environment,
                 &mut diagnostics,
             );

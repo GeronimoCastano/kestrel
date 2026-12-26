@@ -129,6 +129,28 @@ fn large() -> String {
     source
 }
 
+/// The link of the parts fails as the link of the whole program would, so it is not done twice.
+#[test]
+fn a_missing_library_is_reported_from_the_parts() {
+    let temp = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let folder = temp.path();
+    fs::write(folder.join("gone.h"), "int gone_function(int n);\n").unwrap();
+    let source = format!(
+        "boundary\nimport c \"gone.h\"\n{}print(unsafe {{ gone_function(1) }})\n",
+        large()
+    );
+    fs::write(folder.join("large.kes"), source).unwrap();
+    let output = Command::new(KESTREL)
+        .args(["run", "large.kes"])
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(message.contains("gone_function"), "{message}");
+    assert!(message.contains("name it with --link"), "{message}");
+}
+
 #[test]
 fn a_large_program_runs_the_same_in_parts_and_whole() {
     let temp = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();

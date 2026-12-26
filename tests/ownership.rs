@@ -1609,3 +1609,33 @@ fn an_error_from_a_callback_belongs_to_the_caller() {
         "E_BORROW_ESCAPE",
     );
 }
+
+#[test]
+fn a_return_after_a_branch_that_borrows_is_seen() {
+    let temp = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = temp.path().join("main.kes");
+    std::fs::write(
+        &file,
+        "class Item { public var n : Int\n public new(n : Int) { this.n = n } }\n\
+         function same(x : Item) : Item = x\n\
+         function pick(a : Item, b : Item, first : Bool) : Item {\n\
+             if first { same(a) } else { return b }\n\
+             a\n\
+         }\n\
+         let a := Item(1)\nlet b := Item(2)\n\
+         print(pick(a, b, true).n, pick(a, b, false).n, a.n, b.n)\n",
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .arg("run")
+        .arg(&file)
+        .env("KESTREL_SANITIZE", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "1 2 1 2\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

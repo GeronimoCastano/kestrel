@@ -9,6 +9,7 @@ use crate::{
     types::{FunctionType, Passing, Type},
 };
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
@@ -754,6 +755,16 @@ impl Mono {
 /// local it reads with whether it assigns that local.
 type LocalFunction = (usize, Node, Vec<(String, bool)>);
 
+/// Whether each function returns a borrow, kept because every call asks. A function that joins the
+/// program later clears it.
+#[derive(Default)]
+struct BorrowAnswers {
+    known: BTreeMap<DeclarationId, bool>,
+    /// How often a question met a function that is itself being answered. The `false` it gets there
+    /// says nothing about that function.
+    cycles: usize,
+}
+
 struct Compiler<'a> {
     view_escapes: Vec<(usize, Span, Vec<usize>)>,
     session: bool,
@@ -795,6 +806,7 @@ struct Compiler<'a> {
     nodes: Vec<BTreeMap<Span, &'a Node>>,
     types: Vec<BTreeMap<Span, Type>>,
     definitions: BTreeMap<DeclarationId, Rc<Definition>>,
+    borrow_answers: RefCell<BorrowAnswers>,
     instances: BTreeMap<Key, usize>,
     pending: Vec<Pending>,
     functions: Vec<Option<Function>>,
@@ -1231,12 +1243,17 @@ impl<'a> Compiler<'a> {
         ) {
             return false;
         }
-        if !seen.insert(id.clone()) {
-            return false;
+        if let Some(answer) = self.borrow_answers.borrow().known.get(id) {
+            return *answer;
         }
         let Some(definition) = self.definitions.get(id) else {
             return true;
         };
+        if !seen.insert(id.clone()) {
+            self.borrow_answers.borrow_mut().cycles += 1;
+            return false;
+        }
+        let cycles = self.borrow_answers.borrow().cycles;
         let mut names = definition
             .signature
             .parameters
@@ -1256,7 +1273,12 @@ impl<'a> Compiler<'a> {
         let result =
             self.borrow_expression(definition.module, body, &mut names, &mut returned, seen);
         seen.remove(id);
-        result || returned
+        let answer = result || returned;
+        let mut answers = self.borrow_answers.borrow_mut();
+        if answer || seen.is_empty() || answers.cycles == cycles {
+            answers.known.insert(id.clone(), answer);
+        }
+        answer
     }
     fn borrow_expression(
         &self,
@@ -1375,9 +1397,15 @@ impl<'a> Compiler<'a> {
                 );
                 false
             }
-            K::If => node.children.iter().skip(1).any(|child| {
-                self.borrow_expression(module, child, &mut names.clone(), returned, seen)
-            }),
+            // Each branch is read, since one after a borrow may still return another.
+            K::If => {
+                let mut borrow = false;
+                for child in node.children.iter().skip(1) {
+                    borrow |=
+                        self.borrow_expression(module, child, &mut names.clone(), returned, seen);
+                }
+                borrow
+            }
             K::Match => {
                 let borrowed = matches!(self.types[module].get(&node.children[0].span),Some(Type::Named(name,_)) if matches!(name.as_str(),"List"|"Map"|"Set"|"SortedSet"))
                     || self.borrow_expression(module, &node.children[0], names, returned, seen);
@@ -2983,6 +3011,7 @@ impl<'a> Compiler<'a> {
             json_encoders: BTreeMap::new(),
             json_decoders: BTreeMap::new(),
             local_functions: BTreeMap::new(),
+            borrow_answers: RefCell::default(),
             building_layouts: BTreeSet::new(),
             endless_layouts: BTreeSet::new(),
             project,
@@ -8743,6 +8772,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
             }
         }
+        self.compiler.borrow_answers.take();
         self.compiler
             .local_functions
             .insert(id, (self.module, node.clone(), captures));
@@ -16889,6 +16919,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         if !self.compiler.definitions.contains_key(id)
             && let Some((module, declaration, _)) = self.compiler.local_functions.get(id).cloned()
         {
+            self.compiler.borrow_answers.take();
             self.compiler.definitions.insert(
                 id.clone(),
                 Definition::new(module, declaration, selected.signature.clone()),

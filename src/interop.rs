@@ -198,11 +198,10 @@ pub fn read_header(header: &str, directories: &[PathBuf]) -> Result<Header, Stri
     // The AST carries declarations; the preprocessor stream carries macro bodies.
     // Clang's text AST dump prints no `MacroDefinition` node, so the definitions
     // come from `-dD`, whose line markers keep them attributed to their file.
-    let dump = clang_output(
-        header,
-        &include,
-        directories,
-        &[
+    let read = |arguments: &[&str]| clang_output(header, &include, directories, arguments);
+    let (dump, macros) = std::thread::scope(|scope| {
+        let macros = scope.spawn(|| read(&["-E", "-dD", "-fno-color-diagnostics", "-x", "c", "-"]));
+        let dump = read(&[
             "-fsyntax-only",
             "-Xclang",
             "-ast-dump",
@@ -210,14 +209,10 @@ pub fn read_header(header: &str, directories: &[PathBuf]) -> Result<Header, Stri
             "-x",
             "c",
             "-",
-        ],
-    )?;
-    let macros = clang_output(
-        header,
-        &include,
-        directories,
-        &["-E", "-dD", "-fno-color-diagnostics", "-x", "c", "-"],
-    )?;
+        ]);
+        (dump, macros.join().unwrap())
+    });
+    let (dump, macros) = (dump?, macros?);
     Ok(parse_dump(&dump, &macros, header, resolved.as_deref()))
 }
 
