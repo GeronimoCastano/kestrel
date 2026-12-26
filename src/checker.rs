@@ -156,18 +156,67 @@ pub(crate) enum Visibility {
     Public,
 }
 
+/// A table that its copies share until one of them changes it. The checker copies the
+/// environment to try out each function without a written result.
+#[derive(Debug, Default)]
+pub(crate) struct Shared<T>(Arc<T>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a, K, V> IntoIterator for &'a Shared<BTreeMap<K, V>> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::collections::btree_map::Iter<'a, K, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<K: Clone, V: Clone> IntoIterator for Shared<BTreeMap<K, V>> {
+    type Item = (K, V);
+    type IntoIter = std::collections::btree_map::IntoIter<K, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
+impl<T: FromIterator<I>, I> FromIterator<I> for Shared<T> {
+    fn from_iter<S: IntoIterator<Item = I>>(items: S) -> Self {
+        Self(Arc::new(items.into_iter().collect()))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Environment {
-    pub values: BTreeMap<String, Symbol>,
+    pub values: Shared<BTreeMap<String, Symbol>>,
     /// Names every program sees without an import, such as max (Q114). They are read only after
     /// the file's own values, so a declaration with the same name shadows them freely.
-    pub implicit: BTreeMap<String, Symbol>,
-    pub names: BTreeMap<String, String>,
-    pub definitions: BTreeMap<String, Arc<Definition>>,
+    pub implicit: Shared<BTreeMap<String, Symbol>>,
+    pub names: Shared<BTreeMap<String, String>>,
+    pub definitions: Shared<BTreeMap<String, Arc<Definition>>>,
     /// Facts the ownership and contract passes found, keyed by (class id or "", name).
-    pub calls: BTreeMap<(String, String), Arc<CallFacts>>,
+    pub calls: Shared<BTreeMap<(String, String), Arc<CallFacts>>>,
     /// Imported C names the boundary cannot carry, with the reason.
-    pub foreign: BTreeMap<String, String>,
+    pub foreign: Shared<BTreeMap<String, String>>,
     /// Project headers resolved while checking each import, before native lowering.
     pub c_headers: BTreeMap<String, std::path::PathBuf>,
     /// Opaque handle types imported C headers name, by nominal type name, so the
@@ -181,7 +230,7 @@ pub(crate) struct Environment {
     pub boundary: bool,
     pub proofs: crate::proof::Definitions,
     /// Theorem names visible through imports, local or qualified, and their declarations.
-    pub theorems: BTreeMap<String, crate::resolution::DeclarationId>,
+    pub theorems: Shared<BTreeMap<String, crate::resolution::DeclarationId>>,
     /// Names whose import failed. The import has the error, so their uses bring no more.
     pub refused: BTreeSet<String>,
 }
@@ -1415,7 +1464,7 @@ struct Checker<'a> {
     /// trait. None outside both, where `Self` is an error.
     self_type: Option<Type>,
     return_type: Option<Type>,
-    inferred_signatures: BTreeMap<Span, (Type, bool)>,
+    inferred_signatures: Shared<BTreeMap<Span, (Type, bool)>>,
     probing_signature: Option<Type>,
     inferred_propagation: bool,
     last_function_effects: bool,
@@ -1682,10 +1731,9 @@ impl<'a> Checker<'a> {
             "Reader",
             "Writer",
         ] {
-            environment
-                .names
-                .entry(name.into())
-                .or_insert_with(|| name.into());
+            if !environment.names.contains_key(name) {
+                environment.names.insert(name.into(), name.into());
+            }
         }
         let mut checker = Self {
             claiming: 0,
@@ -1726,7 +1774,7 @@ impl<'a> Checker<'a> {
             owner: None,
             self_type: None,
             return_type: None,
-            inferred_signatures: BTreeMap::new(),
+            inferred_signatures: Shared::default(),
             probing_signature: None,
             inferred_propagation: false,
             last_function_effects: false,
@@ -4090,14 +4138,12 @@ impl<'a> Checker<'a> {
     }
     fn builtins(&mut self) {
         // Q71: the standard Nat. Run time stores it as an unsigned 64-bit number.
-        self.environment
-            .names
-            .entry("Nat".into())
-            .or_insert_with(|| "Nat".into());
-        self.environment
-            .definitions
-            .entry("Nat".into())
-            .or_insert_with(|| {
+        if !self.environment.names.contains_key("Nat") {
+            self.environment.names.insert("Nat".into(), "Nat".into());
+        }
+        if !self.environment.definitions.contains_key("Nat") {
+            self.environment.definitions.insert(
+                "Nat".into(),
                 Arc::new(Definition {
                     kind: K::Enum,
                     sealed: false,
@@ -4143,17 +4189,18 @@ impl<'a> Checker<'a> {
                     visibility: Visibility::Public,
                     member_visibility: BTreeMap::new(),
                     file: "<std.core>".into(),
-                })
-            });
+                }),
+            );
+        }
         let runtime_id = "std.core.RuntimeError";
-        self.environment
-            .names
-            .entry("RuntimeError".into())
-            .or_insert_with(|| runtime_id.into());
-        self.environment
-            .definitions
-            .entry(runtime_id.into())
-            .or_insert_with(|| {
+        if !self.environment.names.contains_key("RuntimeError") {
+            self.environment
+                .names
+                .insert("RuntimeError".into(), runtime_id.into());
+        }
+        if !self.environment.definitions.contains_key(runtime_id) {
+            self.environment.definitions.insert(
+                runtime_id.into(),
                 Arc::new(Definition {
                     kind: K::Enum,
                     sealed: false,
@@ -4207,8 +4254,9 @@ impl<'a> Checker<'a> {
                     visibility: Visibility::Public,
                     member_visibility: BTreeMap::new(),
                     file: "<std.core>".into(),
-                })
-            });
+                }),
+            );
+        }
 
         let t = Type::Parameter("T".into());
         let int_parameter = |name: &str| Parameter {
@@ -4370,7 +4418,7 @@ impl<'a> Checker<'a> {
             }
             let mut symbol = self.symbol(ty, Visibility::Public);
             symbol.reference = Some(Reference::Builtin(format!("std.core.{name}")));
-            self.environment.values.entry(name.into()).or_insert(symbol);
+            self.builtin_value(name, symbol);
         }
         // The hot-reload builtins exist only in hot builds, so a normal program never sees
         // their names.
@@ -4378,8 +4426,14 @@ impl<'a> Checker<'a> {
             for (name, ty) in crate::hot::builtin_types() {
                 let mut symbol = self.symbol(ty, Visibility::Public);
                 symbol.reference = Some(Reference::Builtin(format!("std.core.{name}")));
-                self.environment.values.entry(name.into()).or_insert(symbol);
+                self.builtin_value(name, symbol);
             }
+        }
+    }
+    /// Adds a name that every program has. A probe has them all, and then its table stays shared.
+    fn builtin_value(&mut self, name: &str, symbol: Symbol) {
+        if !self.environment.values.contains_key(name) {
+            self.environment.values.insert(name.into(), symbol);
         }
     }
     /// Registers each type a file declares, with an empty definition.
@@ -4457,47 +4511,47 @@ impl<'a> Checker<'a> {
                     .map(|p| p.children.iter().map(|n| self.named_child(n)).collect())
                     .unwrap_or_default();
                 self.environment.names.insert(name, id.clone());
-                self.environment.definitions.insert(
-                    id,
-                    Arc::new(Definition {
-                        kind: node.kind,
-                        sealed: self.modifier(node, "sealed"),
-                        record: node.kind == K::Class && self.modifier(node, "record"),
-                        parameters,
-                        associated_types: node
-                            .children
-                            .iter()
-                            .filter(|n| n.kind == K::AssociatedTypeDeclaration)
-                            .map(|n| self.named_child(n))
-                            .collect(),
-                        bounds: BTreeMap::new(),
-                        fields: BTreeMap::new(),
-                        constructor_fields: BTreeSet::new(),
-                        static_fields: BTreeMap::new(),
-                        static_vars: BTreeSet::new(),
-                        mutable_fields: BTreeSet::new(),
-                        initialized_fields: BTreeSet::new(),
-                        invariants: vec![],
-                        field_defaults: BTreeMap::new(),
-                        record_fields: vec![],
-                        methods: BTreeMap::new(),
-                        default_methods: BTreeSet::new(),
-                        self_results: BTreeSet::new(),
-                        static_methods: BTreeSet::new(),
-                        parent: None,
-                        traits: vec![],
-                        theorems: BTreeMap::new(),
-                        instances: BTreeMap::new(),
-                        quotient: None,
-                        constructors: vec![],
-                        variants: vec![],
-                        alias: None,
-                        opaque: opaque_type || node.child(K::Quotient).is_some(),
-                        visibility: self.visibility(node),
-                        member_visibility: BTreeMap::new(),
-                        file: self.source.name.clone(),
-                    }),
-                );
+                let definition = Definition {
+                    kind: node.kind,
+                    sealed: self.modifier(node, "sealed"),
+                    record: node.kind == K::Class && self.modifier(node, "record"),
+                    parameters,
+                    associated_types: node
+                        .children
+                        .iter()
+                        .filter(|n| n.kind == K::AssociatedTypeDeclaration)
+                        .map(|n| self.named_child(n))
+                        .collect(),
+                    bounds: BTreeMap::new(),
+                    fields: BTreeMap::new(),
+                    constructor_fields: BTreeSet::new(),
+                    static_fields: BTreeMap::new(),
+                    static_vars: BTreeSet::new(),
+                    mutable_fields: BTreeSet::new(),
+                    initialized_fields: BTreeSet::new(),
+                    invariants: vec![],
+                    field_defaults: BTreeMap::new(),
+                    record_fields: vec![],
+                    methods: BTreeMap::new(),
+                    default_methods: BTreeSet::new(),
+                    self_results: BTreeSet::new(),
+                    static_methods: BTreeSet::new(),
+                    parent: None,
+                    traits: vec![],
+                    theorems: BTreeMap::new(),
+                    instances: BTreeMap::new(),
+                    quotient: None,
+                    constructors: vec![],
+                    variants: vec![],
+                    alias: None,
+                    opaque: opaque_type || node.child(K::Quotient).is_some(),
+                    visibility: self.visibility(node),
+                    member_visibility: BTreeMap::new(),
+                    file: self.source.name.clone(),
+                };
+                self.environment
+                    .definitions
+                    .insert(id, Arc::new(definition));
             }
         }
     }
@@ -4720,6 +4774,8 @@ impl<'a> Checker<'a> {
                     _ => None,
                 });
                 let effects = infer_effects && probe.last_function_effects;
+                // A table that the probe still holds would be copied by the change below.
+                drop(probe);
                 let next = (result.clone(), effects);
                 if self.inferred_signatures.get(&node.span) == Some(&next) {
                     continue;
@@ -5302,10 +5358,8 @@ impl<'a> Checker<'a> {
             signatures.push(signature);
             self.environment.values.get_mut(name).unwrap().ty = Type::Overloaded(signatures);
         } else {
-            self.environment.values.insert(
-                name.into(),
-                self.symbol(Type::Function(signature), self.visibility(node)),
-            );
+            let symbol = self.symbol(Type::Function(signature), self.visibility(node));
+            self.environment.values.insert(name.into(), symbol);
         }
     }
     fn parameter_bounds(&mut self, node: &Node) -> BTreeMap<String, Vec<Type>> {

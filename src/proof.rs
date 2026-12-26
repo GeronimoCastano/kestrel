@@ -3199,6 +3199,8 @@ pub(crate) struct Kernel<'a> {
     /// Local callable syntax, indexed once. A file and its only declaration can
     /// share a span, so only callable nodes belong in this index.
     local_nodes: BTreeMap<Span, &'a Node>,
+    /// The classes that this file declares, by id and by written name.
+    local_classes: BTreeMap<&'a str, &'a Node>,
     /// Every free function of this module: name, parameter names and types, result.
     signatures: Table<Signature>,
     constraints: Table<Vec<(Type, Type)>>,
@@ -3286,6 +3288,22 @@ struct MethodInfo {
     is_static: bool,
 }
 
+/// The first class of a name wins, as in the checker.
+fn local_classes<'a>(parsed: &'a Parsed, checked: &'a Checked) -> BTreeMap<&'a str, &'a Node> {
+    let mut classes = BTreeMap::new();
+    for node in parsed.root.children.iter().filter(|n| n.kind == K::Class) {
+        let Some(name) = node.child(K::Name) else {
+            continue;
+        };
+        let name = parsed.source.slice(name.span);
+        if let Some(id) = checked.environment.names.get(name) {
+            classes.entry(id.as_str()).or_insert(node);
+        }
+        classes.entry(name).or_insert(node);
+    }
+    classes
+}
+
 impl<'a> Kernel<'a> {
     fn text(&self, node: &Node) -> &'a str {
         self.parsed.source.slice(node.span)
@@ -3300,6 +3318,7 @@ impl<'a> Kernel<'a> {
         let mut kernel = Kernel {
             parsed,
             checked,
+            local_classes: local_classes(parsed, checked),
             local_nodes: parsed
                 .root
                 .descendants()
@@ -9375,20 +9394,7 @@ impl Kernel<'_> {
     }
 
     fn local_class_node(&self, id: &str) -> Option<&Node> {
-        self.parsed.root.children.iter().find(|node| {
-            if node.kind != K::Class {
-                return false;
-            }
-            let Some(name) = node.child(K::Name).map(|name| self.text(name)) else {
-                return false;
-            };
-            self.checked
-                .environment
-                .names
-                .get(name)
-                .is_some_and(|resolved| resolved == id)
-                || name == id
-        })
+        self.local_classes.get(id).copied()
     }
 
     fn class_initializer(&mut self, ty: &Type, field: &str, scope: &Scope) -> Found<Option<Term>> {

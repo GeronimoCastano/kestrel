@@ -3761,3 +3761,23 @@ fn a_file_with_many_enums_checks_in_time_that_grows_with_its_size() {
     assert!(checked.checked.is_ok());
     assert!(start.elapsed().as_secs() < 6, "{:?}", start.elapsed());
 }
+
+#[test]
+fn a_file_with_many_classes_checks_in_time_that_grows_with_its_size() {
+    // Each function without a written result copied every name of the file, and the proofs looked
+    // through every class for each constructor: 4000 classes took 13 s.
+    let source: String = (0..2500)
+        .map(|i| {
+            format!(
+                "class C{i}(public var a : Int, var name : String) {{\n\
+                 public mut function add(x : Int) {{ this.a = this.a + x }}\n}}\n\
+                 function g{i}() : Int {{\n let mut c := C{i}({i}, \"n\")\n c.add(2)\n c.a\n}}\n"
+            )
+        })
+        .collect();
+    let start = std::time::Instant::now();
+    let checked = kestrel::modules::check_source("many.kes", source);
+    assert!(checked.checked.is_ok());
+    // A debug build takes about ten times as long as a release build.
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
