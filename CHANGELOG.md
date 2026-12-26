@@ -8,6 +8,8 @@ bumps the minor number.
 
 - `kestrel run` and `kestrel test` compile a large program in parts, on all processors at once. A Kestrel UI app starts
   in 3.6 s instead of 11.4 s. `kestrel build` still compiles such a program whole, for speed, in 9.2 s instead of 11.1 s.
+- `kestrel test` checks the files of a package at the same time. The 233 tests of Kestrel UI finish in 62 s instead of
+  104 s.
 - `kestrel check` reads C headers while it checks, and a build asks once whether a function returns a borrow. Checking a
   Kestrel UI app takes 0.57 s instead of 0.71 s, and writing its C 0.22 s instead of 0.45 s.
 - A function whose `if` gives a borrowed value in one branch and returns one in the next compiles. It stopped with

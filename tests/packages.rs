@@ -201,6 +201,68 @@ fn a_file_whose_checks_stand_outside_a_test_is_named() {
     );
 }
 
+/// The files are checked at the same time. Each result still belongs to its own test, and the report
+/// lists the files by name, whichever is ready first.
+#[test]
+fn files_checked_together_are_reported_in_order() {
+    let mut files = vec![
+        ("kestrel.project".to_owned(), "package many\n".to_owned()),
+        (
+            "double.kes".to_owned(),
+            "/// ```kestrel\n/// double(4)\n/// // => 8\n/// ```\npublic function double(n : Int) : Int = 2 * n\n"
+                .to_owned(),
+        ),
+    ];
+    let mut expected = vec![];
+    for n in 10..24 {
+        let file = format!("tests/file{n}.kes");
+        let (text, lines) = match n % 4 {
+            0 => (
+                format!("@test\nfunction good{n}() : void {{ assertTrue(true) }}\n"),
+                vec![format!("ok    {file}  good{n}")],
+            ),
+            1 => (
+                format!(
+                    "@test\nfunction good{n}() : void {{ assertTrue(true) }}\n@test\nfunction bad{n}() : void {{ assertEq({n}, 0) }}\n"
+                ),
+                vec![
+                    format!("ok    {file}  good{n}"),
+                    format!("FAIL  {file}  bad{n}"),
+                ],
+            ),
+            2 => (
+                format!("@test\nfunction wrong{n}() : void {{ assertTrue({n}) }}\n"),
+                vec![format!("FAIL  {file}  (does not compile)")],
+            ),
+            _ => (
+                format!("@property\nfunction same{n}(x : Int) : Bool = x == x\n"),
+                vec![format!("ok    {file}  same{n}")],
+            ),
+        };
+        files.push((
+            file,
+            format!("import std.test.{{assertEq, assertTrue}}\n{text}"),
+        ));
+        expected.extend(lines);
+    }
+    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (&**a, &**b)).collect();
+    let dir = workspace(&files);
+    let (passed, text) = report(dir.path(), None);
+    assert!(!passed, "{text}");
+    let found: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("ok  ") || line.starts_with("FAIL  "))
+        .collect();
+    assert_eq!(found.len(), expected.len() + 1, "{text}");
+    assert_eq!(found[..expected.len()], expected, "{text}");
+    assert!(found.last().unwrap().contains("double (doctest)"), "{text}");
+    for n in [13, 17, 21] {
+        assert_eq!(text.contains(&format!("bad{n} ----")), n % 4 == 1, "{text}");
+    }
+    let left = fs::read_dir(dir.path().join("tests")).unwrap().count();
+    assert_eq!(left, 14, "the generated files are removed");
+}
+
 #[test]
 fn one_file_of_a_package_can_be_tested() {
     let dir = workspace(&[

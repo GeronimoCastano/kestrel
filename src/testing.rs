@@ -17,7 +17,10 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -73,12 +76,14 @@ struct Case {
 }
 
 /// One `// =>` expectation: the line it sits on and the text it expects.
+#[derive(Clone)]
 struct Check {
     line: usize,
     expected: String,
 }
 
 /// A `kestrel` fence in a declaration's `///` block.
+#[derive(Clone)]
 struct Doctest {
     /// The source file shown in the report.
     file: String,
@@ -491,16 +496,17 @@ pub fn run_with(
             ));
         }
     }
-    let mut builds = vec![];
-    let mut generated: Option<TemporaryDirectory> = None;
-    let mut idle = vec![];
-    for (number, file) in files.iter().enumerate() {
+    // Checking a file uses one core, so the files are checked at the same time. The report keeps
+    // their order.
+    let generated: Mutex<Option<TemporaryDirectory>> = Mutex::new(None);
+    let prepare = |number: usize, file: &PathBuf| -> Result<Prepared, String> {
+        let mut prepared = Prepared::default();
         let shown = package_name(file, &package);
         let project = modules::check_path(file, &package)
             .map_err(|e| format!("Cannot check {shown}: {e}"))?;
         let module = project.modules.last().unwrap();
         if checks_without_a_test(&module.parsed) {
-            idle.push(shown.clone());
+            prepared.idle = Some(shown.clone());
         }
         let tests = module
             .parsed
@@ -527,7 +533,7 @@ pub fn run_with(
             .collect::<Vec<_>>();
         if !project.is_ok() {
             // A file that does not check fails as one case, with its diagnostics.
-            cases.push(Case {
+            prepared.cases.push(Case {
                 file: shown,
                 name: "(does not compile)".into(),
                 binary: None,
@@ -537,7 +543,7 @@ pub fn run_with(
                 doctest: None,
                 replace: vec![],
             });
-            continue;
+            return Ok(prepared);
         }
         if !chosen.is_empty() {
             let skipped = module
@@ -554,9 +560,9 @@ pub fn run_with(
                 .map(|(span, _)| *span)
                 .collect::<Vec<_>>();
             let binary = temp.path().join(format!("test{number}"));
-            let first = cases.len();
+            let first = prepared.cases.len();
             for (span, name) in &chosen {
-                cases.push(Case {
+                prepared.cases.push(Case {
                     file: shown.clone(),
                     name: name.clone(),
                     binary: Some(binary.clone()),
@@ -573,7 +579,9 @@ pub fn run_with(
                         program.c_libraries =
                             native::link_libraries(&project, &program, options.libraries.clone());
                         program.trace = options.trace;
-                        builds.push((program, binary, first..cases.len()));
+                        prepared
+                            .builds
+                            .push((program, binary, first..prepared.cases.len()));
                     }
                     Err(errors) => {
                         let text = errors
@@ -583,7 +591,7 @@ pub fn run_with(
                                     .render(&project.modules[e.module].parsed.source)
                             })
                             .collect::<String>();
-                        for case in &mut cases[first..] {
+                        for case in &mut prepared.cases[first..] {
                             case.failure = Some(text.clone());
                         }
                     }
@@ -617,17 +625,18 @@ pub fn run_with(
             })
             .collect::<Vec<_>>();
         if chosen_properties.is_empty() {
-            continue;
+            return Ok(prepared);
         }
         let tests_folder = package.join("tests");
-        if generated.is_none() {
-            generated = Some(TemporaryDirectory::new(&tests_folder).map_err(|e| e.to_string())?);
-        }
-        let path = generated
-            .as_ref()
-            .unwrap()
-            .path()
-            .join(format!("property{number}.kes"));
+        let path = {
+            let mut generated = generated.lock().unwrap();
+            if generated.is_none() {
+                *generated =
+                    Some(TemporaryDirectory::new(&tests_folder).map_err(|e| e.to_string())?);
+            }
+            let folder = generated.as_ref().unwrap().path();
+            folder.join(format!("property{number}.kes"))
+        };
         let text =
             fs::read_to_string(file).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
         let mut runs = vec![];
@@ -666,7 +675,7 @@ pub fn run_with(
         }
         if let Some(failure) = failure {
             for name in runs.iter().map(|run| &run.name).chain(unprepared.iter()) {
-                cases.push(Case {
+                prepared.cases.push(Case {
                     file: shown.clone(),
                     name: name.clone(),
                     binary: None,
@@ -677,13 +686,13 @@ pub fn run_with(
                     replace: vec![],
                 });
             }
-            continue;
+            return Ok(prepared);
         }
         let generated_project = match modules::check_path(&path, &package) {
             Ok(project) => Some(project),
             Err(error) => {
                 for run in &runs {
-                    cases.push(Case {
+                    prepared.cases.push(Case {
                         file: shown.clone(),
                         name: run.name.clone(),
                         binary: None,
@@ -698,14 +707,14 @@ pub fn run_with(
             }
         };
         let Some(generated_project) = generated_project else {
-            continue;
+            return Ok(prepared);
         };
         let original_source = SourceFile::new(module.parsed.source.name.to_string(), text);
         let generated_path = generated_display(&path);
         if !generated_project.is_ok() {
             let failure = rendered_errors(&generated_project, &generated_path, &original_source, 0);
             for run in &runs {
-                cases.push(Case {
+                prepared.cases.push(Case {
                     file: shown.clone(),
                     name: run.name.clone(),
                     binary: None,
@@ -716,7 +725,7 @@ pub fn run_with(
                     replace: vec![],
                 });
             }
-            continue;
+            return Ok(prepared);
         }
         let generated_module = generated_project
             .modules
@@ -743,7 +752,7 @@ pub fn run_with(
         if harnesses.len() != runs.len() {
             let failure = "The runner could not find the generated property harness.\n".to_owned();
             for run in &runs {
-                cases.push(Case {
+                prepared.cases.push(Case {
                     file: shown.clone(),
                     name: run.name.clone(),
                     binary: None,
@@ -754,17 +763,17 @@ pub fn run_with(
                     replace: vec![],
                 });
             }
-            continue;
+            return Ok(prepared);
         }
         let spans = harnesses.iter().map(|(span, _)| *span).collect::<Vec<_>>();
         let binary = temp.path().join(format!("property{number}"));
-        let first = cases.len();
+        let first = prepared.cases.len();
         for run in &runs {
             let index = harnesses
                 .iter()
                 .position(|(_, name)| name == &run.function)
                 .unwrap_or(0);
-            cases.push(Case {
+            prepared.cases.push(Case {
                 file: shown.clone(),
                 name: run.name.clone(),
                 binary: Some(binary.clone()),
@@ -783,7 +792,9 @@ pub fn run_with(
                 program.c_libraries =
                     native::link_libraries(&generated_project, &program, options.libraries.clone());
                 program.trace = options.trace;
-                builds.push((program, binary, first..cases.len()));
+                prepared
+                    .builds
+                    .push((program, binary, first..prepared.cases.len()));
             }
             Err(errors) => {
                 let text = rendered_located(
@@ -793,11 +804,19 @@ pub fn run_with(
                     &original_source,
                     0,
                 );
-                for case in &mut cases[first..] {
+                for case in &mut prepared.cases[first..] {
                     case.failure = Some(text.clone());
                 }
             }
         }
+        Ok(prepared)
+    };
+    let mut builds = vec![];
+    let mut idle = vec![];
+    for prepared in in_parallel(&files, options.jobs, prepare) {
+        let prepared = prepared?;
+        idle.extend(prepared.idle.clone());
+        prepared.join(&mut cases, &mut builds);
     }
     // Doctests run after the tests, each from a temporary test file under tests/
     // so a snippet sees the module the way an ordinary test does.
@@ -812,7 +831,8 @@ pub fn run_with(
         fs::create_dir_all(&tests)
             .map_err(|e| format!("Cannot create {}: {e}", tests.display()))?;
         let folder = TemporaryDirectory::new(&tests).map_err(|e| e.to_string())?;
-        for (number, doctest) in doctests.into_iter().enumerate() {
+        let prepare = |number: usize, doctest: &Doctest| -> Prepared {
+            let mut prepared = Prepared::default();
             let origin = doctest.origin();
             let path = folder.path().join(format!("{}.kes", doctest.function));
             let failure = |text: String| Case {
@@ -826,14 +846,18 @@ pub fn run_with(
                 replace: vec![],
             };
             if let Err(error) = fs::write(&path, doctest.source()) {
-                cases.push(failure(format!("Cannot write the doctest file: {error}\n")));
-                continue;
+                prepared
+                    .cases
+                    .push(failure(format!("Cannot write the doctest file: {error}\n")));
+                return prepared;
             }
             let mut project = match modules::check_path(&path, &package) {
                 Ok(project) => project,
                 Err(error) => {
-                    cases.push(failure(format!("Cannot check the doctest: {error}\n")));
-                    continue;
+                    prepared
+                        .cases
+                        .push(failure(format!("Cannot check the doctest: {error}\n")));
+                    return prepared;
                 }
             };
             // An example may show a value on a line of its own, as a notebook cell does.
@@ -842,8 +866,8 @@ pub fn run_with(
                 found.retain(|diagnostic| diagnostic.code != "E_UNUSED_RESULT");
             }
             if !project.is_ok() {
-                cases.push(failure(project.render_diagnostics()));
-                continue;
+                prepared.cases.push(failure(project.render_diagnostics()));
+                return prepared;
             }
             let module = project.modules.last().unwrap();
             let span = module
@@ -854,10 +878,10 @@ pub fn run_with(
                 .find(|node| modules::is_test(node, &module.parsed))
                 .map(|node| node.span);
             let Some(span) = span else {
-                cases.push(failure(
+                prepared.cases.push(failure(
                     "The generated doctest has no test function.\n".into(),
                 ));
-                continue;
+                return prepared;
             };
             match core::lower_tests(&project, &[span]) {
                 Ok(mut program) => {
@@ -865,18 +889,20 @@ pub fn run_with(
                         native::link_libraries(&project, &program, options.libraries.clone());
                     program.trace = options.trace;
                     let binary = temp.path().join(format!("doctest{number}"));
-                    let first = cases.len();
-                    cases.push(Case {
+                    let first = prepared.cases.len();
+                    prepared.cases.push(Case {
                         file: doctest.file.clone(),
                         name: doctest.name.clone(),
                         binary: Some(binary.clone()),
                         index: 0,
                         failure: None,
                         skipped: false,
-                        doctest: Some(doctest),
+                        doctest: Some(doctest.clone()),
                         replace: vec![],
                     });
-                    builds.push((program, binary, first..cases.len()));
+                    prepared
+                        .builds
+                        .push((program, binary, first..prepared.cases.len()));
                 }
                 Err(errors) => {
                     let text = errors
@@ -886,9 +912,13 @@ pub fn run_with(
                                 .render(&project.modules[e.module].parsed.source)
                         })
                         .collect::<String>();
-                    cases.push(failure(text));
+                    prepared.cases.push(failure(text));
                 }
             }
+            prepared
+        };
+        for prepared in in_parallel(&doctests, options.jobs, prepare) {
+            prepared.join(&mut cases, &mut builds);
         }
     }
     if created_tests {
@@ -1064,6 +1094,59 @@ fn collect(folder: &Path, files: &mut Vec<PathBuf>) {
 }
 
 type Build = (Program, PathBuf, std::ops::Range<usize>);
+
+/// What one test file adds to a run. The ranges of the builds count its own cases.
+#[derive(Default)]
+struct Prepared {
+    cases: Vec<Case>,
+    builds: Vec<Build>,
+    /// The name of a file whose checks never run.
+    idle: Option<String>,
+}
+
+impl Prepared {
+    fn join(self, cases: &mut Vec<Case>, builds: &mut Vec<Build>) {
+        let first = cases.len();
+        cases.extend(self.cases);
+        for (program, binary, range) in self.builds {
+            builds.push((program, binary, first + range.start..first + range.end));
+        }
+    }
+}
+
+/// Answers `work` for each item on several threads, in the order of the items. The checker recurses
+/// over the source, so each thread has the stack that the command itself has.
+fn in_parallel<T: Sync, R: Send>(
+    items: &[T],
+    jobs: usize,
+    work: impl Fn(usize, &T) -> R + Sync,
+) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let answers = Mutex::new(items.iter().map(|_| None).collect::<Vec<Option<R>>>());
+    thread::scope(|scope| {
+        for _ in 0..jobs.clamp(1, items.len().max(1)) {
+            thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn_scoped(scope, || {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(index) else {
+                            break;
+                        };
+                        let answer = work(index, item);
+                        answers.lock().unwrap()[index] = Some(answer);
+                    }
+                })
+                .expect("a thread for a test file");
+        }
+    });
+    answers
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .map(|answer| answer.expect("each item is answered"))
+        .collect()
+}
 
 /// Clang is the slow step, so test files build in parallel.
 fn build_all(builds: Vec<Build>, jobs: usize) -> Vec<(std::ops::Range<usize>, String)> {
