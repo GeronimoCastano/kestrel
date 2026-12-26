@@ -58,6 +58,30 @@ let data := fs.readBytes("photo.jpg")?
 let picture := image.parse(data)?
 ```
 
+A server that takes a photo from a form and answers with a thumbnail:
+
+```kestrel
+import std.http
+import std.image
+
+function thumbnail(q : Request) : BytesResponse or Error with Effects {
+    if let Some(photo) := q.file("photo") {
+        match image.parse(photo.data) {
+            Error(e) => return BytesResponse(400, e.message().bytes()),
+            picture => {
+                let width := picture.width().min(400)
+                let height := (picture.height() * width / picture.width()).max(1)
+                let small := picture.resize(width, height)?
+                return BytesResponse(200, image.encodeJpeg(small)?, "Content-Type: image/jpeg")
+            },
+        }
+    }
+    return BytesResponse(400, "Send a photo".bytes())
+}
+
+http.serve(8080, thumbnail, maxBytes = 20000000)?
+```
+
 ### `readPng(path : String) : Image or Error with Effects`
 
 Like `read`, for a program that takes PNG files and no other format.
