@@ -298,3 +298,93 @@ fn a_benchmark_regression_exits_one() {
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert!(stdout.contains("regression"), "{stdout}");
 }
+
+#[test]
+fn a_failed_condition_shows_the_values_that_it_looked_at() {
+    let dir = workspace(&[
+        ("kestrel.project", PROJECT),
+        (
+            "tests/conditions.kes",
+            r#"import std.test.{assertFalse, assertTrue}
+
+class Shop(public var name : String) {}
+
+// A function has no text, so a job has none either. Comparing two still compiles.
+class Job(public var run : (x : Int) -> Int, public var id : Int) {
+    has Equals
+    public function equals(other : Job) : Bool = this.id == other.id
+}
+
+function open(s : Shop, day : String) : Bool = s.name == day
+
+@test
+function compared() : void {
+    for (word in ["a", "cc"]) { assertTrue(word.length() <= 1) }
+}
+
+@test
+function asked() : void {
+    let words := ["ab", "cd"]
+    let wanted := "x\ny"
+    assertTrue(words.contains(wanted))
+}
+
+@test
+function refused() : void {
+    let days := ["Mo"]
+    assertTrue(!days.contains("Mo"))
+}
+
+@test
+function unwanted() : void { assertFalse((1, "a") == (1, "a")) }
+
+// A class has no short text, so only the day shows.
+@test
+function ofClasses() : void {
+    let day := "Su"
+    assertTrue(open(Shop("Mo"), day))
+}
+
+@test
+function ofFunctions() : void { assertTrue(Job(x => x, 1) == Job(x => x, 2)) }
+
+@test
+function long() : void {
+    let many := ["é" * 100 for _i in 0..30]
+    assertTrue(many.isEmpty())
+}
+
+@test
+function plain() : void {
+    let a := 3
+    assertTrue(a > 1 && a > 5)
+}
+
+@test
+function passing() : void {
+    let xs := ["a", "bb"]
+    for (i in 0..100) {
+        assertTrue(xs.map(x => x + f"{i}").toList() != xs)
+        assertTrue((xs + ["c"]).contains("c"))
+        assertFalse(xs == [])
+    }
+}
+"#,
+        ),
+    ]);
+    let (passed, text) = report(dir.path(), None, 1, 1);
+    assert!(!passed);
+    assert!(text.contains("1 passed, 8 failed"), "{text}");
+    for expected in [
+        "  assertTrue(word.length() <= 1)\n  the condition was false\n  left: 2\n  right: 1\n",
+        "  words: [\"ab\", \"cd\"]\n  wanted: \"x\\ny\"\n",
+        "  assertTrue(!days.contains(\"Mo\"))\n  the condition was false\n  days: [\"Mo\"]\n",
+        "  the condition was true\n  left: (1, \"a\")\n  right: (1, \"a\")\n",
+        "  the condition was false\n  day: \"Su\"\n",
+        "é...\n",
+        "  assertTrue(Job(x => x, 1) == Job(x => x, 2))\n  the condition was false\n\n",
+        "  assertTrue(a > 1 && a > 5)\n  the condition was false\n\n",
+    ] {
+        assert!(text.contains(expected), "{expected}\n---\n{text}");
+    }
+}

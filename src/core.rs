@@ -1875,6 +1875,41 @@ impl<'a> Compiler<'a> {
     fn holds_borrow(&self, ty: Ty, seen: &mut BTreeSet<usize>) -> bool {
         self.borrow_layout(ty, seen, true)
     }
+    /// Whether a message can write a value out. Without `objects`, only numbers, text and the
+    /// collections of them count.
+    fn has_text(&self, ty: Ty, objects: bool, seen: &mut BTreeSet<usize>) -> bool {
+        let id = match ty {
+            Ty::Int | Ty::Nat | Ty::Bool | Ty::Double | Ty::String => return true,
+            Ty::Record(id) | Ty::Ref(id) => id,
+            _ => return false,
+        };
+        if !seen.insert(id) {
+            return true;
+        }
+        let layout = &self.layouts[id];
+        let mut all = |types: Vec<Ty>| types.iter().all(|ty| self.has_text(*ty, objects, seen));
+        match &layout.kind {
+            LayoutKind::BigInt => true,
+            LayoutKind::Tuple => all(layout.fields.iter().map(|field| field.ty).collect()),
+            LayoutKind::List(item) => all(vec![*item]),
+            LayoutKind::Map(info) if info.style == MapStyle::Map => all(vec![info.key, info.value]),
+            LayoutKind::Map(info) => all(vec![info.key]),
+            LayoutKind::Enum(cases)
+                if objects
+                    || matches!(&layout.source, Type::Named(name, _) if name == "Option") =>
+            {
+                all(cases.iter().flat_map(|case| case.fields.clone()).collect())
+            }
+            LayoutKind::Tensor => objects,
+            LayoutKind::Class if objects => {
+                all(layout.fields.iter().map(|field| field.ty).collect())
+                    || ["text", "debug"]
+                        .iter()
+                        .any(|name| !self.methods(&layout.source, name).is_empty())
+            }
+            _ => false,
+        }
+    }
     fn borrow_layout(&self, ty: Ty, seen: &mut BTreeSet<usize>, callbacks: bool) -> bool {
         match ty {
             Ty::Ref(_) | Ty::Error | Ty::Dyn(_) | Ty::DynBox(_) => true,
@@ -3401,6 +3436,10 @@ struct Builder<'a, 'b> {
     inline_lambda: bool,
     task_scopes: Vec<(Slot, bool)>,
     consume_receiver: Option<Span>,
+    /// The conditions of the assertions being lowered.
+    watched: BTreeSet<Span>,
+    /// What each of them compared or called, for the message of a failure.
+    seen: BTreeMap<Span, Vec<(String, Value)>>,
     /// Expressions being lowered before they go into a new box (Q86).
     boxing: BTreeSet<Span>,
     constructor: bool,
@@ -3579,6 +3618,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             inline_lambda: false,
             task_scopes: vec![],
             consume_receiver: None,
+            watched: BTreeSet::new(),
+            seen: BTreeMap::new(),
             boxing: BTreeSet::new(),
             constructor: false,
             owned_result: None,
@@ -8154,6 +8195,17 @@ impl<'a, 'b> Builder<'a, 'b> {
                     });
                 }
                 let right = self.expression(&node.children[2])?;
+                let sides = [("left", &left), ("right", &right)];
+                if self.watched.contains(&node.span)
+                    && matches!(operator.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=")
+                    && sides.iter().all(|(_, side)| {
+                        self.compiler
+                            .has_text(side.native, true, &mut BTreeSet::new())
+                    })
+                {
+                    let sides = sides.map(|(name, value)| (name.to_owned(), value.clone()));
+                    self.seen.insert(node.span, sides.to_vec());
+                }
                 if matches!(operator.as_str(), "==" | "!=") && self.is_equatable_operator(node) {
                     let call = self
                         .checked()
@@ -11593,6 +11645,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             &node.children[0]
         };
         let selected = self.static_of_parameter(selected, callee);
+        let condition = self.asserted_condition(&selected);
+        self.watched.extend(condition);
         let mutable = selected
             .arguments
             .iter()
@@ -11825,6 +11879,15 @@ impl<'a, 'b> Builder<'a, 'b> {
             arguments.push(value);
         }
         self.check_mut_arguments(&arguments, &selected.signature, node)?;
+        if self.watched.contains(&node.span) {
+            self.watch_call(&selected, &supplied, receiver.as_ref(), node);
+        }
+        if let Some(condition) = condition {
+            self.watched.remove(&condition);
+            if let Some(seen) = self.seen.remove(&condition) {
+                return self.assert_condition(&selected, &arguments[0], seen, node);
+            }
+        }
         if let Some(value) = callable {
             match value.callable.as_deref() {
                 Some(FunctionValue::Lambda {
@@ -11881,6 +11944,114 @@ impl<'a, 'b> Builder<'a, 'b> {
             return Ok(Value::unit());
         }
         self.invoke(&selected, arguments, receiver, node, None)
+    }
+
+    /// The condition of `assertTrue(c)` or `assertFalse(c)`, without the `!` in front.
+    fn asserted_condition(&self, call: &ResolvedCall) -> Option<Span> {
+        let Callable::Builtin(name) = &call.target else {
+            return None;
+        };
+        if !matches!(
+            name.as_str(),
+            "std.test.assertTrue" | "std.test.assertFalse"
+        ) {
+            return None;
+        }
+        let Some(Argument::Supplied {
+            expression,
+            hole: false,
+        }) = call.arguments.first()
+        else {
+            return None;
+        };
+        let mut node = *self.compiler.nodes[self.module].get(expression)?;
+        while node.kind == K::Unary && self.text(&node.children[0]) == "!" {
+            node = &node.children[1];
+        }
+        Some(node.span)
+    }
+
+    /// Keeps the receiver and the arguments of a call for the message of a failed assertion.
+    /// A value that the call changes or takes is left out, and so is one with no short text.
+    fn watch_call(
+        &mut self,
+        call: &ResolvedCall,
+        supplied: &BTreeMap<Span, Value>,
+        receiver: Option<&Value>,
+        node: &Node,
+    ) {
+        if call
+            .signature
+            .parameters
+            .iter()
+            .any(|parameter| parameter.passing != Passing::Borrow)
+            || call.signature.receiver_mutates
+        {
+            return;
+        }
+        let arguments = call.arguments.iter().filter_map(|argument| match argument {
+            Argument::Supplied {
+                expression,
+                hole: false,
+            } => Some((*expression, supplied.get(expression)?)),
+            _ => None,
+        });
+        let source = &self.compiler.project.modules[self.module].parsed.source;
+        let seen = call
+            .receiver
+            .zip(receiver)
+            .into_iter()
+            .chain(arguments)
+            .filter(|(span, value)| {
+                self.compiler.nodes[self.module]
+                    .get(span)
+                    .is_some_and(|node| node.kind != K::Literal)
+                    && value.callable.is_none()
+                    && self
+                        .compiler
+                        .has_text(value.native, false, &mut BTreeSet::new())
+            })
+            .map(|(span, value)| {
+                let text = source.slice(span).split_whitespace().collect::<Vec<_>>();
+                (text.join(" "), value.clone())
+            })
+            .collect::<Vec<_>>();
+        if !seen.is_empty() {
+            self.seen.insert(node.span, seen);
+        }
+    }
+
+    /// `assertTrue(a < b)`: only a failure writes the values out.
+    fn assert_condition(
+        &mut self,
+        call: &ResolvedCall,
+        condition: &Value,
+        seen: Vec<(String, Value)>,
+        node: &Node,
+    ) -> Result<Value> {
+        let wanted =
+            matches!(&call.target, Callable::Builtin(name) if name.ends_with("assertTrue"));
+        let (_, failed) = self.isolated(|builder| {
+            let mut atoms = vec![];
+            for (name, value) in seen {
+                atoms.push(Atom::Text(name));
+                atoms.push(builder.render(value, true, node)?.atom);
+            }
+            let name = if wanted { "assertTrue" } else { "assertFalse" };
+            builder.code.push(Statement::Evaluate(
+                Rhs::Builtin(format!("conditionFailed.{name}"), Ty::Unit, atoms),
+                builder.location(node),
+            ));
+            Ok(Value::unit())
+        })?;
+        let (yes, no) = if wanted {
+            (vec![], failed)
+        } else {
+            (failed, vec![])
+        };
+        self.code
+            .push(Statement::If(condition.atom.clone(), yes, no));
+        Ok(Value::unit())
     }
 
     fn check_mut_arguments(

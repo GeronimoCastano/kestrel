@@ -1576,6 +1576,14 @@ impl Emitter<'_> {
                         args[0]
                     ));
                 }
+                if let Some(check) = name.strip_prefix("conditionFailed.") {
+                    return Ok(format!(
+                        "k_condition_failed(\"{check}\", {}, {}, (KString[]){{ {} }}, {at})",
+                        check == "assertFalse",
+                        args.len() / 2,
+                        args.join(", ")
+                    ));
+                }
                 if name == "assertTrue" || name == "assertFalse" {
                     let wanted = name == "assertTrue";
                     return Ok(format!(

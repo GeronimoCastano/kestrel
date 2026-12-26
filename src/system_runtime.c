@@ -180,6 +180,27 @@ _Noreturn static __attribute__((unused)) void k_check_failed(const char *check, 
     fputc('\n', stderr);
     exit(1);
 }
+/* A failed assertTrue or assertFalse, with `count` pairs of a name and the text of its value. */
+_Noreturn static __attribute__((unused)) void k_condition_failed(const char *check, bool condition, size_t count,
+                                                                 const KString *values, KLocation loc) {
+    enum { LIMIT = 2000 };
+    fprintf(stderr, "%s:%zu:%zu: runtime error: %s failed\n  %s\n  the condition was %s\n",
+            loc.file, loc.line, loc.column, check, loc.expression, condition ? "true" : "false");
+    for (size_t i = 0; i < count; i++) {
+        KString name = values[2 * i], value = values[2 * i + 1];
+        size_t length = value.length;
+        if (length > LIMIT) {
+            length = LIMIT;
+            while (length > 0 && ((unsigned char)value.data[length] & 0xC0) == 0x80) length--;
+        }
+        fputs("  ", stderr);
+        if (name.length) fwrite(name.data, 1, name.length, stderr);
+        fputs(": ", stderr);
+        if (length) fwrite(value.data, 1, length, stderr);
+        fputs(length < value.length ? "...\n" : "\n", stderr);
+    }
+    exit(1);
+}
 static __attribute__((unused)) void k_assert_near(double a, double b, double tolerance, KLocation loc) {
     if (fabs(a - b) <= tolerance) return;
     KString left = k_text_double(a), right = k_text_double(b), limit = k_text_double(tolerance);

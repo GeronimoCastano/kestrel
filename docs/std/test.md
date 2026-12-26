@@ -40,7 +40,19 @@ Fails when `a == b`.
 
 ### `assertTrue(value : Bool) : void`
 
-Fails unless the condition holds.
+Fails unless the condition holds. The message shows both sides of a comparison, or the values
+that a call looked at:
+
+```text
+runtime error: assertTrue failed
+  assertTrue(words.contains(wanted))
+  the condition was false
+  words: ["ab", "cd"]
+  wanted: "x"
+```
+
+Objects of a class appear in a comparison only, and never when they hold a function. A long value is cut after
+2,000 bytes.
 
 | Argument | Meaning |
 |---|---|
@@ -48,7 +60,7 @@ Fails unless the condition holds.
 
 ### `assertFalse(value : Bool) : void`
 
-Fails when the condition holds.
+Fails when the condition holds, with the same message.
 
 | Argument | Meaning |
 |---|---|
