@@ -263,6 +263,18 @@ impl Builder<'_, '_> {
         Ok(self.json_choice(snake_case, snake, name.into(), node))
     }
 
+    /// A second name that `decode` takes in snake_case, for a field with a number in it: services
+    /// write both `line1` and `line_1`.
+    fn json_other_name(&mut self, name: &str, node: &Node) -> Option<Atom> {
+        let snake = crate::strings::separated(name, '_');
+        let apart = crate::strings::numbers_apart(&snake);
+        if apart == snake {
+            return None;
+        }
+        let snake_case = self.json_options.snake_case.clone();
+        Some(self.json_choice(snake_case, apart, name.into(), node))
+    }
+
     /// One of two texts, by an option of the call. The program chooses only when it has to.
     fn json_choice(&mut self, flag: Atom, yes: String, no: String, node: &Node) -> Atom {
         match flag {
@@ -1269,8 +1281,10 @@ impl Builder<'_, '_> {
                 seen.push(flag);
             }
             let mut names = vec![];
+            let mut others = vec![];
             for field in &fields {
                 names.push(builder.json_name(&field.name, node)?);
+                others.push(builder.json_other_name(&field.name, node));
             }
             let entries = builder.json_payload(json, object, entries_native);
             let fields_for_loop = fields.clone();
@@ -1294,17 +1308,32 @@ impl Builder<'_, '_> {
                 };
                 let _ = pair_native;
                 let mut tests = vec![];
-                for name in &names {
-                    tests.push(builder.temporary(
-                        Ty::Bool,
-                        Rhs::Binary(
-                            "==".into(),
-                            Ty::String,
-                            key.atom.clone(),
-                            name.clone(),
-                        ),
-                        node,
-                    ));
+                for (name, other) in names.iter().zip(&others) {
+                    let mut is = |name: &Atom| {
+                        builder.temporary(
+                            Ty::Bool,
+                            Rhs::Binary(
+                                "==".into(),
+                                Ty::String,
+                                key.atom.clone(),
+                                name.clone(),
+                            ),
+                            node,
+                        )
+                    };
+                    let mut test = is(name);
+                    if let Some(other) = other {
+                        let second = is(other);
+                        test = builder.temporary(
+                            Ty::Bool,
+                            Rhs::Test(Test::Or(
+                                Box::new(Test::Equal(Ty::Bool, test.atom, Atom::Bool(true))),
+                                Box::new(Test::Equal(Ty::Bool, second.atom, Atom::Bool(true))),
+                            )),
+                            node,
+                        );
+                    }
+                    tests.push(test);
                 }
                 let mut blocks = vec![];
                 for (index, field) in fields_for_loop.iter().enumerate() {

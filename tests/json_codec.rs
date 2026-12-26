@@ -541,6 +541,41 @@ Usage(inputTokens = 1, outputTokens = 7)
 }
 
 #[test]
+fn snake_case_reads_a_number_that_stands_apart() {
+    let output = stdout(
+        r####"import std.json
+
+record Now(temperature2m : double, line1 : String = "", pm10 : Option[Int] = None)
+
+let apart : Now := json.decode("{\"temperature_2m\":3.5,\"line_1\":\"a\",\"pm_10\":4}", snakeCase = true)?
+print(apart)
+let together : Now := json.decode("{\"temperature2m\":3.5,\"line1\":\"a\",\"pm10\":4}", snakeCase = true)?
+print(together == apart)
+print(json.encode(apart, snakeCase = true))
+function read(text : String, snake : Bool) : String {
+    let now : Now or Error := json.decode(text, snakeCase = snake)
+    match now { Error(e) => e.message(), n => n.text() }
+}
+print(read("{\"temperature_2m\":3.5}", true))
+print(read("{\"temperature_2m\":3.5}", false))
+print(read("{\"temperature_2_m\":3.5}", true))
+print(read("{}", true))
+"####,
+    );
+    assert_eq!(
+        output,
+        r#"Now(temperature2m = 3.5, line1 = a, pm10 = Some(4))
+true
+{"temperature2m":3.5,"line1":"a","pm10":4}
+Now(temperature2m = 3.5, line1 = , pm10 = None)
+JSON: Now has no field "temperature_2m".
+JSON: Now has no field "temperature_2_m".
+JSON: Now is missing field "temperature2m".
+"#
+    );
+}
+
+#[test]
 fn snake_case_refuses_two_names_that_become_one() {
     let program =
         "import std.json\nrecord P(userId : Int, userID : Int)\nprint(json.encode(P(1, 2)";

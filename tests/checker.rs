@@ -3598,7 +3598,7 @@ fn a_record_of_functions_over_a_class_is_not_mutable() {
         "E_FINAL_TYPE",
     );
     refuses(
-        "record Box[T](value : T)\nrecord Two(first : Box[Int], second : Box[Array[Int]])",
+        "record Holder[T](value : T)\nrecord Two(first : Holder[Int], second : Holder[Array[Int]])",
         "E_FINAL_TYPE",
     );
 }

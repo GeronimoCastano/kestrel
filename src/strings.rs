@@ -658,3 +658,16 @@ pub(crate) fn separated(name: &str, separator: char) -> String {
     }
     out
 }
+
+/// A snake_case name with its numbers as words of their own, so `line1` becomes `line_1`.
+pub(crate) fn numbers_apart(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_digit() && out.ends_with(|last: char| last != '_' && !last.is_ascii_digit())
+        {
+            out.push('_');
+        }
+        out.push(ch);
+    }
+    out
+}

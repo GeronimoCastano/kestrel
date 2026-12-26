@@ -406,3 +406,26 @@ fn a_body_with_statements_after_an_equals_sign_stands_in_braces() {
         assert!(found.is_empty(), "{source}{found:?}");
     }
 }
+
+#[test]
+fn a_type_with_a_name_that_is_taken_gives_one_error() {
+    let uses =
+        "function page(r : Reader) : String = r.page\nprint(page(Reader()), Reader().page)\n";
+    let mine = format!("class Reader {{ public var page : String = \"\" }}\n{uses}");
+    assert_eq!(
+        errors(&mine),
+        [(
+            "E_DUPLICATE_NAME".into(),
+            "Give your type another name.".into()
+        )]
+    );
+    assert_eq!(
+        errors(
+            "import std.http.{Response}\nrecord Response(a : Int)\nprint(Response(1).a, Response(a = 2).a)\n"
+        ),
+        [(
+            "E_DUPLICATE_NAME".into(),
+            "Give your type another name, or leave the import out.".into()
+        )]
+    );
+}

@@ -1905,7 +1905,7 @@ impl<'a> Compiler<'a> {
                 all(layout.fields.iter().map(|field| field.ty).collect())
                     || ["text", "debug"]
                         .iter()
-                        .any(|name| !self.methods(&layout.source, name).is_empty())
+                        .any(|name| !self.printing_methods(&layout.source, name).is_empty())
             }
             _ => false,
         }
@@ -2802,6 +2802,15 @@ impl<'a> Compiler<'a> {
                 .replace_parameters(&substitutions),
             owner,
         )
+    }
+    /// The methods with this name that decide how a value prints: they take nothing and give a
+    /// String. A record's own `text() : String or Error` is an ordinary method.
+    fn printing_methods(&self, ty: &Type, name: &str) -> Vec<FunctionType> {
+        let mut methods = self.methods(ty, name);
+        methods.retain(|method| {
+            method.parameters.is_empty() && *method.result == Type::named("String")
+        });
+        methods
     }
     fn methods(&self, ty: &Type, name: &str) -> Vec<FunctionType> {
         let ty = match ty {
@@ -11894,8 +11903,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     module,
                     node: lambda,
                     captures,
-                }) => return self.lambda_call(*module, lambda, captures, arguments, node),
-                Some(FunctionValue::Named) => {
+                }) if !self.can_fail(&selected.signature.result) => {
+                    return self.lambda_call(*module, lambda, captures, arguments, node);
+                }
+                // The body may give a plain value where the type allows an Error, so the call
+                // goes through a function with the declared result.
+                Some(FunctionValue::Named | FunctionValue::Lambda { .. }) => {
                     let function_type = Type::Function(selected.signature.clone());
                     let function = self.materialize(value, &function_type, node)?;
                     return self.closure_call(function, arguments, node);
@@ -12494,7 +12507,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             LayoutKind::Class => true,
             _ => false,
         };
-        structural && self.compiler.methods(&layout.source, method).is_empty()
+        structural
+            && match method {
+                "text" | "debug" => self.compiler.printing_methods(&layout.source, method),
+                _ => self.compiler.methods(&layout.source, method),
+            }
+            .is_empty()
     }
     fn structural_helper(&mut self, id: usize, mode: u8, node: &Node) -> Result<usize> {
         if let Some(index) = self.compiler.structural.get(&(id, mode)) {
@@ -13965,7 +13983,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     && (!debug
                         || self
                             .compiler
-                            .methods(&self.compiler.layouts[id].source, "debug")
+                            .printing_methods(&self.compiler.layouts[id].source, "debug")
                             .is_empty()) =>
                 {
                     let mode = match (debug, self.plain_strings) {
@@ -14016,18 +14034,14 @@ impl<'a, 'b> Builder<'a, 'b> {
         let value = self.borrow_value(value);
         let actual = self.compiler.source_type(value.native);
         let mut methods = if debug {
-            self.compiler.methods(&actual, "debug")
+            self.compiler.printing_methods(&actual, "debug")
         } else {
             vec![]
         };
-        methods.retain(|method| method.parameters.is_empty());
         if methods.is_empty() {
-            methods = self.compiler.methods(&actual, "text");
+            methods = self.compiler.printing_methods(&actual, "text");
         }
-        let Some(method) = methods
-            .into_iter()
-            .find(|method| method.parameters.is_empty())
-        else {
+        let Some(method) = methods.into_iter().next() else {
             return self.unsupported(node, "text conversion for this value");
         };
         let call = ResolvedCall {
@@ -17284,6 +17298,11 @@ impl<'a, 'b> Builder<'a, 'b> {
         Ok(value)
     }
 
+    fn can_fail(&self, result: &Type) -> bool {
+        matches!(self.mono.apply(result), Type::Union(parts)
+            if parts.iter().any(|part| self.compiler.is_error_type(part)))
+    }
+
     fn lambda_call(
         &mut self,
         module: usize,
@@ -17293,8 +17312,11 @@ impl<'a, 'b> Builder<'a, 'b> {
         call: &Node,
     ) -> Result<Value> {
         let body = lambda.children.last().unwrap();
-        if body.descendants().any(|node| node.kind == K::Return) {
-            // `return` leaves the lambda, so it needs its own function.
+        if body
+            .descendants()
+            .any(|node| matches!(node.kind, K::Return | K::Propagate))
+        {
+            // `return` and `?` leave the lambda, so it needs its own function.
             let ty = self.compiler.types[module]
                 .get(&lambda.span)
                 .cloned()

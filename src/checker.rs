@@ -4420,12 +4420,32 @@ impl<'a> Checker<'a> {
                         Some(Type::Namespace(_))
                     )
                 {
-                    self.error(
-                        node,
-                        "E_DUPLICATE_NAME",
-                        format!("The type `{name}` is already defined."),
-                        "Use a different type name; built-in types cannot be replaced.",
-                    );
+                    let id = self.environment.names.get(&name);
+                    let definition = id.and_then(|id| self.environment.definitions.get(id));
+                    let own = definition.is_some_and(|found| found.file == self.source.name);
+                    let (message, hint) = if own {
+                        (
+                            format!("The type `{name}` is already defined."),
+                            "Give one of the two another name.",
+                        )
+                    } else if id == Some(&name) {
+                        (
+                            format!("`{name}` is a type of the language."),
+                            "Give your type another name.",
+                        )
+                    } else {
+                        (
+                            format!("This file already imports something named `{name}`."),
+                            "Give your type another name, or leave the import out.",
+                        )
+                    };
+                    self.error(node, "E_DUPLICATE_NAME", message, hint);
+                    // The uses mean the type of this file, so they say nothing about the other one.
+                    if !own {
+                        self.environment.names.remove(&name);
+                        self.environment.values.remove(&name);
+                        self.environment.refused.insert(name);
+                    }
                     continue;
                 }
                 let id = self.qualified(&name);

@@ -6,6 +6,8 @@ bumps the minor number.
 
 ## Unreleased
 
+- `json.decode` with `snakeCase = true` reads a number that stands apart in a name, so the field `line1` takes `line_1`
+  as well as `line1`.
 - `csv.decode` and `csv.encode` read and write rows as records of yours: `let sales : List[Sale] := csv.decode(text)?`.
   A tuple reads a file without a header. An error names the row and the column.
 - `sql.decode` turns the rows of a query into records, tuples or single values, and `execute` and `query` take your own
@@ -27,6 +29,12 @@ bumps the minor number.
 - An import of a name that a module does not export says which module has it. The uses of a name whose import failed
   bring no further errors, and nor does a type with a mistake in it. An import that starts with the name of its own
   package says to leave that name out.
+- A function value that can fail may give a plain value or use `?` in a short body, as in
+  `let f : String -> Int or Error := t => parseInt(t)? + 1`. The compiler refused to build that when the call was nearby.
+- A record or a class with its own `text()` that can fail or gives something else, such as the `Request` of `std.http`,
+  prints by its fields. A program that printed one, or compared a list of them in a test, did not build.
+- A type of yours with the name of a built-in or an imported one, such as `class Reader`, gives one error that says which
+  of the two it is, and none for each use.
 - A function body after `=` that has several statements, a `let` or a change gives one error, which says to use braces.
 - `kestrel test` gives each test an empty folder, `KESTREL_TEST_FOLDER`, and removes it afterwards. Kestrel UI stores the data of a tested app there.
 - `kestrel test` names a file whose assertions stand outside a `@test` function. They do not run, and nothing said so.

@@ -235,6 +235,9 @@ print(reply.stopReason)
 EndTurn
 ```
 
+A number may stand apart: `decode` reads both `line1` and `line_1` into the field `line1`, and `encode`
+writes `line1`.
+
 An abbreviation is one word: `imageURL` is `image_url`. Two names that become the same one, such
 as `userId` and `userID`, are refused (`E_JSON_TYPE`).
 
