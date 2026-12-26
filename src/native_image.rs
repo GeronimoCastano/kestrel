@@ -8,7 +8,8 @@ fn image_runtime(alone: bool) -> String {
         image_codec_source("static")
     } else {
         "extern int k_image_codec(const uint8_t *data, size_t length, int64_t *width_value, \
-         int64_t *height_value, int64_t *channels_value, uint8_t **pixels_value, char message[160]);\n\
+         int64_t *height_value, int64_t *channels_value, uint8_t **pixels_value, char message[160], \
+         void *const webp[2]);\n\
          extern int k_image_write(const uint8_t *pixels, int64_t width, int64_t height, \
          int64_t channels, int64_t quality, uint8_t **bytes, size_t *length, char message[160]);\n"
             .to_owned()

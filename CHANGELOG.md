@@ -6,6 +6,8 @@ bumps the minor number.
 
 ## Unreleased
 
+- `std.image` reads WebP pictures and writes them with `image.writeWebp(photo, "photo.webp")?` and `image.encodeWebp`.
+  This needs Google's libwebp on the computer, and a program that meets no WebP picture runs without it.
 - `std.sql` works with MySQL and MariaDB: `sql.connect("mysql://user:password@host/shop")?`. Queries, transactions,
   migrations and `sql.decode` are the same as with SQLite and PostgreSQL. A server on another computer must prove who it
   is before it gets the password.

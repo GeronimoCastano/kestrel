@@ -1,6 +1,7 @@
-/* The pixels of a PNG or JPEG file, and such a file from pixels. Wuffs and stb_image_write, in
- * front of this file, know the formats; this file picks the decoder, turns a photo the way its
- * camera was held and packs the channels. It needs only the C library, so a build compiles it once and keeps the object. */
+/* The pixels of a PNG, JPEG or WebP file, and a PNG or JPEG file from pixels. Wuffs and
+ * stb_image_write, in front of this file, know the formats; this file picks the decoder, turns a
+ * photo the way its camera was held and packs the channels. The caller brings the functions of
+ * libwebp, because the WebP decoder of Wuffs gives wrong pixels for some files. This file needs only the C library, so a build compiles it once and keeps the object. */
 
 /* More pixels than this is refused before anything is allocated: a small file can claim any size. */
 #define K_CODEC_MAX_PIXELS ((uint64_t)1 << 28)
@@ -43,6 +44,16 @@ static int k_codec_orientation(const uint8_t *data, size_t length, uint32_t form
         }
         return 1;
     }
+    if (!format) {
+        /* A WebP file is a list of blocks too: the name, the length and the data, up to an even byte. */
+        for (at = 12; at <= length && length - at >= 8; ) {
+            size_t size = k_codec_number(data + at + 4, 4, false);
+            if (size > length - at - 8) break;
+            if (memcmp(data + at, "EXIF", 4) == 0) return k_codec_exif(data + at + 8, size);
+            at += 8 + size + (size & 1);
+        }
+        return 1;
+    }
     /* A PNG file is a list of blocks: the length, the name, the data and a checksum. */
     for (at = 8; at <= length && length - at >= 12; ) {
         size_t size = k_codec_number(data + at, 4, true);
@@ -76,9 +87,61 @@ static void k_codec_pack(const uint8_t *from, size_t width, size_t height, int o
     }
 }
 
+/* The start of WebPBitstreamFeatures. The library fills in the rest, which nothing here reads. */
+typedef struct {
+    int width, height, alpha, moves, format;
+    uint32_t rest[5];
+} KCodecWebp;
+
+typedef int (*KCodecWebpLook)(const uint8_t *data, size_t length, KCodecWebp *found, int version);
+typedef uint8_t *(*KCodecWebpRead)(const uint8_t *data, size_t length, uint8_t *pixels, size_t size, int row);
+
+static int k_codec_webp(const uint8_t *data, size_t length, void *const webp[2], int64_t *width_value, int64_t *height_value, int64_t *channels_value, uint8_t **pixels_value, char message[160]) {
+    KCodecWebpLook look;
+    KCodecWebpRead read;
+    memcpy(&look, &webp[0], sizeof look);
+    memcpy(&read, &webp[1], sizeof read);
+    KCodecWebp found = { 0 };
+    /* The file says at byte 4 how much follows. 7 is the library's code for a file that ends too early. */
+    int status = k_codec_number(data + 4, 4, false) > length - 8 ? 7 : look(data, length, &found, 0x0209);
+    if (status) {
+        snprintf(message, 160, status == 7 ? "WebP: the file is cut short" : "WebP: the file is damaged");
+        return 0;
+    }
+    if (found.moves) {
+        snprintf(message, 160, "WebP: the file holds an animation, which is not supported");
+        return 0;
+    }
+    size_t width = (size_t)found.width, height = (size_t)found.height, channels = found.alpha ? 4 : 3;
+    if (!width || !height || (uint64_t)width * height > K_CODEC_MAX_PIXELS || width * height > SIZE_MAX / 4) {
+        snprintf(message, 160, "WebP: the image has %zu x %zu pixels, and 1 to 268 million are supported", width, height);
+        return 0;
+    }
+    uint8_t *decoded = malloc(width * height * 4), *packed = malloc(width * height * channels);
+    int result = decoded && packed ? 1 : -1;
+    if (result == 1 && !read(data, length, decoded, width * height * 4, found.width * 4)) {
+        snprintf(message, 160, "WebP: the file is damaged");
+        result = 0;
+    }
+    if (result == 1) {
+        int orientation = k_codec_orientation(data, length, 0);
+        k_codec_pack(decoded, width, height, orientation, channels, packed);
+        *width_value = found.width, *height_value = found.height;
+        if (orientation >= 5) *width_value = found.height, *height_value = found.width;
+        *channels_value = (int64_t)channels;
+        *pixels_value = packed;
+        packed = NULL;
+    }
+    free(decoded);
+    free(packed);
+    return result;
+}
+
 /* Reads one picture into pixels that the caller frees: 1 channel for grey, 3 for RGB, 4 with alpha.
+ * `webp` holds WebPGetFeaturesInternal and WebPDecodeRGBAInto when the data is a WebP file.
  * Returns 1, or 0 with what went wrong in `message`, or -1 when memory ran out. */
-K_CODEC_API int k_image_codec(const uint8_t *data, size_t length, int64_t *width_value, int64_t *height_value, int64_t *channels_value, uint8_t **pixels_value, char message[160]) {
+K_CODEC_API int k_image_codec(const uint8_t *data, size_t length, int64_t *width_value, int64_t *height_value, int64_t *channels_value, uint8_t **pixels_value, char message[160], void *const webp[2]) {
+    if (webp) return k_codec_webp(data, length, webp, width_value, height_value, channels_value, pixels_value, message);
     uint32_t format = 0;
     const char *name = NULL;
     k_wuffs_base__image_decoder *decoder = NULL;
@@ -89,7 +152,7 @@ K_CODEC_API int k_image_codec(const uint8_t *data, size_t length, int64_t *width
         format = WUFFS_BASE__FOURCC__JPEG, name = "JPEG";
         decoder = k_wuffs_jpeg__decoder__alloc_as__wuffs_base__image_decoder();
     } else {
-        snprintf(message, 160, "the data is not a PNG or JPEG image");
+        snprintf(message, 160, "the data is not a PNG, JPEG or WebP image");
         return 0;
     }
     if (!decoder) return -1;

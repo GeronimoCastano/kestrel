@@ -1,6 +1,7 @@
 /* std.image: reading and writing pictures and the operations on pixels. The Kestrel side in
    image.kes owns Image, checks every size and position before a call and words what a caller
-   sees. image_codec.c reads the files with Wuffs and writes them with stb_image_write. */
+   sees. image_codec.c reads the files with Wuffs and writes them with stb_image_write. WebP goes
+   through libwebp, which loads on first use, so no program needs it to start. */
 
 /* A KString owns a copy of the bytes, so the caller's buffer is released here. */
 static KString k_image_take(uint8_t *data, size_t length) {
@@ -12,12 +13,77 @@ static KString k_image_take(uint8_t *data, size_t length) {
 
 /* ---- files ---- */
 
-/* The bytes of a PNG file, or of a JPEG file when `quality` is not 0. */
-static bool k_image_encode(KString pixels, int64_t width, int64_t height, int64_t channels, int64_t quality, KString *file, KError *error) {
+static struct {
+    void *read[2]; /* WebPGetFeaturesInternal and WebPDecodeRGBAInto */
+    size_t (*rgb)(const uint8_t *pixels, int width, int height, int row, float quality, uint8_t **file);
+    size_t (*rgba)(const uint8_t *pixels, int width, int height, int row, float quality, uint8_t **file);
+    void (*release)(void *file);
+    bool ready;
+} k_webp;
+static pthread_once_t k_webp_once = PTHREAD_ONCE_INIT;
+
+static void k_webp_open(void) {
+    static const char *const names[] = {
+#if defined(_WIN32)
+        "libwebp.dll", "libwebp-7.dll",
+#elif defined(__APPLE__)
+        "libwebp.7.dylib", "/opt/homebrew/opt/webp/lib/libwebp.7.dylib", "/usr/local/opt/webp/lib/libwebp.7.dylib",
+#else
+        "libwebp.so.7", "libwebp.so.6", "libwebp.so",
+#endif
+    };
+    /* The variable names a library outside the search path. */
+    const char *chosen = getenv("KESTREL_LIBWEBP");
+    void *library = chosen && *chosen ? dlopen(chosen, RTLD_NOW) : NULL;
+    for (size_t i = 0; !(chosen && *chosen) && !library && i < sizeof names / sizeof *names; ++i) library = dlopen(names[i], RTLD_NOW);
+    if (!library) return;
+    void *rgb = dlsym(library, "WebPEncodeRGB"), *rgba = dlsym(library, "WebPEncodeRGBA"), *release = dlsym(library, "WebPFree");
+    k_webp.read[0] = dlsym(library, "WebPGetFeaturesInternal");
+    k_webp.read[1] = dlsym(library, "WebPDecodeRGBAInto");
+    memcpy(&k_webp.rgb, &rgb, sizeof rgb);
+    memcpy(&k_webp.rgba, &rgba, sizeof rgba);
+    memcpy(&k_webp.release, &release, sizeof release);
+    k_webp.ready = rgb && rgba && release && k_webp.read[0] && k_webp.read[1];
+}
+
+static bool k_webp_load(KError *error) {
+    static const char missing[] = "std.image: WebP needs Google's library, libwebp. Install it (Debian and Ubuntu: libwebp7, Homebrew: webp), or give its path in KESTREL_LIBWEBP";
+    pthread_once(&k_webp_once, k_webp_open);
+    if (!k_webp.ready) *error = k_runtime_error(2, k_string_bytes(missing, sizeof missing - 1));
+    return k_webp.ready;
+}
+
+static bool k_webp_write(const uint8_t *pixels, int64_t width, int64_t height, int64_t channels, int64_t quality, KString *file, KError *error) {
+    if (!k_webp_load(error)) return false;
+    if (width > 16383 || height > 16383) {
+        static const char large[] = "WebP: a side of an image has at most 16383 pixels";
+        *error = k_runtime_error(2, k_string_bytes(large, sizeof large - 1));
+        return false;
+    }
+    /* The format has no grey, so each value goes in three times. */
+    size_t count = (size_t)width * (size_t)height;
+    uint8_t *colors = channels == 1 ? malloc(count * 3) : NULL, *raw = NULL;
+    if (channels == 1) {
+        if (!colors) k_fatal("Out of memory");
+        for (size_t i = 0; i < count; ++i) memset(colors + i * 3, pixels[i], 3);
+        pixels = colors;
+        channels = 3;
+    }
+    size_t length = (channels == 4 ? k_webp.rgba : k_webp.rgb)(pixels, (int)width, (int)height, (int)(width * channels), (float)quality, &raw);
+    free(colors);
+    if (!length) k_fatal("Out of memory");
+    *file = k_string_bytes((const char *)raw, length);
+    k_webp.release(raw);
+    return true;
+}
+
+/* The bytes of a file in a format: 0 for PNG, 1 for JPEG and 2 for WebP. PNG has no quality. */
+static bool k_image_encode(KString pixels, int64_t width, int64_t height, int64_t channels, int64_t format, int64_t quality, KString *file, KError *error) {
+    if (format == 2) return k_webp_write((const uint8_t *)pixels.data, width, height, channels, quality, file, error);
     uint8_t *raw = NULL;
     size_t length = 0;
     char message[160];
-    int result = k_image_write((const uint8_t *)pixels.data, width, height, channels, quality, &raw, &length, message);
+    int result = k_image_write((const uint8_t *)pixels.data, width, height, channels, format ? quality : 0, &raw, &length, message);
     if (result < 0) k_fatal("Out of memory");
     if (!result) {
         *error = k_runtime_error(2, k_string_bytes(message, strlen(message)));
@@ -30,7 +96,9 @@ static bool k_image_encode(KString pixels, int64_t width, int64_t height, int64_
 static bool k_image_decode(KString data, int64_t *width, int64_t *height, int64_t *channels, KString *pixels, KError *error) {
     uint8_t *raw = NULL;
     char message[160];
-    int result = k_image_codec((const uint8_t *)data.data, data.length, width, height, channels, &raw, message);
+    bool webp = data.length >= 12 && memcmp(data.data, "RIFF", 4) == 0 && memcmp(data.data + 8, "WEBP", 4) == 0;
+    if (webp && !k_webp_load(error)) return false;
+    int result = k_image_codec((const uint8_t *)data.data, data.length, width, height, channels, &raw, message, webp ? k_webp.read : NULL);
     if (result < 0) k_fatal("Out of memory");
     if (!result) {
         *error = k_runtime_error(2, k_string_bytes(message, strlen(message)));

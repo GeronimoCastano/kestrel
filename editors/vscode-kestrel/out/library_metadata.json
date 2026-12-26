@@ -15477,6 +15477,17 @@
       "documentation": ""
     },
     {
+      "name": "encodeWebp",
+      "signature": "std.image.encodeWebp(image : Image, quality : Int = 80) : Bytes or Error",
+      "parameters": [
+        "image : Image",
+        "quality : Int = 80"
+      ],
+      "module": "std.image",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "parse",
       "signature": "std.image.parse(bytes : Bytes) : Image or Error",
       "parameters": [
@@ -15534,6 +15545,18 @@
         "image : Image",
         "path : String",
         "quality : Int = 85"
+      ],
+      "module": "std.image",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "writeWebp",
+      "signature": "std.image.writeWebp(image : Image, path : String, quality : Int = 80) : void or Error with Effects",
+      "parameters": [
+        "image : Image",
+        "path : String",
+        "quality : Int = 80"
       ],
       "module": "std.image",
       "gated": true,
@@ -19675,12 +19698,14 @@
         "Image",
         "encodeJpeg",
         "encodePng",
+        "encodeWebp",
         "parse",
         "parsePng",
         "read",
         "readPng",
         "writeJpeg",
-        "writePng"
+        "writePng",
+        "writeWebp"
       ]
     },
     {

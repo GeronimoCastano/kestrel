@@ -1,4 +1,4 @@
-// std.image: PNG and JPEG pictures as 8-bit pixels, with the operations a first
+// std.image: PNG, JPEG and WebP pictures as 8-bit pixels, with the operations a first
 // vision pipeline needs.
 //
 //     import std.image
@@ -9,7 +9,8 @@
 //
 // A pixel holds one 8-bit value per channel, from 0 to 255, row by row from the
 // top left. Files are read by Wuffs, a library of decoders in a language that
-// rules out reads and writes outside a buffer, and written by stb_image_write.
+// rules out reads and writes outside a buffer, and written by stb_image_write. WebP
+// goes through Google's libwebp, which has to be on the computer.
 
 import std.fs
 import std.image.rt as rt
@@ -182,18 +183,33 @@ public class Image {
 
 // The bytes of a PNG file, which keeps every pixel as it is.
 public function encodePng(image : Image) : Bytes or Error =
-    rt.encode(image.bytes(), image.width(), image.height(), image.channels(), 0)
+    rt.encode(image.bytes(), image.width(), image.height(), image.channels(), 0, 0)
 
 // The bytes of a JPEG file, the small format for photos. A quality of 1 is the smallest file and
 // 100 the best picture. Transparent parts turn white.
-public function encodeJpeg(image : Image, quality : Int = 85) : Bytes or Error {
+public function encodeJpeg(image : Image, quality : Int = 85) : Bytes or Error =
+    encodeAs(image, 1, quality)
+
+// The bytes of a WebP file, a third smaller than a JPEG that looks the same. It keeps transparent
+// parts. A quality of 1 is the smallest file and 100 the best picture.
+public function encodeWebp(image : Image, quality : Int = 80) : Bytes or Error =
+    encodeAs(image, 2, quality)
+
+function encodeAs(image : Image, format : Int, quality : Int) : Bytes or Error {
     if quality < 1 || quality > 100 {
-        return Error(f"std.image: the quality of a JPEG goes from 1 to 100, not {quality}")
+        return Error(f"std.image: the quality goes from 1 to 100, not {quality}")
     }
-    return rt.encode(image.bytes(), image.width(), image.height(), image.channels(), quality)
+    return rt.encode(
+        image.bytes(),
+        image.width(),
+        image.height(),
+        image.channels(),
+        format,
+        quality,
+    )
 }
 
-// The image that the bytes of a PNG or JPEG file describe. The bytes say which
+// The image that the bytes of a PNG, JPEG or WebP file describe. The bytes say which
 // format they hold. A photo comes out upright when the camera noted how it was held.
 // A damaged file is an error that says what is wrong, never a partial image.
 public function parse(bytes : Bytes) : Image or Error {
@@ -201,7 +217,7 @@ public function parse(bytes : Bytes) : Image or Error {
     return Image(width, height, channels, pixels)
 }
 
-// The image a PNG or JPEG file holds. A missing or unreadable file is
+// The image a PNG, JPEG or WebP file holds. A missing or unreadable file is
 // RuntimeError.Io; a file that is no such image is RuntimeError.Parse.
 public function read(path : String) : Image or Error with Effects = parse(fs.readBytes(path)?)
 
@@ -231,4 +247,14 @@ public function writeJpeg(
 ) : void or Error with Effects {
     let jpeg := encodeJpeg(image, quality)?
     fs.writeBytes(path, jpeg)?
+}
+
+// Writes the image as a WebP file, replacing any file already there.
+public function writeWebp(
+    image : Image,
+    path : String,
+    quality : Int = 80,
+) : void or Error with Effects {
+    let webp := encodeWebp(image, quality)?
+    fs.writeBytes(path, webp)?
 }

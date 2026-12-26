@@ -1,6 +1,6 @@
 # std.image
 
-PNG and JPEG pictures as 8-bit pixels, with the operations a first vision
+PNG, JPEG and WebP pictures as 8-bit pixels, with the operations a first vision
 pipeline needs: read, write, resize, crop, flips, greyscale and tensors.
 
 ```kestrel
@@ -22,7 +22,7 @@ image has 1 channel (grey), 3 (RGB) or 4 (RGBA).
 
 ### `read(path : String) : Image or Error with Effects`
 
-The image that a PNG or JPEG file holds. The bytes say which format it is,
+The image that a PNG, JPEG or WebP file holds. The bytes say which format it is,
 so the name of the file plays no part.
 
 | Argument | Meaning |
@@ -51,7 +51,7 @@ or an upload.
 
 | Argument | Meaning |
 |---|---|
-| `bytes : Bytes` | The complete contents of a PNG or JPEG file. |
+| `bytes : Bytes` | The complete contents of a PNG, JPEG or WebP file. |
 
 ```kestrel
 let data := fs.readBytes("photo.jpg")?
@@ -118,6 +118,34 @@ The JPEG bytes of the image, for a reply of a server or an upload.
 | `image : Image` | The image to encode. |
 | `quality : Int` | From 1 to 100. Any other number is an `Error`. |
 
+### `writeWebp(image : Image, path : String, quality : Int = 80) : void or Error with Effects`
+
+Writes the image as a WebP, replacing any file already there. Browsers show WebP, and a photo needs about
+a third less space than a JPEG that looks the same. Transparent parts stay.
+
+| Argument | Meaning |
+|---|---|
+| `image : Image` | The image to write, with at most 16,383 pixels on a side. |
+| `path : String` | The file to create. |
+| `quality : Int` | From 1, the smallest file, to 100, the best picture. |
+
+```kestrel
+image.writeWebp(photo.resize(400, 300)?, "thumbnail.webp")?
+```
+
+### `encodeWebp(image : Image, quality : Int = 80) : Bytes or Error`
+
+The WebP bytes of the image, for a reply of a server with `Content-Type: image/webp`.
+
+| Argument | Meaning |
+|---|---|
+| `image : Image` | The image to encode. |
+| `quality : Int` | From 1 to 100. Any other number is an `Error`. |
+
+WebP needs Google's library, libwebp: `apt install libwebp7` on Debian and Ubuntu, `brew install webp`
+on macOS. It loads when a program reads or writes its first WebP file, and other programs do without it. If the
+library is elsewhere, put its path in `KESTREL_LIBWEBP`.
+
 ### `writePng(image : Image, path : String) : void or Error with Effects`
 
 Writes the image as a PNG, replacing any file already there. A PNG keeps every pixel as it is. Take it
@@ -145,7 +173,7 @@ let png := image.encodePng(picture)?
 print(png.length())
 ```
 
-Both encoders write 8 bits per channel through
+PNG and JPEG files come from
 [stb_image_write](https://github.com/nothings/stb). An image of more than 536 million bytes of pixels,
 or a JPEG with more than 65,535 pixels on a side, is an `Error`.
 
@@ -155,14 +183,16 @@ or a JPEG with more than 65,535 pixels on a side, is an `Error`.
 |---|---|
 | PNG | Every color type and bit depth, interlaced or not. 16-bit channels keep their upper 8 bits. |
 | JPEG | Baseline and progressive, in grey, color and CMYK. |
+| WebP | With and without loss, and with transparency. An animation is an `Error`. |
 
 A grey file gives one channel, a file with transparency four, and every other
 file three. The data may come from anywhere: [Wuffs](https://github.com/google/wuffs)
-reads it, a library in a language that rules out reads and writes outside a buffer.
+reads PNG and JPEG, a library in a language that rules out reads and writes outside a buffer.
+Install the updates of libwebp when your server takes WebP files from strangers.
 
 | What is wrong with the file | The message |
 |---|---|
-| It is something else, such as a WebP image | `the data is not a PNG or JPEG image` |
+| It is something else, such as a GIF | `the data is not a PNG, JPEG or WebP image` |
 | It ends too early | `JPEG: the file is cut short` |
 | Its contents contradict each other | `PNG: the file is damaged (zlib: bad checksum)` |
 | It claims more than 268 million pixels | `PNG: the image has 60000 x 60000 pixels, and 1 to 268 million are supported` |
@@ -295,7 +325,7 @@ let upsideDown := picture.flipVertical()
 
 ## Notes
 
-- A program needs no library, no image package and no network. The first build with
+- PNG and JPEG need no library, no image package and no network. The first build with
   `std.image` compiles the decoder, which takes a few seconds, and later builds reuse it.
 - The functions that name a file are the only ones here with `Effects`. Every other
   operation works on the pixels in memory.

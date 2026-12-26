@@ -1,4 +1,4 @@
-//! std.image: reading and writing PNG and JPEG, and the operations on pixels.
+//! std.image: reading and writing PNG, JPEG and WebP, and the operations on pixels.
 use kestrel::modules::check_source;
 use std::process::{Command, Output};
 
@@ -120,7 +120,8 @@ fn the_module_exposes_the_documented_surface() {
          let png : Bytes = image.encodePng(picture)?\n\
          let parsed : Image = image.parsePng(png)?\n\
          let jpeg : Bytes = image.encodeJpeg(picture)?\n\
-         let small : Bytes = image.encodeJpeg(picture, quality = 40)?\n",
+         let small : Bytes = image.encodeJpeg(picture, quality = 40)?\n\
+         let webp : Bytes = image.encodeWebp(picture, quality = 40)?\n",
     );
 }
 
@@ -194,8 +195,8 @@ fn a_jpeg_keeps_the_colors_and_turns_transparent_parts_white() {
     assert_eq!(
         output,
         "Image(64 x 48, RGB) true true\n64 48 true\ntrue\n\
-         std.image: the quality of a JPEG goes from 1 to 100, not 0\n\
-         std.image: the quality of a JPEG goes from 1 to 100, not 101\n\
+         std.image: the quality goes from 1 to 100, not 0\n\
+         std.image: the quality goes from 1 to 100, not 101\n\
          JPEG: an image of 65536 x 1 pixels is too large to write\n"
     );
 }
@@ -434,7 +435,7 @@ fn the_bytes_say_which_format_a_file_has() {
             ("b", &hex(GREY_ALPHA)),
             ("c", &hex(DEEP)),
             ("d", &hex(INTERLACED)),
-            ("e", b"RIFF\x10\0\0\0WEBPVP8 "),
+            ("e", b"RIFF\x10\0\0\0WAVEfmt "),
         ],
         "import std.image\n\
          function show(path : String) : void with Effects =\n\
@@ -450,7 +451,7 @@ fn the_bytes_say_which_format_a_file_has() {
          Image(2 x 1, RGBA) [[100, 100, 100, 255], [50, 50, 50, 0]]\n\
          Image(2 x 1, RGB) [[255, 0, 128], [1, 2, 3]]\n\
          Image(3 x 3, Grey) [[0], [20], [40], [60], [80], [100], [120], [140], [160]]\n\
-         the data is not a PNG or JPEG image\n"
+         the data is not a PNG, JPEG or WebP image\n"
     );
 }
 
@@ -526,5 +527,138 @@ fn a_tensor_value_outside_the_unit_range_is_refused() {
     assert_eq!(
         output,
         "std.image: the tensor value 1.5 is outside 0.0 to 1.0\n"
+    );
+}
+
+// Files of Google's own tools. 3x2: red, green, blue over white, (10, 20, 30) and (90, 80, 70).
+const WEBP: &str = "5249464644000000574542505650384c380000002f024000002f40906db341dce6fe5ad32093b6c95f73f36f6664d236ad92bdf36fb0f31f68e491acf90e0ad9468043f70a9cd245f43f8617";
+
+// 2x1 with transparency: (200, 100, 50, 255) and (10, 20, 30, 128).
+const WEBP_ALPHA: &str =
+    "5249464622000000574542505650384c160000002f010000100f700aa82bf89ec2e37f80c1838ce87f00";
+
+// The first one, with Exif data that says that the camera was held on its side.
+const WEBP_TURNED: &str = "524946467800000057454250565038580a000000080000000200000100005650384c380000002f024000002f40906db341dce6fe5ad32093b6c95f73f36f6664d236ad92bdf36fb0f31f68e491acf90e0ad9468043f70a9cd245f43f8617455849461a0000004d4d002a00000008000101120003000000010006000000000000";
+
+// Two pictures, one after the other.
+const WEBP_MOVES: &str = "52494646d200000057454250565038580a00000002000000020000010000414e494d06000000ffffffff0000414e4d4650000000000000000000020000010000640000025650384c380000002f024000002f40906db341dce6fe5ad32093b6c95f73f36f6664d236ad92bdf36fb0f31f68e491acf90e0ad9468043f70a9cd245f43f8617414e4d464e000000000000000000020000010000640000005650384c360000002f024000002f40906db341dce6fe5ad32093b68993bef36f7064d236ed3d73f36fa6f31f68e491acf90e040294b1e2814f22fa1fef00";
+
+/// Whether libwebp is on this computer. A program without it says how to get it.
+fn has_webp() -> bool {
+    let source = "import std.image\n\
+        match image.read(\"a.webp\") { Error(e) => print(e.message()), _ => print(\"read\") }\n";
+    let output = stdout(&[("a.webp", &hex(WEBP))], source);
+    let found = !output.contains("KESTREL_LIBWEBP");
+    if !found {
+        eprintln!("skipped: libwebp is not installed");
+    }
+    found
+}
+
+#[test]
+fn webp_files_decode_to_exact_pixels() {
+    if !has_webp() {
+        return;
+    }
+    let whole = hex(WEBP);
+    let mut broken = whole.clone();
+    broken[21..30].fill(0xff);
+    let output = stdout(
+        &[
+            ("a", &whole),
+            ("b", &hex(WEBP_ALPHA)),
+            ("c", &hex(WEBP_TURNED)),
+            ("d", &hex(WEBP_MOVES)),
+            ("e", &whole[..whole.len() - 4]),
+            ("f", &whole[..12]),
+            ("g", &broken),
+        ],
+        "import std.image\n\
+         function show(path : String) : void with Effects =\n\
+             match image.read(path) {\n\
+                 Error(e) => print(e.message()),\n\
+                 p => print(p.text(), [p.pixel(x, y) for y in 0..p.height() for x in 0..p.width()]),\n\
+             }\n\
+         for (path in [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]) { show(path) }\n",
+    );
+    assert_eq!(
+        output,
+        "Image(3 x 2, RGB) [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255], [10, 20, 30], [90, 80, 70]]\n\
+         Image(2 x 1, RGBA) [[200, 100, 50, 255], [10, 20, 30, 128]]\n\
+         Image(2 x 3, RGB) [[255, 255, 255], [255, 0, 0], [10, 20, 30], [0, 255, 0], [90, 80, 70], [0, 0, 255]]\n\
+         WebP: the file holds an animation, which is not supported\n\
+         WebP: the file is cut short\n\
+         WebP: the file is cut short\n\
+         WebP: the file is damaged\n"
+    );
+}
+
+#[test]
+fn a_webp_keeps_the_colors_and_the_transparent_parts() {
+    if !has_webp() {
+        return;
+    }
+    let output = stdout(
+        &[],
+        "import std.fs\n\
+         import std.image\n\
+         function flat(channels : Int, pixel : List[Int]) : Image or Error =\n\
+             Image.of(40, 30, channels, Bytes([pixel[i % channels] for i in 0..1200 * channels])?)\n\
+         function near(a : List[Int], b : List[Int]) : Bool = a.length() == b.length() && [(a[i] - b[i]).abs() for i in 0..a.length()].all(d => d < 6)\n\
+         let color := flat(3, [200, 120, 40])?\n\
+         let glass := flat(4, [200, 120, 40, 99])?\n\
+         let grey := flat(1, [77])?\n\
+         image.writeWebp(color, \"a.webp\", quality = 95)?\n\
+         let back := image.read(\"a.webp\")?\n\
+         print(back.text(), near(back.pixel(20, 15), [200, 120, 40]))\n\
+         let clear := image.parse(image.encodeWebp(glass)?)?\n\
+         print(clear.text(), near(clear.pixel(20, 15), [200, 120, 40, 99]))\n\
+         let plain := image.parse(image.encodeWebp(grey)?)?\n\
+         print(plain.text(), near(plain.pixel(20, 15), [77, 77, 77]))\n\
+         let noise := Image.of(64, 64, 3, Bytes([(i * i / 7) % 256 for i in 0..12288])?)?\n\
+         print(image.encodeWebp(noise, quality = 10)?.length() < image.encodeWebp(noise, quality = 90)?.length())\n\
+         function refused(r : Bytes or Error) : void with Effects = match r { Error(e) => print(e.message()), _ => print(\"written\") }\n\
+         refused(image.encodeWebp(color, quality = 0))\n\
+         refused(image.encodeWebp(Image.of(16384, 1, 1, Bytes([0 for _ in 0..16384])?)?))\n",
+    );
+    assert_eq!(
+        output,
+        "Image(40 x 30, RGB) true\n\
+         Image(40 x 30, RGBA) true\n\
+         Image(40 x 30, RGB) true\n\
+         true\n\
+         std.image: the quality goes from 1 to 100, not 0\n\
+         WebP: a side of an image has at most 16383 pixels\n"
+    );
+}
+
+/// A program that meets no WebP picture runs without the library, and one that does gets an Error.
+#[test]
+fn webp_without_its_library_is_an_error_that_helps() {
+    let dir = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    std::fs::write(dir.path().join("a.webp"), hex(WEBP)).unwrap();
+    std::fs::write(dir.path().join("a.png"), hex(KNOWN)).unwrap();
+    std::fs::write(
+        dir.path().join("main.kes"),
+        "import std.image\n\
+         let picture := image.read(\"a.png\")?\n\
+         print(picture.text())\n\
+         match image.read(\"a.webp\") { Error(e) => print(e.message()), _ => print(\"read\") }\n\
+         match image.encodeWebp(picture) { Error(e) => print(e.message()), _ => print(\"written\") }\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["run", "main.kes"])
+        .current_dir(dir.path())
+        .env("KESTREL_LIBWEBP", "nowhere/libwebp")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success());
+    assert!(text.starts_with("Image(2 x 2, RGB)\n"), "{text}");
+    assert_eq!(
+        text.matches("libwebp7, Homebrew: webp").count(),
+        2,
+        "{text}"
     );
 }
