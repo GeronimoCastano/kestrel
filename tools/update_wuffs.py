@@ -90,7 +90,7 @@ def main() -> None:
     if hashlib.sha256(release).hexdigest() != SHA256:
         sys.exit(f"{sys.argv[1]} is not the release file of commit {COMMIT}")
     target = pathlib.Path(__file__).resolve().parent.parent / "src/wuffs.c"
-    text = NOTE + re.sub(r"\bwuffs_", "k_wuffs_", cut(release.decode()))
+    text = NOTE + re.sub(r"\b(sizeof__)?wuffs_", r"\1k_wuffs_", cut(release.decode()))
     if "--check" not in sys.argv:
         target.write_text(text)
     elif target.read_text() != text:

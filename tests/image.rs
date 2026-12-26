@@ -478,6 +478,14 @@ fn a_damaged_file_is_refused() {
     }
 }
 
+/// An app may bring Wuffs itself, as Kestrel UI does, so no name of our copy can be one of Wuffs' own.
+#[test]
+fn the_decoder_shares_no_name_with_wuffs() {
+    let text = include_str!("../src/wuffs.c");
+    let own = |line: &&str| line.starts_with("wuffs_") || line.starts_with("sizeof__wuffs_");
+    assert_eq!(text.lines().find(own), None);
+}
+
 /// The C that `--emit-c` writes stands alone, with the decoder in it.
 #[test]
 fn the_written_c_has_the_decoder() {

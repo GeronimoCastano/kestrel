@@ -6617,7 +6617,7 @@ k_wuffs_adler32__hasher__initialize(
     uint32_t options);
 
 size_t
-sizeof__wuffs_adler32__hasher(void);
+sizeof__k_wuffs_adler32__hasher(void);
 
 // ---------------- Allocs
 
@@ -6763,7 +6763,7 @@ k_wuffs_crc32__ieee_hasher__initialize(
     uint32_t options);
 
 size_t
-sizeof__wuffs_crc32__ieee_hasher(void);
+sizeof__k_wuffs_crc32__ieee_hasher(void);
 
 // ---------------- Allocs
 
@@ -6925,7 +6925,7 @@ k_wuffs_deflate__decoder__initialize(
     uint32_t options);
 
 size_t
-sizeof__wuffs_deflate__decoder(void);
+sizeof__k_wuffs_deflate__decoder(void);
 
 // ---------------- Allocs
 
@@ -7157,7 +7157,7 @@ k_wuffs_jpeg__decoder__initialize(
     uint32_t options);
 
 size_t
-sizeof__wuffs_jpeg__decoder(void);
+sizeof__k_wuffs_jpeg__decoder(void);
 
 // ---------------- Allocs
 
@@ -7523,7 +7523,7 @@ k_wuffs_zlib__decoder__initialize(
     uint32_t options);
 
 size_t
-sizeof__wuffs_zlib__decoder(void);
+sizeof__k_wuffs_zlib__decoder(void);
 
 // ---------------- Allocs
 
@@ -7710,7 +7710,7 @@ k_wuffs_png__decoder__initialize(
     uint32_t options);
 
 size_t
-sizeof__wuffs_png__decoder(void);
+sizeof__k_wuffs_png__decoder(void);
 
 // ---------------- Allocs
 
@@ -26775,7 +26775,7 @@ k_wuffs_adler32__hasher__alloc(void) {
 }
 
 size_t
-sizeof__wuffs_adler32__hasher(void) {
+sizeof__k_wuffs_adler32__hasher(void) {
   return sizeof(k_wuffs_adler32__hasher);
 }
 
@@ -27892,7 +27892,7 @@ k_wuffs_crc32__ieee_hasher__alloc(void) {
 }
 
 size_t
-sizeof__wuffs_crc32__ieee_hasher(void) {
+sizeof__k_wuffs_crc32__ieee_hasher(void) {
   return sizeof(k_wuffs_crc32__ieee_hasher);
 }
 
@@ -28642,7 +28642,7 @@ k_wuffs_deflate__decoder__alloc(void) {
 }
 
 size_t
-sizeof__wuffs_deflate__decoder(void) {
+sizeof__k_wuffs_deflate__decoder(void) {
   return sizeof(k_wuffs_deflate__decoder);
 }
 
@@ -31489,7 +31489,7 @@ k_wuffs_jpeg__decoder__alloc(void) {
 }
 
 size_t
-sizeof__wuffs_jpeg__decoder(void) {
+sizeof__k_wuffs_jpeg__decoder(void) {
   return sizeof(k_wuffs_jpeg__decoder);
 }
 
@@ -37813,7 +37813,7 @@ k_wuffs_zlib__decoder__alloc(void) {
 }
 
 size_t
-sizeof__wuffs_zlib__decoder(void) {
+sizeof__k_wuffs_zlib__decoder(void) {
   return sizeof(k_wuffs_zlib__decoder);
 }
 
@@ -38863,7 +38863,7 @@ k_wuffs_png__decoder__alloc(void) {
 }
 
 size_t
-sizeof__wuffs_png__decoder(void) {
+sizeof__k_wuffs_png__decoder(void) {
   return sizeof(k_wuffs_png__decoder);
 }
 

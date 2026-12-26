@@ -27,6 +27,7 @@ bumps the minor number.
 - An import of a name that a module does not export says which module has it. The uses of a name whose import failed
   bring no further errors, and nor does a type with a mistake in it. An import that starts with the name of its own
   package says to leave that name out.
+- A program with both `std.image` and Kestrel UI links. The two copies of the PNG and JPEG decoder had six names in common.
 - `Response.json(value, status = 201)` in `std.http` replies with a value as JSON, in place of
   `Response(201, json.encode(value), "Content-Type: application/json")`.
 - `while let Some(line) := file.nextLine()? { ... }` reads a file one line at a time, so it may be larger than the
