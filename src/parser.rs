@@ -1023,7 +1023,8 @@ impl<'a> Parser<'a> {
                 let body = body?;
                 children.push(self.node(K::Proposition, body_start, vec![body]));
             } else {
-                children.push(self.expr(0, true)?);
+                let body = self.equals_body(start, &children)?;
+                children.push(body);
             }
         } else if self.at("{") {
             children.push(self.block()?);
@@ -1045,6 +1046,86 @@ impl<'a> Parser<'a> {
             start,
             children,
         ))
+    }
+
+    /// The one expression after `=`. Several statements, a `let` or a change there need braces, and
+    /// the rest of the body reads as if it had them, so this is the only error.
+    fn equals_body(&mut self, function: usize, header: &[Node]) -> PResult {
+        let own_line = self.newline();
+        self.soft();
+        let first = self.pos;
+        if matches!(self.word(), "let" | "for" | "while" | "return") {
+            return self.unbraced_body(function, first, own_line);
+        }
+        let body = self.expr(0, true)?;
+        if self.at("=") || self.at_compound() {
+            return self.unbraced_body(function, first, own_line);
+        }
+        if own_line && self.newline() {
+            let mut next = self.pos;
+            while self.tokens[next].kind == TokenKind::Newline {
+                next += 1;
+            }
+            if self.indent(self.tokens[next].span.start)
+                == self.indent(self.tokens[first].span.start)
+                && self.indent(self.tokens[next].span.start) > self.indent(function)
+                && self.uses_parameter(next, header)
+            {
+                return self.unbraced_body(function, first, own_line);
+            }
+        }
+        Ok(body)
+    }
+
+    /// How far the line that holds this place is indented.
+    fn indent(&self, at: usize) -> usize {
+        let line = self.text[..at].rfind('\n').map_or(0, |end| end + 1);
+        self.text[line..].len() - self.text[line..].trim_start_matches([' ', '\t']).len()
+    }
+
+    /// Whether the line at this token reads a parameter of the function, or `this`.
+    fn uses_parameter(&self, line: usize, header: &[Node]) -> bool {
+        let names: Vec<_> = header
+            .iter()
+            .filter(|node| node.kind == K::ParameterList)
+            .flat_map(|list| &list.children)
+            .filter_map(|parameter| parameter.child(K::Name))
+            .map(|name| &self.text[name.span.range()])
+            .collect();
+        self.tokens[line..]
+            .iter()
+            .take_while(|token| !matches!(token.kind, TokenKind::Newline | TokenKind::Eof))
+            .any(|token| {
+                let word = &self.text[token.span.range()];
+                token.kind == TokenKind::Word && (word == "this" || names.contains(&word))
+            })
+    }
+
+    fn unbraced_body(&mut self, function: usize, first: usize, own_line: bool) -> PResult {
+        let place = self.tokens[first].span;
+        self.diagnostics.push(
+            Diagnostic::new(
+                "E_BODY",
+                "A body after `=` is one expression, and this one has statements.",
+                place,
+            )
+            .with_hint(
+                "Put the body in braces: write `{` in place of `=`, and `}` after its last line.",
+            ),
+        );
+        self.pos = first;
+        let outside = self.indent(function);
+        let mut statements = vec![self.item(false)?];
+        while own_line && (self.newline() || self.at(";")) {
+            let checkpoint = self.pos;
+            self.separators();
+            if self.eof() || self.at("}") || self.indent(self.start()) <= outside {
+                self.pos = checkpoint;
+                break;
+            }
+            statements.push(self.item(false)?);
+        }
+        Ok(self.node(K::Block, place.start, statements))
     }
 
     fn class(&mut self) -> PResult {

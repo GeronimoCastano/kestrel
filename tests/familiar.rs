@@ -377,3 +377,32 @@ fn a_change_after_an_arrow_stands_in_braces() {
         ),
     ]);
 }
+
+#[test]
+fn a_body_with_statements_after_an_equals_sign_stands_in_braces() {
+    let class = "class A {\n    public var n : Int = 0\n";
+    for source in [
+        format!("{class}}}\nfunction f(mut a : A) : Int =\n    a.n = 3\n    a.n + 1\n"),
+        format!("{class}}}\nfunction f(mut a : A) : void = a.n = 3\nprint(1)\n"),
+        format!(
+            "{class}    public mut function add() : void =\n        this.n += 1\n}}\nprint(1)\n"
+        ),
+        "function f(x : Int) : Int =\n    let y := x + 1\n    y * 2\nprint(f(1))\n".into(),
+        "function f(x : Int) : Int =\n    if x > 2 { return 3 }\n    x + 1\nprint(f(1))\n".into(),
+        "function f(x : Int) : void with Effects =\n    print(x)\n\n    print(x + 1)\nf(1)\n"
+            .into(),
+    ] {
+        let found = errors(&source);
+        assert_eq!(found.len(), 1, "{source}{found:?}");
+        assert_eq!(found[0].0, "E_BODY", "{source}{found:?}");
+    }
+    // One expression may take several lines, and the next declaration may have any indent.
+    for source in [
+        "function f(x : Int) : List[Int] =\n    [1, 2]\n        .map(y => y + x)\n        .toList()\nprint(f(1))\n",
+        "function f(x : Int) : Int =\n    x + 1\nlet x2 := 3\nprint(f(x2))\n",
+        "class A {\n    final n : Int = 1\n    public function f(x : Int) : Int =\n        this.n + x\n    public function g() : Int = this.n\n}\nprint(A().f(2), A().g())\n",
+    ] {
+        let found = errors(source);
+        assert!(found.is_empty(), "{source}{found:?}");
+    }
+}
