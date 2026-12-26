@@ -13,12 +13,19 @@ typedef struct { uint32_t lo, hi; } KRxRange;
 typedef struct { KRxRange *ranges; size_t count, capacity; bool negated; uint64_t ascii[2]; } KRxClass;
 typedef struct { int op; uint32_t c; int x, y; } KRxInst;
 typedef struct { int kind; uint32_t c; int cls, group, min, max, a, b; bool greedy; } KRxNode;
+typedef struct { int pc; int64_t *caps; } KRxThread;
+typedef struct { KRxThread *threads; size_t count; int64_t *storage; } KRxList;
+typedef struct { int pc; int slot; int64_t value; } KRxStep;
 typedef struct {
     KRxInst *code; size_t length, capacity;
     KRxClass *classes; size_t class_count, class_capacity;
     KRxNode *nodes; size_t node_count, node_capacity;
     int groups; bool icase; char error[200];
     const char *src; size_t at, end;
+    /* The bytes that can start a match. `anywhere`: one can also start without a byte. */
+    bool first[256], anywhere;
+    /* The room of a search, kept for the next one. */
+    KRxList lists[2]; int *marks; int generation; KRxStep *stack; int64_t *scratch;
 } KRxProgram;
 
 static uint32_t k_rx_lower(uint32_t c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -364,10 +371,52 @@ static void k_rx_free(KRxProgram *p) {
     for (size_t i = 0; i < p->class_count; ++i) free(p->classes[i].ranges);
     free(p->classes);
     free(p->nodes);
+    for (int i = 0; i < 2; ++i) { free(p->lists[i].threads); free(p->lists[i].storage); }
+    free(p->marks);
+    free(p->stack);
+    free(p->scratch);
     free(p);
 }
 
 static bool k_rx_class_has(const KRxProgram *p, int cls, uint32_t c);
+
+/* Follows every instruction that the start reaches without reading a character. A character
+   outside ASCII counts by its first byte, so a search never stops inside one. */
+static void k_rx_first_bytes(KRxProgram *p) {
+    size_t n = p->length, top = 0;
+    int *stack = malloc((2 * n + 1) * sizeof *stack);
+    bool *seen = calloc(n, sizeof *seen);
+    if (!stack || !seen) k_fatal("Out of memory");
+    stack[top++] = 0;
+    while (top) {
+        int pc = stack[--top];
+        if (seen[pc]) continue;
+        seen[pc] = true;
+        KRxInst in = p->code[pc];
+        switch (in.op) {
+            case KRX_JMP: stack[top++] = in.x; break;
+            case KRX_SPLIT: stack[top++] = in.x; stack[top++] = in.y; break;
+            /* `\b` narrows where a match starts, so what follows it still names the first byte. */
+            case KRX_SAVE: case KRX_WORD: case KRX_NOTWORD: case KRX_BOL: stack[top++] = pc + 1; break;
+            case KRX_CHAR:
+                if (in.c >= 128) memset(p->first + 192, 1, 64);
+                else { p->first[in.c] = true; if (p->icase) p->first[k_rx_lower(in.c)] = p->first[k_rx_upper(in.c)] = true; }
+                break;
+            case KRX_ANY:
+                for (int c = 0; c < 128; ++c) if (c != '\n') p->first[c] = true;
+                memset(p->first + 192, 1, 64);
+                break;
+            case KRX_CLASS:
+                for (uint32_t c = 0; c < 128; ++c) if (k_rx_class_has(p, in.x, c)) p->first[c] = true;
+                memset(p->first + 192, 1, 64);
+                break;
+            default: p->anywhere = true;
+        }
+    }
+    free(stack);
+    free(seen);
+}
+
 static KRxProgram *k_rx_compile(KString pattern) {
     KRxProgram *p = calloc(1, sizeof *p);
     if (!p) k_fatal("Out of memory");
@@ -385,6 +434,19 @@ static KRxProgram *k_rx_compile(KString pattern) {
     for (size_t i = 0; i < p->class_count; ++i)
         for (uint32_t c = 0; c < 128; ++c)
             if (k_rx_class_has(p, (int)i, c)) p->classes[i].ascii[c / 64] |= UINT64_C(1) << (c % 64);
+    if (!p->error[0]) {
+        size_t slots = (size_t)p->groups * 2, n = p->length;
+        for (int i = 0; i < 2; ++i) {
+            p->lists[i].threads = malloc(n * sizeof(KRxThread));
+            p->lists[i].storage = malloc(n * slots * sizeof(int64_t));
+            if (!p->lists[i].threads || !p->lists[i].storage) k_fatal("Out of memory");
+        }
+        p->marks = calloc(n, sizeof *p->marks);
+        p->stack = malloc((3 * n + 4) * sizeof *p->stack);
+        p->scratch = malloc(slots * sizeof *p->scratch);
+        if (!p->marks || !p->stack || !p->scratch) k_fatal("Out of memory");
+        k_rx_first_bytes(p);
+    }
     free(p->nodes);
     p->nodes = NULL;
     p->node_count = p->node_capacity = 0;
@@ -424,10 +486,6 @@ static bool k_rx_class_has(const KRxProgram *p, int cls, uint32_t c) {
     }
     return found != k->negated;
 }
-
-typedef struct { int pc; int64_t *caps; } KRxThread;
-typedef struct { KRxThread *threads; size_t count; int64_t *storage; } KRxList;
-typedef struct { int pc; int slot; int64_t value; } KRxStep;
 
 static bool k_rx_boundary(KString text, size_t pos) {
     bool before = false, after = false;
@@ -492,17 +550,20 @@ static void k_rx_add(const KRxProgram *p, KRxList *list, int pc0, int64_t *caps,
 }
 
 /* The leftmost-first match at or after byte `start`; `out` receives 2 slots per group. */
-static bool k_rx_search(const KRxProgram *p, KString text, size_t start, int64_t *out) {
-    size_t slots = (size_t)p->groups * 2, n = p->length;
-    KRxList current = { malloc(n * sizeof(KRxThread)), 0, malloc(n * slots * sizeof(int64_t)) };
-    KRxList next = { malloc(n * sizeof(KRxThread)), 0, malloc(n * slots * sizeof(int64_t)) };
-    int *marks = malloc(n * sizeof *marks);
-    KRxStep *stack = malloc((3 * n + 4) * sizeof *stack);
-    int64_t *scratch = malloc(slots * sizeof *scratch);
-    if (!current.threads || !current.storage || !next.threads || !next.storage || !marks || !stack || !scratch) k_fatal("Out of memory");
-    for (size_t i = 0; i < n; ++i) marks[i] = -1;
+static bool k_rx_search(KRxProgram *p, KString text, size_t start, int64_t *out) {
+    size_t slots = (size_t)p->groups * 2;
+    KRxList current = p->lists[0], next = p->lists[1];
+    current.count = next.count = 0;
+    int *marks = p->marks;
+    /* A mark belongs to one position of one search. */
+    if (p->generation > INT_MAX / 2 || text.length - start > (size_t)(INT_MAX / 2)) {
+        memset(marks, 0, p->length * sizeof *marks);
+        p->generation = 0;
+    }
+    int generation = ++p->generation;
+    KRxStep *stack = p->stack;
+    int64_t *scratch = p->scratch;
     bool matched = false;
-    int generation = 0;
     size_t pos = start;
     /* What every match starts with: the start of the text, or one ASCII character. */
     size_t entry = 0;
@@ -517,9 +578,12 @@ static bool k_rx_search(const KRxProgram *p, KString text, size_t start, int64_t
                 const char *hit = pos < text.length ? memchr(text.data + pos, (int)first.c, text.length - pos) : NULL;
                 if (!hit) break;
                 pos = (size_t)(hit - text.data);
+            } else if (!p->anywhere) {
+                while (pos < text.length && !p->first[(unsigned char)text.data[pos]]) ++pos;
+                if (pos == text.length) break;
             }
         }
-        if (!matched) {
+        if (!matched && (p->anywhere || (pos < text.length && p->first[(unsigned char)text.data[pos]]))) {
             for (size_t i = 0; i < slots; ++i) scratch[i] = -1;
             k_rx_add(p, &current, 0, scratch, pos, text, marks, generation, stack, slots);
         }
@@ -562,8 +626,7 @@ static bool k_rx_search(const KRxProgram *p, KString text, size_t start, int64_t
         }
         pos = after;
     }
-    free(current.threads); free(current.storage); free(next.threads); free(next.storage);
-    free(marks); free(stack); free(scratch);
+    p->generation = generation;
     return matched;
 }
 

@@ -1234,6 +1234,27 @@ fn format_templates_and_regex_patterns_report_their_errors() {
 }
 
 #[test]
+fn regex_skips_to_the_places_where_a_match_can_start() {
+    let source = r##"
+import std.regex
+function starts(pattern : String, text : String) : List[Int] or Error =
+    regex.compile(pattern)?.findAll(text).map(m => m.start)
+print(starts("\n|.", "a\né")?)
+print(starts("é|x", "aéüx日é")?)
+print(starts("[^a-z]", "abé日c1")?)
+print(starts("(?i)GET|k", "get GeT K")?)
+print(starts("(a|)b", "cab b")?)
+print(starts("a?", "ba")?)
+print(starts("\bto", "into to")?)
+print(starts("(x*)$", "axx")?)
+"##;
+    assert_eq!(
+        stdout(source),
+        "[0, 1, 2]\n[1, 3, 5]\n[2, 3, 5]\n[0, 4, 8]\n[1, 4]\n[0, 1, 2]\n[5]\n[1, 3]\n"
+    );
+}
+
+#[test]
 fn regex_runs_in_linear_time() {
     // `(a*)*b` takes exponential time in a backtracking engine on this text.
     let started = std::time::Instant::now();

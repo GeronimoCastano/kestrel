@@ -25,7 +25,8 @@ bumps the minor number.
   `E_NATIVE_DECLARATION`, because the module's checks named the built-in methods by the first project's folder.
 - A program that declares `main` and never calls it gets a warning from `kestrel run` and `kestrel build`. It printed
   nothing and gave no reason.
-- A file with 2000 enums and a `match` for each checks in 0.13 s instead of 18 s.
+- A file with 2000 enums and a `match` for each checks in 0.13 s instead of 18 s. One with 2000 classes takes 0.46 s
+  instead of 3.4 s.
 - `Some(x)` with an `x` taken out of a recursive enum, as in `Neg(x) => Some(x)`, compiles. Clang refused the C.
 - `xs.inserted(i, x)` is the list with `x` at place `i`, as `insert` does to an Array. `xs.filter(y => y != x).inserted(i, x)`
   moves an item.
@@ -514,6 +515,8 @@ bumps the minor number.
 - `Series.where(mask, other)` builds when `other` is a Series.
 - `f()?.map(g)` builds when `f` returns an `Option` or an `Error`. Before, `check` accepted it and
   `build` failed with `E_NATIVE_CALL`.
+- `std.regex` skips the places where a pattern can't match and keeps its memory between searches. `GET|POST|PUT` and
+  `(?i)get` find their matches in 1.5 MB of text in 12 ms instead of 63 and 38 ms.
 
 ## 0.11.0 - 2026-12-23
 
