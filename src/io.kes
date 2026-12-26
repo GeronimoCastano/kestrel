@@ -1,0 +1,20 @@
+// std.io: text without a newline, standard error, and lines from standard input. `print` writes a
+// line, and `readLine` reads one that must be there.
+
+import std.io.rt as rt
+
+/// Writes `text` to standard output, without a newline.
+public function write(text : String) : void with Effects = rt.write(text)
+
+/// Writes `text` and a newline to standard error.
+public function eprint(text : String) : void with Effects = rt.eprint(text)
+
+/// Shows what `write` has written so far.
+public function flush() : void with Effects = rt.flush()
+
+/// Writes `prompt` and reads the line that the person types. The end of the input is an Error.
+public function input(prompt : String) : String or Error with Effects = rt.input(prompt)
+
+/// The next line of standard input without its line ending, or None at the end of the input.
+public function nextLine() : Option[String] or Error with Effects =
+    match readLine() { RuntimeError.EndOfFile(_) => None, Error(e) => e, line => Some(line) }

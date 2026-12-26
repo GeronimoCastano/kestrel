@@ -42,6 +42,17 @@ let bytes := fs.readBytes("logo.png")?
 print(bytes.length())
 ```
 
+For a file that is too large for the memory, open it and read one line at a time.
+`nextLine` gives `None` at the end of the file:
+
+```kestrel
+using file := open("access.log")? {
+    while let Some(line) := file.nextLine()? {
+        if line.contains(" 500 ") { print(line) }
+    }
+}?
+```
+
 ## Writing
 
 ### `writeFile(path : String, text : String) : void or Error`

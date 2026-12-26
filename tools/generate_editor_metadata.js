@@ -77,7 +77,6 @@ for (const [name, params, result] of [
  ...['rename','copy'].map(n=>[n,['source : String','destination : String'],'void or Error']), ['tempDir',[],'String or Error']]) native('std.fs',name,params,result,true);
 for (const [name, params, result] of [['args',[],'List[String]'],['env',['name : String'],'Option[String]'],['cwd',[],'String'],['exit',['code : Int'],'void'],['run',['command : String'],'(Int, String) or Error']]) native('std.process',name,params,result,true);
 for (const [name, params, result] of [['now',[],'double'],['monotonic',[],'Int'],['sleep',['seconds : double'],'void']]) native('std.time',name,params,result,true);
-for (const [name, params, result] of [['write',['text : String'],'void'],['eprint',['text : String'],'void'],['flush',[],'void'],['input',['prompt : String'],'String or Error']]) native('std.io',name,params,result,true);
 for (const [name, params, result] of [['assertError',['value : T'],'void'],['assertTrue',['value : Bool'],'void'],['assertFalse',['value : Bool'],'void'],['assertNotEq',['a : T','b : T'],'void'],['assertNear',['a : double','b : double','tolerance : double'],'void']]) native('std.test',name,params,result);
 // The compiler writes these from a type, so their modules hold no declaration of them. A program
 // calls them through the module, as in `json.decode(text)`, and cannot import one by name.

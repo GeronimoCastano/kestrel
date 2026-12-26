@@ -161,7 +161,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 }
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 40] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 41] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -191,6 +191,7 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 40] = [
     ),
     ("std.term", "kestrel_std_term.kes", include_str!("term.kes")),
     ("std.json", "kestrel_std_json.kes", include_str!("json.kes")),
+    ("std.io", "kestrel_std_io.kes", include_str!("io.kes")),
     ("std.path", "kestrel_std_path.kes", include_str!("path.kes")),
     (
         "std.datetime",
@@ -1433,6 +1434,11 @@ impl Loader {
                         } else {
                             let index = self.load(target)?;
                             let imported = &self.modules[index];
+                            // The mistake is in that file, which reports it. Here its names are unknown.
+                            if imported.parsed.diagnostics.iter().any(is_error) {
+                                environment.refused.extend(imported_names(parsed, node));
+                                continue;
+                            }
                             if is_script(&imported.parsed) {
                                 diagnostics.push(diag(node, "E_IMPORT_SCRIPT", &format!("`{name}` has top-level statements and cannot be imported."), "Move reusable declarations into a module with no top-level statements."));
                                 continue;
@@ -1708,7 +1714,9 @@ impl Loader {
             let hint = format!("The package has no module `{rest}` either.");
             return Some(diag(node, "E_MODULE_NOT_FOUND", &message, &hint));
         }
-        let hint = format!("Write `import {rest}`.");
+        let names = node.child(K::ImportNames);
+        let names = names.map_or("", |_| ".{...}");
+        let hint = format!("Write `import {rest}{names}`.");
         let fix = crate::actions::rename_fix(&node.children[0], rest);
         Some(diag(node, "E_MODULE_NOT_FOUND", &message, &hint).with_fixes(vec![fix]))
     }
@@ -2342,20 +2350,7 @@ fn refuse_failed_imports(parsed: &Parsed, errors: &[Diagnostic], environment: &m
         {
             continue;
         }
-        let names: Vec<String> = match node.child(K::ImportNames) {
-            Some(names) => names
-                .children
-                .iter()
-                .map(|name| parsed.source.slice(name.span).to_owned())
-                .collect(),
-            None => node.children.first().map_or(vec![], |head| {
-                let path = crate::lexer::path_name(parsed.source.slice(head.span));
-                let last = node.children.last().filter(|last| last.span != head.span);
-                let alias = last.map(|alias| parsed.source.slice(alias.span).to_owned());
-                vec![alias.unwrap_or_else(|| path.rsplit('.').next().unwrap_or(&path).to_owned())]
-            }),
-        };
-        for name in names {
+        for name in imported_names(parsed, node) {
             if !environment.values.contains_key(&name)
                 && !environment.names.contains_key(&name)
                 && !environment.theorems.contains_key(&name)
@@ -2364,6 +2359,25 @@ fn refuse_failed_imports(parsed: &Parsed, errors: &[Diagnostic], environment: &m
             }
         }
     }
+}
+
+fn is_error(found: &Diagnostic) -> bool {
+    found.severity == crate::diagnostic::Severity::Error
+}
+
+/// The names that an import brings into its file: those in braces, or the module's own.
+fn imported_names(parsed: &Parsed, node: &Node) -> Vec<String> {
+    let text = |node: &Node| parsed.source.slice(node.span).to_owned();
+    if let Some(names) = node.child(K::ImportNames) {
+        return names.children.iter().map(text).collect();
+    }
+    let Some(head) = node.children.first() else {
+        return vec![];
+    };
+    let last = node.children.last().filter(|last| last.span != head.span);
+    let path = crate::lexer::path_name(parsed.source.slice(head.span));
+    let own = || path.rsplit('.').next().unwrap_or(&path).to_owned();
+    vec![last.map(text).unwrap_or_else(own)]
 }
 
 fn diag(node: &Node, code: &'static str, message: &str, hint: &str) -> Diagnostic {
@@ -2390,7 +2404,6 @@ const NATIVE_MODULES: &[&str] = &[
     "std.collections",
     "std.core",
     "std.fs",
-    "std.io",
     "std.memory",
     "std.math",
     "std.process",
@@ -2967,8 +2980,8 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             }
             add("tempDir", effectful(vec![], fallible(string())));
         }
-        // Console output without a newline, standard error, and a prompt.
-        "std.io" => {
+        // The console behind std.io: output without a newline, standard error, and a prompt.
+        "std.io.rt" => {
             let string = || Type::named("String");
             for name in ["write", "eprint"] {
                 add(name, effectful(vec![string()], Type::named("void")));

@@ -132,6 +132,7 @@ function firstLine(path : String) : String or Error with Effects {
 ```
 
 - A function that reads a file is marked `with Effects`.
+- `readLine` is for a line that must be there: the end of the file is an Error. To read them all, one at a time, write `while let Some(line) := f.nextLine()? { print(line) }`. The file may be larger than the memory. `io.nextLine()` from `std.io` reads the lines that another program sends in the same way.
 - The `using` block closes the file when it ends, even if the function returns early.
 
 ## Writing files and input

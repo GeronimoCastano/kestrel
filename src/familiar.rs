@@ -23,7 +23,34 @@ pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<Str
     let is_name = |word: &str| word.starts_with(|c: char| c.is_alphabetic() || c == '_');
     let hint = match (previous, found) {
         (_, "and") => "Write `&&`.",
+        (_, "=" | "+=" | "-=" | "*=" | "/=" | "%=")
+            if before[..inside]
+                .iter()
+                .take_while(|word| **word != ",")
+                .any(|word| *word == "=>") =>
+        {
+            return Some(format!(
+                "A change stands in braces, as in `=> {{ {previous} {found} {next} }}`."
+            ));
+        }
+        (_, "else") if first == "let" && has(":=") => {
+            "Write `otherwise`, as in `let Some(x) := xs.first() otherwise { return 0 }`."
+        }
+        ("." | "?.", _) if crate::parser::reserved(found) => {
+            return Some(format!(
+                "`{found}` is a word of the language, so no member has that name."
+            ));
+        }
+        (_, "or") if has("new") && !has("=") => {
+            "A constructor cannot fail. Write `static function open(path : String) : Store or Error`, and make the object there."
+        }
         (_, "or") if !has("function") => "Write `||`.",
+        (_, "for") if has("Map") && has("=>") => {
+            "Make a map from pairs, as in `[(u.id, u.name) for u in users].toMap()`."
+        }
+        (_, "for") if has("(") && !has("{") => {
+            "A comprehension stands in brackets, as in `[x * 2 for x in xs]`."
+        }
         (_, "not") if next == "in" => "Write `!xs.contains(x)`.",
         (_, "not") => "Write `!`, as in `!done`.",
         ("==" | "!=", "=") => "Write `==` or `!=`. Kestrel has one kind of equality.",
@@ -80,8 +107,11 @@ pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<Str
         }
         ("do" | "loop", "{") => "Write `while (true) { ... }` with `if done { break }` inside.",
         ("unless" | "until", _) => "Write `if !test { ... }` or `while (!test) { ... }`.",
-        ("typeof" | "instanceof", _) | (_, "instanceof") => {
-            "Ask with `match`. Its patterns name the cases of an enum, `Some`, `None` and `Error`."
+        (_, "is") if matches!(next, "None" | "null" | "nil") => {
+            "Write `x == None`, or handle both cases with `if let Some(value) := x { ... }`."
+        }
+        ("typeof" | "instanceof", _) | (_, "instanceof" | "is") => {
+            "Ask with `match`, as in `match x { Error(_) => false, _ => true }`."
         }
         ("yield", _) => "Give back a List, or a lazy sequence such as `[x * 2 for x in xs]`.",
         ("assert", _) => "Write `assertTrue(test)` from `std.test`.",
@@ -160,7 +190,7 @@ pub(crate) fn name(word: &str) -> Option<&'static str> {
         "list" | "Vec" | "ArrayList" | "vec" => {
             "Write `[1, 2]`, or `Array.empty()` for one that changes."
         }
-        "HashSet" => "Write `Set([1, 2])`, or `MutSet()` for one that changes.",
+        "HashSet" => "Write `Set(1, 2)`, `xs.toSet()`, or `MutSet()` for one that changes.",
         _ => return None,
     })
 }
@@ -420,6 +450,10 @@ pub(crate) fn export<'a>(
     if written.contains(&name) {
         return Some((through(name), None));
     }
+    if module.ends_with("fs") && matches!(name, "lines" | "readLines") {
+        let hint = "Write `fs.readFile(path)?.lines()`, or `while let Some(line) := file.nextLine()? { ... }` after `using file := open(path)?` for a large file.";
+        return Some((hint.into(), None));
+    }
     let known: Vec<_> = known.collect();
     // `fs.readText` arrives with the short name of the module.
     let word = match (module.rsplit('.').next(), name) {
@@ -428,11 +462,27 @@ pub(crate) fn export<'a>(
         _ => name,
     };
     let word = known.iter().find(|other| **other == word).copied();
+    let same_start = known.clone();
     if let Some(near) = word.or_else(|| misspelled(name, known.into_iter())) {
         return Some((format!("Did you mean `{near}`?"), Some(near)));
     }
     if let Some(near) = misspelled(name, written.iter().copied()) {
         return Some((through(near), None));
+    }
+    // `secureToken` where the module has `secureBytes` and `secureInt`.
+    let first_word = |name: &str| {
+        let end = name.find(|c: char| c.is_ascii_uppercase());
+        end.filter(|end| *end >= 4)
+            .map(|end| name[..end].to_owned())
+    };
+    if let Some(word) = first_word(name) {
+        let alike = same_start
+            .iter()
+            .filter(|other| first_word(other).as_ref() == Some(&word));
+        let alike: Vec<_> = alike.take(4).map(|other| format!("`{other}`")).collect();
+        if !alike.is_empty() {
+            return Some((format!("It has {}.", alike.join(", ")), None));
+        }
     }
     let others: Vec<_> = modules_with(name)
         .into_iter()
@@ -478,7 +528,8 @@ pub(crate) fn closest<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> O
             let mistakes = edit_distance(&wanted, &other);
             let extends = other.len() >= 4
                 && (wanted.starts_with(other.as_str()) || wanted.ends_with(other.as_str()));
-            if mistakes <= 1 {
+            // One changed letter is a slip only where other letters stay.
+            if mistakes <= 1 && mistakes < wanted.len().max(other.len()) {
                 Some((0, mistakes, candidate))
             } else if extends {
                 Some((1, wanted.len() - other.len(), candidate))

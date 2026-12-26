@@ -366,6 +366,9 @@ impl Checker<'_> {
         {
             return Some(method(".text()"));
         }
+        if named(&expected, "Bytes") && named(&found, "String") {
+            return Some(method(".bytes()"));
+        }
         if named(&expected, "Bool") && whole_number {
             return Some(write(&|value| format!("{value} != 0")));
         }

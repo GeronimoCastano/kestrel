@@ -27,6 +27,23 @@ bumps the minor number.
 - An import of a name that a module does not export says which module has it. The uses of a name whose import failed
   bring no further errors, and nor does a type with a mistake in it. An import that starts with the name of its own
   package says to leave that name out.
+- `Response.json(value, status = 201)` in `std.http` replies with a value as JSON, in place of
+  `Response(201, json.encode(value), "Content-Type: application/json")`.
+- `while let Some(line) := file.nextLine()? { ... }` reads a file one line at a time, so it may be larger than the
+  memory, and `io.nextLine()` does the same with standard input. `None` is the end; a failure stays an Error.
+- A file with a syntax error brings no errors in the files that import it.
+- `stronglyConnected` in `std.graph` no longer overflows the stack on a long path. `xs.groupBy(f)` takes time in
+  proportion to the rows: 200,000 rows in six groups take 10 ms instead of 4.7 s. A graph node with thousands of
+  neighbors gets new ones faster, and so do `lower`, `upper`, `casefold` and `slice` on ASCII text. A regex that starts
+  with `^` or with a plain character skips the places where it cannot match.
+- A loop after `=>` asks for braces, `datetime.now().format("%Y")` says to write `datetime.format(datetime.now(), ...)`,
+  and `xs.sorted(reverse = true)` says to write `xs.sorted().reversed()`. `json.decode[Settings](text)` shows where the
+  type goes, and `text.slice(1)` says to write `text[1:]`.
+- `?` where no Error or None can go gives one error that names the form to use, as for `const n := parseInt(text)?`.
+- A body that ends with a value where none is wanted marks that line and offers `let _ := save()?`. A constructor
+  written with `or Error` and a `Map` written with `for` say which form to use. So do a `filter` or `map` with a
+  function that has effects, `x is None`, `Set([1, 2])` and `Math.sqrt(2.0)`. An unknown member lists what the record or
+  class has.
 - A call with a wrong argument points at that argument. A wrong name brings the nearest one: `timeout` asks for
   `timeoutMs`. When every version of a function refuses the same argument, the message says which types it takes.
 - A lambda for a function with several versions may return a plain value where all of them allow an error, as in

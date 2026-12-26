@@ -520,6 +520,16 @@
       ]
     },
     {
+      "path": "std.io",
+      "names": [
+        "eprint",
+        "flush",
+        "input",
+        "nextLine",
+        "write"
+      ]
+    },
+    {
       "path": "std.path",
       "names": [
         "extension",
@@ -828,15 +838,6 @@
         "monotonic",
         "now",
         "sleep"
-      ]
-    },
-    {
-      "path": "std.io",
-      "names": [
-        "eprint",
-        "flush",
-        "input",
-        "write"
       ]
     }
   ],
@@ -2598,6 +2599,47 @@
       "module": "std.json"
     },
     {
+      "name": "write",
+      "signature": "std.io.write(text : String) : void with Effects",
+      "parameters": [
+        "text : String"
+      ],
+      "documentation": "Writes `text` to standard output, without a newline.",
+      "module": "std.io"
+    },
+    {
+      "name": "eprint",
+      "signature": "std.io.eprint(text : String) : void with Effects",
+      "parameters": [
+        "text : String"
+      ],
+      "documentation": "Writes `text` and a newline to standard error.",
+      "module": "std.io"
+    },
+    {
+      "name": "flush",
+      "signature": "std.io.flush() : void with Effects",
+      "parameters": [],
+      "documentation": "Shows what `write` has written so far.",
+      "module": "std.io"
+    },
+    {
+      "name": "input",
+      "signature": "std.io.input(prompt : String) : String or Error with Effects",
+      "parameters": [
+        "prompt : String"
+      ],
+      "documentation": "Writes `prompt` and reads the line that the person types. The end of the input is an Error.",
+      "module": "std.io"
+    },
+    {
+      "name": "nextLine",
+      "signature": "std.io.nextLine() : Option[String] or Error with Effects",
+      "parameters": [],
+      "documentation": "The next line of standard input without its line ending, or None at the end of the input.",
+      "module": "std.io"
+    },
+    {
       "name": "fileName",
       "signature": "std.path.fileName(path : String) : String",
       "parameters": [
@@ -4268,40 +4310,6 @@
       ],
       "documentation": "",
       "module": "std.time"
-    },
-    {
-      "name": "write",
-      "signature": "std.io.write(text : String) : void with Effects",
-      "parameters": [
-        "text : String"
-      ],
-      "documentation": "",
-      "module": "std.io"
-    },
-    {
-      "name": "eprint",
-      "signature": "std.io.eprint(text : String) : void with Effects",
-      "parameters": [
-        "text : String"
-      ],
-      "documentation": "",
-      "module": "std.io"
-    },
-    {
-      "name": "flush",
-      "signature": "std.io.flush() : void with Effects",
-      "parameters": [],
-      "documentation": "",
-      "module": "std.io"
-    },
-    {
-      "name": "input",
-      "signature": "std.io.input(prompt : String) : String or Error with Effects",
-      "parameters": [
-        "prompt : String"
-      ],
-      "documentation": "",
-      "module": "std.io"
     },
     {
       "name": "assertError",
@@ -12468,6 +12476,14 @@
         "parameters": [],
         "documentation": "Reads one line and advances the file position.",
         "module": ""
+      },
+      {
+        "name": "nextLine",
+        "receiver": "Reader",
+        "signature": "Reader.nextLine() : Option[String] or Error with Effects",
+        "parameters": [],
+        "documentation": "The next line without its line ending, or None at the end of the file.",
+        "module": "std.core"
       }
     ],
     "Writer": [
@@ -26161,6 +26177,18 @@
       }
     ],
     "Response": [
+      {
+        "name": "json",
+        "receiver": "Response",
+        "signature": "Response.json[T : json.Codable](value : T, status : Int = 200, snakeCase : Bool = false) : Response",
+        "parameters": [
+          "value : T",
+          "status : Int = 200",
+          "snakeCase : Bool = false"
+        ],
+        "documentation": "A reply that holds `value` as JSON, with the Content-Type that says so. `snakeCase` writes the field `createdAt` as `created_at`.",
+        "module": "std.http"
+      },
       {
         "name": "withHeader",
         "receiver": "Response",

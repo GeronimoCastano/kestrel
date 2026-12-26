@@ -41,12 +41,7 @@ public function answer(shop : Shop, q : Request) : Response or Error with Effect
         ("GET", path) => match path.split("/") {
             ["", "orders", id] =>
                 match find(shop.db, id)? {
-                    Some(found) =>
-                        Response(
-                            200,
-                            json.encode(State(id, found.state)),
-                            "Content-Type: application/json",
-                        ),
+                    Some(found) => Response.json(State(id, found.state)),
                     None => Response(404, "No such order"),
                 },
             _ => Response(404, "Not found"),
@@ -80,7 +75,7 @@ function order(shop : Shop, q : Request) : Response or Error with Effects {
         "INSERT INTO orders (id, item, count, cents, state, payment) VALUES (?, ?, ?, ?, 'waiting', ?)",
         (id, fresh.item, fresh.count, fresh.cents, payment),
     )?
-    return Response(201, json.encode(Started(id, page)), "Content-Type: application/json")
+    return Response.json(Started(id, page), status = 201)
 }
 
 function find(db : Database, id : String) : Option[Order] or Error with Effects {

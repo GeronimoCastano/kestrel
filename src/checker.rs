@@ -1165,6 +1165,31 @@ fn check_inactive_theorems(
     crate::proof::check(&synthetic, checked).0
 }
 
+/// "`Point` has `x` and `y`.", with the first eight of a long list.
+fn shown_names<'a>(id: &str, names: impl Iterator<Item = &'a str>) -> Option<String> {
+    const SHOWN: usize = 8;
+    let names: Vec<String> = names.map(|name| format!("`{name}`")).collect();
+    let list = match names.as_slice() {
+        [] => return None,
+        [one] => one.clone(),
+        [first @ .., last] if names.len() <= SHOWN => format!("{} and {last}", first.join(", ")),
+        _ => format!(
+            "{} and {} more",
+            names[..SHOWN].join(", "),
+            names.len() - SHOWN
+        ),
+    };
+    Some(format!("`{}` has {list}.", short_name(id)))
+}
+
+/// Whether a message shows a type that is still open, as in `?12`.
+fn mentions_variable(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes
+        .windows(2)
+        .any(|pair| pair[0] == b'?' && pair[1].is_ascii_digit())
+}
+
 /// One mistake reports once (REVIEW2 section 2): exact repeats go, a capture-type note
 /// beside the same permission error goes, and an error about a type the checker never
 /// worked out goes when an earlier error on its line caused it. A remaining unknown
@@ -1179,12 +1204,23 @@ fn tidy_diagnostics(diagnostics: &mut Vec<Diagnostic>, source: &SourceFile, refu
         .map(|d| d.span)
         .collect();
     diagnostics.retain(|d| !(d.code == "E_CAPTURE_TYPE" && permission.contains(&d.span)));
-    fn mentions_variable(text: &str) -> bool {
-        let bytes = text.as_bytes();
-        bytes
-            .windows(2)
-            .any(|pair| pair[0] == b'?' && pair[1].is_ascii_digit())
-    }
+    // Branches that give nothing or an Error, whose value nobody takes: the lost Error is the mistake.
+    let lost: BTreeSet<Span> = diagnostics
+        .iter()
+        .filter(|d| d.code == "E_UNUSED_ERROR")
+        .map(|d| d.span)
+        .collect();
+    let gives_nothing = |d: &Diagnostic| d.message.contains(" or Error, found void in ");
+    diagnostics.retain(|d| !(d.code == "E_TYPE" && gives_nothing(d) && lost.contains(&d.span)));
+    // A last line whose value does not fit is one mistake, not also a value that nobody reads.
+    let misfits: BTreeSet<Span> = diagnostics
+        .iter()
+        .filter(|d| d.code == "E_TYPE")
+        .map(|d| d.span)
+        .collect();
+    diagnostics.retain(|d| {
+        !(matches!(d.code, "E_UNUSED_RESULT" | "E_UNUSED_ERROR") && misfits.contains(&d.span))
+    });
     fn hide_variables(text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut chars = text.chars().peekable();
@@ -1209,6 +1245,8 @@ fn tidy_diagnostics(diagnostics: &mut Vec<Diagnostic>, source: &SourceFile, refu
         })
         .map(|(i, d)| (i, line(d.span)))
         .collect();
+    // A type that is still open after an earlier error is open because of it.
+    let first = solid.iter().map(|(i, _)| diagnostics[*i].span.start).min();
     // A type that an error left open says nothing new, as long as the error itself is shown.
     let invalid = Type::Invalid.to_string();
     let explained = refused
@@ -1220,9 +1258,10 @@ fn tidy_diagnostics(diagnostics: &mut Vec<Diagnostic>, source: &SourceFile, refu
         let follows = explained && d.message.contains(&invalid)
             || refused && (mentions_variable(&d.message) || d.code == "E_JSON_TARGET");
         let keep = !mentions_variable(&d.message)
-            || !solid
-                .iter()
-                .any(|(other, other_line)| *other != index && *other_line == line(d.span));
+            || first.is_none_or(|first| first > d.span.start)
+                && !solid
+                    .iter()
+                    .any(|(other, other_line)| *other != index && *other_line == line(d.span));
         index += 1;
         keep && !follows
     });
@@ -1468,13 +1507,24 @@ struct Checker<'a> {
 }
 
 /// How to pass a function whose plain result should become `T or Error`: a lambda converts it.
-fn wrapping_hint(written: &str, expected: &Type, found: &Type) -> Option<String> {
+fn wrapping_hint(callable: &str, written: &str, expected: &Type, found: &Type) -> Option<String> {
     let (Type::Function(expected), Type::Function(found)) = (expected, found) else {
         return None;
     };
     let fits = expected.parameters.len() == found.parameters.len()
         && matches!(&*expected.result, Type::Union(_))
         && !matches!(&*found.result, Type::Union(_));
+    if found.effects && !expected.effects {
+        return Some(match callable.rsplit_once('.').map(|(_, method)| method) {
+            Some("filter") => {
+                "This function acts on the world, and `filter` runs it later or not at all. Write a list, as in `[x for x in xs if test(x)]`.".into()
+            }
+            Some("map" | "flatMap") => {
+                "This function acts on the world, and `map` runs it later or not at all. Write a list, as in `[load(x) for x in xs]`.".into()
+            }
+            _ => "This place takes a function without effects, and this one prints, reads, writes or waits. Call it before, and pass what it gave.".into(),
+        });
+    }
     let names = ["a", "b", "c", "d"].get(..found.parameters.len())?;
     let list = names.join(", ");
     let parameters = if names.len() == 1 {
@@ -2885,6 +2935,14 @@ impl<'a> Checker<'a> {
     fn mismatch(&mut self, node: &Node, expected: &Type, found: &Type) {
         let expected = self.inference.resolve(expected);
         let found = self.inference.resolve(found);
+        // A body has the type of its last line, so the mistake stands there.
+        let mut node = node;
+        while node.kind == K::Block
+            && found != Type::named("void")
+            && let Some(last) = node.children.last()
+        {
+            node = last;
+        }
         if let Some((header, handle)) = self.handle_confusion(&expected, &found) {
             self.handle_error(node, &header, &handle, &found);
             return;
@@ -2900,9 +2958,36 @@ impl<'a> Checker<'a> {
             )
         } else if expected == Type::named("Int") && found == Type::named("Nat") {
             "Write `.toInt()` after the Nat.".to_owned()
-        } else if expected == Type::named("void") {
-            "The last line of a body gives its value. To drop this one, write `let _ :=` before it."
-                .to_owned()
+        } else if found != Type::named("void")
+            && self.value_expected(Some(&expected)) == Some(Type::named("void"))
+        {
+            // `let _ :=` would also drop an Error that the function can pass on.
+            let passes = expected != Type::named("void")
+                && matches!(&found, Type::Union(parts) if parts.iter().any(|p| self.is_error_type(p)));
+            let mark = if passes { "?" } else { "" };
+            let line = format!("let _ := {}{mark}", self.text(node).trim());
+            // After `=` and `=>` stands a value, so the line needs a body of its own.
+            let before = self.source.text[..node.span.start].trim_end();
+            let line = match before.ends_with('=') || before.ends_with("=>") {
+                true => format!("{{ {line} }}"),
+                false => line,
+            };
+            return self.error_with_fixes(
+                node,
+                "E_TYPE",
+                format!(
+                    "Expected {expected}, found {found} in `{}`.",
+                    shortened(self.text(node))
+                ),
+                &format!(
+                    "A body gives the value of its last line. To drop this one, write `{}`.",
+                    shortened(&line)
+                ),
+                vec![crate::actions::Fix {
+                    title: "Drop the value with `let _ :=`".into(),
+                    ..crate::actions::rename_fix(node, &line)
+                }],
+            );
         } else if found == Type::named("void") {
             "This gives no value. End the body with the value to give back.".to_owned()
         } else {
@@ -3446,6 +3531,15 @@ impl<'a> Checker<'a> {
             .map(|child| &child.children[0])
             .find(|label| self.source.slice(label.span).trim() == name);
         let near = nearest_parameter(name, known);
+        // Python's `sorted(reverse=True)`.
+        let callee = call.children.first().map(|callee| self.text(callee));
+        let hint = if matches!(name, "reverse" | "descending" | "desc")
+            && callee.is_some_and(|callee| callee.ends_with(".sorted"))
+        {
+            "Write `.sorted().reversed()`, or `.sorted(key = f).reversed()`.".into()
+        } else {
+            parameter_hint(name, known.iter().copied())
+        };
         let fixes = label
             .zip(near)
             .map(|(label, near)| crate::actions::rename_fix(label, near));
@@ -3453,7 +3547,7 @@ impl<'a> Checker<'a> {
             label.unwrap_or(call),
             "E_CALL_ARGUMENTS",
             message,
-            &parameter_hint(name, known.iter().copied()),
+            &hint,
             fixes.into_iter().collect(),
         );
     }
@@ -9776,6 +9870,25 @@ impl Checker<'_> {
                 ),
                 "Choose a new name. Sibling blocks may reuse names.",
             );
+            // The lines below mean the new value, so its type decides what they may do.
+            let ty = self.inference.resolve(&ty);
+            if let Some(scope) = self.scopes.last_mut()
+                && !scope.contains_key(name)
+            {
+                scope.insert(
+                    name.into(),
+                    Symbol {
+                        ty,
+                        quantified: BTreeSet::new(),
+                        mutable,
+                        visibility: Visibility::Private,
+                        access: None,
+                        origin: None,
+                        reference: None,
+                        declared: None,
+                    },
+                );
+            }
             return;
         }
         let ty = self.inference.resolve(&ty);
@@ -10432,12 +10545,23 @@ impl Checker<'_> {
         } else if let Some(found) = self.exported(name) {
             found
         } else if after.starts_with('.')
-            && let module = format!("std.{name}")
+            && let small = name.to_lowercase()
+            && let module = format!("std.{small}")
             && crate::modules::standard_module_names().contains(&module.as_str())
         {
-            let line = format!("import {module} as {name}");
+            let line = format!("import {module}");
             let fix = crate::actions::import_fix(self.source, &line);
-            (format!("Import the module: `{line}`."), vec![fix])
+            if small == name {
+                (format!("Import the module: `{line}`."), vec![fix])
+            } else {
+                let mut fix = fix;
+                fix.edits
+                    .extend(crate::actions::rename_fix(node, &small).edits);
+                (
+                    format!("Write `{line}` at the top, and `{small}` with small letters here."),
+                    vec![fix],
+                )
+            }
         } else {
             let scopes = self.scopes.iter().flat_map(|scope| scope.keys());
             let known = scopes
@@ -10819,22 +10943,12 @@ impl Checker<'_> {
                     self.optional_receiver = previous;
                     return found;
                 }
-                let Type::Named(option, args) = ty else {
-                    self.error(
-                        node,
-                        "E_OPTION_MEMBER",
-                        "Optional access needs an Option receiver.",
-                        "Use ordinary member access for a non-optional value.",
-                    );
+                let Type::Named(option, args) = &ty else {
+                    self.never_none(node, &node.children[0], &ty);
                     return Type::Invalid;
                 };
                 if option != "Option" || args.len() != 1 {
-                    self.error(
-                        node,
-                        "E_OPTION_MEMBER",
-                        "Optional access needs an Option receiver.",
-                        "Use ordinary member access for a non-optional value.",
-                    );
+                    self.never_none(node, &node.children[0], &ty);
                     return Type::Invalid;
                 }
                 let name = self.text(&node.children[1]).to_owned();
@@ -11080,12 +11194,7 @@ impl Checker<'_> {
                     self.inference.resolve(&head),
                     Type::Function(_) | Type::Overloaded(_)
                 ) {
-                    self.error(
-                        node,
-                        "E_CALL_TYPE_ARGUMENTS",
-                        "Function calls do not take explicit type arguments.",
-                        "Let arguments or an annotation on the binding determine the types.",
-                    );
+                    self.explicit_type(node);
                     return Type::Invalid;
                 }
                 if matches!(node.children[1].kind, K::Range | K::RangeInclusive) {
@@ -11188,12 +11297,7 @@ impl Checker<'_> {
                 if let Type::Constructor(name, _) = head {
                     Type::Constructor(name, args)
                 } else {
-                    self.error(
-                        node,
-                        "E_CALL_TYPE_ARGUMENTS",
-                        "Function calls do not take explicit type arguments.",
-                        "Let arguments or an annotation on the binding determine the types.",
-                    );
+                    self.explicit_type(node);
                     Type::Invalid
                 }
             }
@@ -11727,12 +11831,11 @@ impl Checker<'_> {
                         .is_some_and(|ty| self.returns_some_error(&ty))
                     || self.return_type.is_none()
                         && (self.script_level || self.source.name == "<session>");
-                if !returns_option && !returns_error {
-                    self.error(node, "E_PROPAGATION_RETURN", "? needs an enclosing function whose return type includes Error or is Option.", "Return a value-or-Error type or an Option from this function, or match the value here.");
-                }
                 // `let s : String = py.str(v)?` tells the call it should give `String or Error`.
                 let inner = expected
                     .filter(|ty| !contains_error(ty) && **ty != Type::Invalid)
+                    // Where neither can go, the value itself says which of the two it is.
+                    .filter(|_| returns_option || returns_error)
                     .map(|ty| {
                         if returns_option && !returns_error {
                             Type::applied("Option", vec![ty.clone()])
@@ -11776,7 +11879,7 @@ impl Checker<'_> {
                                 node,
                                 "E_PROPAGATION_OPTION",
                                 "? on an Option needs an enclosing function that returns Option.",
-                                "Return an Option from this function, or match the Option here.",
+                                "This can be None. Give another value with `??`, or an Error with `match value { Some(x) => x, None => return Error(\"...\") }`.",
                             );
                             return Type::Invalid;
                         }
@@ -11787,7 +11890,17 @@ impl Checker<'_> {
                             self.inferred_propagation = true;
                         }
                         if !returns_error {
-                            self.error(node, "E_PROPAGATION_RETURN", "? on an Error needs an enclosing function whose return type includes Error.", "Return a value-or-Error type, or match the Error here.");
+                            let (message, hint) = match self.return_type.clone() {
+                                Some(result) if result != Type::Invalid => (
+                                    "? passes the Error on, but this function's result has no Error.",
+                                    format!("Declare the result as `{result} or Error`, or give another value with `??`."),
+                                ),
+                                _ => (
+                                    "? passes an Error on, and nothing here can receive it.",
+                                    "A program may fail at its top level: write `let` in place of `const`. In a module, work the value out in a function, or give another value with `??`.".into(),
+                                ),
+                            };
+                            self.error(node, "E_PROPAGATION_RETURN", message, &hint);
                         } else if self.try_depth == 0
                             && let Some(result) = self.return_type.clone()
                         {
@@ -13750,22 +13863,12 @@ impl Checker<'_> {
             self.optional_receiver = previous;
             return found;
         }
-        let Type::Named(option, args) = ty else {
-            self.error(
-                node,
-                "E_OPTION_MEMBER",
-                "Optional method access needs an Option receiver.",
-                "Use ordinary method access or an Option.",
-            );
+        let Type::Named(option, args) = &ty else {
+            self.never_none(node, receiver, &ty);
             return Type::Invalid;
         };
         if option != "Option" || args.len() != 1 {
-            self.error(
-                node,
-                "E_OPTION_MEMBER",
-                "Optional method access needs an Option receiver.",
-                "Use ordinary method access or an Option.",
-            );
+            self.never_none(node, receiver, &ty);
             return Type::Invalid;
         }
         let mut ordinary = node.clone();
@@ -14789,6 +14892,28 @@ impl Checker<'_> {
             self.mismatch(node, expected, found);
             return Type::Invalid;
         }
+        // A name that no candidate takes is the mistake, however many there are.
+        if matches.len() != 1
+            && functions.len() > 1
+            && let Some(name) = arguments
+                .iter()
+                .filter_map(|argument| argument.0.as_deref())
+                .find(|name| {
+                    !functions
+                        .iter()
+                        .any(|function| parameter_names(function).any(|known| known == *name))
+                })
+        {
+            // Without a version, a lambda's parameters have no type. That is no mistake of its own.
+            let call = node.span;
+            self.diagnostics.retain(|d| {
+                d.span.start < call.start || d.span.end > call.end || !mentions_variable(&d.message)
+            });
+            let known: Vec<&str> = functions.iter().flat_map(parameter_names).collect();
+            let message = format!("No version of this function has a parameter named `{name}`.");
+            self.unknown_parameter(node, name, message, &known);
+            return Type::Invalid;
+        }
         // An argument with an error of its own says nothing about which version was meant.
         if matches.len() != 1
             && functions.len() > 1
@@ -14804,23 +14929,6 @@ impl Checker<'_> {
             return Type::Invalid;
         }
         if matches.len() != 1 {
-            // A name that no candidate takes is the mistake, however many there are.
-            if functions.len() > 1
-                && let Some(name) = arguments
-                    .iter()
-                    .filter_map(|argument| argument.0.as_deref())
-                    .find(|name| {
-                        !functions
-                            .iter()
-                            .any(|function| parameter_names(function).any(|known| known == *name))
-                    })
-            {
-                let known: Vec<&str> = functions.iter().flat_map(parameter_names).collect();
-                let message =
-                    format!("No version of this function has a parameter named `{name}`.");
-                self.unknown_parameter(node, name, message, &known);
-                return Type::Invalid;
-            }
             // With one candidate, or one that the first argument settles, name the first
             // argument that fails to fit so the caller sees the expected and actual types
             // instead of only the full signature list.
@@ -14902,6 +15010,13 @@ impl Checker<'_> {
                     } else {
                         "arguments"
                     };
+                    // `text.slice(1)`, as JavaScript has it.
+                    let hint = match (callable.strip_suffix(".slice"), arguments) {
+                        (Some(value), [(None, _, start, _)]) => {
+                            format!("Write `{value}[{}:]`.", self.text(start))
+                        }
+                        _ => "Add or remove arguments to match the declared parameters.".into(),
+                    };
                     self.error(
                         node,
                         "E_CALL_ARGUMENTS",
@@ -14910,7 +15025,7 @@ impl Checker<'_> {
                             supplied,
                             if supplied == 1 { "was" } else { "were" }
                         ),
-                        "Add or remove arguments to match the declared parameters.",
+                        &hint,
                     );
                     return Type::Invalid;
                 }
@@ -14965,8 +15080,16 @@ impl Checker<'_> {
                         let turned = separator.map(|text| {
                             format!("The list goes first: `{expression}.join({text})`.")
                         });
+                        // `Set([1, 2])`, as Python and JavaScript have it.
+                        let gathered = callable == "Set"
+                            && matches!(&found, Type::Named(name, _) if name == "List");
+                        let turned = turned.or_else(|| {
+                            gathered.then(|| {
+                                format!("Write `{expression}.toSet()`, or the items alone, as in `Set(1, 2)`.")
+                            })
+                        });
                         let (hint, fixes) = match turned
-                            .or_else(|| wrapping_hint(expression, &expected, &found))
+                            .or_else(|| wrapping_hint(&callable, expression, &expected, &found))
                         {
                             Some(hint) => (hint, vec![]),
                             None => self.convert_hint(
@@ -14976,11 +15099,16 @@ impl Checker<'_> {
                                 "Pass a value of the expected type or change the parameter type.",
                             ),
                         };
+                        // A long value before the dot hides the name of the method.
+                        let called = match callable.rsplit_once('.') {
+                            Some((_, method)) if shortened(&callable) != callable => method,
+                            _ => callable.as_str(),
+                        };
                         self.error_with_fixes(
                         argument_node,
                         "E_CALL_ARGUMENTS",
                         format!(
-                            "Argument {} of `{callable}`{label} expects type `{expected}`, but `{}` has type `{found}`.",
+                            "Argument {} of `{called}`{label} expects type `{expected}`, but `{}` has type `{found}`.",
                             written_place(node, argument, arguments.len()),
                             shortened(expression)
                         ),
@@ -16389,7 +16517,9 @@ impl Checker<'_> {
                 "substring" if base_name(&receiver) == Some("String") => {
                     "Write `text.slice(start, end)` or `text[start:end]`."
                 }
-                _ => &self.member_hint(&receiver, &name),
+                _ => &self
+                    .function_form(node, &receiver, &name)
+                    .unwrap_or_else(|| self.member_hint(&receiver, &name)),
             };
             // `load().name` for a value inside an Option or beside an Error.
             let general = hint.starts_with("Check the member name");
@@ -16470,11 +16600,88 @@ impl Checker<'_> {
         Some(self.extension_member(node, &list, full))
     }
 
+    /// `name?.length()` where `name` always has a value.
+    fn never_none(&mut self, node: &Node, receiver: &Node, ty: &Type) {
+        if *ty == Type::Invalid {
+            return;
+        }
+        let ty = self.inference.resolve(ty);
+        let value = shortened(self.text(receiver)).to_string();
+        let access = match node.kind {
+            K::Call => &node.children[0],
+            _ => node,
+        };
+        let hint = format!("Write `{value}.{}`.", self.text(&access.children[1]));
+        self.error(
+            node,
+            "E_OPTION_MEMBER",
+            format!("`?.` needs an Option or an Error, and `{value}` is always {ty}."),
+            &hint,
+        );
+    }
+
+    /// `json.decode[Settings](text)`: the type stands on the name that takes the value.
+    fn explicit_type(&mut self, node: &Node) {
+        let callable = self.text(&node.children[0]);
+        let written = self.text(&node.children[1]);
+        let hint = format!(
+            "Name the type where the value goes, as in `let value : {written} := {callable}(...)`. The result says whether it needs `?`."
+        );
+        self.error(
+            node,
+            "E_CALL_TYPE_ARGUMENTS",
+            "Function calls do not take explicit type arguments.",
+            &hint,
+        );
+    }
+
+    /// `t.format("%Y")` where `format` is a function that takes the receiver first, such as
+    /// `datetime.format(t, "%Y")`.
+    fn function_form(&self, node: &Node, receiver: &Type, name: &str) -> Option<String> {
+        let base = base_name(receiver)?;
+        let versions = |ty: &Type| match ty {
+            Type::Function(function) => vec![function.clone()],
+            Type::Overloaded(functions) => functions.clone(),
+            _ => vec![],
+        };
+        let (id, taking) = self.environment.values.iter().find_map(|(id, symbol)| {
+            let module = id.strip_suffix(name)?;
+            // A longer name that ends the same, or a method of some type.
+            let owner = module.strip_suffix('.').unwrap_or(module);
+            if !module.is_empty() && !module.ends_with('.')
+                || owner.contains(['.', '$'])
+                || owner.starts_with(char::is_uppercase)
+            {
+                return None;
+            }
+            let mut taking = versions(&symbol.ty);
+            taking.retain(|f| {
+                let first = f.parameters.first();
+                first.is_some_and(|first| base_name(&first.ty) == Some(base))
+            });
+            (!taking.is_empty()).then_some((id, taking))
+        })?;
+        let value = self.text(&node.children[0]);
+        let value = if value.len() > 40 || value.contains('\n') {
+            "x"
+        } else {
+            value
+        };
+        let more = taking.iter().any(|f| f.parameters.len() > 1);
+        let more = if more { ", ..." } else { "" };
+        Some(format!(
+            "`{name}` is a function: write `{id}({value}{more})`."
+        ))
+    }
+
     /// What to write instead of a member that the receiver does not have: the Kestrel word for a
     /// name from another language, or the nearest name that the receiver has.
     fn member_hint(&self, receiver: &Type, name: &str) -> String {
         if matches!(receiver, Type::Cursor(..)) {
             return format!("Leave out `.items()`, and call `{name}` on the collection itself.");
+        }
+        if let Type::Constructor(id, _) = receiver {
+            return self.static_hint(id, name);
         }
         // Every other Iterable has the methods of a List too.
         let base = match receiver {
@@ -16508,8 +16715,55 @@ impl Checker<'_> {
         }
         match crate::familiar::closest(name, known.into_iter()) {
             Some(near) => format!("Did you mean `{near}`?"),
+            None if let Some(fields) = self.shown_fields(base) => fields,
             None => "Check the member name and the receiver's declared traits.".into(),
         }
+    }
+
+    /// The fields of a record in their order, or the public members of a class, for a reader who
+    /// guessed a name.
+    fn shown_fields(&self, id: &str) -> Option<String> {
+        let definition = self.environment.definitions.get(id)?;
+        let fields = definition.record_fields.iter().map(|(name, _)| name);
+        let public = definition.member_visibility.iter().filter(|(name, seen)| {
+            !definition.record
+                && **seen == Visibility::Public
+                && !definition.static_methods.contains(*name)
+                && (definition.fields.contains_key(*name) || definition.methods.contains_key(*name))
+        });
+        let names = fields.chain(public.map(|(name, _)| name));
+        shown_names(id, names.map(String::as_str))
+    }
+
+    /// `DateTime.now()` or `Response.jsn(x)`: the function of a module that was meant, or what the
+    /// type itself has.
+    fn static_hint(&self, id: &str, name: &str) -> String {
+        let definition = self.environment.definitions.get(id);
+        let known: Vec<&str> = definition.map_or(vec![], |definition| {
+            let fields = definition.static_fields.keys();
+            let names = fields.chain(&definition.static_methods);
+            let cases = definition.variants.iter().map(|case| &case.name);
+            cases.chain(names).map(String::as_str).collect()
+        });
+        if let Some(near) = crate::familiar::closest(name, known.iter().copied()) {
+            return format!("Did you mean `{near}`?");
+        }
+        let ending = format!(".{name}");
+        let through = self.environment.values.iter().find(|(id, symbol)| {
+            let owner = id.strip_suffix(&ending);
+            owner.is_some_and(|owner| {
+                !owner.contains(['.', '$']) && owner.starts_with(char::is_lowercase)
+            }) && matches!(symbol.ty, Type::Function(_) | Type::Overloaded(_))
+        });
+        if let Some((function, _)) = through {
+            return format!("Write `{function}(...)`.");
+        }
+        shown_names(id, known.into_iter()).unwrap_or_else(|| {
+            let id = short_name(id);
+            format!(
+                "Make a value first, as in `{id}(...)`, or declare a `static function` in `{id}`."
+            )
+        })
     }
 
     /// `xs.take(2)` where `take` comes from `extend List`: the member's type leaves out the
@@ -17706,6 +17960,13 @@ impl Checker<'_> {
                 (
                     format!("Leave out `.items()`: a loop walks `{source}` itself."),
                     vec![crate::actions::rename_fix(call, &source)],
+                )
+            }
+            _ if *collection == Type::named("Reader") => {
+                let file = self.text(expression);
+                (
+                    format!("Write `while let Some(line) := {file}.nextLine()? {{ ... }}`."),
+                    vec![],
                 )
             }
             _ => self.unwrap_hint(expression, collection, hint),
@@ -19026,7 +19287,7 @@ impl Checker<'_> {
                             }
                         })
                         .unwrap_or(ty.clone());
-                    if !self.is_error_type(&error_ty) {
+                    if !self.is_error_type(&error_ty) && error_ty != Type::Invalid {
                         self.error(
                             node,
                             "E_PATTERN_CASE",

@@ -268,7 +268,7 @@ function answer(q : Request) : Response or Error with Effects = match (q.method,
     ("GET", "/health") => Response(200, "ok"),
     ("POST", "/orders") => {
         let order : Order := json.decode(q.text()?)?
-        Response(201, json.encode(order), "Content-Type: application/json")
+        Response.json(order, status = 201)
     },
     _ => match q.path.split("/") {
         ["", "orders", id] => Response(200, f"order {id}"),
@@ -354,9 +354,21 @@ function answer(q : Request) : Response or Error with Effects = match q.path {
 - A `Request` that a test makes has no visitor. `stream` then collects the pieces and returns
   them as the body, so a handler needs no server to be tested.
 
+### JSON replies
+
+`Response.json(value)` holds a value as JSON, with the Content-Type that says so. It takes
+what `json.encode` takes: a record, a List, a Map with String keys, a number or a String.
+`status` is 200 unless you name another, and `snakeCase = true` writes `createdAt` as
+`created_at`.
+
+```kestrel
+Response.json([Order("Kestrel", 2)])
+Response.json(Map("error" => "No such order"), status = 404)
+```
+
 ### Response headers
 
-The last argument holds one `Name: value` line for each header. A reply without a
+The last argument of `Response` holds one `Name: value` line for each header. A reply without a
 Content-Type is `text/plain; charset=utf-8`, or `application/octet-stream` for bytes. The
 server writes `Content-Length`, `Date` and `Connection` itself.
 

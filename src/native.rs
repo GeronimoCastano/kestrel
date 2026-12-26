@@ -1025,13 +1025,13 @@ impl Emitter<'_> {
                     arg(2)
                 )
             }
-            "io.write" => format!("k_os_write({}, false)", arg(0)),
-            "io.eprint" => format!(
+            "io.rt.write" => format!("k_os_write({}, false)", arg(0)),
+            "io.rt.eprint" => format!(
                 "({{ k_os_write({}, true); k_os_write(K_TEXT(\"\\n\"), true); }})",
                 arg(0)
             ),
-            "io.flush" => "((void)fflush(stdout))".into(),
-            "io.input" => format!(
+            "io.rt.flush" => "((void)fflush(stdout))".into(),
+            "io.rt.input" => format!(
                 "({{ k_os_write({}, false); fflush(stdout); k_readLine(); }})",
                 arg(0)
             ),

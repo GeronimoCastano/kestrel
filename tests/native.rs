@@ -2231,6 +2231,61 @@ print(match read({quoted} + ".missing") {{ RuntimeError.Io(_) => "missing", s =>
     assert_eq!(fs::read(path).unwrap(), "λ\0end\n\n".as_bytes());
 }
 
+/// `nextLine` ends with None, keeps blank lines and a last line without an ending, and still says
+/// that a file holds no text.
+#[test]
+fn every_line_of_a_file_and_of_the_input_is_read_until_none() {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = dir.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    };
+    let good = write("good.txt", b"a\r\n\nlast");
+    let bad = write("bad.txt", b"a\n\xff\n");
+    let program = write(
+        "main.kes",
+        format!(
+            r#"
+import std.io
+function show(path : String) : void or Error with Effects {{
+    using file := open(path)? {{
+        while let Some(line) := file.nextLine()? {{ io.write(f"[{{line}}]") }}
+    }}
+}}
+show({:?})?
+print(match show({:?}) {{ Error(e) => " " + e.message(), _ => "no error" }})
+while let Some(line) := io.nextLine()? {{ io.write(f"<{{line}}>") }}
+print(match io.nextLine() {{ Error(_) => "error", None => " none", Some(line) => line }})
+"#,
+            good.to_str().unwrap(),
+            bad.to_str().unwrap()
+        )
+        .as_bytes(),
+    );
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .arg("run")
+        .arg(&program)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    std::io::Write::write_all(&mut input, b"x y\n\nz").unwrap();
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().replace('\r', ""),
+        "[a][][last][a] File text is not valid UTF-8\n<x y><><z> none\n"
+    );
+}
+
 #[test]
 fn scoped_tasks_join_before_return_and_can_share_channels_and_atomics() {
     prints(

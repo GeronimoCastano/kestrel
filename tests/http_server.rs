@@ -454,6 +454,38 @@ fn waiting_visitors_take_no_worker() {
 }
 
 #[test]
+fn a_reply_holds_a_value_as_json() {
+    let (_folder, program) = build(
+        r#"
+import std.http
+import std.process
+
+record Order(madeAt : Int, book : String)
+
+function answer(q : Request) : Response or Error = match q.path {
+    "/order" => Response.json(Order(7, "Kestrel \"2\""), status = 201, snakeCase = true),
+    "/none" => Response.json(Map("error" => "No such order"), status = 404),
+    _ => Response.json([Order(1, "é")]),
+}
+http.serve(parseInt(process.args[0])?, answer)?
+"#,
+    );
+    let server = Server::of(&program, &[]);
+    for (path, status, body) in [
+        ("/order", 201, r#"{"made_at":7,"book":"Kestrel \"2\""}"#),
+        ("/none", 404, r#"{"error":"No such order"}"#),
+        ("/", 200, r#"[{"madeAt":1,"book":"é"}]"#),
+    ] {
+        let reply = server.raw(format!("GET {path} HTTP/1.0\r\n\r\n").as_bytes());
+        assert!(
+            reply.contains("Content-Type: application/json\r\n"),
+            "{reply}"
+        );
+        assert_eq!(split(&reply), (status, body.to_owned()));
+    }
+}
+
+#[test]
 fn a_handler_can_reply_with_any_bytes() {
     let (_folder, program) = build(
         r#"

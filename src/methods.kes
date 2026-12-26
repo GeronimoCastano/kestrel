@@ -167,30 +167,28 @@ extend List {
 
     /// The items under the key that `key` gives each of them, in order.
     public function groupBy[T, K : Equals + Copy](xs : List[T], key : T -> K) : Map[K, List[T]] {
-        let positions : MutMap[K, List[Int]] = MutMap()
+        let numbers : MutMap[K, Int] = MutMap()
         let order : Array[K] = Array.empty()
+        // The positions of each group's items. An Array grows in place, so a large group is no slower.
+        let members : Array[Array[Int]] = Array.empty()
         let mut i := 0
         for (x in xs) {
             let k := key(x)
-            match positions.get(k) {
-                Some(found) => {
-                    positions.put(k, found + [i])
-                },
+            let group := match numbers.get(k) {
+                Some(found) => found,
                 None => {
+                    numbers.put(k, order.length())
                     order.append(k)
-                    positions.put(k, [i])
+                    members.append(Array.empty())
+                    order.length() - 1
                 },
             }
+            members[group].append(i)
             i += 1
         }
         let mut groups : Map[K, List[T]] = Map()
-        for (k in order) {
-            match positions.get(k) {
-                Some(found) => {
-                    groups = groups.put(k, xs.pick(found))
-                },
-                None => {},
-            }
+        for (group in 0..order.length()) {
+            groups = groups.put(order[group], xs.pick(members[group].toList()))
         }
         return groups
     }
@@ -483,4 +481,14 @@ extend Rng {
         }
         return xs.pick(order.toList())
     }
+}
+
+extend Reader {
+    /// The next line without its line ending, or None at the end of the file.
+    public function nextLine(mut reader : Reader) : Option[String] or Error with Effects =
+        match reader.readLine() {
+            RuntimeError.EndOfFile(_) => None,
+            Error(e) => e,
+            line => Some(line),
+        }
 }

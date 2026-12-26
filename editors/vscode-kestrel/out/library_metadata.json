@@ -1107,6 +1107,52 @@
       "documentation": ""
     },
     {
+      "name": "write",
+      "signature": "std.io.write(text : String) : void with Effects",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.io",
+      "gated": true,
+      "documentation": "Writes `text` to standard output, without a newline."
+    },
+    {
+      "name": "eprint",
+      "signature": "std.io.eprint(text : String) : void with Effects",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.io",
+      "gated": true,
+      "documentation": "Writes `text` and a newline to standard error."
+    },
+    {
+      "name": "flush",
+      "signature": "std.io.flush() : void with Effects",
+      "parameters": [],
+      "module": "std.io",
+      "gated": true,
+      "documentation": "Shows what `write` has written so far."
+    },
+    {
+      "name": "input",
+      "signature": "std.io.input(prompt : String) : String or Error with Effects",
+      "parameters": [
+        "prompt : String"
+      ],
+      "module": "std.io",
+      "gated": true,
+      "documentation": "Writes `prompt` and reads the line that the person types. The end of the input is an Error."
+    },
+    {
+      "name": "nextLine",
+      "signature": "std.io.nextLine() : Option[String] or Error with Effects",
+      "parameters": [],
+      "module": "std.io",
+      "gated": true,
+      "documentation": "The next line of standard input without its line ending, or None at the end of the input."
+    },
+    {
       "name": "fileName",
       "signature": "std.path.fileName(path : String) : String",
       "parameters": [
@@ -15787,6 +15833,18 @@
       "documentation": ""
     },
     {
+      "name": "json",
+      "signature": "Response.json[T : json.Codable](value : T, status : Int = 200, snakeCase : Bool = false) : Response",
+      "parameters": [
+        "value : T",
+        "status : Int = 200",
+        "snakeCase : Bool = false"
+      ],
+      "module": "std.http",
+      "receiver": "Response",
+      "documentation": "A reply that holds `value` as JSON, with the Content-Type that says so. `snakeCase` writes the field `createdAt` as `created_at`."
+    },
+    {
       "name": "withHeader",
       "signature": "Response.withHeader(name : String, value : String) : Response or Error",
       "parameters": [
@@ -18171,6 +18229,14 @@
       "documentation": "The items in a random order."
     },
     {
+      "name": "nextLine",
+      "signature": "Reader.nextLine() : Option[String] or Error with Effects",
+      "parameters": [],
+      "module": "std.core",
+      "receiver": "Reader",
+      "documentation": "The next line without its line ending, or None at the end of the file."
+    },
+    {
       "name": "TextCursor",
       "type": true,
       "module": "std.core",
@@ -18393,44 +18459,6 @@
         "seconds : double"
       ],
       "signature": "std.time.sleep(seconds : double) : void with Effects",
-      "documentation": ""
-    },
-    {
-      "module": "std.io",
-      "name": "write",
-      "gated": true,
-      "parameters": [
-        "text : String"
-      ],
-      "signature": "std.io.write(text : String) : void with Effects",
-      "documentation": ""
-    },
-    {
-      "module": "std.io",
-      "name": "eprint",
-      "gated": true,
-      "parameters": [
-        "text : String"
-      ],
-      "signature": "std.io.eprint(text : String) : void with Effects",
-      "documentation": ""
-    },
-    {
-      "module": "std.io",
-      "name": "flush",
-      "gated": true,
-      "parameters": [],
-      "signature": "std.io.flush() : void with Effects",
-      "documentation": ""
-    },
-    {
-      "module": "std.io",
-      "name": "input",
-      "gated": true,
-      "parameters": [
-        "prompt : String"
-      ],
-      "signature": "std.io.input(prompt : String) : String or Error with Effects",
       "documentation": ""
     },
     {
@@ -18921,6 +18949,16 @@
         "pretty",
         "schema",
         "stringify"
+      ]
+    },
+    {
+      "path": "std.io",
+      "names": [
+        "eprint",
+        "flush",
+        "input",
+        "nextLine",
+        "write"
       ]
     },
     {
@@ -19496,15 +19534,6 @@
         "monotonic",
         "now",
         "sleep"
-      ]
-    },
-    {
-      "path": "std.io",
-      "names": [
-        "eprint",
-        "flush",
-        "input",
-        "write"
       ]
     },
     {

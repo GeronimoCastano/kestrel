@@ -96,12 +96,12 @@ fn a_misspelled_name_suggests_the_nearest_one() {
 fn a_library_name_says_which_module_has_it() {
     hints(&[
         ("print(Rng.seeded(1))\n", "`import std.random.{Rng}`"),
-        ("print(math.sqrt(2.0))\n", "`import std.math as math`"),
+        ("print(math.sqrt(2.0))\n", "`import std.math`"),
         ("import std.jsn\n", "Did you mean `std.json`?"),
         ("import std.random.{Rgn}\n", "Did you mean `Rng`?"),
         ("import std.json.{decode}\n", "`json.decode(...)`"),
         (
-            "import std.math as math\nprint(math.sqroot(2.0))\n",
+            "import std.math\nprint(math.sqroot(2.0))\n",
             "Did you mean `sqrt`?",
         ),
     ]);
@@ -161,6 +161,7 @@ fn one_mistake_gives_one_error() {
         "let xs := unknownList\nprint(xs.sorted())\nprint(xs + [1])\n",
         "print(`a`)\n",
         "let x := unknownValue\nprint(f\"{x}\")\n",
+        "let m := Map(\"a\" => 1)\nlet xs := m.items().map(((k, v)) => (k.length(),\n    v.foo, v + 1)).toList()\nfor (x in xs.sorted(key = p => -p[0])) { print(x[1], f\"{x[0] * 2:>4}\") }\n",
     ] {
         assert_eq!(errors(source).len(), 1, "{source}\n{:#?}", errors(source));
     }
@@ -178,5 +179,201 @@ fn a_loop_over_a_cursor_names_the_collection() {
             "call `map` on the collection itself",
         ),
         ("import std.fs\nprint(fs.readText(\"a\")?)\n", "`readFile`"),
+        (
+            "import std.fs\nfor (line in fs.lines(\"a\")?) { print(line) }\n",
+            "`fs.readFile(path)?.lines()`",
+        ),
+        (
+            "using f := open(\"a\")? { for (line in f) { print(line) } }?\n",
+            "`while let Some(line) := f.nextLine()? { ... }`",
+        ),
+    ]);
+}
+
+#[test]
+fn a_body_that_gives_no_value_says_how_to_drop_the_last_one() {
+    let start = "function g(n : Int) : Int with Effects { print(n)\n n }\nfunction h(n : Int) : Int or Error with Effects { print(n)\n n }\nfunction run(f : () -> void or Error with Effects) : void or Error with Effects = f()\n";
+    for (line, expected) in [
+        (
+            "function f() : void with Effects { g(1) }",
+            "`let _ := g(1)`",
+        ),
+        (
+            "function f() : void or Error with Effects { h(1)? }",
+            "`let _ := h(1)?`",
+        ),
+        (
+            "function f() : void or Error with Effects { h(1) }",
+            "`let _ := h(1)?`",
+        ),
+        (
+            "function f() : void or Error with Effects = h(1)",
+            "`{ let _ := h(1)? }`",
+        ),
+        ("run(() => h(1)?)?", "`{ let _ := h(1)? }`"),
+        ("run(() => { h(1)? })?", "`let _ := h(1)?`"),
+    ] {
+        hints(&[(&format!("{start}{line}\n"), expected)]);
+    }
+}
+
+#[test]
+fn a_constructor_that_can_fail_and_a_map_of_many_have_their_form() {
+    hints(&[
+        (
+            "class Store { public final n : Int\npublic new(n : Int) or Error { this.n = n } }\n",
+            "`static function open(path : String) : Store or Error`",
+        ),
+        (
+            "let m := Map(n => n * n for n in [1, 2])\n",
+            "`[(u.id, u.name) for u in users].toMap()`",
+        ),
+        ("print(n for n in [1, 2])\n", "`[x * 2 for x in xs]`"),
+        ("let x := Some(1)\nprint(x is None)\n", "`x == None`"),
+        (
+            "print(!(parseInt(\"a\") is Error))\n",
+            "`match x { Error(_) => false, _ => true }`",
+        ),
+    ]);
+}
+
+#[test]
+fn a_method_that_waits_with_its_function_offers_a_list() {
+    let start = "function seen(n : Int) : Bool with Effects { print(n)\n n > 1 }\n";
+    for (line, expected) in [
+        (
+            "print([1, 2].filter(n => seen(n)).toList())",
+            "`[x for x in xs if test(x)]`",
+        ),
+        (
+            "print([1, 2].map(n => seen(n)).toList())",
+            "`[load(x) for x in xs]`",
+        ),
+    ] {
+        hints(&[(&format!("{start}{line}\n"), expected)]);
+    }
+}
+
+#[test]
+fn a_module_with_a_capital_letter_is_imported_and_renamed() {
+    hints(&[
+        (
+            "print(math.sqrt(2.0))\n",
+            "Import the module: `import std.math`.",
+        ),
+        ("print(Math.sqrt(2.0))\n", "`math` with small letters"),
+        ("print(JSON.encode(1))\n", "`json` with small letters"),
+        (
+            "let s : Set[Int] := Set([1, 2])\n",
+            "`[1, 2].toSet()`, or the items alone",
+        ),
+    ]);
+}
+
+#[test]
+fn a_guessed_member_names_the_ones_that_are_there() {
+    hints(&[
+        (
+            "record Point(x : double, y : double)\nprint(Point(1.0, 2.0).kind)\n",
+            "`Point` has `x` and `y`.",
+        ),
+        (
+            "import std.http.{Response}\nprint(Response.redirect(\"/\"))\n",
+            "`Response` has `json`.",
+        ),
+        (
+            "import std.datetime\nprint(datetime.DateTime.now())\n",
+            "`datetime.now(...)`",
+        ),
+        (
+            "enum Size {\n    Small\n    Large\n}\nlet size := Size.Medium\nprint(size == Size.Small)\n",
+            "`Size` has `Small` and `Large`.",
+        ),
+        (
+            "enum Size {\n    Small\n    Large\n}\nlet size := Size.Lagre\nprint(size == Size.Small)\n",
+            "Did you mean `Large`?",
+        ),
+        (
+            "record Point(x : double, y : double)\nprint(Point.origin())\n",
+            "`static function` in `Point`",
+        ),
+        (
+            "class Door { public final wide : Int = 1\n    final hidden : Int = 2\n    public function open() : Int = this.hidden }\nprint(Door().kind)\n",
+            "`Door` has `open` and `wide`.",
+        ),
+    ]);
+}
+
+#[test]
+fn a_function_called_as_a_method_and_a_reversed_sort_show_their_form() {
+    hints(&[
+        (
+            "import std.datetime\nprint(datetime.now().format(\"%Y\"))\n",
+            "`datetime.format(datetime.now(), ...)`",
+        ),
+        (
+            "record Crate(w : Int)\nfunction area(b : Crate) : Int = b.w\nprint(Crate(3).area())\n",
+            "`area(Crate(3))`",
+        ),
+        (
+            "print([2, 1].sorted(reverse = true))\n",
+            "`.sorted().reversed()`",
+        ),
+        (
+            "import std.json\nrecord Size(w : Int)\nlet size := json.decode[Size](\"{}\")?\nprint(size.w)\n",
+            "`let value : Size := json.decode(...)`",
+        ),
+        ("print(\"abc\".slice(1))\n", "`\"abc\"[1:]`"),
+        (
+            "let name := \"Ada\"\nprint(name?.toUpper())\n",
+            "`name.toUpper`",
+        ),
+        (
+            "function size(b : Bytes) : Int = b.length()\nlet word := \"abc\"\nprint(size(word))\n",
+            "`word.bytes()`",
+        ),
+        (
+            "function f(x : String) : Int { let y := match parseInt(x) { Error(_) => 0, x => x + 1 }\ny }\nprint(f(\"1\"))\n",
+            "Choose a new name.",
+        ),
+        (
+            "import std.random\nprint(random.secureToken(4))\n",
+            "`secureBytes`",
+        ),
+        (
+            "record Crate(w : Int)\nprint([Crate(1)].sorted(key = b => b.w, reverse = true).length())\n",
+            "`.sorted(key = f).reversed()`",
+        ),
+    ]);
+}
+
+#[test]
+fn a_change_after_an_arrow_stands_in_braces() {
+    hints(&[
+        (
+            "let mut n := 0\nmatch parseInt(\"a\") {\n    Error(_) => n += 1,\n    v => { n = v },\n}\nprint(n)\n",
+            "`=> { n += 1 }`",
+        ),
+        (
+            "let mut n := 0\nfor (x in [1]) {\n    match x {\n        1 => n = 2,\n        _ => {},\n    }\n}\nprint(n)\n",
+            "`=> { n = 2 }`",
+        ),
+        (
+            "let mut n := 0\n[1, 2].forEach(x => n += x)\nprint(n)\n",
+            "`=> { n += x }`",
+        ),
+        (
+            "match 1 {\n    1 => for (i in 0..2) { print(i) },\n    _ => {},\n}\n",
+            "`=> { for ... }`",
+        ),
+        ("let f := x => let y := x\n", "`=> { let ... }`"),
+        (
+            "let Some(m) := Some(1) else { print(0) }\n",
+            "`let Some(x) := xs.first() otherwise { return 0 }`",
+        ),
+        (
+            "import std.regex\nlet line := regex.compile(\"a\")?\nprint(line.match(\"a\"))\n",
+            "`match` is a word of the language",
+        ),
     ]);
 }

@@ -21,12 +21,26 @@ import std.encoding
 import std.fs
 import std.http.rt as rt
 import std.io
+import std.json
 import std.random
 
 // A reply. `headers` holds the response header lines, one `Name: value` per line,
 // joined by LF; `header` reads them without regard to case. A task returns this
 // record, so its fields are only numbers and text.
 public record Response(status : Int, body : String, headers : String = "") {
+    /// A reply that holds `value` as JSON, with the Content-Type that says so. `snakeCase` writes
+    /// the field `createdAt` as `created_at`.
+    public static function json[T : json.Codable](
+        value : T,
+        status : Int = 200,
+        snakeCase : Bool = false,
+    ) : Response =
+        Response(
+            status,
+            json.encode(value, snakeCase = snakeCase),
+            "Content-Type: application/json",
+        )
+
     // The same reply with one more header. Use it for a value that comes from a visitor: a line
     // break in `value` is an Error here, and inside `headers` it would start another header.
     public function withHeader(name : String, value : String) : Response or Error {

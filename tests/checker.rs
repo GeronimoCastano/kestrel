@@ -2729,7 +2729,7 @@ fn question_mark_follows_the_option_or_error_return_type() {
     );
     refuses(
         "function half(n : Int) : Option[Int] = if (n % 2) == 0 { Some(n / 2) } else { None }\nfunction bad(n : Int) : Int {\n    let h := half(n)?\n    return h\n}\n",
-        "E_PROPAGATION_RETURN",
+        "E_PROPAGATION_OPTION",
     );
     refuses(
         "function half(n : Int) : Option[Int] = if (n % 2) == 0 { Some(n / 2) } else { None }\nfunction bad(n : Int) : Int or Error {\n    let h := half(n)?\n    return h\n}\n",

@@ -2461,7 +2461,8 @@ impl<'a> Parser<'a> {
         })();
         match parsed {
             Ok(mut lambda) => {
-                let mut body = match self.expr(0, true) {
+                let body = self.bare_statement();
+                let mut body = match body.unwrap_or_else(|| self.expr(0, true)) {
                     Ok(body) => body,
                     Err(()) => return Some(Err(())),
                 };
@@ -3550,6 +3551,25 @@ impl<'a> Parser<'a> {
         Ok(self.node(K::Induction, start, children))
     }
 
+    /// `=> for (x in xs) { ... }`: a loop or a `let` after an arrow stands in braces. The rest of
+    /// the file reads as if it did, so this is the only error.
+    fn bare_statement(&mut self) -> Option<PResult> {
+        if !matches!(self.word(), "for" | "while" | "let") {
+            return None;
+        }
+        let word = self.word().to_owned();
+        self.err(
+            "E_EXPRESSION",
+            format!("Expected a value or expression, found `{word}`."),
+            &format!("Put it in braces: `=> {{ {word} ... }}`."),
+        );
+        let start = self.start();
+        Some(
+            self.statement()
+                .map(|statement| self.node(K::Block, start, vec![statement])),
+        )
+    }
+
     fn match_expr(&mut self) -> PResult {
         let start = self.start();
         self.bump();
@@ -3581,8 +3601,18 @@ impl<'a> Parser<'a> {
                     let body_start = self.start();
                     let ret = self.statement()?;
                     arm.push(self.node(K::Block, body_start, vec![ret]));
+                } else if let Some(body) = self.bare_statement() {
+                    arm.push(body?);
                 } else {
                     arm.push(self.expr(0, true)?);
+                }
+                if self.at("=") || self.at_compound() {
+                    self.err(
+                        "E_EXPECTED",
+                        format!("Expected a comma, found `{}`.", self.word()),
+                        "Separate match arms with commas.",
+                    );
+                    return Err(());
                 }
                 Ok(self.node(K::MatchArm, arm_start, arm))
             })();

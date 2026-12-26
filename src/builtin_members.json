@@ -415,6 +415,7 @@
   ["unwrapOrElse","unwrapOrElse[T : Copy](fallback : () -> T) : T","The value, or what `fallback()` returns for None. It runs only for None."]
 ],
 "Reader": [
+  ["nextLine","nextLine() : Option[String] or Error with Effects","The next line without its line ending, or None at the end of the file."],
   ["readLine","readLine() : String or Error with Effects","Reads one line and advances the file position."]
 ],
 "Set": [

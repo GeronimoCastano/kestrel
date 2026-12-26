@@ -26,6 +26,7 @@
 "std.encoding": ["base64Decode","base64DecodeBytes","base64Encode","crc32","hexDecode","hexDecodeBytes","hexEncode","hmacSha256","percentDecode","percentEncode","sameSecret","sha256","uuidV4","uuidV7"],
 "std.term": ["blue","bold","cyan","dim","green","log","magenta","progressBar","red","underline","yellow"],
 "std.json": ["Codable","Json","JsonSchema","parse","pretty","stringify"],
+"std.io": ["eprint","flush","input","nextLine","write"],
 "std.path": ["extension","fileName","isAbsolute","join","parent","parts","stem","walk"],
 "std.datetime": ["DateTime","Zone","addDays","addSeconds","dayOfWeek","daysInMonth","format","formatDate","fromUnix","isLeapYear","localOffset","localZone","now","parse","toUnix","zone"],
 "std.args": ["Parsed","parse"],
@@ -48,6 +49,5 @@
 "std.crypto": ["KeySet","Passkey","PublicKey","SigningKey","checkPasskey","checkPassword","checkToken","decrypt","encrypt","hashPassword","keySet","newKey","newPasskey","passkeyChallenge","passkeyId","signToken","signingKey"],
 "std.mcp": ["Content","Server","Tool","content","resultForm","serve","tool"],
 "std.fs": ["appendBytes","appendFile","copy","createDirs","exists","isDir","listDir","readBytes","readFile","remove","rename","tempDir","writeBytes","writeFile"],
-"std.time": ["monotonic","now","sleep"],
-"std.io": ["eprint","flush","input","write"]
+"std.time": ["monotonic","now","sleep"]
 }

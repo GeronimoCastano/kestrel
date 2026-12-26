@@ -306,6 +306,23 @@ fn a_failed_import_is_the_only_error_about_its_names() {
 }
 
 #[test]
+fn a_syntax_error_in_an_imported_file_is_reported_there_alone() {
+    let project = Project::new(&[
+        (
+            "store.kes",
+            "public function load() : Int = 1 +\npublic function save() : Int = 2\n",
+        ),
+        (
+            "main.kes",
+            "import store.{load, save}\nimport store as kept\nprint(load() + save() + kept.load())\n",
+        ),
+    ]);
+    let errors = project.check("main.kes").render_diagnostics();
+    assert!(errors.contains("store.kes:"), "{errors}");
+    assert!(!errors.contains("main.kes:"), "{errors}");
+}
+
+#[test]
 fn package_visibility_is_limited_to_the_same_folder() {
     let project = Project::new(&[
         ("lib.kes", "package function shared() : Int = 1"),
