@@ -204,7 +204,7 @@ typedef struct {
     void *(*init)(void *);
     int (*options)(void *, int, const void *);
     void *(*connect)(void *, const char *, const char *, const char *, const char *, unsigned, const char *, unsigned long);
-    void (*close)(void *);
+    void (*hang_up)(void *);
     const char *(*error)(void *);
     unsigned (*code)(void *);
     int (*ping)(void *);
@@ -236,7 +236,7 @@ typedef struct {
 static KMysql k_mysql;
 #define K_MYSQL_SYMBOLS(X)                                                                                \
     X(start, mysql_server_init) X(init, mysql_init) X(options, mysql_options)                             \
-    X(connect, mysql_real_connect) X(close, mysql_close) X(error, mysql_error) X(code, mysql_errno)       \
+    X(connect, mysql_real_connect) X(hang_up, mysql_close) X(error, mysql_error) X(code, mysql_errno)       \
     X(ping, mysql_ping) X(info, mariadb_get_info) X(query, mysql_real_query) X(store, mysql_store_result) \
     X(next, mysql_next_result) X(field_count, mysql_field_count) X(affected, mysql_affected_rows)         \
     X(fields, mysql_num_fields) X(field, mysql_fetch_field) X(row, mysql_fetch_row)                       \
@@ -818,7 +818,7 @@ static void *k_mysql_connect(const KSqlPool *pool, KError *error) {
         bool about = verify && (strstr(message, "SSL") || strstr(message, "TLS") || strstr(message, "certificate"));
         k_sql_failf(error, "std.sql: cannot connect to MySQL: %s%s", message, about
             ? ". A server on another computer must have a certificate that this computer trusts. Give the path of your own with ?sslrootcert=FILE, or write ?sslmode=disable when only you can reach the network between them" : "");
-        m->close(link);
+        m->hang_up(link);
         link = NULL;
     }
     memset(text, 0, strlen(pool->target));
@@ -884,7 +884,7 @@ static void *k_sql_connect(const KSqlPool *pool, KError *error) {
 }
 
 static void k_sql_disconnect(const KSqlPool *pool, void *link) {
-    if (pool->engine == K_SQL_MYSQL) k_mysql.close(link);
+    if (pool->engine == K_SQL_MYSQL) k_mysql.hang_up(link);
     else if (pool->engine == K_SQL_POSTGRES) k_postgres.finish(link);
     else k_sqlite.close_file(link);
 }
