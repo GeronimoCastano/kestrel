@@ -1067,6 +1067,7 @@ type Build = (Program, PathBuf, std::ops::Range<usize>);
 
 /// Clang is the slow step, so test files build in parallel.
 fn build_all(builds: Vec<Build>, jobs: usize) -> Vec<(std::ops::Range<usize>, String)> {
+    let each = jobs / builds.len().max(1);
     let queue = Mutex::new(builds.into_iter().collect::<VecDeque<_>>());
     let failures = Mutex::new(vec![]);
     thread::scope(|scope| {
@@ -1076,7 +1077,7 @@ fn build_all(builds: Vec<Build>, jobs: usize) -> Vec<(std::ops::Range<usize>, St
                     let Some((program, binary, range)) = queue.lock().unwrap().pop_front() else {
                         break;
                     };
-                    if let Err(error) = native::build(&program, &binary) {
+                    if let Err(error) = native::build_in_parts(&program, &binary, each) {
                         failures.lock().unwrap().push((range, error));
                     }
                 }

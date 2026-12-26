@@ -400,6 +400,11 @@ static inline bool k_release(atomic_size_t *references) {
         || atomic_fetch_sub_explicit(references, 1, memory_order_acq_rel) == 1;
 }
 
+/* What releases or copies a value of several fields. Copied into each use, it makes a large program a third
+   larger and slower to build, so the build of such a program defines this as `noinline`. */
+#ifndef K_OUTLINE
+#define K_OUTLINE
+#endif
 typedef struct { atomic_size_t references; size_t length, capacity; char bytes[]; } KStringOwner;
 typedef struct { const char *data; size_t length; KStringOwner *owner; } KString;
 static const KString k_empty = { "", 0, NULL };
@@ -418,8 +423,11 @@ static KString k_string_copy(KString s) {
         k_fatal("String reference count overflow");
     return s;
 }
+static K_OUTLINE void k_string_release(KStringOwner *owner) {
+    if (k_release(&owner->references)) free(owner);
+}
 static void k_string_drop(KString *s) {
-    if (s->owner && k_release(&s->owner->references)) free(s->owner);
+    if (s->owner) k_string_release(s->owner);
     *s = k_empty;
 }
 static KString k_string_take(KString *s) {
@@ -869,7 +877,7 @@ static void k_error_drop_task(void *value, KDropStack *stack) {
         if (error.owner->destroy) error.owner->destroy(error.payload, stack);
     }
 }
-static void k_error_drop(KError *error) { k_drop_run(error, k_error_drop_task); }
+static void k_error_drop(KError *error) { if (error->owner) k_drop_run(error, k_error_drop_task); }
 static __attribute__((unused)) KError k_error_context(KError original, KString message) {
     KError result = k_error_allocate(original.type, 0, NULL);
     result.payload = original.payload;

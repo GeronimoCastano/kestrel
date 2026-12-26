@@ -15,7 +15,7 @@ use crate::{
     syntax::{Node, SyntaxKind as K},
     types::{Passing, Type, copies},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Captures of `this` use this id, since `this` has no binding.
 const THIS: usize = usize::MAX;
@@ -341,6 +341,12 @@ struct Task {
     exclusive: bool,
     span: Span,
 }
+
+/// The bindings that borrow from a binding, and from a parameter by its frame and name.
+type Borrowers<'a> = (
+    HashMap<usize, Vec<usize>>,
+    HashMap<(usize, &'a str), Vec<usize>>,
+);
 
 struct CallBorrow {
     events: std::ops::Range<usize>,
@@ -4697,12 +4703,63 @@ impl Pass<'_> {
         })
     }
 
+    fn borrowers(&self) -> Borrowers<'_> {
+        let mut of_binding: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut of_parameter: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
+        for (id, binding) in self.bindings.iter().enumerate() {
+            if let Origin::Part(place) = &binding.origin {
+                if let Root::Binding(owner) = self.canonical(place).root {
+                    of_binding.entry(owner).or_default().push(id);
+                }
+                continue;
+            }
+            for loan in &binding.loans {
+                match loan {
+                    Loan::Local(owner) | Loan::Step(owner) => {
+                        of_binding.entry(*owner).or_default().push(id);
+                    }
+                    Loan::Param(name) | Loan::Captures(name) => of_parameter
+                        .entry((binding.frame, name))
+                        .or_default()
+                        .push(id),
+                    _ => {}
+                }
+            }
+        }
+        (of_binding, of_parameter)
+    }
+
     /// Reports owners that move or change while a borrow of them is still used.
     fn borrow_conflicts(&mut self) {
         if self.exhausted {
             return;
         }
         let events = std::mem::take(&mut self.events);
+        // A large file has thousands of events and of bindings, so each event looks only at the
+        // calls around it and at what borrows from its owner.
+        let mut calls_around = vec![vec![]; events.len()];
+        for (index, borrow) in self.call_borrows.iter().enumerate() {
+            for around in &mut calls_around[borrow.events.clone()] {
+                around.push(index);
+            }
+        }
+        let (of_binding, of_parameter) = self.borrowers();
+        let borrowers: Vec<BTreeSet<usize>> = events
+            .iter()
+            .map(|event| {
+                let owner = &self.bindings[event.owner];
+                let by_name = matches!(owner.origin, Origin::Param)
+                    .then(|| of_parameter.get(&(owner.frame, owner.name.as_str())))
+                    .flatten();
+                let by_id = of_binding.get(&event.owner);
+                by_id
+                    .into_iter()
+                    .chain(by_name)
+                    .flatten()
+                    .copied()
+                    .collect()
+            })
+            .collect();
         for (event_index, event) in events.into_iter().enumerate() {
             let Event {
                 owner,
@@ -4714,15 +4771,14 @@ impl Pass<'_> {
                 frame,
                 branches,
             } = event;
-            if !self.charge(self.call_borrows.len(), span) {
+            if !self.charge(calls_around[event_index].len(), span) {
                 return;
             }
-            let conflicts = self
-                .call_borrows
+            let conflicts = calls_around[event_index]
                 .iter()
+                .map(|index| &self.call_borrows[*index])
                 .find(|borrow| {
-                    borrow.events.contains(&event_index)
-                        && !borrow.own_events.contains(&event_index)
+                    !borrow.own_events.contains(&event_index)
                         && !borrow.capture_events.contains(&event_index)
                         && (!borrow.receiver || what != "changed")
                         && !borrow.place.as_ref().is_some_and(|place| {
@@ -4748,7 +4804,7 @@ impl Pass<'_> {
                 let name = &self.bindings[owner].name;
                 self.error(span, "E_BORROW_CONFLICT", format!("`{name}` is {what} here, but foreign code may still call a function that reads it."), "Keep script storage unchanged after exporting a function, or pass a move lambda that owns its captures.");
             }
-            for id in 0..self.bindings.len() {
+            for &id in &borrowers[event_index] {
                 if !self.charge(1, span) {
                     return;
                 }

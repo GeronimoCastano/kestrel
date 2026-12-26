@@ -6,6 +6,9 @@ bumps the minor number.
 
 ## Unreleased
 
+- `kestrel run` and `kestrel test` compile a large program in parts, on all processors at once. A Kestrel UI app starts
+  in 4.0 s instead of 11.8 s. `kestrel build` still compiles such a program whole, for speed, in 9.5 s instead of 11.1 s.
+- A file with more than about 400 functions passes the ownership check. It stopped with `E_BORROW_LIMIT`.
 - `json.decode` with `snakeCase = true` reads a number that stands apart in a name, so the field `line1` takes `line_1`
   as well as `line1`.
 - `csv.decode` and `csv.encode` read and write rows as records of yours: `let sales : List[Sale] := csv.decode(text)?`.
