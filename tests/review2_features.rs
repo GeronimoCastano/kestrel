@@ -1238,7 +1238,7 @@ fn regex_skips_to_the_places_where_a_match_can_start() {
     let source = r##"
 import std.regex
 function starts(pattern : String, text : String) : List[Int] or Error =
-    regex.compile(pattern)?.findAll(text).map(m => m.start)
+    regex.compile(pattern)?.findAll(text).map(m => m.start).toList()
 print(starts("\n|.", "a\né")?)
 print(starts("é|x", "aéüx日é")?)
 print(starts("[^a-z]", "abé日c1")?)
