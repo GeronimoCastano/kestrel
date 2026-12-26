@@ -262,6 +262,25 @@ function readValue(mut r : JsonReader, depth : Int) : Json or Error {
 // Reads one JSON value; text after it, other than spaces, is an error.
 public function parse(text : String) : Json or Error = read(text, false)
 
+// The error of a part of a value, with the step that leads to the part:
+// "JSON at servers[1].port: expected Int, found a string."
+function placed(error : Error, step : String) : Error {
+    let message := error.message()
+    if message.startsWith("JSON at ") {
+        let rest := message.slice(8, message.length())
+        return Error("JSON at " + step + (if rest.startsWith("[") then "" else ".") + rest)
+    }
+    return Error(f"JSON at {step}: " + message.slice(6, message.length()))
+}
+
+// The compiler calls these where json.decode reads a field, an item or an entry of a map.
+function inField(error : Error, name : String) : Error = placed(error, name)
+
+function inItem(error : Error, index : Int) : Error = placed(error, f"[{index}]")
+
+function inEntry(error : Error, key : String) : Error =
+    placed(error, f"[{stringify(JString(key))}]")
+
 // What json.decode reads. An Int field takes a string too, so the digits reach it unchanged.
 function parseExact(text : String) : Json or Error = read(text, true)
 

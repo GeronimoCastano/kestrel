@@ -32,8 +32,8 @@ arguments, and an example whose output is the one Kestrel prints.
 | Module | What it holds | Page |
 |---|---|---|
 | `std.json` | JSON text to a `Json` value and back, following RFC 8259. | [documented](json.md) |
-| `std.csv` | Comma-separated text, following RFC 4180, to and from a frame. | [documented](csv.md) |
-| `std.toml` | TOML 1.0 configuration text to a `Toml` value. | [documented](toml.md) |
+| `std.csv` | Comma-separated text, following RFC 4180, to and from records of your own. | [documented](csv.md) |
+| `std.toml` | TOML 1.0 configuration text to a record of your own or a `Toml` value. | [documented](toml.md) |
 | `std.markdown` | Markdown text to a tree of blocks, and to safe HTML. | [documented](markdown.md) |
 | `std.regex` | Regular expressions: match, search, replace, capture. | [documented](regex.md) |
 | `std.encoding` | Base64, hex, percent escapes, CRC-32, SHA-256, HMAC-SHA256 and UUIDs. | [documented](encoding.md) |

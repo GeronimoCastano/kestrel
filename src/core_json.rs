@@ -153,6 +153,15 @@ impl Builder<'_, '_> {
         Ok(self.temporary(union.native, rhs, node))
     }
 
+    /// Returns the error of a part of a value, with the step that leads to that part in front of
+    /// it: a field's name, an item's index or a map's key.
+    fn json_failed_in(&mut self, error: Value, name: &str, step: Atom, node: &Node) -> Result<()> {
+        let native = if name == "inItem" { Ty::Int } else { Ty::String };
+        let step = self.temporary(native, Rhs::Copy(step), node);
+        let located = self.std_call("std.json", name, vec![error, step], node)?;
+        self.return_value(located, node)
+    }
+
     /// Splits a decode result into its error and success payloads, plus the test
     /// that says whether it failed.
     fn json_split(
@@ -290,13 +299,12 @@ impl Builder<'_, '_> {
 
     // ----- calls -----
 
-    /// `json.encode(value)` and `json.decode(text)`. The checked target type
+    /// `json.encode(value)`, `json.value(value)` and `json.decode(text)`. The checked target type
     /// decides which traversal the compiler writes.
     fn json_call(
         &mut self,
-        encode: bool,
+        kind: &str,
         mut values: Vec<Value>,
-        _result: Type,
         node: &Node,
     ) -> Result<Value> {
         let Some(target) = self.checked().json_targets.get(&node.span) else {
@@ -308,8 +316,8 @@ impl Builder<'_, '_> {
         };
         // In a generic function the target names its type parameters.
         let target = self.mono.apply(target);
-        if encode {
-            // json.encode(value, snakeCase)
+        if kind != "decode" {
+            // json.encode(value, snakeCase), and json.value with the same arguments
             let snake_case = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
             let Some(value) = values.pop() else {
                 return self.error(node, "E_NATIVE_JSON", "json.encode needs one argument.");
@@ -321,17 +329,28 @@ impl Builder<'_, '_> {
             let previous = std::mem::replace(&mut self.json_options, options);
             let json = self.json_encode(value, node);
             self.json_options = previous;
-            return self.json_static_call("stringify", json?, node);
+            return if kind == "value" {
+                json
+            } else {
+                self.json_static_call("stringify", json?, node)
+            };
         }
         // json.decode(text, ignoreUnknown, snakeCase)
         let snake_case = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
         let ignore_unknown = values.pop().map_or(Atom::Bool(false), |flag| flag.atom);
         let text = values.pop().unwrap_or_else(Value::unit);
-        let parsed = self.json_static_call("parseExact", text, node)?;
         let options = JsonOptions {
             ignore_unknown,
             snake_case,
         };
+        // A Json value needs no parsing.
+        if text.native != Ty::String {
+            let previous = std::mem::replace(&mut self.json_options, options);
+            let decoded = self.json_decode(&target, text, node);
+            self.json_options = previous;
+            return decoded;
+        }
+        let parsed = self.json_static_call("parseExact", text, node)?;
         self.json_read(parsed, &target, options, node)
     }
 
@@ -1247,7 +1266,8 @@ impl Builder<'_, '_> {
                         let (error, success, failed) =
                             builder.json_split(&child, &field_union, node)?;
                         let (_, failed_code) = builder.isolated(|builder| {
-                            builder.return_value(error, node)?;
+                            let step = names[index].clone();
+                            builder.json_failed_in(error, "inField", step, node)?;
                             Ok(Value::unit())
                         })?;
                         builder
@@ -1626,7 +1646,8 @@ impl Builder<'_, '_> {
                                     let (error, success, failed) =
                                         builder.json_split(&child, &field_union, node)?;
                                     let (_, failed_code) = builder.isolated(|builder| {
-                                        builder.return_value(error, node)?;
+                                        let step = Atom::Text(format!("{}[{position}]", case.name));
+                                        builder.json_failed_in(error, "inField", step, node)?;
                                         Ok(Value::unit())
                                     })?;
                                     builder
@@ -1786,7 +1807,8 @@ impl Builder<'_, '_> {
                     let (error, success, failed) =
                         builder.json_split(&child, &field_union, node)?;
                     let (_, failed_code) = builder.isolated(|builder| {
-                        builder.return_value(error, node)?;
+                        let step = Atom::Int(position as i64);
+                        builder.json_failed_in(error, "inItem", step, node)?;
                         Ok(Value::unit())
                     })?;
                     builder
@@ -1862,7 +1884,8 @@ impl Builder<'_, '_> {
                 let child = builder.json_decode(&source, item, node)?;
                 let (error, success, failed) = builder.json_split(&child, &field_union, node)?;
                 let (_, failed_code) = builder.isolated(|builder| {
-                    builder.return_value(error, node)?;
+                    let step = Atom::CollectionLength(Box::new(list.atom.clone()));
+                    builder.json_failed_in(error, "inItem", step, node)?;
                     Ok(Value::unit())
                 })?;
                 builder
@@ -1987,7 +2010,7 @@ impl Builder<'_, '_> {
                 let child = builder.json_decode(&source, json_value, node)?;
                 let (error, success, failed) = builder.json_split(&child, &field_union, node)?;
                 let (_, failed_code) = builder.isolated(|builder| {
-                    builder.return_value(error, node)?;
+                    builder.json_failed_in(error, "inEntry", key.atom.clone(), node)?;
                     Ok(Value::unit())
                 })?;
                 builder

@@ -10,6 +10,16 @@ print(toml.getString(doc, "name"))   // Some(kestrel)
 print(toml.getInt(doc, "port"))      // Some(8080)
 ```
 
+Or straight into a record of your own:
+
+```kestrel
+record Server(host : String, port : Int = 8080)
+record Config(name : String, server : Server, tags : List[String] = [])
+
+let config : Config := toml.decode("name = \"kestrel\"\n[server]\nhost = \"localhost\"\n")?
+print(config.server.port)            // 8080
+```
+
 ## The Toml type
 
 | Case | Holds |
@@ -31,6 +41,30 @@ Reads a TOML document.
 | Argument | Meaning |
 |---|---|
 | `text : String` | The document. |
+
+### `decode(text : String, ignoreUnknown : Bool = false, snakeCase : Bool = false) : T or Error`
+
+Reads a document as the type that the annotation names. A key that is missing gives a field its
+default, or `None` for an `Option`.
+
+| Argument | Meaning |
+|---|---|
+| `text : String` | The document. |
+| `ignoreUnknown : Bool` | `true` skips keys that no field has. Otherwise such a key is an error, which catches a misspelled setting. |
+| `snakeCase : Bool` | `true` reads the field `maxSize` from `max_size`. |
+
+```kestrel
+import std.fs
+
+let config : Config := toml.decode(fs.readFile("app.toml")?)?
+```
+
+A table becomes a record or a `Map`, and a date or a time goes into a `String`. The types are those
+that [have a JSON form](json.md#the-json-form-of-each-type). An error says where the value stands:
+
+```text
+TOML at server.port: "no" is not an in-range Int.
+```
 
 ### `getString(doc : Toml, path : String) : Option[String]`
 

@@ -4,8 +4,16 @@
 //     let table := csv.parseRecords(text)?        // one Map per row, keyed by the header
 //     fs.writeFile("out.csv", csv.write(rows))?
 //
+// Or straight to and from your own records:
+//
+//     record Order(day : String, units : Int, price : double)
+//     let orders : List[Order] := csv.decode(fs.readFile("orders.csv")?)?
+//     fs.writeFile("orders.csv", csv.encode(orders))?
+//
 // A field in double quotes may hold the delimiter, line breaks and `""` for a quote. Lines end
 // with LF or CRLF. kesdas's readCsv builds typed DataFrame columns; this module gives Strings.
+
+import std.json
 
 // The rows of `text`, each a List of fields. A trailing line break does not add an empty row.
 public function parse(text : String, delimiter : String = ",") : List[List[String]] or Error {
@@ -16,7 +24,8 @@ public function parse(text : String, delimiter : String = ",") : List[List[Strin
     let rows : Array[List[String]] = Array.empty()
     let mut fields : Array[String] = Array.empty()
     let n := text.byteLength()
-    let mut at := 0
+    // Spreadsheets put a byte-order mark in front, which is no part of the first field.
+    let mut at := if text.startsWith("\u{FEFF}") then 3 else 0
     let mut line := 1
     let mut fieldStart := true
     while at < n {
@@ -26,6 +35,7 @@ public function parse(text : String, delimiter : String = ",") : List[List[Strin
             at += 1
             let mut start := at
             let mut closed := false
+            let opened := line
             while at < n {
                 let c := text.byteAt(at)
                 if c == 34 {
@@ -47,7 +57,7 @@ public function parse(text : String, delimiter : String = ",") : List[List[Strin
                 }
             }
             if !closed {
-                return Error(f"CSV: a quoted field that starts on line {line} is never closed")
+                return Error(f"CSV: a quoted field that starts on line {opened} is never closed")
             }
             fields.append(pieces.join(""))
             if at < n {
@@ -97,7 +107,12 @@ public function parse(text : String, delimiter : String = ",") : List[List[Strin
     return rows.toList()
 }
 
+// Whether a row is an empty line. A file with one column may hold empty fields.
+function blank(row : List[String], header : List[String]) : Bool =
+    header.length() > 1 && row.length() == 1 && row[0] == ""
+
 // Rows as Maps from the header's names to the fields. Every row needs as many fields as the header.
+// Empty lines are left out.
 public function parseRecords(
     text : String,
     delimiter : String = ",",
@@ -108,6 +123,9 @@ public function parseRecords(
     let mut number := 1
     for (row in rows.drop(1)) {
         number += 1
+        if blank(row, header) {
+            continue
+        }
         if row.length() != header.length() {
             return Error(
                 f"CSV: row {number} has {row.length()} fields, but the header has {header.length()}",
@@ -133,3 +151,232 @@ function quoteField(field : String, delimiter : String) : String {
 // CSV text for `rows`, quoting only the fields that need it, with LF after each row.
 public function write(rows : List[List[String]], delimiter : String = ",") : String =
     rows.map(row => row.map(field => quoteField(field, delimiter)).join(delimiter) + "\n").join("")
+
+// How one part of a row reads its cell. `kind` is what the text means: "integer", "number",
+// "boolean", "string", or "json" for a value with parts of its own.
+record Column(name : String, kind : String, optional : Bool, required : Bool)
+
+// The cells of a row by name for a record, and by position for a tuple.
+record Shape(columns : List[Column], named : Bool)
+
+function member(value : Json, name : String) : Json {
+    if let JObject(items) := value {
+        for ((key, item) in items) {
+            if key == name {
+                return item
+            }
+        }
+    }
+    return JNull
+}
+
+// "integer" for `{"type": "integer"}`, and "" for a schema without one type.
+function typeOf(schema : Json) : String =
+    match member(schema, "type") { JString(name) => name, _ => "" }
+
+function items(value : Json) : List[Json] = match value { JArray(all) => all, _ => [] }
+
+function column(name : String, schema : Json, required : Bool) : Column {
+    // An Option is any of two forms, its item and null.
+    let forms := items(member(schema, "anyOf"))
+    let optional := forms.length() == 2 && typeOf(forms[1]) == "null"
+    let kind := typeOf(if optional then forms[0] else schema)
+    let simple := ["integer", "number", "boolean", "string"].contains(kind)
+    return Column(name, if simple then kind else "json", optional, required)
+}
+
+// The shape of a row from the JSON Schema of its type, or None for a type that is neither a
+// record nor a tuple.
+function shapeOf(schema : String) : Option[Shape] or Error {
+    let whole := json.parse(schema)?
+    if let JObject(fields) := member(whole, "properties") {
+        let required := items(member(whole, "required"))
+        return Some(
+            Shape(
+                [column(name, field, required.contains(JString(name))) for (name, field) in fields],
+                true,
+            ),
+        )
+    }
+    let parts := items(member(whole, "prefixItems"))
+    if parts.isEmpty() {
+        return None
+    }
+    return Some(Shape([column(f"{i + 1}", part, true) for (i, part) in parts.enumerate()], false))
+}
+
+// What a cell holds, or None for an empty one that is no String.
+function cellValue(cell : String, column : Column) : Option[Json] or Error {
+    if column.kind == "string" {
+        return if cell == "" && column.optional then None else Some(JString(cell))
+    }
+    let text := cell.trim()
+    if text == "" {
+        return None
+    }
+    match column.kind {
+        "integer" => match parseInt(text) {
+            Error(_) => return Error(f"\"{cell}\" is not a whole number"),
+            value => return Some(json.value(value)),
+        },
+        "number" => match text.lower() {
+            "nan" => return Some(JNumber(0.0 / 0.0)),
+            "inf" => return Some(JNumber(1.0 / 0.0)),
+            "-inf" => return Some(JNumber(-1.0 / 0.0)),
+            _ => match parseDouble(text) {
+                Error(_) => return Error(f"\"{cell}\" is not a number"),
+                value => return Some(JNumber(value)),
+            },
+        },
+        "boolean" => match text.lower() {
+            "true" => return Some(JBool(true)),
+            "false" => return Some(JBool(false)),
+            _ => return Error(f"\"{cell}\" is not true or false"),
+        },
+        // A list, a record or a case with values is JSON in its cell. A case without is its name.
+        _ => match json.parse(text) {
+            Error(_) => return Some(JString(cell)),
+            value => return Some(value),
+        },
+    }
+}
+
+// The error of json.decode in the words of a table.
+function inRow(error : Error, row : Int) : Error {
+    let message := error.message()
+    if message.startsWith("JSON at ") {
+        return Error(f"CSV: row {row}, column " + message.slice(8, message.length()))
+    }
+    return Error(f"CSV: row {row}: " + message.slice(6, message.length()))
+}
+
+// Which column of the shape each cell of a row belongs to.
+function matchHeader(
+    shape : Shape,
+    header : List[String],
+    ignoreUnknown : Bool,
+) : List[Option[Column]] or Error {
+    let found : List[Option[Column]] := [shape.columns.find(c => c.name == name) for name in header]
+    for ((name, column) in header.zip(found)) {
+        if column.isNone() && !ignoreUnknown {
+            return Error(f"CSV: no field has the name of the column \"{name}\"")
+        }
+        if column.isSome() && header.count(other => other == name) > 1 {
+            return Error(f"CSV: the column \"{name}\" is there twice")
+        }
+    }
+    for (column in shape.columns) {
+        if column.required && !header.contains(column.name) {
+            return Error(f"CSV: the column \"{column.name}\" is missing")
+        }
+    }
+    return found
+}
+
+// The rows as values of `T`. A record takes the first row as the names of its fields, in any
+// order. A tuple takes each row by position, for a file without a header.
+//
+// An empty cell is None for an Option, the default for a field that has one, and "" for a String.
+// `ignoreUnknown` skips columns that no field has. `snakeCase` reads `unitPrice` from `unit_price`.
+public function decode[T : json.Codable](
+    text : String,
+    delimiter : String = ",",
+    ignoreUnknown : Bool = false,
+    snakeCase : Bool = false,
+) : List[T] or Error {
+    let schema : JsonSchema[T] := json.schema(snakeCase = snakeCase)
+    let shape := match shapeOf(schema.text)? {
+        Some(shape) => shape,
+        None => return Error("CSV: a row becomes a record or a tuple, and this type is neither"),
+    }
+    let rows := parse(text, delimiter)?
+    if rows.isEmpty() {
+        return []
+    }
+    let columns :=
+        if shape.named then matchHeader(shape, rows[0], ignoreUnknown)?
+        else [Some(column) for column in shape.columns]
+    let mut result : List[T] = []
+    let mut number := 0
+    for (row in rows) {
+        number += 1
+        if number == 1 && shape.named || row == [""] && columns.length() > 1 {
+            continue
+        }
+        if row.length() != columns.length() {
+            return Error(
+                f"CSV: row {number} has {row.length()} fields, and {columns.length()} are expected",
+            )
+        }
+        let fields : Array[(String, Json)] = Array.empty()
+        for ((cell, place) in row.zip(columns)) {
+            if let Some(column) := place {
+                let value := match cellValue(cell, column) {
+                    Error(e) =>
+                        return Error(f"CSV: row {number}, column {column.name}: {e.message()}"),
+                    value => value,
+                }
+                if value.isNone() && column.required && !column.optional {
+                    return Error(f"CSV: row {number}, column {column.name}: the cell is empty")
+                }
+                // A record gives a field that is not there its default.
+                if value.isSome() || !shape.named {
+                    fields.append((column.name, value.unwrapOr(JNull)))
+                }
+            }
+        }
+        let whole :=
+            if shape.named then JObject(fields.toList())
+            else JArray([value for (_, value) in fields])
+        let read : T or Error := json.decode(whole, snakeCase = snakeCase)
+        match read {
+            Error(e) => return inRow(e, number),
+            value => {
+                result = result + [value]
+            },
+        }
+    }
+    return result
+}
+
+// The text of a cell that `cellValue` reads back.
+function cellText(value : Json, column : Column) : String = match value {
+    JNull => "",
+    // JSON has no form for these, and a table does.
+    JNumber(x) if !x.isFinite() => f"{x}",
+    // A word that would read as JSON keeps its quotes where JSON may stand.
+    JString(text) =>
+        if column.kind != "json" then text
+        else match json.parse(text) { Error(_) => text, _ => json.stringify(value) },
+    _ => json.stringify(value),
+}
+
+// CSV text for `rows`, which `decode` reads back. Records get a first row with the names of their
+// fields, and tuples get none. A list or a record inside a row is written as JSON in its cell.
+public function encode[T : json.Codable](
+    rows : List[T],
+    delimiter : String = ",",
+    snakeCase : Bool = false,
+) : String {
+    let schema : JsonSchema[T] := json.schema(snakeCase = snakeCase)
+    let shape := match shapeOf(schema.text) { Some(shape) => shape, _ => Shape([], false) }
+    let lines : Array[List[String]] = Array.empty()
+    if shape.named {
+        lines.append([column.name for column in shape.columns])
+    }
+    for (row in rows) {
+        let whole := json.value(row, snakeCase = snakeCase)
+        if shape.columns.isEmpty() {
+            lines.append([json.stringify(whole)])
+            continue
+        }
+        let values :=
+            match whole {
+                JObject(fields) => [value for (_, value) in fields],
+                JArray(parts) => parts,
+                _ => [],
+            }
+        lines.append([cellText(value, column) for (value, column) in values.zip(shape.columns)])
+    }
+    return write(lines.toList(), delimiter)
+}

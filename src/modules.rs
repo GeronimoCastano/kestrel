@@ -2084,7 +2084,7 @@ fn bind_namespace(
             crate::checker::args_builtin_type,
         ),
         "std.json" => (
-            &["encode", "decode", "schema"],
+            &["encode", "decode", "value", "schema"],
             crate::checker::json_builtin_type,
         ),
         _ => (&[], crate::checker::json_builtin_type),

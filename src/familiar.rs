@@ -409,7 +409,7 @@ pub(crate) fn export<'a>(
 ) -> Option<(String, Option<&'a str>)> {
     // The compiler writes these from a type, so a program calls them through the module.
     let (short, written): (_, &[&str]) = match module {
-        "std.json" => ("json", &["decode", "encode", "schema"]),
+        "std.json" => ("json", &["decode", "encode", "schema", "value"]),
         "std.args" => ("args", &["decode", "help", "read"]),
         _ => ("", &[]),
     };
@@ -417,7 +417,15 @@ pub(crate) fn export<'a>(
     if written.contains(&name) {
         return Some((through(name), None));
     }
-    if let Some(near) = misspelled(name, known) {
+    let known: Vec<_> = known.collect();
+    // `fs.readText` arrives with the short name of the module.
+    let word = match (module.rsplit('.').next(), name) {
+        (Some("fs"), "readText" | "readString" | "readAll" | "read") => "readFile",
+        (Some("fs"), "writeText" | "writeString" | "write") => "writeFile",
+        _ => name,
+    };
+    let word = known.iter().find(|other| **other == word).copied();
+    if let Some(near) = word.or_else(|| misspelled(name, known.into_iter())) {
         return Some((format!("Did you mean `{near}`?"), Some(near)));
     }
     if let Some(near) = misspelled(name, written.iter().copied()) {

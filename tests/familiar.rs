@@ -159,3 +159,18 @@ fn one_mistake_gives_one_error() {
         assert_eq!(errors(source).len(), 1, "{source}\n{:#?}", errors(source));
     }
 }
+
+#[test]
+fn a_loop_over_a_cursor_names_the_collection() {
+    hints(&[
+        (
+            "let m := Map(\"a\" => 1)\nfor ((k, v) in m.items()) { print(k, v) }\n",
+            "a loop walks `m` itself",
+        ),
+        (
+            "let xs := [1, 2]\nprint(xs.items().map(x => x + 1).toList())\n",
+            "call `map` on the collection itself",
+        ),
+        ("import std.fs\nprint(fs.readText(\"a\")?)\n", "`readFile`"),
+    ]);
+}

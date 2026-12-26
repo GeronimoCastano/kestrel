@@ -259,6 +259,18 @@
       "documentation": ""
     },
     {
+      "name": "decode",
+      "signature": "std.toml.decode[T : json.Codable](text : String, ignoreUnknown : Bool = false, snakeCase : Bool = false) : T or Error",
+      "parameters": [
+        "text : String",
+        "ignoreUnknown : Bool = false",
+        "snakeCase : Bool = false"
+      ],
+      "module": "std.toml",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "Toml",
       "type": true,
       "module": "std.toml",
@@ -295,6 +307,31 @@
       "parameters": [
         "rows : List[List[String]]",
         "delimiter : String = \",\""
+      ],
+      "module": "std.csv",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "decode",
+      "signature": "std.csv.decode[T : json.Codable](text : String, delimiter : String = \",\", ignoreUnknown : Bool = false, snakeCase : Bool = false) : List[T] or Error",
+      "parameters": [
+        "text : String",
+        "delimiter : String = \",\"",
+        "ignoreUnknown : Bool = false",
+        "snakeCase : Bool = false"
+      ],
+      "module": "std.csv",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "encode",
+      "signature": "std.csv.encode[T : json.Codable](rows : List[T], delimiter : String = \",\", snakeCase : Bool = false) : String",
+      "parameters": [
+        "rows : List[T]",
+        "delimiter : String = \",\"",
+        "snakeCase : Bool = false"
       ],
       "module": "std.csv",
       "gated": true,
@@ -18732,6 +18769,7 @@
       "path": "std.toml",
       "names": [
         "Toml",
+        "decode",
         "getBool",
         "getFloat",
         "getInt",
@@ -18742,6 +18780,8 @@
     {
       "path": "std.csv",
       "names": [
+        "decode",
+        "encode",
         "parse",
         "parseRecords",
         "write"

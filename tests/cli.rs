@@ -719,3 +719,19 @@ fn completions_reject_an_unknown_shell() {
             .contains("Use bash, zsh or fish")
     );
 }
+
+#[test]
+fn run_says_where_the_arguments_of_the_program_go() {
+    for extra in ["data.csv", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .args(["run", "main.kes", extra])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let message = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            message.contains(&format!("kestrel run main.kes -- {extra}")),
+            "{message}"
+        );
+    }
+}

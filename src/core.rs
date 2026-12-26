@@ -14590,8 +14590,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     node,
                 ));
             }
-            if name == "std.json.encode" || name == "std.json.decode" {
-                return self.json_call(name == "std.json.encode", values, result_type, node);
+            if let Some(kind @ ("encode" | "decode" | "value")) = name.strip_prefix("std.json.") {
+                return self.json_call(kind, values, node);
             }
             if name == "std.json.schema" {
                 let snake_case = values.into_iter().next().map(|flag| flag.atom);

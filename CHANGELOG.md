@@ -6,6 +6,15 @@ bumps the minor number.
 
 ## Unreleased
 
+- `csv.decode` and `csv.encode` read and write rows as records of yours: `let sales : List[Sale] := csv.decode(text)?`.
+  A tuple reads a file without a header. An error names the row and the column.
+- `toml.decode` reads a configuration file into a record: `let config : Config := toml.decode(text)?`.
+- `json.decode` also takes a `Json` value, such as a field that you kept for later, and `json.value(x)` gives the
+  `Json` of a value. An error inside a larger value says where: `JSON at servers[1].port: "no" is not an in-range Int.`
+- Fixed `std.csv`: the byte-order mark of a spreadsheet hid the first column, `parseRecords` refused a file with an
+  empty line, and the error for an unclosed quote named the wrong line.
+- Clearer messages for a loop over `m.items()`, for a call that needs the type of its result, for a wrong argument of a
+  function with several versions, and for `kestrel run FILE` with the program's own arguments.
 - A failed `assertTrue` or `assertFalse` shows the values: both sides of `assertTrue(n < limit)`, and `words` and `x`
   for `assertTrue(words.contains(x))`. Before, it said only that the condition was false.
 - `image.writeJpeg(photo, "small.jpg", quality = 75)` and `image.encodeJpeg(photo)` in `std.image` write JPEG files.

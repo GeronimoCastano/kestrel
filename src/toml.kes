@@ -3,10 +3,17 @@
 //     let config := toml.parse(fs.readFile("kestrel.toml")?)?
 //     let port := toml.getInt(config, "server.port").unwrapOr(8080)
 //
+// Or straight into a record of yours:
+//
+//     record Server(host : String, port : Int = 8080)
+//     record Config(name : String, server : Server)
+//     let config : Config := toml.decode(fs.readFile("app.toml")?)?
+//
 // Tables keep their keys in the order the text gives them. Dates and times stay as their
 // text in TDateTime, so std.datetime can read them.
 
 import std.datetime
+import std.json
 
 public enum Toml {
     TString(String)
@@ -788,3 +795,36 @@ public function getFloat(doc : Toml, path : String) : Option[double] =
 
 public function getBool(doc : Toml, path : String) : Option[Bool] =
     match find(doc, path.split("."), 3) { Some(text) => Some(text == "true"), None => None }
+
+// The same value as Json. A date or a time is its text.
+function plain(value : Toml) : Json or Error = match value {
+    TString(text) => JString(text),
+    TInt(n) => json.value(n),
+    TFloat(x) => {
+        if !x.isFinite() {
+            return Error(f"TOML: {x} fits no field")
+        }
+        JNumber(x)
+    },
+    TBool(flag) => JBool(flag),
+    TDateTime(text) => JString(text),
+    TArray(items) => JArray([plain(item)? for item in items]),
+    TTable(entries) => JObject([(name, plain(item)?) for (name, item) in entries]),
+}
+
+// Reads a document as a value of `T`, as json.decode does: a key that is missing gives the
+// default of its field, or None for an Option. `ignoreUnknown` skips keys that no field has.
+// `snakeCase` reads the field `maxSize` from `max_size`.
+public function decode[T : json.Codable](
+    text : String,
+    ignoreUnknown : Bool = false,
+    snakeCase : Bool = false,
+) : T or Error {
+    let read : T or Error :=
+        json.decode(plain(parse(text)?)?, ignoreUnknown = ignoreUnknown, snakeCase = snakeCase)
+    match read {
+        // "JSON at server.port: expected Int, found a string." is about TOML here.
+        Error(e) => return Error("TOML" + e.message().slice(4, e.message().length())),
+        value => return value,
+    }
+}

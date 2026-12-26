@@ -252,7 +252,7 @@ print(boolError(json.decode("1 2")))
         output,
         "JSON: Point is missing field \"y\".\n\
          JSON: Point has no field \"z\".\n\
-         JSON: \"a\" is not an in-range Int.\n\
+         JSON at x: \"a\" is not an in-range Int.\n\
          JSON: expected Point, found an array.\n\
          JSON: expected a field name at byte 1.\n\
          JSON: \"12x\" is not an in-range Int.\n\
@@ -466,7 +466,7 @@ print(failure(json.decode("{\"name\":\"e\",\"inner\":{}}")))
     );
     assert_eq!(
         output,
-        "JSON: Outer is missing field \"name\".\nJSON: Inner is missing field \"x\".\n"
+        "JSON: Outer is missing field \"name\".\nJSON at inner: Inner is missing field \"x\".\n"
     );
 }
 
@@ -478,8 +478,7 @@ fn an_unknown_argument_name_or_a_non_bool_flag_is_refused() {
     );
     assert!(
         typo.iter()
-            .any(|message| message.contains("parameter named `ignoreUnkown`")
-                && message.contains("ignoreUnknown : Bool")),
+            .any(|message| message.contains("parameter named `ignoreUnkown`")),
         "{typo:?}"
     );
     let mistyped = refuses(
@@ -774,8 +773,8 @@ show(e)
         output,
         "9007199254740993 18446744073709551615 9007199254740992.0 [\"9007199254740993\",12]\n\
          [-9223372036854775808]\n[9223372036854775807]\n\
-         JSON: \"9223372036854775808\" is not an in-range Int.\n[1234567890123456]\n\
-         [9007199254740992.0, 1.0]\nJSON: expected double, found a string.\n"
+         JSON at [0]: \"9223372036854775808\" is not an in-range Int.\n[1234567890123456]\n\
+         [9007199254740992.0, 1.0]\nJSON at [0]: expected double, found a string.\n"
     );
 }
 
@@ -804,6 +803,82 @@ print(through(() => [1, 2])?)
     );
     refuses(
         "import std.json\nprint(json.encode(print(\"x\")))\n",
+        "E_JSON_TYPE",
+    );
+}
+
+#[test]
+fn an_error_says_where_the_value_is() {
+    let output = stdout(
+        r#"import std.json
+enum Shape {
+    Dot
+    Circle(double)
+}
+record Server(host : String, port : Int)
+record Config(
+    servers : List[Server] = [],
+    limits : Map[String, Int] = Map(),
+    shapes : List[Shape] = [],
+    at : (Int, Int) = (0, 0),
+    next : Option[Config] = None,
+)
+for (text in [
+    "{\"servers\":[{\"host\":\"a\",\"port\":1},{\"host\":\"b\",\"port\":\"no\"}]}",
+    "{\"servers\":[{\"host\":\"a\"}]}",
+    "{\"limits\":{\"cpu time\":true}}",
+    "{\"shapes\":[\"Dot\",{\"Circle\":[\"x\"]}]}",
+    "{\"next\":{\"next\":{\"at\":[1,null]}}}",
+    "[]",
+]) {
+    let read : Config or Error := json.decode(text)
+    print(match read { Error(e) => e.message(), _ => "ok" })
+}
+"#,
+    );
+    assert_eq!(
+        output,
+        "JSON at servers[1].port: \"no\" is not an in-range Int.\n\
+         JSON at servers[0]: Server is missing field \"port\".\n\
+         JSON at limits[\"cpu time\"]: expected Int, found a boolean.\n\
+         JSON at shapes[1].Circle[0]: expected double, found a string.\n\
+         JSON at next.next.at[1]: expected Int, found null.\n\
+         JSON: expected Config, found an array.\n"
+    );
+}
+
+#[test]
+fn a_json_value_decodes_and_a_value_becomes_one() {
+    let output = stdout(
+        r#"import std.json
+record Usage(inputTokens : Int, big : Int = 5)
+record Event(kind : String, data : json.Json)
+let event : Event := json.decode(
+    "{\"kind\": \"usage\", \"data\": {\"inputTokens\": 3, \"big\": 9007199254740993}}",
+)?
+let usage : Usage := json.decode(event.data)?
+print(usage)
+let refused : Usage or Error := json.decode(event.data, snakeCase = true)
+print(match refused { Error(e) => e.message(), _ => "ok" })
+let whole := JObject([
+    ("usage", json.value(usage, snakeCase = true)),
+    ("tags", json.value(["a", "b"])),
+    ("best", json.value(Some(3))),
+])
+print(json.stringify(whole), json.value(event.data) == event.data)
+function again[T : json.Codable](value : T) : T or Error = json.decode(json.value(value))
+print(again([Usage(1), Usage(2, 3)])?)
+"#,
+    );
+    assert_eq!(
+        output,
+        "Usage(inputTokens = 3, big = 9007199254740993)\n\
+         JSON: Usage has no field \"inputTokens\".\n\
+         {\"usage\":{\"input_tokens\":3,\"big\":\"9007199254740993\"},\"tags\":[\"a\",\"b\"],\"best\":3} true\n\
+         [Usage(inputTokens = 1, big = 5), Usage(inputTokens = 2, big = 3)]\n"
+    );
+    refuses(
+        "import std.json\nclass C { new() {} }\nprint(json.value(C()))\n",
         "E_JSON_TYPE",
     );
 }

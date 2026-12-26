@@ -1482,6 +1482,15 @@ const SCHEMA: &str = "std.json.JsonSchema";
 /// The type of one `json` builtin, with the JSON type as the parameter `T`. An import of
 /// `std.json` offers these under its alias, so completion and hover list them.
 pub(crate) fn json_builtin_type(name: &str) -> Type {
+    // `decode` reads JSON text, or a Json that is there already.
+    if name == "decode" {
+        let read = |source| json_builtin_function(name, source);
+        return Type::Overloaded(vec![read("String"), read("std.json.Json")]);
+    }
+    Type::Function(json_builtin_function(name, "String"))
+}
+
+fn json_builtin_function(name: &str, source: &str) -> FunctionType {
     let parameter = |name: &str, ty: Type| Parameter {
         name: Some(name.into()),
         ty,
@@ -1501,15 +1510,23 @@ pub(crate) fn json_builtin_type(name: &str) -> Type {
         )
     } else {
         let value = Type::Parameter("T".into());
-        if name == "encode" {
+        if name == "encode" || name == "value" {
+            let result = if name == "encode" {
+                "String"
+            } else {
+                "std.json.Json"
+            };
             (
                 vec![parameter("value", value), option("snakeCase")],
-                Type::named("String"),
+                Type::named(result),
             )
         } else {
             (
                 vec![
-                    parameter("text", Type::named("String")),
+                    parameter(
+                        if source == "String" { "text" } else { "value" },
+                        Type::named(source),
+                    ),
                     option("ignoreUnknown"),
                     option("snakeCase"),
                 ],
@@ -1524,7 +1541,7 @@ pub(crate) fn json_builtin_type(name: &str) -> Type {
         };
     function.parameters = parameters;
     function.callable = Some(Callable::Builtin(format!("std.json.{name}")));
-    Type::Function(function)
+    function
 }
 
 /// A `json.encode`, `json.decode` or `json.schema` call, checked once the file's inference settles.
@@ -3222,6 +3239,44 @@ impl<'a> Checker<'a> {
                 self.implements(&found, requirement, &mut BTreeSet::new())
             }
             content => self.constrain_argument(content, &found, obligations),
+        }
+    }
+
+    /// The only one of several functions whose first parameter takes the first argument.
+    fn meant_overload(
+        &mut self,
+        functions: &[FunctionType],
+        arguments: &[(Option<String>, Type, &Node, bool)],
+    ) -> Option<FunctionType> {
+        if let [function] = functions {
+            return Some(function.clone());
+        }
+        let (None, found, value, _) = arguments.first()? else {
+            return None;
+        };
+        let mut takers = vec![];
+        for function in functions {
+            let saved = self.inference.clone();
+            let opened = self
+                .inference
+                .instantiate(&Type::Function(function.clone()));
+            let first = match &opened {
+                Type::Function(opened) => opened.parameters.first().map(|p| p.ty.clone()),
+                _ => None,
+            };
+            let takes = first.is_some_and(|expected| {
+                self.constrain_argument(&expected, found, &mut vec![])
+                    || expected == Type::named("double")
+                        && int_literal_expression(value, self.source)
+            });
+            self.inference = saved;
+            if takes {
+                takers.push(function);
+            }
+        }
+        match takers.as_slice() {
+            [function] => Some((*function).clone()),
+            _ => None,
         }
     }
 
@@ -14441,11 +14496,13 @@ impl Checker<'_> {
                 );
                 return Type::Invalid;
             }
-            // With one candidate, name the first argument that fails to fit so
-            // the caller sees the expected and actual types instead of only the
-            // full signature list.
-            if matches.is_empty() && functions.len() == 1 {
-                let function = &functions[0];
+            // With one candidate, or one that the first argument settles, name the first
+            // argument that fails to fit so the caller sees the expected and actual types
+            // instead of only the full signature list.
+            if matches.is_empty()
+                && let Some(function) = self.meant_overload(&functions, arguments)
+            {
+                let function = &function;
                 let callable = match node.kind {
                     K::Call => node.children.first(),
                     K::Pipe => node.children.get(2),
@@ -14758,9 +14815,23 @@ impl Checker<'_> {
                 }
                 for requirement in requirements {
                     if !self.satisfy_trait(&ty, requirement) {
+                        // `let rows := csv.decode(text)?`: nothing says what the call returns.
+                        if matches!(ty, Type::Variable(_)) {
+                            self.error(
+                                node,
+                                "E_TRAIT_BOUND",
+                                format!("This call needs a type that provides {requirement}, and nothing here says which one."),
+                                "Write the type of the result, for example `let rows : List[Order] := csv.decode(text)?`.",
+                            );
+                            continue;
+                        }
                         // `print(xs.map(f))`: the value is the call's only argument.
-                        let otherwise =
-                            "Use a type that declares and implements the required trait.";
+                        let otherwise = if matches!(requirement, Type::Named(name, _) if name == "std.json.Codable")
+                        {
+                            "Codable types have a JSON form: Int, Nat, double, Bool, String, Option, List, Set, a Map with String keys, tuples, records and enums of these."
+                        } else {
+                            "Use a type that declares and implements the required trait."
+                        };
                         let (hint, fixes) = match node.children.as_slice() {
                             [_, value] if node.kind == K::Call => {
                                 self.unwrap_hint(value, &ty, otherwise)
@@ -15088,6 +15159,9 @@ impl Checker<'_> {
             Callable::Builtin(name) if name == "std.json.encode" => {
                 ("encode", call.type_arguments.get("T").cloned())
             }
+            Callable::Builtin(name) if name == "std.json.value" => {
+                ("value", call.type_arguments.get("T").cloned())
+            }
             Callable::Builtin(name) if name == "std.json.decode" => {
                 ("decode", call.type_arguments.get("T").cloned())
             }
@@ -15224,7 +15298,7 @@ impl Checker<'_> {
                         span,
                     )
                     .with_hint(match name {
-                        "encode" => "Annotate the value, for example `let n : Int := 1`.",
+                        "encode" | "value" => "Annotate the value, for example `let n : Int := 1`.",
                         "schema" => "Annotate the result, for example `let s : JsonSchema[Point] := json.schema()`.",
                         _ => "Annotate the result, for example `let p : Point or Error := json.decode(text)`.",
                     }),
@@ -15232,7 +15306,7 @@ impl Checker<'_> {
                 continue;
             }
             let rules = JsonRules {
-                encode: name == "encode",
+                encode: matches!(name, "encode" | "value"),
                 snake_case,
             };
             let form = self.json_form(&ty, rules, &codable, &mut BTreeSet::new());
@@ -16091,6 +16165,9 @@ impl Checker<'_> {
     /// What to write instead of a member that the receiver does not have: the Kestrel word for a
     /// name from another language, or the nearest name that the receiver has.
     fn member_hint(&self, receiver: &Type, name: &str) -> String {
+        if matches!(receiver, Type::Cursor(..)) {
+            return format!("Leave out `.items()`, and call `{name}` on the collection itself.");
+        }
         // Every other Iterable has the methods of a List too.
         let base = match receiver {
             Type::Lazy(..) => "Iterable",
@@ -16114,6 +16191,12 @@ impl Checker<'_> {
         known.retain(|member| !member.contains(['.', '$']) && !member.starts_with("__"));
         if let Some(word) = crate::familiar::member(base, name, &known) {
             return word;
+        }
+        // `text` of a List whose items have none.
+        if known.contains(&name) {
+            return format!(
+                "`{name}` is there for some type arguments only. Check what it asks of them, such as the trait Text."
+            );
         }
         match crate::familiar::closest(name, known.into_iter()) {
             Some(near) => format!("Did you mean `{near}`?"),
@@ -17291,11 +17374,28 @@ impl Checker<'_> {
         } else {
             "Declare has Iterable and write items returning a cursor whose next returns Option[Item]. Generic bounds must supply Item."
         };
-        let (hint, fixes) = self.unwrap_hint(expression, collection, hint);
+        // `for (x in xs.items())`: the loop calls `items` itself.
+        let (hint, fixes) = match (collection, ungroup(expression)) {
+            (Type::Cursor(..), call)
+                if call.kind == K::Call && call.children[0].kind == K::Member =>
+            {
+                let source = self.text(&call.children[0].children[0]).to_owned();
+                (
+                    format!("Leave out `.items()`: a loop walks `{source}` itself."),
+                    vec![crate::actions::rename_fix(call, &source)],
+                )
+            }
+            _ => self.unwrap_hint(expression, collection, hint),
+        };
         self.error_with_fixes(
             node,
             "E_ITERABLE",
-            format!("{collection} does not supply an Iterable item type."),
+            match collection {
+                Type::Cursor(..) => {
+                    "A cursor steps through a collection once and is no collection itself.".into()
+                }
+                _ => format!("{collection} does not supply an Iterable item type."),
+            },
             &hint,
             fixes,
         );

@@ -342,6 +342,12 @@ fn run() -> Result<bool, String> {
                 libraries.push(name)
             }
             "-" => paths.push(arg),
+            _ if arg.starts_with('-') && command == "run" && !paths.is_empty() => {
+                return Err(format!(
+                    "Unknown option `{arg}`. The program's own arguments go after `--`: kestrel run {} -- {arg}",
+                    paths[0]
+                ));
+            }
             _ if arg.starts_with('-') => return Err(format!("Unknown option `{arg}`.")),
             _ => paths.push(arg),
         }
@@ -786,6 +792,13 @@ fn run() -> Result<bool, String> {
         return Err("Supply a file path, or `-` to read standard input.".into());
     }
     if matches!(command.as_str(), "build" | "run") {
+        if command == "run" && paths.len() > 1 {
+            return Err(format!(
+                "run takes one file. The program's own arguments go after `--`: kestrel run {} -- {}",
+                paths[0],
+                paths[1..].join(" ")
+            ));
+        }
         if project || tree || paths.len() != 1 {
             return Err(
                 "build and run take one file, with optional --root, --emit-c and --link; build also takes -o and --manifest.".into(),

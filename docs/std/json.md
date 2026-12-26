@@ -128,6 +128,26 @@ The written names are the field names and the case names. `json.encode` refuses
 a type with no JSON form at check time (`E_JSON_TYPE`): a class, a function
 value, an `Array`, or a `Map` whose keys are not `String`.
 
+### `value(value : T, snakeCase : Bool = false) : Json`
+
+What `encode` writes, as a `Json`. With it, your own types go into an object that you build by hand.
+
+| Argument | Meaning |
+|---|---|
+| `value : T` | The value; any type that `encode` takes. |
+| `snakeCase : Bool` | As for `encode`. |
+
+```kestrel
+record User(name : String, age : Int)
+
+let reply := JObject([("user", json.value(User("Ada", 36))), ("ok", JBool(true))])
+print(json.stringify(reply))
+```
+
+```text
+{"user":{"name":"Ada","age":36},"ok":true}
+```
+
 ### `decode(text : String, ignoreUnknown : Bool = false, snakeCase : Bool = false) : T or Error`
 
 Reads `text` as `T`. Kestrel calls cannot take type arguments, so the target type
@@ -135,7 +155,7 @@ comes from the expected type of the expression.
 
 | Argument | Meaning |
 |---|---|
-| `text : String` | The JSON text. |
+| `text : String` | The JSON text. A `Json` value works too. |
 
 ```kestrel
 record Point(x : Int, y : Int)
@@ -165,6 +185,12 @@ print(match bad {
 
 ```text
 JSON: Point is missing field "y".
+```
+
+An error inside a larger value says where it stands:
+
+```text
+JSON at servers[1].port: "no" is not an in-range Int.
 ```
 
 A key that no field has is an error by default. The optional `ignoreUnknown`
@@ -217,13 +243,15 @@ read the rest later, once another field says what it is.
 
 ```kestrel
 record Event(kind : String, data : json.Json)
+record Ping(n : Int)
 
-let event : Event or Error := json.decode("{\"kind\": \"ping\", \"data\": {\"n\": 1}}")
-print(json.encode(event?.data))
+let event : Event := json.decode("{\"kind\": \"ping\", \"data\": {\"n\": 1}}")?
+let ping : Ping := json.decode(event.data)?
+print(ping.n)
 ```
 
 ```text
-{"n":1}
+1
 ```
 
 ### `schema(snakeCase : Bool = false) : JsonSchema[T]`
