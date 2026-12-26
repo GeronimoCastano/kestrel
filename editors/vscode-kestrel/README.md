@@ -87,7 +87,8 @@ file has one set of diagnostics.
 - Gray parameter names at call arguments, `value = 3`, on every call or only on
   the cursor's line.
 - Quick fixes for a class's missing trait methods, uncovered `match` arms and
-  missing proof cases.
+  missing proof cases, a missing import, `mut` or `with Effects`, a misspelled
+  name, and words of other languages such as `and`, `elif`, `def` and `null`.
 - Formatting with `kestrel fmt`, on save or with **Format Document**. The
   extension formats an unsaved buffer through `kestrel fmt --stdin`.
 

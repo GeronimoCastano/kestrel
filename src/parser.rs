@@ -1,4 +1,5 @@
 use crate::{
+    actions::{Edit, Fix},
     diagnostic::Diagnostic,
     lexer::{self, Token, TokenKind},
     source::Span,
@@ -234,6 +235,68 @@ impl<'a> Parser<'a> {
             .collect();
         crate::familiar::syntax(&before, self.word(), &after)
     }
+    /// The edit that turns a form from another language into the one that the hint names.
+    fn familiar_fix(&self, hint: &str) -> Option<Fix> {
+        let previous = self.pos.checked_sub(1);
+        // `new Point(1)`: the word goes away, with the space after it.
+        if hint.ends_with("without `new`.") {
+            let at = [Some(self.pos), previous]
+                .into_iter()
+                .flatten()
+                .find(|at| &self.text[self.tokens[*at].span.range()] == "new")?;
+            let next = self.tokens.get(at + 1)?;
+            return Some(Fix {
+                title: "Leave out `new`".into(),
+                edits: vec![Edit {
+                    span: Span::new(self.tokens[at].span.start, next.span.start),
+                    text: String::new(),
+                }],
+            });
+        }
+        // `for x in xs {`: parentheses go around the words up to the brace.
+        if hint == "Write `for (x in xs) { ... }`." {
+            let word = |token: &Token| &self.text[token.span.range()];
+            let first = previous.filter(|at| word(&self.tokens[*at]) == "for")?;
+            let line = self.tokens[first + 1..]
+                .iter()
+                .take_while(|token| !matches!(token.kind, TokenKind::Newline | TokenKind::Eof))
+                .collect::<Vec<_>>();
+            let brace = line.iter().position(|token| word(token) == "{")?;
+            let end = line[brace.checked_sub(1)?].span.end;
+            line.iter().find(|token| word(token) == "in")?;
+            return Some(Fix {
+                title: "Add the parentheses".into(),
+                edits: vec![
+                    Edit {
+                        span: Span::new(line[0].span.start, line[0].span.start),
+                        text: "(".into(),
+                    },
+                    Edit {
+                        span: Span::new(end, end),
+                        text: ")".into(),
+                    },
+                ],
+            });
+        }
+        [Some(self.pos), previous]
+            .into_iter()
+            .flatten()
+            .find_map(|at| {
+                let mut span = self.tokens[at].span;
+                let new = crate::familiar::instead(&self.text[span.range()], hint)?;
+                // `not done` becomes `!done`.
+                if new == "!" {
+                    span.end = self.tokens.get(at + 1)?.span.start;
+                }
+                Some(Fix {
+                    title: format!("Change to `{new}`"),
+                    edits: vec![Edit {
+                        span,
+                        text: new.into(),
+                    }],
+                })
+            })
+    }
     fn err(&mut self, code: &'static str, message: impl Into<String>, hint: &str) {
         // The lexer has said what is wrong with such a character.
         if self.token().kind == TokenKind::Invalid {
@@ -241,7 +304,8 @@ impl<'a> Parser<'a> {
         }
         let mut diagnostic = Diagnostic::new(code, message, self.token().span);
         if let Some(form) = self.familiar_form(code) {
-            diagnostic = diagnostic.with_hint(form);
+            let fixes = self.familiar_fix(&form).into_iter().collect();
+            diagnostic = diagnostic.with_hint(form).with_fixes(fixes);
         } else if !hint.is_empty() {
             diagnostic = diagnostic.with_hint(hint);
         }
@@ -1103,6 +1167,7 @@ impl<'a> Parser<'a> {
 
     fn unbraced_body(&mut self, function: usize, first: usize, own_line: bool) -> PResult {
         let place = self.tokens[first].span;
+        let reported = self.diagnostics.len();
         self.diagnostics.push(
             Diagnostic::new(
                 "E_BODY",
@@ -1124,6 +1189,30 @@ impl<'a> Parser<'a> {
                 break;
             }
             statements.push(self.item(false)?);
+        }
+        let equals = self.tokens[..first]
+            .iter()
+            .rfind(|token| &self.text[token.span.range()] == "=");
+        if let (true, Some(equals), Some(last)) = (own_line, equals, statements.last()) {
+            let end = last.span.end;
+            let line = self.text[..equals.span.start]
+                .rfind('\n')
+                .map_or(0, |at| at + 1);
+            let header = &self.text[line..equals.span.start];
+            let indent = &header[..header.len() - header.trim_start().len()];
+            self.diagnostics[reported].fixes = vec![Fix {
+                title: "Put the body in braces".into(),
+                edits: vec![
+                    Edit {
+                        span: equals.span,
+                        text: "{".into(),
+                    },
+                    Edit {
+                        span: Span::new(end, end),
+                        text: format!("\n{indent}}}"),
+                    },
+                ],
+            }];
         }
         Ok(self.node(K::Block, place.start, statements))
     }

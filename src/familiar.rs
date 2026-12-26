@@ -185,6 +185,30 @@ pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<Str
     Some(hint.into())
 }
 
+/// The Kestrel word for `word`, when it can take its place in a line that got this hint.
+pub(crate) fn instead(word: &str, hint: &str) -> Option<&'static str> {
+    let new = match word {
+        "and" => "&&",
+        "or" => "||",
+        "not" if !hint.contains("contains") => "!",
+        "mod" => "%",
+        "elif" | "elsif" | "elseif" => "else if",
+        "fn" | "func" | "fun" | "def" => "function",
+        "interface" | "protocol" => "trait",
+        "->" => ":",
+        "=" => ":=",
+        "var" => "let mut",
+        "null" | "nil" | "undefined" | "none" | "nullptr" | "NULL" | "Nothing" => "None",
+        "True" => "true",
+        "False" => "false",
+        "self" => "this",
+        "println" => "print",
+        _ => return None,
+    };
+    // The same word can be wrong for another reason, and the hint then names another remedy.
+    hint.contains(&format!("`{new}")).then_some(new)
+}
+
 /// The Kestrel form for a name that another language has everywhere.
 pub(crate) fn name(word: &str) -> Option<&'static str> {
     Some(match word {

@@ -1493,6 +1493,8 @@ struct Checker<'a> {
     record_updates: BTreeSet<Span>,
     effects_allowed: bool,
     effects_observed: bool,
+    /// Where `with Effects` goes in the function being checked, for the editor's fix.
+    effects_place: Option<usize>,
     receiver_mutable: bool,
     /// For each lambda being checked: the scope depth outside it, and whether its body
     /// changes something it captured (Q40).
@@ -1794,6 +1796,7 @@ impl<'a> Checker<'a> {
             record_updates: BTreeSet::new(),
             effects_allowed: true,
             effects_observed: false,
+            effects_place: None,
             receiver_mutable: false,
             lambda_mutations: vec![],
             unsafe_depth: 0,
@@ -1896,12 +1899,7 @@ impl<'a> Checker<'a> {
                         .or_else(|| self.environment.values.get(&name))
                         .is_none_or(|symbol| symbol.mutable);
                     if !mutable {
-                        self.error(
-                            target,
-                            "E_IMMUTABLE_ASSIGNMENT",
-                            format!("`{name}` was not declared with let mut."),
-                            "Use let mut for a variable that you need to assign again.",
-                        );
+                        self.not_mutable(target, &name);
                     }
                     self.note_mutation(&name);
                 }
@@ -2090,15 +2088,38 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A change to a name that `let` alone declares, with the `mut` that is missing.
+    fn not_mutable(&mut self, node: &Node, name: &str) {
+        let symbol = self.scopes.iter().rev().find_map(|scope| scope.get(name));
+        let symbol = symbol.or_else(|| self.environment.values.get(name));
+        // A parameter, and a part of a pattern, has no place for the word.
+        let fix = symbol
+            .and_then(|symbol| symbol.declared)
+            .map(|declared| declared.start)
+            .filter(|at| self.source.text[..*at].ends_with("let "))
+            .map(|at| crate::actions::insert_fix("Declare it with `let mut`", at, "mut "));
+        self.error_with_fixes(
+            node,
+            "E_IMMUTABLE_ASSIGNMENT",
+            format!("`{name}` was not declared with let mut."),
+            "Use let mut for a variable that you need to assign again.",
+            fix.into_iter().collect(),
+        );
+    }
+
     fn require_effect(&mut self, node: &Node, operation: &str) {
         self.effects_observed = true;
         self.acting.insert(node.span);
         if !self.effects_allowed {
-            self.error(
+            let fix = self
+                .effects_place
+                .map(|at| crate::actions::insert_fix("Add `with Effects`", at, " with Effects"));
+            self.error_with_fixes(
                 node,
                 "E_EFFECT_REQUIRED",
                 format!("{operation} requires with Effects in this function's type."),
                 "Mark the function with Effects when it performs outside work.",
+                fix.into_iter().collect(),
             );
         }
     }
@@ -9463,6 +9484,12 @@ impl Checker<'_> {
         );
         self.effects_allowed = signature.effects;
         self.effects_observed = false;
+        let place = node
+            .child(K::ReturnType)
+            .or_else(|| node.child(K::ParameterList))
+            .filter(|_| node.kind == K::Function && !self.modifier(node, "pure"))
+            .map(|last| last.span.end);
+        let old_place = std::mem::replace(&mut self.effects_place, place);
         let old_initializing = self.initializing_fields.take();
         let old_super = self.super_start.take();
         if node.kind == K::Constructor {
@@ -9750,6 +9777,7 @@ impl Checker<'_> {
         self.return_type = old_return;
         self.last_function_effects = self.effects_observed;
         (self.effects_allowed, self.effects_observed) = old_effects;
+        self.effects_place = old_place;
         self.receiver_mutable = old_receiver;
         self.initializing_fields = old_initializing;
         self.super_start = old_super;
@@ -10620,7 +10648,9 @@ impl Checker<'_> {
             );
             (hint, vec![])
         } else if let Some(form) = crate::familiar::name(name) {
-            (form.into(), vec![])
+            let word = crate::familiar::instead(name, form);
+            let fix = word.map(|word| crate::actions::rename_fix(node, word));
+            (form.into(), fix.into_iter().collect())
         } else if let Some(found) = self.exported(name) {
             found
         } else if after.starts_with('.')
@@ -11603,12 +11633,7 @@ impl Checker<'_> {
                         .or_else(|| self.environment.values.get(name))
                         .is_some_and(|s| !s.mutable)
                     {
-                        self.error(
-                            node,
-                            "E_IMMUTABLE_ASSIGNMENT",
-                            format!("`{name}` was not declared with let mut."),
-                            "Use let mut for a variable that you need to assign again.",
-                        );
+                        self.not_mutable(node, name);
                     }
                 }
                 Type::named("void")
@@ -13321,6 +13346,27 @@ impl Checker<'_> {
                     self.unwrap_hint(right_node, &right_resolved, &hint)
                 } else {
                     (hint, fixes)
+                };
+                // `"a" + n` with a number or a Bool reads as text on both sides.
+                let sides = [
+                    (left_node, &left_resolved, &right_resolved),
+                    (right_node, &right_resolved, &left_resolved),
+                ];
+                let plain = sides.into_iter().find(|(side, ty, other)| {
+                    operator == "+"
+                        && **other == text
+                        && (numeric(ty) || **ty == Type::named("Bool"))
+                        && matches!(side.kind, K::Name | K::Member | K::Call | K::Index)
+                });
+                let fixes = match plain {
+                    Some((side, ..)) if fixes.is_empty() => {
+                        vec![crate::actions::insert_fix(
+                            "Add `.text()`",
+                            side.span.end,
+                            ".text()",
+                        )]
+                    }
+                    _ => fixes,
                 };
                 self.error_with_fixes(node, "E_OPERATOR_TRAIT", format!("The left operand {left_resolved} cannot apply `{operator}` to {right_resolved}."), &hint, fixes);
             }
@@ -16611,7 +16657,8 @@ impl Checker<'_> {
             let (hint, fixes) = if general && !matches!(receiver, Type::Lazy(..)) {
                 self.unwrap_hint(&node.children[0], &receiver, hint)
             } else {
-                (hint.to_owned(), vec![])
+                let fixes = crate::actions::meant_fix(&node.children[1], hint);
+                (hint.to_owned(), fixes)
             };
             self.error_with_fixes(
                 node,
@@ -18091,10 +18138,12 @@ impl Checker<'_> {
             return self.proves_here(expression);
         }
         let allowed = std::mem::replace(&mut self.effects_allowed, false);
+        let place = self.effects_place.take();
         let receiver = std::mem::replace(&mut self.receiver_mutable, false);
         let ty = self.infer(expression, Some(&Type::named("Bool")));
         self.require(expression, &Type::named("Bool"), &ty);
         self.effects_allowed = allowed;
+        self.effects_place = place;
         self.receiver_mutable = receiver;
     }
 

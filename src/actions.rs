@@ -5,8 +5,9 @@
 //! split omits. It records each fix beside the diagnostic that explains the
 //! gap, and `kestrel serve` hands the edits to the editor.
 //!
-//! A fix inserts boilerplate. Bodies are empty blocks with a TODO comment, so
-//! the new code still reports what the programmer has to write.
+//! A fix for missing code inserts boilerplate. Bodies are empty blocks with a TODO
+//! comment, so the new code still reports what the programmer has to write. A fix for
+//! a wrong word replaces that word.
 
 use crate::{
     source::{SourceFile, Span},
@@ -36,6 +37,26 @@ pub(crate) fn rename_fix(node: &Node, name: &str) -> Fix {
         edits: vec![Edit {
             span: node.span,
             text: name.into(),
+        }],
+    }
+}
+
+/// Replaces the name in a hint of the form "Did you mean `length`?".
+pub(crate) fn meant_fix(node: &Node, hint: &str) -> Vec<Fix> {
+    hint.strip_prefix("Did you mean `")
+        .and_then(|rest| rest.strip_suffix("`?"))
+        .map(|name| rename_fix(node, name))
+        .into_iter()
+        .collect()
+}
+
+/// Puts text at a place in the file.
+pub(crate) fn insert_fix(title: &str, at: usize, text: &str) -> Fix {
+    Fix {
+        title: title.into(),
+        edits: vec![Edit {
+            span: Span::new(at, at),
+            text: text.into(),
         }],
     }
 }

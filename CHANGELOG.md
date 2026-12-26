@@ -6,6 +6,9 @@ bumps the minor number.
 
 ## Unreleased
 
+- The editor fixes more mistakes with one click: a missing `mut` or `with Effects`, a misspelled member, `"a" + n`
+  without `.text()`, a body that needs braces, `for x in xs` without parentheses, `=` for `:=`, and words of other
+  languages such as `and`, `elif`, `def`, `var`, `null` and `new`.
 - `std.image` reads WebP pictures and writes them with `image.writeWebp(photo, "photo.webp")?` and `image.encodeWebp`.
   This needs Google's libwebp on the computer, and a program that meets no WebP picture runs without it.
 - `std.sql` works with MySQL and MariaDB: `sql.connect("mysql://user:password@host/shop")?`. Queries, transactions,
