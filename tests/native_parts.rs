@@ -76,12 +76,16 @@ fn each_variable_of_the_runtime_has_one_owner() {
             String::from_utf8_lossy(&output.stderr)
         );
         let code = fs::read_to_string(folder.join("part.ll")).unwrap();
+        // The headers of Windows define functions with variables of their own, such as the text that
+        // `gai_strerrorA` returns. Every C file there has them, so only names of the program count.
         let own = |line: &&str| {
+            let name = line.trim_start_matches('@').split(['.', ' ']).next();
             line.starts_with('@')
                 && [" global ", " thread_local global "]
                     .iter()
                     .any(|kind| line.contains(kind))
                 && !line.contains(" external ")
+                && name.is_some_and(|name| source.contains(name))
         };
         variables.push(
             code.lines()
