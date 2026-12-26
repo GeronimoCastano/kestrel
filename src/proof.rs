@@ -4714,28 +4714,30 @@ impl<'a> Kernel<'a> {
                 vec!["T".into()],
             ));
         }
-        for (id, definition) in &checked.environment.definitions {
-            if !checked
-                .environment
-                .names
-                .values()
-                .any(|visible| visible == id)
+        let environment = &checked.environment;
+        let mut add = |id: &String, definition: &crate::checker::Definition| {
+            if definition.kind == K::Enum
+                && let Some(variant) = definition.variants.iter().find(|v| v.name == case)
+                // Looked at last: it goes through every name of the file.
+                && (owner.is_some() || environment.names.values().any(|visible| visible == id))
             {
-                continue;
-            }
-            if owner.is_some_and(|owner| owner != id) {
-                continue;
-            }
-            if definition.kind != K::Enum {
-                continue;
-            }
-            if let Some(variant) = definition.variants.iter().find(|v| v.name == case) {
                 found.push((
                     id.clone(),
                     variant.fields.clone(),
                     definition.parameters.clone(),
                 ));
             }
+        };
+        match owner {
+            Some(owner) => {
+                if let Some((id, definition)) = environment.definitions.get_key_value(owner) {
+                    add(id, definition);
+                }
+            }
+            None => environment
+                .definitions
+                .iter()
+                .for_each(|(id, definition)| add(id, definition)),
         }
         let (id, fields, parameters) =
             match wanted.and_then(|wanted| found.iter().position(|(id, _, _)| id == wanted)) {

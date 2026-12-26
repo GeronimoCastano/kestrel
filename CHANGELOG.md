@@ -25,6 +25,7 @@ bumps the minor number.
   `E_NATIVE_DECLARATION`, because the module's checks named the built-in methods by the first project's folder.
 - A program that declares `main` and never calls it gets a warning from `kestrel run` and `kestrel build`. It printed
   nothing and gave no reason.
+- A file with 2000 enums and a `match` for each checks in 0.13 s instead of 18 s.
 - `Some(x)` with an `x` taken out of a recursive enum, as in `Neg(x) => Some(x)`, compiles. Clang refused the C.
 - `xs.inserted(i, x)` is the list with `x` at place `i`, as `insert` does to an Array. `xs.filter(y => y != x).inserted(i, x)`
   moves an item.

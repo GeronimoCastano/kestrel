@@ -3744,3 +3744,20 @@ fn a_message_keeps_to_one_line_and_names_a_built_in() {
         "`open` is a built-in function that takes the same parameters."
     );
 }
+
+#[test]
+fn a_file_with_many_enums_checks_in_time_that_grows_with_its_size() {
+    // Each pattern looked through every enum and every name of the file: 2000 enums took 18 s.
+    let source: String = (0..2000)
+        .map(|i| {
+            format!(
+                "enum E{i} {{ A(n : Int), B(s : String), D }}\n\
+                 function h{i}(e : E{i}) : Int = match e {{ E{i}.A(n) => n, E{i}.B(s) => 1, E{i}.D => 2 }}\n"
+            )
+        })
+        .collect();
+    let start = std::time::Instant::now();
+    let checked = kestrel::modules::check_source("many.kes", source);
+    assert!(checked.checked.is_ok());
+    assert!(start.elapsed().as_secs() < 6, "{:?}", start.elapsed());
+}
