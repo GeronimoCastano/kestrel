@@ -43,7 +43,7 @@
 "std.numeric.ode": ["OdeError","Solution","SystemSolution","solve","solveAdaptive","system","until"],
 "std.kesdas.sql": ["SqlError","run"],
 "std.http": ["BytesResponse","Event","Form","Live","LiveMessages","Request","Response","Upload","connect","download","events","get","getBytes","header","post","request","serve","stream"],
-"std.sql": ["Database","Row","SqlValue","connect"],
+"std.sql": ["Database","Row","SqlValue","connect","decode"],
 "std.redis": ["Message","Redis","Reply","Subscription","connect"],
 "std.crypto": ["KeySet","Passkey","PublicKey","SigningKey","checkPasskey","checkPassword","checkToken","decrypt","encrypt","hashPassword","keySet","newKey","newPasskey","passkeyChallenge","passkeyId","signToken","signingKey"],
 "std.mcp": ["Content","Server","Tool","content","resultForm","serve","tool"],

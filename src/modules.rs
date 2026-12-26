@@ -1385,7 +1385,7 @@ impl Loader {
                 let imported = if let Some((file, _)) = virtual_module(&name) {
                     let target = virtual_path(&self.root, file);
                     let index = self.load(&target)?;
-                    exported_environment(&self.modules[index], true)
+                    exported_environment(&self.modules[index], self.in_library(path))
                 } else if let Ok(Some((search_root, local_name, candidates))) =
                     self.local_import(path, &name)
                 {
@@ -1449,7 +1449,7 @@ impl Loader {
                     if let Some((file, _)) = virtual_module(&standard) {
                         let target = virtual_path(&self.root, file);
                         let index = self.load(&target)?;
-                        exported_environment(&self.modules[index], true)
+                        exported_environment(&self.modules[index], self.in_library(path))
                     } else {
                         standard_module(&standard).unwrap_or_default()
                     }
@@ -1606,6 +1606,13 @@ impl Loader {
             }
             _ => module_name(path, &self.root),
         }
+    }
+
+    /// Whether `path` is a module of the standard library. These see each other's `package` names.
+    fn in_library(&self, path: &Path) -> bool {
+        VIRTUAL_MODULES
+            .iter()
+            .any(|(_, file, _)| virtual_path(&self.root, file) == path)
     }
 
     /// The folder whose `package` members `path` may use. A test file counts as the

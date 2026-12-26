@@ -78,30 +78,14 @@ function order(shop : Shop, q : Request) : Response or Error with Effects {
     }
     shop.db.execute(
         "INSERT INTO orders (id, item, count, cents, state, payment) VALUES (?, ?, ?, ?, 'waiting', ?)",
-        [
-            SqlValue.Text(id),
-            SqlValue.Text(fresh.item),
-            Integer(fresh.count),
-            Integer(fresh.cents),
-            SqlValue.Text(payment),
-        ],
+        (id, fresh.item, fresh.count, fresh.cents, payment),
     )?
     return Response(201, json.encode(Started(id, page)), "Content-Type: application/json")
 }
 
 function find(db : Database, id : String) : Option[Order] or Error with Effects {
-    for (row in db.query("SELECT * FROM orders WHERE id = ?", [SqlValue.Text(id)])?) {
-        return Some(
-            Order(
-                id,
-                row.text("item")?,
-                row.int("count")?,
-                row.int("cents")?,
-                row.text("state")?,
-                row.text("payment")?,
-            ),
-        )
-    }
+    let found : List[Order] := sql.decode(db.query("SELECT * FROM orders WHERE id = ?", id)?)?
+    return found.first()
     return None
 }
 
@@ -111,7 +95,7 @@ function paid(db : Database, id : String, cents : Int) : void or Error with Effe
     let changed :=
         db.execute(
             "UPDATE orders SET state = 'paid' WHERE id = ? AND cents = ? AND state = 'waiting'",
-            [SqlValue.Text(id), Integer(cents)],
+            (id, cents),
         )?
     if changed == 0 {
         return

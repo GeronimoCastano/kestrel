@@ -152,14 +152,23 @@ function quoteField(field : String, delimiter : String) : String {
 public function write(rows : List[List[String]], delimiter : String = ",") : String =
     rows.map(row => row.map(field => quoteField(field, delimiter)).join(delimiter) + "\n").join("")
 
-// How one part of a row reads its cell. `kind` is what the text means: "integer", "number",
+// std.sql reads its rows with the parts marked `package`.
+
+// How one part of a row reads its cell. `name` is the column in the table and `field` the one of
+// the record. `kind` is what the text means: "integer", "number",
 // "boolean", "string", or "json" for a value with parts of its own.
-record Column(name : String, kind : String, optional : Bool, required : Bool)
+package record Column(
+    name : String,
+    field : String,
+    kind : String,
+    optional : Bool,
+    required : Bool,
+)
 
 // The cells of a row by name for a record, and by position for a tuple.
-record Shape(columns : List[Column], named : Bool)
+package record Shape(columns : List[Column], named : Bool)
 
-function member(value : Json, name : String) : Json {
+package function member(value : Json, name : String) : Json {
     if let JObject(items) := value {
         for ((key, item) in items) {
             if key == name {
@@ -171,42 +180,53 @@ function member(value : Json, name : String) : Json {
 }
 
 // "integer" for `{"type": "integer"}`, and "" for a schema without one type.
-function typeOf(schema : Json) : String =
+package function typeOf(schema : Json) : String =
     match member(schema, "type") { JString(name) => name, _ => "" }
 
 function items(value : Json) : List[Json] = match value { JArray(all) => all, _ => [] }
 
-function column(name : String, schema : Json, required : Bool) : Column {
+package function column(name : String, schema : Json, required : Bool) : Column {
     // An Option is any of two forms, its item and null.
     let forms := items(member(schema, "anyOf"))
     let optional := forms.length() == 2 && typeOf(forms[1]) == "null"
     let kind := typeOf(if optional then forms[0] else schema)
     let simple := ["integer", "number", "boolean", "string"].contains(kind)
-    return Column(name, if simple then kind else "json", optional, required)
+    return Column(name, name, if simple then kind else "json", optional, required)
 }
 
 // The shape of a row from the JSON Schema of its type, or None for a type that is neither a
-// record nor a tuple.
-function shapeOf(schema : String) : Option[Shape] or Error {
-    let whole := json.parse(schema)?
+// record nor a tuple. `names` is the schema with the names that the columns have.
+package function shapeOf(whole : Json, names : Json) : Option[Shape] {
     if let JObject(fields) := member(whole, "properties") {
         let required := items(member(whole, "required"))
-        return Some(
-            Shape(
-                [column(name, field, required.contains(JString(name))) for (name, field) in fields],
-                true,
-            ),
-        )
+        let columns :=
+            [column(name, field, required.contains(JString(name))) for (name, field) in fields]
+        if let JObject(named) := member(names, "properties") {
+            return Some(
+                Shape([c.update(name = name) for (c, (name, _)) in columns.zip(named)], true),
+            )
+        }
     }
     let parts := items(member(whole, "prefixItems"))
     if parts.isEmpty() {
         return None
     }
-    return Some(Shape([column(f"{i + 1}", part, true) for (i, part) in parts.enumerate()], false))
+    return Some(
+        Shape(
+            [
+                column(f"{i + 1}", part, true).update(field = f"[{i}]")
+                for (i, part) in parts.enumerate()
+            ],
+            false,
+        ),
+    )
 }
 
+function described(schema : String, names : String) : Option[Shape] or Error =
+    shapeOf(json.parse(schema)?, json.parse(names)?)
+
 // What a cell holds, or None for an empty one that is no String.
-function cellValue(cell : String, column : Column) : Option[Json] or Error {
+package function cellValue(cell : String, column : Column) : Option[Json] or Error {
     if column.kind == "string" {
         return if cell == "" && column.optional then None else Some(JString(cell))
     }
@@ -221,8 +241,8 @@ function cellValue(cell : String, column : Column) : Option[Json] or Error {
         },
         "number" => match text.lower() {
             "nan" => return Some(JNumber(0.0 / 0.0)),
-            "inf" => return Some(JNumber(1.0 / 0.0)),
-            "-inf" => return Some(JNumber(-1.0 / 0.0)),
+            "inf" | "infinity" => return Some(JNumber(1.0 / 0.0)),
+            "-inf" | "-infinity" => return Some(JNumber(-1.0 / 0.0)),
             _ => match parseDouble(text) {
                 Error(_) => return Error(f"\"{cell}\" is not a number"),
                 value => return Some(JNumber(value)),
@@ -241,17 +261,31 @@ function cellValue(cell : String, column : Column) : Option[Json] or Error {
     }
 }
 
-// The error of json.decode in the words of a table.
-function inRow(error : Error, row : Int) : Error {
+// The error of json.decode in the words of a table. `source` is "CSV" or "std.sql", and `names`
+// holds the place of each part in the message with the name of its column.
+package function inRow(
+    source : String,
+    error : Error,
+    row : Int,
+    names : List[(String, String)],
+) : Error {
     let message := error.message()
-    if message.startsWith("JSON at ") {
-        return Error(f"CSV: row {row}, column " + message.slice(8, message.length()))
+    if !message.startsWith("JSON at ") {
+        return Error(f"{source}: row {row}: " + message.slice(6, message.length()))
     }
-    return Error(f"CSV: row {row}: " + message.slice(6, message.length()))
+    let rest := message.slice(8, message.length())
+    for ((place, name) in names) {
+        if [":", ".", "["].any(next => rest.startsWith(place + next)) {
+            let after := rest.slice(place.length(), rest.length())
+            return Error(f"{source}: row {row}, column {name}{after}")
+        }
+    }
+    return Error(f"{source}: row {row}, column {rest}")
 }
 
 // Which column of the shape each cell of a row belongs to.
-function matchHeader(
+package function matchHeader(
+    source : String,
     shape : Shape,
     header : List[String],
     ignoreUnknown : Bool,
@@ -259,15 +293,15 @@ function matchHeader(
     let found : List[Option[Column]] := [shape.columns.find(c => c.name == name) for name in header]
     for ((name, column) in header.zip(found)) {
         if column.isNone() && !ignoreUnknown {
-            return Error(f"CSV: no field has the name of the column \"{name}\"")
+            return Error(f"{source}: no field has the name of the column \"{name}\"")
         }
         if column.isSome() && header.count(other => other == name) > 1 {
-            return Error(f"CSV: the column \"{name}\" is there twice")
+            return Error(f"{source}: the column \"{name}\" is there twice")
         }
     }
     for (column in shape.columns) {
         if column.required && !header.contains(column.name) {
-            return Error(f"CSV: the column \"{column.name}\" is missing")
+            return Error(f"{source}: the column \"{column.name}\" is missing")
         }
     }
     return found
@@ -284,8 +318,9 @@ public function decode[T : json.Codable](
     ignoreUnknown : Bool = false,
     snakeCase : Bool = false,
 ) : List[T] or Error {
-    let schema : JsonSchema[T] := json.schema(snakeCase = snakeCase)
-    let shape := match shapeOf(schema.text)? {
+    let schema : JsonSchema[T] := json.schema()
+    let named : JsonSchema[T] := json.schema(snakeCase = snakeCase)
+    let shape := match described(schema.text, named.text)? {
         Some(shape) => shape,
         None => return Error("CSV: a row becomes a record or a tuple, and this type is neither"),
     }
@@ -294,7 +329,7 @@ public function decode[T : json.Codable](
         return []
     }
     let columns :=
-        if shape.named then matchHeader(shape, rows[0], ignoreUnknown)?
+        if shape.named then matchHeader("CSV", shape, rows[0], ignoreUnknown)?
         else [Some(column) for column in shape.columns]
     let mut result : List[T] = []
     let mut number := 0
@@ -321,16 +356,16 @@ public function decode[T : json.Codable](
                 }
                 // A record gives a field that is not there its default.
                 if value.isSome() || !shape.named {
-                    fields.append((column.name, value.unwrapOr(JNull)))
+                    fields.append((column.field, value.unwrapOr(JNull)))
                 }
             }
         }
         let whole :=
             if shape.named then JObject(fields.toList())
             else JArray([value for (_, value) in fields])
-        let read : T or Error := json.decode(whole, snakeCase = snakeCase)
+        let read : T or Error := json.decode(whole)
         match read {
-            Error(e) => return inRow(e, number),
+            Error(e) => return inRow("CSV", e, number, [(c.field, c.name) for c in shape.columns]),
             value => {
                 result = result + [value]
             },
@@ -340,7 +375,7 @@ public function decode[T : json.Codable](
 }
 
 // The text of a cell that `cellValue` reads back.
-function cellText(value : Json, column : Column) : String = match value {
+package function cellText(value : Json, column : Column) : String = match value {
     JNull => "",
     // JSON has no form for these, and a table does.
     JNumber(x) if !x.isFinite() => f"{x}",
@@ -358,14 +393,19 @@ public function encode[T : json.Codable](
     delimiter : String = ",",
     snakeCase : Bool = false,
 ) : String {
-    let schema : JsonSchema[T] := json.schema(snakeCase = snakeCase)
-    let shape := match shapeOf(schema.text) { Some(shape) => shape, _ => Shape([], false) }
+    let schema : JsonSchema[T] := json.schema()
+    let named : JsonSchema[T] := json.schema(snakeCase = snakeCase)
+    let shape :=
+        match described(schema.text, named.text) {
+            Error(_) => Shape([], false),
+            found => found ?? Shape([], false),
+        }
     let lines : Array[List[String]] = Array.empty()
     if shape.named {
         lines.append([column.name for column in shape.columns])
     }
     for (row in rows) {
-        let whole := json.value(row, snakeCase = snakeCase)
+        let whole := json.value(row)
         if shape.columns.isEmpty() {
             lines.append([json.stringify(whole)])
             continue

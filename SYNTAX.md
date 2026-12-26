@@ -346,6 +346,7 @@ function describe(n : Int) : String {
 
 - `= expression` is for a one-line body. `{ ... }` is for a longer body. The last line of a block is its result.
 - Names before one annotation share it: `function pow(base exp : double) : double` means `base : double, exp : double`. The same form works in theorem parameters and lambdas. A grouped default is rejected.
+- Two functions may share a name when their parameters differ, and the arguments of a call choose one. `show(x : Int)` wins over `show[T : Text](x : T)` for an Int, because it is written for that type. A call that fits two equally is refused with `E_AMBIGUOUS_CALL`.
 - A `_` marks a slot that is left open. `add(1.0, _)` is a new function that waits for the second number.
 - The pipe `|>` passes a value along from left to right: `3.0 |> add(_, 1.0)` means `add(3.0, 1.0)`.
 

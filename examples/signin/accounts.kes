@@ -70,12 +70,10 @@ public function who(db : Database, q : Request) : Option[Account] or Error with 
     let found :=
         db.query(
             "SELECT people.id, name, email FROM sessions JOIN people ON people.id = person WHERE session = ? AND expires > ?",
-            [SqlValue.Text(stored(sessionOf(q))), Integer(now()?)],
+            (stored(sessionOf(q)), now()?),
         )?
-    for (row in found) {
-        return Some(Account(row.text("id")?, row.text("name")?, row.text("email")?))
-    }
-    return None
+    let accounts : List[Account] := sql.decode(found)?
+    return accounts.first()
 }
 
 function sessionOf(q : Request) : String =
@@ -119,20 +117,14 @@ function begin(accounts : Accounts, name : String, q : Request) : Response or Er
     }
     let db := accounts.db
     for (table in ["attempts", "codes", "sessions"]) {
-        db.execute(f"DELETE FROM {table} WHERE expires <= ?", [Integer(now()?)])?
+        db.execute(f"DELETE FROM {table} WHERE expires <= ?", now()?)?
     }
     let (state, nonce, verifier) := (fresh(), crypto.passkeyChallenge(), fresh())
     let keep :=
         () =>
         db.execute(
             "INSERT INTO attempts (state, company, nonce, verifier, challenge, app_state, back, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                ..[
-                    SqlValue.Text(value)
-                    for value in [state, name, nonce, verifier, lock, appState, back]
-                ],
-                Integer(now()? + 600),
-            ],
+            (state, name, nonce, verifier, lock, appState, back, now()? + 600),
         )
     if name == "passkey" && accounts.own {
         keep()?
@@ -169,7 +161,7 @@ function comeBack(
     user : Option[String],
 ) : Response or Error with Effects {
     let db := accounts.db
-    let key := [SqlValue.Text(state ?? "")]
+    let key := state ?? ""
     let found := db.query("SELECT * FROM attempts WHERE state = ?", key)?
     // The DELETE counts one row for one visitor only, so an attempt works once.
     if found.length() != 1 || db.execute("DELETE FROM attempts WHERE state = ?", key)? != 1 {
@@ -208,7 +200,7 @@ function comeBack(
 
 // Ends the visit of a person that this server knows itself. An attempt works once.
 function leave(db : Database, attempt : Row, person : String) : String or Error with Effects {
-    let state := [SqlValue.Text(attempt.text("state")?)]
+    let state := attempt.text("state")?
     if db.execute("DELETE FROM attempts WHERE state = ?", state)? != 1 {
         return Error("two requests ended one sign-in")
     }
@@ -220,12 +212,7 @@ function goBack(db : Database, attempt : Row, person : String) : String or Error
     let once := fresh()
     db.execute(
         "INSERT INTO codes VALUES (?, ?, ?, ?)",
-        [
-            SqlValue.Text(stored(once)),
-            SqlValue.Text(person),
-            SqlValue.Text(attempt.text("challenge")?),
-            Integer(now()? + 60),
-        ],
+        (stored(once), person, attempt.text("challenge")?, now()? + 60),
     )?
     let fields := [("code", once), ("state", attempt.text("app_state")?)]
     return f"{attempt.text("back")?}?{query(fields)}"
@@ -239,12 +226,12 @@ function remember(db : Database, known : Person, appleName : String) : String or
     let values := [encoding.uuidV4(), known.company, known.id, name, known.email]
     db.execute(
         "INSERT INTO people (id, company, subject, name, email) VALUES (?, ?, ?, ?, ?) ON CONFLICT (company, subject) DO UPDATE SET name = CASE WHEN excluded.name = '' THEN people.name ELSE excluded.name END, email = CASE WHEN excluded.email = '' THEN people.email ELSE excluded.email END",
-        [SqlValue.Text(value) for value in values],
+        values,
     )?
     let found :=
         db.query(
             "SELECT id FROM people WHERE company = ? AND subject = ?",
-            [SqlValue.Text(known.company), SqlValue.Text(known.id)],
+            (known.company, known.id),
         )?
     return found[0].text("id")
 }
@@ -257,7 +244,7 @@ function finish(db : Database, q : Request) : Response or Error with Effects {
         Error(_) => return Response(400, "Send a code and a verifier"),
         sent => sent,
     }
-    let key := [SqlValue.Text(stored(sent.code))]
+    let key := stored(sent.code)
     let found :=
         db.query(
             "SELECT person, challenge, codes.expires, name, email FROM codes JOIN people ON people.id = person WHERE code = ?",
@@ -273,17 +260,13 @@ function finish(db : Database, q : Request) : Response or Error with Effects {
     let session := fresh()
     db.execute(
         "INSERT INTO sessions VALUES (?, ?, ?)",
-        [
-            SqlValue.Text(stored(session)),
-            SqlValue.Text(row.text("person")?),
-            Integer(now()? + 90 * 86400),
-        ],
+        (stored(session), row.text("person")?, now()? + 90 * 86400),
     )?
     return asJson(json.encode(Session(session, row.text("name")?, row.text("email")?)))
 }
 
 function signOut(db : Database, q : Request) : Response or Error with Effects {
-    db.execute("DELETE FROM sessions WHERE session = ?", [SqlValue.Text(stored(sessionOf(q)))])?
+    db.execute("DELETE FROM sessions WHERE session = ?", stored(sessionOf(q)))?
     return Response(204, "")
 }
 
@@ -293,7 +276,7 @@ function remove(db : Database, q : Request) : Response or Error with Effects {
         Some(account) => account,
         None => return Response(401, "Sign in first"),
     }
-    let id := [SqlValue.Text(account.id)]
+    let id := account.id
     db.transaction(
         tx => {
             tx.execute("DELETE FROM sessions WHERE person = ?", id)?

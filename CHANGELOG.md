@@ -8,6 +8,9 @@ bumps the minor number.
 
 - `csv.decode` and `csv.encode` read and write rows as records of yours: `let sales : List[Sale] := csv.decode(text)?`.
   A tuple reads a file without a header. An error names the row and the column.
+- `sql.decode` turns the rows of a query into records, tuples or single values, and `execute` and `query` take your own
+  values: `db.execute("UPDATE orders SET cents = ? WHERE name = ?", (1500, "Ana"))`. A `List[SqlValue]` works as before.
+- A function written for a type wins over one with the same name that takes any type. Before, such a call was refused.
 - `toml.decode` reads a configuration file into a record: `let config : Config := toml.decode(text)?`.
 - `json.decode` also takes a `Json` value, such as a field that you kept for later, and `json.value(x)` gives the
   `Json` of a value. An error inside a larger value says where: `JSON at servers[1].port: "no" is not an in-range Int.`

@@ -755,7 +755,8 @@
         "Database",
         "Row",
         "SqlValue",
-        "connect"
+        "connect",
+        "decode"
       ]
     },
     {
@@ -3799,6 +3800,17 @@
       ],
       "documentation": "",
       "module": "std.http"
+    },
+    {
+      "name": "decode",
+      "signature": "std.sql.decode[T : json.Codable](rows : List[Row], ignoreUnknown : Bool = false, snakeCase : Bool = false) : List[T] or Error",
+      "parameters": [
+        "rows : List[Row]",
+        "ignoreUnknown : Bool = false",
+        "snakeCase : Bool = false"
+      ],
+      "documentation": "",
+      "module": "std.sql"
     },
     {
       "name": "connect",
@@ -26400,6 +26412,28 @@
         "parameters": [
           "sql : String",
           "values : List[SqlValue] = []"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "execute",
+        "receiver": "Database",
+        "signature": "Database.execute[T : json.Codable](sql : String, values : T) : Int or Error with Effects",
+        "parameters": [
+          "sql : String",
+          "values : T"
+        ],
+        "documentation": "",
+        "module": "std.sql"
+      },
+      {
+        "name": "query",
+        "receiver": "Database",
+        "signature": "Database.query[T : json.Codable](sql : String, values : T) : List[Row] or Error with Effects",
+        "parameters": [
+          "sql : String",
+          "values : T"
         ],
         "documentation": "",
         "module": "std.sql"

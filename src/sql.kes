@@ -5,12 +5,25 @@
 //     import std.sql
 //
 //     let db := sql.connect("sqlite:shop.db")?
-//     db.execute("INSERT INTO orders (name, cents) VALUES (?, ?)", [Text("Ana"), Integer(1200)])?
-//     for (row in db.query("SELECT name, cents FROM orders")?) {
-//         print(row.text("name")?)
-//     }
+//     db.execute("INSERT INTO orders (name, cents) VALUES (?, ?)", ("Ana", 1200))?
+//
+//     record Order(name : String, cents : Int)
+//     let orders : List[Order] := sql.decode(db.query("SELECT name, cents FROM orders")?)?
 
+import std.csv.{
+    Column,
+    Shape,
+    cellText,
+    cellValue,
+    column,
+    inRow,
+    matchHeader,
+    member,
+    shapeOf,
+    typeOf,
+}
 import std.encoding
+import std.json
 import std.sql.rt as rt
 
 // A value for a `?` in a statement. The database receives it apart from the SQL, so text
@@ -96,6 +109,118 @@ public record Row(columns : List[String], cells : List[Option[String]], start : 
     }
 }
 
+// The value for one `?`. A List or a record inside goes as JSON text.
+function sqlValue(value : Json, column : Column) : SqlValue or Error = match value {
+    JNull => Null,
+    JBool(flag) => Boolean(flag),
+    JNumber(x) => if column.kind == "integer" then Integer(x.toInt()) else Real(x),
+    // An Int that a double cannot hold comes as its digits.
+    JString(text) if column.kind == "integer" =>
+        match parseInt(text) {
+            Error(_) => Error(f"std.sql: {text} is too large for an integer"),
+            number => Integer(number),
+        },
+    _ => SqlValue.Text(cellText(value, column)),
+}
+
+// What the `?`s of a statement get from a value of the program.
+function sqlValues[T : json.Codable](values : T) : List[SqlValue] or Error {
+    let described : JsonSchema[T] := json.schema()
+    let schema := json.parse(described.text)?
+    let whole := json.value(values)
+    if let Some(shape) := shapeOf(schema, schema) {
+        let parts :=
+            match whole {
+                JObject(fields) => [value for (_, value) in fields],
+                JArray(items) => items,
+                _ => [],
+            }
+        return [sqlValue(value, column)? for (value, column) in parts.zip(shape.columns)]
+    }
+    if typeOf(schema) == "array" {
+        let item := column("", member(schema, "items"), true)
+        return match whole { JArray(items) => [sqlValue(value, item)? for value in items], _ => [] }
+    }
+    return [sqlValue(whole, column("", schema, true))?]
+}
+
+// What a cell holds, where None is NULL.
+function sqlCell(cell : Option[String], column : Column) : Json or Error {
+    let text := match cell { Some(text) => text, None => return JNull }
+    if column.kind == "string" {
+        return JString(text)
+    }
+    // PostgreSQL writes t and f. SQLite has no boolean type and keeps 1 and 0.
+    let word :=
+        if column.kind != "boolean" then text
+        else match text { "t" | "1" => "true", "f" | "0" => "false", _ => text }
+    return match cellValue(word, column)? {
+        Some(value) => value,
+        None => Error(f"\"{text}\" is no value"),
+    }
+}
+
+// The rows of a query as values of `T`. A record takes the columns by name, in any order, and a
+// tuple by position. For another type the query gives one column.
+//
+// NULL is None for an Option, and an Error for another type. `ignoreUnknown` skips columns that no
+// field has. `snakeCase` reads the field `unitPrice` from the column `unit_price`.
+public function decode[T : json.Codable](
+    rows : List[Row],
+    ignoreUnknown : Bool = false,
+    snakeCase : Bool = false,
+) : List[T] or Error {
+    if rows.isEmpty() {
+        return []
+    }
+    let described : JsonSchema[T] := json.schema()
+    let named : JsonSchema[T] := json.schema(snakeCase = snakeCase)
+    let schema := json.parse(described.text)?
+    let given := shapeOf(schema, json.parse(named.text)?)
+    let shape := given ?? Shape([column("", schema, true)], false)
+    let header := rows[0].columns
+    let columns :=
+        if shape.named then matchHeader("std.sql", shape, header, ignoreUnknown)?
+        else [Some(column) for column in shape.columns]
+    if header.length() != columns.length() {
+        return Error(
+            f"std.sql: the result has {header.length()} columns, and {columns.length()} are expected",
+        )
+    }
+    let mut result : List[T] = []
+    for ((number, row) in rows.enumerate()) {
+        if row.columns != header {
+            return Error("std.sql: these rows come from different queries")
+        }
+        let fields : Array[(String, Json)] = Array.empty()
+        for ((i, place) in columns.enumerate()) {
+            if let Some(column) := place {
+                match sqlCell(row.cells[row.start + i], column) {
+                    Error(e) =>
+                        return Error(
+                            f"std.sql: row {number + 1}, column {header[i]}: {e.message()}",
+                        ),
+                    value => fields.append((column.field, value)),
+                }
+            }
+        }
+        let whole :=
+            if shape.named then JObject(fields.toList())
+            else if given.isSome() then JArray([value for (_, value) in fields]) else fields[0][1]
+        let read : T or Error := json.decode(whole)
+        match read {
+            Error(e) => {
+                let names :=
+                    if shape.named then [(column.field, column.name) for column in shape.columns]
+                    else [(f"[{i}]", name) for (i, name) in header.enumerate()]
+                return inRow("std.sql", e, number + 1, names)
+            },
+            value => { result = result + [value] },
+        }
+    }
+    return result
+}
+
 // An open database. Every task can use the same value at the same time. `ticket` is 0,
 // except for the value that `transaction` gives, which holds one connection.
 public record Database(id : Int, ticket : Int, postgres : Bool) {
@@ -116,6 +241,16 @@ public record Database(id : Int, ticket : Int, postgres : Bool) {
         let (changed, _, _) := this.run(sql, values)?
         return changed
     }
+
+    // The same with values of your own types: a tuple, a List, a record in the order of its
+    // fields, or one value.
+    public function execute[T : json.Codable](sql : String, values : T) : Int or
+            Error with Effects =
+        this.execute(sql, sqlValues(values)?)
+
+    public function query[T : json.Codable](sql : String, values : T) : List[Row] or
+            Error with Effects =
+        this.query(sql, sqlValues(values)?)
 
     // Runs a statement and returns its rows.
     public function query(sql : String, values : List[SqlValue] = []) : List[Row] or
@@ -207,7 +342,7 @@ public record Database(id : Int, ticket : Int, postgres : Bool) {
         this.execute(steps[version])?
         if this.postgres {
             this.execute("DELETE FROM kestrel_schema")?
-            this.execute("INSERT INTO kestrel_schema (version) VALUES (?)", [Integer(version + 1)])?
+            this.execute("INSERT INTO kestrel_schema (version) VALUES (?)", version + 1)?
         } else {
             this.execute(f"PRAGMA user_version = {version + 1}")?
         }

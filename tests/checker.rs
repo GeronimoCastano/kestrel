@@ -3560,3 +3560,25 @@ fn a_line_that_drops_a_value_is_refused() {
         "E_USE_AFTER_MOVE",
     );
 }
+
+#[test]
+fn a_version_written_for_a_type_wins_over_one_that_takes_any() {
+    let versions = "function show[T : Text](x : T) : String = f\"any {x}\"\n\
+        function show(x : Int) : String = f\"int {x}\"\n\
+        function pair[T : Text](x : T, y : Int) : String = \"first\"\n\
+        function pair[T : Text](x : Int, y : T) : String = \"second\"\n";
+    good(&format!(
+        "{versions}let a := show(1) + show(\"a\") + pair(\"a\", 1) + pair(1, \"a\")\n"
+    ));
+    // Each version is closer in one place, so neither wins.
+    refuses(
+        &format!("{versions}let a := pair(1, 1)\n"),
+        "E_AMBIGUOUS_CALL",
+    );
+    // Versions with one result tell a closure what `?` may return.
+    good(
+        "function save(x : Int) : Int or Error = x\n\
+         function save[T : Text](x : T) : Int or Error = f\"{x}\".length()\n\
+         function run() : Int or Error {\n    let f := () => save(parseInt(\"3\")? + 1)\n    f()\n}\n",
+    );
+}

@@ -3242,6 +3242,40 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Which of the versions that take a call stay: one written for the type of an argument wins
+    /// over one that takes any type there. Each version comes with the argument of each slot.
+    fn specific(
+        &self,
+        functions: &[FunctionType],
+        versions: &[(usize, &[Option<usize>])],
+        arguments: &[(Option<String>, Type, &Node, bool)],
+    ) -> Vec<bool> {
+        let takes_any = versions.iter().map(|(version, order)| {
+            let mut any = vec![false; arguments.len()];
+            for (slot, argument) in order.iter().enumerate() {
+                if let Some(argument) = *argument {
+                    let declared = &functions[*version].parameters[slot].ty;
+                    any[argument] = matches!(declared, Type::Parameter(_));
+                }
+            }
+            any
+        });
+        let takes_any: Vec<Vec<bool>> = takes_any.collect();
+        // A type that is still open settles nothing.
+        let known: Vec<bool> = arguments
+            .iter()
+            .map(|argument| !matches!(self.inference.resolve(&argument.1), Type::Variable(_)))
+            .collect();
+        let beats = |other: &[bool], mine: &[bool]| {
+            other != mine
+                && (0..arguments.len()).all(|i| other[i] == mine[i] || known[i] && mine[i])
+        };
+        takes_any
+            .iter()
+            .map(|mine| !takes_any.iter().any(|other| beats(other, mine)))
+            .collect()
+    }
+
     /// The only one of several functions whose first parameter takes the first argument.
     fn meant_overload(
         &mut self,
@@ -13150,8 +13184,30 @@ impl Checker<'_> {
     }
 
     fn call_preview(&mut self, callable: &Type, expected: Option<&Type>) -> Option<FunctionType> {
-        let Type::Function(function) = callable else {
-            return None;
+        let function = match (callable, expected) {
+            (Type::Function(function), _) => function,
+            // Versions that agree on a plain result give it before the arguments are read, so
+            // `() => db.execute(sql, now()?)` knows that it can return an Error.
+            (Type::Overloaded(versions), Some(expected)) if !versions.is_empty() => {
+                let result = &versions[0].result;
+                let mut open = false;
+                result.map(&mut |part| {
+                    open |= matches!(part, Type::Parameter(_) | Type::Variable(_));
+                    None
+                });
+                if !open
+                    && versions
+                        .iter()
+                        .all(|version| version.result.same_type(result))
+                {
+                    let before = self.inference.clone();
+                    if !self.inference.unify(result, expected) {
+                        self.inference = before;
+                    }
+                }
+                return None;
+            }
+            _ => return None,
         };
         let Type::Function(function) = self
             .inference
@@ -14468,6 +14524,11 @@ impl Checker<'_> {
         }
         if let Some(nearest) = matches.iter().map(|m| m.7).min() {
             matches.retain(|m| m.7 == nearest);
+        }
+        if matches.len() > 1 {
+            let found: Vec<_> = matches.iter().map(|m| (m.0, m.2.as_slice())).collect();
+            let mut specific = self.specific(&functions, &found, arguments).into_iter();
+            matches.retain(|_| specific.next() == Some(true));
         }
         if matches.is_empty()
             && let (Some(expected), Some(found)) = (expected, wrong_results.first())

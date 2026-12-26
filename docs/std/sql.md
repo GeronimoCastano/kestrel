@@ -9,10 +9,12 @@ import std.sql
 
 let db := sql.connect("sqlite:shop.db")?
 db.execute("CREATE TABLE IF NOT EXISTS orders (name TEXT, cents INTEGER)")?
-db.execute("INSERT INTO orders (name, cents) VALUES (?, ?)", [SqlValue.Text("Ana"), Integer(1200)])?
-for (row in db.query("SELECT name, cents FROM orders")?) {
-    print(f"{row.text("name")?} paid {row.int("cents")?}")
-}
+db.execute("INSERT INTO orders (name, cents) VALUES (?, ?)", ("Ana", 1200))?
+
+record Order(name : String, cents : Int)
+
+let orders : List[Order] := sql.decode(db.query("SELECT name, cents FROM orders")?)?
+print(orders.map(o => o.cents).sum())    // 1200
 ```
 
 An app on a phone or a desktop uses SQLite. A server that several people reach at once uses
@@ -66,6 +68,7 @@ Runs a statement and returns how many rows it changed.
 
 ```kestrel
 execute(sql : String, values : List[SqlValue] = []) : Int or Error with Effects
+execute[T : json.Codable](sql : String, values : T) : Int or Error with Effects
 ```
 
 ### `query(sql, values)`
@@ -81,6 +84,18 @@ query(sql : String, values : List[SqlValue] = []) : List[Row] or Error with Effe
 
 Write a `?` where a value goes and pass the value beside the SQL. The database receives the
 two apart, so text from a visitor never becomes SQL.
+
+```kestrel
+db.query("SELECT * FROM orders WHERE name = ?", "Ana")?
+db.execute("UPDATE orders SET cents = ? WHERE name = ?", (1500, "Ana"))?
+db.execute("INSERT INTO orders (name, cents) VALUES (?, ?)", Order("Ben", 900))?
+```
+
+One value fills one `?`. The parts of a tuple, the items of a List and the fields of a record
+fill one each, in their order. `None` is NULL, and a case of an enum without values is its name.
+A List or a record inside another one goes as JSON text.
+
+Bytes have no such form. For them, and to choose the SQL type yourself, pass a `List[SqlValue]`:
 
 | Case | SQL type |
 |---|---|
@@ -108,8 +123,8 @@ transaction[T](work : Database -> T or Error with Effects) : T or Error with Eff
 
 ```kestrel
 db.transaction(tx => {
-    tx.execute("UPDATE accounts SET cents = cents - ? WHERE id = ?", [Integer(500), Integer(1)])?
-    tx.execute("UPDATE accounts SET cents = cents + ? WHERE id = ?", [Integer(500), Integer(2)])
+    tx.execute("UPDATE accounts SET cents = cents - ? WHERE id = ?", (500, 1))?
+    tx.execute("UPDATE accounts SET cents = cents + ? WHERE id = ?", (500, 2))
 })?
 ```
 
@@ -141,7 +156,45 @@ the program knows gives an Error.
 
 Closes the connections. A statement that is running finishes first.
 
+## `decode(rows, ignoreUnknown, snakeCase)`
+
+The rows of a query as values of your own type, which the annotation names.
+
+```kestrel
+decode[T : json.Codable](
+    rows : List[Row],
+    ignoreUnknown : Bool = false,
+    snakeCase : Bool = false,
+) : List[T] or Error
+```
+
+| Argument | Meaning |
+|---|---|
+| `rows` | What `query` returned. |
+| `ignoreUnknown` | `true` skips columns that no field has. Otherwise such a column is an Error. |
+| `snakeCase` | `true` reads the field `unitPrice` from the column `unit_price`. |
+
+```kestrel
+let names : List[String] := sql.decode(db.query("SELECT name FROM orders")?)?
+let sums : List[(String, Int)] := sql.decode(
+    db.query("SELECT name, sum(cents) FROM orders GROUP BY name")?,
+)?
+let found : List[Order] := sql.decode(db.query("SELECT * FROM orders WHERE name = ?", "Ana")?)?
+print(found.first())
+```
+
+A record takes the columns by name, and a tuple by position. For any other type the query gives
+one column. NULL becomes `None` for an `Option`, and an Error for another type:
+
+```text
+std.sql: row 2, column note: expected String, found null.
+```
+
+A List or a record reads the JSON text of its column. In PostgreSQL that can be a `jsonb` column.
+
 ## Row
+
+A row by hand, for a query whose columns you do not know in advance and for bytes.
 
 | Method | Result |
 |---|---|
@@ -158,7 +211,7 @@ take jobs from it at once, because `SKIP LOCKED` passes over a job that another 
 db.transaction(tx => {
     for (job in tx.query("SELECT id, address FROM receipts ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED")?) {
         sendReceipt(job.text("address")?)?
-        tx.execute("DELETE FROM receipts WHERE id = ?", [Integer(job.int("id")?)])?
+        tx.execute("DELETE FROM receipts WHERE id = ?", job.int("id")?)?
     }
     true
 })?

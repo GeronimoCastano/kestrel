@@ -16460,11 +16460,45 @@
       "documentation": ""
     },
     {
+      "name": "decode",
+      "signature": "std.sql.decode[T : json.Codable](rows : List[Row], ignoreUnknown : Bool = false, snakeCase : Bool = false) : List[T] or Error",
+      "parameters": [
+        "rows : List[Row]",
+        "ignoreUnknown : Bool = false",
+        "snakeCase : Bool = false"
+      ],
+      "module": "std.sql",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "execute",
       "signature": "Database.execute(sql : String, values : List[SqlValue] = []) : Int or Error with Effects",
       "parameters": [
         "sql : String",
         "values : List[SqlValue] = []"
+      ],
+      "module": "std.sql",
+      "receiver": "Database",
+      "documentation": ""
+    },
+    {
+      "name": "execute",
+      "signature": "Database.execute[T : json.Codable](sql : String, values : T) : Int or Error with Effects",
+      "parameters": [
+        "sql : String",
+        "values : T"
+      ],
+      "module": "std.sql",
+      "receiver": "Database",
+      "documentation": ""
+    },
+    {
+      "name": "query",
+      "signature": "Database.query[T : json.Codable](sql : String, values : T) : List[Row] or Error with Effects",
+      "parameters": [
+        "sql : String",
+        "values : T"
       ],
       "module": "std.sql",
       "receiver": "Database",
@@ -19331,7 +19365,8 @@
         "Database",
         "Row",
         "SqlValue",
-        "connect"
+        "connect",
+        "decode"
       ]
     },
     {

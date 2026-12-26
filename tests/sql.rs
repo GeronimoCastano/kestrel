@@ -32,7 +32,59 @@ fn text(output: Output) -> String {
 
 /// What both databases must do alike. ADDRESS is replaced.
 const SHARED: &str = r#"
+import std.json
 import std.sql
+
+enum Kind {
+    Food
+    Travel
+}
+
+record Trip(
+    id : Int,
+    title : String,
+    unitPrice : double,
+    kind : Kind = Kind.Food,
+    paid : Bool = false,
+    note : Option[String] = None,
+    tags : List[String] = [],
+    extra : Json = JNull,
+)
+
+function message[T](value : T or Error) : String = match value { Error(e) => e.message(), _ => "fine" }
+
+// Records, tuples and single values in both directions.
+function typed(db : Database) : void or Error with Effects {
+    db.execute("DROP TABLE IF EXISTS trips")?
+    db.execute("CREATE TABLE trips (id BIGINT, title TEXT, unit_price DOUBLE PRECISION, kind TEXT, paid BOOLEAN, note TEXT, tags TEXT, extra TEXT)")?
+    let insert := "INSERT INTO trips VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    let first := Trip(1, "a'; DROP TABLE trips; --", 2.0, Kind.Travel, true, Some(""), ["x", "y,z"], JObject([("n", JNumber(1.0))]))
+    let second := Trip(9007199254740993, "", 0.1)
+    print(db.execute(insert, first)?, db.execute(insert, second)?)
+    let all : List[Trip] := sql.decode(db.query("SELECT * FROM trips ORDER BY id")?, snakeCase = true)?
+    print(all == [first, second])
+    let titles : List[String] := sql.decode(db.query("SELECT title FROM trips WHERE id = ?", 1)?)?
+    print(titles)
+    let pairs : List[(Int, Option[String])] := sql.decode(db.query("SELECT id, note FROM trips WHERE id IN (?, ?) ORDER BY id", [9007199254740993, 1])?)?
+    print(pairs)
+    let none : List[Trip] := sql.decode(db.query("SELECT * FROM trips WHERE unit_price > ? AND title <> ?", (5.0, "b"))?)?
+    print(none)
+    let wrong : List[(Int, String)] or Error := sql.decode(db.query("SELECT id, note FROM trips ORDER BY id")?)
+    print(message(wrong))
+    let named : List[Trip] or Error := sql.decode(db.query("SELECT id, title FROM trips")?)
+    print(message(named))
+    let words : List[Int] or Error := sql.decode(db.query("SELECT title FROM trips WHERE id = 1")?)
+    print(message(words))
+    let two : List[Int] or Error := sql.decode(db.query("SELECT id, title FROM trips")?)
+    print(message(two))
+    let mixed : List[Int] or Error := sql.decode(db.query("SELECT 1 AS a")? + db.query("SELECT 2 AS b")?)
+    print(message(mixed))
+    print(message(db.execute(insert, (1, 2))))
+    // The result of the call tells the closure that `?` may return an Error.
+    let later := () => db.execute("UPDATE trips SET id = ?", parseInt("7")?)
+    print(later()?)
+    let _ := db.execute("DROP TABLE trips")?
+}
 
 function addOne(db : Database) : void or Error with Effects {
     let _ := db.transaction(tx => tx.execute("UPDATE jobs SET cents = cents + ?", [Integer(1)]))?
@@ -92,13 +144,21 @@ function start() : void or Error with Effects {
     }?
     print(db.query("SELECT cents FROM jobs")?[0].int("cents")?)
     db.execute("DROP TABLE jobs")?
+    typed(db)?
     db.close()
     match db.query("SELECT 1") { Error(_) => print("closed"), _ => print("open") }
 }
 start()?
 "#;
 
-const SHARED_OUTPUT: &str = "1\n2\n2\nnewer\n1\nO'Neil'); DROP TABLE jobs; -- ? Zoë\n9007199254740993\ntrue\ntrue\nNone\na?b\nNULL refused\nnot a number\nno column\n0\nrolled back\n9007199254740993\nno nesting\ncommit refused\n1\n0\n40\nclosed\n";
+const SHARED_OUTPUT: &str = "1\n2\n2\nnewer\n1\nO'Neil'); DROP TABLE jobs; -- ? Zoë\n9007199254740993\ntrue\ntrue\nNone\na?b\nNULL refused\nnot a number\nno column\n0\nrolled back\n9007199254740993\nno nesting\ncommit refused\n1\n0\n40\n\
+1 1\ntrue\n[a'; DROP TABLE trips; --]\n[(1, Some()), (9007199254740993, None)]\n[]\n\
+std.sql: row 2, column note: expected String, found null.\n\
+std.sql: the column \"unitPrice\" is missing\n\
+std.sql: row 1, column title: \"a'; DROP TABLE trips; --\" is not a whole number\n\
+std.sql: the result has 2 columns, and 1 are expected\n\
+std.sql: these rows come from different queries\n\
+std.sql: the statement has 8 `?` but the call gives 2 values\n2\nclosed\n";
 
 #[test]
 fn sqlite_runs_the_shared_program() {

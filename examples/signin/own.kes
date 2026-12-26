@@ -69,7 +69,7 @@ public function step(
     let found :=
         db.query(
             "SELECT * FROM attempts WHERE state = ? AND company = 'passkey' AND expires > ?",
-            [SqlValue.Text(sent.state), Integer(now)],
+            (sent.state, now),
         )?
     if found.length() != 1 {
         return Response(400, "This sign-in has ended. Start again in the app.")
@@ -80,48 +80,39 @@ public function step(
     match name {
         "use" => {
             let id := crypto.passkeyId(sent.reply) ?? ""
-            for (row in db.query("SELECT * FROM passkeys WHERE id = ?", [SqlValue.Text(id)])?) {
+            for (row in db.query("SELECT * FROM passkeys WHERE id = ?", id)?) {
                 let known := Passkey(id, row.text("key")?, row.int("uses")?)
                 let used :=
                     crypto.checkPasskey(sent.reply, known, challenge, home) ??
                         return Response(403, "The passkey was not accepted. Try again.")
-                db.execute(
-                    "UPDATE passkeys SET uses = ? WHERE id = ?",
-                    [Integer(used.uses), SqlValue.Text(id)],
-                )?
+                db.execute("UPDATE passkeys SET uses = ? WHERE id = ?", (used.uses, id))?
                 return say(Next(back = finish(attempt, row.text("person")?)?))
             }
             return Response(403, "This account no longer exists here. Create a new one.")
         },
         "password" => {
             let email := plain(sent.email)
-            db.execute("DELETE FROM misses WHERE expires <= ?", [Integer(now)])?
-            let misses := db.query("SELECT 1 FROM misses WHERE email = ?", [SqlValue.Text(email)])?
+            db.execute("DELETE FROM misses WHERE expires <= ?", now)?
+            let misses := db.query("SELECT 1 FROM misses WHERE email = ?", email)?
             if misses.length() >= MISSES {
                 return Response(429, "Too many tries. Wait a quarter of an hour, or use a passkey.")
             }
             let people :=
                 db.query(
                     "SELECT id, name, hash FROM people JOIN passwords ON person = id WHERE company = 'passkey' AND subject = ?",
-                    [SqlValue.Text(email)],
+                    email,
                 )?
             let hash := if people.isEmpty() then NOBODY else people[0].text("hash")?
             if !crypto.checkPassword(sent.password, hash)? || people.isEmpty() {
-                db.execute(
-                    "INSERT INTO misses VALUES (?, ?)",
-                    [SqlValue.Text(email), Integer(now + 900)],
-                )?
+                db.execute("INSERT INTO misses VALUES (?, ?)", (email, now + 900))?
                 return Response(403, "The email address or the password is wrong.")
             }
             let id := people[0].text("id")?
-            let keys := db.query("SELECT 1 FROM passkeys WHERE person = ?", [SqlValue.Text(id)])?
+            let keys := db.query("SELECT 1 FROM passkeys WHERE person = ?", id)?
             if !keys.isEmpty() {
                 return say(Next(back = finish(attempt, id)?))
             }
-            db.execute(
-                "UPDATE attempts SET person = ? WHERE state = ?",
-                [SqlValue.Text(id), SqlValue.Text(sent.state)],
-            )?
+            db.execute("UPDATE attempts SET person = ? WHERE state = ?", (id, sent.state))?
             return say(Next(offer = true, person = id, name = people[0].text("name")?))
         },
         "new" => return create(db, home, sent, attempt, challenge, finish),
@@ -144,12 +135,7 @@ function keep(db : Database, person : String, made : Passkey) : void or Error wi
     let _ :=
         db.execute(
             "INSERT INTO passkeys VALUES (?, ?, ?, ?)",
-            [
-                SqlValue.Text(made.id),
-                SqlValue.Text(person),
-                SqlValue.Text(made.key),
-                Integer(made.uses),
-            ],
+            (made.id, person, made.key, made.uses),
         )?
 }
 
@@ -182,7 +168,7 @@ function create(
     let fresh :=
         db.execute(
             "INSERT INTO people (id, company, subject, name, email) VALUES (?, 'passkey', ?, ?, '') ON CONFLICT (company, subject) DO NOTHING",
-            [SqlValue.Text(id), SqlValue.Text(email), SqlValue.Text(name)],
+            (id, email, name),
         )?
     if fresh == 0 {
         return Response(409, "This address has an account. Sign in instead.")
@@ -190,11 +176,7 @@ function create(
     if let Some(key) := made {
         keep(db, id, key)?
     } else {
-        let _ :=
-            db.execute(
-                "INSERT INTO passwords VALUES (?, ?)",
-                [SqlValue.Text(id), SqlValue.Text(hash)],
-            )?
+        let _ := db.execute("INSERT INTO passwords VALUES (?, ?)", (id, hash))?
     }
     return say(Next(back = finish(attempt, id)?))
 }

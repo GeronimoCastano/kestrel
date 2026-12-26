@@ -123,6 +123,8 @@ fn a_wrong_cell_is_an_error_that_names_the_row_and_the_column() {
 ]) {
     show(text)
 }
+let pairs : List[(Int, Kind)] or Error := csv.decode("1,Food\n2,Fun\n")
+print(match pairs { Error(e) => e.message(), _ => "ok" })
 let numbers : List[Int] or Error := csv.decode("1\n")
 print(match numbers { Error(e) => e.message(), _ => "ok" })
 "#
@@ -140,6 +142,7 @@ print(match numbers { Error(e) => e.message(), _ => "ok" })
          CSV: the column \"day\" is there twice\n\
          CSV: row 2 has 3 fields, and 2 are expected\n\
          CSV: a quoted field that starts on line 2 is never closed\n\
+         CSV: row 2, column 2: \"Fun\" is not a case of Kind.\n\
          CSV: a row becomes a record or a tuple, and this type is neither\n"
     );
 }
