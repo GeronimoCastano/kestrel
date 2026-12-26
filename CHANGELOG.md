@@ -15,6 +15,7 @@ bumps the minor number.
 - A function whose `if` gives a borrowed value in one branch and returns one in the next compiles. It stopped with
   `E_NATIVE_OWNERSHIP`.
 - A file with more than about 400 functions passes the ownership check. It stopped with `E_BORROW_LIMIT`.
+- A build that lacks a C library says to name it with `--link` on Windows and with LLVM's linker too.
 - `json.decode` with `snakeCase = true` reads a number that stands apart in a name, so the field `line1` takes `line_1`
   as well as `line1`.
 - `csv.decode` and `csv.encode` read and write rows as records of yours: `let sales : List[Sale] := csv.decode(text)?`.

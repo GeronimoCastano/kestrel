@@ -4046,9 +4046,11 @@ fn build_at(
                 })
                 .collect::<Vec<_>>(),
         );
+        // In the words of Apple's linker, GNU's, Microsoft's and LLVM's.
         let hint = if detail.contains("Undefined symbols")
             || detail.contains("undefined reference")
             || detail.contains("unresolved external symbol")
+            || detail.contains("undefined symbol")
         {
             "\nA C function's library may be missing; name it with --link, as in --link z."
         } else {
