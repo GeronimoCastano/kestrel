@@ -1506,7 +1506,11 @@ impl Loader {
                     let ty = imported.names.get(original_name);
                     let theorem = imported.theorems.get(original_name);
                     if value.is_none() && ty.is_none() && theorem.is_none() {
-                        diagnostics.push(private_import(selected, selected_name, &name, &imported));
+                        let owners = self.owners(original_name, &package);
+                        let error =
+                            private_import(selected, selected_name, &name, &imported, &owners);
+                        diagnostics.push(error);
+                        environment.refused.insert(selected_name.into());
                         continue;
                     }
                     if let Some(value) = value
@@ -1589,6 +1593,22 @@ impl Loader {
     }
 
     /// A dependency's modules carry its name: `matrix/ops.kes` is `matrix.ops`.
+    /// The modules read so far that export `name` to a file of `package`.
+    fn owners(&self, name: &str, package: &Path) -> Vec<String> {
+        let mut owners = self
+            .loaded
+            .iter()
+            .filter(|(path, index)| {
+                let exports =
+                    exported_environment(&self.modules[**index], path.parent() == Some(package));
+                exports.names.contains_key(name) || exports.values.contains_key(name)
+            })
+            .map(|(path, _)| self.module_name(path))
+            .collect::<Vec<_>>();
+        owners.sort();
+        owners
+    }
+
     fn module_name(&self, path: &Path) -> String {
         for (module, file, _) in VIRTUAL_MODULES {
             if path == virtual_path(&self.root, file) {
@@ -2236,9 +2256,26 @@ fn bind_own_theorems(
 }
 
 /// The error for a name in the braces of an import that the module does not have.
-fn private_import(node: &Node, name: &str, module: &str, exports: &Environment) -> Diagnostic {
+/// `owners` are the other modules of the program that have it.
+fn private_import(
+    node: &Node,
+    name: &str,
+    module: &str,
+    exports: &Environment,
+    owners: &[String],
+) -> Diagnostic {
     let known = exports.values.keys().chain(exports.names.keys());
-    let near = crate::familiar::export(module, name, known.map(String::as_str));
+    let near = match owners {
+        _ if module.starts_with("std.") => None,
+        [] => None,
+        [owner] => Some(format!(
+            "Import it from its own module: `import {owner}.{{{name}}}`."
+        )),
+        [first @ .., last] => Some(format!("`{}` and `{last}` have it.", first.join("`, `"))),
+    };
+    let near = near
+        .map(|hint| (hint, None))
+        .or_else(|| crate::familiar::export(module, name, known.map(String::as_str)));
     let (hint, near) = near.unwrap_or_else(|| {
         let hint = if module.starts_with("std.") {
             "The module's page in the documentation lists what it has."
@@ -3440,7 +3477,9 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
                             .insert(name_text.into(), theorem.clone());
                     } else {
                         let module = crate::lexer::path_name(parsed.source.slice(head.span));
-                        diagnostics.push(private_import(name, name_text, &module, &standard));
+                        let error = private_import(name, name_text, &module, &standard, &[]);
+                        diagnostics.push(error);
+                        environment.refused.insert(name_text.into());
                     }
                 }
             } else {

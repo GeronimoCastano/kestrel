@@ -271,6 +271,28 @@ fn private_declarations_do_not_leak_through_imports() {
 }
 
 #[test]
+fn a_refused_import_is_one_error_that_names_the_right_module() {
+    let project = Project::new(&[
+        (
+            "a.kes",
+            "public class Ref { public var n : Int = 0 }\npublic function make() : Ref = Ref()\npublic function size(r : Ref) : Int = r.n\n",
+        ),
+        (
+            "b.kes",
+            "import a.{Ref, make}\npublic function other() : Ref = make()\n",
+        ),
+        (
+            "c.kes",
+            "import b.{Ref, other, nothing}\nimport a.{make, size}\nfunction f(r : Ref) : Int = size(r)\nfor (x in nothing) { print(x) }\nprint(nothing(3) + 1, f(make()))\nlet r : Ref := make()\n",
+        ),
+    ]);
+    let errors = project.check("c.kes").render_diagnostics();
+    assert_eq!(errors.matches("error[").count(), 2, "{errors}");
+    assert_eq!(errors.matches("E_PRIVATE_IMPORT").count(), 2, "{errors}");
+    assert!(errors.contains("`import a.{Ref}`"), "{errors}");
+}
+
+#[test]
 fn package_visibility_is_limited_to_the_same_folder() {
     let project = Project::new(&[
         ("lib.kes", "package function shared() : Int = 1"),

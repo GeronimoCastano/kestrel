@@ -182,6 +182,8 @@ pub(crate) struct Environment {
     pub proofs: crate::proof::Definitions,
     /// Theorem names visible through imports, local or qualified, and their declarations.
     pub theorems: BTreeMap<String, crate::resolution::DeclarationId>,
+    /// Names whose import failed. The import has the error, so their uses bring no more.
+    pub refused: BTreeSet<String>,
 }
 
 /// What callers in other modules need to know about a function, method or constructor.
@@ -6203,6 +6205,8 @@ impl<'a> Checker<'a> {
                     let ty = Type::Named(id.clone(), vec![]);
                     self.expand(&ty, &mut BTreeSet::new())
                         .unwrap_or(Type::Invalid)
+                } else if self.environment.refused.contains(&name) {
+                    Type::Invalid
                 } else if implicit {
                     Type::Parameter(name)
                 } else {
@@ -10261,6 +10265,9 @@ impl Checker<'_> {
 
     /// Reports a name that nothing declares, with what the reader most likely meant.
     fn unknown_name(&mut self, node: &Node, name: &str) {
+        if self.environment.refused.contains(name) {
+            return;
+        }
         let after = self.source.text[node.span.end..].trim_start_matches([' ', '\t']);
         let (hint, fixes) = if after.starts_with('=')
             && !after.starts_with("==")
@@ -17546,6 +17553,10 @@ impl Checker<'_> {
     }
 
     fn iteration_item(&mut self, node: &Node, collection: &Type, expression: &Node) -> Type {
+        // The collection has an error of its own, so its items bring no more.
+        if *collection == Type::Invalid {
+            return Type::Invalid;
+        }
         let item = self.inference.fresh();
         if let Some(instance) =
             self.trait_instance(collection, "Iterable", &[], &mut BTreeSet::new())
