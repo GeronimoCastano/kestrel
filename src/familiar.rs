@@ -286,7 +286,7 @@ pub(crate) fn member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         (_, "filterNot" | "reject" | "without") => "Write `xs.filter(x => !test(x))`.",
         (_, "isNotEmpty" | "notEmpty" | "nonEmpty") => "Write `!xs.isEmpty()`.",
         (_, "filterMap" | "compactMap" | "mapNotNull" | "compact" | "filter_map") => {
-            "Write `xs.flatMap(x => match f(x) { Some(y) => [y], None => [] })`."
+            "Write `xs.flatMap(f)`: an item for which `f` returns None is left out."
         }
         (_, "zipWith") => "Write `xs.zip(ys).map(((x, y)) => x + y)`.",
         (_, "takeLast") => "Write `xs[-2:]` for the last two.",

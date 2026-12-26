@@ -2780,6 +2780,26 @@
       "module": "std.datetime"
     },
     {
+      "name": "format",
+      "signature": "std.datetime.format(t : DateTime, pattern : String) : String",
+      "parameters": [
+        "t : DateTime",
+        "pattern : String"
+      ],
+      "documentation": "",
+      "module": "std.datetime"
+    },
+    {
+      "name": "parse",
+      "signature": "std.datetime.parse(text : String, pattern : String) : DateTime or Error",
+      "parameters": [
+        "text : String",
+        "pattern : String"
+      ],
+      "documentation": "",
+      "module": "std.datetime"
+    },
+    {
       "name": "zone",
       "signature": "std.datetime.zone(name : String) : Zone or Error with Effects",
       "parameters": [
@@ -10024,6 +10044,16 @@
           "f : T -> List[U]"
         ],
         "documentation": "The items of every List that `f` returns, one after the other.",
+        "module": "std.core"
+      },
+      {
+        "name": "flatMap",
+        "receiver": "List[T]",
+        "signature": "List[T].flatMap[T, U : Copy](f : T -> Option[U]) : List[U]",
+        "parameters": [
+          "f : T -> Option[U]"
+        ],
+        "documentation": "The values that `f` finds. An item for which it returns None is left out.",
         "module": "std.core"
       },
       {

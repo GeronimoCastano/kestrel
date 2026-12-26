@@ -502,6 +502,51 @@ pub(crate) fn block_end(
     (end, false)
 }
 
+/// `r"say \"hi\""` ends at its second quote, and the rest of the line reads as code. One error
+/// that says so replaces the errors of that line.
+pub(crate) fn quotes_in_raw_strings(
+    text: &str,
+    tokens: &[Token],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if diagnostics.is_empty() {
+        return;
+    }
+    for token in tokens
+        .iter()
+        .filter(|token| token.kind == TokenKind::String)
+    {
+        let literal = &text[token.span.range()];
+        let Some((_, true, false, open)) = opening(literal) else {
+            continue;
+        };
+        let goes_on = text[token.span.end..]
+            .starts_with(|ch: char| !ch.is_whitespace() && !")],;:}.".contains(ch));
+        if literal.len() < open + 2 || !literal.ends_with("\\\"") || !goes_on {
+            continue;
+        }
+        let line = text[token.span.start..]
+            .find('\n')
+            .map_or(text.len(), |offset| token.span.start + offset);
+        let within =
+            |error: &Diagnostic| error.span.start >= token.span.start && error.span.start <= line;
+        let Some(first) = diagnostics.iter().position(within) else {
+            continue;
+        };
+        diagnostics.retain(|error| !within(error));
+        diagnostics.insert(
+            first,
+            Diagnostic::new(
+                "E_STRING_ESCAPE",
+                "A raw string ends at its next quote, also after a backslash.",
+                Span::new(token.span.end - 2, token.span.end),
+            )
+            .with_hint("Write `r\"\"\"...\"\"\"` for a raw text with quotes in it."),
+        );
+        return;
+    }
+}
+
 /// The end of a one-line raw string: after its closing quote, or at the line break that
 /// leaves it unclosed. Nothing inside is an escape.
 pub(crate) fn raw_end(text: &str, content: usize, end: usize) -> (usize, bool) {

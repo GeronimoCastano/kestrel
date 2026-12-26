@@ -346,7 +346,7 @@ function describe(n : Int) : String {
 
 - `= expression` is for a one-line body. `{ ... }` is for a longer body. The last line of a block is its result.
 - Names before one annotation share it: `function pow(base exp : double) : double` means `base : double, exp : double`. The same form works in theorem parameters and lambdas. A grouped default is rejected.
-- Two functions may share a name when their parameters differ, and the arguments of a call choose one. `show(x : Int)` wins over `show[T : Text](x : T)` for an Int, because it is written for that type. A call that fits two equally is refused with `E_AMBIGUOUS_CALL`.
+- Two functions may share a name when their parameters differ, and the arguments of a call choose one. `show(x : Int)` wins over `show[T : Text](x : T)` for an Int, because it is written for that type. A call that fits two equally is refused with `E_AMBIGUOUS_CALL`. Where a function goes, as in `xs.map(show)`, the name stands for the version that fits there.
 - A `_` marks a slot that is left open. `add(1.0, _)` is a new function that waits for the second number.
 - The pipe `|>` passes a value along from left to right: `3.0 |> add(_, 1.0)` means `add(3.0, 1.0)`.
 
@@ -893,7 +893,7 @@ print(path)                            // C:\temp\new
 
 - An escape starts with a backslash: `\n`, `\t`, `\"`, `\\`, `\u03bb` with four hexadecimal digits, and `\u{1F600}` with the number of any Unicode character. In an f-string, `{{` and `}}` are braces.
 - `"""` opens a block string that runs over several lines. Its escapes work as they do in `"…"`. The line break after the opening quotes goes, and so does the line break before closing quotes that stand on their own line. The closing quotes' indentation comes off every later line. A line indented less than the closing quotes is an error.
-- `r"…"` is a raw string: backslashes are plain text, and the string ends at the next quote. `r"""…"""` is a raw block string.
+- `r"…"` is a raw string: backslashes are plain text, and the string ends at the next quote, also after a backslash. `r"""…"""` is a raw block string. Quotes may stand in it: `r"""name="(\w+)";"""`.
 - `f"{x=}"` prints the source text, `=`, and the value in debug form: `x=3`, or `s="hi"` for a string. A format spec replaces the debug form, so `f"{x=:.2f}"` prints `x=3.00`.
 
 ## Theorems

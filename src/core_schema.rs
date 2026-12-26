@@ -199,6 +199,10 @@ impl Builder<'_, '_> {
                 ("String", []) => Ok(json_members(&[kind("string")])),
                 ("void", []) => Ok(json_members(&[kind("null")])),
                 (name, []) if is_json(&Type::named(name)) => Ok("{}".to_owned()),
+                (_, []) if is_date(ty) => Ok(json_members(&[
+                    kind("string"),
+                    ("format", json_text("date-time")),
+                ])),
                 ("Option", [item]) => {
                     let item = self.type_schema(item, names, node)?;
                     let null = json_members(&[kind("null")]);

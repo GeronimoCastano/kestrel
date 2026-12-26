@@ -320,6 +320,7 @@ is called (`E_TRAIT_BOUND`).
 | a tuple | an array of its items |
 | a record | an object with one member per field |
 | `json.Json` | the value itself, for a field whose form is not known in advance |
+| `datetime.DateTime` | a string in ISO 8601, such as `"2026-11-15T09:30:00Z"`. An offset in the text is applied, so the value is UTC |
 | an enum | the case name for a case without payloads, otherwise an object whose one key holds the payload array |
 
 ### Integers past the exact double range

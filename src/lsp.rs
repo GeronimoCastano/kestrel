@@ -2876,7 +2876,7 @@ fn imported_name_items(
             Type::Function(_) | Type::Overloaded(_) => COMPLETION_FUNCTION,
             _ => COMPLETION_CONSTANT,
         };
-        push(name, symbol.ty.to_string(), kind);
+        push(name, symbol.ty.outline(), kind);
     }
     for (name, id) in &environment.names {
         if name.contains('.') {

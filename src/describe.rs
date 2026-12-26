@@ -828,8 +828,8 @@ fn pattern_names<'a>(pattern: &'a Node, names: &mut Vec<(&'a Node, &'a Node)>) {
     }
 }
 
-/// The types that a call has not settled yet. They print as `?0`, and a reader knows such
-/// a type as `T`.
+/// The types that a call has not settled yet, or that an argument with an error leaves open.
+/// They print as `?0` and as words, and a reader knows such a type as `T`.
 struct Letters(Vec<String>);
 
 impl Letters {
@@ -844,6 +844,10 @@ impl Letters {
             if digits > 0 && !unknown.iter().any(|known| known == written) {
                 unknown.push(written.to_owned());
             }
+        }
+        let broken = Type::Invalid.to_string();
+        if text.contains(&broken) {
+            unknown.push(broken);
         }
         Self(unknown)
     }

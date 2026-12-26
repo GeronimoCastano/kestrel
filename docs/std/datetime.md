@@ -25,6 +25,9 @@ print(datetime.toUnix(t))    // 0
 | `minute` | `Int` | 0 to 59. |
 | `second` | `Int` | 0 to 59. |
 
+In JSON a `DateTime` is ISO 8601 text, so a field of this type also works in CSV, TOML and SQL.
+See [`json.decode`](json.md#the-json-form-of-each-type).
+
 A record literal such as `DateTime(2026, 11, 15, 12, 30, 0)` builds one.
 
 ## Converting
@@ -171,6 +174,23 @@ ISO 8601 with the time: `2026-11-15T12:30:00Z`.
 |---|---|
 | `t : DateTime` | The value to write. |
 
+### `format(t : DateTime, pattern : String) : String`
+
+The date in the order that `pattern` gives. [The codes](#the-codes-of-a-pattern) are those of C and
+Python, and the names of months and days are English. For the way the people of a country write a
+date, see [`std.locale`](locale.md).
+
+| Argument | Meaning |
+|---|---|
+| `t : DateTime` | The value to write. |
+| `pattern : String` | Text with codes such as `%Y`. |
+
+```kestrel
+let t := DateTime(2026, 11, 5, 14, 30, 0)
+print(datetime.format(t, "%d/%m/%Y"))                 // 05/11/2026
+print(datetime.format(t, "%A, %-d %B %Y, %-I:%M %p"))  // Thursday, 5 November 2026, 2:30 PM
+```
+
 ### `formatDate(t : DateTime) : String`
 
 ISO 8601 with the date only: `2026-11-15`.
@@ -181,8 +201,9 @@ ISO 8601 with the date only: `2026-11-15`.
 
 ### `parse(text : String) : DateTime or Error`
 
-Reads ISO 8601 text. A trailing `Z` or an offset is applied and the result is
-UTC.
+Reads ISO 8601 text: `2026-11-15`, `2026-11-15T12:30` or `2026-11-15T12:30:00`, with a space or a
+`T` between the date and the time. A trailing `Z` or an offset such as `+02:00` is applied and the
+result is UTC. A fraction of a second is dropped.
 
 | Argument | Meaning |
 |---|---|
@@ -192,6 +213,38 @@ UTC.
 let t := datetime.parse("2026-11-15T12:30:00+02:00")?
 print(t.hour)   // 10
 ```
+
+### `parse(text : String, pattern : String) : DateTime or Error`
+
+Reads a date in the order that `pattern` gives. The whole text has to fit, and an error says where it
+does not. A part that the pattern leaves out is 1970, January, the first day or midnight.
+
+| Argument | Meaning |
+|---|---|
+| `text : String` | The text to read. |
+| `pattern : String` | Text with codes such as `%Y`. |
+
+```kestrel
+let day := datetime.parse("5.11.2026", "%d.%m.%Y")?
+let hit := datetime.parse("05/Nov/2026:14:30:00 +0100", "%d/%b/%Y:%H:%M:%S %z")?
+print(datetime.format(day), datetime.format(hit))  // 2026-11-05T00:00:00Z 2026-11-05T13:30:00Z
+```
+
+### The codes of a pattern
+
+| Code | Meaning | Written |
+|---|---|---|
+| `%Y`, `%y` | The year with four or two digits. `69` to `99` are read as 1969 to 1999. | `2026`, `26` |
+| `%m`, `%B`, `%b` | The month as a number, a name or a short name. | `11`, `November`, `Nov` |
+| `%d` | The day of the month. | `05` |
+| `%A`, `%a` | The day of the week. `parse` reads it and does not check it against the date. | `Thursday`, `Thu` |
+| `%H`, `%I`, `%p` | The hour from 0 to 23, the hour from 1 to 12, and AM or PM. | `14`, `02`, `PM` |
+| `%M`, `%S` | The minute and the second. | `30`, `00` |
+| `%z` | The offset from UTC. `format` writes `+0000`, because a `DateTime` has no zone. | `+0000` |
+| `%%` | A percent sign. | `%` |
+
+`%-d` leaves out a leading zero, and so for the other numbers. `parse` reads a number with or without
+one. `format` keeps an unknown code as it is written, and `parse` refuses it.
 
 ## Calendar facts
 

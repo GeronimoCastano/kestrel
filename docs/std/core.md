@@ -44,7 +44,7 @@ file. `import std.core` only makes the names explicit.
 | `find(pred)`, `findIndex(pred)` | The first match, as `Option`. |
 | `count(pred)` | How many values match. |
 | `partition(pred)` | Two lists: matches and the rest. |
-| `flatMap(f)` | Map, then flatten one level. |
+| `flatMap(f)` | Map, then flatten one level: `f` returns a List, or an `Option` whose `None` is left out. |
 | `distinct()` | Remove duplicates, keeping the first occurrence. |
 | `chunks(n)`, `windows(n)` | Groups of `n`, without or with overlap. |
 | `groupBy(key)` | A `Map` from key to the values with that key. |

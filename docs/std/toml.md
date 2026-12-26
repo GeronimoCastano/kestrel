@@ -59,7 +59,8 @@ import std.fs
 let config : Config := toml.decode(fs.readFile("app.toml")?)?
 ```
 
-A table becomes a record or a `Map`, and a date or a time goes into a `String`. The types are those
+A table becomes a record or a `Map`, and a date or a time goes into a `DateTime` or
+a `String`. The types are those
 that [have a JSON form](json.md#the-json-form-of-each-type). An error says where the value stands:
 
 ```text

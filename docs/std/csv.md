@@ -38,6 +38,9 @@ The rows as values of `T`, which the annotation names. `T` is a record or a tupl
 - A record takes the first row as the names of its fields. The columns may come in any order.
 - A tuple takes each row by position, for a file without a header.
 
+A `DateTime` takes a cell in ISO 8601, such as `2026-11-15`. For another order, read the cell as a
+`String` and pass it to [`datetime.parse`](datetime.md#reading-and-writing-text) with a pattern.
+
 | Argument | Meaning |
 |---|---|
 | `text : String` | The CSV text. |

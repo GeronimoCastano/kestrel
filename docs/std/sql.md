@@ -92,7 +92,8 @@ db.execute("INSERT INTO orders (name, cents) VALUES (?, ?)", Order("Ben", 900))?
 ```
 
 One value fills one `?`. The parts of a tuple, the items of a List and the fields of a record
-fill one each, in their order. `None` is NULL, and a case of an enum without values is its name.
+fill one each, in their order. `None` is NULL, a `DateTime` is ISO 8601 text, and a case of an
+enum without values is its name.
 A List or a record inside another one goes as JSON text.
 
 Bytes have no such form. For them, and to choose the SQL type yourself, pass a `List[SqlValue]`:

@@ -45,6 +45,11 @@ fn is_json(ty: &Type) -> bool {
     matches!(ty, Type::Named(name, args) if name == "std.json.Json" && args.is_empty())
 }
 
+/// Whether a source type is a `DateTime`, whose JSON form is ISO 8601 text.
+fn is_date(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name, args) if name == "std.datetime.DateTime" && args.is_empty())
+}
+
 impl Builder<'_, '_> {
     // ----- shared -----
 
@@ -839,6 +844,10 @@ impl Builder<'_, '_> {
             Ty::Record(id) | Ty::Ref(id) | Ty::Boxed(id) => id,
             _ => return self.unsupported(node, "this JSON encoder layout"),
         };
+        if is_date(&self.compiler.layouts[id].source) {
+            let text = self.std_call("std.datetime", "toJson", vec![value], node)?;
+            return self.json_string_node(text.atom, node);
+        }
         match self.compiler.layouts[id].kind.clone() {
             LayoutKind::Class => {
                 let fields = self.compiler.layouts[id].fields.clone();
@@ -1118,6 +1127,9 @@ impl Builder<'_, '_> {
         if is_option(source) {
             return self.json_decode_option(source, id, json, union, node);
         }
+        if is_date(source) {
+            return self.json_decode_date(source, id, json, union, node);
+        }
         match self.compiler.layouts[id].kind.clone() {
             LayoutKind::Class => self.json_decode_record(source, id, json, union, node),
             LayoutKind::Enum(cases) => {
@@ -1181,6 +1193,52 @@ impl Builder<'_, '_> {
     }
 
     // ----- decoder bodies -----
+
+    /// A `DateTime` is ISO 8601 text. An object with its fields, which earlier versions wrote,
+    /// is read as well.
+    fn json_decode_date(
+        &mut self,
+        target: &Type,
+        id: usize,
+        json: &Value,
+        union: &JsonUnion,
+        node: &Node,
+    ) -> Result<Value> {
+        let json_id = self.json_type(node)?.2;
+        let string_case = self.json_case(json_id, "JString", node)?;
+        let output = self.local(union.native, false, true);
+        let mut branches = vec![];
+        for text in [true, false] {
+            let (_, code) = self.isolated(|builder| {
+                let read = if text {
+                    let text = builder.json_payload(json, string_case, Ty::String);
+                    builder.std_call("std.datetime", "fromJson", vec![text], node)?
+                } else {
+                    builder.json_decode_record(target, id, json, union, node)?
+                };
+                builder.code.push(Statement::Set(
+                    output,
+                    Rhs::Take(read.atom),
+                    builder.location(node),
+                ));
+                Ok(Value::unit())
+            })?;
+            branches.push(code);
+        }
+        let is_text = self.json_is_case(json, string_case, node)?;
+        let otherwise = branches.pop().unwrap_or_default();
+        let read = branches.pop().unwrap_or_default();
+        self.code
+            .push(Statement::If(is_text.atom, read, otherwise));
+        Ok(Value {
+            keepalive: BTreeSet::new(),
+            atom: Atom::Slot(output),
+            native: union.native,
+            ty: Type::union(target.clone(), Type::named("Error")),
+            temporary: true,
+            callable: None,
+        })
+    }
 
     fn json_decode_record(
         &mut self,

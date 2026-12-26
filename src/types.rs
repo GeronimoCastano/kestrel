@@ -534,6 +534,19 @@ impl Type {
             || self.any(&mut |ty| matches!(ty, Type::Function(_) | Type::Overloaded(_)))
                 && self.without_parameter_names() == other.without_parameter_names()
     }
+    /// The type in one line of a completion list. Versions with one result say it.
+    pub(crate) fn outline(&self) -> String {
+        let Self::Overloaded(versions) = self else {
+            return self.to_string();
+        };
+        let count = versions.len();
+        match versions.split_first() {
+            Some((first, rest)) if rest.iter().all(|f| f.result.same_type(&first.result)) => {
+                format!("(…) -> {}, {count} versions", first.result)
+            }
+            _ => format!("{count} versions"),
+        }
+    }
     pub fn variables(&self) -> BTreeSet<usize> {
         let mut variables = BTreeSet::new();
         self.visit(&mut |ty| {
@@ -829,8 +842,18 @@ impl Inference {
     fn unify_inner(&mut self, expected: &Type, found: &Type) -> bool {
         let expected = &*self.resolved(expected);
         let found = &*self.resolved(found);
-        if expected == found
-            || matches!(expected, Type::Invalid | Type::Never)
+        if expected == found {
+            return true;
+        }
+        // An expression with an error settles what it decides, so the lines after it report
+        // nothing about a type that nobody knows.
+        if let (Type::Variable(id), Type::Invalid) | (Type::Invalid, Type::Variable(id)) =
+            (expected, found)
+        {
+            self.bindings.bind(*id, Type::Invalid);
+            return true;
+        }
+        if matches!(expected, Type::Invalid | Type::Never)
             || matches!(found, Type::Invalid | Type::Never)
         {
             return true;

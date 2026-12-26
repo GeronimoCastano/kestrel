@@ -1309,6 +1309,28 @@
       "documentation": ""
     },
     {
+      "name": "format",
+      "signature": "std.datetime.format(t : DateTime, pattern : String) : String",
+      "parameters": [
+        "t : DateTime",
+        "pattern : String"
+      ],
+      "module": "std.datetime",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "parse",
+      "signature": "std.datetime.parse(text : String, pattern : String) : DateTime or Error",
+      "parameters": [
+        "text : String",
+        "pattern : String"
+      ],
+      "module": "std.datetime",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "offset",
       "signature": "Zone.offset(seconds : Int) : Int",
       "parameters": [
@@ -17729,6 +17751,16 @@
       "module": "std.core",
       "receiver": "List[T]",
       "documentation": "The items of every List that `f` returns, one after the other."
+    },
+    {
+      "name": "flatMap",
+      "signature": "List[T].flatMap[T, U : Copy](f : T -> Option[U]) : List[U]",
+      "parameters": [
+        "f : T -> Option[U]"
+      ],
+      "module": "std.core",
+      "receiver": "List[T]",
+      "documentation": "The values that `f` finds. An item for which it returns None is left out."
     },
     {
       "name": "flatten",

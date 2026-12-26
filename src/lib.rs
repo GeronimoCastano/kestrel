@@ -107,6 +107,7 @@ fn parse_with_values(
     let (root, mut diagnostics) =
         parser::parse_tokens_with_values(&source.text, &lexed.tokens, project, values, boundary);
     diagnostics.splice(0..0, lexed.diagnostics);
+    lexer::quotes_in_raw_strings(&source.text, &lexed.tokens, &mut diagnostics);
     let expanded = target::expand_items(root.children, &source);
     diagnostics.extend(expanded.diagnostics);
     Parsed {

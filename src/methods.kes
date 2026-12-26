@@ -85,6 +85,17 @@ extend List {
         return out
     }
 
+    /// The values that `f` finds. An item for which it returns None is left out.
+    public function flatMap[T, U : Copy](xs : List[T], f : T -> Option[U]) : List[U] {
+        let mut out : List[U] = []
+        for (x in xs) {
+            if let Some(found) := f(x) {
+                out = out + [found]
+            }
+        }
+        return out
+    }
+
     /// The items of every inner List, one after the other.
     public function flatten[T](xss : List[List[T]]) : List[T] {
         let mut out : List[T] = []

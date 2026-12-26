@@ -3180,6 +3180,9 @@ impl<'a> Checker<'a> {
         let mut obligations = vec![];
         let saved = self.inference.clone();
         if self.constrain_argument(expected, found, &mut obligations) {
+            if matches!(found, Type::Overloaded(_)) {
+                self.settle_version(node, expected);
+            }
             self.record_borrowed_view(node, expected, found);
             self.check_obligations(node, &obligations);
             return;
@@ -3191,6 +3194,38 @@ impl<'a> Checker<'a> {
             self.check_obligations(node, &obligations);
         } else {
             self.mismatch(node, expected, found);
+        }
+    }
+    /// A name with several versions, passed where a function goes, stands for the one version
+    /// that fits there, as in `xs.map(datetime.format)`.
+    fn settle_version(&mut self, node: &Node, expected: &Type) {
+        let mut node = node;
+        loop {
+            let recorded = self
+                .expression_types
+                .iter()
+                .rposition(|(span, ty)| *span == node.span && matches!(ty, Type::Overloaded(_)));
+            let Some(at) = recorded else {
+                return;
+            };
+            let Type::Overloaded(versions) = self.expression_types[at].1.clone() else {
+                return;
+            };
+            let before = self.inference.clone();
+            let mut fitting = versions.into_iter().map(Type::Function).filter(|version| {
+                self.inference = before.clone();
+                self.constrain_argument(expected, version, &mut vec![])
+            });
+            let chosen = (fitting.next(), fitting.next());
+            self.inference = before;
+            if let (Some(version), None) = chosen {
+                self.expression_types[at].1 = version;
+            }
+            let inner = ungroup(node);
+            if inner.span == node.span {
+                return;
+            }
+            node = inner;
         }
     }
     fn record_borrowed_view(&mut self, node: &Node, expected: &Type, found: &Type) {
@@ -13098,15 +13133,57 @@ impl Checker<'_> {
             {
                 continue;
             }
+            // A lambda that ends in a list literal is not for a version that wants an Option
+            // from it, so the items still see the type of the other one.
+            if value.kind == K::Lambda
+                && let Type::Function(wanted) = &hint
+                && matches!(&*wanted.result, Type::Named(name, _) if name == "Option")
+                && value.children.last().is_some_and(ends_in_list)
+            {
+                continue;
+            }
             // A hint may still hold open variables, such as a lambda's result, so the argument can be typed from
             // the parameter types it does know (Q135).
             hints.push(Some(hint));
         }
-        let first = hints.first()?.as_ref()?;
-        hints
-            .iter()
-            .all(|hint| hint.as_ref().is_some_and(|hint| hint.same_type(first)))
-            .then(|| first.clone())
+        let hints: Vec<Type> = hints.into_iter().collect::<Option<_>>()?;
+        let first = hints.first()?;
+        if hints.iter().all(|hint| hint.same_type(first)) {
+            return Some(first.clone());
+        }
+        if inputs[index].children.last().unwrap().kind == K::Lambda {
+            return self.shared_lambda_hint(&hints);
+        }
+        None
+    }
+
+    /// The parameters of a lambda when every version of the callee wants the same ones and only
+    /// the results differ, as in `xs.flatMap(x => x.half())`. The result stays open.
+    fn shared_lambda_hint(&self, hints: &[Type]) -> Option<Type> {
+        let mut shared: Option<FunctionType> = None;
+        for hint in hints {
+            let Type::Function(function) = hint else {
+                return None;
+            };
+            let mut open = function.clone();
+            open.result = Box::new(Type::Invalid);
+            match &shared {
+                None => shared = Some(open),
+                Some(first)
+                    if Type::Function(open.clone()).same_type(&Type::Function(first.clone())) => {}
+                Some(_) => return None,
+            }
+        }
+        let mut function = shared?;
+        let used = Type::Function(function.clone()).variables();
+        let mut scratch = self.inference.clone();
+        function.result = Box::new(loop {
+            let result = scratch.fresh();
+            if result.variables().is_disjoint(&used) {
+                break result;
+            }
+        });
+        Some(Type::Function(function))
     }
 
     /// Instantiates a callee for argument hints and lets the caller's expected
@@ -14536,6 +14613,20 @@ impl Checker<'_> {
             self.mismatch(node, expected, found);
             return Type::Invalid;
         }
+        // An argument with an error of its own says nothing about which version was meant.
+        if matches.len() != 1
+            && functions.len() > 1
+            && arguments.iter().any(|(_, ty, _, _)| {
+                let mut broken = false;
+                self.inference.resolve(ty).map(&mut |part| {
+                    broken |= *part == Type::Invalid;
+                    None
+                });
+                broken
+            })
+        {
+            return Type::Invalid;
+        }
         if matches.len() != 1 {
             // A name that no candidate takes is the mistake, however many there are.
             if functions.len() > 1
@@ -14835,6 +14926,13 @@ impl Checker<'_> {
         }
         self.check_call_access(node, &function, &order, arguments);
         self.check_obligations(node, &callback_obligations);
+        for (slot, argument) in order.iter().enumerate() {
+            if let Some(argument) = *argument
+                && matches!(arguments[argument].1, Type::Overloaded(_))
+            {
+                self.settle_version(arguments[argument].2, &function.parameters[slot].ty);
+            }
+        }
         if !order
             .iter()
             .flatten()
@@ -16295,6 +16393,17 @@ impl Checker<'_> {
                 Type::Function(without_receiver(function))
             }
             Type::Overloaded(functions) => {
+                // The receiver settles the type parameters of each version that takes it, so a
+                // lambda after it knows what it gets.
+                for first in functions
+                    .iter()
+                    .filter_map(|version| version.parameters.first())
+                {
+                    let before = self.inference.clone();
+                    if !self.constrain_argument(&first.ty, receiver, &mut vec![]) {
+                        self.inference = before;
+                    }
+                }
                 Type::Overloaded(functions.iter().map(without_receiver).collect())
             }
             other => other.clone(),
@@ -18116,6 +18225,13 @@ pub(crate) fn divides<'a>(node: &Node, text: &dyn Fn(&Node) -> &'a str) -> bool 
             node.children.iter().any(|child| divides(child, text))
         }
         _ => false,
+    }
+}
+/// Whether an expression, or the last line of a block, is a list literal.
+fn ends_in_list(node: &Node) -> bool {
+    match node.kind {
+        K::Group | K::Block | K::Return => node.children.last().is_some_and(ends_in_list),
+        kind => kind == K::List,
     }
 }
 fn ungroup(mut node: &Node) -> &Node {

@@ -11,6 +11,15 @@ bumps the minor number.
 - `sql.decode` turns the rows of a query into records, tuples or single values, and `execute` and `query` take your own
   values: `db.execute("UPDATE orders SET cents = ? WHERE name = ?", (1500, "Ana"))`. A `List[SqlValue]` works as before.
 - A function written for a type wins over one with the same name that takes any type. Before, such a call was refused.
+- A `DateTime` is ISO 8601 text in JSON, and so in CSV, TOML and SQL: `"start":"2026-11-15T09:30:00Z"`. Before, it was
+  an object with six fields. `json.decode` still reads that object, and `json.schema` says `date-time`.
+- `datetime.parse(text, "%d/%m/%Y")` and `datetime.format(t, "%A, %-d %B %Y")` read and write dates in any order.
+  `datetime.parse(text)` also takes a time without seconds, a fraction of a second and the offsets `+02` and `+0200`.
+- `xs.flatMap(f)` also takes an `f` that returns an `Option`, and leaves out each None.
+- A function with several versions can go where a function is expected, as in `xs.map(datetime.format)`. A lambda after
+  such a function knows the types of its parameters when all versions agree on them.
+- One mistake in a function's result no longer brings an error for each line that uses it, and `r"say \"hi\""` says that
+  a raw string ends at its next quote.
 - `toml.decode` reads a configuration file into a record: `let config : Config := toml.decode(text)?`.
 - `json.decode` also takes a `Json` value, such as a field that you kept for later, and `json.value(x)` gives the
   `Json` of a value. An error inside a larger value says where: `JSON at servers[1].port: "no" is not an in-range Int.`

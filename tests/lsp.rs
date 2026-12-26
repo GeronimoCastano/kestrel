@@ -3226,3 +3226,28 @@ fn argument_help_for_print_stays_on_its_values() {
     }
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn a_function_with_versions_says_what_it_gives() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "versions.kes");
+    let text = "import std.datetime\n\nlet words := [\"a b\"].flatMap(line => line.split(\" \"))\nlet shown := [datetime.now()].map(datetime.format).toList()\ndatetime.par";
+    client.open(&uri, text);
+    let mut ask = |id, method: &str, line, character| {
+        let place = json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}});
+        client.request(id, method, place)
+    };
+    let parse = ask(2, "textDocument/completion", 4, 12)["result"]["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["label"] == "parse").cloned())
+        .expect("parse");
+    assert_eq!(parse["detail"], "(…) -> DateTime or Error, 2 versions");
+    // The lambda's parameter and the version that a name stands for.
+    let line = ask(3, "textDocument/hover", 2, 32).to_string();
+    assert!(line.contains("line : String"), "{line}");
+    let format = ask(4, "textDocument/hover", 3, 45).to_string();
+    assert!(format.contains("(t : DateTime) -> String"), "{format}");
+    assert_eq!(client.finish(), 0);
+}

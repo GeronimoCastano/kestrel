@@ -620,7 +620,7 @@ fn namespace_members(checked: &Checked, alias: &str) -> Vec<Member> {
         };
         members.push(Member {
             name: name.into(),
-            text: symbol.ty.to_string(),
+            text: symbol.ty.outline(),
             kind,
         });
     }
