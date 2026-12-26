@@ -154,7 +154,7 @@ public class Regex {
     }
 }
 
-function at(raw : List[Int], index : Int) : Int = raw.slice(index, index + 1).sum()
+function at(raw : List[Int], index : Int) : Int = raw[index]
 
 // A Match from raw byte offsets; `startChar` is the match's start counted in characters.
 function build(text : String, raw : List[Int], startChar : Int) : Match {

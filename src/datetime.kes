@@ -229,13 +229,11 @@ public function format(t : DateTime, pattern : String) : String {
 // letters, and how long it is there.
 function named(text : String, start : Int, names : List[String]) : Option[(Int, Int)] {
     let rest := text.slice(start, start + 9).lower()
+    let head := rest.slice(0, 3)
     for ((i, name) in names.enumerate()) {
-        let whole := name.lower()
-        if rest.startsWith(whole) {
-            return Some((i, whole.length()))
-        }
-        if rest.startsWith(whole.slice(0, 3)) {
-            return Some((i, 3))
+        // The first three letters tell every month and every day apart.
+        if name.slice(0, 3).lower() == head {
+            return Some((i, if rest.startsWith(name.lower()) then name.length() else 3))
         }
     }
     return None

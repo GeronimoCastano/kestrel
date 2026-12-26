@@ -1101,6 +1101,30 @@ TOML line 1: a string is never closed.
     );
 }
 
+/// ASCII text and searches with a fixed start take shorter ways to the same results.
+#[test]
+fn the_quick_paths_for_text_and_searches_change_no_result() {
+    let output = stdout(
+        r##"
+import std.regex
+for (t in ["", "aBc-1Z[`{@", "Straße", "ΟΔΟΣ", "éA"]) {
+    print(f"{t.lower()}|{t.upper()}|{t.casefold()}|{t.slice(1, 3)}|{t.slice(-3, 100)}|{t.slice(2, 1)}")
+}
+print([m.start for m in regex.compile("ab+")?.findAll("éab abb b ab")])
+print([m.text for m in regex.compile("(a)|b")?.findAll("cbxa")], [m.start for m in regex.compile("a*")?.findAll("ba")])
+print(regex.compile("^b")?.isMatch("ab"), regex.compile("^a|b")?.findAll("abab").length(), regex.compile("(^)b")?.isMatch("ab"))
+print(regex.compile("(?i)ab")?.findAll("xAB aB").length(), regex.compile("é.")?.findAll("aéb").length())
+print([m.text for m in regex.compile("[^a-c]+")?.findAll("abxéyc-")], regex.compile("(?i)[^a]")?.isMatch("A"))
+print(["b", "a", "b", "c", "a"].groupBy(x => x))
+print([1].slice(0, 0).groupBy(x => x))
+"##,
+    );
+    assert_eq!(
+        output,
+        "|||||\nabc-1z[`{@|ABC-1Z[`{@|abc-1z[`{@|Bc|`{@|\nstraße|STRASSE|strasse|tr|aße|\nοδος|ΟΔΟΣ|οδοσ|ΔΟ|ΔΟΣ|\néa|ÉA|éa|A|éA|\n[1, 4, 10]\n[b, a] [0, 1, 2]\nfalse 3 false\n2 1\n[xéy, -] false\nMap(a => [a, a], c => [c], b => [b, b])\nMap()\n"
+    );
+}
+
 #[test]
 fn regex_finds_replaces_and_splits() {
     let output = stdout(

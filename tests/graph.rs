@@ -518,3 +518,34 @@ match graph.aStar(1, x => x == 5, next, guess) {
     );
     assert_eq!(output, "2.0\n3\n");
 }
+
+/// Each walk keeps its own stack, so a path of 100,000 nodes does not end the program.
+#[test]
+fn long_paths_and_large_hubs_stay_within_the_stack() {
+    let output = stdout(
+        r#"import std.graph.{Digraph, Graph, breadthFirst, connectedComponents, depthFirst, stronglyConnected, topologicalSort}
+let n := 100000
+let ring : Digraph[Int] := Digraph()
+let line : Digraph[Int] := Digraph()
+let path : Graph[Int] := Graph()
+for (i in 0..n) {
+    ring.addEdge(i, (i + 1) % n)
+    line.addEdge(i, i + 1)
+    path.addEdge(i, i + 1)
+}
+let whole := stronglyConnected(ring)
+print(whole.length(), whole[0].length(), whole[0][0], whole[0][n - 1])
+print(stronglyConnected(line).length(), connectedComponents(path).length())
+print(depthFirst(path, 0).length(), breadthFirst(path, 0).length())
+print((topologicalSort(line) ?? []).length())
+let hub : Graph[Int] := Graph()
+for (i in 1..=2000) { hub.addEdge(0, i) }
+hub.addEdge(0, 5)
+print(hub.neighbors(0).length(), hub.neighbors(0)[1999], hub.neighbors(7), hub.edgeCount())
+"#,
+    );
+    assert_eq!(
+        output,
+        "1 100000 0 99999\n100001 1\n100001 100001\n100001\n2000 2000 [0] 2000\n"
+    );
+}

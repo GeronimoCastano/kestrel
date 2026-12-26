@@ -9,7 +9,8 @@ enum { KRXN_EMPTY, KRXN_CHAR, KRXN_ANY, KRXN_CLASS, KRXN_CAT, KRXN_ALT, KRXN_REP
 #define KRX_MAX_REPEAT 1000
 
 typedef struct { uint32_t lo, hi; } KRxRange;
-typedef struct { KRxRange *ranges; size_t count, capacity; bool negated; } KRxClass;
+/* `ascii` has a bit for each of the first 128 characters that belong to the class. */
+typedef struct { KRxRange *ranges; size_t count, capacity; bool negated; uint64_t ascii[2]; } KRxClass;
 typedef struct { int op; uint32_t c; int x, y; } KRxInst;
 typedef struct { int kind; uint32_t c; int cls, group, min, max, a, b; bool greedy; } KRxNode;
 typedef struct {
@@ -48,7 +49,7 @@ static int k_rx_class_new(KRxProgram *p, bool negated) {
         p->classes = grown;
         p->class_capacity = capacity;
     }
-    KRxClass empty = { NULL, 0, 0, negated };
+    KRxClass empty = { NULL, 0, 0, negated, { 0, 0 } };
     p->classes[p->class_count] = empty;
     return (int)p->class_count++;
 }
@@ -366,6 +367,7 @@ static void k_rx_free(KRxProgram *p) {
     free(p);
 }
 
+static bool k_rx_class_has(const KRxProgram *p, int cls, uint32_t c);
 static KRxProgram *k_rx_compile(KString pattern) {
     KRxProgram *p = calloc(1, sizeof *p);
     if (!p) k_fatal("Out of memory");
@@ -380,6 +382,9 @@ static KRxProgram *k_rx_compile(KString pattern) {
         k_rx_emit(p, KRX_SAVE, 0, 1, 0);
         k_rx_emit(p, KRX_MATCH, 0, 0, 0);
     }
+    for (size_t i = 0; i < p->class_count; ++i)
+        for (uint32_t c = 0; c < 128; ++c)
+            if (k_rx_class_has(p, (int)i, c)) p->classes[i].ascii[c / 64] |= UINT64_C(1) << (c % 64);
     free(p->nodes);
     p->nodes = NULL;
     p->node_count = p->node_capacity = 0;
@@ -499,7 +504,21 @@ static bool k_rx_search(const KRxProgram *p, KString text, size_t start, int64_t
     bool matched = false;
     int generation = 0;
     size_t pos = start;
+    /* What every match starts with: the start of the text, or one ASCII character. */
+    size_t entry = 0;
+    while (p->code[entry].op == KRX_SAVE) ++entry;
+    KRxInst first = p->code[entry];
+    bool bound = first.op == KRX_BOL, literal = first.op == KRX_CHAR && !p->icase && first.c < 128;
     for (;;) {
+        /* With no live thread, go to the next place where a match can start. */
+        if (!matched && current.count == 0) {
+            if (bound && pos > 0) break;
+            if (literal) {
+                const char *hit = pos < text.length ? memchr(text.data + pos, (int)first.c, text.length - pos) : NULL;
+                if (!hit) break;
+                pos = (size_t)(hit - text.data);
+            }
+        }
         if (!matched) {
             for (size_t i = 0; i < slots; ++i) scratch[i] = -1;
             k_rx_add(p, &current, 0, scratch, pos, text, marks, generation, stack, slots);
@@ -524,7 +543,7 @@ static bool k_rx_search(const KRxProgram *p, KString text, size_t start, int64_t
             if (!more) continue;
             if (in.op == KRX_CHAR) step = c == in.c || (p->icase && k_rx_lower(c) == k_rx_lower(in.c));
             else if (in.op == KRX_ANY) step = c != '\n';
-            else if (in.op == KRX_CLASS) step = k_rx_class_has(p, in.x, c);
+            else if (in.op == KRX_CLASS) step = c < 128 ? (p->classes[in.x].ascii[c / 64] >> (c % 64)) & 1 : k_rx_class_has(p, in.x, c);
             if (step) k_rx_add(p, &next, t->pc + 1, t->caps, after, text, marks, generation, stack, slots);
         }
         KRxList swap = current;

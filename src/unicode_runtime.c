@@ -103,7 +103,28 @@ static KString k_string_trim(KString text) {
     }
     return k_string_slice(text,first,end);
 }
+static bool k_string_is_ascii(KString text) {
+    unsigned char all = 0;
+    for (size_t i = 0; i < text.length; ++i) all |= (unsigned char)text.data[i];
+    return all < 0x80;
+}
+/* Changes the case of ASCII text without the Unicode tables, which give the same letters. */
+static KString k_string_ascii_case(KString text, bool upper) {
+    char from = upper ? 'a' : 'A';
+    size_t at = 0;
+    while (at < text.length && (unsigned char)(text.data[at] - from) >= 26) ++at;
+    if (at == text.length) return k_string_copy(text);
+    KString result = k_string_new(text.length);
+    char *out = (char *)result.data;
+    memcpy(out,text.data,at);
+    for (; at < text.length; ++at) {
+        char c = text.data[at];
+        out[at] = (char)((unsigned char)(c - from) < 26 ? c ^ 0x20 : c);
+    }
+    return result;
+}
 static KString k_string_case(KString text, bool upper) {
+    if (k_string_is_ascii(text)) return k_string_ascii_case(text,upper);
     const KCaseMap *table = upper ? k_unicode_upper : k_unicode_lower;
     size_t count = upper ? K_COUNT(k_unicode_upper) : K_COUNT(k_unicode_lower);
     size_t length = 0;
@@ -325,6 +346,7 @@ static K_UNUSED KString k_string_swapcase(KString text) {
     return k_text_finish(&b);
 }
 static K_UNUSED KString k_string_casefold(KString text) {
+    if (k_string_is_ascii(text)) return k_string_ascii_case(text,false);
     KTextBuilder b = {0};
     for (size_t i = 0; i < text.length;) k_text_put_mapped(&b, k_unicode_fold, K_COUNT(k_unicode_fold), k_utf8_next(text,&i));
     return k_text_finish(&b);
@@ -381,6 +403,8 @@ static K_UNUSED KString k_string_substring(KString text, int64_t start, int64_t 
     if (start > length) start = length;
     if (stop > length) stop = length;
     if (stop <= start) return k_empty;
+    /* As many characters as bytes: every position is a byte position. */
+    if ((size_t)length == text.length) return k_string_slice(text,(size_t)start,(size_t)stop);
     size_t i = 0, begin = text.length, end = text.length;
     for (int64_t n = 0; i <= text.length; ++n) {
         if (n == start) begin = i;

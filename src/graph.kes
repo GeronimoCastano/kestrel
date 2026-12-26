@@ -46,8 +46,11 @@ public class Graph[T : Equals + Copy] {
 
     // Appends `to` to the neighbor list of `from`.
     private mut function link(from : T, to : T) : void {
-        let existing := this.neighbors(from)
-        this.links.put(from, existing + [to])
+        let mut list := this.neighbors(from)
+        // The map gives up its hold on the list, so the list grows in place.
+        this.links.put(from, [])
+        list = list + [to]
+        this.links.put(from, list)
     }
 
     // The nodes, in the order they were added.
@@ -102,8 +105,11 @@ public class Digraph[T : Equals + Copy] {
 
     // Appends `to` to the successor list of `from`.
     private mut function link(from : T, to : T) : void {
-        let existing := this.neighbors(from)
-        this.links.put(from, existing + [to])
+        let mut list := this.neighbors(from)
+        // The map gives up its hold on the list, so the list grows in place.
+        this.links.put(from, [])
+        list = list + [to]
+        this.links.put(from, list)
     }
 
     // The nodes, in the order they were added.
@@ -628,13 +634,30 @@ function finishFrom[T : Equals + Copy](
     start : T,
     mut finished : Array[T],
 ) : void {
+    // The nodes on the way to the current one, and how many neighbors of each are done. A call
+    // per node would overflow the stack on a long path.
+    let path : Array[T] = Array.empty()
+    let done : Array[Int] = Array.empty()
     seen.add(start)
-    for (adjacent in next(start)) {
-        if !seen.contains(adjacent) {
-            finishFrom(next, seen, adjacent, finished)
+    path.append(start)
+    done.append(0)
+    while path.length() > 0 {
+        let top := path.length() - 1
+        let adjacent := next(path[top])
+        if done[top] == adjacent.length() {
+            finished.append(path[top])
+            let _ := path.pop()
+            let _ := done.pop()
+            continue
+        }
+        let node := adjacent[done[top]]
+        done[top] += 1
+        if !seen.contains(node) {
+            seen.add(node)
+            path.append(node)
+            done.append(0)
         }
     }
-    finished.append(start)
 }
 
 // Turns per-node component ids into the component lists, with components in id order and
@@ -644,18 +667,18 @@ function groupedByComponent[T : Equals + Copy](
     componentOf : MutMap[T, Int],
     count : Int,
 ) : List[List[T]] {
-    let groups : MutMap[Int, List[T]] = MutMap()
+    // An Array grows in place, so one component that holds every node is no slower.
+    let groups : Array[Array[T]] = Array.empty()
+    for (id in range(count)) {
+        groups.append(Array.empty())
+    }
     for (node in nodes) {
         let id := componentOf.get(node, -1)
-        let existing := match groups.get(id) { Some(found) => found, None => [] }
-        groups.put(id, existing + [node])
+        if id >= 0 {
+            groups[id].append(node)
+        }
     }
-    let out : Array[List[T]] = Array.empty()
-    for (id in range(count)) {
-        let members := match groups.get(id) { Some(found) => found, None => [] }
-        out.append(members)
-    }
-    return out.toList()
+    return [group.toList() for group in groups]
 }
 
 // The best-first loop behind `aStar`, `weightedAStar` and `greedyBestFirst`. The frontier
