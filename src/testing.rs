@@ -420,25 +420,20 @@ pub fn run_with(
     if options.timeout.is_some_and(|timeout| timeout.is_zero()) {
         return Err("A test timeout must be positive.".into());
     }
-    let package = package
-        .canonical()
-        .map_err(|e| format!("Cannot open {}: {e}", package.display()))?;
+    let (package, only) = target(package)?;
     if modules::load_packages(&package)?.is_empty() {
-        return Err(format!(
-            "{} has no {PROJECT_FILE}. Run kestrel test in a package folder.",
-            package.display()
-        ));
+        return Err(no_package(&package, "test"));
     }
     let mut files = vec![];
     collect(&package.join("tests"), &mut files);
-    files.sort();
+    keep(&mut files, only.as_deref());
     let temp = TemporaryDirectory::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
     let mut cases = vec![];
     // A @test or @property outside tests/ fails the run even when no test
     // imports its file (Q61).
     let mut code = vec![];
     collect(&package, &mut code);
-    code.sort();
+    keep(&mut code, only.as_deref());
     let mut doctests = vec![];
     for file in code
         .iter()
@@ -957,6 +952,54 @@ pub fn run_with(
         }
     })?;
     Ok(failed == 0)
+}
+
+/// What to do in a folder that is not a package yet.
+fn no_package(folder: &Path, command: &str) -> String {
+    let name = folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| {
+            name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
+        .unwrap_or("app");
+    format!(
+        "{} has no {PROJECT_FILE}. Run kestrel {command} in a package folder, or make this one a package: write the line `package {name}` in {PROJECT_FILE}.",
+        folder.display()
+    )
+}
+
+/// The package that a command was given, and the one file of it when the path names a file.
+fn target(path: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let found = path
+        .canonical()
+        .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    if !found.is_file() {
+        return Ok((found, None));
+    }
+    let package = found
+        .ancestors()
+        .skip(1)
+        .find(|folder| folder.join(PROJECT_FILE).is_file())
+        .ok_or_else(|| {
+            format!(
+                "{} is in no package: no folder above it has a {PROJECT_FILE}.",
+                path.display()
+            )
+        })?
+        .to_path_buf();
+    Ok((package, Some(found)))
+}
+
+/// Sorts the files and keeps only the one that the command names, if it names one.
+fn keep(files: &mut Vec<PathBuf>, only: Option<&Path>) {
+    if let Some(only) = only {
+        files.retain(|file| file.canonical().is_ok_and(|file| file == only));
+    }
+    files.sort();
 }
 
 fn collect(folder: &Path, files: &mut Vec<PathBuf>) {
@@ -1773,19 +1816,14 @@ pub mod bench {
         if !options.max_regression.is_finite() || options.max_regression < 0.0 {
             return Err("A regression threshold is a non-negative percentage.".into());
         }
-        let package = package
-            .canonical()
-            .map_err(|e| format!("Cannot open {}: {e}", package.display()))?;
+        let (package, only) = target(package)?;
         if modules::load_packages(&package)?.is_empty() {
-            return Err(format!(
-                "{} has no {PROJECT_FILE}. Run kestrel bench in a package folder.",
-                package.display()
-            ));
+            return Err(no_package(&package, "bench"));
         }
         // A @bench outside tests/ is reported before anything is measured.
         let mut code = vec![];
         collect(&package, &mut code);
-        code.sort();
+        keep(&mut code, only.as_deref());
         let mut misplaced = vec![];
         for file in code
             .iter()
@@ -1816,7 +1854,7 @@ pub mod bench {
         }
         let mut files = vec![];
         collect(&package.join("tests"), &mut files);
-        files.sort();
+        keep(&mut files, only.as_deref());
         let temp = TemporaryDirectory::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
         let samples = options.iterations.clamp(1, MAX_SAMPLES);
         let batch = (options.iterations / samples).max(1);

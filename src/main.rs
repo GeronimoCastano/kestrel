@@ -342,6 +342,10 @@ fn run() -> Result<bool, String> {
                 libraries.push(name)
             }
             "-" => paths.push(arg),
+            "--help" | "-h" if command != "run" || paths.is_empty() => {
+                println!("{}", usage(&command));
+                return Ok(true);
+            }
             _ if arg.starts_with('-') && command == "run" && !paths.is_empty() => {
                 return Err(format!(
                     "Unknown option `{arg}`. The program's own arguments go after `--`: kestrel run {} -- {arg}",
@@ -497,7 +501,7 @@ fn run() -> Result<bool, String> {
     if command == "test" {
         if project || tree || paths.len() > 1 || output.is_some() || emit_c.is_some() {
             return Err(
-                "test takes an optional package folder, --filter, --cases, --seed, --jobs, --timeout and --link."
+                "test takes an optional package folder or one file of it, --filter, --cases, --seed, --jobs, --timeout and --link."
                     .into(),
             );
         }
@@ -539,7 +543,7 @@ fn run() -> Result<bool, String> {
             || !script_args.is_empty()
         {
             return Err(
-                "bench takes an optional package folder, --filter, --iterations, --warmup, --baseline, --max-regression, --json, --markdown and --link."
+                "bench takes an optional package folder or one file of it, --filter, --iterations, --warmup, --baseline, --max-regression, --json, --markdown and --link."
                     .into(),
             );
         }
@@ -1302,13 +1306,27 @@ fn parse_seed(text: &str) -> Option<u64> {
     u64::from_str_radix(digits, radix).ok()
 }
 
+/// How to write one command, from the list that `kestrel --help` prints.
+fn usage(command: &str) -> String {
+    let start = format!("  kestrel {command} ");
+    let lines = HELP
+        .lines()
+        .filter(|line| format!("{line} ").starts_with(&start))
+        .map(str::trim_start)
+        .collect::<Vec<_>>();
+    format!(
+        "Usage:\n  {}\n\n`kestrel --help` explains every command.",
+        lines.join("\n  ")
+    )
+}
+
 fn help() {
-    println!(
-        "Kestrel compiler (compiler and native session)\n\nUsage:\n  kestrel session [--root DIRECTORY] [--link LIBRARY] [-- ARG...]\n  kestrel notebook [--root DIRECTORY] [--link LIBRARY]\n  kestrel serve [--root DIRECTORY]
+    println!("{HELP}");
+}
+
+const HELP: &str = "Kestrel compiler (compiler and native session)\n\nUsage:\n  kestrel session [--root DIRECTORY] [--link LIBRARY] [-- ARG...]\n  kestrel notebook [--root DIRECTORY] [--link LIBRARY]\n  kestrel serve [--root DIRECTORY]
   kestrel lsp [--root DIRECTORY]
   kestrel goals [--root DIRECTORY] [--line N] [--column N] [--json] FILE
   kestrel search [--root DIRECTORY] [--json] PATTERN
-  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [--target OS[-ARCH]] [-o EXECUTABLE] [--emit-c FILE] [--manifest FILE] [--link LIBRARY] [--hot] [--trace | --no-trace] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] [--no-trace] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER] [--filter TEXT] [--cases N] [--seed N] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY] [--no-trace]\n  kestrel bench [FOLDER] [--filter TEXT] [--iterations N] [--warmup N] [--baseline FILE] [--max-regression PCT] [--json|--markdown] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel doc [FOLDER] --out DIRECTORY [--check] [--root DIRECTORY]\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
-input as an unsaved version of FILE, so project-local imports resolve.\n\nparse checks grammar only. check resolves imports and checks supported\nnames and types, effects, mutation permissions, moves, borrows, contracts,\nfiles and tasks. build and run compile the supported native subset using\nClang. A runtime stop prints the calls that led to it after the message, in run, test and --hot builds; build --trace adds them to a plain build and --no-trace removes them. session keeps live values and runs each entry once; :quit ends it.\n:test [FILTER] runs saved package tests without clearing session values.\ntest runs the @test functions in a package's tests folder, each in its own\nprocess. @property functions there run generated cases, and bench times the\n@bench functions in the same folder after warmup. new writes a package folder with a manifest, an entry point, a module and a test. fmt rewrites files in place; --check names files that differ and\nexits 1, and --stdin reads standard input. doc writes one Markdown page per module of a package; --check names pages that differ or are missing and exits 1. search finds theorems of std and of the package by what they say, as in \"a * (b + c) = _\", or by a word in their names and descriptions. completions prints a script for bash,\nzsh or fish. doctor reports the tools, install layout, PATH, cache, lock and editor extension without changing anything.\nSee README.md for current limits."
-    );
-}
+  kestrel doctor [--root DIRECTORY] [--json]\n  kestrel game [--port N] [--root DIRECTORY]\n  kestrel parse [--tree] [--project] FILE...\n  kestrel tokens FILE...\n  kestrel check [--root DIRECTORY] [--trusted] [--notebook] [--stdin-path FILE] FILE...\n  kestrel build [--root DIRECTORY] [--target OS[-ARCH]] [-o EXECUTABLE] [--emit-c FILE] [--manifest FILE] [--link LIBRARY] [--hot] [--trace | --no-trace] FILE\n  kestrel run [--root DIRECTORY] [--emit-c FILE] [--link LIBRARY] [--no-trace] FILE [-- ARG...]\n  kestrel fetch [--root DIRECTORY]\n  kestrel update NAME [--root DIRECTORY]\n  kestrel new NAME [--lib] [--bin] [--git]\n  kestrel test [FOLDER|FILE] [--filter TEXT] [--cases N] [--seed N] [--jobs N] [--timeout SECONDS|none] [--link LIBRARY] [--no-trace]\n  kestrel bench [FOLDER|FILE] [--filter TEXT] [--iterations N] [--warmup N] [--baseline FILE] [--max-regression PCT] [--json|--markdown] [--link LIBRARY]\n  kestrel fmt [--check] [--diff] [--stdin] FILE...\n  kestrel doc [FOLDER] --out DIRECTORY [--check] [--root DIRECTORY]\n  kestrel completions bash|zsh|fish\n\nUse - as a file path to read standard input. --stdin-path FILE treats that
+input as an unsaved version of FILE, so project-local imports resolve.\n\nparse checks grammar only. check resolves imports and checks supported\nnames and types, effects, mutation permissions, moves, borrows, contracts,\nfiles and tasks. build and run compile the supported native subset using\nClang. A runtime stop prints the calls that led to it after the message, in run, test and --hot builds; build --trace adds them to a plain build and --no-trace removes them. session keeps live values and runs each entry once; :quit ends it.\n:test [FILTER] runs saved package tests without clearing session values.\ntest runs the @test functions in a package's tests folder, or in one FILE of it, each in its own\nprocess. @property functions there run generated cases, and bench times the\n@bench functions in the same folder after warmup. new writes a package folder with a manifest, an entry point, a module and a test. fmt rewrites files in place; --check names files that differ and\nexits 1, and --stdin reads standard input. doc writes one Markdown page per module of a package; --check names pages that differ or are missing and exits 1. search finds theorems of std and of the package by what they say, as in \"a * (b + c) = _\", or by a word in their names and descriptions. completions prints a script for bash,\nzsh or fish. doctor reports the tools, install layout, PATH, cache, lock and editor extension without changing anything.\nSee README.md for current limits.";

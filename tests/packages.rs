@@ -145,6 +145,34 @@ fn the_cli_exits_with_one_when_a_test_fails() {
 }
 
 #[test]
+fn one_file_of_a_package_can_be_tested() {
+    let dir = workspace(&[
+        ("app/kestrel.project", "package app\n"),
+        (
+            "app/tests/good.kes",
+            "import std.test.{assertEq}\n@test\nfunction one() : void { assertEq(1, 1) }\n",
+        ),
+        (
+            "app/tests/bad.kes",
+            "import std.test.{assertEq}\n@test\nfunction two() : void { assertEq(1, oops) }\n",
+        ),
+        ("alone.kes", "print(1)\n"),
+    ]);
+    // Another file of the package may be broken.
+    let (passed, text) = report(&dir.path().join("app/tests/good.kes"), None);
+    assert!(passed, "{text}");
+    assert!(text.contains("running 1 test from 1 file"), "{text}");
+    assert!(!report(&dir.path().join("app"), None).0);
+    let alone = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .arg("test")
+        .arg(dir.path().join("alone.kes"))
+        .output()
+        .unwrap();
+    assert_eq!(alone.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&alone.stderr).contains("is in no package"));
+}
+
+#[test]
 fn tests_reach_package_members_of_the_folder_they_mirror_but_not_private_ones() {
     let dir = geometry("import shapes.{hidden}\n");
     let project = check_path(

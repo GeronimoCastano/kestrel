@@ -110,6 +110,24 @@ fn token_command_does_not_run_the_parser() {
 }
 
 #[test]
+fn each_command_explains_itself() {
+    for (command, line) in [
+        ("test", "kestrel test [FOLDER|FILE]"),
+        ("run", "kestrel run [--root DIRECTORY]"),
+        ("fmt", "kestrel fmt [--check]"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .args([command, "--help"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(output.status.success(), "{text}");
+        assert!(text.contains(line), "{text}");
+        assert_eq!(text.matches("  kestrel ").count(), 1, "{text}");
+    }
+}
+
+#[test]
 fn unknown_commands_report_usage_error() {
     let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
         .arg("unknown")

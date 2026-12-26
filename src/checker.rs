@@ -2908,7 +2908,7 @@ impl<'a> Checker<'a> {
             "E_TYPE",
             format!(
                 "Expected {expected}, found {found} in `{}`.",
-                self.text(node)
+                shortened(self.text(node))
             ),
             &hint,
             fixes,
@@ -5016,7 +5016,17 @@ impl<'a> Checker<'a> {
                 Type::Overloaded(fs) => fs.clone(),
                 _ => vec![],
             };
-            if signatures.is_empty() || signatures.iter().any(|f| f.same_parameters(&signature)) {
+            let same = signatures.iter().find(|f| f.same_parameters(&signature));
+            if same.is_some_and(|f| matches!(f.callable, Some(Callable::Builtin(_)))) {
+                self.error(
+                    node,
+                    "E_DUPLICATE_SIGNATURE",
+                    format!("`{name}` is a built-in function that takes the same parameters."),
+                    "Give this function another name. The built-in one is in scope everywhere.",
+                );
+                return;
+            }
+            if signatures.is_empty() || same.is_some() {
                 self.error(
                     node,
                     "E_DUPLICATE_SIGNATURE",
@@ -14825,7 +14835,20 @@ impl Checker<'_> {
                             .map(|name| format!(" (`{name}`)"))
                             .unwrap_or_default();
                         let expression = self.source.slice(argument_node.span).trim();
-                        let (hint, fixes) = match wrapping_hint(expression, &expected, &found) {
+                        // `", ".join(words)`, as Python has it.
+                        let separator = callable
+                            .strip_suffix(".join")
+                            .filter(|_| expected == Type::named("String"))
+                            .filter(|_| {
+                                matches!(&found, Type::Lazy(..))
+                                    || matches!(&found, Type::Named(name, _) if name == "List")
+                            });
+                        let turned = separator.map(|text| {
+                            format!("The list goes first: `{expression}.join({text})`.")
+                        });
+                        let (hint, fixes) = match turned
+                            .or_else(|| wrapping_hint(expression, &expected, &found))
+                        {
                             Some(hint) => (hint, vec![]),
                             None => self.convert_hint(
                                 argument_node,
@@ -14838,8 +14861,9 @@ impl Checker<'_> {
                         node,
                         "E_CALL_ARGUMENTS",
                         format!(
-                            "Argument {} of `{callable}`{label} expects type `{expected}`, but `{expression}` has type `{found}`.",
-                            argument + 1
+                            "Argument {} of `{callable}`{label} expects type `{expected}`, but `{}` has type `{found}`.",
+                            argument + 1,
+                            shortened(expression)
                         ),
                         &hint,
                         fixes,
@@ -18225,6 +18249,22 @@ pub(crate) fn divides<'a>(node: &Node, text: &dyn Fn(&Node) -> &'a str) -> bool 
             node.children.iter().any(|child| divides(child, text))
         }
         _ => false,
+    }
+}
+/// The code of a message, on one line. The excerpt below the message shows the rest.
+fn shortened(code: &str) -> String {
+    const LONGEST: usize = 60;
+    let line = code.lines().next().unwrap_or_default().trim_end();
+    if line.len() == code.len() && line.chars().count() <= LONGEST {
+        return code.to_owned();
+    }
+    if line.starts_with('{') {
+        return "{ ... }".to_owned();
+    }
+    let start: String = line.chars().take(LONGEST).collect();
+    match start.split_once('(') {
+        Some((callee, _)) if !callee.trim().is_empty() => format!("{callee}(...)"),
+        _ => format!("{}...", start.trim_end()),
     }
 }
 /// Whether an expression, or the last line of a block, is a list literal.

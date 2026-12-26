@@ -3582,3 +3582,25 @@ fn a_version_written_for_a_type_wins_over_one_that_takes_any() {
          function run() : Int or Error {\n    let f := () => save(parseInt(\"3\")? + 1)\n    f()\n}\n",
     );
 }
+
+#[test]
+fn a_message_keeps_to_one_line_and_names_a_built_in() {
+    let shown = |source: &str| {
+        let mut found = checked(source).diagnostics;
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.remove(0).message
+    };
+    let many = "function many(xs : List[Int]) : Int or Error = xs.length()\n";
+    assert_eq!(
+        shown(&format!("{many}let n : Int := many([1,\n    2])\n")),
+        "Expected Int, found Int or Error in `many(...)`."
+    );
+    assert_eq!(
+        shown(&format!("{many}let n : Int := many([1])\n")),
+        "Expected Int, found Int or Error in `many([1])`."
+    );
+    assert_eq!(
+        shown("function open(path : String) : Int = 1\n"),
+        "`open` is a built-in function that takes the same parameters."
+    );
+}

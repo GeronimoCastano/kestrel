@@ -509,7 +509,7 @@ impl<'a> Parser<'a> {
                     self.err(
                         "E_PROJECT",
                         "Expected `package name` first, then `depends name` lines.",
-                        "Pass source code to `parse`, and project contents to `parse --project`.",
+                        "A project file has lines such as `package shop` and `depends charts`.",
                     );
                     children.push(self.recover(start, before, false));
                     if self.pos == before {
@@ -560,7 +560,7 @@ impl<'a> Parser<'a> {
             self.err(
                 "E_PROJECT",
                 "This project needs a `package name` line.",
-                "Start the project file with its package declaration.",
+                "Start the project file with a line such as `package shop`.",
             );
         }
         Node::new(K::Project, Span::new(0, self.text.len()), children)

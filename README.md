@@ -422,7 +422,7 @@ and the Visual Studio Build Tools are on `PATH`.
 | `kestrel new NAME` | Scaffold a package; `--lib` for a library, `--git` for a repository |
 | `kestrel doctor` | Diagnose the installation: tools, layout, `PATH`, cache, lock, extension |
 | `kestrel completions SHELL` | Print a completion script for bash, zsh or fish |
-| `kestrel test` | Run the `@test` functions in a package |
+| `kestrel test` | Run the `@test` functions in a package, or in one file: `kestrel test tests/shapes.kes` |
 | `kestrel session` | Keep values alive between entries |
 | `kestrel notebook` | Jupyter kernel for `.kes` cells |
 | `kestrel serve` | Editor server behind the VS Code extension |
@@ -500,7 +500,8 @@ kestrel run main.kes
 templates and the naming rules.
 
 `kestrel test` runs the `@test` functions under the package's `tests` folder, one
-process per test, several at once.
+process per test, several at once. `kestrel test tests/shapes.kes` runs one file,
+and `--filter TEXT` the tests whose name or path contains the text.
 
 ## Editor support
 

@@ -20,6 +20,10 @@ bumps the minor number.
   such a function knows the types of its parameters when all versions agree on them.
 - One mistake in a function's result no longer brings an error for each line that uses it, and `r"say \"hi\""` says that
   a raw string ends at its next quote.
+- `kestrel test tests/shapes.kes` runs the tests of one file, and `kestrel bench` takes a file too. `--help` after a
+  command, as in `kestrel test --help`, shows how to write that command.
+- Clearer messages for a function with the name of a built-in one, for `", ".join(words)`, and for a project file that
+  is not in Kestrel's form. A message quotes the start of a long expression in place of all its lines.
 - `toml.decode` reads a configuration file into a record: `let config : Config := toml.decode(text)?`.
 - `json.decode` also takes a `Json` value, such as a field that you kept for later, and `json.value(x)` gives the
   `Json` of a value. An error inside a larger value says where: `JSON at servers[1].port: "no" is not an in-range Int.`

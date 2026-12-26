@@ -69,6 +69,10 @@ fn a_form_from_another_language_names_the_kestrel_form() {
         ("for (i in 5) {\n    print(i)\n}\n", "`for (i in 0..n)`"),
         ("print([1, 2][-1])\n", "`xs.last()`"),
         ("print([1, 2].forEach(x => x))\n", "`for (x in xs)"),
+        (
+            "let words := [\"a\"]\nprint(\", \".join(words))\n",
+            "`words.join(\", \")`",
+        ),
         ("print([1, 2].countBy(x => x))\n", "`xs.groupBy(x => x)"),
         (
             "trait P {}\nextend P {\n    function f(p : P) : Int = 1\n}\n",

@@ -1207,7 +1207,7 @@ function biggestIsSymmetric() : void {
 - A test takes no parameters and returns `void` or `void or Error`. A returned Error fails the test, so `?` works inside it.
 - A test file may use the `package` members of the folder it mirrors.
 - `assertEq(a, b)` checks that two values are equal, and a failure shows both with `debug()`.
-- `kestrel test` runs every test in its own process, several at once, and reports each failure.
+- `kestrel test` runs every test in its own process, several at once, and reports each failure. `kestrel test tests/shop/prices.kes` runs one file.
 
 ## Operators
 

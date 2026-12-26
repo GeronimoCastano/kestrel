@@ -97,6 +97,8 @@ assertError(parseInt("not a number"))
 
 - `kestrel test` reports each test separately and continues after a failure in
   another test.
+- `kestrel test tests/shapes.kes` runs one file. `kestrel test --filter corner` runs
+  the tests whose name or path contains `corner`.
 - An assertion is an ordinary function call, so it works inside `main` too; the
   process stops with a message when it fails.
 
