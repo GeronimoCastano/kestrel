@@ -16,6 +16,10 @@ A failing assertion stops the test and names what it saw. `kestrel test` runs
 every `@test` function in a package's `tests` folder in its own process.
 A file that has only assertions outside a test does not run, and the report names it.
 
+Each test also gets an empty folder, which goes away when the test ends. Its path is in the environment
+variable `KESTREL_TEST_FOLDER`. Kestrel UI keeps the databases and documents of an app there during a test, so
+a test never changes the files of the installed app.
+
 The same folder can hold `@property` functions, which run many generated cases,
 and `@bench` functions, which `kestrel bench` times.
 

@@ -145,6 +145,38 @@ fn the_cli_exits_with_one_when_a_test_fails() {
 }
 
 #[test]
+fn each_test_has_an_empty_folder_of_its_own() {
+    let test = |name: &str| {
+        format!(
+            "@test\nfunction {name}() : void or Error with Effects {{\n    let file := (process.env(\"KESTREL_TEST_FOLDER\") ?? \"\") + \"/kept.txt\"\n    assertFalse(fs.exists(file))\n    fs.writeFile(file, \"{name}\")?\n    assertEq(fs.readFile(file)?, \"{name}\")\n    fs.appendFile(\"SEEN\", file + \"\\n\")?\n}}\n"
+        )
+    };
+    let dir = workspace(&[
+        ("app/kestrel.project", "package app\n"),
+        ("app/tests/files.kes", ""),
+    ]);
+    let seen = dir.path().join("seen.txt");
+    let source = format!(
+        "import std.fs\nimport std.process\nimport std.test.{{assertEq, assertFalse}}\n{}{}",
+        test("one"),
+        test("two")
+    )
+    .replace("SEEN", &seen.display().to_string().replace('\\', "/"));
+    fs::write(dir.path().join("app/tests/files.kes"), source).unwrap();
+    let (passed, text) = report(&dir.path().join("app"), None);
+    assert!(passed, "{text}");
+    let seen = fs::read_to_string(seen).unwrap();
+    let folders: Vec<_> = seen.lines().collect();
+    assert_eq!(folders.len(), 2, "{seen}");
+    assert_ne!(folders[0], folders[1]);
+    assert!(
+        folders
+            .iter()
+            .all(|file| !std::path::Path::new(file).exists())
+    );
+}
+
+#[test]
 fn a_file_whose_checks_stand_outside_a_test_is_named() {
     let dir = workspace(&[
         ("app/kestrel.project", "package app\n"),

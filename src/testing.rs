@@ -1210,9 +1210,13 @@ fn execute(binary: &Path, index: usize, timeout: Option<Duration>) -> std::io::R
     // temporary folder.
     let stdout = binary.with_extension(format!("{index}.stdout"));
     let stderr = binary.with_extension(format!("{index}.stderr"));
+    // What the program stores goes here, so a test starts empty and never changes a person's files.
+    let folder = binary.with_extension(format!("{index}.folder"));
+    fs::create_dir_all(&folder)?;
     let mut command = Command::new(binary);
     command
         .arg(index.to_string())
+        .env("KESTREL_TEST_FOLDER", &folder)
         .stdin(Stdio::null())
         .stdout(Stdio::from(fs::File::create(&stdout)?))
         .stderr(Stdio::from(fs::File::create(&stderr)?))
@@ -1237,6 +1241,7 @@ fn execute(binary: &Path, index: usize, timeout: Option<Duration>) -> std::io::R
     // The case ends here, with or without a deadline. Background writers and other
     // descendants the test started stop with it.
     stop_group(&child);
+    let _ = fs::remove_dir_all(&folder);
     let mut output = String::from_utf8_lossy(&fs::read(stdout)?).into_owned()
         + &String::from_utf8_lossy(&fs::read(stderr)?);
     if let Some(timeout) = timeout.filter(|_| expired) {

@@ -27,6 +27,8 @@ bumps the minor number.
 - An import of a name that a module does not export says which module has it. The uses of a name whose import failed
   bring no further errors, and nor does a type with a mistake in it. An import that starts with the name of its own
   package says to leave that name out.
+- A function body after `=` that has several statements, a `let` or a change gives one error, which says to use braces.
+- `kestrel test` gives each test an empty folder, `KESTREL_TEST_FOLDER`, and removes it afterwards. Kestrel UI stores the data of a tested app there.
 - `kestrel test` names a file whose assertions stand outside a `@test` function. They do not run, and nothing said so.
 - A program with both `std.image` and Kestrel UI links. The two copies of the PNG and JPEG decoder had six names in common.
 - `Response.json(value, status = 201)` in `std.http` replies with a value as JSON, in place of
