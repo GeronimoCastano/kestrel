@@ -5,11 +5,11 @@
 //
 //     let photo := image.read("beach.jpg")?
 //     print(photo.text())                        // Image(4032 x 3024, RGB)
-//     image.writePng(photo.resize(400, 300)?, "small.png")?
+//     image.writeJpeg(photo.resize(400, 300)?, "small.jpg")?
 //
 // A pixel holds one 8-bit value per channel, from 0 to 255, row by row from the
 // top left. Files are read by Wuffs, a library of decoders in a language that
-// rules out reads and writes outside a buffer.
+// rules out reads and writes outside a buffer, and written by stb_image_write.
 
 import std.fs
 import std.image.rt as rt
@@ -180,9 +180,18 @@ public class Image {
     public function text() : String = f"Image({this.w} x {this.h}, {channelName(this.count)})"
 }
 
-// The PNG bytes of an 8-bit grey, RGB or RGBA image, with filter None.
+// The bytes of a PNG file, which keeps every pixel as it is.
 public function encodePng(image : Image) : Bytes or Error =
-    rt.encode(image.bytes(), image.width(), image.height(), image.channels())
+    rt.encode(image.bytes(), image.width(), image.height(), image.channels(), 0)
+
+// The bytes of a JPEG file, the small format for photos. A quality of 1 is the smallest file and
+// 100 the best picture. Transparent parts turn white.
+public function encodeJpeg(image : Image, quality : Int = 85) : Bytes or Error {
+    if quality < 1 || quality > 100 {
+        return Error(f"std.image: the quality of a JPEG goes from 1 to 100, not {quality}")
+    }
+    return rt.encode(image.bytes(), image.width(), image.height(), image.channels(), quality)
+}
 
 // The image that the bytes of a PNG or JPEG file describe. The bytes say which
 // format they hold. A photo comes out upright when the camera noted how it was held.
@@ -208,8 +217,18 @@ public function parsePng(bytes : Bytes) : Image or Error {
 // The image a PNG file holds, and an error for any other format.
 public function readPng(path : String) : Image or Error with Effects = parsePng(fs.readBytes(path)?)
 
-// Writes the image beside the path, replacing any file already there.
+// Writes the image as a PNG file, replacing any file already there.
 public function writePng(image : Image, path : String) : void or Error with Effects {
     let png := encodePng(image)?
     fs.writeBytes(path, png)?
+}
+
+// Writes the image as a JPEG file, replacing any file already there.
+public function writeJpeg(
+    image : Image,
+    path : String,
+    quality : Int = 85,
+) : void or Error with Effects {
+    let jpeg := encodeJpeg(image, quality)?
+    fs.writeBytes(path, jpeg)?
 }

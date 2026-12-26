@@ -1,4 +1,4 @@
-//! std.image: reading PNG and JPEG, writing PNG, and the operations on pixels.
+//! std.image: reading and writing PNG and JPEG, and the operations on pixels.
 use kestrel::modules::check_source;
 use std::process::{Command, Output};
 
@@ -118,7 +118,9 @@ fn the_module_exposes_the_documented_surface() {
          let vertical : Image = picture.flipVertical()\n\
          let label : String = picture.text()\n\
          let png : Bytes = image.encodePng(picture)?\n\
-         let parsed : Image = image.parsePng(png)?\n",
+         let parsed : Image = image.parsePng(png)?\n\
+         let jpeg : Bytes = image.encodeJpeg(picture)?\n\
+         let small : Bytes = image.encodeJpeg(picture, quality = 40)?\n",
     );
 }
 
@@ -153,6 +155,48 @@ fn a_png_round_trips_through_the_encoder() {
     assert_eq!(
         output,
         "Image(2 x 2, RGB)\n[255, 255, 255]\nImage(2 x 2, Grey)\n[76]\n[29]\nImage(2 x 1, RGBA)\n[255, 0, 0, 128]\n[0, 255, 0, 255]\n"
+    );
+}
+
+#[test]
+fn a_png_of_flat_colors_is_small_and_exact() {
+    let output = stdout(
+        &[],
+        "import std.image\n\
+         let line := [if x < 150 then 200 else 30 for x in 0..300]\n\
+         let picture := Image.of(300, 200, 1, Bytes([v for _y in 0..200 for v in line])?)?\n\
+         let png := image.encodePng(picture)?\n\
+         print(png.length() < 1000, image.parse(png)?.bytes() == picture.bytes())\n",
+    );
+    assert_eq!(output, "true true\n");
+}
+
+// A blue picture whose right half is transparent. Its colors survive a JPEG within a few steps.
+#[test]
+fn a_jpeg_keeps_the_colors_and_turns_transparent_parts_white() {
+    let output = stdout(
+        &[],
+        "import std.image\n\
+         function near(a : List[Int], b : List[Int]) : Bool = a.zip(b).all(p => (p[0] - p[1]).abs() <= 3)\n\
+         let line := [v for x in 0..64 for v in [20, 60, 200, if x < 32 then 255 else 0]]\n\
+         let picture := Image.of(64, 48, 4, Bytes([v for _y in 0..48 for v in line])?)?\n\
+         image.writeJpeg(picture, \"out.jpg\")?\n\
+         let again := image.read(\"out.jpg\")?\n\
+         print(again.text(), near(again.pixel(8, 20), [20, 60, 200]), near(again.pixel(56, 20), [255, 255, 255]))\n\
+         let grey := image.parse(image.encodeJpeg(picture.grayscale(), quality = 100)?)?\n\
+         print(grey.width(), grey.height(), near(grey.pixel(8, 20)[:1], [64]))\n\
+         let noise := Image.of(64, 64, 3, Bytes([(i * 7919 + i / 5 * 31) % 256 for i in 0..12288])?)?\n\
+         print(image.encodeJpeg(noise, quality = 30)?.length() < image.encodeJpeg(noise, quality = 90)?.length())\n\
+         for (quality in [0, 101]) { print(match image.encodeJpeg(noise, quality) { Error(e) => e.message(), _ => \"written\" }) }\n\
+         let wide := Image.of(65536, 1, 1, Bytes([0 for _i in 0..65536])?)?\n\
+         print(match image.encodeJpeg(wide) { Error(e) => e.message(), _ => \"written\" })\n",
+    );
+    assert_eq!(
+        output,
+        "Image(64 x 48, RGB) true true\n64 48 true\ntrue\n\
+         std.image: the quality of a JPEG goes from 1 to 100, not 0\n\
+         std.image: the quality of a JPEG goes from 1 to 100, not 101\n\
+         JPEG: an image of 65536 x 1 pixels is too large to write\n"
     );
 }
 

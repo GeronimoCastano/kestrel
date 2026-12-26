@@ -1,177 +1,31 @@
-/* std.image: reading pictures, writing PNG and the operations on pixels. The Kestrel side in
+/* std.image: reading and writing pictures and the operations on pixels. The Kestrel side in
    image.kes owns Image, checks every size and position before a call and words what a caller
-   sees. Files that come from elsewhere are read by Wuffs, in image_codec.c. */
-
-typedef struct {
-    uint8_t *data;
-    size_t length, capacity;
-} KPngBuffer;
-
-static const uint8_t k_png_signature[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
-
-static uint32_t k_png_crc(uint32_t crc, const uint8_t *data, size_t length) {
-    for (size_t i = 0; i < length; ++i) {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-    }
-    return crc;
-}
-
-static uint32_t k_png_adler32(const uint8_t *data, size_t length) {
-    uint32_t low = 1, high = 0;
-    for (size_t at = 0; at < length;) {
-        size_t chunk = length - at < 5552 ? length - at : 5552;
-        for (size_t i = 0; i < chunk; ++i) {
-            low += data[at + i];
-            high += low;
-        }
-        low %= 65521;
-        high %= 65521;
-        at += chunk;
-    }
-    return (high << 16) | low;
-}
-
-static bool k_png_fail(KError *error, const char *message) {
-    *error = k_runtime_error(2, k_string_bytes(message, strlen(message)));
-    return false;
-}
-
-static bool k_png_reserve(KPngBuffer *buffer, size_t extra, KError *error) {
-    if (extra > SIZE_MAX - buffer->length) return k_png_fail(error, "png: the image is too large");
-    size_t needed = buffer->length + extra;
-    if (needed <= buffer->capacity) return true;
-    size_t capacity = buffer->capacity ? buffer->capacity : 256;
-    while (capacity < needed) {
-        if (capacity > SIZE_MAX / 2) {
-            capacity = needed;
-            break;
-        }
-        capacity *= 2;
-    }
-    uint8_t *grown = realloc(buffer->data, capacity);
-    if (!grown) k_fatal("Out of memory");
-    buffer->data = grown;
-    buffer->capacity = capacity;
-    return true;
-}
-
-static bool k_png_put(KPngBuffer *buffer, const void *data, size_t length, KError *error) {
-    if (!k_png_reserve(buffer, length, error)) return false;
-    if (length) memcpy(buffer->data + buffer->length, data, length);
-    buffer->length += length;
-    return true;
-}
-
-static bool k_png_put32(KPngBuffer *buffer, uint32_t value, KError *error) {
-    uint8_t bytes[4] = {
-        (uint8_t)(value >> 24), (uint8_t)(value >> 16), (uint8_t)(value >> 8), (uint8_t)value
-    };
-    return k_png_put(buffer, bytes, 4, error);
-}
+   sees. image_codec.c reads the files with Wuffs and writes them with stb_image_write. */
 
 /* A KString owns a copy of the bytes, so the caller's buffer is released here. */
-static KString k_png_take(uint8_t *data, size_t length) {
+static KString k_image_take(uint8_t *data, size_t length) {
     KString result = k_string_new(length);
     if (length) memcpy(result.owner->bytes, data, length);
     free(data);
     return result;
 }
 
-/* ---- writing: 8-bit grey, RGB or RGBA, filter None, stored blocks ---- */
+/* ---- files ---- */
 
-static bool k_png_write_chunk(KPngBuffer *out, const char *type, const uint8_t *data, size_t length, KError *error) {
-    if (length > 0x7fffffffu) return k_png_fail(error, "png: a chunk is longer than the format allows");
-    if (!k_png_put32(out, (uint32_t)length, error)) return false;
-    if (!k_png_put(out, type, 4, error)) return false;
-    if (!k_png_put(out, data, length, error)) return false;
-    uint32_t crc = k_png_crc(k_png_crc(0xffffffffu, (const uint8_t *)type, 4), data, length) ^ 0xffffffffu;
-    return k_png_put32(out, crc, error);
-}
-
-static bool k_png_encode(KString pixels, int64_t width, int64_t height, int64_t channels, KString *png_value, KError *error, KLocation loc) {
-    if (width <= 0 || height <= 0) k_trap(loc, "png: an image needs a positive width and height");
-    if (channels != 1 && channels != 3 && channels != 4) k_trap(loc, "png: encoding needs 1, 3 or 4 channels");
-    uint64_t pixel_count = (uint64_t)width * (uint64_t)height;
-    if (pixel_count > (uint64_t)SIZE_MAX / (uint64_t)channels || pixel_count * (uint64_t)channels != (uint64_t)pixels.length) {
-        k_trap(loc, "png: the pixel buffer does not match the image shape");
-    }
-    uint64_t row_length = (uint64_t)width * (uint64_t)channels;
-    if (row_length + 1 > SIZE_MAX / (uint64_t)height) k_trap(loc, "png: the image is too large");
-    size_t raw_length = (size_t)((row_length + 1) * (uint64_t)height);
-    uint8_t *raw = malloc(raw_length);
-    if (!raw) k_fatal("Out of memory");
-    for (int64_t y = 0; y < height; ++y) {
-        raw[(size_t)y * (row_length + 1)] = 0;
-        memcpy(raw + (size_t)y * (row_length + 1) + 1, (const uint8_t *)pixels.data + (size_t)y * row_length, (size_t)row_length);
-    }
-    size_t blocks = (raw_length + 65534) / 65535;
-    if (blocks > (SIZE_MAX - 2 - raw_length - 4) / 5) {
-        free(raw);
-        return k_png_fail(error, "png: the image is too large");
-    }
-    size_t zlib_length = 2 + blocks * 5 + raw_length + 4;
-    uint8_t *zlib = malloc(zlib_length);
-    if (!zlib) k_fatal("Out of memory");
-    zlib[0] = 0x78;
-    zlib[1] = 0x01;
-    size_t out_at = 2;
-    for (size_t at = 0; at < raw_length; at += 65535) {
-        size_t count = raw_length - at < 65535 ? raw_length - at : 65535;
-        bool last = at + count == raw_length;
-        zlib[out_at++] = last ? 1 : 0;
-        zlib[out_at++] = (uint8_t)(count & 0xff);
-        zlib[out_at++] = (uint8_t)(count >> 8);
-        zlib[out_at++] = (uint8_t)(~count & 0xff);
-        zlib[out_at++] = (uint8_t)((~count >> 8) & 0xff);
-        memcpy(zlib + out_at, raw + at, count);
-        out_at += count;
-    }
-    uint32_t adler = k_png_adler32(raw, raw_length);
-    zlib[out_at++] = (uint8_t)(adler >> 24);
-    zlib[out_at++] = (uint8_t)(adler >> 16);
-    zlib[out_at++] = (uint8_t)(adler >> 8);
-    zlib[out_at++] = (uint8_t)adler;
-    free(raw);
-    uint8_t header[13];
-    header[0] = (uint8_t)((uint64_t)width >> 24);
-    header[1] = (uint8_t)((uint64_t)width >> 16);
-    header[2] = (uint8_t)((uint64_t)width >> 8);
-    header[3] = (uint8_t)width;
-    header[4] = (uint8_t)((uint64_t)height >> 24);
-    header[5] = (uint8_t)((uint64_t)height >> 16);
-    header[6] = (uint8_t)((uint64_t)height >> 8);
-    header[7] = (uint8_t)height;
-    header[8] = 8;
-    header[9] = channels == 1 ? 0 : channels == 4 ? 6 : 2;
-    header[10] = 0;
-    header[11] = 0;
-    header[12] = 0;
-    KPngBuffer out = { 0 };
-    bool ok = false;
-    size_t written = 0;
-    do {
-        if (!k_png_put(&out, k_png_signature, 8, error)) break;
-        if (!k_png_write_chunk(&out, "IHDR", header, 13, error)) break;
-        while (written < zlib_length) {
-            size_t count = zlib_length - written < (size_t)1 << 20 ? zlib_length - written : (size_t)1 << 20;
-            if (!k_png_write_chunk(&out, "IDAT", zlib + written, count, error)) break;
-            written += count;
-        }
-        if (written != zlib_length) break;
-        if (!k_png_write_chunk(&out, "IEND", NULL, 0, error)) break;
-        ok = true;
-    } while (0);
-    free(zlib);
-    if (!ok) {
-        free(out.data);
+/* The bytes of a PNG file, or of a JPEG file when `quality` is not 0. */
+static bool k_image_encode(KString pixels, int64_t width, int64_t height, int64_t channels, int64_t quality, KString *file, KError *error) {
+    uint8_t *raw = NULL;
+    size_t length = 0;
+    char message[160];
+    int result = k_image_write((const uint8_t *)pixels.data, width, height, channels, quality, &raw, &length, message);
+    if (result < 0) k_fatal("Out of memory");
+    if (!result) {
+        *error = k_runtime_error(2, k_string_bytes(message, strlen(message)));
         return false;
     }
-    *png_value = k_png_take(out.data, out.length);
+    *file = k_image_take(raw, length);
     return true;
 }
-
-/* ---- reading ---- */
 
 static bool k_image_decode(KString data, int64_t *width, int64_t *height, int64_t *channels, KString *pixels, KError *error) {
     uint8_t *raw = NULL;
@@ -182,7 +36,7 @@ static bool k_image_decode(KString data, int64_t *width, int64_t *height, int64_
         *error = k_runtime_error(2, k_string_bytes(message, strlen(message)));
         return false;
     }
-    *pixels = k_png_take(raw, (size_t)(*width * *height * *channels));
+    *pixels = k_image_take(raw, (size_t)(*width * *height * *channels));
     return true;
 }
 

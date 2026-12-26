@@ -1,9 +1,11 @@
-/* The pixels of a PNG or JPEG file. Wuffs (wuffs.c, in front of this file) reads the
- * formats; this file picks the decoder, turns a photo the way its camera was held and packs the
- * channels. It needs only the C library, so a build compiles it once and keeps the object. */
+/* The pixels of a PNG or JPEG file, and such a file from pixels. Wuffs and stb_image_write, in
+ * front of this file, know the formats; this file picks the decoder, turns a photo the way its
+ * camera was held and packs the channels. It needs only the C library, so a build compiles it once and keeps the object. */
 
 /* More pixels than this is refused before anything is allocated: a small file can claim any size. */
 #define K_CODEC_MAX_PIXELS ((uint64_t)1 << 28)
+/* The most bytes of pixels to write. stb_image_write counts in int and doubles its buffers. */
+#define K_CODEC_MAX_WRITTEN ((int64_t)1 << 29)
 
 static uint32_t k_codec_number(const uint8_t *bytes, size_t count, bool big) {
     uint32_t value = 0;
@@ -137,4 +139,65 @@ K_CODEC_API int k_image_codec(const uint8_t *data, size_t length, int64_t *width
     free(work);
     free(decoder);
     return result;
+}
+
+typedef struct {
+    uint8_t *bytes;
+    size_t length, capacity;
+    bool full;
+} KCodecFile;
+
+static void k_codec_append(void *context, void *data, int size) {
+    KCodecFile *file = context;
+    size_t more = (size_t)size;
+    if (file->full) return;
+    if (more > file->capacity - file->length) {
+        size_t capacity = (file->length + more) * 2;
+        uint8_t *grown = realloc(file->bytes, capacity);
+        if (!grown) { file->full = true; return; }
+        file->bytes = grown;
+        file->capacity = capacity;
+    }
+    memcpy(file->bytes + file->length, data, more);
+    file->length += more;
+}
+
+/* JPEG has no transparency, so a pixel shows as it would on white paper. */
+static uint8_t *k_codec_on_white(const uint8_t *pixels, size_t count) {
+    uint8_t *paper = malloc(count * 3);
+    if (!paper) return NULL;
+    for (size_t i = 0; i < count; ++i) {
+        unsigned alpha = pixels[i * 4 + 3];
+        for (size_t c = 0; c < 3; ++c) paper[i * 3 + c] = (uint8_t)((pixels[i * 4 + c] * alpha + 255 * (255 - alpha) + 127) / 255);
+    }
+    return paper;
+}
+
+/* Writes pixels as a PNG file, or as a JPEG file of a quality from 1 to 100, into bytes that the
+ * caller frees. Returns 1, or 0 with what went wrong in `message`, or -1 when memory ran out. */
+K_CODEC_API int k_image_write(const uint8_t *pixels, int64_t width, int64_t height, int64_t channels, int64_t quality, uint8_t **bytes, size_t *length, char message[160]) {
+    int64_t most = quality ? 65535 : K_CODEC_MAX_WRITTEN;
+    if (width > most || height > most || (uint64_t)width * (uint64_t)height * (uint64_t)channels > (uint64_t)K_CODEC_MAX_WRITTEN) {
+        snprintf(message, 160, "%s: an image of %lld x %lld pixels is too large to write", quality ? "JPEG" : "PNG", (long long)width, (long long)height);
+        return 0;
+    }
+    int across = (int)width, down = (int)height, parts = (int)channels;
+    if (!quality) {
+        int size = 0;
+        *bytes = stbi_write_png_to_mem(pixels, across * parts, across, down, parts, &size);
+        *length = (size_t)size;
+        return *bytes ? 1 : -1;
+    }
+    KCodecFile file = { 0 };
+    uint8_t *paper = parts == 4 ? k_codec_on_white(pixels, (size_t)width * (size_t)height) : NULL;
+    if (parts == 4 && !paper) return -1;
+    int written = stbi_write_jpg_to_func(k_codec_append, &file, across, down, paper ? 3 : parts, paper ? paper : pixels, (int)quality);
+    free(paper);
+    if (!written || file.full) {
+        free(file.bytes);
+        return -1;
+    }
+    *bytes = file.bytes;
+    *length = file.length;
+    return 1;
 }

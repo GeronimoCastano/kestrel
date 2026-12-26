@@ -40,7 +40,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.crypto` | Passwords, encryption and signed tokens. | [documented](crypto.md) |
 | `std.binary` | Fixed-width integers, floats, varints and UTF-8 text over `Bytes`. | [documented](binary.md) |
 | `std.tokenizer` | A byte-pair tokenizer: train a vocabulary, encode text to IDs, decode it back. | [documented](tokenizer.md) |
-| `std.image` | PNG and JPEG pictures: read, resize, crop, flips, greyscale and tensors. Writes PNG. | [documented](image.md) |
+| `std.image` | PNG and JPEG pictures: read, write, resize, crop, flips, greyscale and tensors. | [documented](image.md) |
 | `std.str.text` | Edit distance, similarity, normalised words, n-grams, and a tf.idf document model. | [documented](str-text.md) |
 | `std.kesdas` | Series and DataFrames with a pandas-shaped API: grouping, joins, rolling windows, plots. | [documented](kesdas.md) |
 | `std.kesdas.sql` | A SQL query engine over a DataFrame: SELECT, WHERE, GROUP BY, ORDER BY, LIMIT. | [documented](kesdas-sql.md) |

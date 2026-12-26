@@ -8,6 +8,8 @@ bumps the minor number.
 
 - A failed `assertTrue` or `assertFalse` shows the values: both sides of `assertTrue(n < limit)`, and `words` and `x`
   for `assertTrue(words.contains(x))`. Before, it said only that the condition was false.
+- `image.writeJpeg(photo, "small.jpg", quality = 75)` and `image.encodeJpeg(photo)` in `std.image` write JPEG files.
+  PNG files are now compressed. stb_image_write replaces our own PNG encoder.
 - `std.image` reads JPEG: `image.read(path)` and `image.parse(bytes)` take PNG and JPEG files, and a phone's photo
   comes out upright. PNG files may now be interlaced, have 16 bits per channel or grey with alpha.
   Google's Wuffs, whose language rules out memory errors, replaces our own PNG decoder. The messages for a damaged

@@ -7,7 +7,7 @@ impl Emitter<'_> {
         at: String,
     ) -> Result<String, String> {
         if let Some(operation) = operation.strip_prefix("image.rt.") {
-            return self.image_rhs(operation, atoms, result, at);
+            return self.image_rhs(operation, atoms, result);
         }
         if let Some(operation) = operation.strip_prefix("http.rt.") {
             return self.http_rhs(operation, atoms, result);

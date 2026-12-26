@@ -685,11 +685,13 @@
       "path": "std.image",
       "names": [
         "Image",
+        "encodeJpeg",
         "encodePng",
         "parse",
         "parsePng",
         "read",
         "readPng",
+        "writeJpeg",
         "writePng"
       ]
     },
@@ -3368,6 +3370,16 @@
       "module": "std.image"
     },
     {
+      "name": "encodeJpeg",
+      "signature": "std.image.encodeJpeg(image : Image, quality : Int = 85) : Bytes or Error",
+      "parameters": [
+        "image : Image",
+        "quality : Int = 85"
+      ],
+      "documentation": "",
+      "module": "std.image"
+    },
+    {
       "name": "parse",
       "signature": "std.image.parse(bytes : Bytes) : Image or Error",
       "parameters": [
@@ -3409,6 +3421,17 @@
       "parameters": [
         "image : Image",
         "path : String"
+      ],
+      "documentation": "",
+      "module": "std.image"
+    },
+    {
+      "name": "writeJpeg",
+      "signature": "std.image.writeJpeg(image : Image, path : String, quality : Int = 85) : void or Error with Effects",
+      "parameters": [
+        "image : Image",
+        "path : String",
+        "quality : Int = 85"
       ],
       "documentation": "",
       "module": "std.image"

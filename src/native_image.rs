@@ -8,13 +8,15 @@ fn image_runtime(alone: bool) -> String {
         image_codec_source("static")
     } else {
         "extern int k_image_codec(const uint8_t *data, size_t length, int64_t *width_value, \
-         int64_t *height_value, int64_t *channels_value, uint8_t **pixels_value, char message[160]);\n"
+         int64_t *height_value, int64_t *channels_value, uint8_t **pixels_value, char message[160]);\n\
+         extern int k_image_write(const uint8_t *pixels, int64_t width, int64_t height, \
+         int64_t channels, int64_t quality, uint8_t **bytes, size_t *length, char message[160]);\n"
             .to_owned()
     };
     codec + include_str!("image_runtime.c")
 }
 
-/// Wuffs with the three formats, and the wrapper around it as one function with this linkage.
+/// Wuffs and stb_image_write with the formats that `std.image` has, and the wrapper around it as one function with this linkage.
 fn image_codec_source(linkage: &str) -> String {
     let mut text = String::from(
         "#include <stdio.h>\n#define WUFFS_IMPLEMENTATION\n#define WUFFS_CONFIG__STATIC_FUNCTIONS\n#define WUFFS_CONFIG__MODULES\n",
@@ -23,6 +25,8 @@ fn image_codec_source(linkage: &str) -> String {
         writeln!(text, "#define WUFFS_CONFIG__MODULE__{module}").unwrap();
     }
     text += include_str!("wuffs.c");
+    text += "\n#define STB_IMAGE_WRITE_IMPLEMENTATION\n#define STB_IMAGE_WRITE_STATIC\n#define STBI_WRITE_NO_STDIO\n";
+    text += include_str!("stb_image_write.h");
     writeln!(text, "#define K_CODEC_API {linkage}").unwrap();
     text + include_str!("image_codec.c")
 }
@@ -46,7 +50,6 @@ impl Emitter<'_> {
         operation: &str,
         atoms: &[Atom],
         result: Ty,
-        at: String,
     ) -> Result<String, String> {
         let args = atoms
             .iter()
@@ -66,10 +69,10 @@ impl Emitter<'_> {
             "encode" => {
                 let (id, success, failure, payload) = self.fallible_cases(result)?;
                 if payload != Some(Ty::String) {
-                    return Err("A PNG encode needs a Bytes result".into());
+                    return Err("An image encode needs a Bytes result".into());
                 }
                 Ok(format!(
-                    "(({{ KString png_; KError error_; k_png_encode({args}, &png_, &error_, {at}) ? k_aggregate_{id}_{success}(png_) : k_aggregate_{id}_{failure}(error_); }}))"
+                    "(({{ KString file_; KError error_; k_image_encode({args}, &file_, &error_) ? k_aggregate_{id}_{success}(file_) : k_aggregate_{id}_{failure}(error_); }}))"
                 ))
             }
             "grey" | "crop" | "flip" | "resize" => Ok(format!("k_image_{operation}({args})")),

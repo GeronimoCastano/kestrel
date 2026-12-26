@@ -2790,9 +2790,10 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             );
             add(
                 "encode",
-                Type::function(vec![bytes(), int(), int(), int()], fallible(bytes())),
+                Type::function(vec![bytes(), int(), int(), int(), int()], fallible(bytes())),
             );
             add("grey", Type::function(vec![bytes(), int()], bytes()));
+            // The pixels, their shape and the quality of a JPEG, or 0 for a PNG, come before.
             // The pixels, their width and channels, then the corner and size of the part.
             add(
                 "crop",

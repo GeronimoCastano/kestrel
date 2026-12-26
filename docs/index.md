@@ -128,7 +128,7 @@ has the rules.
 - **Planning.** `std.graph` traverses, finds shortest paths, and searches with
   A*, weighted A* and AND/OR plans.
 - **Data and pictures.** `std.kesdas.sql` queries a frame with SELECT, and
-  `std.image` reads PNG and JPEG and writes PNG.
+  `std.image` reads and writes PNG and JPEG.
 - **Checked runs and timings.** `@property` generates cases from a seed,
   `@bench` measures a function, and `kestrel bench` reports the spread.
 

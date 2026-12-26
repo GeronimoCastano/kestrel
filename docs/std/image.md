@@ -11,7 +11,7 @@ print(photo.text())                  // Image(4032 x 3024, RGB)
 print(photo.pixel(0, 0))             // [203, 224, 241]
 
 let small := photo.resize(400, 300)?
-image.writePng(small, "beach-small.png")?
+image.writeJpeg(small, "beach-small.jpg")?
 ```
 
 A pixel holds one byte per channel, from 0 to 255. The pixels are stored row by
@@ -66,9 +66,38 @@ Like `read`, for a program that takes PNG files and no other format.
 
 Like `parse`, for PNG data and no other format.
 
+### `writeJpeg(image : Image, path : String, quality : Int = 85) : void or Error with Effects`
+
+Writes the image as a JPEG, replacing any file already there. Take JPEG for photos: a 12-megapixel
+photo needs about 1 MB, and more than 20 MB as a PNG.
+
+| Argument | Meaning |
+|---|---|
+| `image : Image` | The image to write. |
+| `path : String` | The file to create. |
+| `quality : Int` | From 1, the smallest file, to 100, the best picture. |
+
+```kestrel
+let photo := image.read("holiday.jpg")?
+image.writeJpeg(photo.resize(400, 300)?, "thumbnail.jpg", quality = 75)?
+```
+
+JPEG has no transparency. A transparent part turns white, as it would look on paper. The colors change
+by a few steps, so a picture that you edit again and again is better off as a PNG.
+
+### `encodeJpeg(image : Image, quality : Int = 85) : Bytes or Error`
+
+The JPEG bytes of the image, for a reply of a server or an upload.
+
+| Argument | Meaning |
+|---|---|
+| `image : Image` | The image to encode. |
+| `quality : Int` | From 1 to 100. Any other number is an `Error`. |
+
 ### `writePng(image : Image, path : String) : void or Error with Effects`
 
-Writes the image as a PNG, replacing any file already there.
+Writes the image as a PNG, replacing any file already there. A PNG keeps every pixel as it is. Take it
+for drawings, screenshots, masks and pictures with transparent parts.
 
 | Argument | Meaning |
 |---|---|
@@ -92,8 +121,9 @@ let png := image.encodePng(picture)?
 print(png.length())
 ```
 
-The encoder writes 8-bit grey, RGB or RGBA with filter None, so the output is
-larger than a photo editor's file but every PNG reader accepts it.
+Both encoders write 8 bits per channel through
+[stb_image_write](https://github.com/nothings/stb). An image of more than 536 million bytes of pixels,
+or a JPEG with more than 65,535 pixels on a side, is an `Error`.
 
 ### What a file may hold
 
