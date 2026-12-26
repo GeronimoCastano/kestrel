@@ -16964,6 +16964,10 @@
         {
           "name": "postgres",
           "type": "Bool"
+        },
+        {
+          "name": "mysql",
+          "type": "Bool"
         }
       ],
       "parameters": [],

@@ -6,6 +6,9 @@ bumps the minor number.
 
 ## Unreleased
 
+- `std.sql` works with MySQL and MariaDB: `sql.connect("mysql://user:password@host/shop")?`. Queries, transactions,
+  migrations and `sql.decode` are the same as with SQLite and PostgreSQL. A server on another computer must prove who it
+  is before it gets the password.
 - `kestrel run` and `kestrel test` compile a large program in parts, on all processors at once. A Kestrel UI app starts
   in 3.6 s instead of 11.4 s. `kestrel build` still compiles such a program whole, for speed, in 9.2 s instead of 11.1 s.
 - `kestrel test` checks the files of a package at the same time. The 233 tests of Kestrel UI finish in 62 s instead of

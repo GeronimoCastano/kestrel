@@ -1,5 +1,5 @@
-/* Databases behind std.sql: SQLite and PostgreSQL's client library, libpq. Both load with
-   dlopen on first use, so a program that does not import std.sql depends on neither. The
+/* Databases behind std.sql: SQLite, PostgreSQL's client library, libpq, and MariaDB's, which
+   speaks to MySQL too. They load with dlopen on first use, so no program needs one to start. The
    Kestrel side in src/sql.kes owns the API; this file owns connections and results.
 
    A database is a pool of connections. One statement borrows a connection and gives it back.
@@ -29,16 +29,21 @@ typedef struct {
 } KSqlResult;
 
 typedef struct {
-    void *link; /* sqlite3 * or PGconn * */
+    void *link; /* sqlite3 *, PGconn * or MYSQL * */
     bool busy;
+    int64_t used_ms; /* when a caller last gave it back */
     int64_t ticket; /* A transaction holds its connection by this number, never used twice. */
     pthread_mutex_t lock;
 } KSqlConnection;
 
+/* The numbers that src/sql.kes gives to rt.open. */
+typedef enum { K_SQL_SQLITE, K_SQL_POSTGRES, K_SQL_MYSQL } KSqlEngine;
+
 typedef struct KSqlPool {
     struct KSqlPool *next;
     int64_t id;
-    bool postgres, closed;
+    KSqlEngine engine;
+    bool closed;
     char *target;
     int64_t limit, timeout_ms;
     KSqlConnection *connections;
@@ -172,7 +177,77 @@ typedef struct {
     int (*version)(void);
 } KPostgres;
 static KPostgres k_postgres;
-static bool k_sqlite_ready, k_postgres_ready;
+
+/* MariaDB Connector/C 3. Its layouts of a value and a column stay the same in every version 3.
+   MySQL's own client library has other ones, so it cannot take this library's place. */
+typedef struct {
+    unsigned long *length;
+    char *is_null;
+    void *buffer;
+    char *error;
+    void *internal[4];
+    unsigned long buffer_length, offset, length_value;
+    unsigned int flags, pack_length;
+    int type;
+    char error_value, is_unsigned, long_data_used, is_null_value;
+    void *extension;
+} KMysqlBind;
+typedef struct {
+    char *name, *texts[6];
+    unsigned long length, max_length;
+    unsigned int lengths[7], flags, decimals, charset;
+    int type;
+    void *extension;
+} KMysqlField;
+typedef struct {
+    int (*start)(int, char **, char **);
+    void *(*init)(void *);
+    int (*options)(void *, int, const void *);
+    void *(*connect)(void *, const char *, const char *, const char *, const char *, unsigned, const char *, unsigned long);
+    void (*close)(void *);
+    const char *(*error)(void *);
+    unsigned (*code)(void *);
+    int (*ping)(void *);
+    signed char (*info)(void *, int, void *);
+    int (*query)(void *, const char *, unsigned long);
+    void *(*store)(void *);
+    int (*next)(void *);
+    unsigned (*field_count)(void *);
+    unsigned long long (*affected)(void *);
+    unsigned (*fields)(void *);
+    KMysqlField *(*field)(void *);
+    char **(*row)(void *);
+    unsigned long *(*lengths)(void *);
+    void (*free_result)(void *);
+    void *(*stmt_init)(void *);
+    int (*prepare)(void *, const char *, unsigned long);
+    unsigned long (*parameter_count)(void *);
+    signed char (*bind)(void *, KMysqlBind *);
+    int (*execute)(void *);
+    void *(*metadata)(void *);
+    signed char (*bind_result)(void *, KMysqlBind *);
+    int (*stmt_store)(void *);
+    int (*fetch)(void *);
+    int (*fetch_column)(void *, KMysqlBind *, unsigned, unsigned long);
+    unsigned long long (*stmt_affected)(void *);
+    const char *(*stmt_error)(void *);
+    signed char (*stmt_close)(void *);
+} KMysql;
+static KMysql k_mysql;
+#define K_MYSQL_SYMBOLS(X)                                                                                \
+    X(start, mysql_server_init) X(init, mysql_init) X(options, mysql_options)                             \
+    X(connect, mysql_real_connect) X(close, mysql_close) X(error, mysql_error) X(code, mysql_errno)       \
+    X(ping, mysql_ping) X(info, mariadb_get_info) X(query, mysql_real_query) X(store, mysql_store_result) \
+    X(next, mysql_next_result) X(field_count, mysql_field_count) X(affected, mysql_affected_rows)         \
+    X(fields, mysql_num_fields) X(field, mysql_fetch_field) X(row, mysql_fetch_row)                       \
+    X(lengths, mysql_fetch_lengths) X(free_result, mysql_free_result) X(stmt_init, mysql_stmt_init)       \
+    X(prepare, mysql_stmt_prepare) X(parameter_count, mysql_stmt_param_count)                             \
+    X(bind, mysql_stmt_bind_param) X(execute, mysql_stmt_execute)                                         \
+    X(metadata, mysql_stmt_result_metadata) X(bind_result, mysql_stmt_bind_result)                        \
+    X(stmt_store, mysql_stmt_store_result) X(fetch, mysql_stmt_fetch)                                     \
+    X(fetch_column, mysql_stmt_fetch_column) X(stmt_affected, mysql_stmt_affected_rows)                   \
+    X(stmt_error, mysql_stmt_error) X(stmt_close, mysql_stmt_close)
+static bool k_sqlite_ready, k_postgres_ready, k_mysql_ready;
 
 static bool k_sql_symbol(void *library, const char *name, void *slot) {
     void *symbol = dlsym(library, name);
@@ -197,7 +272,7 @@ static void *k_sql_library(const char *const *names, const char *variable) {
     return NULL;
 }
 
-static bool k_sql_load(bool postgres, KError *error) {
+static bool k_sql_load(KSqlEngine engine, KError *error) {
     static const char *const sqlite_names[] = {
 #if defined(_WIN32)
         /* The first one ships with Windows 10 and later. The other can be any program's copy on PATH. */
@@ -218,10 +293,20 @@ static bool k_sql_load(bool postgres, KError *error) {
         "libpq.so.5", "libpq.so",
 #endif
         NULL };
+    static const char *const mysql_names[] = {
+#if defined(_WIN32)
+        "libmariadb.dll",
+#elif defined(__APPLE__)
+        "libmariadb.3.dylib", "/opt/homebrew/opt/mariadb-connector-c/lib/libmariadb.3.dylib",
+        "/usr/local/opt/mariadb-connector-c/lib/libmariadb.3.dylib", "/opt/homebrew/opt/mariadb/lib/libmariadb.3.dylib",
+#else
+        "libmariadb.so.3", "libmariadb.so",
+#endif
+        NULL };
     bool ok = true;
     pthread_mutex_lock(&k_sql_lock);
 #ifdef K_SQLITE_LINKED
-    if (!postgres && !k_sqlite_ready) {
+    if (engine == K_SQL_SQLITE && !k_sqlite_ready) {
         void (*address)(void);
 #define X(field, name) address = k_linked_##name; memcpy(&k_sqlite.field, &address, sizeof address);
         K_SQLITE_SYMBOLS(X)
@@ -229,11 +314,17 @@ static bool k_sql_load(bool postgres, KError *error) {
         k_sqlite_ready = k_sqlite.start() == 0;
     }
 #endif
-    if (!(postgres ? k_postgres_ready : k_sqlite_ready)) {
-        void *l = postgres ? k_sql_library(postgres_names, "KESTREL_LIBPQ") : k_sql_library(sqlite_names, "KESTREL_SQLITE");
+    if (!(engine == K_SQL_MYSQL ? k_mysql_ready : engine == K_SQL_POSTGRES ? k_postgres_ready : k_sqlite_ready)) {
+        void *l = engine == K_SQL_MYSQL ? k_sql_library(mysql_names, "KESTREL_LIBMARIADB")
+            : engine == K_SQL_POSTGRES ? k_sql_library(postgres_names, "KESTREL_LIBPQ") : k_sql_library(sqlite_names, "KESTREL_SQLITE");
         if (!l) {
             ok = false;
-        } else if (postgres) {
+        } else if (engine == K_SQL_MYSQL) {
+#define X(field, name) ok = ok && k_sql_symbol(l, #name, &k_mysql.field);
+            K_MYSQL_SYMBOLS(X)
+#undef X
+            k_mysql_ready = ok = ok && k_mysql.start(0, NULL, NULL) == 0;
+        } else if (engine == K_SQL_POSTGRES) {
             KPostgres *p = &k_postgres;
             ok = k_sql_symbol(l, "PQconnectdbParams", &p->connect) && k_sql_symbol(l, "PQfinish", &p->finish)
                 && k_sql_symbol(l, "PQstatus", &p->status) && k_sql_symbol(l, "PQerrorMessage", &p->error_message)
@@ -257,13 +348,40 @@ static bool k_sql_load(bool postgres, KError *error) {
     }
     pthread_mutex_unlock(&k_sql_lock);
     if (ok) return true;
-    return postgres
+    if (engine == K_SQL_MYSQL)
+        return k_sql_failf(error, "std.sql: MySQL and MariaDB need MariaDB's client library. Install it (Debian and Ubuntu: libmariadb3, Homebrew: mariadb-connector-c), or give its path in KESTREL_LIBMARIADB");
+    return engine == K_SQL_POSTGRES
         ? k_sql_failf(error, "std.sql: PostgreSQL needs its client library, libpq. Install it (Debian and Ubuntu: libpq5, Homebrew: libpq), or give its path in KESTREL_LIBPQ")
         : k_sql_failf(error, "std.sql: cannot load SQLite. Install it (Debian and Ubuntu: libsqlite3-0), or give its path in KESTREL_SQLITE");
 }
 
 static int k_sql_hex_digit(char c) {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+static double k_sql_real(const KSqlValue *value) {
+    double number = 0;
+    KString text = { value->text, value->length, NULL };
+    return k_parse_double_value(text, &number) ? number : strtod(value->text, NULL);
+}
+
+/* The bytes of a Blob, which comes as \\x and hex digits. The caller frees them. */
+static unsigned char *k_sql_blob(const KSqlValue *value, size_t *length) {
+    *length = (value->length - 2) / 2;
+    unsigned char *bytes = k_sql_alloc(*length, 1);
+    for (size_t i = 0; i < *length; ++i)
+        bytes[i] = (unsigned char)(k_sql_hex_digit(value->text[2 + 2 * i]) << 4 | k_sql_hex_digit(value->text[3 + 2 * i]));
+    return bytes;
+}
+
+static KSqlCell k_sql_hex_cell(const unsigned char *bytes, size_t length) {
+    KSqlCell cell = { k_sql_alloc(2 * length + 3, 1), 2 * length + 2 };
+    memcpy(cell.data, "\\x", 2);
+    for (size_t i = 0; i < length; ++i) {
+        cell.data[2 + 2 * i] = "0123456789abcdef"[bytes[i] >> 4];
+        cell.data[3 + 2 * i] = "0123456789abcdef"[bytes[i] & 15];
+    }
+    return cell;
 }
 
 static int k_sqlite_bind(void *statement, int index, const KSqlValue *value) {
@@ -273,17 +391,10 @@ static int k_sqlite_bind(void *statement, int index, const KSqlValue *value) {
     case 'n': return s->bind_null(statement, index);
     case 'b': return s->bind_int64(statement, index, value->text[0] == 't');
     case 'i': return s->bind_int64(statement, index, strtoll(value->text, NULL, 10));
-    case 'r': {
-        double number = 0;
-        KString text = { value->text, value->length, NULL };
-        if (!k_parse_double_value(text, &number)) number = strtod(value->text, NULL);
-        return s->bind_double(statement, index, number);
-    }
+    case 'r': return s->bind_double(statement, index, k_sql_real(value));
     case 'x': {
-        size_t length = (value->length - 2) / 2;
-        unsigned char *bytes = k_sql_alloc(length, 1);
-        for (size_t i = 0; i < length; ++i)
-            bytes[i] = (unsigned char)(k_sql_hex_digit(value->text[2 + 2 * i]) << 4 | k_sql_hex_digit(value->text[3 + 2 * i]));
+        size_t length;
+        unsigned char *bytes = k_sql_blob(value, &length);
         int code = s->bind_blob(statement, index, bytes, (int)length, copy);
         free(bytes);
         return code;
@@ -304,14 +415,7 @@ static KSqlCell k_sqlite_cell(void *statement, int column) {
     }
     if (type == 4) {
         const unsigned char *bytes = s->column_blob(statement, column);
-        size_t length = (size_t)s->column_bytes(statement, column);
-        KSqlCell cell = { k_sql_alloc(2 * length + 3, 1), 2 * length + 2 };
-        memcpy(cell.data, "\\x", 2);
-        for (size_t i = 0; i < length; ++i) {
-            cell.data[2 + 2 * i] = "0123456789abcdef"[bytes[i] >> 4];
-            cell.data[3 + 2 * i] = "0123456789abcdef"[bytes[i] & 15];
-        }
-        return cell;
+        return k_sql_hex_cell(bytes, (size_t)s->column_bytes(statement, column));
     }
     const char *text = (const char *)s->column_text(statement, column);
     return k_sql_cell(text ? text : "", (size_t)s->column_bytes(statement, column));
@@ -484,6 +588,168 @@ static bool k_postgres_run(void *link, const char *sql, const KSqlValue *values,
     return true;
 }
 
+/* A column of MySQL's as text. Bytes come as \\x and hex digits, and a BIT as its number. */
+static KSqlCell k_mysql_cell(const KMysqlField *field, const char *data, size_t length) {
+    if (field->type == 16) {
+        unsigned long long number = 0;
+        for (size_t i = 0; i < length; ++i) number = number << 8 | (unsigned char)data[i];
+        char text[24];
+        return k_sql_cell(text, (size_t)snprintf(text, sizeof text, "%llu", number));
+    }
+    /* Types 249 to 255 hold text, or bytes when their character set is 63. */
+    if (field->type >= 249 && field->charset == 63) return k_sql_hex_cell((const unsigned char *)data, length);
+    return k_sql_cell(data, length);
+}
+
+static void k_mysql_names(void *shown, KSqlResult *result, KMysqlField *fields) {
+    for (size_t i = 0; i < result->columns; ++i) {
+        fields[i] = *k_mysql.field(shown);
+        result->names[i] = k_sql_cell(fields[i].name, strlen(fields[i].name));
+    }
+}
+
+/* Runs every statement of `sql`. The result is the last statement's. */
+static bool k_mysql_run_all(void *link, const char *sql, KSqlResult *result, KError *error) {
+    KMysql *m = &k_mysql;
+    int more = m->query(link, sql, (unsigned long)strlen(sql));
+    if (more) return k_sql_failf(error, "std.sql: %s", m->error(link));
+    do {
+        k_sql_result_clear(result);
+        void *rows = m->store(link);
+        if (!rows) {
+            if (m->field_count(link)) return k_sql_failf(error, "std.sql: %s", m->error(link));
+            result->changed = (int64_t)m->affected(link);
+            continue;
+        }
+        result->columns = m->fields(rows);
+        result->names = k_sql_alloc(result->columns, sizeof *result->names);
+        KMysqlField *fields = k_sql_alloc(result->columns, sizeof *fields);
+        k_mysql_names(rows, result, fields);
+        for (char **row; (row = m->row(rows));) {
+            unsigned long *lengths = m->lengths(rows);
+            for (size_t i = 0; i < result->columns; ++i)
+                k_sql_push(result, row[i] ? k_mysql_cell(&fields[i], row[i], lengths[i]) : (KSqlCell){ NULL, 0 });
+        }
+        free(fields);
+        m->free_result(rows);
+    } while ((more = m->next(link)) == 0);
+    return more < 0 || k_sql_failf(error, "std.sql: %s", m->error(link));
+}
+
+/* The rows of a prepared statement that ran. */
+static bool k_mysql_rows(void *statement, void *shown, KSqlResult *result) {
+    KMysql *m = &k_mysql;
+    size_t columns = result->columns = m->fields(shown);
+    result->names = k_sql_alloc(columns, sizeof *result->names);
+    KMysqlField *fields = k_sql_alloc(columns, sizeof *fields);
+    k_mysql_names(shown, result, fields);
+    KMysqlBind *binds = k_sql_alloc(columns, sizeof *binds);
+    unsigned long *lengths = k_sql_alloc(columns, sizeof *lengths);
+    double *numbers = k_sql_alloc(columns, sizeof *numbers);
+    char *nulls = k_sql_alloc(columns, 1);
+    for (size_t i = 0; i < columns; ++i) {
+        /* A number with a point comes as itself, since the library shortens its text. The others come
+           as text: the first read gives the length and the second one the text. */
+        bool real = fields[i].type == 4 || fields[i].type == 5;
+        binds[i] = (KMysqlBind){ .length = &lengths[i], .is_null = &nulls[i], .type = real ? fields[i].type : 254,
+            .buffer = real ? &numbers[i] : NULL, .buffer_length = real ? sizeof *numbers : 0 };
+    }
+    bool ok = !m->bind_result(statement, binds) && !m->stmt_store(statement);
+    int code = 0;
+    /* 101 says that a text was longer than its buffer, which is empty here. */
+    while (ok && ((code = m->fetch(statement)) == 0 || code == 101))
+        for (size_t i = 0; i < columns; ++i) {
+            char text[40];
+            if (nulls[i]) {
+                k_sql_push(result, (KSqlCell){ NULL, 0 });
+            } else if (fields[i].type == 5) {
+                k_sql_push(result, k_sql_cell(text, (size_t)snprintf(text, sizeof text, "%.17g", numbers[i])));
+            } else if (fields[i].type == 4) {
+                float number;
+                memcpy(&number, &numbers[i], sizeof number);
+                /* The fewest digits that read back as the same number, as the server writes it. */
+                int digits = 6, length;
+                do length = snprintf(text, sizeof text, "%.*g", digits, (double)number);
+                while (strtof(text, NULL) != number && ++digits <= 9);
+                k_sql_push(result, k_sql_cell(text, (size_t)length));
+            } else {
+                char *data = k_sql_alloc((size_t)lengths[i] + 1, 1);
+                KMysqlBind whole = { .length = &lengths[i], .is_null = &nulls[i], .type = 254,
+                    .buffer = data, .buffer_length = lengths[i] };
+                ok = ok && !m->fetch_column(statement, &whole, (unsigned)i, 0);
+                k_sql_push(result, k_mysql_cell(&fields[i], data, lengths[i]));
+                free(data);
+            }
+        }
+    free(fields);
+    free(binds);
+    free(lengths);
+    free(numbers);
+    free(nulls);
+    return ok && (code == 0 || code == 100);
+}
+
+static bool k_mysql_run(void *link, const char *sql, const KSqlValue *values, size_t count, KSqlResult *result, KError *error) {
+    if (!count) return k_mysql_run_all(link, sql, result, error);
+    KMysql *m = &k_mysql;
+    void *statement = m->stmt_init(link);
+    if (!statement) return k_sql_failf(error, "std.sql: %s", m->error(link));
+    /* The server refuses a second statement here. */
+    if (m->prepare(statement, sql, (unsigned long)strlen(sql))) {
+        k_sql_failf(error, "std.sql: %s", m->stmt_error(statement));
+        m->stmt_close(statement);
+        return false;
+    }
+    size_t wanted = m->parameter_count(statement);
+    if (wanted != count) {
+        m->stmt_close(statement);
+        return k_sql_failf(error, "std.sql: the statement has %zu `?` but the call gives %zu values", wanted, count);
+    }
+    typedef union { int64_t integer; double real; char boolean; unsigned char *bytes; } Held;
+    KMysqlBind *binds = k_sql_alloc(count, sizeof *binds);
+    Held *held = k_sql_alloc(count, sizeof *held);
+    unsigned long *lengths = k_sql_alloc(count, sizeof *lengths);
+    for (size_t i = 0; i < count; ++i) {
+        KMysqlBind *bind = &binds[i];
+        bind->buffer = &held[i];
+        switch (values[i].kind) {
+        case 'n': bind->type = 6; break;
+        case 'b': bind->type = 1; held[i].boolean = values[i].text[0] == 't'; break;
+        case 'i': bind->type = 8; held[i].integer = strtoll(values[i].text, NULL, 10); break;
+        case 'r': bind->type = 5; held[i].real = k_sql_real(&values[i]); break;
+        case 'x': {
+            size_t length;
+            bind->type = 252;
+            bind->buffer = held[i].bytes = k_sql_blob(&values[i], &length);
+            bind->buffer_length = lengths[i] = (unsigned long)length;
+            bind->length = &lengths[i];
+            break;
+        }
+        default:
+            bind->type = 254;
+            bind->buffer = values[i].text;
+            bind->buffer_length = lengths[i] = (unsigned long)values[i].length;
+            bind->length = &lengths[i];
+        }
+    }
+    bool ok = !m->bind(statement, binds) && !m->execute(statement);
+    void *shown = ok ? m->metadata(statement) : NULL;
+    if (shown) {
+        ok = k_mysql_rows(statement, shown, result);
+        m->free_result(shown);
+    } else if (ok) {
+        result->changed = (int64_t)m->stmt_affected(statement);
+    }
+    if (!ok) k_sql_failf(error, "std.sql: %s", m->stmt_error(statement));
+    for (size_t i = 0; i < count; ++i)
+        if (values[i].kind == 'x') free(held[i].bytes);
+    free(binds);
+    free(held);
+    free(lengths);
+    m->stmt_close(statement);
+    return ok;
+}
+
 /* libpq would print notices, such as "table exists, skipping", on the program's stderr. */
 static void k_postgres_quiet(void *data, const char *message) { (void)data; (void)message; }
 
@@ -509,9 +775,8 @@ static bool k_postgres_here(const char *address) {
     }
 }
 
-/* The certificates that this computer trusts. libpq knows the word "system" since version 16. */
-static const char *k_postgres_roots(void) {
-    if (k_postgres.version() >= 160000) return "system";
+/* The file with the certificates that this computer trusts, or NULL. */
+static const char *k_sql_roots(void) {
     const char *chosen = getenv("SSL_CERT_FILE");
     static const char *const files[] = {
         "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem", NULL };
@@ -523,9 +788,48 @@ static const char *k_postgres_roots(void) {
     return NULL;
 }
 
+/* `target` has a line each for the host, port, user, password, database, socket, the way to
+   check the server and the file with its certificate. src/sql.kes reads them from the address. */
+static void *k_mysql_connect(const KSqlPool *pool, KError *error) {
+    KMysql *m = &k_mysql;
+    char *text = k_sql_cell(pool->target, strlen(pool->target)).data, *lines[8] = { text };
+    for (size_t used = 1, i = 0; text[i] && used < 8; ++i)
+        if (text[i] == '\n') { text[i] = 0; lines[used++] = text + i + 1; }
+    const char *host = lines[0], *socket = lines[5], *check = lines[6], *roots = lines[7];
+    void *link = m->init(NULL);
+    if (!link) k_fatal("Out of memory");
+    unsigned seconds = (unsigned)((pool->timeout_ms + 999) / 1000), tcp = 1, no = 0;
+    char yes = 1, off = 0;
+    m->options(link, 0 /* CONNECT_TIMEOUT */, &seconds);
+    m->options(link, 7 /* SET_CHARSET_NAME */, "utf8mb4");
+    /* A server could ask for any file of this computer otherwise. */
+    m->options(link, 8 /* LOCAL_INFILE */, &no);
+    /* The library takes the name localhost for a socket. */
+    if (!*socket) m->options(link, 9 /* PROTOCOL */, &tcp);
+    bool verify = !strcmp(check, "verify-full");
+    if (verify || !strcmp(check, "require")) m->options(link, 38 /* SSL_ENFORCE */, &yes);
+    m->options(link, 21 /* SSL_VERIFY_SERVER_CERT */, verify ? &yes : &off);
+    if (verify && (*roots || (roots = k_sql_roots()))) m->options(link, 27 /* SSL_CA */, roots);
+    /* FOUND_ROWS counts each row that an UPDATE meets, as the other databases do. */
+    bool ok = m->connect(link, *socket ? NULL : host, lines[2], lines[3], *lines[4] ? lines[4] : NULL,
+        (unsigned)strtoul(lines[1], NULL, 10), *socket ? socket : NULL, 2 /* FOUND_ROWS */ | 65536 /* MULTI_STATEMENTS */) != NULL;
+    if (!ok) {
+        const char *message = m->error(link);
+        bool about = verify && (strstr(message, "SSL") || strstr(message, "TLS") || strstr(message, "certificate"));
+        k_sql_failf(error, "std.sql: cannot connect to MySQL: %s%s", message, about
+            ? ". A server on another computer must have a certificate that this computer trusts. Give the path of your own with ?sslrootcert=FILE, or write ?sslmode=disable when only you can reach the network between them" : "");
+        m->close(link);
+        link = NULL;
+    }
+    memset(text, 0, strlen(pool->target));
+    free(text);
+    return link;
+}
+
 /* A new connection, or NULL with `error` set. */
 static void *k_sql_connect(const KSqlPool *pool, KError *error) {
-    if (!pool->postgres) {
+    if (pool->engine == K_SQL_MYSQL) return k_mysql_connect(pool, error);
+    if (pool->engine == K_SQL_SQLITE) {
         KSqlite *s = &k_sqlite;
         void *db = NULL;
         /* READWRITE | CREATE | FULLMUTEX */
@@ -557,7 +861,8 @@ static void *k_sql_connect(const KSqlPool *pool, KError *error) {
     bool checked = !chosen && !k_postgres_here(pool->target);
     if (checked) {
         keys[used] = "sslmode"; values[used++] = "verify-full";
-        if (!strstr(pool->target, "sslrootcert=") && !(roots && *roots) && (roots = k_postgres_roots())) {
+        if (!strstr(pool->target, "sslrootcert=") && !(roots && *roots) && (roots = k_postgres.version() >= 160000 ? "system" : k_sql_roots())) {
+            /* libpq knows the word "system" since version 16. */
             keys[used] = "sslrootcert"; values[used++] = roots;
         }
     }
@@ -579,7 +884,9 @@ static void *k_sql_connect(const KSqlPool *pool, KError *error) {
 }
 
 static void k_sql_disconnect(const KSqlPool *pool, void *link) {
-    if (pool->postgres) k_postgres.finish(link); else k_sqlite.close_file(link);
+    if (pool->engine == K_SQL_MYSQL) k_mysql.close(link);
+    else if (pool->engine == K_SQL_POSTGRES) k_postgres.finish(link);
+    else k_sqlite.close_file(link);
 }
 
 static KSqlPool *k_sql_pool(int64_t id) {
@@ -590,18 +897,27 @@ static KSqlPool *k_sql_pool(int64_t id) {
     return pool;
 }
 
+/* Whether a connection broke, or a statement left it inside a transaction. */
+static bool k_sql_spoiled(const KSqlPool *pool, void *link) {
+    if (pool->engine == K_SQL_POSTGRES) return k_postgres.status(link) != 0 || k_postgres.transaction(link) != 0;
+    if (pool->engine == K_SQL_SQLITE) return false;
+    unsigned code = k_mysql.code(link), status = 0;
+    /* 2000 to 2999 are the library's own errors, such as a lost connection. */
+    if (code >= 2000 && code < 3000) return true;
+    return k_mysql.info(link, 30 /* SERVER_STATUS */, &status) || (status & 1);
+}
+
 static void k_sql_give_back(KSqlPool *pool, KSqlConnection *connection) {
-    /* A PostgreSQL connection that broke, or that a statement left inside a transaction, must
-       not reach the next caller. */
     void *drop = NULL;
-    if (pool->postgres && connection->link
-        && (k_postgres.status(connection->link) != 0 || k_postgres.transaction(connection->link) != 0)) {
+    /* The next caller must not get it then. */
+    if (connection->link && k_sql_spoiled(pool, connection->link)) {
         drop = connection->link;
         connection->link = NULL;
     }
     pthread_mutex_lock(&pool->lock);
     if (pool->closed && connection->link) { drop = connection->link; connection->link = NULL; }
     connection->ticket = 0;
+    connection->used_ms = k_time_monotonic() / 1000000;
     connection->busy = false;
     pthread_cond_signal(&pool->freed);
     pthread_mutex_unlock(&pool->lock);
@@ -643,9 +959,14 @@ static KSqlConnection *k_sql_borrow(KSqlPool *pool, KError *error) {
     found->busy = true;
     pthread_mutex_unlock(&pool->lock);
     /* The server may have closed an idle connection, after a restart for example. The first
-       read can end at the server's last message, and the second one meets the closed end. */
-    if (pool->postgres && found->link
-        && (!k_postgres.consume(found->link) || !k_postgres.consume(found->link) || k_postgres.status(found->link) != 0)) {
+       read can end at the server's last message, and the second one meets the closed end.
+       MySQL has to be asked, which takes a round trip, so a busy program asks once a second. */
+    bool lost = false;
+    if (found->link && pool->engine == K_SQL_POSTGRES)
+        lost = !k_postgres.consume(found->link) || !k_postgres.consume(found->link) || k_postgres.status(found->link) != 0;
+    else if (found->link && pool->engine == K_SQL_MYSQL)
+        lost = k_time_monotonic() / 1000000 - found->used_ms > 1000 && k_mysql.ping(found->link);
+    if (lost) {
         k_sql_disconnect(pool, found->link);
         found->link = NULL;
     }
@@ -656,12 +977,12 @@ static KSqlConnection *k_sql_borrow(KSqlPool *pool, KError *error) {
     return found;
 }
 
-static bool k_sql_open(bool postgres, KString target, int64_t limit, int64_t timeout_ms, int64_t *id, KError *error) {
-    if (!k_sql_no_zero(target.data, target.length, "the address", error) || !k_sql_load(postgres, error)) return false;
+static bool k_sql_open(int64_t engine, KString target, int64_t limit, int64_t timeout_ms, int64_t *id, KError *error) {
+    if (!k_sql_no_zero(target.data, target.length, "the address", error) || !k_sql_load((KSqlEngine)engine, error)) return false;
     KSqlPool *pool = k_sql_alloc(1, sizeof *pool);
-    pool->postgres = postgres;
+    pool->engine = (KSqlEngine)engine;
     pool->target = k_sql_cell(target.data, target.length).data;
-    pool->limit = postgres ? limit : 1;
+    pool->limit = engine == K_SQL_SQLITE ? 1 : limit;
     pool->timeout_ms = timeout_ms;
     pool->connections = k_sql_alloc((size_t)pool->limit, sizeof *pool->connections);
     for (int64_t i = 0; i < pool->limit; ++i) k_pthread_check(pthread_mutex_init(&pool->connections[i].lock, NULL));
@@ -752,7 +1073,7 @@ static bool k_sql_run(int64_t id, int64_t ticket, KString sql, const KSqlValue *
         ok = k_sql_failf(error, "std.sql: this transaction has ended");
     } else {
         char *text = k_sql_cell(sql.data, sql.length).data;
-        ok = (pool->postgres ? k_postgres_run : k_sqlite_run)(connection->link, text, values, count, result, error);
+        ok = (pool->engine == K_SQL_MYSQL ? k_mysql_run : pool->engine == K_SQL_POSTGRES ? k_postgres_run : k_sqlite_run)(connection->link, text, values, count, result, error);
         free(text);
     }
     pthread_mutex_unlock(&connection->lock);

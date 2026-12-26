@@ -1,5 +1,6 @@
-//! std.sql: SQLite in memory and in temporary files, and PostgreSQL when
-//! KESTREL_TEST_POSTGRES holds the address of a database these tests may change.
+//! std.sql: SQLite in memory and in temporary files. PostgreSQL and MySQL when
+//! KESTREL_TEST_POSTGRES and KESTREL_TEST_MYSQL hold the address of a database these
+//! tests may change. KESTREL_TEST_MYSQL can name several servers, with spaces between.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -30,7 +31,7 @@ fn text(output: Output) -> String {
         .replace("\r\n", "\n")
 }
 
-/// What both databases must do alike. ADDRESS is replaced.
+/// What the databases must do alike. ADDRESS is replaced.
 const SHARED: &str = r#"
 import std.json
 import std.sql
@@ -127,16 +128,7 @@ function start() : void or Error with Effects {
     let nested := db.transaction(tx => tx.transaction(again => again.execute("DELETE FROM jobs")))
     match nested { Error(_) => print("no nesting"), n => print(n) }
 
-    // A refused commit must not leave its transaction open for the changes that follow.
-    db.execute("DROP TABLE IF EXISTS owned; DROP TABLE IF EXISTS owners")?
-    db.execute("CREATE TABLE owners (id BIGINT PRIMARY KEY); CREATE TABLE owned (id BIGINT REFERENCES owners (id) DEFERRABLE INITIALLY DEFERRED)")?
-    let late := db.transaction(tx => tx.execute("INSERT INTO owned VALUES (9)"))
-    match late { Error(_) => print("commit refused"), n => print(n) }
-    print(db.transaction(tx => tx.execute("INSERT INTO owners VALUES (1)"))?)
-    print(db.query("SELECT id FROM owned")?.length())
-    db.execute("DROP TABLE owned; DROP TABLE owners")?
-
-    db.execute("UPDATE jobs SET cents = 0")?
+LATE    db.execute("UPDATE jobs SET cents = 0")?
     scope {
         for (i in 0..40) {
             spawn addOne(db)
@@ -151,6 +143,17 @@ function start() : void or Error with Effects {
 start()?
 "#;
 
+/// MySQL has no constraint that waits for the commit.
+const LATE: &str = r#"// A refused commit must not leave its transaction open for the changes that follow.
+    db.execute("DROP TABLE IF EXISTS owned; DROP TABLE IF EXISTS owners")?
+    db.execute("CREATE TABLE owners (id BIGINT PRIMARY KEY); CREATE TABLE owned (id BIGINT REFERENCES owners (id) DEFERRABLE INITIALLY DEFERRED)")?
+    let late := db.transaction(tx => tx.execute("INSERT INTO owned VALUES (9)"))
+    match late { Error(_) => print("commit refused"), n => print(n) }
+    print(db.transaction(tx => tx.execute("INSERT INTO owners VALUES (1)"))?)
+    print(db.query("SELECT id FROM owned")?.length())
+    db.execute("DROP TABLE owned; DROP TABLE owners")?
+"#;
+
 const SHARED_OUTPUT: &str = "1\n2\n2\nnewer\n1\nO'Neil'); DROP TABLE jobs; -- ? Zoë\n9007199254740993\ntrue\ntrue\nNone\na?b\nNULL refused\nnot a number\nno column\n0\nrolled back\n9007199254740993\nno nesting\ncommit refused\n1\n0\n40\n\
 1 1\ntrue\n[a'; DROP TABLE trips; --]\n[(1, Some()), (9007199254740993, None)]\n[]\n\
 std.sql: row 2, column note: expected String, found null.\n\
@@ -162,10 +165,10 @@ std.sql: the statement has 8 `?` but the call gives 2 values\n2\nclosed\n";
 
 #[test]
 fn sqlite_runs_the_shared_program() {
-    assert_eq!(
-        stdout(&SHARED.replace("ADDRESS", "sqlite::memory:")),
-        SHARED_OUTPUT
-    );
+    let source = SHARED
+        .replace("LATE", LATE)
+        .replace("ADDRESS", "sqlite::memory:");
+    assert_eq!(stdout(&source), SHARED_OUTPUT);
 }
 
 #[test]
@@ -174,7 +177,167 @@ fn postgres_runs_the_shared_program() {
         eprintln!("skipped: KESTREL_TEST_POSTGRES is not set");
         return;
     };
-    assert_eq!(stdout(&SHARED.replace("ADDRESS", &address)), SHARED_OUTPUT);
+    let source = SHARED.replace("LATE", LATE).replace("ADDRESS", &address);
+    assert_eq!(stdout(&source), SHARED_OUTPUT);
+}
+
+/// The MySQL and MariaDB servers to test with.
+fn mysql_servers() -> Vec<String> {
+    let addresses = std::env::var("KESTREL_TEST_MYSQL").unwrap_or_default();
+    if addresses.is_empty() {
+        eprintln!("skipped: KESTREL_TEST_MYSQL is not set");
+    }
+    addresses.split_whitespace().map(str::to_owned).collect()
+}
+
+#[test]
+fn mysql_runs_the_shared_program() {
+    for address in mysql_servers() {
+        let source = SHARED.replace("LATE", "").replace("ADDRESS", &address);
+        let output = SHARED_OUTPUT.replace("commit refused\n1\n0\n", "");
+        assert_eq!(stdout(&source), output);
+    }
+}
+
+#[test]
+fn mysql_keeps_each_kind_of_value() {
+    let source = r#"
+import std.sql
+
+function start() : void or Error with Effects {
+    let db := sql.connect("ADDRESS")?
+    db.execute("DROP TABLE IF EXISTS kinds")?
+    db.execute("CREATE TABLE kinds (id INT PRIMARY KEY, raw LONGBLOB, f FLOAT, d DOUBLE, n DECIMAL(10, 2), at DATETIME, flags BIT(9), size ENUM('S', 'L'), doc JSON, long_text LONGTEXT, big BIGINT UNSIGNED)")?
+    let long := "é?" * 100000
+    print(db.execute("INSERT INTO kinds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [Integer(1), Blob(Bytes([0, 255, 92])?), Real(0.1), Real(1.0 / 3.0), SqlValue.Text("12.50"), SqlValue.Text("2026-11-15 09:30:00"),
+         Integer(257), SqlValue.Text("L"), SqlValue.Text("[1, 2]"), SqlValue.Text(long), SqlValue.Text("18446744073709551615")])?)
+    // A statement with values and one without take different paths through the library.
+    for (rows in [db.query("SELECT * FROM kinds")?, db.query("SELECT * FROM kinds WHERE id = ?", 1)?]) {
+        let row := rows[0]
+        print(row.bytes("raw")?.toHex(), row.text("f")?, row.real("d")? == 1.0 / 3.0, row.text("n")?, row.text("at")?)
+        print(row.int("flags")?, row.text("size")?, row.text("doc")?, row.text("long_text")? == long, row.text("big")?)
+    }
+    // The count holds the rows that a statement meets, changed or not.
+    print(db.execute("UPDATE kinds SET size = 'L'")?, db.execute("UPDATE kinds SET size = ?", "L")?)
+    print(db.query("SELECT ? AS a, NULL AS b, '' AS c", [Null])?[0].isNull("a")?)
+    for (wrong in ["SELECT 1; SELECT nothing", "SELECT ?; SELECT 2"]) {
+        match db.query(wrong, if wrong.contains("?") then [Integer(1)] else []) { Error(_) => print("refused"), _ => print("ran") }
+    }
+    print(db.query("SELECT 1 AS a; SELECT 2 AS b")?[0].int("b")?)
+    db.execute("DROP TABLE kinds")?
+    // A transaction left open by hand must not reach the next caller.
+    let one := sql.connect("ADDRESS", connections = 1)?
+    one.execute("DROP TABLE IF EXISTS left_open; CREATE TABLE left_open (id INT)")?
+    one.execute("BEGIN")?
+    one.execute("INSERT INTO left_open VALUES (1)")?
+    print(one.query("SELECT id FROM left_open")?.length())
+    one.execute("BEGIN; INSERT INTO left_open VALUES (1)")?
+    print(one.query("SELECT id FROM left_open")?.length())
+    let _ := one.execute("DROP TABLE left_open")?
+}
+start()?
+"#;
+    for address in mysql_servers() {
+        // MySQL writes a space after a comma in JSON, and MariaDB keeps the text as it came.
+        let row =
+            "00ff5c 0.1 true 12.50 2026-11-15 09:30:00\n257 L [1, 2] true 18446744073709551615\n";
+        assert_eq!(
+            stdout(&source.replace("ADDRESS", &address)),
+            format!("1\n{row}{row}1 1\ntrue\nrefused\nrefused\n2\n1\n1\n")
+        );
+    }
+}
+
+#[test]
+fn mysql_replaces_a_broken_connection() {
+    let source = r#"
+import std.sql
+
+function start() : void or Error with Effects {
+    let db := sql.connect("ADDRESS", connections = 1)?
+    let other := sql.connect("ADDRESS", connections = 1)?
+    let id := db.query("SELECT CONNECTION_ID() AS id")?[0].int("id")?
+    other.execute(f"KILL {id}")?
+    other.query("SELECT SLEEP(1.2)")?
+    print(db.query("SELECT 7 AS n")?[0].int("n")?)
+    // One that breaks while it is in use gives an Error, and the next call works.
+    let _ := db.execute("KILL CONNECTION_ID()")
+    match db.query("SELECT 8 AS n") { Error(_) => print("lost"), rows => print(rows[0].int("n")?) }
+    print(db.query("SELECT 9 AS n")?[0].int("n")?)
+}
+start()?
+"#;
+    for address in mysql_servers() {
+        let output = stdout(&source.replace("ADDRESS", &address));
+        assert!(
+            output.starts_with("7\n") && output.ends_with("\n9\n"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn mysql_copies_that_start_together_run_each_step_once() {
+    let source = r#"
+import std.sql
+
+function start(db : Database) : void or Error with Effects {
+    let _ := db.migrate(["CREATE TABLE race (id BIGINT)", "INSERT INTO race VALUES (1)"])?
+}
+
+let root := sql.connect("ADDRESS")?
+root.execute("DROP DATABASE IF EXISTS kestrel_race; CREATE DATABASE kestrel_race")?
+let db := sql.connect("RACE", connections = 8)?
+for (_ in 0..5) {
+    db.execute("DROP TABLE IF EXISTS race; DROP TABLE IF EXISTS kestrel_schema")?
+    scope {
+        for (_i in 0..8) { spawn start(db) }
+    }?
+    if db.query("SELECT id FROM race")?.length() != 1 { print("a step ran twice") }
+}
+// A step that fails leaves the version, and its changes to rows go away.
+let steps := ["CREATE TABLE race (id BIGINT)", "INSERT INTO race VALUES (1)", "INSERT INTO race VALUES (2); INSERT INTO nothing VALUES (1)"]
+match db.migrate(steps) { Error(_) => print("stopped"), n => print(n) }
+print(db.query("SELECT id FROM race")?.length(), db.migrate(steps[0:2] + ["INSERT INTO race VALUES (3)"])?)
+print(message(db.transaction(tx => tx.migrate(steps))))
+root.execute("DROP DATABASE kestrel_race")?
+
+function message(result : Int or Error) : String = match result { Error(e) => e.message(), n => f"{n}" }
+"#;
+    for address in mysql_servers() {
+        let race = format!("{}/kestrel_race", &address[..address.rfind('/').unwrap()]);
+        assert_eq!(
+            stdout(&source.replace("ADDRESS", &address).replace("RACE", &race)),
+            "stopped\n1 3\nstd.sql: a transaction is already open here\n"
+        );
+    }
+}
+
+#[test]
+fn a_mysql_address_is_read_with_care() {
+    let source = r#"
+import std.sql
+
+for (address in [
+    "mysql://root:secret@/shop",
+    "mysql://root:secret@host:0/shop",
+    "mysql://root:secret@host/shop?sslmode=prefer",
+    "mysql://root:secret@host/shop?charset=latin1",
+    "mysql://root:sec%0Aret@host/shop",
+    "mysql://root:secret%ZZ@host/shop",
+]) {
+    match sql.connect(address) { Error(e) => print(e.message()), _ => print("opened") }
+}
+"#;
+    let output = stdout(source);
+    assert_eq!(output.lines().count(), 6, "{output}");
+    assert!(
+        !output.contains("secret") && !output.contains("opened"),
+        "{output}"
+    );
+    assert!(output.contains("sslmode must be disable, require or verify-full"));
+    assert!(output.contains("has no option charset"));
 }
 
 #[test]
@@ -286,7 +449,7 @@ function refusal(result : Int or Error) : void with Effects = match result {
 }
 
 function start() : void or Error with Effects {
-    match sql.connect("mysql://root:secret@host/db") { Error(e) => print(e), _ => print("opened") }
+    match sql.connect("oracle://root:secret@host/db") { Error(e) => print(e), _ => print("opened") }
     match sql.connect("sqlite:") { Error(e) => print(e), _ => print("opened") }
     match sql.connect("sqlite::memory:", connections = 0) { Error(e) => print(e), _ => print("opened") }
     let db := sql.connect("sqlite::memory:")?
@@ -366,4 +529,54 @@ fn postgres_on_another_computer_must_prove_who_it_is() {
     let answer = ask("?sslmode=disable");
     assert!(!answer.contains("another computer"), "{answer}");
     assert_eq!(seen.recv().unwrap()[4..], [0, 3, 0, 0]);
+}
+
+/// A MySQL server that offers no encryption. It gives back what the client sent after its greeting.
+#[cfg(unix)]
+fn plain_mysql() -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (send, seen) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Version 10, thread 1, eight bytes of salt, the abilities without CLIENT_SSL, UTF-8,
+        // the rest of the salt and the way to sign in.
+        let mut greeting = b"\x0a8.4.0\0\x01\0\0\0abcdefgh\0\x0f\xa2\x2d\x02\0\x0f\0\x15".to_vec();
+        greeting.extend([0; 10]);
+        greeting.extend(b"ijklmnopqrst\0mysql_native_password\0");
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut packet = vec![greeting.len() as u8, 0, 0, 0];
+            packet.extend(&greeting);
+            let _ = stream.write_all(&packet);
+            let mut answer = [0; 512];
+            let size = stream.read(&mut answer).unwrap_or(0);
+            let _ = send.send(answer[..size].to_vec());
+        }
+    });
+    (port, seen)
+}
+
+#[cfg(unix)]
+#[test]
+fn mysql_on_another_computer_must_prove_who_it_is() {
+    let (port, seen) = plain_mysql();
+    let ask = |ending: &str| {
+        stdout(&format!(
+            "import std.sql\nmatch sql.connect(\"mysql://ana:secret@0.0.0.0:{port}/shop{ending}\") {{ Error(e) => print(e), _ => print(\"open\") }}\n"
+        ))
+    };
+    let answer = ask("");
+    if answer.contains("KESTREL_LIBMARIADB") {
+        eprintln!("skipped: MariaDB's client library is not installed");
+        return;
+    }
+    assert!(answer.contains("?sslmode=disable"), "{answer}");
+    assert!(!answer.contains("secret"), "{answer}");
+    let sent = seen.recv().unwrap();
+    assert!(!sent.windows(3).any(|part| part == b"ana"), "{sent:?}");
+    // The address asks for a connection in the open, so the name and the scrambled password go out.
+    ask("?sslmode=disable");
+    let sent = seen.recv().unwrap();
+    assert!(sent.windows(3).any(|part| part == b"ana"), "{sent:?}");
 }

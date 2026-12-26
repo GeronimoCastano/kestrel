@@ -2826,13 +2826,11 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             let int = || Type::named("Int");
             let list = |of: Type| Type::applied("List", vec![of]);
             let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
-            // open(postgres, target, connections, timeoutMs) gives the database's number.
+            // open(engine, target, connections, timeoutMs) gives the database's number. The engine
+            // is 0 for SQLite, 1 for PostgreSQL and 2 for MySQL.
             add(
                 "open",
-                effectful(
-                    vec![Type::named("Bool"), string(), int(), int()],
-                    fallible(int()),
-                ),
+                effectful(vec![int(), string(), int(), int()], fallible(int())),
             );
             add("close", effectful(vec![int()], Type::named("void")));
             // pin gives a transaction its connection's ticket, and unpin ends it.

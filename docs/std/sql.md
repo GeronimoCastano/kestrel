@@ -1,6 +1,6 @@
 # std.sql
 
-SQLite and PostgreSQL behind one interface. The databases' own libraries do the work, and
+SQLite, PostgreSQL, MySQL and MariaDB behind one interface. The databases' own libraries do the work, and
 Kestrel loads them on first use. A program that never imports `std.sql` carries no database
 code.
 
@@ -18,8 +18,8 @@ print(orders.map(o => o.cents).sum())    // 1200
 ```
 
 An app on a phone or a desktop uses SQLite. A server that several people reach at once uses
-PostgreSQL. Never put a PostgreSQL address in an app that you ship: the password would ship
-with it. Let the app ask your server.
+PostgreSQL, or MySQL if you have one already. Never put the address of a server in an app that you
+ship: the password would ship with it. Let the app ask your server.
 
 ## `connect(address, connections, timeoutMs)`
 
@@ -29,9 +29,9 @@ connect(address : String, connections : Int = 10, timeoutMs : Int = 5000) : Data
 
 | Argument | Meaning |
 |---|---|
-| `address` | `sqlite:FILE`, `sqlite::memory:` or `postgres://user:password@host/name`. |
-| `connections` | The most connections that this program opens to PostgreSQL at once. Default: 10. SQLite uses one. |
-| `timeoutMs` | Milliseconds to wait for a free connection, for PostgreSQL to answer a new connection and for another program's lock on a SQLite file. Default: 5000. |
+| `address` | `sqlite:FILE`, `sqlite::memory:`, `postgres://user:password@host/name` or `mysql://user:password@host/name`. MariaDB takes `mysql://` or `mariadb://`. |
+| `connections` | The most connections that this program opens to a server at once. Default: 10. SQLite uses one. |
+| `timeoutMs` | Milliseconds to wait for a free connection, for a server to answer a new connection and for another program's lock on a SQLite file. Default: 5000. |
 
 `connect` opens one connection right away, so a wrong address fails here. Read the address
 from the environment to keep the password out of your source:
@@ -43,17 +43,21 @@ let db := sql.connect(process.env("DATABASE_URL") ?? "sqlite:shop.db")?
 ```
 
 SQLite comes with macOS and Windows. PostgreSQL needs its client library, `libpq`:
-`apt install libpq5` on Debian and Ubuntu, `brew install libpq` on macOS. If the library is
-elsewhere, put its path in `KESTREL_LIBPQ` or `KESTREL_SQLITE`. A program built with
+`apt install libpq5` on Debian and Ubuntu, `brew install libpq` on macOS. MySQL and MariaDB need
+MariaDB's client library: `apt install libmariadb3`, or `brew install mariadb-connector-c`. If a
+library is elsewhere, put its path in `KESTREL_LIBPQ`, `KESTREL_LIBMARIADB` or `KESTREL_SQLITE`. A program built with
 `--link sqlite3` uses that copy of SQLite.
 
-A PostgreSQL server on another computer must show a certificate that this computer trusts, and
+A server on another computer must show a certificate that this computer trusts, and
 the password goes nowhere before that. `libpq` alone would send it to any server that answers.
 Two endings of the address change this:
 
 - `?sslrootcert=ca.pem` trusts the certificate in that file. Hosts such as Amazon RDS give you one.
 - `?sslmode=disable` connects without encryption. Use it only when nobody else can reach the
   network between the two, as in a private Docker network: `postgres://app:password@db/shop?sslmode=disable`.
+
+A `mysql://` address reaches a server on this computer through a socket with
+`?socket=/run/mysqld/mysqld.sock`. Write `%40` for an `@` in the name or the password, and `%2F` for a `/`.
 
 `connect` turns on foreign keys in SQLite, which ignores `REFERENCES` without that.
 
@@ -104,7 +108,7 @@ Bytes have no such form. For them, and to choose the SQL type yourself, pass a `
 | `Integer(Int)` | An integer. |
 | `Real(double)` | A floating-point number. It must be finite. |
 | `Boolean(Bool)` | A boolean. SQLite stores 1 or 0. |
-| `Blob(Bytes)` | Bytes: `BLOB` in SQLite, `bytea` in PostgreSQL. |
+| `Blob(Bytes)` | Bytes: `BLOB` in SQLite and MySQL, `bytea` in PostgreSQL. |
 | `Null` | NULL. |
 
 `Text` is also the name of a built-in trait, so write `SqlValue.Text`.
@@ -153,6 +157,9 @@ Add new steps at the end, and never change a step that has run. If several copie
 start together, one runs the step and the others wait. A database with a newer version than
 the program knows gives an Error.
 
+MySQL keeps each `CREATE` and `ALTER` at once and cannot take it back. Write one of them per
+step there, so that a step that fails changes nothing.
+
 ### `close()`
 
 Closes the connections. A statement that is running finishes first.
@@ -191,7 +198,7 @@ one column. NULL becomes `None` for an `Option`, and an Error for another type:
 std.sql: row 2, column note: expected String, found null.
 ```
 
-A List or a record reads the JSON text of its column. In PostgreSQL that can be a `jsonb` column.
+A List or a record reads the JSON text of its column. In PostgreSQL that can be a `jsonb` column, and in MySQL a `JSON` one.
 
 ## Row
 
@@ -205,7 +212,7 @@ A row by hand, for a query whose columns you do not know in advance and for byte
 
 ## A queue of jobs
 
-A table can hold work for later, such as receipts to send. In PostgreSQL, several workers can
+A table can hold work for later, such as receipts to send. In PostgreSQL and MySQL, several workers can
 take jobs from it at once, because `SKIP LOCKED` passes over a job that another worker holds:
 
 ```kestrel
