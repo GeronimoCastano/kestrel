@@ -7,7 +7,21 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::OnceLock,
 };
+
+/// The compiler, by a link that only these tests have. A mark names the time its file was
+/// written, and another Cargo that starts meanwhile puts a new file in its place.
+fn compiler() -> &'static Path {
+    static LINK: OnceLock<PathBuf> = OnceLock::new();
+    LINK.get_or_init(|| {
+        let name = format!("proof-cache-kestrel{}", std::env::consts::EXE_SUFFIX);
+        let link = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = fs::remove_file(&link);
+        fs::hard_link(env!("CARGO_BIN_EXE_kestrel"), &link).unwrap();
+        link
+    })
+}
 
 struct Project(PathBuf);
 
@@ -38,7 +52,7 @@ impl Project {
 
     fn kestrel(&self, words: &[&str]) -> (bool, String) {
         let cache = self.0.join("cache");
-        let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        let output = Command::new(compiler())
             .args(words)
             .arg("main.kes")
             .current_dir(&self.0)
@@ -106,7 +120,7 @@ struct Server {
 impl Server {
     fn start(project: &Project) -> Self {
         let cache = project.0.join("cache");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        let mut child = Command::new(compiler())
             .args(["serve", "--root", "."])
             .current_dir(&project.0)
             .env("XDG_CACHE_HOME", &cache)
