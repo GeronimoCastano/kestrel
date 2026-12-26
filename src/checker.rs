@@ -1383,6 +1383,8 @@ struct Checker<'a> {
     automatic_propagation: BTreeMap<Span, Type>,
     propagated_members: BTreeSet<Span>,
     try_depth: usize,
+    /// Whether `return_type` belongs to a function value that does not write its result.
+    result_unwritten: bool,
     task_operand: Option<Span>,
     task_owners: Vec<Span>,
     async_operand: Option<Span>,
@@ -1699,6 +1701,7 @@ impl<'a> Checker<'a> {
             automatic_propagation: BTreeMap::new(),
             propagated_members: BTreeSet::new(),
             try_depth: 0,
+            result_unwritten: false,
             task_operand: None,
             task_owners: vec![],
             async_operand: None,
@@ -9445,6 +9448,7 @@ impl Checker<'_> {
                 }
             }
         }
+        let old_unwritten = std::mem::take(&mut self.result_unwritten);
         let old_try = std::mem::take(&mut self.try_depth);
         let old_loop = std::mem::replace(&mut self.loop_depth, 0);
         let old_barriers = std::mem::take(&mut self.exit_barriers);
@@ -9695,6 +9699,7 @@ impl Checker<'_> {
         self.receiver_mutable = old_receiver;
         self.initializing_fields = old_initializing;
         self.super_start = old_super;
+        self.result_unwritten = old_unwritten;
         self.try_depth = old_try;
         self.loop_depth = old_loop;
         self.exit_barriers = old_barriers;
@@ -11646,7 +11651,7 @@ impl Checker<'_> {
                 self.ensure_initialized(node);
                 Type::Never
             }
-            K::While | K::For => self.loop_statement(node),
+            K::While | K::For => self.loop_statement(node, expected),
             K::Invariant => {
                 if !self.loop_invariants.contains(&node.span) {
                     self.error(
@@ -11911,6 +11916,10 @@ impl Checker<'_> {
                         }
                         if !returns_error {
                             let (message, hint) = match self.return_type.clone() {
+                                Some(_) if self.result_unwritten => (
+                                    "? passes the Error on, but this function value gives no Error.",
+                                    "Write its result, as in `(x) : Int or Error => parseInt(x)? + 1`, or give another value with `??`. In place of `map`, `[parseInt(x)? for x in xs]` passes the Error on.".into(),
+                                ),
                                 Some(result) if result != Type::Invalid => (
                                     "? passes the Error on, but this function's result has no Error.",
                                     format!("Declare the result as `{result} or Error`, or give another value with `??`."),
@@ -12505,6 +12514,7 @@ impl Checker<'_> {
             .child(K::ReturnType)
             .and_then(|n| n.children.first())
             .map(|n| self.annotation(n, false));
+        let old_unwritten = std::mem::replace(&mut self.result_unwritten, annotated.is_none());
         let result = annotated
             .or_else(|| expected.as_ref().map(|f| *f.result.clone()))
             .unwrap_or_else(|| self.inference.fresh());
@@ -12525,6 +12535,7 @@ impl Checker<'_> {
         let effects = self.effects_observed;
         (self.effects_allowed, self.effects_observed) = old_effects;
         self.initializing_fields = old_initializing;
+        self.result_unwritten = old_unwritten;
         self.try_depth = old_try;
         self.loop_depth = old_loop;
         self.exit_barriers = old_barriers;
@@ -18050,7 +18061,9 @@ impl Checker<'_> {
         }
     }
 
-    fn loop_statement(&mut self, node: &Node) -> Type {
+    /// A loop gives no value. One that never ends gives none either, but its function still
+    /// needs one, and only a `return` inside can give it: `while true { ... }` ends the function.
+    fn loop_statement(&mut self, node: &Node, expected: Option<&Type>) -> Type {
         let before_initialization = self.initializing_fields.clone();
         self.scopes.push(BTreeMap::new());
         self.loop_depth += 1;
@@ -18125,7 +18138,25 @@ impl Checker<'_> {
         self.loop_depth -= 1;
         self.scopes.pop();
         self.initializing_fields = before_initialization;
+        let endless =
+            node.kind == K::While && self.text(&node.children[0]) == "true" && !breaks(body);
+        let wanted = expected.map(|ty| self.inference.resolve(ty));
+        if endless
+            && wanted
+                .is_some_and(|ty| !matches!(ty, Type::Variable(_)) && ty != Type::named("void"))
+        {
+            return Type::Never;
+        }
         Type::named("void")
+    }
+}
+
+/// Whether a `break` in this part of a loop's body ends that loop, and not one inside it.
+fn breaks(node: &Node) -> bool {
+    match node.kind {
+        K::Break => true,
+        K::For | K::While | K::Function | K::Lambda => false,
+        _ => node.children.iter().any(breaks),
     }
 }
 
@@ -18541,6 +18572,19 @@ fn written_place(call: &Node, argument: usize, arguments: usize) -> usize {
 
 /// The parameter that `name` misspells or begins, such as `timeoutMs` for `timeout`.
 fn nearest_parameter<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
+    // `weight` means `fontWeight`, though `height` is one letter away.
+    let mut letters = name.chars();
+    let word: String = letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())?;
+    let ends = known.iter().copied().filter(|known| known.ends_with(&word));
+    let shortest = ends.clone().map(str::len).min();
+    let mut ends = ends.filter(|known| Some(known.len()) == shortest);
+    if let (Some(one), None) = (ends.next(), ends.next())
+        && name.len() > 3
+    {
+        return Some(one);
+    }
     crate::familiar::closest(name, known.iter().copied()).or_else(|| {
         let mut longer = known
             .iter()

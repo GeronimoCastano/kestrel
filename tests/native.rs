@@ -10637,3 +10637,58 @@ fn a_class_that_holds_itself_with_nothing_between_is_refused() {
         );
     }
 }
+
+#[test]
+fn an_endless_loop_ends_a_function_that_returns_from_inside() {
+    prints(
+        r#"
+function next(n : Int) : Int {
+    let mut i := n
+    while true {
+        i += 1
+        for (j in 0..3) { if j == 1 { break } }
+        if i % 7 == 0 { return i }
+    }
+}
+function pick(n : Int) : String or Error {
+    let mut i := n
+    let word : String = if n > 2 then "big" else { while true { i += 1; if i > 5 { return Error("small") } } }
+    word
+}
+class Walker {
+    public var at : Int = 0
+    public mut function next() : List[Int] {
+        let mut seen : List[Int] := []
+        while true {
+            this.at += 1
+            seen = seen + [this.at]
+            if this.at % 3 == 0 { return seen }
+        }
+    }
+}
+let later := (n : Int) : Int => { let mut i := n; while true { i += 1; if i > 9 { return i } } }
+let mut walker := Walker()
+print(next(3), pick(3)?, pick(1) ?? "-", walker.next(), walker.next(), later(2))
+"#,
+        "7 big - [1, 2, 3] [4, 5, 6] 10\n",
+    );
+}
+
+/// The payload of `Neg` lies in a box, and an Option holds the value itself.
+#[test]
+fn a_part_of_a_recursive_enum_goes_into_an_option() {
+    prints(
+        r#"
+enum E {
+    Num(Int)
+    Neg(E)
+    Named(name : String, inner : E)
+}
+function inside(e : E) : Option[E] = match e { Neg(x) => Some(x), Named(_, x) => Some(x), _ => None }
+let e := Neg(Named("a", Num(3)))
+let kept := match inside(e) { Some(x) => inside(x), None => None }
+print(inside(e), kept, inside(Num(1)), e)
+"#,
+        "Some(Named(name = a, inner = Num(3))) Some(Num(3)) None Neg(Named(name = a, inner = Num(3)))\n",
+    );
+}

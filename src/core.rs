@@ -3584,8 +3584,39 @@ pub(crate) fn ends_with_return(code: &[Statement]) -> bool {
         Some(Statement::Return(..) | Statement::TailCall(..)) => true,
         Some(Statement::If(_, a, b)) => ends_with_return(a) && ends_with_return(b),
         Some(Statement::Match(_, arms)) => arms.iter().all(|arm| ends_with_return(&arm.body)),
+        // `while true` without a `break` goes on until something in it returns.
+        Some(Statement::Loop {
+            id,
+            condition,
+            value: Atom::Bool(true),
+            body,
+            ..
+        }) => condition.is_empty() && !breaks(body, *id),
         _ => false,
     }
+}
+/// Whether something in the code ends the loop with this number.
+fn breaks(code: &[Statement], id: usize) -> bool {
+    code.iter().any(|statement| match statement {
+        Statement::Break(of, _) => *of == id,
+        Statement::If(_, a, b) => breaks(a, id) || breaks(b, id),
+        Statement::Match(_, arms) => arms.iter().any(|arm| {
+            let guard = arm.guard.as_ref().is_some_and(|(code, _)| breaks(code, id));
+            guard
+                || [&arm.test, &arm.bindings, &arm.body, &arm.cleanup]
+                    .into_iter()
+                    .any(|code| breaks(code, id))
+        }),
+        Statement::Loop {
+            condition,
+            body,
+            step,
+            ..
+        } => [condition, body, step]
+            .into_iter()
+            .any(|code| breaks(code, id)),
+        _ => false,
+    })
 }
 /// Whether a branch goes elsewhere at its end, by `return`, `break` or `continue`, so it has no
 /// value to store.
@@ -14496,15 +14527,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                 &self.compiler.layouts[id].kind
             && let Some(case) = cases.iter().position(|case| case.name == name)
         {
+            let fields = cases[case].fields.clone();
             let mut values = vec![];
-            for value in arguments {
+            for (value, field) in arguments.into_iter().zip(fields) {
                 // A view of a copyable boxed payload, such as an unchanged subtree, shares
                 // its box: the new value counts one more reference instead of stealing it.
+                // `Some` holds the value itself and no box, so it takes a copy.
                 if let Ty::Ref(child) = value.native
                     && crate::types::copies(&value.ty)
                     && matches!(&value.atom, Atom::Payload(_, _, _, Ty::Boxed(boxed)) | Atom::Field(_, _, Ty::Boxed(boxed)) if *boxed == child)
                 {
-                    values.push((value.atom, Ty::Boxed(child)));
+                    if field == Ty::Record(child) {
+                        let copied = self.temporary(field, Rhs::Copy(value.atom), node);
+                        values.push((copied.atom, field));
+                    } else {
+                        values.push((value.atom, Ty::Boxed(child)));
+                    }
                     continue;
                 }
                 let value = self.freeze_owned(value, node)?;

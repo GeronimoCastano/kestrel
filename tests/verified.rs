@@ -303,3 +303,31 @@ fn a_loop_that_a_pattern_ends_is_not_a_proof() {
         );
     }
 }
+
+/// `while true` ends only from inside, so nothing after it needs a value or a proof.
+#[test]
+fn an_endless_loop_is_followed_to_its_returns() {
+    let up = "@verified
+function up(n : Int) : Int ensures result > n {
+    let mut i := n
+    while true {
+        invariant i >= n
+        i = i + 1
+        if i > n { return i }
+    }
+}
+";
+    proves(&format!("{up}print(up(3))\n"), "4\n");
+    let early = up.replace("i = i + 1\n        if i > n", "if i >= n");
+    refuses(&early, "E_VERIFY_UNPROVED");
+    let left = up
+        .replace("if i > n { return i }", "if i > n { break }")
+        .replace("    }\n}", "    }\n    n\n}");
+    refuses(&left, "E_VERIFY_UNPROVED");
+    // A promise that only a function without an end keeps proves nothing elsewhere.
+    let never = "function spin(n : Int) : Int { while true { } }\n";
+    refuses(
+        &format!("{never}theorem bad() : spin(0) = spin(0) + 1 by {{ rfl }}\n"),
+        "E_PROOF_OPAQUE",
+    );
+}

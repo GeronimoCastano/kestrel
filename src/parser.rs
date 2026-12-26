@@ -3664,6 +3664,16 @@ impl<'a> Parser<'a> {
             let arm_start = self.start();
             let arm = (|| -> PResult {
                 let mut arm = vec![self.pattern()?];
+                if self.at(":") {
+                    let span = self.token().span;
+                    self.diagnostics.push(
+                        Diagnostic::new("E_EXPECTED", "A match arm takes no type.", span).with_hint(
+                            "Write the name alone, as in `t => ...`. It has the type of the value.",
+                        ),
+                    );
+                    self.bump();
+                    self.ty()?;
+                }
                 if self.eat("if") {
                     let start = self.tokens[self.pos - 1].span.start;
                     let arrow = self.ending_arrow(self.pos);

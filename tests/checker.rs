@@ -1714,6 +1714,50 @@ fn error_propagation_requires_the_enclosing_error_return_type() {
 }
 
 #[test]
+fn only_a_loop_without_an_end_stands_for_a_value() {
+    good("function f(n : Int) : Int { while true { if n > 0 { return n } } }");
+    good("function f() : Int { while true { for (i in 0..3) { break } } }");
+    for body in [
+        "while true { break }",
+        "while 1 > 0 { return 1 }",
+        "while true { for (i in 0..3) { break }; if true { break } }",
+        "while true { match 1 { 1 => { break }, _ => 2 } }",
+        "for (i in 0..3) { return i }",
+    ] {
+        refuses(&format!("function f() : Int {{ {body} }}"), "E_TYPE");
+    }
+}
+
+// A function value has no declared result to change, so the hint shows how to write one.
+#[test]
+fn error_propagation_in_a_function_value_shows_its_result() {
+    let hint = |source: &str| {
+        let found = checked(source).diagnostics;
+        assert_eq!(found[0].code, "E_PROPAGATION_RETURN", "{source}");
+        found[0].hint.clone().unwrap()
+    };
+    for source in [
+        "let f := x => parseInt(x)? + 1",
+        "let ns := [\"1\"].map(x => parseInt(x)?)",
+        "function apply(f : () -> Int) : Int = f()\nlet n := apply(() => parseInt(\"1\")?)",
+        "function f() : Int { let get := () => { let n := parseInt(\"1\")?; n }\nget() }",
+    ] {
+        assert!(hint(source).contains("(x) : Int or Error =>"), "{source}");
+    }
+    // One that writes its result, and a function inside a function value, name that result.
+    for source in [
+        "let f := (x : String) : Int => parseInt(x)?",
+        "let f := () => { function g() : Int = parseInt(\"1\")?\ng() }",
+    ] {
+        assert!(
+            hint(source).starts_with("Declare the result as `Int or Error`"),
+            "{source}"
+        );
+    }
+    good("let f := (x : String) : Int or Error => parseInt(x)? + 1");
+}
+
+#[test]
 fn contracts_expose_errors_and_cannot_hide_effects_in_predicates() {
     refuses(
         "function f(n : Int) : Int requires n > 0 = n",

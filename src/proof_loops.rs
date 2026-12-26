@@ -1137,7 +1137,10 @@ impl Kernel<'_> {
             rounds.items(self, &mut round, place);
         }
         end.holds.truncate(names);
-        paths.push((end, Exit::Next(None)));
+        // `while true` ends only by a `break` or a `return`, which its body gives as paths.
+        if node.kind != K::While || self.text(header) != "true" {
+            paths.push((end, Exit::Next(None)));
+        }
         for (state, exit) in self.follow(body, round, reading, false)? {
             match exit {
                 Exit::Next(_) | Exit::Continue => {
