@@ -145,6 +145,31 @@ fn the_cli_exits_with_one_when_a_test_fails() {
 }
 
 #[test]
+fn a_file_whose_checks_stand_outside_a_test_is_named() {
+    let dir = workspace(&[
+        ("app/kestrel.project", "package app\n"),
+        (
+            "app/tests/loose.kes",
+            "import std.test.{assertEq}\nassertEq(1 + 1, 3)\n",
+        ),
+        (
+            "app/tests/shared.kes",
+            "import std.test.{assertEq}\nconst LIMIT : Int = 3\npublic function small(n : Int) : void { assertEq(n < LIMIT, true) }\n",
+        ),
+        (
+            "app/tests/good.kes",
+            "import std.test.{assertEq}\nlet two := 2\nassertEq(two, 2)\n@test\nfunction one() : void { assertEq(two, 2) }\n",
+        ),
+    ]);
+    let (passed, text) = report(&dir.path().join("app"), None);
+    assert!(passed, "{text}");
+    assert!(
+        text.contains("\ntests/loose.kes checks something outside a test, and that did not run."),
+        "{text}"
+    );
+}
+
+#[test]
 fn one_file_of_a_package_can_be_tested() {
     let dir = workspace(&[
         ("app/kestrel.project", "package app\n"),

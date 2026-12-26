@@ -493,11 +493,15 @@ pub fn run_with(
     }
     let mut builds = vec![];
     let mut generated: Option<TemporaryDirectory> = None;
+    let mut idle = vec![];
     for (number, file) in files.iter().enumerate() {
         let shown = package_name(file, &package);
         let project = modules::check_path(file, &package)
             .map_err(|e| format!("Cannot check {shown}: {e}"))?;
         let module = project.modules.last().unwrap();
+        if checks_without_a_test(&module.parsed) {
+            idle.push(shown.clone());
+        }
         let tests = module
             .parsed
             .root
@@ -951,7 +955,42 @@ pub fn run_with(
             )
         }
     })?;
+    if !idle.is_empty() {
+        let (check, it) = if idle.len() == 1 {
+            ("checks", "it")
+        } else {
+            ("check", "them")
+        };
+        write(
+            out,
+            format!(
+                "\n{} {check} something outside a test, and that did not run. Put it in a function with `@test`, or run {it} with `kestrel run`.\n",
+                idle.join(", ")
+            ),
+        )?;
+    }
     Ok(failed == 0)
+}
+
+/// Whether a file has assertions at its top level and no test, property or benchmark that would run them.
+fn checks_without_a_test(parsed: &crate::Parsed) -> bool {
+    let nodes = &parsed.root.children;
+    let runs = |node: &Node| {
+        ["test", "property", "bench"]
+            .iter()
+            .any(|name| has_attribute(node, parsed, name))
+    };
+    let checks = |node: &Node| {
+        node.descendants().any(|part| {
+            part.kind == K::Name
+                && part.children.is_empty()
+                && parsed.source.slice(part.span).starts_with("assert")
+        })
+    };
+    !nodes.iter().any(runs)
+        && nodes
+            .iter()
+            .any(|node| !crate::checker::is_declaration(node.kind) && checks(node))
 }
 
 /// What to do in a folder that is not a package yet.

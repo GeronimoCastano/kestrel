@@ -20442,7 +20442,7 @@ pub(crate) fn is_type(kind: K) -> bool {
             | K::Proposition
     )
 }
-fn is_declaration(kind: K) -> bool {
+pub(crate) fn is_declaration(kind: K) -> bool {
     matches!(
         kind,
         K::Import

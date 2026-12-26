@@ -14,6 +14,7 @@ function addition() : void {
 
 A failing assertion stops the test and names what it saw. `kestrel test` runs
 every `@test` function in a package's `tests` folder in its own process.
+A file that has only assertions outside a test does not run, and the report names it.
 
 The same folder can hold `@property` functions, which run many generated cases,
 and `@bench` functions, which `kestrel bench` times.
