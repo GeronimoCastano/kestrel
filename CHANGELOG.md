@@ -26,6 +26,8 @@ bumps the minor number.
   is not in Kestrel's form. A message quotes the start of a long expression in place of all its lines.
 - An import of a name that a module does not export says which module has it, and the uses of that name bring no
   further errors.
+- The editor lists the members of a lambda's own names, and of a call's result, while brackets on that line are still
+  open, as in `button("Add", ui.on(move s => { s.`.
 - `toml.decode` reads a configuration file into a record: `let config : Config := toml.decode(text)?`.
 - `json.decode` also takes a `Json` value, such as a field that you kept for later, and `json.value(x)` gives the
   `Json` of a value. An error inside a larger value says where: `JSON at servers[1].port: "no" is not an in-range Int.`

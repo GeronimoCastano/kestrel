@@ -94,6 +94,48 @@ fn declaration_around(text: &str, at: usize) -> Option<(usize, usize)> {
     body.or_else(|| written(start, end).then_some((start, end)))
 }
 
+/// The text with the brackets closed that the line around `at` leaves open, and a comma where
+/// another item follows it. `None` when that does not parse either. What stands before `at`
+/// keeps its place.
+pub(super) fn with_line_closed(text: &str, at: usize) -> Option<String> {
+    let start = text.get(..at)?.rfind('\n').map_or(0, |found| found + 1);
+    let end = line_end(text, at);
+    let mut open = vec![];
+    let mut next = None;
+    for token in lex(text).tokens {
+        if token.is_trivia() || matches!(token.kind, TokenKind::Newline | TokenKind::Eof) {
+            continue;
+        }
+        if token.span.start >= end {
+            next = Some(token);
+            break;
+        }
+        let written = &text[token.span.start..token.span.end];
+        if token.kind != TokenKind::Symbol {
+            continue;
+        }
+        match written {
+            "(" => open.push((token.span.start, ")")),
+            "[" => open.push((token.span.start, "]")),
+            "{" => open.push((token.span.start, "}")),
+            ")" | "]" | "}" if open.pop().is_none_or(|(_, close)| close != written) => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    let mut closed = text[..end].to_owned();
+    while let Some((_, close)) = open.pop_if(|(place, _)| *place >= start) {
+        closed.push_str(close);
+    }
+    let in_list = open.last().is_some_and(|(_, close)| *close != "}");
+    if in_list && next.is_some_and(|token| token.kind != TokenKind::Symbol) {
+        closed.push(',');
+    }
+    closed.push_str(&text[end..]);
+    parse_file("-", closed.as_str()).is_ok().then_some(closed)
+}
+
 /// Whether a declaration starts at this line. A bracket or a comment there continues one.
 fn declares(line: &str) -> bool {
     line.starts_with(|c: char| c.is_alphabetic() || c == '@')
@@ -140,7 +182,7 @@ fn closing(text: &str, start: usize, end: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::without_unfinished_lines;
+    use super::{with_line_closed, without_unfinished_lines};
 
     /// The copy parses, has the length of the text, and differs in spaces only.
     fn repaired(text: &str) -> String {
@@ -200,5 +242,28 @@ mod tests {
     #[test]
     fn a_text_that_is_not_a_program_has_no_copy() {
         assert_eq!(without_unfinished_lines(&"} ) ]\n".repeat(40)), None);
+    }
+
+    #[test]
+    fn a_line_with_open_brackets_is_closed() {
+        let closed = |text: &str| {
+            let at = text.find('|').expect("a cursor");
+            with_line_closed(&text.replacen('|', "", 1), at)
+        };
+        assert_eq!(
+            closed("let a := [\n    f(x => { x.go|\n    2,\n]\n").as_deref(),
+            Some("let a := [\n    f(x => { x.go}),\n    2,\n]\n")
+        );
+        assert_eq!(
+            closed("let a := [\n    f(x.go|\n]\n").as_deref(),
+            Some("let a := [\n    f(x.go)\n]\n")
+        );
+        assert_eq!(
+            closed("function a() : Int {\n    if b.go| {\n    1\n}\n").as_deref(),
+            Some("function a() : Int {\n    if b.go {}\n    1\n}\n")
+        );
+        // A bracket too many, or a line that means nothing, stays as it is.
+        assert_eq!(closed("let a := f(x.go|))\n"), None);
+        assert_eq!(closed("let let := f(x.go|\n"), None);
     }
 }

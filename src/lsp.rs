@@ -3051,7 +3051,11 @@ fn with_member(text: &str, offset: usize) -> Option<String> {
     {
         return Some(complete);
     }
-    Some(format!("{prefix}{rest}"))
+    let patched = format!("{prefix}{rest}");
+    if parse_file("-", patched.as_str()).is_ok() {
+        return Some(patched);
+    }
+    Some(repair::with_line_closed(&patched, prefix.len()).unwrap_or(patched))
 }
 
 /// Reads one framed message.

@@ -2271,6 +2271,42 @@ fn a_half_typed_file_answers_from_its_last_good_check() {
     assert_eq!(client.finish(), 0);
 }
 
+/// The brackets that a line leaves open hide neither the lambda's own names nor the value of a
+/// call, although lines that parse stand below it.
+#[test]
+fn an_open_bracket_in_the_middle_of_a_file_keeps_the_members() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let file = |line: &str| {
+        format!(
+            "record P(x : Int, y : Int)\nlet points := [P(1, 2)]\nlet sums := [\n    1,\n    {line}\n    2,\n]\nprint(sums)\n"
+        )
+    };
+    for (index, (line, at, expected)) in [
+        ("points.map(p => p.x).su", 23, "sum"),
+        ("points.map(p => p.", 18, "y"),
+        ("points.map(p => { p.", 20, "y"),
+        ("(points.map(p => p.", 19, "y"),
+        ("points.map(p => p.).sum()", 18, "y"),
+        ("max(points.map(p => p.x).su", 27, "sum"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uri = file_uri(&directory, &format!("open{index}.kes"));
+        client.open(&uri, &file(line));
+        let response = client.request(
+            10 + u64::try_from(index).unwrap(),
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": {"line": 4, "character": 4 + at}}),
+        );
+        let found = labels(&response);
+        assert!(found.contains(&expected.into()), "{line}: {found:?}");
+    }
+    assert_eq!(client.finish(), 0);
+}
+
 /// A file with an unfinished line answers for all its other lines, also when it never parsed
 /// before, and publishes only what is wrong with the unfinished line.
 #[test]
