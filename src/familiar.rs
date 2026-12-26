@@ -136,6 +136,9 @@ pub(crate) fn name(word: &str) -> Option<&'static str> {
         "int" | "Int" => "Write `x.toInt()` for a double, or `parseInt(text)?` for a text.",
         "float" | "Float" => "Write `n.toDouble()` for an Int, or `parseDouble(text)?` for a text.",
         "self" => "Write `this`.",
+        "this" => {
+            "`this` is there in the methods of a class. A function in `extend` names its value first, as in `extend Int { function twice(n : Int) : Int = n * 2 }`."
+        }
         "pass" => "Write nothing: `{}` is an empty body.",
         "Exception" | "RuntimeException" | "raise" | "panic" => {
             "Give the error back with `return Error(\"...\")`. The function's result is then `Int or Error`."

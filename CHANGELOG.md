@@ -24,8 +24,13 @@ bumps the minor number.
   command, as in `kestrel test --help`, shows how to write that command.
 - Clearer messages for a function with the name of a built-in one, for `", ".join(words)`, and for a project file that
   is not in Kestrel's form. A message quotes the start of a long expression in place of all its lines.
-- An import of a name that a module does not export says which module has it, and the uses of that name bring no
-  further errors.
+- An import of a name that a module does not export says which module has it. The uses of a name whose import failed
+  bring no further errors, and nor does a type with a mistake in it. An import that starts with the name of its own
+  package says to leave that name out.
+- A call with a wrong argument points at that argument. A wrong name brings the nearest one: `timeout` asks for
+  `timeoutMs`. When every version of a function refuses the same argument, the message says which types it takes.
+- A lambda for a function with several versions may return a plain value where all of them allow an error, as in
+  `http.serve(8080, q => Response(200, "ok"))`.
 - The editor lists the members of a lambda's own names, and of a call's result, while brackets on that line are still
   open, as in `button("Add", ui.on(move s => { s.`.
 - `toml.decode` reads a configuration file into a record: `let config : Config := toml.decode(text)?`.

@@ -1453,6 +1453,9 @@ impl Loader {
                     } else {
                         standard_module(&standard).unwrap_or_default()
                     }
+                } else if let Some(error) = self.own_package_import(path, node, &name) {
+                    diagnostics.push(error);
+                    continue;
                 } else {
                     let hint = match renamed_module(&name) {
                         Some(replacement) => {
@@ -1510,7 +1513,6 @@ impl Loader {
                         let error =
                             private_import(selected, selected_name, &name, &imported, &owners);
                         diagnostics.push(error);
-                        environment.refused.insert(selected_name.into());
                         continue;
                     }
                     if let Some(value) = value
@@ -1563,6 +1565,7 @@ impl Loader {
                 }
             }
         }
+        refuse_failed_imports(parsed, &diagnostics, &mut environment);
         if path != prelude_path(&self.root) {
             let index = self.load(&prelude_path(&self.root))?;
             let prelude = exported_environment(&self.modules[index], true);
@@ -1693,6 +1696,23 @@ impl Loader {
         Ok(None)
     }
 
+    /// The error for `import shop.prices` in a file of the package `shop`.
+    fn own_package_import(&self, importer: &Path, node: &Node, name: &str) -> Option<Diagnostic> {
+        let package = self.package_of(importer)?;
+        let rest = name.strip_prefix(&package.name)?.strip_prefix('.')?;
+        let message = format!(
+            "`{}` is this package, and its own files leave that name out.",
+            package.name
+        );
+        if candidates(&package.root, rest, &self.sources).is_empty() {
+            let hint = format!("The package has no module `{rest}` either.");
+            return Some(diag(node, "E_MODULE_NOT_FOUND", &message, &hint));
+        }
+        let hint = format!("Write `import {rest}`.");
+        let fix = crate::actions::rename_fix(&node.children[0], rest);
+        Some(diag(node, "E_MODULE_NOT_FOUND", &message, &hint).with_fixes(vec![fix]))
+    }
+
     /// The folder an import searches and the module name inside it. An import that
     /// starts with a declared dependency's name reads that package (Q07).
     fn search_root(
@@ -1725,7 +1745,8 @@ impl Loader {
             }
             return Ok((dependency.root.clone(), rest.to_owned()));
         }
-        if candidates(&base, name, &self.sources).is_empty()
+        if first != package.name
+            && candidates(&base, name, &self.sources).is_empty()
             && let Some(parent) = package.root.parent()
             && parent.join(first).join(PROJECT_FILE).is_file()
         {
@@ -2309,6 +2330,40 @@ fn unknown_module(name: &str) -> String {
             || "Check the module path. It starts at the project's folder, or with `std.` for the standard library.".into(),
             |(_, module)| format!("Did you mean `std.{module}`?"),
         )
+}
+
+/// Marks what the imports with an error should have brought, so that its uses stay quiet.
+fn refuse_failed_imports(parsed: &Parsed, errors: &[Diagnostic], environment: &mut Environment) {
+    let imports = parsed.root.children.iter();
+    for node in imports.filter(|node| node.kind == K::Import) {
+        if !errors
+            .iter()
+            .any(|e| node.span.start <= e.span.start && e.span.end <= node.span.end)
+        {
+            continue;
+        }
+        let names: Vec<String> = match node.child(K::ImportNames) {
+            Some(names) => names
+                .children
+                .iter()
+                .map(|name| parsed.source.slice(name.span).to_owned())
+                .collect(),
+            None => node.children.first().map_or(vec![], |head| {
+                let path = crate::lexer::path_name(parsed.source.slice(head.span));
+                let last = node.children.last().filter(|last| last.span != head.span);
+                let alias = last.map(|alias| parsed.source.slice(alias.span).to_owned());
+                vec![alias.unwrap_or_else(|| path.rsplit('.').next().unwrap_or(&path).to_owned())]
+            }),
+        };
+        for name in names {
+            if !environment.values.contains_key(&name)
+                && !environment.names.contains_key(&name)
+                && !environment.theorems.contains_key(&name)
+            {
+                environment.refused.insert(name);
+            }
+        }
+    }
 }
 
 fn diag(node: &Node, code: &'static str, message: &str, hint: &str) -> Diagnostic {

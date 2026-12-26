@@ -962,6 +962,102 @@ fn call_argument_count_and_names_are_explicit() {
 }
 
 #[test]
+fn a_wrong_argument_is_named_where_it_stands() {
+    let first = |source: &str| {
+        let result = checked(source);
+        let found = &result.diagnostics;
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        let at = source[found[0].span.start..found[0].span.end].to_owned();
+        (
+            at,
+            found[0].message.clone(),
+            found[0].hint.clone().unwrap_or_default(),
+        )
+    };
+    let greet = "function greet(name : String, timeoutMs : Int = 0) : Int = timeoutMs\n";
+    let (at, message, hint) = first(&format!("{greet}print(greet(\"a\", timeout = 5))"));
+    assert_eq!(at, "timeout");
+    assert!(
+        message.contains("no parameter named `timeout`"),
+        "{message}"
+    );
+    assert!(hint.contains("Did you mean `timeoutMs`?"), "{hint}");
+    let (at, _, _) = first(&format!("{greet}print(greet(\"a\", \"b\"))"));
+    assert_eq!(at, "\"b\"");
+
+    // Every version of a function refuses the same argument.
+    let (at, message, _) = first("print([1, 2].sorted(\"a\"))");
+    assert_eq!(at, "\"a\"");
+    assert!(
+        message.starts_with("Argument 1 of `[1, 2].sorted` expects type"),
+        "{message}"
+    );
+    let most = "function most(a : Int, b : Int) : Int = a\nfunction most(a : double, b : double) : double = a\n";
+    let (at, message, _) = first(&format!("{most}print(most(\"a\", 2))"));
+    assert_eq!(at, "\"a\"");
+    assert!(message.contains("`Int` or `double`"), "{message}");
+
+    // The value before the dot is no argument.
+    let twice = "extend Int { function plus(n : Int, a : Int, b : Int = 1) : Int = n + a + b }\n";
+    let (_, message, _) = first(&format!("{twice}print(3.plus())"));
+    assert!(
+        message.contains("at least 1 argument (a : Int, b : Int), but 0 were"),
+        "{message}"
+    );
+    let (_, message, _) = first(&format!("{twice}print(3.plus(1, 2, 3))"));
+    assert!(message.contains("at most 2 arguments"), "{message}");
+    let (_, message, _) = first(&format!("{twice}print(3.plus(\"x\"))"));
+    assert!(
+        message.starts_with("Argument 1 of `3.plus` (`a`)"),
+        "{message}"
+    );
+    good(&format!(
+        "{twice}print(3.plus(1), 3.plus(1, 2), 3.plus(b = 2, a = 1))"
+    ));
+}
+
+#[test]
+fn a_quoted_number_loses_its_quotes_and_a_word_is_no_number() {
+    let hint = |argument: &str| {
+        let source = format!("function f(n : Int) : Int = n\nprint(f({argument}))");
+        checked(&source).diagnostics[0]
+            .hint
+            .clone()
+            .unwrap_or_default()
+    };
+    assert_eq!(hint("\"12\""), "Write `12`.");
+    assert!(!hint("\"center\"").contains("parseInt"));
+}
+
+#[test]
+fn one_wrong_type_is_one_error() {
+    let mutable = "class Form { public var n : Int = 0 }\nfunction run(view : (Form, mut Form) -> Int) : Int = view(Form(), Form())\nfunction f(s : Form, mut t : Form) : Int = 1\nprint(run(f))";
+    let found = checked(mutable).diagnostics;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "E_MUT_FUNCTION_TYPE");
+    let arity = "record Two[A, B](a : A, b : B)\nfunction first(t : Two[Int]) : Int = 1\nprint(first(Two(1, 2)), first(Two(3, 4)))";
+    let found = checked(arity).diagnostics;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "E_TYPE_ARITY");
+    let field = "class Open { public var n : Int = 0 }\nclass Holder { public final open : Open\npublic new(open : Open) { this.open = open } }";
+    let found = checked(field).diagnostics;
+    assert_eq!(
+        found.iter().filter(|d| d.code == "E_FINAL_TYPE").count(),
+        1,
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_lambda_may_leave_out_the_error_that_every_version_allows() {
+    let source = "record A(n : Int)\nrecord B(n : Int)\nfunction serve(f : (Int) -> A or Error) : Int = 1\nfunction serve(f : (Int) -> B or Error) : Int = 2\n";
+    good(&format!(
+        "{source}print(serve(x => A(x)), serve(x => B(x)))"
+    ));
+    refuses(&format!("{source}print(serve(x => x))"), "E_CALL_ARGUMENTS");
+}
+
+#[test]
 fn unknown_names_naming_and_local_shadowing() {
     refuses("function snake_case(x : Int) : Int = x", "E_NAMING");
     refuses("function f(x : Int) : Int { let x := 2\nx }", "E_SHADOW");

@@ -882,7 +882,8 @@ pub(crate) fn check_in(
     // branch cannot rot on the platform nobody builds.
     let inactive = check_inactive_items(parsed, module, &checked.environment, kernel_ready);
     checked.diagnostics.extend(inactive);
-    tidy_diagnostics(&mut checked.diagnostics, &parsed.source);
+    let refused = !checked.environment.refused.is_empty();
+    tidy_diagnostics(&mut checked.diagnostics, &parsed.source, refused);
     checked
 }
 
@@ -1168,7 +1169,8 @@ fn check_inactive_theorems(
 /// beside the same permission error goes, and an error about a type the checker never
 /// worked out goes when an earlier error on its line caused it. A remaining unknown
 /// type shows as `_`, never as an internal `?14`.
-fn tidy_diagnostics(diagnostics: &mut Vec<Diagnostic>, source: &SourceFile) {
+/// `refused` says that an import failed. Types that stay unknown then come from there.
+fn tidy_diagnostics(diagnostics: &mut Vec<Diagnostic>, source: &SourceFile, refused: bool) {
     let mut seen = BTreeSet::new();
     diagnostics.retain(|d| seen.insert((d.code, d.span, d.message.clone())));
     let permission: BTreeSet<Span> = diagnostics
@@ -1207,20 +1209,31 @@ fn tidy_diagnostics(diagnostics: &mut Vec<Diagnostic>, source: &SourceFile) {
         })
         .map(|(i, d)| (i, line(d.span)))
         .collect();
+    // A type that an error left open says nothing new, as long as the error itself is shown.
+    let invalid = Type::Invalid.to_string();
+    let explained = refused
+        || diagnostics.iter().any(|d| {
+            d.severity == crate::diagnostic::Severity::Error && !d.message.contains(&invalid)
+        });
     let mut index = 0;
     diagnostics.retain(|d| {
+        let follows = explained && d.message.contains(&invalid)
+            || refused && (mentions_variable(&d.message) || d.code == "E_JSON_TARGET");
         let keep = !mentions_variable(&d.message)
             || !solid
                 .iter()
                 .any(|(other, other_line)| *other != index && *other_line == line(d.span));
         index += 1;
-        keep
+        keep && !follows
     });
     for d in diagnostics.iter_mut() {
         if mentions_variable(&d.message) {
             d.message = hide_variables(&d.message);
         }
     }
+    // Two variables on one place read the same once they are hidden.
+    let mut seen = BTreeSet::new();
+    diagnostics.retain(|d| seen.insert((d.code, d.span, d.message.clone())));
 }
 
 /// Display is an implicit debug/text call at the session boundary. Keep the same
@@ -3311,6 +3324,138 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|mine| !takes_any.iter().any(|other| beats(other, mine)))
             .collect()
+    }
+
+    /// The first argument that does not fit `function`: its slot, its place in the call, its
+    /// expression, and the types that were expected and found.
+    fn first_misfit<'n>(
+        &mut self,
+        function: &FunctionType,
+        order: &[Option<usize>],
+        arguments: &[(Option<String>, Type, &'n Node, bool)],
+    ) -> Option<(usize, usize, &'n Node, Type, Type)> {
+        let saved_inference = self.inference.clone();
+        let mut mismatch = None;
+        // An argument of a generic function settles type parameters that later
+        // arguments use, so the first one that does not fit is the mistake.
+        let (opened, variables) = self
+            .inference
+            .instantiate_with_parameters(&Type::Function(function.clone()));
+        let Type::Function(opened) = opened else {
+            unreachable!()
+        };
+        for (slot, argument) in order.iter().enumerate() {
+            let Some(argument) = *argument else {
+                continue;
+            };
+            let (_, found, argument_node, _) = &arguments[argument];
+            let expected = self.inference.resolve(&opened.parameters[slot].ty);
+            let found = self.inference.resolve(found);
+            if matches!(expected, Type::Parameter(_))
+                || matches!(expected, Type::Indexed(..))
+                || matches!(found, Type::Indexed(..))
+                || expected == Type::Invalid
+                || expected == found
+            {
+                continue;
+            }
+            let before = self.inference.clone();
+            let mut obligations = vec![];
+            let compatible = self.constrain_argument(&expected, &found, &mut obligations)
+                || self.box_content(&expected, &found, &mut obligations)
+                || self.superclass_steps(&found, &expected).is_some();
+            if !compatible || variables.is_empty() {
+                self.inference = before;
+            }
+            if !compatible {
+                // Shown with what the earlier arguments settled, and with the
+                // names the function declares for the rest.
+                let settled = variables
+                    .iter()
+                    .map(|(name, variable)| (name.clone(), self.inference.resolve(variable)))
+                    .filter(|(_, ty)| !matches!(ty, Type::Variable(_)))
+                    .collect();
+                let expected = self
+                    .inference
+                    .resolve(&function.parameters[slot].ty)
+                    .replace_parameters(&settled);
+                mismatch = Some((slot, argument, *argument_node, expected, found));
+                break;
+            }
+        }
+        self.inference = saved_inference;
+        mismatch
+    }
+
+    /// The error of a call whose versions all refuse the same argument, with what they want there.
+    fn shared_misfit(
+        &mut self,
+        node: &Node,
+        functions: &[FunctionType],
+        arguments: &[(Option<String>, Type, &Node, bool)],
+    ) -> bool {
+        let mut shared: Option<(usize, &Node, Type)> = None;
+        let mut wanted: Vec<String> = vec![];
+        for function in functions {
+            let Some(order) = argument_order(function, arguments) else {
+                continue;
+            };
+            let Some((_, argument, value, expected, found)) =
+                self.first_misfit(function, &order, arguments)
+            else {
+                return false;
+            };
+            if shared
+                .as_ref()
+                .is_some_and(|(known, _, _)| *known != argument)
+            {
+                return false;
+            }
+            shared = Some((argument, value, found));
+            let expected = format!("`{expected}`");
+            if !wanted.contains(&expected) {
+                wanted.push(expected);
+            }
+        }
+        let Some((argument, value, found)) = shared.filter(|_| wanted.len() < 5) else {
+            return false;
+        };
+        let callable = match node.kind {
+            K::Call => node.children.first(),
+            K::Pipe => node.children.get(2),
+            _ => None,
+        };
+        let callable = callable.map_or("call", |c| self.source.slice(ungroup(c).span).trim());
+        let message = format!(
+            "Argument {} of `{callable}` expects type {}, but `{}` has type `{found}`.",
+            written_place(node, argument, arguments.len()),
+            wanted.join(" or "),
+            shortened(self.source.slice(value.span).trim())
+        );
+        let hint = "Pass a value of one of these types.";
+        self.error(value, "E_CALL_ARGUMENTS", message, hint);
+        true
+    }
+
+    /// The error at the name of an argument that a call does not have, with the nearest one.
+    fn unknown_parameter(&mut self, call: &Node, name: &str, message: String, known: &[&str]) {
+        let label = call
+            .children
+            .iter()
+            .filter(|child| child.kind == K::NamedArgument)
+            .map(|child| &child.children[0])
+            .find(|label| self.source.slice(label.span).trim() == name);
+        let near = nearest_parameter(name, known);
+        let fixes = label
+            .zip(near)
+            .map(|(label, near)| crate::actions::rename_fix(label, near));
+        self.error_with_fixes(
+            label.unwrap_or(call),
+            "E_CALL_ARGUMENTS",
+            message,
+            &parameter_hint(name, known.iter().copied()),
+            fixes.into_iter().collect(),
+        );
     }
 
     /// The only one of several functions whose first parameter takes the first argument.
@@ -6254,6 +6399,7 @@ impl<'a> Checker<'a> {
                                 ),
                                 "Supply one argument for each type parameter.",
                             );
+                            return Type::Invalid;
                         }
                         if matches!(name.as_str(), "Tensor" | "DynTensor")
                             && args.first() != Some(&Type::named("double"))
@@ -6299,7 +6445,7 @@ impl<'a> Checker<'a> {
                 if let Type::Function(function) = &mut ty {
                     function.receiver_mutates = true;
                 } else if ty != Type::Invalid {
-                    self.error(node, "E_MUT_FUNCTION_TYPE", "Only a function type can carry captured-state mutation permission.", "Write mut (Int -> Int), or put mut before a parameter name to grant a mutable borrow.");
+                    self.error(node, "E_MUT_FUNCTION_TYPE", "Only a function type can carry captured-state mutation permission.", "Name the parameter to lend it for changes, as in `(mut form : Form) -> Int`. A function that changes what it captured has the type `mut (Int -> Int)`.");
                     return Type::Invalid;
                 }
                 ty
@@ -7097,6 +7243,10 @@ impl Checker<'_> {
                         .collect();
                     for (name, ty) in &definition.fields {
                         if definition.mutable_fields.contains(name) {
+                            continue;
+                        }
+                        // Without type arguments, the declaration itself has this error.
+                        if args.is_empty() && node.kind != K::Class {
                             continue;
                         }
                         let ty = if args.is_empty() {
@@ -13175,13 +13325,17 @@ impl Checker<'_> {
     }
 
     /// The parameters of a lambda when every version of the callee wants the same ones and only
-    /// the results differ, as in `xs.flatMap(x => x.half())`. The result stays open.
+    /// the results differ, as in `xs.flatMap(x => x.half())`. The result stays open. When each
+    /// version wants a value or an Error, only the value does, so the lambda may return a plain one.
     fn shared_lambda_hint(&self, hints: &[Type]) -> Option<Type> {
         let mut shared: Option<FunctionType> = None;
+        let mut fails = true;
         for hint in hints {
             let Type::Function(function) = hint else {
                 return None;
             };
+            fails &= matches!(&*function.result, Type::Union(parts)
+                if parts.len() == 2 && parts[1] == Type::named("Error"));
             let mut open = function.clone();
             open.result = Box::new(Type::Invalid);
             match &shared {
@@ -13194,11 +13348,16 @@ impl Checker<'_> {
         let mut function = shared?;
         let used = Type::Function(function.clone()).variables();
         let mut scratch = self.inference.clone();
-        function.result = Box::new(loop {
+        let result = loop {
             let result = scratch.fresh();
             if result.variables().is_disjoint(&used) {
                 break result;
             }
+        };
+        function.result = Box::new(if fails {
+            Type::Union(vec![result, Type::named("Error")])
+        } else {
+            result
         });
         Some(Type::Function(function))
     }
@@ -14656,13 +14815,10 @@ impl Checker<'_> {
                             .any(|function| parameter_names(function).any(|known| known == *name))
                     })
             {
-                let known = functions.iter().flat_map(parameter_names);
-                self.error(
-                    node,
-                    "E_CALL_ARGUMENTS",
-                    format!("No version of this function has a parameter named `{name}`."),
-                    &parameter_hint(name, known),
-                );
+                let known: Vec<&str> = functions.iter().flat_map(parameter_names).collect();
+                let message =
+                    format!("No version of this function has a parameter named `{name}`.");
+                self.unknown_parameter(node, name, message, &known);
                 return Type::Invalid;
             }
             // With one candidate, or one that the first argument settles, name the first
@@ -14686,14 +14842,13 @@ impl Checker<'_> {
                     .filter_map(|argument| argument.0.as_deref())
                     .find(|name| !parameter_names(function).any(|known| known == *name))
                 {
-                    self.error(
-                        node,
-                        "E_CALL_ARGUMENTS",
-                        format!(
-                            "Function `{callable}` has no parameter named `{name}`. Available parameters: ({parameters})."
-                        ),
-                        &parameter_hint(name, parameter_names(function)),
-                    );
+                    let known: Vec<&str> = parameter_names(function).collect();
+                    let mut message =
+                        format!("Function `{callable}` has no parameter named `{name}`.");
+                    if nearest_parameter(name, &known).is_none() {
+                        message += &format!(" Available parameters: ({parameters}).");
+                    }
+                    self.unknown_parameter(node, name, message, &known);
                     return Type::Invalid;
                 }
                 let mut named = BTreeSet::new();
@@ -14716,8 +14871,16 @@ impl Checker<'_> {
                     .filter(|parameter| !parameter.default)
                     .count();
                 let total = function.parameters.len();
-                if arguments.len() < required || arguments.len() > total {
-                    let expected = if arguments.len() < required {
+                // The value before the dot fills the first parameter of a method from `extend`.
+                let receivers = receivers(node, arguments.len()).min(required);
+                let (required, total) = (required - receivers, total - receivers);
+                let supplied = arguments.len() - receivers;
+                let parameters = parameter_list(&FunctionType {
+                    parameters: function.parameters[receivers..].to_vec(),
+                    ..function.clone()
+                });
+                if supplied < required || supplied > total {
+                    let expected = if supplied < required {
                         if required == total {
                             format!("{required}")
                         } else {
@@ -14728,7 +14891,7 @@ impl Checker<'_> {
                     } else {
                         format!("at most {total}")
                     };
-                    let noun = if arguments.len() < required {
+                    let noun = if supplied < required {
                         if required == 1 {
                             "argument"
                         } else {
@@ -14744,8 +14907,8 @@ impl Checker<'_> {
                         "E_CALL_ARGUMENTS",
                         format!(
                             "Function `{callable}` expects {expected} {noun} ({parameters}), but {} {} supplied.",
-                            arguments.len(),
-                            if arguments.len() == 1 { "was" } else { "were" }
+                            supplied,
+                            if supplied == 1 { "was" } else { "were" }
                         ),
                         "Add or remove arguments to match the declared parameters.",
                     );
@@ -14776,64 +14939,13 @@ impl Checker<'_> {
                     return Type::Invalid;
                 }
                 if let Some(order) = argument_order(function, arguments) {
-                    let saved_inference = self.inference.clone();
-                    let mut mismatch = None;
-                    // An argument of a generic function settles type parameters that later
-                    // arguments use, so the first one that does not fit is the mistake.
-                    let (opened, variables) = self
-                        .inference
-                        .instantiate_with_parameters(&Type::Function(function.clone()));
-                    let Type::Function(opened) = opened else {
-                        unreachable!()
-                    };
-                    for (slot, argument) in order.iter().enumerate() {
-                        let Some(argument) = *argument else {
-                            continue;
-                        };
-                        let (_, found, argument_node, _) = &arguments[argument];
-                        let expected = self.inference.resolve(&opened.parameters[slot].ty);
-                        let found = self.inference.resolve(found);
-                        if matches!(expected, Type::Parameter(_))
-                            || matches!(expected, Type::Indexed(..))
-                            || matches!(found, Type::Indexed(..))
-                            || expected == Type::Invalid
-                            || expected == found
-                        {
-                            continue;
-                        }
-                        let before = self.inference.clone();
-                        let mut obligations = vec![];
-                        let compatible =
-                            self.constrain_argument(&expected, &found, &mut obligations)
-                                || self.box_content(&expected, &found, &mut obligations)
-                                || self.superclass_steps(&found, &expected).is_some();
-                        if !compatible || variables.is_empty() {
-                            self.inference = before;
-                        }
-                        if !compatible {
-                            // Shown with what the earlier arguments settled, and with the
-                            // names the function declares for the rest.
-                            let settled = variables
-                                .iter()
-                                .map(|(name, variable)| {
-                                    (name.clone(), self.inference.resolve(variable))
-                                })
-                                .filter(|(_, ty)| !matches!(ty, Type::Variable(_)))
-                                .collect();
-                            let expected = self
-                                .inference
-                                .resolve(&function.parameters[slot].ty)
-                                .replace_parameters(&settled);
-                            if let Some((header, handle)) = self.handle_confusion(&expected, &found)
-                            {
-                                self.handle_error(node, &header, &handle, &found);
-                                return Type::Invalid;
-                            }
-                            mismatch = Some((slot, argument, argument_node, expected, found));
-                            break;
-                        }
+                    let mismatch = self.first_misfit(function, &order, arguments);
+                    if let Some((_, _, _, expected, found)) = &mismatch
+                        && let Some((header, handle)) = self.handle_confusion(expected, found)
+                    {
+                        self.handle_error(node, &header, &handle, found);
+                        return Type::Invalid;
                     }
-                    self.inference = saved_inference;
                     if let Some((slot, argument, argument_node, expected, found)) = mismatch {
                         let parameter = &function.parameters[slot];
                         let label = parameter
@@ -14865,11 +14977,11 @@ impl Checker<'_> {
                             ),
                         };
                         self.error_with_fixes(
-                        node,
+                        argument_node,
                         "E_CALL_ARGUMENTS",
                         format!(
                             "Argument {} of `{callable}`{label} expects type `{expected}`, but `{}` has type `{found}`.",
-                            argument + 1,
+                            written_place(node, argument, arguments.len()),
                             shortened(expression)
                         ),
                         &hint,
@@ -14936,6 +15048,12 @@ impl Checker<'_> {
                         }
                     }
                 }
+            }
+            if code == "E_CALL_ARGUMENTS"
+                && functions.len() > 1
+                && self.shared_misfit(node, &functions, arguments)
+            {
+                return Type::Invalid;
             }
             let found = arguments
                 .iter()
@@ -18121,10 +18239,33 @@ fn signature(function: &FunctionType) -> String {
 }
 
 fn parameter_hint<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> String {
-    match crate::familiar::closest(name, known) {
+    match nearest_parameter(name, &known.collect::<Vec<_>>()) {
         Some(near) => format!("Did you mean `{near}`?"),
         None => "Check the parameter name or remove the argument name.".into(),
     }
+}
+
+/// How many arguments stand before the dot. A method that `extend` adds takes its receiver first.
+fn receivers(call: &Node, arguments: usize) -> usize {
+    match call.kind {
+        K::Call => arguments.saturating_sub(call.children.len() - 1),
+        _ => 0,
+    }
+}
+
+/// The number of an argument as the reader counts: a receiver before the dot is not one.
+fn written_place(call: &Node, argument: usize, arguments: usize) -> usize {
+    (argument + 1).saturating_sub(receivers(call, arguments))
+}
+
+/// The parameter that `name` misspells or begins, such as `timeoutMs` for `timeout`.
+fn nearest_parameter<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
+    crate::familiar::closest(name, known.iter().copied()).or_else(|| {
+        let mut longer = known
+            .iter()
+            .filter(|known| name.len() > 3 && known.starts_with(name));
+        longer.next().copied().filter(|_| longer.next().is_none())
+    })
 }
 
 /// Names the builtin that lowers a member. A record update brings its own name; every other

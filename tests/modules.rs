@@ -293,6 +293,19 @@ fn a_refused_import_is_one_error_that_names_the_right_module() {
 }
 
 #[test]
+fn a_failed_import_is_the_only_error_about_its_names() {
+    let project = Project::new(&[(
+        "main.kes",
+        "import nowhere.{Item, load}\nimport std.json\nfunction show(item : Item) : String = item.name\nlet all : List[Item] := load(\"a\")\nfor (item in all) { print(show(item), item.amount + 1) }\nlet one : Item := json.decode(\"{}\")?\nprint(1 + \"a\")\n",
+    )]);
+    let errors = project.check("main.kes").render_diagnostics();
+    assert_eq!(errors.matches("E_MODULE_NOT_FOUND").count(), 1, "{errors}");
+    // The mistake that has nothing to do with the import is still there.
+    assert_eq!(errors.matches("error[").count(), 2, "{errors}");
+    assert!(errors.contains("main.kes:7:"), "{errors}");
+}
+
+#[test]
 fn package_visibility_is_limited_to_the_same_folder() {
     let project = Project::new(&[
         ("lib.kes", "package function shared() : Int = 1"),

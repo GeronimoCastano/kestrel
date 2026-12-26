@@ -276,6 +276,36 @@ fn dependencies_are_sibling_folders_named_in_the_project_file() {
 }
 
 #[test]
+fn a_package_leaves_its_own_name_out_of_its_imports() {
+    let dir = workspace(&[
+        ("kestrel.project", "package basket\n"),
+        ("shared.kes", "public record Item(name : String)\n"),
+        (
+            "wrong.kes",
+            "import basket.shared.{Item}\nprint(Item(\"Milk\").name)\n",
+        ),
+        (
+            "right.kes",
+            "import shared.{Item}\nprint(Item(\"Milk\").name)\n",
+        ),
+        ("missing.kes", "import basket.nothing\nprint(1)\n"),
+    ]);
+    let check = |file: &str| {
+        check_path(dir.path().join(file), dir.path())
+            .unwrap()
+            .render_diagnostics()
+    };
+    let wrong = check("wrong.kes");
+    assert_eq!(wrong.matches("error[").count(), 1, "{wrong}");
+    assert!(wrong.contains("`basket` is this package"), "{wrong}");
+    assert!(wrong.contains("Write `import shared"), "{wrong}");
+    assert_eq!(check("right.kes").matches("error[").count(), 0);
+    let missing = check("missing.kes");
+    assert!(missing.contains("E_MODULE_NOT_FOUND"), "{missing}");
+    assert!(!missing.contains("Write `import nothing"), "{missing}");
+}
+
+#[test]
 fn tests_have_a_fixed_shape_and_a_fixed_place() {
     let dir =
         geometry("@test\nfunction takes(x : Int) : void {}\n@test\nfunction gives() : Int = 1\n");

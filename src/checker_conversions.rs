@@ -340,6 +340,18 @@ impl Checker<'_> {
         if named(&expected, "Int") && named(&found, "Nat") {
             return Some(method(".toInt()"));
         }
+        // A quoted number loses its quotes. Another fixed text is no number at all.
+        if (named(&expected, "Int") || named(&expected, "double"))
+            && named(&found, "String")
+            && let Some(inside) = written.strip_prefix('"').and_then(|t| t.strip_suffix('"'))
+        {
+            let number = if named(&expected, "Int") {
+                inside.parse::<i64>().is_ok()
+            } else {
+                inside.contains('.') && inside.parse::<f64>().is_ok()
+            };
+            return number.then(|| write(&|_| inside.to_owned()));
+        }
         if named(&expected, "Int") && named(&found, "String") {
             return Some(write(&|value| format!("parseInt({value})?")));
         }
