@@ -753,3 +753,33 @@ fn run_says_where_the_arguments_of_the_program_go() {
         );
     }
 }
+
+#[test]
+fn a_main_that_nothing_calls_gets_a_warning() {
+    let run = |source: &str| {
+        let output = stdin(&["run", "-"], source);
+        assert!(output.status.success());
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let main = "function main() {\n    print(\"hi\")\n}\n";
+    let (shown, told) = run(main);
+    assert_eq!(shown, "");
+    assert!(told.contains("warning[W_MAIN]"), "{told}");
+    assert!(told.contains("Write `main()` as the last line"), "{told}");
+    let fails = "function main() : void or Error with Effects { print(\"hi\") }\n";
+    assert!(run(fails).1.contains("Write `main()?`"));
+    // What the hint says works, and a program with code of its own gets no warning.
+    assert_eq!(
+        run(&format!("{main}main()\n")),
+        ("hi\n".into(), String::new())
+    );
+    assert_eq!(
+        run(&format!("{fails}main()?\n")),
+        ("hi\n".into(), String::new())
+    );
+    assert_eq!(run(&format!("{main}print(1)\n")).1, "");
+    assert_eq!(run("function helper() : Int = 3\n").1, "");
+}

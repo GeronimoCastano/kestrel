@@ -8,6 +8,7 @@ pub mod diagnostic;
 pub mod doc;
 pub mod doctor;
 mod familiar;
+pub use familiar::uncalled_main;
 pub mod formatter;
 pub mod game;
 pub mod hot;

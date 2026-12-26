@@ -5,8 +5,43 @@
 //! meant. A hint names the form that Kestrel has, so it must compile: `tests/familiar.rs` runs
 //! what the hints suggest.
 
+use crate::{Parsed, diagnostic::Diagnostic, source::Span, syntax::SyntaxKind as K};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
+
+/// A warning for a program that declares `main` and never runs anything, as in C, Go, Rust or
+/// Kotlin, where the system calls it.
+pub fn uncalled_main(parsed: &Parsed) -> Option<Diagnostic> {
+    let items = &parsed.root.children;
+    if !items
+        .iter()
+        .all(|item| crate::checker::is_declaration(item.kind))
+    {
+        return None;
+    }
+    let main = items.iter().find(|item| {
+        item.kind == K::Function && crate::describe::declared_name(parsed, item) == Some("main")
+    })?;
+    let name = main.child(K::Name)?.span;
+    let end = main
+        .child(K::Block)
+        .map_or(main.span.end, |body| body.span.start);
+    let fails = parsed
+        .source
+        .slice(Span::new(name.end, end))
+        .contains("Error");
+    let call = if fails { "main()?" } else { "main()" };
+    Some(
+        Diagnostic::warning(
+            "W_MAIN",
+            "Nothing calls `main`, so this program does nothing.",
+            name,
+        )
+        .with_hint(format!(
+            "Write `{call}` as the last line, or put the code at the top level without a function."
+        )),
+    )
+}
 
 /// What to write at a syntax error. `before` holds the words of the line up to the error, from the
 /// last to the first, and `found` is followed by `after`.

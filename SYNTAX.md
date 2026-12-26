@@ -59,7 +59,7 @@ for (let i : Int = 1; i <= 3; i = i + 1) {
 f"total is {total}"
 ```
 
-- A file with top-level statements is a script. It runs from top to bottom and cannot be imported.
+- A file with top-level statements is a script. It runs from top to bottom and cannot be imported. Nothing calls a function named `main`: `kestrel run` and `kestrel build` warn with `W_MAIN` when a program declares one and has no statement that runs.
 - A file with only declarations is a module. Importing it runs nothing.
 - In a session, each line runs as it is typed, and names stay defined for later lines.
 - A script gets its command-line arguments with `import std.process.{args}`.

@@ -23,6 +23,8 @@ bumps the minor number.
   after the loop. `@verified` follows such a loop too.
 - One process can build two projects that use a standard module such as `std.xml`. The second one stopped with
   `E_NATIVE_DECLARATION`, because the module's checks named the built-in methods by the first project's folder.
+- A program that declares `main` and never calls it gets a warning from `kestrel run` and `kestrel build`. It printed
+  nothing and gave no reason.
 - `Some(x)` with an `x` taken out of a recursive enum, as in `Neg(x) => Some(x)`, compiles. Clang refused the C.
 - `xs.inserted(i, x)` is the list with `x` at place `i`, as `insert` does to an Array. `xs.filter(y => y != x).inserted(i, x)`
   moves an item.

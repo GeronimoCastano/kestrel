@@ -1174,6 +1174,11 @@ fn native_command(
             return Ok(false);
         }
     };
+    if let Some(entry) = checked.modules.last()
+        && let Some(found) = kestrel::uncalled_main(&entry.parsed)
+    {
+        eprint!("{}", found.render(&entry.parsed.source));
+    }
     program.c_libraries = kestrel::native::link_libraries(&checked, &program, libraries);
     program.trace = match (trace, command) {
         (Some(on), _) => on,
