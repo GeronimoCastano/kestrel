@@ -1245,7 +1245,7 @@ print(starts("[^a-z]", "abé日c1")?)
 print(starts("(?i)GET|k", "get GeT K")?)
 print(starts("(a|)b", "cab b")?)
 print(starts("a?", "ba")?)
-print(starts("\bto", "into to")?)
+print(starts("\\bto", "into to")?)
 print(starts("(x*)$", "axx")?)
 "##;
     assert_eq!(
