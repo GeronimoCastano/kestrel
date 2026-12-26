@@ -67,6 +67,7 @@ print([t].map(datetime.format).toList())
 print(read("26/Dec/2026:03:10:00 +0100", "%d/%b/%Y:%H:%M:%S %z"))
 print(read("5.1.2026", "%d.%m.%Y"), read("Monday january 5, 99", "%A %B %d, %y"))
 print(read("12:07 am", "%I:%M %p"), read("12:07 PM", "%I:%M %p"), read("20260105T0304Z", "%Y%m%dT%H%M%z"))
+print(read("Sat, 26 Dec 2026 09:30:00 GMT", "%a, %d %b %Y %H:%M:%S %z"), read("09:30 UTC!", "%H:%M %z!"))
 print(read("31/02/2026", "%d/%m/%Y"))
 print(read("x", "%d"))
 print(read("2026-01-01 x", "%Y-%m-%d"))
@@ -84,6 +85,7 @@ print(read("1", "%Q"))
 2026-12-26T02:10:00Z
 2026-01-05T00:00:00Z 1999-01-05T00:00:00Z
 1970-01-01T00:07:00Z 1970-01-01T12:07:00Z 2026-01-05T03:04:00Z
+2026-12-26T09:30:00Z 1970-01-01T09:30:00Z
 "31/02/2026" is not a calendar date.
 Expected the digits of %d at position 0 of "x".
 "2026-01-01 x" goes on after "%Y-%m-%d", at position 10.

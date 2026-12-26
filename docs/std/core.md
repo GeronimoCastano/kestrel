@@ -41,6 +41,7 @@ file. `import std.core` only makes the names explicit.
 | `take(n)`, `drop(n)` | A prefix, or the rest. |
 | `takeWhile(pred)`, `dropWhile(pred)` | The same, driven by a predicate. |
 | `xs + ys` | Both lists, in order. |
+| `inserted(i, value)` | A copy with `value` at place `i`. `xs.filter(x => x != a).inserted(0, a)` moves `a` to the front. |
 | `find(pred)`, `findIndex(pred)` | The first match, as `Option`. |
 | `count(pred)` | How many values match. |
 | `partition(pred)` | Two lists: matches and the rest. |

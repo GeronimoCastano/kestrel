@@ -1,4 +1,4 @@
-// std.markdown: Markdown text to a tree of blocks, and to HTML.
+// std.markdown: Markdown and HTML to a tree of blocks, and to HTML.
 //
 //     for (block in markdown.parse("# Hello")) { print(block) }
 //     let page := markdown.toHtml("Some *text*")
@@ -55,6 +55,19 @@ public function toHtml(blocks : List[Block]) : String {
     let out : Array[String] = Array.empty()
     writeBlocks(blocks, false, out)
     joinTexts(out.toList())
+}
+
+/// Reads HTML into the same blocks, such as the description of a feed or the text of an e-mail.
+///
+/// It keeps titles, paragraphs, lists, tables, quotes, code, links and pictures. It leaves out scripts,
+/// styles and forms, and pictures of one point, which tell a server who reads. A tag may miss its end,
+/// so there is no Error.
+///
+/// `base` is the address of the page, for links such as `/news` that leave out the start.
+public function fromHtml(text : String, base : String = "") : List[Block] {
+    let clean :=
+        if text.contains("\r") then text.replace("\r\n", "\n").replace("\r", "\n") else text
+    HtmlReader(clean, base).document()
 }
 
 /// The words of some parts without their form, for a title or a search.
@@ -862,15 +875,15 @@ function definition(text : String) : Option[(String, String, String, Int)] {
 
 // ---- Escapes ----
 
-// A text without its backslashes and with the characters that its entities name.
-function unescaped(text : String) : String {
-    if !text.contains("\\") && !text.contains("&") { return text }
+// A text with the characters that its entities name, and in Markdown without its backslashes.
+function unescaped(text : String, marks : Bool = true) : String {
+    if !text.contains("&") && !(marks && text.contains("\\")) { return text }
     let out : Array[String] = Array.empty()
     let mut start := 0
     let mut i := 0
     while i < text.byteLength() {
         let b := byte(text, i)
-        if b == BACKSLASH && isMark(byte(text, i + 1)) {
+        if marks && b == BACKSLASH && isMark(byte(text, i + 1)) {
             out.append(text.byteSlice(start, i))
             start = i + 1
             i += 2
@@ -1720,4 +1733,748 @@ function writeRow(
         out.append(f"<{name}{side}>{partsHtml(cell)}</{name}>\n")
     }
     out.append("</tr>\n")
+}
+
+// ---- Reading HTML ----
+
+const SLASH : Int = 47
+
+// Elements that begin and end a block, with nothing else to say about them.
+const BLOCKS : Set[String] =
+    Set(
+        "p",
+        "div",
+        "section",
+        "article",
+        "header",
+        "footer",
+        "main",
+        "aside",
+        "nav",
+        "figure",
+        "figcaption",
+        "address",
+        "form",
+        "fieldset",
+        "legend",
+        "details",
+        "summary",
+        "center",
+        "dl",
+        "dt",
+        "dd",
+        "caption",
+        "html",
+        "head",
+        "body",
+    )
+
+// Elements whose content is no text of the page.
+const HIDDEN : Set[String] =
+    Set(
+        "script",
+        "style",
+        "title",
+        "template",
+        "noscript",
+        "iframe",
+        "object",
+        "svg",
+        "math",
+        "select",
+        "textarea",
+        "audio",
+        "video",
+        "canvas",
+    )
+
+// The widest table, and how many columns one cell may span. A few bytes could ask for millions.
+const WIDEST : Int = 100
+
+const SPANNING : Int = 20
+
+function isGap(b : Int) : Bool = b == SPACE || b >= 9 && b <= 13
+
+// Which part of a text the tag names stand for, or "" for a tag without a meaning here.
+function spanOf(name : String) : String =
+    match name {
+        "b" => "strong",
+        "strong" => "strong",
+        "i" => "em",
+        "em" => "em",
+        "cite" => "em",
+        "var" => "em",
+        "s" => "del",
+        "strike" => "del",
+        "del" => "del",
+        "code" => "code",
+        "kbd" => "code",
+        "samp" => "code",
+        "tt" => "code",
+        "a" => "a",
+        _ => "",
+    }
+
+function levelOf(name : String) : Int =
+    if name.byteLength() == 2 &&
+        byte(name, 0) == 104 && byte(name, 1) >= 49 && byte(name, 1) <= 54 then byte(name, 1) - 48
+    else 0
+
+// An element that waits for its end.
+enum Holder { Page, Quotation, Listing, Entry, Grid, Cell }
+
+// A cell of a table before it is known whether the table holds data or only places things.
+record Square(heading : Bool, side : Align, blocks : List[Block])
+
+class Holding {
+    public final kind : Holder
+    public var blocks : Array[Block] = Array.empty()
+    // Of a list.
+    public var items : Array[Item] = Array.empty()
+    public var start : Option[Int] = None
+    public var tight : Bool = true
+    // Of an entry.
+    public var done : Option[Bool] = None
+    // Of a table.
+    public var rows : Array[List[Square]] = Array.empty()
+    public var row : Array[Square] = Array.empty()
+    public var plain : Bool = false
+    // Of a cell.
+    public var heading : Bool = false
+    public var side : Align = Align.Default
+    public var columns : Int = 1
+
+    new(kind : Holder) { this.kind = kind }
+}
+
+// A form such as bold that waits for its end.
+class Span {
+    public final tag : String
+    public final url : String
+    public final title : String
+    public var parts : Array[Inline] = Array.empty()
+
+    new(tag : String, url : String, title : String) {
+        this.tag = tag
+        this.url = url
+        this.title = title
+    }
+}
+
+// Reads HTML as people write it: a tag may miss its end, and an unknown one leaves its text.
+class HtmlReader {
+    public final text : String
+    public final base : String
+    public final size : Int
+    public var at : Int = 0
+    // The open elements and the open forms. The first of each is always there.
+    public var boxes : Array[Holding] = Array.empty()
+    public var spans : Array[Span] = Array.empty()
+    // Text that no part holds yet, whether a space waits for more text, and how many line breaks do.
+    public var words : Array[String] = Array.empty()
+    public var space : Bool = false
+    public var breaks : Int = 0
+    public var blank : Bool = true
+    // The level of the open heading, or 0.
+    public var level : Int = 0
+    // Names whose end was looked for in vain, so that no text is searched twice.
+    public var endless : Set[String] = Set()
+
+    new(text : String, base : String) {
+        this.text = text
+        this.base = base
+        this.size = text.byteLength()
+        this.boxes.append(Holding(Holder.Page))
+        this.spans.append(Span("", "", ""))
+    }
+
+    public function peek(ahead : Int = 0) : Int =
+        if this.at + ahead < this.size then this.text.byteAt(this.at + ahead) else -1
+
+    // ---- The source ----
+
+    // Goes past the next `word`, or to the end.
+    mut function skipPast(word : String) : void {
+        let first := word.byteAt(0)
+        let long := word.byteLength()
+        while this.at < this.size {
+            if this.text.byteAt(this.at) == first && startsAt(this.text, this.at, word) {
+                this.at += long
+                return
+            }
+            this.at += 1
+        }
+    }
+
+    // The place of `</name`, from here on.
+    function endOf(name : String) : Option[Int] {
+        let long := name.byteLength()
+        let mut i := this.at
+        while i + long + 2 <= this.size {
+            if this.text.byteAt(i) == LESS &&
+                this.text.byteAt(i + 1) == SLASH && namesAt(this.text, i + 2, name) {
+                    return Some(i)
+                }
+            i += 1
+        }
+        None
+    }
+
+    // Leaves out an element with all it holds.
+    mut function hide(name : String) : void {
+        if this.endless.contains(name) { return }
+        match this.endOf(name) {
+            Some(place) => {
+                this.at = place
+                this.skipPast(">")
+            },
+            None => { this.endless = this.endless.add(name) },
+        }
+    }
+
+    mut function name() : String {
+        let start := this.at
+        while this.at < this.size {
+            let b := this.text.byteAt(this.at)
+            if isGap(b) || b == GREATER || b == SLASH || b == EQUAL { break }
+            this.at += 1
+        }
+        this.text.byteSlice(start, this.at).toLower()
+    }
+
+    mut function skipGap() : void {
+        while isGap(this.peek()) { this.at += 1 }
+    }
+
+    // The attributes up to the end of the tag, which it goes past.
+    mut function attributes() : Map[String, String] {
+        let mut found : Map[String, String] = Map()
+        while this.at < this.size {
+            while isGap(this.peek()) || this.peek() == SLASH { this.at += 1 }
+            if this.peek() == GREATER {
+                this.at += 1
+                break
+            }
+            let name := this.name()
+            this.skipGap()
+            let mut value := ""
+            if this.peek() == EQUAL {
+                this.at += 1
+                this.skipGap()
+                let quote := this.peek()
+                let quoted := quote == QUOTE || quote == APOSTROPHE
+                if quoted { this.at += 1 }
+                let start := this.at
+                while this.at < this.size {
+                    let b := this.text.byteAt(this.at)
+                    if quoted && b == quote || !quoted && (isGap(b) || b == GREATER) { break }
+                    this.at += 1
+                }
+                value = this.text.byteSlice(start, this.at)
+                if quoted { this.at += 1 }
+            }
+            if name != "" && !found.contains(name) {
+                found = found.put(name, unescaped(value, marks = false))
+            }
+        }
+        found
+    }
+
+    // ---- Text ----
+
+    mut function put(part : Inline) : void {
+        this.spans[this.spans.length() - 1].parts.append(part)
+    }
+
+    // Gives the waiting text to the open form.
+    mut function settle() : void {
+        if this.words.length() > 0 {
+            this.put(Inline.Text(joinTexts(this.words.toList())))
+            this.words.clear()
+        }
+    }
+
+    // Writes the line breaks and the space that waited for more. Two breaks part a paragraph, as in e-mail.
+    mut function resume() : void {
+        if this.breaks > 1 && this.boxes[this.boxes.length() - 1].kind != Holder.Cell {
+            this.endBlock()
+        } else if this.breaks > 0 {
+            this.settle()
+            for (_ in 0..this.breaks) { this.put(Inline.Break) }
+        } else if this.space && !this.blank { this.words.append(" ") }
+        this.breaks = 0
+        this.space = false
+    }
+
+    // Adds text. Any run of spaces and line ends counts as one space.
+    mut function say(text : String) : void {
+        let size := text.byteLength()
+        let mut i := 0
+        while i < size {
+            let start := i
+            while i < size && !isGap(text.byteAt(i)) { i += 1 }
+            if i > start {
+                if this.space || this.breaks > 0 { this.resume() }
+                this.words.append(text.byteSlice(start, i))
+                this.blank = false
+            }
+            if i < size {
+                this.space = true
+                while i < size && isGap(text.byteAt(i)) { i += 1 }
+            }
+        }
+    }
+
+    // ---- Forms ----
+
+    mut function open(tag : String, url : String = "", title : String = "") : void {
+        if this.spans.length() > DEEPEST { return }
+        if !this.blank { this.resume() }
+        this.settle()
+        this.spans.append(Span(tag, url, title))
+    }
+
+    // Closes the innermost form and gives it to the one around it.
+    mut function fold() : void {
+        this.settle()
+        let Some(last) := this.spans.pop() otherwise { return }
+        let parts := last.parts.toList()
+        if parts.isEmpty() { return }
+        this.put(
+            match last.tag {
+                "strong" => Inline.Strong(parts),
+                "em" => Inline.Emphasis(parts),
+                "del" => Inline.Strike(parts),
+                "code" => Inline.Code(plainText(parts)),
+                _ => Inline.Link(last.url, last.title, parts),
+            },
+        )
+    }
+
+    // Closes a form. In `<b><i>a</b>b</i>` the inner one goes on after it.
+    mut function close(tag : String) : void {
+        let mut place := this.spans.length() - 1
+        while place > 0 && this.spans[place].tag != tag { place -= 1 }
+        if place == 0 { return }
+        let inner := this.outline(place + 1)
+        while this.spans.length() > place { this.fold() }
+        for ((name, url, title) in inner) { this.spans.append(Span(name, url, title)) }
+    }
+
+    function outline(first : Int) : List[(String, String, String)] =
+        [
+            (this.spans[i].tag, this.spans[i].url, this.spans[i].title)
+            for i in first..this.spans.length()
+        ].toList()
+
+    // ---- Blocks ----
+
+    // Ends the paragraph or the heading. The open forms go on in the next one.
+    mut function endBlock() : void {
+        let open := this.outline(1)
+        while this.spans.length() > 1 { this.fold() }
+        this.settle()
+        let parts := withoutEnd(this.spans[0].parts.toList())
+        this.spans[0].parts.clear()
+        for ((name, url, title) in open) { this.spans.append(Span(name, url, title)) }
+        this.breaks = 0
+        this.space = false
+        this.blank = true
+        if !parts.isEmpty() && !isFiller(parts) {
+            this.add(
+                if this.level > 0 then Block.Heading(this.level, parts) else Block.Paragraph(parts),
+            )
+        }
+    }
+
+    mut function add(block : Block) : void {
+        let last := this.boxes.length() - 1
+        if this.boxes[last].kind == Holder.Listing {
+            this.boxes[last].items.append(Item(None, [block]))
+        } else {
+            // The entries of a tight list have one paragraph, since nothing would part two.
+            if this.boxes[last].kind == Holder.Entry && this.boxes[last].blocks.length() > 0 {
+                if let Block.Paragraph(_) := block {
+                    if let Block.Paragraph(_) :=
+                        this.boxes[last].blocks[this.boxes[last].blocks.length() - 1] {
+                            this.boxes[last - 1].tight = false
+                        }
+                }
+            }
+            this.boxes[last].blocks.append(block)
+        }
+    }
+
+    // Starts an element that holds blocks. False when too many are open.
+    mut function enter(kind : Holder) : Bool {
+        this.endBlock()
+        this.level = 0
+        if this.boxes.length() > DEEPEST { return false }
+        this.boxes.append(Holding(kind))
+        true
+    }
+
+    // Ends the nearest open element of a kind, with those inside it. A cell keeps what is around its table.
+    mut function leave(kind : Holder) : void {
+        let mut place := this.boxes.length() - 1
+        while place > 0 && this.boxes[place].kind != kind {
+            let passed := this.boxes[place].kind
+            if passed == Holder.Grid ||
+                passed == Holder.Cell && kind != Holder.Grid ||
+                passed == Holder.Listing && kind == Holder.Entry { return }
+            place -= 1
+        }
+        if place > 0 {
+            while this.boxes.length() > place { this.shut() }
+        }
+    }
+
+    mut function shut() : void {
+        this.endBlock()
+        this.level = 0
+        let Some(box) := this.boxes.pop() otherwise { return }
+        let blocks := box.blocks.toList()
+        let last := this.boxes.length() - 1
+        match box.kind {
+            Holder.Quotation => {
+                if !blocks.isEmpty() { this.add(Block.Quote(blocks)) }
+            },
+            Holder.Listing => {
+                let items := box.items.toList()
+                if !items.isEmpty() { this.add(Block.Items(box.start, box.tight, items)) }
+            },
+            Holder.Entry => { this.boxes[last].items.append(Item(box.done, blocks)) },
+            Holder.Cell => {
+                // A form that a cell leaves open ends with it.
+                while this.spans.length() > 1 { let _ := this.spans.pop() }
+                this.boxes[last].row.append(Square(box.heading, box.side, blocks))
+                for (_ in 1..box.columns) {
+                    this.boxes[last].row.append(Square(box.heading, box.side, []))
+                }
+            },
+            Holder.Grid => {
+                for (block in blocks) { this.add(block) }
+                let mut rows := box.rows.toList()
+                if box.row.length() > 0 { rows = rows + [box.row.toList()] }
+                for (block in gridBlocks(rows, box.plain)) { this.add(block) }
+            },
+            Holder.Page => {},
+        }
+    }
+
+    // Whether the innermost open element is of a kind.
+    function inside(kind : Holder) : Bool = this.boxes[this.boxes.length() - 1].kind == kind
+
+    // ---- Tags ----
+
+    mut function start(name : String, attributes : Map[String, String]) : void {
+        let form := spanOf(name)
+        let level := levelOf(name)
+        if form == "a" {
+            // A link holds no other link.
+            this.close("a")
+            let url := absolute((attributes.get("href") ?? "").trim(), this.base)
+            if url != "" { this.open("a", url, attributes.get("title") ?? "") }
+        } else if form != "" { this.open(form) } else if BLOCKS.contains(name) {
+            this.endBlock()
+            let last := this.boxes.length() - 1
+            if name == "p" && last > 0 && this.boxes[last].kind == Holder.Entry {
+                this.boxes[last - 1].tight = false
+            }
+        } else if level > 0 {
+            this.endBlock()
+            this.level = level
+        } else if HIDDEN.contains(name) { this.hide(name) } else {
+            match name {
+                "br" => {
+                    if !this.blank { this.breaks += 1 }
+                },
+                "hr" => {
+                    this.endBlock()
+                    this.add(Block.Rule)
+                },
+                "pre" => { this.code(attributes) },
+                "q" => { this.say("“") },
+                "img" => { this.picture(attributes) },
+                "blockquote" => { let _ := this.enter(Holder.Quotation) },
+                "ul" => { let _ := this.enter(Holder.Listing) },
+                "menu" => { let _ := this.enter(Holder.Listing) },
+                "ol" => {
+                    if this.enter(Holder.Listing) {
+                        let first := parseInt((attributes.get("start") ?? "").trim())
+                        this.boxes[this.boxes.length() - 1].start = Some(first ?? 1)
+                    }
+                },
+                "li" => {
+                    this.leave(Holder.Entry)
+                    this.endBlock()
+                    if this.inside(Holder.Listing) { let _ := this.enter(Holder.Entry) }
+                },
+                "input" => {
+                    if (attributes.get("type") ?? "").toLower() == "checkbox" &&
+                        this.blank && this.inside(Holder.Entry) {
+                            this.boxes[this.boxes.length() - 1].done =
+                                Some(attributes.contains("checked"))
+                        }
+                },
+                "table" => {
+                    if this.enter(Holder.Grid) {
+                        this.boxes[this.boxes.length() - 1].plain =
+                            (attributes.get("role") ?? "") == "presentation"
+                    }
+                },
+                "tr" => { this.endRow() },
+                "td" => { this.cell(false, attributes) },
+                "th" => { this.cell(true, attributes) },
+                _ => {},
+            }
+        }
+    }
+
+    mut function end(name : String) : void {
+        let form := spanOf(name)
+        if form != "" { this.close(form) } else if BLOCKS.contains(name) { this.endBlock() } else if levelOf(
+            name,
+        ) >
+            0 {
+                this.endBlock()
+                this.level = 0
+            } else {
+                match name {
+                    "q" => {
+                        // No space stands before the mark.
+                        this.space = false
+                        this.say("”")
+                    },
+                    "blockquote" => { this.leave(Holder.Quotation) },
+                    "ul" => { this.leave(Holder.Listing) },
+                    "ol" => { this.leave(Holder.Listing) },
+                    "menu" => { this.leave(Holder.Listing) },
+                    "li" => { this.leave(Holder.Entry) },
+                    "td" => { this.leave(Holder.Cell) },
+                    "th" => { this.leave(Holder.Cell) },
+                    "tr" => { this.endRow() },
+                    "table" => { this.leave(Holder.Grid) },
+                    _ => {},
+                }
+            }
+    }
+
+    mut function endRow() : void {
+        this.leave(Holder.Cell)
+        this.endBlock()
+        let last := this.boxes.length() - 1
+        if this.boxes[last].kind == Holder.Grid && this.boxes[last].row.length() > 0 {
+            let row := this.boxes[last].row.toList()
+            this.boxes[last].rows.append(row)
+            this.boxes[last].row.clear()
+        }
+    }
+
+    mut function cell(heading : Bool, attributes : Map[String, String]) : void {
+        this.leave(Holder.Cell)
+        this.endBlock()
+        if !this.inside(Holder.Grid) || !this.enter(Holder.Cell) { return }
+        let style := (attributes.get("style") ?? "").toLower().replace(" ", "")
+        let at := (attributes.get("align") ?? "").toLower()
+        let last := this.boxes.length() - 1
+        this.boxes[last].heading = heading
+        this.boxes[last].side =
+            if at == "right" || style.contains("text-align:right") then Align.End
+            else if at == "center" || style.contains("text-align:center") then Align.Center
+            else if at == "left" || style.contains("text-align:left") then Align.Start
+            else Align.Default
+        let columns := parseInt((attributes.get("colspan") ?? "").trim())
+        this.boxes[last].columns = (columns ?? 1).clamp(1, SPANNING)
+    }
+
+    mut function picture(attributes : Map[String, String]) : void {
+        let url := absolute((attributes.get("src") ?? "").trim(), this.base)
+        // A picture of one point tells a server who reads.
+        let hidden :=
+            ["width", "height"].any(
+                side => ["0", "1"].contains((attributes.get(side) ?? "").trim()),
+            )
+        if url == "" || hidden { return }
+        if !this.blank { this.resume() }
+        this.settle()
+        this.put(Inline.Image(url, attributes.get("title") ?? "", attributes.get("alt") ?? ""))
+        this.blank = false
+    }
+
+    // `<pre>`: every space and line end counts, and tags inside give only their text.
+    mut function code(attributes : Map[String, String]) : void {
+        this.endBlock()
+        let out : Array[String] = Array.empty()
+        let mut language := languageOf(attributes)
+        if this.peek() == NEWLINE { this.at += 1 }
+        while this.at < this.size {
+            let start := this.at
+            while this.at < this.size && this.text.byteAt(this.at) != LESS { this.at += 1 }
+            out.append(unescaped(this.text.byteSlice(start, this.at), marks = false))
+            if this.at == this.size { break }
+            let closes := this.peek(1) == SLASH
+            if !closes && !isLetter(this.peek(1)) {
+                out.append("<")
+                this.at += 1
+                continue
+            }
+            this.at += if closes then 2 else 1
+            let name := this.name()
+            let inner := this.attributes()
+            if closes && name == "pre" { break }
+            if name == "br" { out.append("\n") }
+            if name == "code" && !closes && language == "" { language = languageOf(inner) }
+        }
+        let code := joinTexts(out.toList())
+        if code != "" {
+            this.add(Block.CodeBlock(language, if code.endsWith("\n") then code else code + "\n"))
+        }
+    }
+
+    public mut function document() : List[Block] {
+        while this.at < this.size {
+            let start := this.at
+            while this.at < this.size && this.text.byteAt(this.at) != LESS { this.at += 1 }
+            if this.at > start {
+                this.say(unescaped(this.text.byteSlice(start, this.at), marks = false))
+            }
+            if this.at < this.size { this.tag() }
+        }
+        while this.boxes.length() > 1 { this.shut() }
+        this.endBlock()
+        this.boxes[0].blocks.toList()
+    }
+
+    mut function tag() : void {
+        let next := this.peek(1)
+        if startsAt(this.text, this.at, "<!--") {
+            this.at += 4
+            this.skipPast("-->")
+        } else if next == BANG || next == 63 || next == SLASH && !isLetter(this.peek(2)) {
+            this.skipPast(">")
+        } else if next == SLASH {
+            this.at += 2
+            let name := this.name()
+            this.skipPast(">")
+            this.end(name)
+        } else if isLetter(next) {
+            this.at += 1
+            let name := this.name()
+            let attributes := this.attributes()
+            this.start(name, attributes)
+        } else {
+            this.say("<")
+            this.at += 1
+        }
+    }
+}
+
+// A form without text, as in `one <b></b>`, leaves the space or the break before it at the end.
+function withoutEnd(parts : List[Inline]) : List[Inline] = match parts.last() {
+    Some(Inline.Break) => withoutEnd(parts[:parts.length() - 1]),
+    Some(Inline.Text(value)) if value.endsWith(" ") =>
+        [..parts[:parts.length() - 1], Inline.Text(value[:value.length() - 1])],
+    _ => parts,
+}
+
+// `<p>&nbsp;</p>`, which editors write for an empty line.
+function isFiller(parts : List[Inline]) : Bool =
+    match parts { [Inline.Text(value)] => value.replace("\u00a0", "") == "", _ => false }
+
+// An address of a page as it reads from outside, by the rules of RFC 3986.
+function absolute(url : String, base : String) : String {
+    if url == "" || base == "" || hasScheme(url) { return url }
+    let page := base.split("#").first() ?? base
+    let place := page.split("?").first() ?? page
+    let start := place.find("://")
+    if start < 0 { return url }
+    let host := place[start + 3:].split("/").first() ?? ""
+    let origin := place.slice(0, start + 3) + host
+    if url.startsWith("//") { return place.slice(0, start + 1) + url }
+    if url.startsWith("#") { return page + url }
+    if url.startsWith("?") { return place + url }
+    let bare := url.split("#").first() ?? url
+    let path := bare.split("?").first() ?? bare
+    let steps : Array[String] = Array.empty()
+    if !url.startsWith("/") {
+        let folders := place[origin.length():].split("/").toList()
+        for (folder in folders.take(folders.length() - 1)) {
+            if folder != "" { steps.append(folder) }
+        }
+    }
+    let parts := path.split("/").toList()
+    for ((i, part) in parts.enumerate()) {
+        let last := i == parts.length() - 1
+        if part == ".." { let _ := steps.pop() }
+        if part == "." || part == ".." {
+            if last { steps.append("") }
+        } else if part != "" || last {
+            steps.append(part)
+        }
+    }
+    origin + "/" + steps.toList().join("/") + url[path.length():]
+}
+
+function hasScheme(url : String) : Bool {
+    let mut i := 0
+    while isLetter(byte(url, i)) ||
+        i > 0 && (isDigit(byte(url, i)) || [PLUS, MINUS, 46].contains(byte(url, i))) {
+            i += 1
+        }
+    i > 0 && byte(url, i) == COLON
+}
+
+// Whether `name`, in small letters, stands at `at` in letters of any size.
+function namesAt(text : String, at : Int, name : String) : Bool {
+    for (i in 0..name.byteLength()) {
+        let b := byte(text, at + i)
+        if (if b >= 65 && b <= 90 then b + 32 else b) != name.byteAt(i) { return false }
+    }
+    true
+}
+
+// The word after `language-` or `lang-` in the class of a block of code.
+function languageOf(attributes : Map[String, String]) : String {
+    for (word in (attributes.get("class") ?? "").split(" ")) {
+        for (start in ["language-", "lang-"]) {
+            if word.startsWith(start) { return from(word, start.byteLength()) }
+        }
+    }
+    ""
+}
+
+// The parts of a cell, or None when it holds more than text.
+function cellParts(blocks : List[Block]) : Option[List[Inline]] {
+    let out : Array[Inline] = Array.empty()
+    for (block in blocks) {
+        match block {
+            Block.Paragraph(parts) => {
+                if out.length() > 0 { out.append(Inline.Break) }
+                for (part in parts) { out.append(part) }
+            },
+            _ => { return None },
+        }
+    }
+    Some(out.toList())
+}
+
+// A table of data, or the blocks of all cells when the table only places them on a page.
+function gridBlocks(rows : List[List[Square]], plain : Bool) : List[Block] {
+    let width := rows.map(row => row.length()).max() ?? return []
+    let placed :=
+        () => [block for row in rows for square in row for block in square.blocks].toList()
+    if plain || width < 2 || width > WIDEST { return placed() }
+    let cells : Array[List[List[Inline]]] = Array.empty()
+    for (row in rows) {
+        let line : Array[List[Inline]] = Array.empty()
+        for (square in row) { line.append(cellParts(square.blocks) ?? return placed()) }
+        while line.length() < width { line.append([]) }
+        cells.append(line.toList())
+    }
+    let columns :=
+        [if i < rows[0].length() then rows[0][i].side else Align.Default for i in 0..width].toList()
+    let all := cells.toList()
+    if rows[0].all(square => square.heading) { return [Block.Table(columns, all[0], all[1:])] }
+    [Block.Table(columns, [[] for _ in 0..width].toList(), all)]
 }

@@ -158,11 +158,15 @@ const PRELUDE_SOURCE: &str = concat!(include_str!("prelude.kes"), include_str!("
 
 /// The virtual file that holds the prelude. It is never read from disk.
 fn prelude_path(root: &Path) -> PathBuf {
-    root.join("kestrel_prelude.kes")
+    root.join(PRELUDE_NAME)
 }
 
+/// The name of the prelude's source, the same for each project: the kept checks of the
+/// standard modules name its methods, and a process may build programs of many projects.
+const PRELUDE_NAME: &str = "kestrel_prelude.kes";
+
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 41] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 42] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -170,6 +174,7 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 41] = [
     ),
     ("std.toml", "kestrel_std_toml.kes", include_str!("toml.kes")),
     ("std.csv", "kestrel_std_csv.kes", include_str!("csv.kes")),
+    ("std.xml", "kestrel_std_xml.kes", include_str!("xml.kes")),
     (
         "std.markdown",
         "kestrel_std_markdown.kes",
@@ -875,7 +880,7 @@ impl Loader {
 
     fn parse_source(&mut self, path: &Path) -> io::Result<Parsed> {
         if path == prelude_path(&self.root) {
-            return Ok(parse_file(path.display().to_string(), PRELUDE_SOURCE));
+            return Ok(parse_file(PRELUDE_NAME, PRELUDE_SOURCE));
         }
         for (module, file, source) in VIRTUAL_MODULES {
             if path == virtual_path(&self.root, file) {
@@ -3487,7 +3492,7 @@ fn virtual_environment(name: &str) -> Environment {
 
 /// The prelude as an environment, for a file checked from text rather than loaded from disk.
 fn prelude_environment() -> Environment {
-    let parsed = parse_file("kestrel_prelude.kes", PRELUDE_SOURCE);
+    let parsed = parse_file(PRELUDE_NAME, PRELUDE_SOURCE);
     let checked = checker::check_with_imports(&parsed, "", Environment::default());
     exported_environment(
         &ModuleCheck {

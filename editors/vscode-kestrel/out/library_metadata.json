@@ -338,6 +338,256 @@
       "documentation": ""
     },
     {
+      "name": "attribute",
+      "signature": "Element.attribute(name : String) : Option[String]",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.xml",
+      "receiver": "Element",
+      "documentation": "The value of an attribute, or None."
+    },
+    {
+      "name": "children",
+      "signature": "Element.children() : List[Element]",
+      "parameters": [],
+      "module": "std.xml",
+      "receiver": "Element",
+      "documentation": "The elements directly inside, in order."
+    },
+    {
+      "name": "children",
+      "signature": "Element.children(name : String) : List[Element]",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.xml",
+      "receiver": "Element",
+      "documentation": "The elements with this name directly inside."
+    },
+    {
+      "name": "child",
+      "signature": "Element.child(name : String) : Option[Element]",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.xml",
+      "receiver": "Element",
+      "documentation": "The first element with this name directly inside, or None."
+    },
+    {
+      "name": "all",
+      "signature": "Element.all(name : String) : List[Element]",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.xml",
+      "receiver": "Element",
+      "documentation": "Every element with this name at any depth, in the order of the text."
+    },
+    {
+      "name": "content",
+      "signature": "Element.content() : String",
+      "parameters": [],
+      "module": "std.xml",
+      "receiver": "Element",
+      "documentation": "The text inside, that of inner elements too, without the space around it."
+    },
+    {
+      "name": "textOf",
+      "signature": "Element.textOf(name : String) : Option[String]",
+      "parameters": [
+        "name : String"
+      ],
+      "module": "std.xml",
+      "receiver": "Element",
+      "documentation": "The text of the first element with this name directly inside, or None."
+    },
+    {
+      "name": "say",
+      "signature": "Open.say(words : String) : void",
+      "parameters": [
+        "words : String"
+      ],
+      "module": "std.xml",
+      "receiver": "Open",
+      "documentation": ""
+    },
+    {
+      "name": "settle",
+      "signature": "Open.settle() : void",
+      "parameters": [],
+      "module": "std.xml",
+      "receiver": "Open",
+      "documentation": ""
+    },
+    {
+      "name": "peek",
+      "signature": "XmlReader.peek() : Int",
+      "parameters": [],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "sees",
+      "signature": "XmlReader.sees(word : String) : Bool",
+      "parameters": [
+        "word : String"
+      ],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "fail",
+      "signature": "XmlReader.fail(what : String) : Error",
+      "parameters": [
+        "what : String"
+      ],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "skipSpace",
+      "signature": "XmlReader.skipSpace() : void",
+      "parameters": [],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "skipPast",
+      "signature": "XmlReader.skipPast(word : String, what : String) : void or Error",
+      "parameters": [
+        "word : String",
+        "what : String"
+      ],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "name",
+      "signature": "XmlReader.name() : String or Error",
+      "parameters": [],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "read",
+      "signature": "XmlReader.read(end : Int) : String or Error",
+      "parameters": [
+        "end : Int"
+      ],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "attributes",
+      "signature": "XmlReader.attributes() : Map[String, String] or Error",
+      "parameters": [],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "skipAside",
+      "signature": "XmlReader.skipAside() : Bool or Error",
+      "parameters": [],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "document",
+      "signature": "XmlReader.document() : Element or Error",
+      "parameters": [],
+      "module": "std.xml",
+      "receiver": "XmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "parse",
+      "signature": "std.xml.parse(text : String) : Element or Error",
+      "parameters": [
+        "text : String"
+      ],
+      "module": "std.xml",
+      "gated": true,
+      "documentation": "Reads a document and gives its root element."
+    },
+    {
+      "name": "element",
+      "signature": "std.xml.element(name : String, text : String, attributes : Map[String, String] = Map()) : Element",
+      "parameters": [
+        "name : String",
+        "text : String",
+        "attributes : Map[String, String] = Map()"
+      ],
+      "module": "std.xml",
+      "gated": true,
+      "documentation": "An element that holds a text, as in `element(\"loc\", \"https://kestrel.example\")`."
+    },
+    {
+      "name": "element",
+      "signature": "std.xml.element(name : String, children : List[Element], attributes : Map[String, String] = Map()) : Element",
+      "parameters": [
+        "name : String",
+        "children : List[Element]",
+        "attributes : Map[String, String] = Map()"
+      ],
+      "module": "std.xml",
+      "gated": true,
+      "documentation": "An element that holds other elements."
+    },
+    {
+      "name": "write",
+      "signature": "std.xml.write(element : Element, indent : Int = 0) : String",
+      "parameters": [
+        "element : Element",
+        "indent : Int = 0"
+      ],
+      "module": "std.xml",
+      "gated": true,
+      "documentation": "Writes an element and all it holds. Characters with a meaning in XML are escaped. With `indent`, elements that hold only elements get a line each, with that many spaces for each level."
+    },
+    {
+      "name": "Node",
+      "type": true,
+      "module": "std.xml",
+      "gated": true,
+      "signature": "enum Node",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Element",
+      "type": true,
+      "module": "std.xml",
+      "gated": true,
+      "signature": "record Element",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "attributes",
+          "type": "Map[String, String]"
+        },
+        {
+          "name": "nodes",
+          "type": "List[Node]"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "parse",
       "signature": "std.markdown.parse(text : String) : List[Block]",
       "parameters": [
@@ -366,6 +616,17 @@
       "module": "std.markdown",
       "gated": true,
       "documentation": "The HTML of blocks that `parse` gave, perhaps after a change."
+    },
+    {
+      "name": "fromHtml",
+      "signature": "std.markdown.fromHtml(text : String, base : String = \"\") : List[Block]",
+      "parameters": [
+        "text : String",
+        "base : String = \"\""
+      ],
+      "module": "std.markdown",
+      "gated": true,
+      "documentation": "Reads HTML into the same blocks, such as the description of a feed or the text of an e-mail. It keeps titles, paragraphs, lists, tables, quotes, code, links and pictures. It leaves out scripts, styles and forms, and pictures of one point, which tell a server who reads. A tag may miss its end, so there is no Error. `base` is the address of the page, for links such as `/news` that leave out the start."
     },
     {
       "name": "plainText",
@@ -422,6 +683,24 @@
       "parameters": [],
       "module": "std.markdown",
       "receiver": "InlineReader",
+      "documentation": ""
+    },
+    {
+      "name": "peek",
+      "signature": "HtmlReader.peek(ahead : Int = 0) : Int",
+      "parameters": [
+        "ahead : Int = 0"
+      ],
+      "module": "std.markdown",
+      "receiver": "HtmlReader",
+      "documentation": ""
+    },
+    {
+      "name": "document",
+      "signature": "HtmlReader.document() : List[Block]",
+      "parameters": [],
+      "module": "std.markdown",
+      "receiver": "HtmlReader",
       "documentation": ""
     },
     {
@@ -17741,6 +18020,17 @@
       "documentation": "The items after the first `n`."
     },
     {
+      "name": "inserted",
+      "signature": "List[T].inserted[T](index : Int, move value : T) : List[T]",
+      "parameters": [
+        "index : Int",
+        "move value : T"
+      ],
+      "module": "std.core",
+      "receiver": "List[T]",
+      "documentation": "The list with `value` at `index` and the later items one place up. A place past either end is that end."
+    },
+    {
       "name": "takeWhile",
       "signature": "List[T].takeWhile[T](test : T -> Bool) : List[T]",
       "parameters": [
@@ -18882,12 +19172,23 @@
       ]
     },
     {
+      "path": "std.xml",
+      "names": [
+        "Element",
+        "Node",
+        "element",
+        "parse",
+        "write"
+      ]
+    },
+    {
       "path": "std.markdown",
       "names": [
         "Align",
         "Block",
         "Inline",
         "Item",
+        "fromHtml",
         "parse",
         "plainText",
         "toHtml"

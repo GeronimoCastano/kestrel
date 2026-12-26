@@ -15,6 +15,19 @@ bumps the minor number.
 - A function whose `if` gives a borrowed value in one branch and returns one in the next compiles. It stopped with
   `E_NATIVE_OWNERSHIP`.
 - A file with more than about 400 functions passes the ownership check. It stopped with `E_BORROW_LIMIT`.
+- `std.xml` reads and writes XML: `xml.parse(text)?.all("item")` gives the entries of a feed, and `item.textOf("title")`
+  a text. It never reads the entities that a document declares.
+- `markdown.fromHtml(text)` reads HTML into the blocks that `markdown.parse` gives, so the article of a feed shows in a
+  `ui.markdown` view and `markdown.toHtml` writes it back without its scripts.
+- A function can end with `while true { ... }` when a `return` inside gives its value. Before, it needed another value
+  after the loop. `@verified` follows such a loop too.
+- One process can build two projects that use a standard module such as `std.xml`. The second one stopped with
+  `E_NATIVE_DECLARATION`, because the module's checks named the built-in methods by the first project's folder.
+- `Some(x)` with an `x` taken out of a recursive enum, as in `Neg(x) => Some(x)`, compiles. Clang refused the C.
+- `xs.inserted(i, x)` is the list with `x` at place `i`, as `insert` does to an Array. `xs.filter(y => y != x).inserted(i, x)`
+  moves an item.
+- The hint for `?` in a function value such as `x => parseInt(x)?` shows how to write its result. It named an internal
+  type.
 - A build that lacks a C library says to name it with `--link` on Windows and with LLVM's linker too.
 - `json.decode` with `snakeCase = true` reads a number that stands apart in a name, so the field `line1` takes `line_1`
   as well as `line1`.
@@ -27,6 +40,8 @@ bumps the minor number.
   an object with six fields. `json.decode` still reads that object, and `json.schema` says `date-time`.
 - `datetime.parse(text, "%d/%m/%Y")` and `datetime.format(t, "%A, %-d %B %Y")` read and write dates in any order.
   `datetime.parse(text)` also takes a time without seconds, a fraction of a second and the offsets `+02` and `+0200`.
+- `%z` in `datetime.parse` also reads `GMT` and `UTC`, as the dates of feeds, e-mail and web servers have them.
+- A type in a match arm, as in `t : Int => t`, gives one error that says to leave it out. Before, it gave up to 16.
 - `xs.flatMap(f)` also takes an `f` that returns an `Option`, and leaves out each None.
 - A function with several versions can go where a function is expected, as in `xs.map(datetime.format)`. A lambda after
   such a function knows the types of its parameters when all versions agree on them.

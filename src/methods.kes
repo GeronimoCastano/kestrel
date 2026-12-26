@@ -10,6 +10,10 @@ extend List {
     /// The items after the first `n`.
     public function drop[T](xs : List[T], n : Int) : List[T] = xs.slice(n.max(0), xs.length())
 
+    /// The list with `value` at `index` and the later items one place up. A place past either end is that end.
+    public function inserted[T](xs : List[T], index : Int, move value : T) : List[T] =
+        [..xs.slice(0, index.max(0)), value, ..xs.slice(index.max(0), xs.length())]
+
     /// The items before the first one that fails `test`.
     public function takeWhile[T](xs : List[T], test : T -> Bool) : List[T] {
         let mut count := 0

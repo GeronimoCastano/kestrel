@@ -189,6 +189,7 @@ fn a_text_from_a_stranger_stays_harmless() {
 fn a_document_made_to_be_slow_is_read_in_time() {
     let text = run(r#"
 import std.markdown
+import std.random.{Rng}
 import std.time
 let started := time.monotonic()
 let texts := [
@@ -198,8 +199,150 @@ let texts := [
     "|a" * 2000 + "\n" + "|-" * 2000 + "\n" + "|\n" * 3000, "\\" * 20000, "a\n" * 20000,
 ]
 for (text in texts) { let _ := markdown.toHtml(text) }
+let pages := [
+    "<b>" * 20000, "<b>" * 100 + "<p>x" * 5000, "<b><i>x</b>" * 10000, "<ul><li>" * 10000, "<blockquote>" * 20000,
+    "<table><tr><td>" * 10000 + "</table>" * 10000, "<" * 20000, "<!--" * 20000, "<svg>" * 20000, "<script>x" * 20000,
+    "<a href=\"" * 10000, "<a " + "b=1 " * 20000 + ">", "a<br>" * 20000, "<tr><td colspan=9999>x" * 10000,
+    "<table>" + "<tr><td colspan=9999>x" * 10000, "<table><tr>" + "<td>x" * 20000 + "<tr><td>y" * 20000,
+]
+for (page in pages) { let _ := markdown.fromHtml(page) }
+// Marks next to letters of several bytes, in many orders. None may stop the program.
+let bits := ["<", ">", "</", "<!--", "-->", "&", "&#233;", ";", "\"", "=", " ", "\n", "é", "漢", "🎉", "a", "<a href=é", "<a>", "</a>", "<b>",
+    "</b>", "<script>", "</é", "<é", "</script>", "<pre>", "</pre>", "<ul>", "<li>", "</ul>", "<table>", "<tr>", "<td>", "</table>", "<br>"]
+let mut rng := Rng.seeded(7)
+for (_ in 0..20000) {
+    let _ := markdown.toHtml(markdown.fromHtml([bits[rng.integers(0, bits.length())] for _ in 0..rng.integers(0, 14)].join("")))
+}
 let spent := time.monotonic() - started
 print(if spent < 60_000_000_000 then "in time" else f"{spent} ns")
 "#);
     assert_eq!(text, "in time\n");
+}
+
+/// What the HTML of each source is after a trip through the blocks.
+#[test]
+fn html_becomes_blocks() {
+    let cases = [
+        (
+            "<p>Hi <b>big</b> <i>world</i>, <a href='https://a.b/?x=1&amp;y=2' title=T>link</a>.",
+            "<p>Hi <strong>big</strong> <em>world</em>, <a href=\"https://a.b/?x=1&amp;y=2\" title=\"T\">link</a>.</p>",
+        ),
+        (
+            "a &lt; b<br>c<br/>\n<br>d &eacute;<p>&nbsp;</p>",
+            "<p>a &lt; b<br />\nc</p>\n<p>d é</p>",
+        ),
+        (
+            "<h2 class=x>Title</h2><div>One<div>Two</div>Three</div>",
+            "<h2>Title</h2>\n<p>One</p>\n<p>Two</p>\n<p>Three</p>",
+        ),
+        (
+            "<ul><li>a<li>b<ol start=3><li>c</ol></ul>",
+            "<ul>\n<li>a</li>\n<li>b\n<ol start=\"3\">\n<li>c</li>\n</ol>\n</li>\n</ul>",
+        ),
+        (
+            "<ul><li>a<div>b</div></ul>",
+            "<ul>\n<li>\n<p>a</p>\n<p>b</p>\n</li>\n</ul>",
+        ),
+        (
+            "<b><i>a</b>b</i> c",
+            "<p><strong><em>a</em></strong><em>b</em> c</p>",
+        ),
+        (
+            "<pre class=\"x language-kes\">\nlet x := 1 &lt; 2\n  <b>y</b></pre>",
+            "<pre><code class=\"language-kes\">let x := 1 &lt; 2\n  y\n</code></pre>",
+        ),
+        (
+            "<style>p{}</style>x<!-- no --><script>if (a < b) '</p>'</SCRIPT >y<svg><text>z</text></svg>",
+            "<p>xy</p>",
+        ),
+        (
+            "<img src=a.png alt=A><img src=t.gif width=1 height=1><img alt=none>",
+            "<p><img src=\"a.png\" alt=\"A\" /></p>",
+        ),
+        (
+            "<a href=' JavaScript:alert(1)'>x</a> <a onclick=run()>y</a>",
+            "<p><a href=\"\">x</a> y</p>",
+        ),
+        (
+            "<table><tr><th align=right>A<th>B<tr><td>1<td>2<p>3</table>",
+            "<table>\n<thead>\n<tr>\n<th align=\"right\">A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td align=\"right\">1</td>\n<td>2<br />\n3</td>\n</tr>\n</tbody>\n</table>",
+        ),
+        (
+            "<table><tr><td><h1>Mail</h1><table><tr><td>x</table><td><ul><li>k</ul></table>",
+            "<h1>Mail</h1>\n<p>x</p>\n<ul>\n<li>k</li>\n</ul>",
+        ),
+        ("a <3 b </ ><", "<p>a &lt;3 b &lt;</p>"),
+        ("one <b> </b><br><i></i>", "<p>one</p>"),
+        ("<a href=\"never closed", ""),
+        (
+            "</li></table><li>loose<td>cell",
+            "<p>loose</p>\n<p>cell</p>",
+        ),
+    ];
+    let sources = cases.map(|(source, _)| serde_json::to_string(source).unwrap());
+    let text = run(&format!(
+        "import std.markdown\nfor (source in [{}]) {{ print(markdown.toHtml(markdown.fromHtml(source)).trim()); print(\"=====\") }}",
+        sources.join(", ")
+    ));
+    let shown = text.split("=====\n").collect::<Vec<_>>();
+    assert_eq!(shown.len(), cases.len() + 1, "{text}");
+    for ((source, expected), got) in cases.iter().zip(shown) {
+        assert_eq!(got.trim_end(), *expected, "{source:?}");
+    }
+}
+
+/// Blocks survive a trip through HTML, and a link reads as RFC 3986 says.
+#[test]
+fn html_gives_the_blocks_back_and_whole_addresses() {
+    let text = run(r##"
+import std.markdown.{fromHtml, parse, toHtml, Block, Inline}
+let source := """
+    # One
+
+    two *three* **four `five`** ~~six~~ [seven](http://x.y "t") ![pic](a.png)
+
+    - a
+    - b
+      1. c
+
+    4. x
+
+       y
+
+    5. z
+
+    - [x] done
+    - [ ] open
+
+    > quote
+    >
+    > more
+
+    ```kes
+    let a := 1
+
+    ```
+
+    ---
+
+    | a | b |
+    |:-:|--:|
+    | 1 | *2* |
+    | 3 |   |
+    """
+print(parse(source).length(), fromHtml(toHtml(parse(source))) == parse(source))
+function to(url : String, base : String) : String =
+    match fromHtml(f"<a href='{url}'>x</a>", base) {
+        [Block.Paragraph([Inline.Link(found, _, _)])] => found,
+        _ => "?",
+    }
+for (url in ["g", "./g/", "/g", "//g", "?y", "#s", "g?y/../x#s", ".", "..", "../g", "../../../g", "g/../h", "mailto:a@b"]) {
+    print(to(url, "http://a/b/c/d;p?q#z"))
+}
+print(to("/x", ""), to("x", "https://a.b"), to("x", "nonsense"))
+"##);
+    assert_eq!(
+        text,
+        "9 true\nhttp://a/b/c/g\nhttp://a/b/c/g/\nhttp://a/g\nhttp://g\nhttp://a/b/c/d;p?y\nhttp://a/b/c/d;p?q#s\nhttp://a/b/c/g?y/../x#s\nhttp://a/b/c/\nhttp://a/b/\nhttp://a/b/g\nhttp://a/g\nhttp://a/b/c/h\nmailto:a@b\n/x https://a.b/x x\n"
+    );
 }

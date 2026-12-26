@@ -89,6 +89,12 @@ fn a_lazy_sequence_has_the_methods_of_a_list() {
             ("xs.map(x => x * 2).take(-1)", "[]"),
             ("xs.map(x => x * 2).take(9)", "[6, 2, 4]"),
             ("xs.map(x => x * 2).drop(1)", "[2, 4]"),
+            ("xs.filter(x => x != 1).inserted(0, 1)", "[1, 3, 2]"),
+            ("xs.inserted(1, 9)", "[3, 9, 1, 2]"),
+            ("xs.inserted(3, 9)", "[3, 1, 2, 9]"),
+            ("xs.inserted(8, 9)", "[3, 1, 2, 9]"),
+            ("xs.inserted(-2, 9)", "[9, 3, 1, 2]"),
+            ("[].inserted(0, 9)", "[9]"),
             ("xs.map(x => x * 2).contains(6)", "true"),
             ("xs.map(x => x * 2).contains(5)", "false"),
             ("xs.map(x => x * 2).index(4)", "Some(2)"),
@@ -176,6 +182,10 @@ fn items_that_cannot_be_copied_stay_with_their_owner() {
             ),
             ("a.count(c => c.n > 0)", "2"),
             ("a.findIndex(c => c.n > 1)", "Some(2)"),
+            (
+                "xs.inserted(1, C(7)).map(c => c.n).toList()",
+                "[3, 7, 1, 2]",
+            ),
         ],
     );
     for method in ["take(1)", "reversed()", "sorted(key = c => c.n)", "drop(1)"] {
@@ -270,6 +280,8 @@ fn an_extend_method_can_change_its_receiver() {
 fn an_unknown_member_names_the_one_meant() {
     for (code, hint) in [
         ("[1].push(2)", "xs = xs + [value]"),
+        ("[1].insert(0, 2)", "xs.inserted(i, x)"),
+        ("[1].insertAt(0, 2)", "xs.inserted(i, x)"),
         ("[1].lenght()", "`length`"),
         ("[1].map(x => x).lenght()", "`length`"),
         ("\"ab\".toUpperCase()", "`toUpper`"),

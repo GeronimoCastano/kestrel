@@ -326,7 +326,12 @@ public function parse(text : String, pattern : String) : DateTime or Error {
             wide = 2
         } else if code == "z" {
             let mark := text.slice(at, at + 1)
-            if mark == "Z" || mark == "z" {
+            // Feeds, e-mail and HTTP headers name it.
+            let named :=
+                ["GMT", "UTC", "UT"].find(name => text.slice(at, at + name.length()) == name)
+            if let Some(name) := named {
+                wide = name.length()
+            } else if mark == "Z" || mark == "z" {
                 wide = 1
             } else if mark == "+" || mark == "-" {
                 wide = 1
@@ -343,7 +348,7 @@ public function parse(text : String, pattern : String) : DateTime or Error {
             } else {
                 return Error(f"Expected Z or an offset such as +02:00 in \"{text}\".")
             }
-            offset = offsetOf(text.slice(at, at + wide), text)?
+            offset = if named.isSome() then 0 else offsetOf(text.slice(at, at + wide), text)?
         } else if code == "%" {
             if text.slice(at, at + 1) != "%" {
                 return Error(f"\"{text}\" does not fit \"{pattern}\" at position {at}.")

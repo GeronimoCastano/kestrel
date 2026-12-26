@@ -280,10 +280,12 @@ pub(crate) fn member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         }
         ("List", "concat" | "extend" | "addAll") => "Write `xs + ys`, or `[..xs, ..ys]`.",
         ("List", "prepend") => "Write `[x, ..xs]`.",
-        (
-            "List",
-            "pop" | "remove" | "removeAt" | "removeLast" | "insert" | "clear" | "insertAt",
-        ) => "A List never changes. Use an `Array`, or build a new List with `filter` or a slice.",
+        ("List", "insert" | "insertAt") => {
+            "A List never changes. Write `xs = xs.inserted(i, x)`, or use an `Array`."
+        }
+        ("List", "pop" | "remove" | "removeAt" | "removeLast" | "clear") => {
+            "A List never changes. Use an `Array`, or build a new List with `filter` or a slice."
+        }
         ("List" | "Array", "transpose") => "Write `xs.zip(ys)` for two lists.",
         ("List" | "Array", "associate" | "associateWith" | "associateBy" | "toDict") => {
             "Write `xs.map(x => (x, x.length())).toMap()`."

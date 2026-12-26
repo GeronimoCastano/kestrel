@@ -54,6 +54,14 @@ fn a_form_from_another_language_names_the_kestrel_form() {
         ("# a comment\nprint(1)\n", "`//`"),
         ("let n := 1\nprint(`a ${n}`)\n", "`f\"a {n}\"`"),
         ("let mut n = 3\n", "`:=`"),
+        (
+            "print(match 3 { n : Int if n > 2 => 1, _ => 2 })\n",
+            "`t => ...`",
+        ),
+        (
+            "function label(height : Int = 1, hoverFontWeight : Int = 2, fontWeight : Int = 3) : Int = height + hoverFontWeight + fontWeight\nprint(label(weight = 700))\n",
+            "`fontWeight`",
+        ),
         ("print(true and false)\n", "`&&`"),
         ("while true: print(1)\n", "`if test { print(1) }`"),
         ("if true then print(1)\n", "`if test { ... }`"),

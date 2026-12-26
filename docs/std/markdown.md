@@ -1,6 +1,6 @@
 # std.markdown
 
-Markdown text to a tree of blocks, and to HTML.
+Markdown and HTML to a tree of blocks, and to HTML.
 
 ```kestrel
 import std.markdown
@@ -46,6 +46,30 @@ for (block in parse("# Bread\n\n- flour\n- water\n")) {
     }
 }
 ```
+
+## HTML from a feed or an e-mail
+
+`fromHtml` reads HTML into the same blocks. It keeps the text and its form, and leaves the page
+around it behind:
+
+```kestrel
+import std.markdown.{fromHtml, plainText, toHtml, Block}
+
+let blocks := fromHtml("<h1>Bread</h1><p>Buy <b>two</b> loaves.<script>track()</script>")
+print(toHtml(blocks))
+// <h1>Bread</h1>
+// <p>Buy <strong>two</strong> loaves.</p>
+
+print([plainText(parts) for (Block.Paragraph(parts)) in blocks].toList())   // [Buy two loaves.]
+```
+
+- Titles, paragraphs, lists, tables, quotes, code, links and pictures stay. Scripts, styles, forms and
+  videos go. So do pictures that are one point wide or high, which tell a server who reads.
+- A table that only places things on a page, as in many e-mails, gives the blocks of its cells one after another.
+- HTML with mistakes gives what it can: a missing `</p>` or `</li>` is no problem, so there is no Error.
+- `toHtml(fromHtml(text))` is clean HTML that you can show on your own page. The blocks themselves keep each
+  address as it was written, also `javascript:`, which `toHtml` leaves out.
+- The marks `&eacute;` and `&#233;` become letters. Names that few people write, such as `&yacute;`, stay.
 
 ## Block
 
@@ -94,6 +118,15 @@ Reads a document.
 | Argument | Meaning |
 |---|---|
 | `text : String` | The Markdown source. |
+
+### `fromHtml(text : String, base : String = "") : List[Block]`
+
+Reads HTML.
+
+| Argument | Meaning |
+|---|---|
+| `text : String` | The HTML of a page or of a part of it. |
+| `base : String` | The address of the page. A link such as `/news` becomes `https://example.com/news` with it. |
 
 ### `toHtml(text : String) : String`
 

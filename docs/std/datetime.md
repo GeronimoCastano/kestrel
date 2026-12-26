@@ -240,7 +240,7 @@ print(datetime.format(day), datetime.format(hit))  // 2026-11-05T00:00:00Z 2026-
 | `%A`, `%a` | The day of the week. `parse` reads it and does not check it against the date. | `Thursday`, `Thu` |
 | `%H`, `%I`, `%p` | The hour from 0 to 23, the hour from 1 to 12, and AM or PM. | `14`, `02`, `PM` |
 | `%M`, `%S` | The minute and the second. | `30`, `00` |
-| `%z` | The offset from UTC. `format` writes `+0000`, because a `DateTime` has no zone. | `+0000` |
+| `%z` | The offset from UTC: `Z`, `GMT`, `UTC`, `+02:00` or `+0200`. `format` writes `+0000`, because a `DateTime` has no zone. | `+0000` |
 | `%%` | A percent sign. | `%` |
 
 `%-d` leaves out a leading zero, and so for the other numbers. `parse` reads a number with or without

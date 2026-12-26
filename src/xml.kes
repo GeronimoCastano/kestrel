@@ -1,0 +1,457 @@
+// std.xml: XML text to a tree of elements, and back.
+//
+//     let feed := xml.parse(text)?
+//     for (item in feed.all("item")) { print(item.textOf("title") ?? "") }
+//
+// A name keeps its prefix, as in `atom:link`. A document type is skipped, and the entities it declares
+// are never read: they can name files of this computer or grow a small text to gigabytes.
+
+/// What stands inside an element, in the order of the text.
+public enum Node {
+    Child(element : Element)
+    Text(value : String)
+}
+
+/// An element with its attributes and what it holds.
+public record Element(
+    name : String,
+    attributes : Map[String, String] = Map(),
+    nodes : List[Node] = [],
+) {
+    /// The value of an attribute, or None.
+    public function attribute(name : String) : Option[String] = this.attributes.get(name)
+
+    /// The elements directly inside, in order.
+    public function children() : List[Element] = this.nodes.flatMap(directElement)
+
+    /// The elements with this name directly inside.
+    public function children(name : String) : List[Element] =
+        this.children().filter(element => element.name == name).toList()
+
+    /// The first element with this name directly inside, or None.
+    public function child(name : String) : Option[Element] {
+        for (node in this.nodes) {
+            if let Child(element) := node {
+                if element.name == name { return Some(element) }
+            }
+        }
+        None
+    }
+
+    /// Every element with this name at any depth, in the order of the text.
+    public function all(name : String) : List[Element] {
+        let mut found : Array[Element] = Array.empty()
+        collect(this, name, found)
+        found.toList()
+    }
+
+    /// The text inside, that of inner elements too, without the space around it.
+    public function content() : String {
+        if let [Text(value)] := this.nodes { return value.trim() }
+        let mut parts : Array[String] = Array.empty()
+        gather(this, parts)
+        parts.toList().join("").trim()
+    }
+
+    /// The text of the first element with this name directly inside, or None.
+    public function textOf(name : String) : Option[String] =
+        this.child(name).map(element => element.content())
+}
+
+function directElement(node : Node) : Option[Element] =
+    match node { Child(element) => Some(element), Text(_) => None }
+
+function collect(element : Element, name : String, mut into : Array[Element]) : void {
+    for (node in element.nodes) {
+        if let Child(inner) := node {
+            if inner.name == name { into.append(inner) }
+            collect(inner, name, into)
+        }
+    }
+}
+
+function gather(element : Element, mut into : Array[String]) : void {
+    for (node in element.nodes) {
+        match node {
+            Text(value) => { into.append(value) },
+            Child(inner) => { gather(inner, into) },
+        }
+    }
+}
+
+// How deep elements may nest. The tree is walked by calls, and a stranger's text must not exhaust the stack.
+const DEEPEST : Int = 256
+
+// An element whose end is still to come.
+class Open {
+    public final name : String
+    public final attributes : Map[String, String]
+    public var nodes : Array[Node] = Array.empty()
+    public var pieces : Array[String] = Array.empty()
+    new(name : String, attributes : Map[String, String]) {
+        this.name = name
+        this.attributes = attributes
+    }
+
+    // Comments and CDATA sections split a text into pieces, which wait here to become one node.
+    public mut function say(words : String) {
+        if words != "" { this.pieces.append(words) }
+    }
+
+    public mut function settle() {
+        if this.pieces.length() > 0 {
+            this.nodes.append(Node.Text(this.pieces.toList().join("")))
+            this.pieces.clear()
+        }
+    }
+}
+
+class XmlReader {
+    public final text : String
+    public final size : Int
+    public var at : Int = 0
+
+    new(text : String) {
+        this.text = text
+        this.size = text.byteLength()
+    }
+
+    public function peek() : Int = if this.at < this.size then this.text.byteAt(this.at) else -1
+
+    // It compares bytes, because a slice of the text could end inside a letter.
+    public function sees(word : String) : Bool {
+        if this.at + word.byteLength() > this.size { return false }
+        for (i in 0..word.byteLength()) {
+            if this.text.byteAt(this.at + i) != word.byteAt(i) { return false }
+        }
+        true
+    }
+
+    public function fail(what : String) : Error {
+        let mut line := 1
+        for (i in range(this.at.min(this.size))) {
+            if this.text.byteAt(i) == 10 { line += 1 }
+        }
+        Error(f"XML line {line}: {what}.")
+    }
+
+    public mut function skipSpace() : void {
+        while isSpace(this.peek()) { this.at += 1 }
+    }
+
+    // Goes past the next `word`.
+    public mut function skipPast(word : String, what : String) : void or Error {
+        let first := word.byteAt(0)
+        let start := this.at
+        while this.at < this.size {
+            if this.text.byteAt(this.at) == first && this.sees(word) {
+                this.at += word.byteLength()
+                return
+            }
+            this.at += 1
+        }
+        this.at = start
+        return this.fail(f"{what} is never closed")
+    }
+
+    public mut function name() : String or Error {
+        let start := this.at
+        if !startsName(this.peek()) { return this.fail("expected a name") }
+        while continuesName(this.peek()) { this.at += 1 }
+        this.text.byteSlice(start, this.at)
+    }
+
+    // The text up to `end` or, for the text of an element, up to the next `<`. Reads escapes and line ends.
+    public mut function read(end : Int) : String or Error {
+        let inside := end != LESS
+        let mut start := this.at
+        let mut parts : List[String] = []
+        while true {
+            let b := this.peek()
+            if b == end || b < 0 { break }
+            if b == AMPERSAND {
+                parts = parts + [this.text.byteSlice(start, this.at), this.escape()?]
+                start = this.at
+            } else if b == 13 || inside && (b == 10 || b == 9) {
+                // A line end is one `\n`, and a space inside an attribute.
+                parts = parts + [this.text.byteSlice(start, this.at), if inside then " " else "\n"]
+                this.at += 1
+                if b == 13 && this.peek() == 10 { this.at += 1 }
+                start = this.at
+            } else if inside && b == LESS {
+                return this.fail("write `&lt;` for a `<` inside an attribute")
+            } else if b < 32 && b != 10 && b != 9 {
+                return this.fail("XML has no control characters")
+            } else {
+                this.at += 1
+            }
+        }
+        let last := this.text.byteSlice(start, this.at)
+        if parts.isEmpty() then last else parts.join("") + last
+    }
+
+    // `&amp;`, `&#233;` or `&#xE9;`.
+    mut function escape() : String or Error {
+        let start := this.at
+        let mut stop := start + 1
+        while stop < this.size && stop < start + 40 && this.text.byteAt(stop) != SEMICOLON {
+            stop += 1
+        }
+        if stop >= this.size || this.text.byteAt(stop) != SEMICOLON {
+            return this.fail("write `&amp;` for a `&` in the text")
+        }
+        let name := this.text.byteSlice(start + 1, stop)
+        let value := match name {
+            "amp" => "&",
+            "lt" => "<",
+            "gt" => ">",
+            "quot" => "\"",
+            "apos" => "'",
+            _ => {
+                let Some(code) := character(name) otherwise {
+                    return this.fail(f"`&{name};` is no character of XML")
+                }
+                code
+            },
+        }
+        this.at = stop + 1
+        value
+    }
+
+    // The attributes of a tag, up to its `>` or `/>`.
+    public mut function attributes() : Map[String, String] or Error {
+        let mut found : Map[String, String] = Map()
+        while true {
+            let before := this.at
+            this.skipSpace()
+            if !startsName(this.peek()) { return found }
+            if before == this.at { return this.fail("expected a space before the next attribute") }
+            let name := this.name()?
+            this.skipSpace()
+            if this.peek() != EQUALS { return this.fail(f"the attribute `{name}` has no value") }
+            this.at += 1
+            this.skipSpace()
+            let quote := this.peek()
+            if quote != QUOTE && quote != APOSTROPHE {
+                return this.fail(f"the value of `{name}` needs quotes")
+            }
+            this.at += 1
+            let value := this.read(quote)?
+            if this.peek() != quote { return this.fail(f"the value of `{name}` is never closed") }
+            this.at += 1
+            if found.contains(name) { return this.fail(f"the attribute `{name}` stands twice") }
+            found = found.put(name, value)
+        }
+    }
+
+    // `<!DOCTYPE ...>`, with what it declares between brackets.
+    mut function skipType() : void or Error {
+        let mut depth := 0
+        while true {
+            let b := this.peek()
+            if b < 0 { return this.fail("the document type is never closed") }
+            if this.sees("<!--") { this.skipPast("-->", "a comment")?; continue }
+            this.at += 1
+            if b == QUOTE { this.skipPast("\"", "a text")? } else if b == APOSTROPHE {
+                this.skipPast("'", "a text")?
+            } else if b == 91 { depth += 1 } else if b == 93 { depth -= 1 } else if b == GREATER &&
+                depth <= 0 { return }
+        }
+    }
+
+    // Comments and instructions, between which the root stands. Returns whether there was one.
+    public mut function skipAside() : Bool or Error {
+        if this.sees("<!--") { this.at += 4; this.skipPast("-->", "a comment")?; return true }
+        if this.sees("<?") { this.skipPast("?>", "an instruction")?; return true }
+        false
+    }
+
+    public mut function document() : Element or Error {
+        if this.sees("\u{FEFF}") { this.at += 3 }
+        while true {
+            this.skipSpace()
+            if this.skipAside()? { continue }
+            if !this.sees("<!DOCTYPE") { break }
+            this.skipType()?
+        }
+        if this.peek() != LESS {
+            return this.fail(if this.peek() < 0 then "the text has no element" else "expected `<`")
+        }
+        if this.at + 1 >= this.size || !startsName(this.text.byteAt(this.at + 1)) {
+            return this.fail("expected an element")
+        }
+        let root := this.tree()?
+        while true {
+            this.skipSpace()
+            if this.at >= this.size { return root }
+            if !this.skipAside()? {
+                return this.fail(f"something follows the end of `{root.name}`")
+            }
+        }
+    }
+
+    // Reads an element with all it holds. The open ones wait in a list, so depth costs no calls.
+    mut function tree() : Element or Error {
+        let open : Array[Open] = Array.empty()
+        while true {
+            let mut done : Option[Element] = None
+            let b := this.peek()
+            if b != LESS {
+                if b < 0 { return this.fail(f"`<{open[open.length() - 1].name}>` is never closed") }
+                open[open.length() - 1].say(this.read(LESS)?)
+            } else if this.sees("</") {
+                this.at += 2
+                let name := this.name()?
+                this.skipSpace()
+                open[open.length() - 1].settle()
+                let Some(last) := open.pop() otherwise { return this.fail("nothing is open here") }
+                if last.name != name {
+                    return this.fail(f"expected `</{last.name}>`, found `</{name}>`")
+                }
+                if this.peek() != GREATER { return this.fail(f"expected `>` after `</{name}`") }
+                this.at += 1
+                done = Some(Element(last.name, last.attributes, last.nodes.toList()))
+            } else if this.sees("<![CDATA[") {
+                this.at += 9
+                let start := this.at
+                this.skipPast("]]>", "a CDATA section")?
+                open[open.length() - 1].say(this.text.byteSlice(start, this.at - 3))
+            } else if !this.skipAside()? {
+                this.at += 1
+                let name := this.name()?
+                let attributes := this.attributes()?
+                let empty := this.peek() == SLASH
+                if empty { this.at += 1 }
+                if this.peek() != GREATER {
+                    return this.fail(f"expected `>` at the end of `<{name}`")
+                }
+                this.at += 1
+                if empty { done = Some(Element(name, attributes)) } else if open.length() == DEEPEST {
+                    return this.fail("elements nest too deeply")
+                } else { open.append(Open(name, attributes)) }
+            }
+            if let Some(element) := done {
+                if open.length() == 0 { return element }
+                open[open.length() - 1].settle()
+                open[open.length() - 1].nodes.append(Child(element))
+            }
+        }
+    }
+}
+
+const LESS : Int = 60
+const GREATER : Int = 62
+const AMPERSAND : Int = 38
+const SEMICOLON : Int = 59
+const EQUALS : Int = 61
+const QUOTE : Int = 34
+const APOSTROPHE : Int = 39
+const SLASH : Int = 47
+
+function isSpace(b : Int) : Bool = b == 32 || b == 10 || b == 9 || b == 13
+
+function startsName(b : Int) : Bool =
+    b >= 97 && b <= 122 || b >= 65 && b <= 90 || b == 95 || b == 58 || b >= 128
+
+function continuesName(b : Int) : Bool = startsName(b) || b >= 48 && b <= 57 || b == 45 || b == 46
+
+// The character of `#233` or `#xE9`.
+function character(name : String) : Option[String] {
+    if !name.startsWith("#") { return None }
+    let base := if name.startsWith("#x") then 16 else 10
+    let start := if base == 16 then 2 else 1
+    if name.byteLength() == start { return None }
+    let mut code := 0
+    for (i in range(start, name.byteLength())) {
+        let digit := digitOf(name.byteAt(i))
+        if digit < 0 || digit >= base || code > 0x10FFFF { return None }
+        code = code * base + digit
+    }
+    if code < 32 && !isSpace(code) || code > 0x10FFFF || code >= 0xD800 && code <= 0xDFFF then None
+        else Some(code.chr())
+}
+
+function digitOf(b : Int) : Int =
+    if b >= 48 && b <= 57 then b - 48
+    else if b >= 97 && b <= 102 then b - 87 else if b >= 65 && b <= 70 then b - 55 else -1
+
+/// Reads a document and gives its root element.
+public function parse(text : String) : Element or Error {
+    let mut reader := XmlReader(text)
+    reader.document()
+}
+
+/// An element that holds a text, as in `element("loc", "https://kestrel.example")`.
+public function element(
+    name : String,
+    text : String,
+    attributes : Map[String, String] = Map(),
+) : Element = Element(name, attributes, [Node.Text(text)])
+
+/// An element that holds other elements.
+public function element(
+    name : String,
+    children : List[Element],
+    attributes : Map[String, String] = Map(),
+) : Element = Element(name, attributes, children.map(child => Node.Child(child)).toList())
+
+/// Writes an element and all it holds. Characters with a meaning in XML are escaped.
+///
+/// With `indent`, elements that hold only elements get a line each, with that many spaces for each level.
+public function write(element : Element, indent : Int = 0) : String {
+    let mut out : Array[String] = Array.empty()
+    put(element, indent, 0, out)
+    out.toList().join("")
+}
+
+function put(element : Element, indent : Int, depth : Int, mut out : Array[String]) : void {
+    out.append("<" + element.name)
+    for ((name, value) in element.attributes) { out.append(f" {name}=\"{escaped(value, true)}\"") }
+    if element.nodes.isEmpty() { out.append("/>"); return }
+    out.append(">")
+    // Space between words is text, so only elements among elements move to lines of their own.
+    let apart :=
+        indent > 0 &&
+            element.nodes.all(
+                node => match node { Child(_) => true, Text(value) => value.trim().isEmpty() },
+            ) &&
+            !element.children().isEmpty()
+    for (node in element.nodes) {
+        match node {
+            Text(value) => {
+                if !apart { out.append(escaped(value, false)) }
+            },
+            Child(inner) => {
+                if apart { out.append("\n" + " " * (indent * (depth + 1))) }
+                put(inner, indent, depth + 1, out)
+            },
+        }
+    }
+    if apart { out.append("\n" + " " * (indent * depth)) }
+    out.append(f"</{element.name}>")
+}
+
+// A line end inside an attribute, and a carriage return anywhere, would be read back as something else.
+function escaped(text : String, inside : Bool) : String {
+    let mut parts : List[String] = []
+    let mut start := 0
+    for (i in range(text.byteLength())) {
+        let b := text.byteAt(i)
+        if b > GREATER { continue }
+        let written := match b {
+            38 => "&amp;",
+            60 => "&lt;",
+            62 => "&gt;",
+            13 => "&#13;",
+            34 => if inside then "&quot;" else "",
+            10 => if inside then "&#10;" else "",
+            9 => if inside then "&#9;" else "",
+            _ => if b < 32 then "\u{FFFD}" else "",
+        }
+        if written != "" {
+            parts = parts + [text.byteSlice(start, i), written]
+            start = i + 1
+        }
+    }
+    if parts.isEmpty() then text else parts.join("") + text.byteSlice(start, text.byteLength())
+}
