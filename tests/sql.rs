@@ -202,6 +202,7 @@ fn mysql_runs_the_shared_program() {
 #[test]
 fn mysql_keeps_each_kind_of_value() {
     let source = r#"
+import std.datetime
 import std.sql
 
 function start() : void or Error with Effects {
@@ -226,6 +227,15 @@ function start() : void or Error with Effects {
     }
     print(db.query("SELECT 1 AS a; SELECT 2 AS b")?[0].int("b")?)
     db.execute("DROP TABLE kinds")?
+    // A DateTime of the program goes into a DATETIME column, and a text that looks like one stays.
+    db.execute("DROP TABLE IF EXISTS moments; CREATE TABLE moments (at DATETIME, later DATETIME, note VARCHAR(40))")?
+    let at := DateTime(2026, 12, 26, 9, 30, 5)
+    let none : Option[DateTime] = None
+    db.execute("INSERT INTO moments VALUES (?, ?, ?)", (at, Some(at), "2026-12-26T09:30:05Z"))?
+    db.execute("INSERT INTO moments VALUES (?, ?, ?)", (at, none, "x"))?
+    let moments : List[(DateTime, Option[DateTime], String)] := sql.decode(db.query("SELECT * FROM moments WHERE at = ? ORDER BY note", at)?)?
+    print(moments == [(at, Some(at), "2026-12-26T09:30:05Z"), (at, none, "x")])
+    db.execute("DROP TABLE moments")?
     // A transaction left open by hand must not reach the next caller.
     let one := sql.connect("ADDRESS", connections = 1)?
     one.execute("DROP TABLE IF EXISTS left_open; CREATE TABLE left_open (id INT)")?
@@ -244,7 +254,7 @@ start()?
             "00ff5c 0.1 true 12.50 2026-11-15 09:30:00\n257 L [1, 2] true 18446744073709551615\n";
         assert_eq!(
             stdout(&source.replace("ADDRESS", &address)),
-            format!("1\n{row}{row}1 1\ntrue\nrefused\nrefused\n2\n1\n1\n")
+            format!("1\n{row}{row}1 1\ntrue\nrefused\nrefused\n2\ntrue\n1\n1\n")
         );
     }
 }

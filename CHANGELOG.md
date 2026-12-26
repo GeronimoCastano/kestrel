@@ -6,6 +6,8 @@ bumps the minor number.
 
 ## Unreleased
 
+- A field whose type needs an import, such as `taken : DateTime`, gets an error that names the import. It asked for a type
+  parameter.
 - The editor fixes more mistakes with one click: a missing `mut` or `with Effects`, a misspelled member, `"a" + n`
   without `.text()`, a body that needs braces, `for x in xs` without parentheses, `=` for `:=`, and words of other
   languages such as `and`, `elif`, `def`, `var`, `null` and `new`.

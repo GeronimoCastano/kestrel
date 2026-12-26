@@ -163,6 +163,7 @@ package record Column(
     kind : String,
     optional : Bool,
     required : Bool,
+    moment : Bool = false,
 )
 
 // The cells of a row by name for a record, and by position for a tuple.
@@ -189,9 +190,11 @@ package function column(name : String, schema : Json, required : Bool) : Column 
     // An Option is any of two forms, its item and null.
     let forms := items(member(schema, "anyOf"))
     let optional := forms.length() == 2 && typeOf(forms[1]) == "null"
-    let kind := typeOf(if optional then forms[0] else schema)
+    let form := if optional then forms[0] else schema
+    let kind := typeOf(form)
     let simple := ["integer", "number", "boolean", "string"].contains(kind)
-    return Column(name, name, if simple then kind else "json", optional, required)
+    let moment := member(form, "format") == JString("date-time")
+    return Column(name, name, if simple then kind else "json", optional, required, moment)
 }
 
 // The shape of a row from the JSON Schema of its type, or None for a type that is neither a

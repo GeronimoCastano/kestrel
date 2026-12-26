@@ -109,8 +109,11 @@ public record Row(columns : List[String], cells : List[Option[String]], start : 
     }
 }
 
-// The value for one `?`. A List or a record inside goes as JSON text.
-function sqlValue(value : Json, column : Column) : SqlValue or Error = match value {
+// The value for one `?`. A List or a record inside goes as JSON text. MySQL refuses the T and the Z
+// of a DateTime.
+function sqlValue(value : Json, column : Column, mysql : Bool) : SqlValue or Error = match value {
+    JString(text) if mysql && column.moment =>
+        SqlValue.Text(text.replace("T", " ").replace("Z", "")),
     JNull => Null,
     JBool(flag) => Boolean(flag),
     JNumber(x) => if column.kind == "integer" then Integer(x.toInt()) else Real(x),
@@ -124,7 +127,7 @@ function sqlValue(value : Json, column : Column) : SqlValue or Error = match val
 }
 
 // What the `?`s of a statement get from a value of the program.
-function sqlValues[T : json.Codable](values : T) : List[SqlValue] or Error {
+function sqlValues[T : json.Codable](values : T, mysql : Bool) : List[SqlValue] or Error {
     let described : JsonSchema[T] := json.schema()
     let schema := json.parse(described.text)?
     let whole := json.value(values)
@@ -135,13 +138,16 @@ function sqlValues[T : json.Codable](values : T) : List[SqlValue] or Error {
                 JArray(items) => items,
                 _ => [],
             }
-        return [sqlValue(value, column)? for (value, column) in parts.zip(shape.columns)]
+        return [sqlValue(value, column, mysql)? for (value, column) in parts.zip(shape.columns)]
     }
     if typeOf(schema) == "array" {
         let item := column("", member(schema, "items"), true)
-        return match whole { JArray(items) => [sqlValue(value, item)? for value in items], _ => [] }
+        return match whole {
+            JArray(items) => [sqlValue(value, item, mysql)? for value in items],
+            _ => [],
+        }
     }
-    return [sqlValue(whole, column("", schema, true))?]
+    return [sqlValue(whole, column("", schema, true), mysql)?]
 }
 
 // What a cell holds, where None is NULL.
@@ -246,11 +252,11 @@ public record Database(id : Int, ticket : Int, postgres : Bool, mysql : Bool = f
     // fields, or one value.
     public function execute[T : json.Codable](sql : String, values : T) : Int or
             Error with Effects =
-        this.execute(sql, sqlValues(values)?)
+        this.execute(sql, sqlValues(values, this.mysql)?)
 
     public function query[T : json.Codable](sql : String, values : T) : List[Row] or
             Error with Effects =
-        this.query(sql, sqlValues(values)?)
+        this.query(sql, sqlValues(values, this.mysql)?)
 
     // Runs a statement and returns its rows.
     public function query(sql : String, values : List[SqlValue] = []) : List[Row] or

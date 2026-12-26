@@ -1185,6 +1185,13 @@ fn generic_classes_enforce_bounds_and_keep_them_in_methods() {
         "class Holder { final value : T }",
         "E_UNBOUND_TYPE_PARAMETER",
     );
+    // A longer name is a type whose import is missing.
+    for source in [
+        "record Photo(taken : Option[DateTime])",
+        "class Photo { final taken : DateTime\nnew(taken : DateTime) { this.taken = taken } }",
+    ] {
+        refuses(source, "E_UNKNOWN_TYPE");
+    }
 }
 
 #[test]

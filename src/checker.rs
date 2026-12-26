@@ -5764,12 +5764,7 @@ impl<'a> Checker<'a> {
             if let Type::Parameter(parameter) = part
                 && !definition.parameters.contains(parameter)
             {
-                self.error(
-                    node,
-                    "E_UNBOUND_TYPE_PARAMETER",
-                    format!("Field `{name}` uses undeclared type parameter `{parameter}`."),
-                    "Declare the parameter in the class header.",
-                );
+                self.undeclared_parameter(node, annotation, &name, parameter);
             }
             None
         });
@@ -6097,10 +6092,14 @@ impl<'a> Checker<'a> {
                         {
                             definition.initialized_fields.insert(name.clone());
                         }
+                        let written = ty;
                         let ty = self.annotation(ty, true);
                         ty.map(&mut |part| {
                             if let Type::Parameter(parameter) = part
-                                && !definition.parameters.contains(parameter) { self.error(member, "E_UNBOUND_TYPE_PARAMETER", format!("Field `{name}` uses undeclared type parameter `{parameter}`."), "Declare the parameter in the class header."); }
+                                && !definition.parameters.contains(parameter)
+                            {
+                                self.undeclared_parameter(member, written, &name, parameter);
+                            }
                             None
                         });
                         if definition.fields.insert(name.clone(), ty).is_some() {
@@ -10714,6 +10713,24 @@ impl Checker<'_> {
         let fixes = modules.iter().take(4);
         let fixes = fixes.map(|module| crate::actions::import_fix(self.source, &line(module)));
         Some((hint, fixes.collect()))
+    }
+
+    /// A field's type names a parameter that the header lacks. A longer name such as `DateTime`
+    /// means a type that is missing.
+    fn undeclared_parameter(&mut self, field: &Node, written: &Node, name: &str, parameter: &str) {
+        let source = self.source;
+        let place = written
+            .descendants()
+            .find(|part| &source.text[part.span.range()] == parameter);
+        match place {
+            Some(place) if parameter.len() > 2 => self.unknown_type(place, parameter),
+            _ => self.error(
+                field,
+                "E_UNBOUND_TYPE_PARAMETER",
+                format!("Field `{name}` uses undeclared type parameter `{parameter}`."),
+                "Declare the parameter in the class header.",
+            ),
+        }
     }
 
     /// Reports a type that nothing declares, with what the reader most likely meant.
@@ -15395,7 +15412,16 @@ impl Checker<'_> {
                         // `print(xs.map(f))`: the value is the call's only argument.
                         let otherwise = if matches!(requirement, Type::Named(name, _) if name == "std.json.Codable")
                         {
-                            "Codable types have a JSON form: Int, Nat, double, Bool, String, Option, List, Set, a Map with String keys, tuples, records and enums of these."
+                            let mut bytes = false;
+                            ty.map(&mut |part| {
+                                bytes |= *part == Type::named("Bytes");
+                                None
+                            });
+                            if bytes {
+                                "Bytes have no JSON form. A statement of `std.sql` takes them as `[SqlValue.Text(name), Blob(bytes)]`, and JSON as text, with `encoding.base64Encode(bytes)`."
+                            } else {
+                                "Codable types have a JSON form: Int, Nat, double, Bool, String, Option, List, Set, a Map with String keys, tuples, records and enums of these."
+                            }
                         } else {
                             "Use a type that declares and implements the required trait."
                         };
