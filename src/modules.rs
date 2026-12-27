@@ -1379,6 +1379,7 @@ impl Loader {
         let session = self.session.as_ref().is_some_and(|(root, _)| root == path);
         let package = self.package_folder(path);
         let mut environment = Environment::default();
+        let mut selected_types = BTreeSet::new();
         let mut diagnostics = vec![];
         let mut after_imports = false;
         environment.boundary = parsed
@@ -1585,18 +1586,20 @@ impl Loader {
                             "Give imported declarations distinct names.",
                         ));
                     }
-                    if let Some(ty) = ty
-                        && environment
-                            .names
-                            .insert(selected_name.into(), ty.clone())
-                            .is_some()
-                    {
-                        diagnostics.push(diag(
-                            selected,
-                            "E_DUPLICATE_IMPORT",
-                            &format!("Type `{selected_name}` is imported more than once."),
-                            "Import this type once.",
-                        ));
+                    if let Some(ty) = ty {
+                        // `import shapes` brings the type in too, so naming it in a second import is
+                        // no repetition, whichever import comes first.
+                        let known = environment.names.insert(selected_name.into(), ty.clone());
+                        if !selected_types.insert(selected_name.to_owned())
+                            || known.is_some_and(|known| known != *ty)
+                        {
+                            diagnostics.push(diag(
+                                selected,
+                                "E_DUPLICATE_IMPORT",
+                                &format!("Type `{selected_name}` is imported more than once."),
+                                "Import this type once.",
+                            ));
+                        }
                     }
                     bind_own_theorems(&imported, original_name, selected_name, &mut environment);
                     bind_own_methods(
@@ -2700,6 +2703,21 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                         int(),
                     ],
                     fallible(Type::Tuple(vec![int(), string(), string()])),
+                ),
+            );
+            // A reply that the program reads while it arrives.
+            add(
+                "uploadBytes",
+                effectful(
+                    vec![
+                        string(),
+                        string(),
+                        Type::named("Bytes"),
+                        string(),
+                        int(),
+                        int(),
+                    ],
+                    fallible(Type::Tuple(vec![int(), Type::named("Bytes"), string()])),
                 ),
             );
             // A reply that the program reads while it arrives.

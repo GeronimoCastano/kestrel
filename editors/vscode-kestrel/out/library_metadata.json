@@ -16218,6 +16218,21 @@
       "documentation": ""
     },
     {
+      "name": "requestBytes",
+      "signature": "std.http.requestBytes(method : String, url : String, body : Bytes, headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 67108864) : BytesResponse or Error with Effects",
+      "parameters": [
+        "method : String",
+        "url : String",
+        "body : Bytes",
+        "headers : Map[String, String] = Map()",
+        "timeoutMs : Int = 30000",
+        "maxBytes : Int = 67108864"
+      ],
+      "module": "std.http",
+      "gated": true,
+      "documentation": ""
+    },
+    {
       "name": "post",
       "signature": "std.http.post(url : String, body : String, contentType : String = \"application/json\", headers : Map[String, String] = Map(), timeoutMs : Int = 30000, maxBytes : Int = 67108864) : Response or Error with Effects",
       "parameters": [
@@ -19755,6 +19770,7 @@
         "header",
         "post",
         "request",
+        "requestBytes",
         "serve",
         "stream"
       ]

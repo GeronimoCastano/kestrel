@@ -225,6 +225,24 @@ public function getBytes(
     return BytesResponse(status, data, lines)
 }
 
+// A request with a body of any data whose reply can be any data too, as the protocol of
+// printers needs. `method` and `body` are the ones of `request`.
+public function requestBytes(
+    method : String,
+    url : String,
+    body : Bytes,
+    headers : Map[String, String] = Map(),
+    timeoutMs : Int = 30000,
+    maxBytes : Int = 67108864,
+) : BytesResponse or Error with Effects {
+    checkMethod(method)?
+    checkUrl(url)?
+    checkLimits(timeoutMs, maxBytes)?
+    let block := headerBlock(headers)?
+    let (status, data, lines) := rt.uploadBytes(method, url, body, block, timeoutMs, maxBytes)?
+    return BytesResponse(status, data, lines)
+}
+
 // A POST request with `body` and the Content-Type `contentType`. An empty
 // contentType sends no Content-Type header.
 public function post(

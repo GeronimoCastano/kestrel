@@ -70,6 +70,16 @@ if picture.status == 200 {
 }
 ```
 
+### `requestBytes(method, url, body, headers, timeoutMs, maxBytes)`
+
+Sends `Bytes` with any method and returns `BytesResponse or Error`, for a server that
+answers with data. A printer speaks this way:
+
+```kestrel
+let reply := http.requestBytes("POST", "http://printer.local:631/ipp/print", question,
+    headers = Map("Content-Type" => "application/ipp"))?
+```
+
 ### `post(url, body, contentType, headers, timeoutMs, maxBytes)`
 
 Sends a POST request. The body goes out as UTF-8 text, and `contentType` becomes

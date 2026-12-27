@@ -932,6 +932,41 @@ fn whole_module_imports_bind_their_types_unqualified() {
 }
 
 #[test]
+fn a_module_and_its_type_can_be_imported_in_any_order() {
+    let check = |imports: &str| {
+        Project::new(&[
+            (
+                "a.kes",
+                "public record P(x : Int)\npublic function f() : Int = 1",
+            ),
+            ("b.kes", "public record P(y : Int)"),
+            (
+                "main.kes",
+                &format!("{imports}\nlet p : P = P(1)\nprint(p)"),
+            ),
+        ])
+        .check("main.kes")
+    };
+    for imports in [
+        "import a\nimport a.{P}\nprint(a.f())",
+        "import a.{P}\nimport a\nprint(a.f())",
+        "import a as x\nimport a.{P}\nprint(x.f())",
+    ] {
+        let result = check(imports);
+        assert!(result.is_ok(), "{imports}\n{}", result.render_diagnostics());
+    }
+    for (imports, code) in [
+        ("import a.{P}\nimport a.{P}", "E_DUPLICATE_IMPORT"),
+        ("import a\nimport a.{P}\nimport a.{P}", "E_DUPLICATE_IMPORT"),
+        ("import a.{P}\nimport b.{P}", "E_DUPLICATE_IMPORT"),
+        ("import b\nimport a.{P}", "E_DUPLICATE_IMPORT"),
+    ] {
+        let text = check(imports).render_diagnostics();
+        assert!(text.contains(code), "{imports}\n{text}");
+    }
+}
+
+#[test]
 fn module_namespaces_are_not_values_and_functions_stay_qualified() {
     for (source, code) in [
         ("import std.math as m\nm", "E_NAMESPACE_VALUE"),

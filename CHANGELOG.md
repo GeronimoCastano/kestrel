@@ -6,6 +6,11 @@ bumps the minor number.
 
 ## Unreleased
 
+- `http.requestBytes("POST", url, data)?` sends `Bytes` and reads a reply that is not text. `http.getBytes` did this for GET
+  alone.
+- `fs.resource` finds the package's files in `kestrel test`, as it does in `kestrel run`.
+- `import shapes` and `import shapes.{Circle}` work together in either order. The second order was refused, and `kestrel fmt`
+  sorts imports into it.
 - macOS loads the libraries of `std.sql`, `std.redis`, `std.crypto`, `std.http` and `std.image` from Homebrew, `/usr/local/lib`
   and the system. It also looked in the folder you ran the program from, where a stranger's file could wait. On Windows,
   `process.run` with a list and these libraries skip that folder too.

@@ -929,7 +929,7 @@ pub fn run_with(
             case.failure = Some(failure.clone());
         }
     }
-    let outcomes = run_all(&cases, options.jobs, options.timeout);
+    let outcomes = run_all(&package, &cases, options.jobs, options.timeout);
     let failed = outcomes.iter().filter(|o| !o.passed).count();
     let write = |out: &mut dyn Write, text: String| {
         out.write_all(text.as_bytes())
@@ -1179,7 +1179,7 @@ fn build_all(builds: Vec<Build>, jobs: usize) -> Vec<(std::ops::Range<usize>, St
 }
 
 /// Each test is its own process, so a failure or a stop ends only that test.
-fn run_all(cases: &[Case], jobs: usize, timeout: Option<Duration>) -> Vec<Outcome> {
+fn run_all(package: &Path, cases: &[Case], jobs: usize, timeout: Option<Duration>) -> Vec<Outcome> {
     let next = Mutex::new(0usize);
     let outcomes = Mutex::new((0..cases.len()).map(|_| None).collect::<Vec<_>>());
     thread::scope(|scope| {
@@ -1206,19 +1206,21 @@ fn run_all(cases: &[Case], jobs: usize, timeout: Option<Duration>) -> Vec<Outcom
                                 passed: false,
                                 output: failure.clone(),
                             },
-                            (None, Some(binary)) => match execute(binary, case.index, timeout) {
-                                Ok(outcome) => outcome,
-                                Err(error) => Outcome {
-                                    passed: false,
-                                    output: format!(
-                                        "{}\n",
-                                        crate::native::launch_failure(
-                                            "Cannot run the test program",
-                                            &error
-                                        )
-                                    ),
-                                },
-                            },
+                            (None, Some(binary)) => {
+                                match execute(package, binary, case.index, timeout) {
+                                    Ok(outcome) => outcome,
+                                    Err(error) => Outcome {
+                                        passed: false,
+                                        output: format!(
+                                            "{}\n",
+                                            crate::native::launch_failure(
+                                                "Cannot run the test program",
+                                                &error
+                                            )
+                                        ),
+                                    },
+                                }
+                            }
                             (None, None) => Outcome {
                                 passed: false,
                                 output: "The test was not built.\n".into(),
@@ -1295,7 +1297,12 @@ fn wait_until(child: &mut Child, timeout: Duration) -> std::io::Result<(ExitStat
     }
 }
 
-fn execute(binary: &Path, index: usize, timeout: Option<Duration>) -> std::io::Result<Outcome> {
+fn execute(
+    package: &Path,
+    binary: &Path,
+    index: usize,
+    timeout: Option<Duration>,
+) -> std::io::Result<Outcome> {
     // Output goes to files, not pipes. A verbose test cannot block on a full pipe
     // while the runner polls its deadline, and a child the test leaves behind cannot
     // hold the runner open by keeping a pipe open. The files share the build's
@@ -1309,6 +1316,8 @@ fn execute(binary: &Path, index: usize, timeout: Option<Duration>) -> std::io::R
     command
         .arg(index.to_string())
         .env("KESTREL_TEST_FOLDER", &folder)
+        // fs.resource finds the package's files, as it does in `kestrel run`.
+        .env("KESTREL_RESOURCE_ROOT", package)
         .stdin(Stdio::null())
         .stdout(Stdio::from(fs::File::create(&stdout)?))
         .stderr(Stdio::from(fs::File::create(&stderr)?))
@@ -2188,7 +2197,7 @@ pub mod bench {
             }
         }
         // A benchmark measures its own process, so it runs alone.
-        let outcomes = run_all(&cases, 1, None);
+        let outcomes = run_all(&package, &cases, 1, None);
         let mut failures = String::new();
         let mut results = vec![];
         for ((case, spec), outcome) in cases.iter().zip(&specs).zip(&outcomes) {
