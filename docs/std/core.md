@@ -45,7 +45,7 @@ file. `import std.core` only makes the names explicit.
 | `find(pred)`, `findIndex(pred)` | The first match, as `Option`. |
 | `count(pred)` | How many values match. |
 | `partition(pred)` | Two lists: matches and the rest. |
-| `flatMap(f)` | Map, then flatten one level: `f` returns a List, or an `Option` whose `None` is left out. |
+| `flatMap(f)`, or `xs ≫ f` | Map, then flatten one level: `f` returns a List, or an `Option` whose `None` is left out. |
 | `distinct()` | Remove duplicates, keeping the first occurrence. |
 | `chunks(n)`, `windows(n)` | Groups of `n`, without or with overlap. |
 | `groupBy(key)` | A `Map` from key to the values with that key. |
@@ -106,7 +106,8 @@ print(t.toList())    // [1.0, 2.0, 3.0, 4.0]
 
 | Method | Meaning |
 |---|---|
-| `map(f)`, `flatMap(f)` | Transform the value, if there is one. |
+| `map(f)` | Transform the value, if there is one. |
+| `flatMap(f)`, or `o ≫ f` | What `f` returns for the value, where `f` returns an Option too. |
 | `filter(pred)` | Keep the value only when the predicate holds. |
 | `unwrapOr(fallback)` | The value, or a fallback. |
 | `unwrapOrElse(f)` | The value, or the result of calling `f`. |

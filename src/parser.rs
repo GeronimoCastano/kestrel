@@ -2112,14 +2112,20 @@ impl<'a> Parser<'a> {
         self.nested(|p| p.expr_inner(min_bp, records))
     }
 
-    /// Whether the next line that is not empty starts with `.`, and so belongs to this
+    /// Whether `word` is the operator that calls `flatMap`. A file's own declaration wins.
+    fn binds(&self, word: &str) -> bool {
+        matches!(word, "≫" | "\\bind") && !self.custom_operators.contains_key(word)
+    }
+
+    /// Whether the next line that is not empty starts with `.` or `≫`, and so belongs to this
     /// expression. Moves to it then.
     fn chain_goes_on(&mut self) -> bool {
         let mut next = self.pos;
         while self.tokens[next].kind == TokenKind::Newline {
             next += 1;
         }
-        let goes_on = matches!(&self.text[self.tokens[next].span.range()], "." | "?.");
+        let word = &self.text[self.tokens[next].span.range()];
+        let goes_on = matches!(word, "." | "?.") || self.binds(word);
         if goes_on {
             self.pos = next;
         }
@@ -2279,6 +2285,18 @@ impl<'a> Parser<'a> {
                 let right = Node::new(K::Argument, rhs.span, vec![rhs]);
                 lhs = self.node(K::Call, start, vec![callee, left, right]);
                 let _ = op_span;
+                continue;
+            }
+            // `m ≫ f` is the call `m.flatMap(f)`. It binds as loosely as `|>`.
+            if self.binds(self.word()) {
+                if min_bp > 1 {
+                    break;
+                }
+                let name = Node::leaf(K::Name, self.bump().span);
+                let next = self.expr(2, records)?;
+                let callee = Node::new(K::Member, Span::new(start, name.span.end), vec![lhs, name]);
+                let next = Node::new(K::Argument, next.span, vec![next]);
+                lhs = self.node(K::Call, start, vec![callee, next]);
                 continue;
             }
             let Some((left_bp, right_bp)) = infix(self.word(), self.claims()) else {

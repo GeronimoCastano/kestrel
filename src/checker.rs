@@ -16686,6 +16686,15 @@ impl Checker<'_> {
                 let fixes = crate::actions::meant_fix(&node.children[1], hint);
                 (hint.to_owned(), fixes)
             };
+            let hint = if general && self.source.is_bind(node.children[1].span) {
+                if hint.starts_with("Check the member name") {
+                    "`≫` calls the method `flatMap` of the value on its left. An Option and a List have one, and your own type can declare it.".into()
+                } else {
+                    hint
+                }
+            } else {
+                hint
+            };
             self.error_with_fixes(
                 node,
                 "E_UNKNOWN_MEMBER",

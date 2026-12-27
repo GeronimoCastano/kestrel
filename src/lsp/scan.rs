@@ -231,6 +231,7 @@ fn rename(
     let mut names: BTreeMap<String, Vec<Occurrence>> = BTreeMap::new();
     let mut unparsed = None;
     let mut taken = None;
+    let mut bound = false;
     let declared_in = targets.first().map(|target| target.file.clone());
     each_file(checks, job, |file| {
         let snapshot = &file.snapshot;
@@ -248,6 +249,7 @@ fn rename(
         let occurrences = snapshot.occurrences();
         for occurrence in &occurrences {
             if targets.contains(&occurrence.target) {
+                bound |= snapshot.module.parsed.source.is_bind(occurrence.span);
                 edits
                     .entry(snapshot.path.clone())
                     .or_default()
@@ -268,6 +270,12 @@ fn rename(
         return Err((
             LSP_INVALID_PARAMS,
             format!("`{name}` is already declared in {path}. Choose another name."),
+        ));
+    }
+    if bound {
+        return Err((
+            LSP_INVALID_PARAMS,
+            "`≫` calls `flatMap` by its name, so this method has to keep it. Write its uses with `≫` as calls first.".into(),
         ));
     }
     for found in edits.values_mut() {

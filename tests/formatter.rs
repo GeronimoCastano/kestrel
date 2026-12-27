@@ -286,3 +286,14 @@ fn a_fallback_that_leaves_may_stand_on_its_own_line() {
     assert!(once.contains("??\n"), "{once}");
     assert_eq!(kestrel::formatter::format_text(&once).unwrap(), once);
 }
+
+#[test]
+fn a_wide_chain_gives_each_step_its_own_line() {
+    let wide = "let total := Some(firstNumber) ≫ first => step(first) ≫ second => step(second) \
+                ≫ third => Some(first + second + third)\nlet short := Some(1)\n    ≫ step\n";
+    let shown = "let total :=\n    Some(firstNumber)\n    ≫ first => step(first)\n    \
+                 ≫ second => step(second)\n    ≫ third => Some(first + second + third)\n\
+                 let short := Some(1) ≫ step\n";
+    assert_eq!(format_text(wide).unwrap(), shown);
+    assert_eq!(format_text(shown).unwrap(), shown);
+}

@@ -594,7 +594,7 @@ fn continues(current: &[Element], next: Option<&Element>) -> bool {
         },
         Some(Element::Newline) | None => "",
     };
-    if matches!(next, "then" | "else" | "otherwise") {
+    if matches!(next, "then" | "else" | "otherwise" | "≫" | "\\bind") {
         return true;
     }
     matches!(
@@ -607,6 +607,8 @@ fn continues(current: &[Element], next: Option<&Element>) -> bool {
             | "->"
             | "→"
             | "|>"
+            | "≫"
+            | "\\bind"
             | "??"
             | "+"
             | "-"
@@ -1191,6 +1193,11 @@ fn elements_doc_inner(elements: &[Element], allow_force: bool) -> Doc {
                     current.push(Doc::Break(0));
                     after_break = true;
                 }
+                // Each step of a chain starts its own line, as `≫ step`.
+                if matches!(atom.text.as_str(), "≫" | "\\bind") && !current.is_empty() {
+                    current.push(Doc::Break(STEP));
+                    after_break = true;
+                }
                 let space = !after_break
                     && !atom.slice_colon
                     && needs_space(
@@ -1386,10 +1393,33 @@ fn flush_segment(parts: &mut Vec<Doc>, current: &mut Vec<Doc>) {
     parts.push(Doc::Group(Box::new(assemble_segment(content))));
 }
 
+/// The break before a step of a chain, as in `half(20) ≫ half`.
+const STEP: u8 = u8::MAX;
+
 /// Splits a segment at its loosest operator first, then fills lines greedily.
 /// Higher-precedence operators only break when their own operand still does
 /// not fit, so `n >= 0 && ...` breaks at `&&`, not after `>=`.
-fn assemble_segment(parts: Vec<Doc>) -> Doc {
+fn assemble_segment(mut parts: Vec<Doc>) -> Doc {
+    // A chain that is too wide gives each step its own line.
+    if let Some(first) = parts
+        .iter()
+        .position(|part| matches!(part, Doc::Break(STEP)))
+    {
+        let steps = parts.split_off(first);
+        let mut lines = vec![];
+        if let Some(name) = parts.iter().position(|part| matches!(part, Doc::Break(0))) {
+            let value = parts.split_off(name + 1);
+            parts.pop();
+            lines.push(Doc::Line);
+            lines.push(Doc::Group(Box::new(assemble_segment(value))));
+        }
+        for step in steps.split(|part| matches!(part, Doc::Break(STEP))).skip(1) {
+            lines.push(Doc::Line);
+            lines.push(Doc::Group(Box::new(assemble_segment(step.to_vec()))));
+        }
+        parts.push(Doc::Nest(4, Box::new(Doc::Concat(lines))));
+        return Doc::Concat(parts);
+    }
     let Some(lowest) = parts
         .iter()
         .filter_map(|part| match part {

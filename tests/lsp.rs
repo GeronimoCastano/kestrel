@@ -3315,3 +3315,11 @@ fn a_function_with_versions_says_what_it_gives() {
     assert!(format.contains("(t : DateTime) -> String"), "{format}");
     assert_eq!(client.finish(), 0);
 }
+
+#[test]
+fn a_method_that_bind_calls_keeps_its_name() {
+    let text = "record Held(value : Int) {\n    public function flatMap(next : (Int) -> Held) : Held = next(this.value)\n}\n\
+                let b := Held(1) ≫ n => Held(n)\nprint(b.value)\n";
+    let refused = renamed(text, "flatMap", "after").unwrap_err();
+    assert!(refused.contains("`≫` calls `flatMap`"), "{refused}");
+}

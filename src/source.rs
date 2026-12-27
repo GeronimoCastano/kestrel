@@ -127,7 +127,16 @@ impl SourceFile {
         }
     }
 
+    /// Whether a span holds the operator that calls `flatMap`.
+    pub fn is_bind(&self, span: Span) -> bool {
+        matches!(&self.text[span.range()], "≫" | "\\bind")
+    }
+
+    /// The text of a span. The operator `≫` reads as the method that it calls.
     pub fn slice(&self, span: Span) -> &str {
+        if self.is_bind(span) {
+            return "flatMap";
+        }
         &self.text[span.range()]
     }
 

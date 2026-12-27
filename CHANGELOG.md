@@ -6,6 +6,10 @@ bumps the minor number.
 
 ## Unreleased
 
+- New operator `≫`, or `\bind`, for steps that each return an Option, a List or a type of your own: `Some(12) ≫ half ≫ half`.
+  `m ≫ f` calls `m.flatMap(f)`, so your type needs that method and nothing else. In `a => half(a) ≫ b => Some(a + b)` a
+  later step uses an earlier value. The formatter gives each step of a long chain its own line.
+- The editor shows the type of `xs.map(half)` and other calls that take a function by its name.
 - macOS loads the libraries of `std.sql`, `std.redis`, `std.crypto`, `std.http` and `std.image` from Homebrew, `/usr/local/lib`
   and the system. It also looked in the folder you ran the program from, where a stranger's file could wait. On Windows,
   `process.run` with a list and these libraries skip that folder too.

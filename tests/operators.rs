@@ -112,3 +112,66 @@ fn a_builtin_operator_cannot_be_redeclared() {
         result.diagnostics
     );
 }
+
+/// What a program prints.
+fn printed(source: &str) -> String {
+    let project = kestrel::modules::check_text("operators.kes", ".", source.to_owned()).unwrap();
+    assert!(project.is_ok(), "{}", project.render_diagnostics());
+    let program = kestrel::core::lower(&project).unwrap();
+    let folder = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let built = folder.path().join("program");
+    kestrel::native::build(&program, &built).unwrap();
+    let output = std::process::Command::new(built).output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().replace('\r', "")
+}
+
+const LOGGED: &str = "record Logged[T](value : T, log : List[String]) {
+    public function flatMap[U : Copy](next : (T) -> Logged[U]) : Logged[U] {
+        let after := next(this.value)
+        Logged(after.value, this.log + after.log)
+    }
+}
+function half(n : Int) : Logged[Int] = Logged(n / 2, [f\"halved {n}\"])
+function add(m : Int) : (Int) -> Logged[Int] = move n => Logged(n + m, [f\"added {m}\"])
+";
+
+#[test]
+fn bind_chains_steps_of_any_type_with_flat_map() {
+    let source = format!(
+        "{LOGGED}
+let r := half(20) ≫ add(3)
+    ≫ half
+print(r.value, r.log)
+let sum := half(20) ≫ a => half(a) \\bind b => add(a)(b)
+print(sum.value, sum.log)
+print(Some(12) ≫ n => if n > 20 then Some(n) else None)
+print([1, 2] ≫ n => [n, n * 10])
+print([1, 2, 3].map(n => n + 1) ≫ n => if n > 2 then Some(n) else None)
+"
+    );
+    assert_eq!(
+        printed(&source),
+        "6 [halved 20, added 3, halved 13]\n15 [halved 20, halved 10, added 10]\nNone\n\
+         [1, 10, 2, 20]\n[3, 4]\n"
+    );
+}
+
+#[test]
+fn a_file_keeps_its_own_bind() {
+    assert_eq!(
+        printed(
+            "infixl 1 \"≫\" = join\nfunction join(a : Int, b : Int) : Int = a * 10 + b\nprint(1 ≫ 2 ≫ 3)\n"
+        ),
+        "123\n"
+    );
+}
+
+#[test]
+fn bind_names_the_method_that_a_type_lacks() {
+    let project =
+        kestrel::modules::check_text("operators.kes", ".", "print(5 ≫ n => [n])\n".to_owned())
+            .unwrap();
+    let shown = project.render_diagnostics();
+    assert!(shown.contains("`≫` calls the method `flatMap`"), "{shown}");
+}

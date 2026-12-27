@@ -124,7 +124,8 @@ const SYMBOLS = {
   notin: '∉',
   ge: '≥',
   le: '≤',
-  ne: '≠'
+  ne: '≠',
+  bind: '≫'
 };
 
 function expandSymbols(text) {

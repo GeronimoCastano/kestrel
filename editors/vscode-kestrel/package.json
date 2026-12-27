@@ -143,7 +143,7 @@
         "kestrel.expandSymbols": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Expand `\\in`, `\\mem`, `\\subseteq`, `\\cup`, `\\cap`, `\\compl`, `\\forall`, `\\exists`, `\\to`, `\\larr`, `\\leftarrow`, `\\ot`, `\\iff`, `\\land`, `\\lor`, `\\not`, `\\neg`, `\\notin`, `\\ge`, `\\le` and `\\ne` into their symbols when you type a space. The parser also accepts these spellings directly."
+          "markdownDescription": "Expand `\\in`, `\\mem`, `\\subseteq`, `\\cup`, `\\cap`, `\\compl`, `\\forall`, `\\exists`, `\\to`, `\\larr`, `\\leftarrow`, `\\ot`, `\\iff`, `\\land`, `\\lor`, `\\not`, `\\neg`, `\\notin`, `\\ge`, `\\le`, `\\ne` and `\\bind` into their symbols when you type a space. The parser also accepts these spellings directly."
         },
         "kestrel.useLanguageServer": {
           "type": "boolean",

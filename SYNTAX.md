@@ -1228,7 +1228,18 @@ let bits := 1 << 3                      // a shift count runs from 0 to 63
 - On Int, `leadingZeros()` and `trailingZeros()` count zeros in the 64-bit representation. Both return 64 for zero. `hasBit(i)` tests a bit. `settingBit(i)` and `clearingBit(i)` return updated values. Index 0 is the least significant bit and 63 is the sign bit. The same bounds apply as for shifts.
 - A shift count outside 0 to 63 stops the program. `<<` keeps the low 64 bits; `>>` keeps the sign.
 - For Bool, `&&` and `||` skip the right side when the left side already decides the answer. A declared `Andable` or `Orable` operator is an ordinary method call and evaluates both operands.
-- The pipe `|>` binds loosest of all.
+- The pipe `|>` binds loosest of all, together with `≫`.
+- `m ≫ f` is the call `m.flatMap(f)`: it gives the value inside `m` to `f`, which returns the next Option, List or value of your own type. `\bind` is the same operator in ASCII, and the VS Code extension turns it into `≫` on a space. A line may start with `≫`. A lambda reads on to the end of the chain, so a later step can use an earlier value:
+
+  ```kestrel
+  function half(n : Int) : Option[Int] = if n % 2 == 0 then Some(n / 2) else None
+
+  print(Some(12) ≫ half ≫ half)                         // Some(3)
+  print(Some(12) ≫ a => half(a) ≫ b => Some(a + b))     // Some(18)
+  print([1, 2] ≫ n => [n, n * 10])                      // [1, 10, 2, 20]
+  ```
+
+  A type of your own takes part when it has a method `flatMap`. For an Error, write `?`: `half(read(text)?)?`. A file that declares its own `≫` with `infixl` keeps it.
 - The left operand decides which operator form runs. A class can declare a right-side form, such as `RightMultipliable[double]`, so that `2.0 * v` works.
 - `x * v` scales a vector: where `v` has `VectorSpace[K]` and `x` is a `K`, it means `v.scale(x)`. In `2 * v` and `0.5 * v` the written number is a `K`. An operator that either type declares comes first.
 - A class gets `+`, `-`, `*`, `/` and `**` by naming the trait and writing the method: `has Addable` with `add(other : Vector) : Vector`, and likewise `Subtractable`/`subtract`, `Multipliable`/`multiply`, `Divisible`/`divide`, `Powerable`/`power`. Unary `-` uses `Negatable`/`negate`; `&&` uses `Andable`/`both`; `||` uses `Orable`/`either`; `==` uses `Equatable`/`eq` and `!=` negates that result; and unary `!` uses `Notable`/`invert`. Binary operator methods take one borrowed operand; `negate` and `invert` take none. Their result supplies `Output`.

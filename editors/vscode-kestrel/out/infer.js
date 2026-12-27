@@ -161,8 +161,8 @@ function expressionEnd(clean, code, start) {
 // Whether an expression goes on after a line's end: the line ends with an operator, or the
 // next one starts with a member or a branch.
 function continues(code, newline) {
-  return /(?:\|\||&&|\?\?|\|>|==|!=|<=|>=|\*\*|[+\-*\/%@=|^&])\s*$/.test(code.slice(Math.max(0, newline - 40), newline))
-    || /^\s*(?:\.(?!\.)|(?:then|else)\b|\|>|\?\?)/.test(code.slice(newline, newline + 400));
+  return /(?:\|\||&&|\?\?|\|>|≫|\\bind|==|!=|<=|>=|\*\*|[+\-*\/%@=|^&])\s*$/.test(code.slice(Math.max(0, newline - 40), newline))
+    || /^\s*(?:\.(?!\.)|(?:then|else)\b|\|>|≫|\\bind\b|\?\?)/.test(code.slice(newline, newline + 400));
 }
 
 function bindings(text) {
@@ -348,10 +348,11 @@ const MAX_DEPTH = 24;
 const NUMERIC = ['Int', 'double', 'BigInt'];
 const ITERABLE_TYPES = ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Lazy', 'Map', 'MutMap'];
 const NAMED_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*\s*=(?![=>])\s*/;
-const OPERATOR_TOKENS = ['..=', '..', '??', '|>', '||', '&&', '<<', '>>', '==', '!=', '<=', '>=', '**', '=>', '->', '<', '>', '+', '-', '*', '/', '%', '@', '|', '^', '&'];
+const OPERATOR_TOKENS = ['..=', '..', '??', '|>', '≫', '\\bind', '||', '&&', '<<', '>>', '==', '!=', '<=', '>=', '**', '=>', '->', '<', '>', '+', '-', '*', '/', '%', '@', '|', '^', '&'];
 // Lowest precedence first. `pick` chooses the split point: left-associative operators split at the last one.
+// A lambda reads on to the end, so a chain splits at the last step before its first lambda.
 const BINARY_LEVELS = [
-  { ops: ['|>'], pick: 'last' },
+  { ops: ['|>', '≫', '\\bind'], pick: 'step' },
   { ops: ['||', '??'], pick: 'last' },
   { ops: ['&&'], pick: 'last' },
   { ops: ['|'], pick: 'last' },
@@ -689,6 +690,18 @@ function topLevelOperators(value) {
   return found;
 }
 
+// Where the first lambda outside brackets has its `=>`, or -1.
+function topLevelArrow(value) {
+  let depth = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    if (value[i] === '"') i = skipString(value, i) - 1;
+    else if ('([{'.includes(value[i])) depth += 1;
+    else if (')]}'.includes(value[i])) depth -= 1;
+    else if (depth === 0 && value.startsWith('=>', i)) return i;
+  }
+  return -1;
+}
+
 // An operator is binary only after an operand. `-x` and `2 * -x` keep the sign as a prefix.
 function isBinaryAt(value, index) {
   return /[A-Za-z0-9_)\]"]$/.test(value.slice(0, index).trimEnd());
@@ -699,7 +712,11 @@ function splitBinary(value) {
   for (const level of BINARY_LEVELS) {
     const candidates = operators.filter(entry => level.ops.includes(entry.op));
     if (candidates.length === 0) continue;
-    const chosen = level.pick === 'last' ? candidates[candidates.length - 1] : candidates[0];
+    let chosen = level.pick === 'first' ? candidates[0] : candidates[candidates.length - 1];
+    if (level.pick === 'step') {
+      const lambda = topLevelArrow(value);
+      chosen = candidates.filter(entry => lambda < 0 || entry.index < lambda).pop() || chosen;
+    }
     return {
       op: chosen.op,
       left: value.slice(0, chosen.index).trim(),
@@ -849,6 +866,8 @@ function seriesOperator(op, left, right) {
 function combineBinary(split, model, scope, depth) {
   const { op, left, right } = split;
   if (op === '|>') return pipeResult(left, right, model, scope, depth);
+  // `m ≫ f` is the call `m.flatMap(f)`.
+  if (op === '≫' || op === '\\bind') return infer(`(${left}).flatMap(${right})`, model, scope, depth + 1);
   // No type gives these two another meaning.
   if (op === '||' || op === '&&') return 'Bool';
   if (['==', '!=', '<=', '>=', '<', '>'].includes(op)) {
@@ -926,6 +945,24 @@ function pipeResult(left, right, model, scope, depth) {
   return entry ? resultOf(entry) : '';
 }
 
+// What a function value returns: a function by its name, as `half` in `xs.map(half)`, or an
+// expression whose type is a function, as a call that returns one.
+function functionValueResult(argument, model, scope, depth) {
+  const name = argument.trim();
+  if (/^[a-z_]\w*$/.test(name) && !(scope && scope.has(name))) {
+    const named = model.functions.filter(item => item.name === name && !item.owner);
+    if (named.length > 1 || named[0]?.typeParameters?.length) return '';
+    if (named.length === 1) {
+      const result = inferredResult(named[0], model, depth);
+      return errorUnion(result) ? '' : result.replace(/\s+with\s+Effects\b.*$/, '').trim();
+    }
+  }
+  const type = infer(name, model, scope, depth + 1);
+  if (!type.startsWith('(')) return '';
+  const result = /^\)\s*->\s*([\s\S]+)$/.exec(type.slice(closerOf(type, 0)));
+  return result && !unresolved(result[1]) ? result[1].trim() : '';
+}
+
 // Fills generic variables from the receiver and from the arguments: a lambda argument fixes its
 // output variable from its body, and a plain argument fixes a bare variable such as T.
 function bindArguments(entry, initial, args, model, scope, depth) {
@@ -955,12 +992,15 @@ function bindArguments(entry, initial, args, model, scope, depth) {
     const arrow = declared.indexOf('->');
     if (arrow >= 0) {
       const lambda = parseLambda(argument);
-      if (!lambda) return;
-      const inputText = declared.slice(0, arrow).trim().replace(/^\((.*)\)$/, '$1').trim();
-      const input = (lambda.annotation || substitute(inputText, bindings)).trim();
-      if (!input || unresolved(input)) return;
-      const inner = lambdaScope(lambda, input, scope);
-      const body = infer(lambda.body, model, inner, depth + 1);
+      let body = '';
+      if (lambda) {
+        const inputText = declared.slice(0, arrow).trim().replace(/^\((.*)\)$/, '$1').trim();
+        const input = (lambda.annotation || substitute(inputText, bindings)).trim();
+        if (!input || unresolved(input)) return;
+        body = infer(lambda.body, model, lambdaScope(lambda, input, scope), depth + 1);
+      } else {
+        body = functionValueResult(argument, model, scope, depth);
+      }
       const output = declared.slice(arrow + 2).trim();
       // `U`, or a type that holds it, as the `List[U]` that flatMap reads.
       const read = /^[A-Z]$/.test(output) ? { [output]: body } : receiverBindings(body, output);
@@ -1280,15 +1320,22 @@ function methodResult(receiver, name, args, model, scope, depth, raw = args) {
   // different types, as DataFrame.dropNa() and dropNa(subset) do. Prefer the arity
   // the call actually uses; default parameters make the fallback necessary.
   const exact = candidates.filter(entry => (entry.parameters || []).length === args.length);
+  let tried = false;
   for (const entry of exact.length > 0 ? exact : candidates) {
     const actual = matchReceiver(receiver, entry.receiver)
       ? receiver
       : typeChain(receiver, model).slice(1).find(owner => matchReceiver(owner, entry.receiver));
     if (!actual) continue;
     const values = matchReceiver(actual, entry.receiver);
-    return finish(entry, bindArguments(entry, values, args, model, scope, depth));
+    // The first overload may not depend on the argument, so only a later one must.
+    const open = unresolved(substitute(resultOf(entry), values));
+    if (tried && !open) return '';
+    tried = true;
+    const result = finish(entry, bindArguments(entry, values, args, model, scope, depth));
+    if (result || !open) return result;
+    // `flatMap` reads a List or an Option. An argument that does not fit the one may fit the other.
   }
-  const list = name === 'items' ? '' : listView(receiver, model);
+  const list = tried || name === 'items' ? '' : listView(receiver, model);
   return list ? methodResult(list, name, args, model, scope, depth, raw) : '';
 }
 

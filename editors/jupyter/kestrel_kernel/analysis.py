@@ -24,7 +24,7 @@ COMMENT = "//"
 NUMERIC = {"Int", "double", "BigInt"}
 ITERABLE = {"List", "Set", "SortedSet", "MutSet", "Array", "Lazy"}
 SERIES_OPS = {"+", "-", "*", "/", "%", "**"}
-OPERATORS = ("|>", "||", "&&", "==", "!=", "<=", ">=", "**", "=>", "->", "<", ">", "+", "-", "*", "/", "%", "@")
+OPERATORS = ("|>", "≫", "\\bind", "||", "&&", "==", "!=", "<=", ">=", "**", "=>", "->", "<", ">", "+", "-", "*", "/", "%", "@")
 
 
 def skip_string(text: str, start: int) -> int:
@@ -308,6 +308,7 @@ def expression_end(text: str, start: int) -> int:
 def split_binary(value: str) -> Optional[Tuple[str, str, str]]:
     """Split a top-level binary expression at its lowest-precedence operator."""
     found: List[Tuple[str, int]] = []
+    arrow = len(value)
     depth = 0
     i = 0
     while i < len(value):
@@ -322,6 +323,8 @@ def split_binary(value: str) -> Optional[Tuple[str, str, str]]:
         elif depth == 0:
             token = next((op for op in OPERATORS if value.startswith(op, i)), None)
             if token in ("=>", "->"):
+                if token == "=>":
+                    arrow = min(arrow, i)
                 i += 2
                 continue
             if token:
@@ -331,10 +334,13 @@ def split_binary(value: str) -> Optional[Tuple[str, str, str]]:
                 i += len(token)
                 continue
         i += 1
-    for level in (("|>",), ("||",), ("&&",), ("==", "!=", "<=", ">=", "<", ">"), ("+", "-"), ("*", "/", "%", "@"), ("**",)):
+    for level in (("|>", "≫", "\\bind"), ("||",), ("&&",), ("==", "!=", "<=", ">=", "<", ">"), ("+", "-"), ("*", "/", "%", "@"), ("**",)):
         candidates = [(op, at) for op, at in found if op in level]
         if not candidates:
             continue
+        # A lambda reads on to the end, so a chain splits at the last step before its first lambda.
+        if level[0] == "|>":
+            candidates = [step for step in candidates if step[1] < arrow] or candidates
         op, at = candidates[-1] if level != ("**",) else candidates[0]
         return op, value[:at].strip(), value[at + len(op) :].strip()
     return None
@@ -689,6 +695,8 @@ class Analyzer:
                 if name in ("Tensor", "Array", "double", "String"):
                     return self.conversion_result(name, [left_text], env)
                 return result_of(self.functions[name][0]["signature"]) if name in self.functions else ""
+            if op in ("≫", "\\bind"):
+                return self.infer(f"({left_text}).flatMap({right_text})", env, depth + 1)
             left = self.infer(left_text, env, depth + 1)
             right = self.infer(right_text, env, depth + 1)
             if not left or not right:
