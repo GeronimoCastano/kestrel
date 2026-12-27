@@ -144,6 +144,10 @@ change(method)"#,
     );
     refuses("let x := 3?.field", "E_OPTION_MEMBER");
     refuses(
+        "print(match None { Some(v) => 1, None => 2 })",
+        "E_TYPE_UNKNOWN",
+    );
+    refuses(
         "let x := try { parseInt(\"bad\") } catch error { true }",
         "E_TYPE",
     );

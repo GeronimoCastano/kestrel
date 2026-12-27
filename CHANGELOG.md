@@ -10,6 +10,10 @@ bumps the minor number.
   `m ≫ f` calls `m.flatMap(f)`, so your type needs that method and nothing else. In `a => half(a) ≫ b => Some(a + b)` a
   later step uses an earlier value. The formatter gives each step of a long chain its own line.
 - The editor shows the type of `xs.map(half)` and other calls that take a function by its name.
+- A text that you compared, as in `if name == "a"`, stays a String. `let mut best := name` in that branch took only "a", and
+  `x => if x == "a" then x else y` did not compile. A restricted text such as `"GET" or "POST"` works with `+`, `<`, brackets
+  and all String methods.
+- `x = x` compiles, and so does `xs.flatMap((x => Some(x + 1)))` with parentheses around the function.
 - macOS loads the libraries of `std.sql`, `std.redis`, `std.crypto`, `std.http` and `std.image` from Homebrew, `/usr/local/lib`
   and the system. It also looked in the folder you ran the program from, where a stranger's file could wait. On Windows,
   `process.run` with a list and these libraries skip that folder too.

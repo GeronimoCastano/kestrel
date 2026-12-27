@@ -379,7 +379,7 @@ function fromText(value : String) : String =
     if value == "GET" then request(value) else "unsupported"
 ```
 
-A restricted string type contains only its listed literals. A matching literal or a smaller restricted type can be passed to it. Every restricted string can be used as a String; an arbitrary String cannot be used as a restricted string without checking it. An equality branch on an immutable name can establish the narrower type. Matches must cover every permitted literal or supply a fallback.
+A restricted string type contains only its listed literals. A matching literal or a smaller restricted type can be passed to it. Every restricted string can be used as a String; an arbitrary String cannot be used as a restricted string without checking it. After `if value == "GET"`, an immutable name fits where a restricted type is wanted, and stays a String elsewhere. Matches must cover every permitted literal or supply a fallback.
 
 ## Small inline functions (lambdas)
 

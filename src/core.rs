@@ -7587,6 +7587,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 // Brackets on a String read one character as a new String (chosen 2026-11-08).
                 let base = match self.ty(&node.children[0]) {
                     Type::Borrow(inner) | Type::StoredView(inner) => *inner,
+                    // A restricted text is a String.
+                    Type::LiteralStrings(_) => Type::named("String"),
                     other => other,
                 };
                 // `s[1:3]` and `xs[2:]`: a missing bound is the start or the end.

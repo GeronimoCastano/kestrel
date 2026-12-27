@@ -9713,6 +9713,74 @@ print(match request("GET") { "GET" => 1, "POST" => 2, Error(_) => 3 })
 }
 
 #[test]
+fn a_restricted_text_does_what_a_string_does() {
+    prints(
+        r#"
+alias M = "GET" or "POST"
+function id(n : Int) : Int = n
+function f(m : M, w : String) : void with Effects {
+    print(m + "x", "x" + m, m + m, m.length(), m[0:1], m < "Z", m[-1:])
+    let mut s := ""
+    s += m
+    s = s + m
+    print(s)
+    print(if id(1) > 0 then m else "x", if id(1) > 0 then "x" else m)
+    print(match Some(id(1)) { Some(_) => m, None => "x" }, match Some(id(1)) { Some(_) => w, None => m })
+    print(["a", "b"].map(x => if x == "a" then m else "q").toList(), ["a"].map(x => if x == "a" then x else m).toList())
+    let part := if id(1) > 0 then m + w else m
+    let mut last := if id(0) > 0 then m else w
+    last = last + "!"
+    print(part, last, (if id(1) > 0 then m else w).length())
+}
+f("GET", ["ab", "c"].join("-"))
+print(["a", "b"].map(x => match x { "a" => x, _ => x + "!" }).toList())
+"#,
+        "GETx xGET GETGET 3 G true T\nGETGET\nGET x\nGET ab-c\n[GET, q] [a]\nGETab-c ab-c! 3\n[a, b!]\n",
+    );
+}
+
+// A comparison restricts a name only where a restricted text is wanted.
+#[test]
+fn a_compared_text_stays_a_string() {
+    prints(
+        r#"
+alias Method = "GET" or "POST"
+function request(m : Method) : String = m
+function kind(m : "GET") : String = "one"
+function kind(m : String) : String = "any"
+function last(n : String, all : List[String]) : String {
+    if n == "a" {
+        let mut best := n
+        for (x in all) { best = x }
+        let add := x => x + n
+        let seen := MutMap()
+        seen.put(n, 1)
+        seen.put(best, 2)
+        let found := Array.empty()
+        found.append(n)
+        found.append("z")
+        return add(best) + f"{seen.length()}" + found.toList().join("")
+    }
+    n
+}
+function send(v : String) : String = if v == "GET" then request(v) + kind(v) else kind(v)
+function twice(v : String) : String = if v == "GET" { match v { "GET" => "yes" } } else { "no" }
+print(last("a", ["b", "c"]), send("GET"), send("x"), twice("GET"))
+print(["ab", "c"].map(x => if x == "ab" then x else x.toUpper()).toList())
+"#,
+        "ca2az GETone any yes\n[ab, C]\n",
+    );
+}
+
+#[test]
+fn a_name_assigned_to_itself_compiles() {
+    prints(
+        "let mut n := 1\nlet mut b := true\nfor (i in 0..2) { n = n\n b = b }\nprint(n, b)",
+        "1 true\n",
+    );
+}
+
+#[test]
 fn units_are_distinct_and_scale_in_native_code() {
     let directory = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
     let path = directory.path().join("units.kes");

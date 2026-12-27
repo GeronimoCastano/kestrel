@@ -2173,6 +2173,7 @@ fn bind_namespace(
             origin: None,
             reference: None,
             declared: None,
+            wide: None,
         },
     );
     for (name, value) in &imported.values {
@@ -2208,6 +2209,7 @@ fn bind_namespace(
                 origin: None,
                 reference: None,
                 declared: None,
+                wide: None,
             },
         );
     }
@@ -2518,6 +2520,7 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
                     "{namespace}.{name}"
                 ))),
                 declared: None,
+                wide: None,
             },
         );
     };
@@ -3216,6 +3219,7 @@ fn foreign_import(
                     "python:{target}"
                 ))),
                 declared: None,
+                wide: None,
             },
         );
         return;
@@ -3376,6 +3380,7 @@ fn foreign_import(
                 origin: None,
                 reference: Some(crate::resolution::Reference::Builtin(reference)),
                 declared: None,
+                wide: None,
             },
         );
     }
@@ -3415,6 +3420,7 @@ fn foreign_import(
                 origin: None,
                 reference: Some(reference),
                 declared: None,
+                wide: None,
             },
         );
     }

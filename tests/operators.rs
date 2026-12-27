@@ -147,13 +147,14 @@ let sum := half(20) ≫ a => half(a) \\bind b => add(a)(b)
 print(sum.value, sum.log)
 print(Some(12) ≫ n => if n > 20 then Some(n) else None)
 print([1, 2] ≫ n => [n, n * 10])
+print([1, 2] ≫ (n => Some(n.min(1))))
 print([1, 2, 3].map(n => n + 1) ≫ n => if n > 2 then Some(n) else None)
 "
     );
     assert_eq!(
         printed(&source),
         "6 [halved 20, added 3, halved 13]\n15 [halved 20, halved 10, added 10]\nNone\n\
-         [1, 10, 2, 20]\n[3, 4]\n"
+         [1, 10, 2, 20]\n[1, 1]\n[3, 4]\n"
     );
 }
 

@@ -84,6 +84,7 @@ fn add(env: &mut Environment, module: &str, name: &str, inputs: &[(&str, Type)],
             origin: None,
             reference: Some(Reference::Builtin(target)),
             declared: None,
+            wide: None,
         },
     );
 }

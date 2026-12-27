@@ -147,6 +147,9 @@ pub(crate) struct Symbol {
     /// The span of the name that a binding declares, for the editor's
     /// navigation. Bindings made by `bind` have one; imports and built-ins do not.
     pub declared: Option<Span>,
+    /// The type before a comparison with a text narrowed `ty`. The name has it wherever no
+    /// restricted text is wanted, as a text literal does.
+    pub wide: Option<Type>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -832,6 +835,24 @@ pub(crate) fn check_in(
                         node.span,
                     )
                     .with_hint("Give it a type first, such as `let xs : List[Int] = []`."),
+                );
+            }
+            // So has a `None` that a match looks at.
+            if node.kind == K::Match
+                && let Some(value) = node.children.first()
+                && let Some(ty) = expression_lookup.get(&value.span)
+                && matches!(ty, Type::Named(name, _) if name == "Option")
+                && !ty.variables().is_empty()
+                && ungroup(value).kind == K::Name
+                && parsed.source.slice(ungroup(value).span) == "None"
+            {
+                checker.diagnostics.push(
+                    Diagnostic::new(
+                        "E_TYPE_UNKNOWN",
+                        "The type of this `None` is not known.",
+                        value.span,
+                    )
+                    .with_hint("Give it a type first, such as `let found : Option[Int] := None`."),
                 );
             }
         }
@@ -4155,6 +4176,7 @@ impl<'a> Checker<'a> {
             origin: None,
             reference: None,
             declared: None,
+            wide: None,
         }
     }
     fn builtins(&mut self) {
@@ -9992,6 +10014,7 @@ impl Checker<'_> {
                         origin: None,
                         reference: None,
                         declared: None,
+                        wide: None,
                     },
                 );
             }
@@ -10046,6 +10069,7 @@ impl Checker<'_> {
                 })
             }),
             declared: is_name.then_some(declared),
+            wide: None,
         };
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.into(), symbol);
@@ -10822,8 +10846,43 @@ impl Checker<'_> {
             return None;
         }
         symbol.ty = Type::LiteralStrings(BTreeSet::from([literal]));
+        symbol.wide.get_or_insert(ty);
         symbol.quantified.clear();
         Some((name, symbol))
+    }
+
+    /// The resolved type, with String in the place of a restricted text.
+    fn plain_text(&self, ty: Type) -> Type {
+        match self.inference.resolve(&ty) {
+            Type::LiteralStrings(_) => Type::named("String"),
+            ty => ty,
+        }
+    }
+
+    /// Two branches with one text each: when their restrictions differ, both are a String.
+    fn common_text(&self, left: Type, right: Type) -> (Type, Type) {
+        let (l, r) = (
+            self.inference.resolve(&left),
+            self.inference.resolve(&right),
+        );
+        let text =
+            |ty: &Type| *ty == Type::named("String") || matches!(ty, Type::LiteralStrings(_));
+        if l != r && text(&l) && text(&r) {
+            (Type::named("String"), Type::named("String"))
+        } else {
+            (left, right)
+        }
+    }
+
+    /// The restricted text that a comparison proved a name to be.
+    fn narrowed_name(&self, value: &Node) -> Option<(&Symbol, &Type)> {
+        let value = ungroup(value);
+        if value.kind != K::Name {
+            return None;
+        }
+        let name = self.text(value);
+        let symbol = self.scopes.iter().rev().find_map(|scope| scope.get(name))?;
+        symbol.wide.as_ref().map(|wide| (symbol, wide))
     }
 
     fn equality_narrowing(&self, condition: &Node, branch: bool) -> Option<(String, Symbol)> {
@@ -10957,6 +11016,11 @@ impl Checker<'_> {
                     self.require_initialized_this(node);
                 }
                 let found = self.lookup(node, &name, expected);
+                if let Some((_, wide)) = self.narrowed_name(node)
+                    && !matches!(self.value_expected(expected), Some(Type::LiteralStrings(_)))
+                {
+                    return wide.clone();
+                }
                 if is_pi(&name) {
                     return self.pi_type(node, found, expected);
                 }
@@ -11333,6 +11397,7 @@ impl Checker<'_> {
                 if crate::types::is_tensor(&self.inference.resolve(&head)) {
                     return self.tensor_index(node, &self.inference.resolve(&head));
                 }
+                let head = self.plain_text(head);
                 // `s[1:3]` and `xs[2:]` take part of a String, Bytes or List, as tensors do.
                 if node.children[1].kind == K::Slice {
                     let base = match self.inference.resolve(&head) {
@@ -11705,6 +11770,11 @@ impl Checker<'_> {
                 if left == Type::Never && right == Type::Never {
                     Type::Never
                 } else if let Some(expected) = expected {
+                    // The result of a lambda is open here, and the first branch must not restrict it.
+                    if matches!(self.inference.resolve(expected), Type::Variable(_)) {
+                        let (left, _) = self.common_text(left.clone(), right.clone());
+                        self.require(&node.children[1], expected, &left);
+                    }
                     self.require(&node.children[1], expected, &left);
                     self.require(&node.children[2], expected, &right);
                     erase_callable_identities(&self.inference.resolve(expected))
@@ -11713,6 +11783,7 @@ impl Checker<'_> {
                 } else if right == Type::Never {
                     erase_callable_identities(&left)
                 } else {
+                    let (left, right) = self.common_text(left, right);
                     if !self.inference.unify(&left, &right) {
                         self.mismatch(node, &left, &right);
                     }
@@ -13044,6 +13115,8 @@ impl Checker<'_> {
                 return Type::named("Bool");
             }
         }
+        // Each other operator sees a restricted text as the String that it is.
+        let (left, right) = (self.plain_text(left), self.plain_text(right));
         if operator_family(&operator).is_some() {
             for child in [&node.children[0], &node.children[2]] {
                 if child.kind == K::Binary {
@@ -13487,7 +13560,7 @@ impl Checker<'_> {
             }
             // The caller's expected result types a lambda's parameters, as it does for a function
             // without overloads. A result that needs a box or a superclass gives no hint.
-            if inputs[index].children.last().unwrap().kind == K::Lambda
+            if ungroup(inputs[index].children.last().unwrap()).kind == K::Lambda
                 && let Some(expected) =
                     self.preview_expected(&Type::Function(function.clone()), expected)
             {
@@ -13579,7 +13652,7 @@ impl Checker<'_> {
         if hints.iter().all(|hint| hint.same_type(first)) {
             return Some(first.clone());
         }
-        if inputs[index].children.last().unwrap().kind == K::Lambda {
+        if ungroup(inputs[index].children.last().unwrap()).kind == K::Lambda {
             return self.shared_lambda_hint(&hints);
         }
         None
@@ -14174,7 +14247,7 @@ impl Checker<'_> {
         let mut arguments = vec![None; inputs.len()];
         let mut order = (0..inputs.len()).collect::<Vec<_>>();
         order.sort_by_key(|i| {
-            let value = inputs[*i].children.last().unwrap();
+            let value = ungroup(inputs[*i].children.last().unwrap());
             if value.kind == K::Lambda {
                 2
             } else if matches!(callable, Type::Overloaded(_))
@@ -14244,6 +14317,11 @@ impl Checker<'_> {
                     if let Ok(decoded) = crate::strings::literal_value(text, value.span.start) {
                         hint = Some(Type::LiteralStrings(BTreeSet::from([decoded])));
                     }
+                }
+                if hint.is_none() && matches!(callable, Type::Overloaded(_)) {
+                    hint = self
+                        .narrowed_name(value)
+                        .map(|(symbol, _)| symbol.ty.clone());
                 }
                 if let Some(Type::Indexed(inner, index)) = &hint {
                     let mut open = BTreeSet::new();
@@ -16211,7 +16289,7 @@ impl Checker<'_> {
             self.member_receiver = previous;
             ty
         };
-        let receiver = self.inference.resolve(&receiver);
+        let receiver = self.plain_text(receiver);
         if let Type::Namespace(namespace) = &receiver {
             let qualified = format!("{namespace}.{name}");
             // The compiler writes the body of these, so each use must be a direct call.
@@ -20340,7 +20418,10 @@ impl Checker<'_> {
     }
 
     fn match_expression(&mut self, node: &Node, expected: Option<&Type>) -> Type {
-        let value = self.infer(&node.children[0], None);
+        let narrowed = self
+            .narrowed_name(&node.children[0])
+            .map(|(symbol, _)| symbol.ty.clone());
+        let value = self.infer(&node.children[0], narrowed.as_ref());
         // Nothing takes the value of an `if let` without an else, as with a plain `if`.
         let open = node.is_open_if_let();
         let expected = expected.filter(|ty| !open || !returns_void(&self.inference.resolve(ty)));
@@ -20348,6 +20429,10 @@ impl Checker<'_> {
         let mut result = Type::Never;
         let before_initialization = self.initializing_fields.clone();
         let mut completed_initialization: Option<BTreeSet<String>> = None;
+        // Where the result is open, as in a lambda, the first text must not restrict the others.
+        let untyped =
+            expected.is_some_and(|ty| matches!(self.inference.resolve(ty), Type::Variable(_)));
+        let mut texts: Option<(&Node, Type)> = None;
         for arm in node
             .children
             .iter()
@@ -20410,15 +20495,29 @@ impl Checker<'_> {
             if open {
                 result = Type::named("void");
             } else if let Some(expected) = expected {
-                self.require(expression, expected, &found);
+                if untyped && self.plain_text(found.clone()) == Type::named("String") {
+                    texts = Some(match texts {
+                        Some((first, text)) => (first, self.common_text(text, found).0),
+                        None => (expression, found),
+                    });
+                } else {
+                    self.require(expression, expected, &found);
+                }
                 result = expected.clone();
             } else if result == Type::Never {
                 result = found;
-            } else if !self.inference.unify(&result, &found) {
-                self.mismatch(expression, &result, &found);
+            } else if found != Type::Never {
+                let (before, found) = self.common_text(result, found);
+                result = before;
+                if !self.inference.unify(&result, &found) {
+                    self.mismatch(expression, &result, &found);
+                }
             }
             self.scopes.pop();
             self.inference.restore_equations(equations);
+        }
+        if let (Some(expected), Some((expression, text))) = (expected, &texts) {
+            self.require(expression, expected, text);
         }
         self.initializing_fields = if before_initialization.is_some() {
             completed_initialization.or(before_initialization)
