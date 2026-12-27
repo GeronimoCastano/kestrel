@@ -9788,6 +9788,64 @@ print(both(), deep(1)(2)(3))
 }
 
 #[test]
+fn an_error_of_the_back_end_says_what_to_write() {
+    for (source, hint) in [
+        (
+            "function twice(mut n : Int) : Int = n * 2\nprint(twice(0))",
+            "Write `let mut x := ...` first and pass `x`.",
+        ),
+        (
+            "let b := Box(3)\nprint(1)",
+            "`box(value)` puts a value in a box.",
+        ),
+    ] {
+        let project = ProjectCheck {
+            modules: vec![check_source("native.kes", source)],
+        };
+        assert!(project.is_ok(), "{}", project.render_diagnostics());
+        let errors = core::lower(&project).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.diagnostic.hint.as_deref() == Some(hint)),
+            "{errors:?}"
+        );
+    }
+}
+
+// The type of a list's items is open at the first item, and `?` leaves the Error out of it.
+#[test]
+fn a_list_takes_items_that_pass_an_error_of_their_own_type_on() {
+    prints(
+        r#"
+enum Wrong extends Error { Bad(String) }
+function read(n : Int) : Int or Wrong = if n > 9 then Bad("big") else n
+function more(xs : List[Int], n : Int) : List[Int] or Wrong = xs + [read(n)?]
+function less(xs : List[Int], n : Int) : List[Int] or Wrong = [read(n)?] + xs
+function shown(r : List[Int] or Wrong) : String = match r { Bad(s) => s, xs => f"{xs}" }
+print(shown(more([7], 1)), shown(less([7], 2)), shown(more([], 10)))
+"#,
+        "[7, 1] [2, 7] big\n",
+    );
+}
+
+// `!` and `-` take a Bool and a number also where the function can give an Error.
+#[test]
+fn not_and_minus_work_in_a_function_that_can_fail() {
+    prints(
+        r#"
+enum Wrong extends Error { Bad(String) }
+function lacks(xs : List[Int], n : Int) : Bool or Wrong = !xs.contains(n)
+function odd(n : Int) : Bool or Wrong = !(if n % 2 == 0 then true else false)
+function less(n : Int) : Int or Wrong = -(match n { 1 => 5, _ => n })
+print(match lacks([1, 2], 3) { Bad(s) => s, b => f"{b}" }, match odd(4) { Bad(s) => s, b => f"{b}" })
+print(match less(1) { Bad(s) => s, n => f"{n}" }, match less(7) { Bad(s) => s, n => f"{n}" })
+"#,
+        "true false\n-5 -7\n",
+    );
+}
+
+#[test]
 fn a_name_assigned_to_itself_compiles() {
     prints(
         "let mut n := 1\nlet mut b := true\nfor (i in 0..2) { n = n\n b = b }\nprint(n, b, n <= n, n.max(n))",

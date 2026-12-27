@@ -3765,11 +3765,19 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
     }
     fn error<T>(&self, node: &Node, code: &'static str, message: impl Into<String>) -> Result<T> {
+        self.refuse(node, code, message, "This form checks, but native lowering does not support it yet. See the limits section of README.md.")
+    }
+    /// The same with a hint that says what to write instead.
+    fn refuse<T>(
+        &self,
+        node: &Node,
+        code: &'static str,
+        message: impl Into<String>,
+        hint: &str,
+    ) -> Result<T> {
         Err(LocatedDiagnostic {
             module: self.module,
-            diagnostic: Diagnostic::new(code, message, node.span).with_hint(
-                "This form checks, but native lowering does not support it yet. See the limits section of README.md.",
-            ),
+            diagnostic: Diagnostic::new(code, message, node.span).with_hint(hint),
         })
     }
     /// In a branch whose sibling gives a borrow, a new value moves into the shared box.
@@ -12142,7 +12150,16 @@ impl<'a, 'b> Builder<'a, 'b> {
                 && !matches!(argument.native, Ty::Ref(_))
                 && !matches!(argument.atom, Atom::Slot(_) | Atom::Field(..))
             {
-                return self.unsupported(node, "mutable borrowing of a temporary");
+                let name = parameter
+                    .name
+                    .as_ref()
+                    .map_or("an argument".to_owned(), |name| format!("`{name}`"));
+                return self.refuse(
+                    node,
+                    "E_NATIVE_UNSUPPORTED",
+                    format!("This function changes {name}, so it needs a value that has a name."),
+                    "Write `let mut x := ...` first and pass `x`.",
+                );
             }
         }
         Ok(())
@@ -16886,10 +16903,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                     | "__columnTop"
             ) {
                 if name == "std.core.Box" {
-                    return self.error(
+                    return self.refuse(
                         node,
                         "E_NATIVE_UNSUPPORTED",
-                        "`Box` is a type. `box(value)` puts a value in a box.",
+                        "`Box` is a type.",
+                        "`box(value)` puts a value in a box.",
                     );
                 }
                 return self.unsupported(node, &format!("builtin {name}"));

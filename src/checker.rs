@@ -3610,7 +3610,13 @@ impl<'a> Checker<'a> {
             wanted.join(" or "),
             shortened(self.source.slice(value.span).trim())
         );
-        let hint = "Pass a value of one of these types.";
+        let lazy = matches!(&found, Type::Function(function)
+            if matches!(self.inference.resolve(&function.result), Type::Lazy(..)));
+        let hint = if lazy {
+            "Add `.toList()` to what the function gives. `map` and `filter` wait until a List needs their items."
+        } else {
+            "Pass a value of one of these types."
+        };
         self.error(value, "E_CALL_ARGUMENTS", message, hint);
         true
     }
@@ -11268,7 +11274,9 @@ impl Checker<'_> {
                     operator == "-" && ungroup(&node.children[1]).kind == K::Literal;
                 let previous = self.allow_min_literal;
                 self.allow_min_literal = direct_literal;
-                let ty = self.infer(&node.children[1], expected);
+                // `!f(x)` is a Bool also where the function gives `Bool or Error`.
+                let wanted = self.value_expected(expected);
+                let ty = self.infer(&node.children[1], wanted.as_ref());
                 self.allow_min_literal = previous;
                 let resolved = self.inference.resolve(&ty);
                 if operator == "!" {
@@ -12026,6 +12034,8 @@ impl Checker<'_> {
                 // `let s : String = py.str(v)?` tells the call it should give `String or Error`.
                 let inner = expected
                     .filter(|ty| !contains_error(ty) && **ty != Type::Invalid)
+                    // An open type, as of the first item of a list, would take the Error in too.
+                    .filter(|ty| !matches!(self.inference.resolve(ty), Type::Variable(_)))
                     // Where neither can go, the value itself says which of the two it is.
                     .filter(|_| returns_option || returns_error)
                     .map(|ty| {
@@ -18670,7 +18680,7 @@ impl Checker<'_> {
                     entry,
                     "E_MAP_ENTRY",
                     "Map arguments must be key => value entries.",
-                    "Write Map(key => value), including for variable keys.",
+                    "Write `Map(key => value)`. A List of pairs has `pairs.toMap()`.",
                 );
                 continue;
             }
