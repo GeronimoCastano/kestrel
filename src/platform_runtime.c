@@ -270,6 +270,11 @@ static void *k_win_dlsym(void *library, const char *name) {
 static int k_win_dlclose(void *library) { return FreeLibrary((HMODULE)library) ? 0 : -1; }
 static const char *k_win_dlerror(void) { return k_win_library_error; }
 
+static int k_win_file_error(DWORD code) {
+    return code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ? ENOENT
+        : code == ERROR_NOT_ENOUGH_MEMORY ? ENOMEM : code == ERROR_DISK_FULL ? ENOSPC : EACCES;
+}
+
 /* The C library's rename refuses a target that exists. Everywhere else a file replaces it. */
 static int k_win_rename(const char *from, const char *to) {
     wchar_t *a = k_win_wide(from), *b = k_win_wide(to);
@@ -278,9 +283,30 @@ static int k_win_rename(const char *from, const char *to) {
     free(a);
     free(b);
     if (moved) return 0;
-    errno = code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ? ENOENT
-        : code == ERROR_NOT_ENOUGH_MEMORY ? ENOMEM : code == ERROR_DISK_FULL ? ENOSPC : EACCES;
+    errno = k_win_file_error(code);
     return -1;
+}
+
+/* The C library's "ab" finds the end and writes there in two steps, so two programs that append
+   at once lose lines. With this access alone, Windows itself writes each piece at the end. */
+static HANDLE k_win_append_open(const char *name) {
+    wchar_t *wide = k_win_wide(name);
+    HANDLE file = wide ? CreateFileW(wide, FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL) : INVALID_HANDLE_VALUE;
+    if (file == INVALID_HANDLE_VALUE) errno = k_win_file_error(wide ? GetLastError() : ERROR_NOT_ENOUGH_MEMORY);
+    free(wide);
+    return file;
+}
+static bool k_win_append(HANDLE file, const char *data, size_t length) {
+    while (length) {
+        DWORD piece = length > 0x40000000 ? 0x40000000 : (DWORD)length, written = 0;
+        if (!WriteFile(file, data, piece, &written, NULL) || !written) {
+            errno = k_win_file_error(GetLastError());
+            return false;
+        }
+        data += written;
+        length -= written;
+    }
+    return true;
 }
 
 /* Directory listing. */
