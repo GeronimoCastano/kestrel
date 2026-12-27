@@ -20,6 +20,7 @@ bumps the minor number.
 - `other : Self` in the body of a trait's method has the methods of the trait, as in `this.area() > other.area()`.
 - `counts[word] = 1` on a MutMap names `put`. The first hint said to parse the word as a number.
 - An import of a name that the module does not have says to check the name. It said to make it public.
+- An assignment to a parameter says what to do with it. The hint said to use `let mut`, which a parameter cannot have.
 - `x := 5` without `let` is an error of `kestrel check`. The check passed, and the build then named a missing feature.
 - More forms of other languages get a hint: `->` in a `match`, `x -> x + 1`, `if test:`, `/* */`, `<>`, `[Int]` as a type, `Map("a": 1)`,
   `constructor(...)`, `"%d" % n`, `if` on an Option and `xs.length` without `()`.

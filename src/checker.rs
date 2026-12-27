@@ -2113,17 +2113,35 @@ impl<'a> Checker<'a> {
     fn not_mutable(&mut self, node: &Node, name: &str) {
         let symbol = self.scopes.iter().rev().find_map(|scope| scope.get(name));
         let symbol = symbol.or_else(|| self.environment.values.get(name));
-        // A parameter, and a part of a pattern, has no place for the word.
-        let fix = symbol
+        let declared = symbol
             .and_then(|symbol| symbol.declared)
-            .map(|declared| declared.start)
-            .filter(|at| self.source.text[..*at].ends_with("let "))
+            .map(|declared| declared.start);
+        let before = |word| declared.is_some_and(|at| self.source.text[..at].ends_with(word));
+        // A parameter, and a part of a pattern, has no place for the word.
+        let fix = declared
+            .filter(|_| before("let "))
             .map(|at| crate::actions::insert_fix("Declare it with `let mut`", at, "mut "));
+        let (message, hint): (_, String) = if before("mut ") {
+            (
+                format!("`{name}` is a `mut` parameter: a function can change what it holds, but not replace it."),
+                "Assign to one of its fields, call a method that changes it, or return the new value.".into(),
+            )
+        } else if declared.is_some() && fix.is_none() {
+            (
+                format!("`{name}` was not declared with let mut."),
+                format!("Copy it into a variable of your own first: `let mut own := {name}`."),
+            )
+        } else {
+            (
+                format!("`{name}` was not declared with let mut."),
+                "Use let mut for a variable that you need to assign again.".into(),
+            )
+        };
         self.error_with_fixes(
             node,
             "E_IMMUTABLE_ASSIGNMENT",
-            format!("`{name}` was not declared with let mut."),
-            "Use let mut for a variable that you need to assign again.",
+            message,
+            &hint,
             fix.into_iter().collect(),
         );
     }

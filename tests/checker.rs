@@ -1220,6 +1220,25 @@ fn assignments_require_let_mut_and_the_same_type() {
 }
 
 #[test]
+fn an_assigned_parameter_gets_its_own_hint() {
+    for (source, part) in [
+        (
+            "function f(mut xs : List[Int]) : void { xs = xs + [1] }",
+            "return the new value",
+        ),
+        (
+            "function f(n : Int) : Int { n = n + 1\nn }",
+            "`let mut own := n`",
+        ),
+        ("let n := 1\nn = 2", "Use let mut for"),
+    ] {
+        let found = checked(source).diagnostics;
+        let hint = found[0].hint.as_deref().unwrap_or_default();
+        assert!(hint.contains(part), "{source}: {hint}");
+    }
+}
+
+#[test]
 fn if_branches_and_returns_are_checked() {
     refuses("function f() : Int = if true then 1 else false", "E_TYPE");
     refuses("function f() : Int { return true }", "E_TYPE");
