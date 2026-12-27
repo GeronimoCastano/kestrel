@@ -25,6 +25,9 @@ public enum Toml {
     TTable(List[(String, Toml)])
 }
 
+// How many tables and arrays may stand inside each other.
+const DEEPEST : Int = 256
+
 class TomlReader {
     public final text : String
     public var at : Int
@@ -267,6 +270,9 @@ function readKey(mut r : TomlReader) : List[String] or Error {
         if r.peek() != 46 {
             break
         }
+        if parts.length() == DEEPEST {
+            return r.fail("tables nest too deeply")
+        }
         r.at += 1
     }
     return parts
@@ -442,7 +448,7 @@ function readScalar(mut r : TomlReader) : Toml or Error {
 }
 
 function readValue(mut r : TomlReader, depth : Int) : Toml or Error {
-    if depth > 256 {
+    if depth > DEEPEST {
         return r.fail("values nest too deeply")
     }
     r.skipBlank()
@@ -488,7 +494,7 @@ function readValue(mut r : TomlReader, depth : Int) : Toml or Error {
                 return r.fail("expected = in an inline table")
             }
             r.at += 1
-            let value := readValue(r, depth + 1)?
+            let value := readValue(r, depth + key.length())?
             for (i in range(1, key.length() + 1)) {
                 if closedTables.contains(joinKey(key.take(i))) {
                     return r.fail("an inline table cannot be extended")
@@ -726,8 +732,8 @@ public function parse(text : String) : Toml or Error {
                 return r.fail(f"expected = after `{joinKey(key)}`")
             }
             r.at += 1
-            let value := readValue(r, 0)?
             let path := current + key
+            let value := readValue(r, path.length() - 1)?
             checkSealed(r, path)?
             for (i in range(1, key.length())) {
                 r.declarations = r.declarations.add(tableId(r, current + key.take(i)))

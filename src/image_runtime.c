@@ -34,8 +34,8 @@ static void k_webp_open(void) {
     };
     /* The variable names a library outside the search path. */
     const char *chosen = getenv("KESTREL_LIBWEBP");
-    void *library = chosen && *chosen ? dlopen(chosen, RTLD_NOW) : NULL;
-    for (size_t i = 0; !(chosen && *chosen) && !library && i < sizeof names / sizeof *names; ++i) library = dlopen(names[i], RTLD_NOW);
+    void *library = chosen && *chosen ? k_library_open(chosen, RTLD_NOW) : NULL;
+    for (size_t i = 0; !(chosen && *chosen) && !library && i < sizeof names / sizeof *names; ++i) library = k_library_open(names[i], RTLD_NOW);
     if (!library) return;
     void *rgb = dlsym(library, "WebPEncodeRGB"), *rgba = dlsym(library, "WebPEncodeRGBA"), *release = dlsym(library, "WebPFree");
     k_webp.read[0] = dlsym(library, "WebPGetFeaturesInternal");

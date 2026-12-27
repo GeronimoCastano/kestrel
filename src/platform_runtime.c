@@ -236,7 +236,7 @@ static char *k_win_getenv(const char *name) {
     return value;
 }
 
-/* Shared libraries. LoadLibrary searches the program's folder and PATH. */
+/* Shared libraries. LoadLibrary searches the program's folder, the system's and PATH. */
 #undef RTLD_LAZY
 #define RTLD_LAZY 1
 #undef RTLD_NOW
@@ -247,6 +247,8 @@ static char k_win_library_error[512];
 static void *k_win_dlopen(const char *name, int flags) {
     (void)flags;
     wchar_t *wide = k_win_wide(name);
+    /* Takes the current folder out of the search, where anybody may have put a file of that name. */
+    SetDllDirectoryW(L"");
     HMODULE module = wide ? LoadLibraryW(wide) : NULL;
     if (!module) {
         DWORD code = GetLastError();
@@ -323,6 +325,21 @@ static int k_win_closedir(KWinDir *directory) {
     FindClose(directory->find);
     free(directory);
     return 0;
+}
+
+/* realpath with a NULL buffer: the path that a file has behind its links. */
+static char *k_win_realpath(const char *name) {
+    wchar_t *wide = k_win_wide(name);
+    HANDLE file = wide ? CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL) : INVALID_HANDLE_VALUE;
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    DWORD size = GetFinalPathNameByHandleW(file, NULL, 0, FILE_NAME_NORMALIZED);
+    wchar_t *found = size ? malloc((size_t)size * sizeof *found) : NULL;
+    DWORD length = found ? GetFinalPathNameByHandleW(file, found, size, FILE_NAME_NORMALIZED) : 0;
+    CloseHandle(file);
+    char *text = length && length < size ? k_win_narrow(found) : NULL;
+    free(found);
+    return text;
 }
 
 /* Files, processes and the C library names that differ. */
@@ -514,6 +531,7 @@ static KWinLocale k_win_uselocale(KWinLocale locale) { return locale; }
 #define rename k_win_rename
 #undef opendir
 #define opendir k_win_opendir
+#define realpath(name, buffer) k_win_realpath(name)
 #undef readdir
 #define readdir k_win_readdir
 #undef closedir

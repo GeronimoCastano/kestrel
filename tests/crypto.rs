@@ -302,20 +302,27 @@ for (_ in range(40)) {
 }
 print(good)
 let now := time.now()
-function signed(c : Claims) : String or Error with Effects = crypto.signToken(c, "s")
-print(show(crypto.checkToken(signed(Claims("a", exp = Some(now - 30.0)))?, "s", None)))
-print(show(crypto.checkToken(signed(Claims("a", exp = Some(now - 90.0)))?, "s", None)))
-print(show(crypto.checkToken(signed(Claims("a", exp = Some(now + 90.0), nbf = Some(now + 80.0)))?, "s", None)))
-print(show(crypto.checkToken(signed(Claims("a"))?, "s", None)))
-let many := crypto.signToken(Many("a", now + 90.0, ["x", "shop"]), "s")?
-let read : Many or Error := crypto.checkToken(many, "s", Some("shop"))
+let secret := "a secret of thirty-two letters.."
+function signed(c : Claims) : String or Error with Effects = crypto.signToken(c, secret)
+print(show(crypto.checkToken(signed(Claims("a", exp = Some(now - 30.0)))?, secret, None)))
+print(show(crypto.checkToken(signed(Claims("a", exp = Some(now - 90.0)))?, secret, None)))
+print(show(crypto.checkToken(signed(Claims("a", exp = Some(now + 90.0), nbf = Some(now + 80.0)))?, secret, None)))
+print(show(crypto.checkToken(signed(Claims("a"))?, secret, None)))
+let many := crypto.signToken(Many("a", now + 90.0, ["x", "shop"]), secret)?
+let read : Many or Error := crypto.checkToken(many, secret, Some("shop"))
 print(match read { Many(_, _, names) => names.length(), _ => 0 })
 // A claim that is None is left out, whatever the others hold.
-let odd := crypto.signToken(Odd("a:null,\"}{", None, [Some(1), None], None), "s")?
+let odd := crypto.signToken(Odd("a:null,\"}{", None, [Some(1), None], None), secret)?
 print(odd.split(".")[1])
-match crypto.signToken("text", "s") { Error(e) => print(e.message()), _ => print("wrong") }
-let other : Many or Error := crypto.checkToken(many, "s", Some("shops"))
+match crypto.signToken("text", secret) { Error(e) => print(e.message()), _ => print("wrong") }
+let other : Many or Error := crypto.checkToken(many, secret, Some("shops"))
 print(match other { Error(_) => "refused", _ => "wrong" })
+// Anybody with one token can guess a short secret, or one that is empty.
+for (short in ["", "a secret of thirty-one letters."]) {
+    match crypto.signToken(claims, short) { Error(e) => print(e.message()), _ => print("wrong") }
+    let read : Claims or Error := crypto.checkToken(many, short, None)
+    match read { Error(e) => print(e.message()), _ => print("wrong") }
+}
 "#
     ));
     assert_eq!(
@@ -333,6 +340,10 @@ print(match other { Error(_) => "refused", _ => "wrong" })
             "eyJzdWIiOiJhOm51bGwsXCJ9eyIsImIiOlsxLG51bGxdfQ",
             "std.crypto: the claims of a token are a record or a Map",
             "refused",
+            "std.crypto: the secret for tokens needs 32 characters or more, as newKey() gives",
+            "std.crypto: the secret for tokens needs 32 characters or more, as newKey() gives",
+            "std.crypto: the secret for tokens needs 32 characters or more, as newKey() gives",
+            "std.crypto: the secret for tokens needs 32 characters or more, as newKey() gives",
         ]
     );
 }
@@ -347,7 +358,11 @@ for (text in ["", "-----BEGIN PRIVATE KEY-----\nAAAA", "-----BEGIN PRIVATE KEY--
 for (text in ["", "{\"keys\":[]}", "{\"keys\":[{\"kty\":\"RSA\",\"n\":\"AQAB\",\"e\":\"AQAB\"}]}", "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-384\"}]}"]) {
     match crypto.keySet(text) { Error(e) => print(e.message().slice(0, 40)), _ => print("wrong") }
 }
-match crypto.signToken(Map("a" => 1), "") { Error(e) => print(e.message()), _ => print("wrong") }
+// Every signature fits a key with the exponent 1. The others are even, zero, empty and huge.
+for (exponent in ["AQ", "AAE", "Ag", "AA", "", "AQAAAAE"]) {
+    match crypto.keySet("KEYSET".replace("AQAB", exponent)) { Error(e) => print(e.message()), _ => print("wrong") }
+}
+match crypto.signToken(Map("a" => 1), "") { Error(e) => print(e.message().slice(0, 42)), _ => print("wrong") }
 "#,
     );
     assert_eq!(
@@ -362,7 +377,13 @@ match crypto.signToken(Map("a" => 1), "") { Error(e) => print(e.message()), _ =>
             "std.crypto: the key set has no key for R",
             "std.crypto: an RSA key needs 2048 to 819",
             "std.crypto: the key set has no key for R",
-            "std.crypto: the secret for tokens is empty",
+            "std.crypto: the RSA key has an unsafe exponent",
+            "std.crypto: the RSA key has an unsafe exponent",
+            "std.crypto: the RSA key has an unsafe exponent",
+            "std.crypto: the RSA key has an unsafe exponent",
+            "std.crypto: the RSA key has an unsafe exponent",
+            "std.crypto: the RSA key has an unsafe exponent",
+            "std.crypto: the secret for tokens needs 32",
         ]
     );
 }

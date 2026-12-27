@@ -236,7 +236,12 @@ function item(items : List[(Int, Bytes)], at : Int, tag : Int) : Bytes or Error 
 function word(n : Int) : Bytes or Error =
     Bytes([n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255])
 
-function strong(modulus : Bytes) : void or Error {
+function strong(modulus : Bytes, exponent : Bytes) : void or Error {
+    // Every signature fits a key whose exponent is 1, and a huge one keeps the program busy.
+    let odd := !exponent.isEmpty() && exponent.at(exponent.length() - 1) % 2 == 1
+    if !odd || exponent.length() > 4 || exponent.toList() == [1] {
+        return Error("std.crypto: the RSA key has an unsafe exponent")
+    }
     let bits := modulus.length() * 8
     if bits < 2048 || bits > 8192 {
         return Error("std.crypto: an RSA key needs 2048 to 8192 bits")
@@ -293,10 +298,7 @@ public function keySet(text : String) : KeySet or Error {
         if key.kty == "RSA" && (key.alg == "" || key.alg == "RS256") {
             let n := trimmed(base64DecodeBytes(key.n, urlSafe = true)?)
             let e := trimmed(base64DecodeBytes(key.e, urlSafe = true)?)
-            strong(n)?
-            if e.isEmpty() {
-                return Error("std.crypto: a key in the set has no exponent")
-            }
+            strong(n, e)?
             let none := "".bytes()
             keys.append(
                 PublicKey(
@@ -416,7 +418,7 @@ function rsaKey(whole : Bytes, inner : Bytes, id : String) : SigningKey or Error
     let e := trimmed(item(numbers, 2, 2)?)
     let p := trimmed(item(numbers, 4, 2)?)
     let q := trimmed(item(numbers, 5, 2)?)
-    strong(n)?
+    strong(n, e)?
     return SigningKey(id, true, whole, inner, rsaBlob("RSA2", e, n, p, q)?)
 }
 
@@ -485,8 +487,11 @@ public function signToken[T : json.Codable](
 }
 
 function hs256(secret : String, body : String) : Bytes or Error {
-    if secret == "" {
-        return Error("std.crypto: the secret for tokens is empty")
+    // RFC 7518 asks for this length. Anybody who has one token can guess a short secret offline.
+    if secret.byteLength() < 32 {
+        return Error(
+            "std.crypto: the secret for tokens needs 32 characters or more, as newKey() gives",
+        )
     }
     return hexDecodeBytes(hmacSha256(secret, body))
 }
@@ -736,7 +741,7 @@ function passkeyKey(text : String) : PublicKey or Error {
         let numbers := derItems(item(derItems(key)?, 0, 48)?)?
         let n := trimmed(item(numbers, 0, 2)?)
         let e := trimmed(item(numbers, 1, 2)?)
-        strong(n)?
+        strong(n, e)?
         return PublicKey("", true, key, rsaBlob("RSA1", e, n, "".bytes(), "".bytes())?)
     }
     if kind == CURVE_KIND &&

@@ -267,6 +267,16 @@ static K_UNUSED bool k_fs_is_dir(KString path) {
     free(name);
     return found;
 }
+/* The one path of a file without links in it, or "" when there is none. */
+static K_UNUSED KString k_fs_real_path(KString path) {
+    if (memchr(path.data, 0, path.length)) return K_TEXT("");
+    char *name = k_c_text(path), *real = realpath(name, NULL);
+    free(name);
+    if (!real) return K_TEXT("");
+    KString result = k_string_bytes(real, strlen(real));
+    free(real);
+    return result;
+}
 static K_UNUSED bool k_fs_create_dirs(KString path, KError *error) {
     if (memchr(path.data, 0, path.length)) { *error = k_runtime_error(3, K_TEXT("A file path contains a NUL character")); return false; }
     char *name = k_c_text(path);
@@ -453,6 +463,7 @@ static K_UNUSED void k_os_write(KString text, bool error_stream) {
 }
 /* False when the variable is not set, or holds bytes that are not text. */
 static K_UNUSED bool k_os_env(KString name, KString *value) {
+    if (memchr(name.data, 0, name.length)) return false;
     char *key = k_c_text(name);
     const char *found = getenv(key);
     free(key);
@@ -529,6 +540,7 @@ static K_UNUSED KString k_os_drain(FILE *pipe) {
 /* Runs a command through the system shell, sh or cmd.exe on Windows, and captures its
    standard output. */
 static K_UNUSED bool k_os_run(KString command, int64_t *status, KString *output, KError *error) {
+    if (memchr(command.data, 0, command.length)) { *error = k_runtime_error(3, K_TEXT("A command contains a NUL character")); return false; }
     char *text = k_c_text(command);
     fflush(stdout);
     FILE *pipe = popen(text, "r");
@@ -578,8 +590,16 @@ static K_UNUSED bool k_os_run_words(char **words, int64_t *status, KString *outp
     fflush(stdout);
 #ifdef _WIN32
     wchar_t *name = k_win_wide(words[0]);
-    wchar_t found[32768];
-    DWORD size = SearchPathW(NULL, name, L".exe", (DWORD)(sizeof found / sizeof *found), found, NULL);
+    wchar_t found[32768], *path = NULL;
+    /* By itself, SearchPathW takes a program of the current folder before one on PATH. */
+    if (!wcspbrk(name, L"/\\:")) {
+        DWORD room = GetEnvironmentVariableW(L"PATH", NULL, 0);
+        path = calloc((size_t)room + 1, sizeof *path);
+        if (!path) k_fatal("Out of memory");
+        GetEnvironmentVariableW(L"PATH", path, room + 1);
+    }
+    DWORD size = path && !*path ? 0 : SearchPathW(path, name, L".exe", (DWORD)(sizeof found / sizeof *found), found, NULL);
+    free(path);
     free(name);
     if (!size || size >= sizeof found / sizeof *found) { errno = ENOENT; *error = k_io_error("Cannot run command"); return false; }
     if (k_os_is_batch(found)) {

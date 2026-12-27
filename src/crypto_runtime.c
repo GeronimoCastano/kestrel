@@ -274,7 +274,7 @@ static struct {
 static void k_openssl_load(void) {
     static const char *const names[] = {"libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so", NULL};
     void *library = NULL;
-    for (const char *const *name = names; *name && !library; ++name) library = dlopen(*name, RTLD_NOW);
+    for (const char *const *name = names; *name && !library; ++name) library = k_library_open(*name, RTLD_NOW);
     k_openssl.ready = k_crypto_symbol(library, "d2i_PublicKey", &k_openssl.read_public)
         && k_crypto_symbol(library, "d2i_PUBKEY", &k_openssl.read_spki)
         && k_crypto_symbol(library, "d2i_AutoPrivateKey", &k_openssl.read_private)

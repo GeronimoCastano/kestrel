@@ -3032,6 +3032,13 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             }
             add("tempDir", effectful(vec![], fallible(string())));
         }
+        // Where a folder really is, for path.walk.
+        "std.fs.rt" => {
+            add(
+                "realPath",
+                effectful(vec![Type::named("String")], Type::named("String")),
+            );
+        }
         // The console behind std.io: output without a newline, standard error, and a prompt.
         "std.io.rt" => {
             let string = || Type::named("String");

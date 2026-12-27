@@ -92,6 +92,23 @@ for (s in ["01", "-01", "1.", "1.e2", "-.5", "1e999", "9007199254740993", "1e-99
     );
 }
 
+/// A long dotted key nests as deeply as brackets do.
+#[test]
+fn toml_refuses_a_document_made_to_nest_without_end() {
+    assert_eq!(
+        stdout(
+            r####"import std.toml
+let deep := "a." * 100000 + "a"
+for (text in [f"{deep} = 1", f"[{deep}]", f"x = {{ {deep} = 1 }}", "x = " + "[" * 100000, "a." * 200 + "a = 1"]) {
+    print(match toml.parse(text) { Error(e) => e.message().contains("too deeply").text(), _ => "read" })
+}
+"####,
+            &[],
+        ),
+        "true\ntrue\ntrue\ntrue\nread\n"
+    );
+}
+
 #[test]
 fn toml_rejects_what_toml_1_0_rejects() {
     assert_eq!(

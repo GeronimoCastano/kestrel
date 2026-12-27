@@ -264,9 +264,9 @@ static bool k_sql_no_zero(const char *data, size_t length, const char *what, KEr
 static void *k_sql_library(const char *const *names, const char *variable) {
     /* The variable names a library outside the search path. */
     const char *chosen = getenv(variable);
-    if (chosen && *chosen) return dlopen(chosen, K_SQL_OPEN_FLAGS);
+    if (chosen && *chosen) return k_library_open(chosen, K_SQL_OPEN_FLAGS);
     for (; *names; ++names) {
-        void *library = dlopen(*names, K_SQL_OPEN_FLAGS);
+        void *library = k_library_open(*names, K_SQL_OPEN_FLAGS);
         if (library) return library;
     }
     return NULL;

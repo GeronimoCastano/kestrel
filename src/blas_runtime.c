@@ -7,6 +7,25 @@
 #include <dlfcn.h>
 #endif
 
+/* Loads a library that the program uses when it is there. macOS and Windows also look for a bare
+   name in the current folder, where anybody may have put a file of that name, so this looks in
+   the folders of the system and of Homebrew instead. */
+__attribute__((unused)) static void *k_library_open(const char *name, int flags) {
+#ifdef __APPLE__
+    static const char *const folders[] = { "/opt/homebrew/lib", "/usr/local/lib", "/usr/lib" };
+    if (!strchr(name, '/')) {
+        void *library = NULL;
+        char path[1024];
+        for (size_t i = 0; i < sizeof folders / sizeof *folders && !library; ++i) {
+            int length = snprintf(path, sizeof path, "%s/%s", folders[i], name);
+            if (length > 0 && (size_t)length < sizeof path) library = dlopen(path, flags);
+        }
+        return library;
+    }
+#endif
+    return dlopen(name, flags);
+}
+
 typedef void (*KBlasDgemm)(int, int, int, int, int, int, double, const double *, int, const double *, int, double, double *, int);
 typedef void (*KBlasDgemv)(int, int, int, int, double, const double *, int, const double *, int, double, double *, int);
 typedef void (*KBlasDaxpy)(int, double, const double *, int, double *, int);
@@ -37,7 +56,7 @@ static void k_blas_initialize(void) {
     };
     for (int i = 0; libraries[i]; ++i) {
         if (!*libraries[i]) continue;
-        void *handle = dlopen(libraries[i], RTLD_LAZY | RTLD_LOCAL);
+        void *handle = k_library_open(libraries[i], RTLD_LAZY | RTLD_LOCAL);
         if (!handle) continue;
         void *gemm = dlsym(handle, "cblas_dgemm");
         void *gemv = dlsym(handle, "cblas_dgemv");

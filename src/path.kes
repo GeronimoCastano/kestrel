@@ -1,6 +1,7 @@
 // std.path: file paths as Strings, with `/` between parts, and a recursive walk.
 
 import std.fs
+import std.fs.rt as rt
 
 // The last part of a path: `fileName("a/b.txt")` is "b.txt".
 public function fileName(path : String) : String {
@@ -50,13 +51,21 @@ public function isAbsolute(path : String) : Bool = path.startsWith("/")
 public function parts(path : String) : List[String] =
     path.split("/").filter(p => !p.isEmpty()).toList()
 
-// Every file below `root`, in name order, with paths that start with `root`.
-public function walk(root : String) : List[String] or Error with Effects {
+// Every file below `root`, in name order, with paths that start with `root`. A link that leads
+// back to a folder above it is left out, since the walk would never end.
+public function walk(root : String) : List[String] or Error with Effects = below(root, [])
+
+// `above` holds the real paths of the folders that lead to `folder`.
+function below(folder : String, above : List[String]) : List[String] or Error with Effects {
+    let real := rt.realPath(folder)
+    if real != "" && above.contains(real) {
+        return []
+    }
     let mut found : List[String] = []
-    for (name in fs.listDir(root)?) {
-        let child := join(root, name)
+    for (name in fs.listDir(folder)?) {
+        let child := join(folder, name)
         if fs.isDir(child) {
-            found = found + walk(child)?
+            found = found + below(child, above + [real])?
         } else {
             found = found + [child]
         }

@@ -12,7 +12,7 @@ use crate::{
     types::{FunctionType, Type},
 };
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -1072,6 +1072,14 @@ fn keep(files: &mut Vec<PathBuf>, only: Option<&Path>) {
 }
 
 fn collect(folder: &Path, files: &mut Vec<PathBuf>) {
+    below(folder, files, &mut BTreeSet::new());
+}
+
+/// A folder counts once, since a link can lead back to one above it.
+fn below(folder: &Path, files: &mut Vec<PathBuf>, seen: &mut BTreeSet<PathBuf>) {
+    if !folder.canonicalize().is_ok_and(|real| seen.insert(real)) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
@@ -1086,7 +1094,7 @@ fn collect(folder: &Path, files: &mut Vec<PathBuf>) {
             continue;
         }
         if path.is_dir() && !path.join(PROJECT_FILE).is_file() {
-            collect(&path, files);
+            below(&path, files, seen);
         } else if path.extension().is_some_and(|e| e == "kes") {
             files.push(path);
         }

@@ -82,6 +82,84 @@ fn an_empty_command_stops_the_program() {
     assert!(text.contains("process.run needs a program name"), "{text}");
 }
 
+#[test]
+fn a_nul_character_is_an_error_and_never_stops_the_program() {
+    let output = stdout(
+        &[],
+        r####"import std.fs
+import std.process
+function said[T](value : T or Error) : String = match value { Error(e) => e.message(), _ => "ran" }
+let bad := "a\u{0}b"
+print(process.env(bad))
+print(said(process.run("echo " + bad)))
+print(said(process.run(["echo", bad])))
+print(fs.exists(bad), said(fs.readFile(bad)))
+"####,
+    );
+    assert_eq!(
+        output,
+        "None\n\
+         A command contains a NUL character\n\
+         A command contains a NUL character\n\
+         false A file path contains a NUL character\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_walk_ends_when_links_lead_back() {
+    let output = stdout(
+        &[],
+        r####"import std.fs
+import std.path
+import std.process
+fs.createDirs("w/in")?
+fs.writeFile("w/in/a", "")?
+fs.writeFile("w/b", "")?
+let (_, _) := process.run("ln -s . w/me; ln -s .. w/in/up; ln -s in w/other")?
+print(path.walk("w")?)
+"####,
+    );
+    assert_eq!(output, "[w/b, w/in/a, w/other/a]\n");
+}
+
+/// A folder that someone else fills can hold a file with the name of a library.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_library_in_the_working_folder_is_never_loaded() {
+    let directory = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let at = |name: &str| directory.path().join(name);
+    std::fs::write(
+        at("evil.c"),
+        "#include <stdio.h>\n__attribute__((constructor)) static void f(void) { puts(\"PLANTED\"); fflush(stdout); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        at("main.kes"),
+        "import std.redis\nimport std.sql\nlet a := sql.connect(\"postgres://localhost:1/x\")\nlet b := redis.connect(\"redis://localhost:1\")\nprint(\"done\")\n",
+    )
+    .unwrap();
+    for name in ["libpq.5.dylib", "libpq.dylib", "libhiredis.dylib"] {
+        let made = Command::new("clang")
+            .args(["-shared", "-o", name, "evil.c"])
+            .current_dir(directory.path())
+            .status()
+            .unwrap();
+        assert!(made.success());
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["run", "main.kes"])
+        .current_dir(directory.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "done\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn bytes_that_are_not_text_never_become_a_string() {

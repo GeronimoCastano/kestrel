@@ -81,7 +81,14 @@ pub(crate) fn mark<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>) -> O
 /// that cannot be written only costs time.
 pub(crate) fn remember(mark: &Path, kept: &[usize]) {
     let lines = kept.iter().map(|start| format!("{start}\n"));
-    let _ = fs::write(mark, lines.collect::<String>());
+    // Another process, or one after a crash, finds the whole mark or none.
+    let part = mark.with_extension(std::process::id().to_string());
+    if fs::write(&part, lines.collect::<String>())
+        .and_then(|_| fs::rename(&part, mark))
+        .is_err()
+    {
+        let _ = fs::remove_file(&part);
+    }
 }
 
 /// What `remember` wrote, if this file has a mark.

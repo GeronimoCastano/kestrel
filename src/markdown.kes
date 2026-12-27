@@ -254,7 +254,9 @@ class BlockReader {
 
     function top() : Int = this.open.length() - 1
 
+    // Blanks that an outer block has looked past already are not read again.
     mut function look() : void {
+        if this.next >= this.at { return }
         this.next = this.at
         this.nextColumn = this.column
         while isBlank(byte(this.line, this.next)) {
@@ -360,6 +362,7 @@ class BlockReader {
         this.number += 1
         this.at = 0
         this.column = 0
+        this.next = -1
         this.halfTab = false
         // How many of the open blocks this line belongs to.
         let mut kept := 1
@@ -1039,8 +1042,8 @@ class InlineReader {
     var depths : Array[Int]
     var runs : Array[Run]
     var waiting : Array[Waiting]
-    // Lengths of backtick runs that nothing closes.
-    var openTicks : Set[Int] = Set()
+    // Where the last run of backticks of each length starts, once the first one was met.
+    var lastTicks : Option[Map[Int, Int]] = None
 
     new(text : String, links : Map[String, (String, String)]) {
         this.text = text
@@ -1270,7 +1273,7 @@ class InlineReader {
         let text := this.text
         let start := skip(text, this.at, TICK)
         let size := start - this.at
-        let mut i := if this.openTicks.contains(size) then text.byteLength() else start
+        let mut i := if this.lastRun(size) < start then text.byteLength() else start
         while i < text.byteLength() {
             if byte(text, i) != TICK {
                 i += 1
@@ -1291,9 +1294,23 @@ class InlineReader {
             }
             i = end
         }
-        this.openTicks = this.openTicks.add(size)
         let _ := this.pushText(text.byteSlice(this.at, start))
         this.at = start
+    }
+
+    // Where the last run of `size` backticks starts, or -1.
+    mut function lastRun(size : Int) : Int {
+        if this.lastTicks.isNone() {
+            let mut found : Map[Int, Int] = Map()
+            let mut i := this.at
+            while i < this.text.byteLength() {
+                let end := skip(this.text, i, TICK)
+                if end > i { found = found.put(end - i, i) }
+                i = end + 1
+            }
+            this.lastTicks = Some(found)
+        }
+        match this.lastTicks { Some(found) => found.get(size) ?? -1, None => -1 }
     }
 
     // `<https://example.com>` and `<ada@example.com>`. A comment vanishes and any other `<` is text.
@@ -1385,6 +1402,8 @@ class InlineReader {
             let to := this.runs[c].node
             if this.depth(from, to) >= DEEPEST {
                 this.runs[c].gone = true
+                // What begins further out would go too deep as well.
+                for (each in range(18)) { floor[each] = floor[each].max(o + 1) }
                 continue
             }
             for (between in range(o + 1, c)) { this.runs[between].gone = true }
@@ -1433,10 +1452,14 @@ class InlineReader {
             let _ := this.pushText("]")
             return
         }
-        let found :=
-            if begun.active && this.depth(begun.node, 1) < DEEPEST then this.target(begun, at)
-            else Option.None
+        let found := if begun.active then this.target(begun, at) else Option.None
         let (to, title, end) := found ?? {
+            let _ := this.pushText("]")
+            return
+        }
+        if this.depth(begun.node, 1) >= DEEPEST {
+            // The brackets around this one would go too deep as well.
+            this.waiting.clear()
             let _ := this.pushText("]")
             return
         }

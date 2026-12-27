@@ -2203,6 +2203,34 @@ fn renaming_a_local_leaves_the_same_spelled_names_in_other_functions_alone() {
     assert_eq!(client.finish(), 0);
 }
 
+/// A link to a folder above it makes a tree without an end.
+#[cfg(unix)]
+#[test]
+fn references_end_in_a_folder_that_links_to_itself() {
+    let directory = root();
+    std::os::unix::fs::symlink(".", directory.path().join("one")).unwrap();
+    std::os::unix::fs::symlink(".", directory.path().join("two")).unwrap();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "shapes.kes");
+    let text = "public function area(s : Int) : Int = s * 2\nprint(area(2))\n";
+    client.open(&uri, text);
+    let references = client.request(
+        2,
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": position(text, "area(2)", 1),
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    assert_eq!(
+        references["result"].as_array().map(Vec::len),
+        Some(2),
+        "{references}"
+    );
+}
+
 #[test]
 fn record_fields_in_constructors_and_updates_rename_with_their_declaration() {
     let directory = root();

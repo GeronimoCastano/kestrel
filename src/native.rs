@@ -886,6 +886,7 @@ impl Emitter<'_> {
             )?,
             "fs.resource.exists" => format!("k_fs_resource_exists({})", arg(0)),
             "fs.isDir" => format!("k_fs_is_dir({})", arg(0)),
+            "fs.rt.realPath" => format!("k_fs_real_path({})", arg(0)),
             "fs.createDirs" => fallible(format!("k_fs_create_dirs({}, &error_)", arg(0)), "", "")?,
             "fs.remove" => fallible(format!("k_fs_remove({}, &error_)", arg(0)), "", "")?,
             "fs.rename" => fallible(
@@ -1099,7 +1100,7 @@ impl Emitter<'_> {
                         .position(|layout| matches!(layout.kind, LayoutKind::List(Ty::String)))
                         .ok_or("run needs List[String]")?;
                     format!(
-                        "(({{ KRecord_{list} words_ = {}; int64_t status_; KString output_; KError error_; size_t count_ = words_.handle ? words_.handle->length : 0; if (!count_) k_trap({at}, \"process.run needs a program name\"); char **argv_ = malloc((count_ + 1) * sizeof *argv_); if (!argv_) k_fatal(\"Out of memory\"); for (size_t i_ = 0; i_ < count_; ++i_) argv_[i_] = k_c_text(k_list_{list}_at(words_, (int64_t)i_, {at})); argv_[count_] = NULL; bool ran_ = k_os_run_words(argv_, &status_, &output_, &error_); for (size_t i_ = 0; i_ < count_; ++i_) free(argv_[i_]); free(argv_); ran_ {result}; }}))",
+                        "(({{ KRecord_{list} words_ = {}; bool whole_ = true; int64_t status_; KString output_; KError error_; size_t count_ = words_.handle ? words_.handle->length : 0; if (!count_) k_trap({at}, \"process.run needs a program name\"); char **argv_ = malloc((count_ + 1) * sizeof *argv_); if (!argv_) k_fatal(\"Out of memory\"); for (size_t i_ = 0; i_ < count_; ++i_) {{ KString word_ = k_list_{list}_at(words_, (int64_t)i_, {at}); whole_ = whole_ && !memchr(word_.data, 0, word_.length); argv_[i_] = whole_ ? k_c_text(word_) : NULL; }} argv_[count_] = NULL; if (!whole_) error_ = k_runtime_error(3, K_TEXT(\"A command contains a NUL character\")); bool ran_ = whole_ && k_os_run_words(argv_, &status_, &output_, &error_); for (size_t i_ = 0; i_ < count_; ++i_) free(argv_[i_]); free(argv_); ran_ {result}; }}))",
                         arg(0)
                     )
                 }

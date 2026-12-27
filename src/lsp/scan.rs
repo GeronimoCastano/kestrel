@@ -183,11 +183,16 @@ fn each_file(
 }
 
 /// The `.kes` files under the package folder, then the open files outside it.
-/// Hidden folders and build output are skipped.
+/// Hidden folders and build output are skipped. A folder counts once, since a
+/// link can lead back to one above it.
 fn package_files(job: &Job) -> Vec<PathBuf> {
     let mut files = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     let mut pending = vec![job.root.clone()];
     while let Some(folder) = pending.pop() {
+        if !folder.canonicalize().is_ok_and(|real| seen.insert(real)) {
+            continue;
+        }
         let Ok(entries) = fs::read_dir(&folder) else {
             continue;
         };

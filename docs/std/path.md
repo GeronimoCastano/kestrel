@@ -133,6 +133,7 @@ themselves are not listed.
 | `root : String` | The directory to walk. |
 
 The walk is depth first, and each directory's entries are visited in byte order.
+It follows a link to a directory, except one that leads back to a directory above it.
 
 ```kestrel
 for (file in path.walk("src")?) {

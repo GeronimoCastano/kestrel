@@ -176,7 +176,7 @@ a record or a Map, and a claim that is `None` is left out. Give it an end with
 | Argument | Meaning |
 |---|---|
 | `claims : T` | A record or a Map with a JSON form. |
-| `secret : String` | Long and random, such as the result of `newKey`. |
+| `secret : String` | 32 characters or more and random, such as the result of `newKey`. A shorter one is an Error. |
 
 ```kestrel
 import std.crypto
@@ -249,6 +249,7 @@ the server, and accept it once.
 
 Reads the answer of `navigator.credentials.create` and gives what to store: the record
 `Passkey(id : String, key : String, uses : Int)`.
+Refuse an `id` that your database has already, so nobody takes over another person's passkey.
 
 | Argument | Meaning |
 |---|---|

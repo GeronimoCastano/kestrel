@@ -158,9 +158,9 @@ static pthread_mutex_t k_redis_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *k_redis_library(const char *const *names, const char *variable) {
     /* The variable names a library outside the search path. */
     const char *chosen = getenv(variable);
-    if (chosen && *chosen) return dlopen(chosen, RTLD_NOW | RTLD_GLOBAL);
+    if (chosen && *chosen) return k_library_open(chosen, RTLD_NOW | RTLD_GLOBAL);
     for (; *names; ++names) {
-        void *library = dlopen(*names, RTLD_NOW | RTLD_GLOBAL);
+        void *library = k_library_open(*names, RTLD_NOW | RTLD_GLOBAL);
         if (library) return library;
     }
     return NULL;

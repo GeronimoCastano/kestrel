@@ -425,7 +425,7 @@ static bool k_http_curl_open(KHttpCurl *curl) {
 #endif
     };
     void *library = NULL;
-    for (size_t i = 0; i < sizeof names / sizeof names[0] && !library; i++) library = dlopen(names[i], K_HTTP_OPEN_FLAGS);
+    for (size_t i = 0; i < sizeof names / sizeof names[0] && !library; i++) library = k_library_open(names[i], K_HTTP_OPEN_FLAGS);
     if (!library) {
         const char *reason = dlerror();
         snprintf(k_http_load_error, sizeof k_http_load_error, "std.http: cannot load libcurl (%s)", reason ? reason : "not found");

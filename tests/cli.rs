@@ -21,6 +21,36 @@ fn stdin(args: &[&str], source: &str) -> Output {
 }
 
 // Notepad saves a byte-order mark, and Windows PowerShell sends one ahead of piped text.
+/// A link to a folder above it makes a tree without an end.
+#[cfg(unix)]
+#[test]
+fn test_ends_in_a_folder_that_links_to_itself() {
+    let directory = kestrel::native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let tests = directory.path().join("tests");
+    std::fs::create_dir(&tests).unwrap();
+    std::fs::write(
+        tests.join("one.kes"),
+        "import std.test.{assertTrue}\n@test\nfunction works() : void { assertTrue(1 == 1) }\n",
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("kestrel.project"), "package app\n").unwrap();
+    for name in ["a", "b"] {
+        std::os::unix::fs::symlink(".", tests.join(name)).unwrap();
+        std::os::unix::fs::symlink(".", directory.path().join(name)).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .arg("test")
+        .arg(directory.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && text.contains("1 passed"),
+        "{text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn a_leading_byte_order_mark_is_not_part_of_the_program() {
     let output = stdin(&["run", "-"], "\u{feff}print(\"bom\")\n");

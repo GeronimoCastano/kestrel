@@ -6,6 +6,14 @@ bumps the minor number.
 
 ## Unreleased
 
+- macOS loads the libraries of `std.sql`, `std.redis`, `std.crypto`, `std.http` and `std.image` from Homebrew, `/usr/local/lib`
+  and the system. It also looked in the folder you ran the program from, where a stranger's file could wait. On Windows,
+  `process.run` with a list and these libraries skip that folder too.
+- `crypto.signToken` and `checkToken` refuse a secret with fewer than 32 characters. RSA keys with an unsafe exponent, such
+  as 1, are an Error.
+- `process.run` gives an Error for a command with a NUL character, and `process.env` gives `None`. Both stopped the program.
+- `path.walk`, `kestrel test` and the editor's search for references end in a folder with links to itself.
+- `std.toml` refuses keys that nest more than 256 deep, and `std.markdown` reads texts made to be slow in time.
 - A field whose type needs an import, such as `taken : DateTime`, gets an error that names the import. It asked for a type
   parameter.
 - The editor fixes more mistakes with one click: a missing `mut` or `with Effects`, a misspelled member, `"a" + n`
