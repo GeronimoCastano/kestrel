@@ -243,6 +243,17 @@ static K_UNUSED bool k_fs_read_file(KString path, KString *text, KError *error) 
 static K_UNUSED bool k_fs_write_file(KString path, KString text, bool append, KError *error) {
     if (memchr(path.data, 0, path.length)) { *error = k_runtime_error(3, K_TEXT("A file path contains a NUL character")); return false; }
     char *name = k_c_text(path);
+#ifdef _WIN32
+    if (append) {
+        HANDLE end = k_win_append_open(name);
+        free(name);
+        if (end == INVALID_HANDLE_VALUE) { *error = k_io_error("Cannot open file"); return false; }
+        bool added = k_win_append(end, text.data, text.length);
+        if (!added) *error = k_io_error("Cannot write file");
+        CloseHandle(end);
+        return added;
+    }
+#endif
     FILE *file = fopen(name, append ? "ab" : "wb");
     free(name);
     if (!file) { *error = k_io_error("Cannot open file"); return false; }
