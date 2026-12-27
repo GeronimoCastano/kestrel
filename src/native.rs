@@ -3795,6 +3795,25 @@ fn function_definitions(source: &str) -> Vec<(usize, usize)> {
     found
 }
 
+/// The message for functions that only call themselves, when Clang refused the
+/// program for nothing else.
+fn endless_calls(detail: &str) -> Option<String> {
+    const CLANG: &str = " error: all paths through this function will call itself";
+    let mut errors = detail.lines().filter(|line| line.contains(" error: "));
+    let mut said = String::new();
+    errors.try_for_each(|line| {
+        let (place, rest) = line.split_once(CLANG)?;
+        let name = rest.split('`').nth(1)?;
+        said.push_str(&format!(
+            "{place} error: `{name}` calls itself on every path, so it never ends.\n"
+        ));
+        Some(())
+    })?;
+    (!said.is_empty()).then(|| {
+        format!("The program was not built.\n{said}  hint: Give one path a result without the call, such as the field that the function should read.")
+    })
+}
+
 /// Rewrite a compiler message about the generated C as the Kestrel declaration
 /// it points into. A diagnostic in the runtime or in a synthesized function has
 /// no declaration to name, so its path loses the staging folder and keeps the
@@ -4050,6 +4069,9 @@ fn build_at(
                 })
                 .collect::<Vec<_>>(),
         );
+        if let Some(endless) = endless_calls(&detail) {
+            return Err(endless);
+        }
         // In the words of Apple's linker, GNU's, Microsoft's and LLVM's.
         let hint = if detail.contains("Undefined symbols")
             || detail.contains("undefined reference")
@@ -7083,6 +7105,23 @@ mod tests {
             "static int64_t k_fn_1(int64_t v0) {\n",
         );
         assert_eq!(function_definitions(source), vec![(3, 0), (6, 1)]);
+    }
+
+    #[test]
+    fn a_function_that_only_calls_itself_gets_a_message_of_its_own() {
+        let one = "a.kes:2:2: error: all paths through this function will call itself [-Werror] (in function `A.name`)\n 9 | static\n1 error generated.\n";
+        let said = endless_calls(one).unwrap();
+        assert!(
+            said.contains("a.kes:2:2: error: `A.name` calls itself on every path"),
+            "{said}"
+        );
+        assert!(!said.contains("static"), "{said}");
+        // Another error keeps all that Clang said.
+        assert_eq!(
+            endless_calls(&format!("{one}b.kes:1:1: error: other\n")),
+            None
+        );
+        assert_eq!(endless_calls("Undefined symbols"), None);
     }
 
     #[test]
