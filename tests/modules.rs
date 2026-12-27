@@ -290,6 +290,10 @@ fn a_refused_import_is_one_error_that_names_the_right_module() {
     assert_eq!(errors.matches("error[").count(), 2, "{errors}");
     assert_eq!(errors.matches("E_PRIVATE_IMPORT").count(), 2, "{errors}");
     assert!(errors.contains("`import a.{Ref}`"), "{errors}");
+    assert!(
+        errors.contains("Check the name. If `b` declares it"),
+        "{errors}"
+    );
 }
 
 #[test]

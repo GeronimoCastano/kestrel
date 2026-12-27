@@ -2363,11 +2363,13 @@ fn private_import(
         .or_else(|| crate::familiar::export(module, name, known.map(String::as_str)));
     let (hint, near) = near.unwrap_or_else(|| {
         let hint = if module.starts_with("std.") {
-            "The module's page in the documentation lists what it has."
+            "The module's page in the documentation lists what it has.".into()
         } else {
-            "Mark the declaration public, or package for another file in the same folder."
+            format!(
+                "Check the name. If `{module}` declares it, mark it public, or package for another file in the same folder."
+            )
         };
-        (hint.into(), None)
+        (hint, None)
     });
     let fix = near.map(|near| crate::actions::rename_fix(node, near));
     let message = format!("`{name}` is not an accessible export of `{module}`.");
