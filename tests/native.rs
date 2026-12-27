@@ -9813,6 +9813,27 @@ fn an_error_of_the_back_end_says_what_to_write() {
     }
 }
 
+// The name of a case may start the name of what it holds.
+#[test]
+fn a_case_can_have_the_name_of_what_it_holds() {
+    prints(
+        r#"
+enum Token { S(String), Str(String), Int(Int), Str2(String, Int), Items(List[Int]), L(List[Int]), End }
+function shown(t : Token) : String = match t {
+    S(s) => s,
+    Str(s) => s + "!",
+    Int(n) => f"{n}",
+    Str2(s, n) => s * n,
+    Items(xs) => f"{xs}",
+    L(xs) => f"{xs.sum()}",
+    End => "end",
+}
+for (t in [S("a"), Str("b"), Token.Int(3), Str2("c", 2), Items([1]), L([2, 3]), End]) { print(shown(t)) }
+"#,
+        "a\nb!\n3\ncc\n[1]\n5\nend\n",
+    );
+}
+
 // The type of a list's items is open at the first item, and `?` leaves the Error out of it.
 #[test]
 fn a_list_takes_items_that_pass_an_error_of_their_own_type_on() {

@@ -13,6 +13,8 @@ bumps the minor number.
 - A text that you compared, as in `if name == "a"`, stays a String. `let mut best := name` in that branch took only "a", and
   `x => if x == "a" then x else y` did not compile. A restricted text such as `"GET" or "POST"` works with `+`, `<`, brackets
   and all String methods.
+- A case of an enum can start like the type it holds: `Str(String)`, `Int(Int)`, `L(List[Int])`. Its first payload got lost.
+- Your own record, class or enum case called `E` works. The number `E` of `std.math` took its place.
 - `add(3)(4)` can return a List or a record. The compiler said that the result borrows a temporary value.
 - `!xs.contains(x)` and `-(if small then 1 else 2)` compile as the result of a function that returns `Bool or Error` or `Int or Error`.
 - `xs + [parse(line)?]` works when `parse` returns an Error type of your own, as in `Int or ParseError`. Only `Error` worked.

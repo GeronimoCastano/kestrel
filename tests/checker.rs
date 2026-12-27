@@ -22,6 +22,20 @@ fn refuses(source: &str, code: &str) {
 }
 
 #[test]
+fn a_case_with_the_name_of_a_type_says_how_to_reach_it() {
+    let result = checked("enum Json { Null, Bool(Bool) }\nlet a := Bool(true)");
+    let hint = "For the case of `Json`, write `Json.Bool(...)`.";
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.hint.as_deref() == Some(hint)),
+        "{:#?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn standard_error_exists_without_a_local_enum() {
     good(
         "function parse(s : String) : Int or Error = parseInt(s)\nfunction pass(error : Error) : Int or Error = error",

@@ -176,3 +176,18 @@ fn bind_names_the_method_that_a_type_lacks() {
     let shown = project.render_diagnostics();
     assert!(shown.contains("`≫` calls the method `flatMap`"), "{shown}");
 }
+
+#[test]
+fn a_type_of_the_program_wins_over_the_number_e() {
+    assert_eq!(
+        printed("record E(a : Int)\nlet x : E := E(4)\nprint(x.a, PI > 3.0)"),
+        "4 true\n"
+    );
+    assert_eq!(
+        printed(
+            "enum Key { E, Q(Int) }\nfunction code(k : Key) : Int = match k { E => 1, Q(n) => n }\nprint(code(E), code(Q(2)))"
+        ),
+        "1 2\n"
+    );
+    assert_eq!(printed("print(E > 2.7)"), "true\n");
+}

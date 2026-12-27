@@ -6374,12 +6374,8 @@ impl<'a> Checker<'a> {
                                 }
                             }
                         } else if is_type(child.kind) {
-                            if self.text(child).starts_with(&name) {
-                                result = self.annotation(child, true);
-                            } else {
-                                fields.push(self.annotation(child, true));
-                                field_names.push(None);
-                            }
+                            fields.push(self.annotation(child, true));
+                            field_names.push(None);
                         }
                     }
                     // The final type follows ':'; payload types are inside parentheses.
@@ -10276,7 +10272,15 @@ impl Checker<'_> {
             .environment
             .values
             .get(name)
-            .or_else(|| self.environment.implicit.get(name))
+            .or_else(|| {
+                // A type or a case of the program wins over a number of `std.math`, such as `E`.
+                let number = |symbol: &&Symbol| symbol.ty == Type::named("double");
+                self.environment.implicit.get(name).filter(|symbol| {
+                    !number(symbol)
+                        || !self.environment.names.contains_key(name)
+                            && self.cases(name, expected).is_empty()
+                })
+            })
             .cloned();
         if let Some(symbol) = found {
             if (matches!(&symbol.ty, Type::Function(f) if f.asynchronous)
@@ -14846,17 +14850,27 @@ impl Checker<'_> {
                 Type::Function(signature)
             }
             _ => {
+                // `Bool(true)` may mean a case of an enum that has the name of a type.
+                let holds = |id: &String| {
+                    self.environment.definitions.get(id).is_some_and(|d| {
+                        d.kind == K::Enum && d.variants.iter().any(|v| v.name == name)
+                    })
+                };
+                let owner = self.environment.names.iter().find(|(_, id)| holds(id));
+                let case = owner.map(|(owner, _)| {
+                    format!("For the case of `{owner}`, write `{owner}.{name}(...)`.")
+                });
                 self.error(
                     node,
                     "E_CONSTRUCTOR_UNSPECIFIED",
                     format!("`{name}` has no constructor."),
-                    match name {
+                    case.as_deref().unwrap_or(match name {
                         "Int" => "Write `x.round().toInt()` for a double and `parseInt(text)` for a String.",
                         "double" => "Write `n.toDouble()` for an Int and `parseDouble(text)` for a String.",
                         "Nat" => "A whole number that is not negative becomes a Nat by itself. A text becomes an Int with `parseInt(text)`.",
                         "String" => "Write `value.text()` or `f\"{value}\"`.",
                         _ => "Look for a function that gives a value of this type.",
-                    },
+                    }),
                 );
                 Type::Invalid
             }
