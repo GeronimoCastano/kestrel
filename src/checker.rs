@@ -3083,6 +3083,8 @@ impl<'a> Checker<'a> {
             );
         } else if found == Type::named("void") {
             "This gives no value. End the body with the value to give back.".to_owned()
+        } else if expected == Type::named("Bool") && is_option_type(&found) {
+            "Write `if let Some(value) := x { ... }`, or compare with `None`.".to_owned()
         } else {
             String::new()
         };
@@ -9407,6 +9409,14 @@ impl Checker<'_> {
             self.rigid_parameters
                 .extend(definition.associated_types.iter().cloned());
             self.bounds.extend(definition.bounds.clone());
+            // `other : Self` in the body of a trait has the methods of that trait.
+            if definition.kind == K::Trait
+                && let Some(id) = &owner
+            {
+                let parameters = definition.parameters.iter().cloned();
+                let own = Type::Named(id.clone(), parameters.map(Type::Parameter).collect());
+                self.bounds.insert("Self".into(), vec![own]);
+            }
         }
         self.validate_type(node, &Type::Function(signature.clone()));
         // A parameter without a type already explains why the body gives no
@@ -11441,6 +11451,22 @@ impl Checker<'_> {
                 if let Some(result) = self.indexable(node, &head) {
                     return result;
                 }
+                // The key of a map is no position, so nothing may ask for an Int.
+                let map = self.inference.resolve(&head);
+                if let Some(name @ ("Map" | "MutMap" | "SortedMap")) = base_name(&map) {
+                    self.infer(&node.children[1], None);
+                    self.error(
+                        node,
+                        "E_INDEX_TYPE",
+                        format!("{map} cannot be indexed with brackets."),
+                        if name == "MutMap" {
+                            "Read with `m.get(key)`, which gives an Option, and write with `m.put(key, value)`."
+                        } else {
+                            "Read with `m.get(key)`, which gives an Option."
+                        },
+                    );
+                    return Type::Invalid;
+                }
                 let index = self.infer(&node.children[1], Some(&Type::named("Int")));
                 self.require(&node.children[1], &Type::named("Int"), &index);
                 self.refuse_negative_index(&node.children[1], &head);
@@ -11475,8 +11501,7 @@ impl Checker<'_> {
                     }
                     Type::Invalid => Type::Invalid,
                     other => {
-                        let otherwise =
-                            "Brackets read arrays, lists and strings. Use get for a Map.";
+                        let otherwise = "Brackets read arrays, lists and strings.";
                         let (hint, fixes) = self.unwrap_hint(&node.children[0], &other, otherwise);
                         self.error_with_fixes(
                             node,
@@ -12070,13 +12095,44 @@ impl Checker<'_> {
                         .get(&operand.span)
                         .map(|call| self.inference.resolve(&call.signature.result))
                         .unwrap_or(Type::Invalid);
-                    self.error(
-                        node,
-                        "E_PROPAGATION_TYPE",
-                        format!("Expected a value-or-Error type before ?, found {found}."),
-                        "This call cannot fail, so it needs no ?.",
+                    // `Int or Wrong` can fail in the eyes of its author, where `Wrong` is a plain enum.
+                    let plain = match &found {
+                        Type::Union(parts) => parts.iter().rev().find_map(|part| match part {
+                            Type::Named(id, _) => self
+                                .environment
+                                .definitions
+                                .get(id)
+                                .filter(|definition| definition.kind == K::Enum)
+                                .map(|_| id.rsplit('.').next().unwrap_or(id).to_owned()),
+                            _ => None,
+                        }),
+                        _ => None,
+                    };
+                    let hint = plain.as_ref().map_or_else(
+                        || "This call cannot fail, so it needs no ?.".to_owned(),
+                        |name| {
+                            format!("`{name}` is not an Error. Write `enum {name} extends Error {{ ... }}`.")
+                        },
                     );
-                    return found;
+                    // The enum is wrong once, so one error says it.
+                    if plain.is_none()
+                        || !self
+                            .diagnostics
+                            .iter()
+                            .any(|d| d.hint.as_ref() == Some(&hint))
+                    {
+                        self.error(
+                            node,
+                            "E_PROPAGATION_TYPE",
+                            format!("Expected a value-or-Error type before ?, found {found}."),
+                            &hint,
+                        );
+                    }
+                    return if plain.is_some() {
+                        Type::Invalid
+                    } else {
+                        found
+                    };
                 }
                 match self.inference.resolve(&ty) {
                     Type::Named(name, args) if name == "Option" && args.len() == 1 => {
@@ -13441,6 +13497,8 @@ impl Checker<'_> {
                     && left_resolved == Type::named("Bool")
                 {
                     "Write both comparisons, as in `a < b && b < c`."
+                } else if operator == "%" && left_resolved == text {
+                    "Write the value into the text, as in `f\"{name}: {price:.2f}\"`."
                 } else {
                     "For a class or enum, declare has Addable, Subtractable, Multipliable or Divisible and write add, subtract, multiply or divide; a built-in left operand uses the Right forms."
                 };
@@ -15528,6 +15586,16 @@ impl Checker<'_> {
                             "Use a type that declares and implements the required trait."
                         };
                         let (hint, fixes) = match node.children.as_slice() {
+                            // `print(xs.length)` names the method and does not call it.
+                            [_, value]
+                                if value.children.last().is_some_and(|n| n.kind == K::Member)
+                                    && matches!(&ty, Type::Function(f) if f.parameters.is_empty()) =>
+                            {
+                                (
+                                    format!("Call it: `{}()`.", shortened(self.text(value))),
+                                    vec![],
+                                )
+                            }
                             [_, value] if node.kind == K::Call => {
                                 self.unwrap_hint(value, &ty, otherwise)
                             }
@@ -16973,6 +17041,14 @@ impl Checker<'_> {
                 .map_while(|(id, _)| id.strip_prefix(&prefix)),
         );
         known.retain(|member| !member.contains(['.', '$']) && !member.starts_with("__"));
+        let record = self
+            .environment
+            .definitions
+            .get(base)
+            .is_some_and(|d| d.record);
+        if record && matches!(name, "copy" | "copyWith" | "clone" | "replace" | "set") {
+            return crate::familiar::COPY_OF_A_RECORD.into();
+        }
         if let Some(word) = crate::familiar::member(base, name, &known) {
             return word;
         }

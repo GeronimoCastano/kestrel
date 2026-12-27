@@ -15,6 +15,13 @@ bumps the minor number.
   and all String methods.
 - A case of an enum can start like the type it holds: `Str(String)`, `Int(Int)`, `L(List[Int])`. Its first payload got lost.
 - Your own record, class or enum case called `E` works. The number `E` of `std.math` took its place.
+- `?` on `Int or Wrong`, where `Wrong` is a plain enum, says to write `enum Wrong extends Error`. The hint said that the call cannot fail.
+- `p.copy(x = 3)`, `p with { x = 3 }`, `[T : A & B]`, `record R(...) has Named` and `enum J has Named` get a hint with the form to write.
+- `other : Self` in the body of a trait's method has the methods of the trait, as in `this.area() > other.area()`.
+- `counts[word] = 1` on a MutMap names `put`. The first hint said to parse the word as a number.
+- `x := 5` without `let` is an error of `kestrel check`. The check passed, and the build then named a missing feature.
+- More forms of other languages get a hint: `->` in a `match`, `x -> x + 1`, `if test:`, `/* */`, `<>`, `[Int]` as a type, `Map("a": 1)`,
+  `constructor(...)`, `"%d" % n`, `if` on an Option and `xs.length` without `()`.
 - `add(3)(4)` can return a List or a record. The compiler said that the result borrows a temporary value.
 - `!xs.contains(x)` and `-(if small then 1 else 2)` compile as the result of a function that returns `Bool or Error` or `Int or Error`.
 - `xs + [parse(line)?]` works when `parse` returns an Error type of your own, as in `Int or ParseError`. Only `Error` worked.

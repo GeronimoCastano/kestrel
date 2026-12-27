@@ -9813,6 +9813,25 @@ fn an_error_of_the_back_end_says_what_to_write() {
     }
 }
 
+#[test]
+fn a_trait_calls_its_methods_on_another_self() {
+    prints(
+        r#"
+trait Shape {
+    public function area() : double
+    public function bigger(other : Self) : Bool = this.area() > other.area()
+}
+record Square(side : double) { has Shape
+    public function area() : double = this.side * this.side }
+record Rect(w : double, h : double) { has Shape
+    public function area() : double = this.w * this.h }
+function first[T : Shape](a : T, b : T) : Bool = a.bigger(b)
+print(Square(2.0).bigger(Square(1.0)), Rect(1.0, 2.0).bigger(Rect(2.0, 3.0)), first(Square(1.0), Square(3.0)))
+"#,
+        "true false false\n",
+    );
+}
+
 // The name of a case may start the name of what it holds.
 #[test]
 fn a_case_can_have_the_name_of_what_it_holds() {

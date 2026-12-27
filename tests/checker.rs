@@ -22,6 +22,131 @@ fn refuses(source: &str, code: &str) {
 }
 
 #[test]
+fn passing_on_an_enum_that_is_no_error_says_how_to_make_it_one() {
+    let source = |head: &str| {
+        format!(
+            "enum Wrong{head} {{ Bad }}\nfunction f(n : Int) : Int or Wrong = if n > 0 then n else Bad\nfunction g(n : Int) : Int or Wrong {{ let a := f(n)?\n    a + 1 }}"
+        )
+    };
+    good(&source(" extends Error"));
+    let result = checked(&source(""));
+    let hint = "`Wrong` is not an Error. Write `enum Wrong extends Error { ... }`.";
+    assert_eq!(result.diagnostics.len(), 1, "{:#?}", result.diagnostics);
+    assert_eq!(result.diagnostics[0].hint.as_deref(), Some(hint));
+}
+
+#[test]
+fn brackets_on_a_map_name_get_and_put() {
+    for (body, hint) in [
+        (
+            "function f(m : Map[String, Int]) : Int = m[\"a\"]",
+            "Read with `m.get(key)`, which gives an Option.",
+        ),
+        (
+            "function f(mut m : MutMap[String, Int]) : void { m[\"a\"] = 1 }",
+            "Read with `m.get(key)`, which gives an Option, and write with `m.put(key, value)`.",
+        ),
+    ] {
+        let result = checked(body);
+        assert_eq!(
+            result.diagnostics.len(),
+            1,
+            "{body}\n{:#?}",
+            result.diagnostics
+        );
+        assert_eq!(result.diagnostics[0].hint.as_deref(), Some(hint));
+    }
+}
+
+#[test]
+fn self_in_the_body_of_a_trait_has_the_methods_of_the_trait() {
+    let head = "trait Shape { public function area() : double\n    public function bigger(other : Self) : Bool = this.area() > other.area() }\nrecord Square(side : double) { has Shape\n    public function area() : double = this.side * this.side }\nrecord Dot(x : double) { has Shape\n    public function area() : double = 0.0 }\n";
+    good(&format!("{head}let a := Square(2.0).bigger(Square(1.0))"));
+    refuses(
+        &format!("{head}let a := Square(2.0).bigger(Dot(1.0))"),
+        "E_TYPE",
+    );
+    refuses(
+        &format!("{head}let a : List[Box[dyn Shape]] := [Dot(1.0)]"),
+        "E_DYN_OBJECT_SAFETY",
+    );
+    refuses(
+        "trait T { public function f(other : Self) : Int = other.missing() }",
+        "E_UNKNOWN_MEMBER",
+    );
+}
+
+#[test]
+fn forms_of_other_languages_name_the_form_to_write() {
+    let copy = "`p.update(x = 3)` gives a copy of a record with other values in some fields.";
+    let record = "record R(a : Int)\nlet p := R(1)";
+    for (source, hint) in [
+        (format!("{record}.copy(a = 2)"), copy),
+        (format!("{record}.with(a = 2)"), copy),
+        (format!("{record} with {{ a = 2 }}"), copy),
+        (
+            "function f[T : Equals & Copy](a : T) : Bool = a == a".to_owned(),
+            "Join the traits of a type parameter with `+`, as in `[T : Equals + Copy]`.",
+        ),
+        (
+            "trait Named { function name() : String }\nrecord R(a : Int) has Named { function name() : String = \"r\" }".to_owned(),
+            "Write `record Dog(name : String) { has Animal`, and one `has` for each trait.",
+        ),
+        (
+            "x := 5".to_owned(),
+            "Write `let x := ...` for a new name, and `x = ...` to change one that is there.",
+        ),
+        (
+            "print([1, 2].length)".to_owned(),
+            "Call it: `[1, 2].length()`.",
+        ),
+        (
+            "function f(n : Int) : String = match n {\n    1 => \"a\",\n    _ -> \"b\",\n}".to_owned(),
+            "Write `match value { 1 => \"one\", _ => \"more\" }`, with `=>` after each pattern.",
+        ),
+        (
+            "let f := x -> x + 1".to_owned(),
+            "Write a function value as `x => x + 1`.",
+        ),
+        (
+            "if 1 == 1: print(1)".to_owned(),
+            "A body stands in braces, as in `if test { print(1) }`.",
+        ),
+        ("/* a */".to_owned(), "A comment starts with `//`."),
+        ("print(1 <> 2)".to_owned(), "Write `!=`."),
+        (
+            "let x : [Int] := [1]".to_owned(),
+            "Write the type of a list as `List[Int]`.",
+        ),
+        (
+            "let m := Map(\"a\": 1)".to_owned(),
+            "Write a map as `Map(\"a\" => 1, \"b\" => 2)`.",
+        ),
+        (
+            "class A { constructor(n : Int) { } }".to_owned(),
+            "A constructor starts with `new`, as in `new(name : String) { this.name = name }`.",
+        ),
+        (
+            "function f(x : Option[Int]) : void { if x { } }".to_owned(),
+            "Write `if let Some(value) := x { ... }`, or compare with `None`.",
+        ),
+        (
+            "let s := \"%d\" % 3".to_owned(),
+            "Write the value into the text, as in `f\"{name}: {price:.2f}\"`.",
+        ),
+        (
+            "enum J has Named { A }".to_owned(),
+            "An enum has no traits. Give it functions, as in `extend Level { function name(level : Level) : String = ... }`.",
+        ),
+    ] {
+        let parsed = parse_file("forms.kes", source.as_str());
+        let found = if parsed.is_ok() { check(&parsed).diagnostics } else { parsed.diagnostics };
+        assert_eq!(found.len(), 1, "{source}\n{found:#?}");
+        assert_eq!(found[0].hint.as_deref(), Some(hint), "{source}");
+    }
+}
+
+#[test]
 fn a_case_with_the_name_of_a_type_says_how_to_reach_it() {
     let result = checked("enum Json { Null, Bool(Bool) }\nlet a := Bool(true)");
     let hint = "For the case of `Json`, write `Json.Bool(...)`.";

@@ -43,6 +43,13 @@ pub fn uncalled_main(parsed: &Parsed) -> Option<Diagnostic> {
     )
 }
 
+/// Other languages write `p.copy(x = 3)`, `p with { x = 3 }` or `p.copyWith(x: 3)`.
+pub(crate) const COPY_OF_A_RECORD: &str =
+    "`p.update(x = 3)` gives a copy of a record with other values in some fields.";
+
+const ARM: &str =
+    "Write `match value { 1 => \"one\", _ => \"more\" }`, with `=>` after each pattern.";
+
 /// What to write at a syntax error. `before` holds the words of the line up to the error, from the
 /// last to the first, and `found` is followed by `after`.
 pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<String> {
@@ -70,6 +77,11 @@ pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<Str
         }
         (_, "else") if first == "let" && has(":=") => {
             "Write `otherwise`, as in `let Some(x) := xs.first() otherwise { return 0 }`."
+        }
+        ("." | "?.", "with") => COPY_OF_A_RECORD,
+        (_, "with") if !has("function") && !has("->") => COPY_OF_A_RECORD,
+        (_, "has") if has("enum") => {
+            "An enum has no traits. Give it functions, as in `extend Level { function name(level : Level) : String = ... }`."
         }
         ("." | "?.", _) if crate::parser::reserved(found) => {
             return Some(format!(
@@ -105,11 +117,18 @@ pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<Str
         (")", "->") if first == "function" || has("function") => {
             "Write the type of the result after `:`, as in `function twice(x : Int) : Int = x * 2`."
         }
+        (_, "->") if first != "let" && !has("(") || has("match") => ARM,
+        (_, "->") => "Write a function value as `x => x + 1`.",
+        (")", "{") if first == "let" && (has("fn") || has("func") || has("function")) => {
+            "Write a function value as `x => x + 1`."
+        }
         ("lambda", _) | (_, "|") => "Write a function value as `x => x + 1`.",
         (_, ":") if after.contains(&"->") => "Write a function value as `x => x + 1`.",
         ("struct", _) | ("data" | "case", "class") => {
             "Write `record Point(x : double, y : double)` for plain data, or a `class`."
         }
+        ("case", _) if first == "case" || has("match") => ARM,
+        (_, "case") if has("match") => ARM,
         ("interface" | "protocol", _) => "Write `trait`.",
         ("impl", _) => {
             "Write the methods inside the record or the class. `extend List { ... }` adds to a type from elsewhere."
@@ -130,6 +149,9 @@ pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<Str
         ("..", ".") => "Write `0..3` for 0, 1, 2 and `0..=3` for 0, 1, 2, 3.",
         (_, "<") => "Types take brackets, as in `List[Int]`.",
         ("new", _) | (_, "new") if first != "class" => "Write `Account()` without `new`.",
+        (_, ":") if matches!(first, "if" | "while" | "for" | "else") => {
+            "A body stands in braces, as in `if test { print(1) }`."
+        }
         _ if matches!(first, "if" | "while" | "for")
             && has(":")
             && !is_name(found)
@@ -166,6 +188,9 @@ pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<Str
             "Give a value for None with `o ?? fallback`, or handle both cases with `match`."
         }
         (_, "as") => "Convert with a call, such as `n.toDouble()`, `x.toInt()` or `n.text()`.",
+        (_, "&") if has("[") && !has("]") && has(":") => {
+            "Join the traits of a type parameter with `+`, as in `[T : Equals + Copy]`."
+        }
         (_, "&") => "Write the value alone. A call borrows what it only reads.",
         (_, "=") if matches!(first, "let" | "const") => {
             "Write `:=` to name a value, as in `let n := 3`. `=` changes a name that is there."
@@ -173,6 +198,10 @@ pub(crate) fn syntax(before: &[&str], found: &str, after: &[&str]) -> Option<Str
         (_, ",") if first == "let" => "Write `let (a, b) := (1, 2)`.",
         (_, ",") if is_name(previous) && before.len() == 1 => "Write `(a, b) = (b, a)`.",
         (_, "=") if first == "enum" => "Write the cases in braces, each on its own line.",
+        ("/", "*") | ("", "/") => "A comment starts with `//`.",
+        ("<", ">") => "Write `!=`.",
+        (":", "[") => "Write the type of a list as `List[Int]`.",
+        (_, ":") if has("Map") && has("(") => "Write a map as `Map(\"a\" => 1, \"b\" => 2)`.",
         (_, ":")
             if matches!(earlier, "{" | "[" | ",")
                 && (is_name(previous)

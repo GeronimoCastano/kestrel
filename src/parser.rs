@@ -759,10 +759,21 @@ impl<'a> Parser<'a> {
                 return Err(());
             }
             _ if member => {
+                let hint = match self.word() {
+                    "constructor" | "init" | "__init__" | "initializer" => {
+                        "A constructor starts with `new`, as in `new(name : String) { this.name = name }`."
+                    }
+                    "def" | "func" | "fn" | "fun" | "method" => {
+                        "Write `function`, and `new(...) { ... }` for the constructor."
+                    }
+                    _ => {
+                        "Fields start with `final` or `var`; methods start with `function`; invariants start with `invariant`."
+                    }
+                };
                 self.err(
                     "E_MEMBER",
                     "Expected a field, constructor, method or has list.",
-                    "Fields start with `final` or `var`; methods start with `function`; invariants start with `invariant`.",
+                    hint,
                 );
                 return Err(());
             }
@@ -855,7 +866,14 @@ impl<'a> Parser<'a> {
                     let bound_start = self.start();
                     let bound = self.ty_atom()?;
                     children.push(self.node(K::Bound, bound_start, vec![bound]));
-                    if !self.eat("+") {
+                    if self.at("&") {
+                        self.err(
+                            "E_EXPECTED",
+                            "Several traits of a type parameter are joined with `+`.",
+                            "Write `[T : Equals + Copy]`.",
+                        );
+                        self.bump();
+                    } else if !self.eat("+") {
                         break;
                     }
                 }
@@ -1412,6 +1430,9 @@ impl<'a> Parser<'a> {
             }
             children.push(field);
         }
+        if self.at("has") {
+            children.push(self.misplaced_has("record", "record Dog(name : String) { has Animal")?);
+        }
         if self.eat("{") {
             self.separators();
             while !self.eof() && !self.at("}") {
@@ -1522,6 +1543,16 @@ impl<'a> Parser<'a> {
             self.expect(")")?;
         }
         Ok(self.node(K::Has, start, children))
+    }
+
+    /// `record Dog(name : String) has Animal`: the trait counts, so the error comes alone.
+    fn misplaced_has(&mut self, kind: &str, example: &str) -> PResult {
+        self.err(
+            "E_EXPECTED",
+            format!("`has` stands inside the braces of a {kind}."),
+            &format!("Write `{example}`, and one `has` for each trait."),
+        );
+        self.has()
     }
 
     fn enum_decl(&mut self) -> PResult {
@@ -1887,6 +1918,19 @@ impl<'a> Parser<'a> {
                         );
                     }
                     let rhs = self.expr(0, true)?;
+                    if lhs.kind == K::Name {
+                        let name = &self.text[lhs.span.range()];
+                        self.diagnostics.push(
+                            Diagnostic::new(
+                                "E_BINDING_PATTERN",
+                                format!("`{name} := ...` needs `let` before it."),
+                                lhs.span,
+                            )
+                            .with_hint(format!(
+                                "Write `let {name} := ...` for a new name, and `{name} = ...` to change one that is there."
+                            )),
+                        );
+                    }
                     self.value_names.insert(self.text[lhs.span.range()].into());
                     Ok(self.node(K::Binding, start, vec![lhs, rhs]))
                 } else if self.eat("=") {
