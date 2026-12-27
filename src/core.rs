@@ -16885,6 +16885,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                     | "__mergeLeftPositions"
                     | "__columnTop"
             ) {
+                if name == "std.core.Box" {
+                    return self.error(
+                        node,
+                        "E_NATIVE_UNSUPPORTED",
+                        "`Box` is a type. `box(value)` puts a value in a box.",
+                    );
+                }
                 return self.unsupported(node, &format!("builtin {name}"));
             }
             return Ok(self.temporary(

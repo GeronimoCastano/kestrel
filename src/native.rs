@@ -3948,8 +3948,9 @@ pub fn build_in_parts(program: &Program, destination: &Path, jobs: usize) -> Res
             "-Wno-unused-variable",
             "-Wno-unused-but-set-variable",
             "-Wno-unused-label",
-            // `x = x` does nothing, and a program may say it.
+            // A program may say `x = x` and `x <= x`.
             "-Wno-self-assign",
+            "-Wno-tautological-compare",
         ],
     )
 }

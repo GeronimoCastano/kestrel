@@ -332,8 +332,9 @@ fn clang(shared: bool) -> Command {
         "-Wno-unused-parameter",
         "-Wno-unused-but-set-variable",
         "-Wno-unused-label",
-        // `x = x` does nothing, and a program may say it.
+        // A program may say `x = x` and `x <= x`.
         "-Wno-self-assign",
+        "-Wno-tautological-compare",
     ]);
     if ["KESTREL_LEAK_CHECK", "KESTREL_NO_POOL"]
         .iter()

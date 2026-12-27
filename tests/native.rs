@@ -9772,11 +9772,26 @@ print(["ab", "c"].map(x => if x == "ab" then x else x.toUpper()).toList())
     );
 }
 
+// The function that `add(3)` returns ends with the call, and its result stays.
+#[test]
+fn a_function_that_a_call_returns_can_be_called_at_once() {
+    prints(
+        r#"
+record Row(items : List[Int])
+function add(m : Int) : (Int) -> Row = move n => Row([n, m])
+function both() : Row = add(3)(4)
+function deep(a : Int) : (Int) -> (Int) -> List[Int] = move b => move c => [a, b, c]
+print(both(), deep(1)(2)(3))
+"#,
+        "Row(items = [4, 3]) [1, 2, 3]\n",
+    );
+}
+
 #[test]
 fn a_name_assigned_to_itself_compiles() {
     prints(
-        "let mut n := 1\nlet mut b := true\nfor (i in 0..2) { n = n\n b = b }\nprint(n, b)",
-        "1 true\n",
+        "let mut n := 1\nlet mut b := true\nfor (i in 0..2) { n = n\n b = b }\nprint(n, b, n <= n, n.max(n))",
+        "1 true true 1\n",
     );
 }
 

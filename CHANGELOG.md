@@ -13,7 +13,9 @@ bumps the minor number.
 - A text that you compared, as in `if name == "a"`, stays a String. `let mut best := name` in that branch took only "a", and
   `x => if x == "a" then x else y` did not compile. A restricted text such as `"GET" or "POST"` works with `+`, `<`, brackets
   and all String methods.
-- `x = x` compiles, and so does `xs.flatMap((x => Some(x + 1)))` with parentheses around the function.
+- `add(3)(4)` can return a List or a record. The compiler said that the result borrows a temporary value.
+- `x = x`, `x <= x` and `x.max(x)` compile, and so does `xs.flatMap((x => Some(x + 1)))` with parentheses around the function.
+- `class Dog has Animal {`, `Box(x)` and a match on a `None` without a type get an error that says what to write.
 - `http.requestBytes("POST", url, data)?` sends `Bytes` and reads a reply that is not text. `http.getBytes` did this for GET
   alone.
 - `fs.resource` finds the package's files in `kestrel test`, as it does in `kestrel run`.

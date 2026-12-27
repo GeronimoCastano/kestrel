@@ -3516,8 +3516,12 @@ impl Pass<'_> {
                         "Call through an owner or an explicit mut parameter.",
                     );
                 }
+                // The function that `add(3)` returns in `add(3)(n)` ends with the call. No function
+                // value can hand out what it holds (E_LAMBDA_ESCAPE), so the result stays.
+                let fresh = value.place.is_none()
+                    && matches!(self.type_of(callee.span), Some(Type::Function(_)));
                 callable_loans = value.loans;
-                if callable_loans.is_empty() {
+                if callable_loans.is_empty() && !fresh {
                     callable_loans.insert(Loan::Temporary);
                 }
                 opaque = true;

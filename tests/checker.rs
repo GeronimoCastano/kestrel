@@ -148,6 +148,10 @@ change(method)"#,
         "E_TYPE_UNKNOWN",
     );
     refuses(
+        "trait A { function n() : Int }\nclass D has A { public function n() : Int = 1 }",
+        "E_EXPECTED",
+    );
+    refuses(
         "let x := try { parseInt(\"bad\") } catch error { true }",
         "E_TYPE",
     );

@@ -1263,6 +1263,14 @@ impl<'a> Parser<'a> {
                 return Ok(self.node(kind, start, children));
             }
         }
+        if self.at("has") {
+            self.err(
+                "E_EXPECTED",
+                "`has` stands inside the braces of a class.",
+                "Write `class Dog { has Animal`, and one `has` for each trait.",
+            );
+            return Err(());
+        }
         self.expect("{")?;
         self.separators();
         while !self.eof() && !self.at("}") {
