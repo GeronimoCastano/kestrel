@@ -152,6 +152,16 @@ fn respond(request: &Seen, stream: &mut TcpStream, port: u16) {
             "Content-Type: text/plain\r\nX-Test: one\r\nX-Test: two\r\n",
             b"hello",
         ),
+        // The body and its type as they came.
+        "/mirror" => reply(
+            stream,
+            "200 OK",
+            &format!(
+                "Content-Type: {}\r\n",
+                request.header("content-type").unwrap_or("-")
+            ),
+            &request.body,
+        ),
         "/echo" => {
             let text = format!(
                 "{}|{}|{}|{}|{}",
@@ -630,6 +640,30 @@ scope {
 "#,
     ));
     assert_eq!(out, "[200, 3, 255]\nSome(3)\n404\nfffe61\n");
+}
+
+#[test]
+fn request_bytes_sends_and_reads_any_data() {
+    let site = site();
+    let out = stdout(&program(
+        &site,
+        r#"
+import std.http
+
+let data := Bytes([0, 1, 255])?
+let reply := http.requestBytes("POST", "ORIGIN/mirror", data, headers = Map("Content-Type" => "application/ipp"))?
+print(f"{reply.status} {reply.body.toHex()} {http.header(reply, "content-type")}")
+print(http.requestBytes("PUT", "ORIGIN/missing", Bytes([])?)?.status)
+match http.requestBytes("NO WAY", "ORIGIN/mirror", data) {
+    Error(e) => print(e.message()),
+    _ => print("wrong"),
+}
+"#,
+    ));
+    assert_eq!(
+        out,
+        "200 0001ff Some(application/ipp)\n404\nstd.http: the request method NO WAY is not a valid token\n"
+    );
 }
 
 #[test]

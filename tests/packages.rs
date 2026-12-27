@@ -177,6 +177,20 @@ fn each_test_has_an_empty_folder_of_its_own() {
 }
 
 #[test]
+fn a_test_reads_the_files_that_its_package_names() {
+    let package = workspace(&[
+        ("kestrel.project", "package notes\n"),
+        ("words.txt", "hello"),
+        (
+            "tests/words.kes",
+            "import std.fs\nimport std.test.{assertEq}\n@test\nfunction readsAFile() : void or Error with Effects {\n    assertEq(fs.readFile(fs.resource(\"words.txt\").resolve()?)?, \"hello\")\n}\n",
+        ),
+    ]);
+    let (passed, text) = report(package.path(), None);
+    assert!(passed, "{text}");
+}
+
+#[test]
 fn a_file_whose_checks_stand_outside_a_test_is_named() {
     let dir = workspace(&[
         ("app/kestrel.project", "package app\n"),

@@ -7,15 +7,15 @@ impl Emitter<'_> {
         match operation {
             // request(method, url, body, headers, timeoutMs, maxBytes) : (status, body, headers) or Error
             // requestBytes gives the body as Bytes, which share String's native form.
-            // upload takes the request's body as Bytes.
-            "request" | "requestBytes" | "upload" if args.len() == 6 => {
+            // upload takes the request's body as Bytes, and uploadBytes does both.
+            "request" | "requestBytes" | "upload" | "uploadBytes" if args.len() == 6 => {
                 let (id, success, failure, payload) = self.fallible_cases(result)?;
                 let Some(Ty::Record(tuple)) = payload else {
                     return Err("An HTTP request needs a tuple result".into());
                 };
                 Ok(format!(
                     "(({{ int64_t status_; KString text_; KString headers_; KError error_; k_http_request({}, {}, {}, {}, {}, {}, {}, &status_, &text_, &headers_, &error_) ? k_aggregate_{id}_{success}(k_aggregate_{tuple}_tuple(status_, text_, headers_)) : k_aggregate_{id}_{failure}(error_); }}))",
-                    operation != "requestBytes",
+                    !matches!(operation, "requestBytes" | "uploadBytes"),
                     args[0],
                     args[1], args[2], args[3], args[4], args[5]
                 ))

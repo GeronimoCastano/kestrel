@@ -44,7 +44,7 @@
 "std.str.text": ["TfIdf","tfidf","wordNgrams","words"],
 "std.numeric.ode": ["OdeError","Solution","SystemSolution","solve","solveAdaptive","system","until"],
 "std.kesdas.sql": ["SqlError","run"],
-"std.http": ["BytesResponse","Event","Form","Live","LiveMessages","Request","Response","Upload","connect","download","events","get","getBytes","header","post","request","serve","stream"],
+"std.http": ["BytesResponse","Event","Form","Live","LiveMessages","Request","Response","Upload","connect","download","events","get","getBytes","header","post","request","requestBytes","serve","stream"],
 "std.sql": ["Database","Row","SqlValue","connect","decode"],
 "std.redis": ["Message","Redis","Reply","Subscription","connect"],
 "std.crypto": ["KeySet","Passkey","PublicKey","SigningKey","checkPasskey","checkPassword","checkToken","decrypt","encrypt","hashPassword","keySet","newKey","newPasskey","passkeyChallenge","passkeyId","signToken","signingKey"],
