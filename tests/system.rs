@@ -281,3 +281,40 @@ run(\"Counter\", 1, 1, Counter())
         assert_eq!(printed, expected);
     }
 }
+
+#[test]
+fn programs_that_append_to_one_file_keep_every_line() {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("append.kes");
+    std::fs::write(
+        &file,
+        "import std.fs\nimport std.process.{args}\nfor (n in 0..500) { fs.appendFile(\"all.txt\", f\"{args[0]} {n}\\n\")? }\n",
+    )
+    .unwrap();
+    let program = dir.path().join("append.exe");
+    let built = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["build", "-o"])
+        .args([&program, &file])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let running: Vec<_> = (0..4)
+        .map(|n| {
+            Command::new(&program)
+                .arg(n.to_string())
+                .current_dir(dir.path())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for mut one in running {
+        assert!(one.wait().unwrap().success());
+    }
+    let text = std::fs::read_to_string(dir.path().join("all.txt")).unwrap();
+    let lines: std::collections::BTreeSet<_> = text.lines().collect();
+    assert_eq!((text.lines().count(), lines.len()), (2000, 2000));
+}
