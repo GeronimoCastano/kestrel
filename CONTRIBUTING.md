@@ -18,8 +18,9 @@ toolchain. Modules that use LAPACK load it at run time; on Linux install
 `.cargo/config.toml`; use it rather than a bare test binary.
 
 CI shares the tests between machines with `tools/test_part.py`, and a new file in
-`tests/` joins by itself. Each night CI also runs the suite with Visual Studio's linker
-and checks mathlib on Windows. Start that run by hand with `gh workflow run ci.yml`.
+`tests/` joins by itself. A full run also uses Visual Studio's linker and checks
+mathlib on Windows. It starts at night when `main` has new commits, or by hand with
+`gh workflow run ci.yml`.
 
 The editor extension lives in `editors/vscode-kestrel`. It needs Node 22:
 

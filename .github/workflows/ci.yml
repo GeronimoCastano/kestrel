@@ -4,11 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # nightly.yml starts this after a day with changes, and people do before a release. Such
+  # a run also takes the jobs that seldom find something the others miss.
   workflow_dispatch:
-  # The night run, and a run by hand before a release, also take the jobs that seldom
-  # find something the others miss.
-  schedule:
-    - cron: "41 2 * * *"
 
 permissions:
   contents: read
@@ -144,13 +142,13 @@ jobs:
   windows-tests:
     # "bundled" is what the Windows install ships: Clang from llvm-mingw, OpenBLAS and Z3
     # beside kestrel.exe. "MSVC Clang" is the other way to run Kestrel on Windows, with
-    # LLVM and Visual Studio installed by hand; it runs at night and before a release.
+    # LLVM and Visual Studio installed by hand; full runs alone take it.
     name: Windows tests ${{ matrix.part }}/4 (${{ matrix.toolchain }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        toolchain: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["bundled", "msvc"]' || '["bundled"]') }}
+        toolchain: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["bundled", "msvc"]' || '["bundled"]') }}
         part: [1, 2, 3, 4]
     env:
       GH_TOKEN: ${{ github.token }}
@@ -207,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["bundled", "msvc"]' || '["bundled"]') }}
+        toolchain: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["bundled", "msvc"]' || '["bundled"]') }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -241,7 +239,7 @@ jobs:
         run: cargo build --release
 
       - name: Check mathlib
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           KESTREL: target/release/kestrel.exe

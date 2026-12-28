@@ -1,0 +1,29 @@
+name: Nightly
+
+# Starts the full CI run at night, with Visual Studio's linker and mathlib on Windows,
+# but only when `main` has a commit that no full run has tested. A quiet day starts nothing.
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  start:
+    name: Start a full run for new commits
+    runs-on: ubuntu-latest
+    steps:
+      - name: Look for a full run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          runs=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=$GITHUB_SHA" --jq .total_count)
+          if [ "$runs" -gt 0 ]; then
+            echo "$GITHUB_SHA has had its full run. Nothing to do."
+          else
+            gh workflow run ci.yml --ref "$GITHUB_REF_NAME"
+          fi
