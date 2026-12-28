@@ -4202,7 +4202,17 @@ impl<'a, 'b> Builder<'a, 'b> {
             .push(Statement::Set(slot, rhs, self.location(node)));
         Ok(Atom::Slot(slot))
     }
+    /// A value that its taker may keep. A view of a copyable value, such as a parameter that a
+    /// caller filled with a part of its own value, points into storage of somebody else, so the
+    /// taker gets a copy that shares the counted parts.
     fn freeze_owned(&mut self, value: Value, node: &Node) -> Result<Value> {
+        if let Ty::Ref(id) = value.native
+            && crate::types::copies(&value.ty)
+        {
+            let mut owned = self.temporary(Ty::Record(id), Rhs::Copy(value.atom), node);
+            owned.ty = value.ty;
+            return Ok(owned);
+        }
         if value.native.owns() && !value.temporary {
             let rhs = if crate::types::copies(&value.ty) {
                 Rhs::Copy(value.atom)
@@ -4544,7 +4554,8 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         // A view of a copyable value, such as the rest of an immutable list, becomes an owned
         // copy that shares its counted parts.
-        if matches!((target, value.native), (Ty::Record(a), Ty::Ref(b)) if a == b)
+        // The same holds for a boxed part, such as the item of an `Option[Tree]` in a Tree.
+        if matches!((target, value.native), (Ty::Record(a), Ty::Ref(b) | Ty::Boxed(b)) if a == b)
             && crate::types::copies(&value.ty)
         {
             return Ok(Rhs::Copy(value.atom));
@@ -6968,6 +6979,25 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn node_native(&mut self, node: &Node) -> Result<Ty> {
+        let native = self.stored_native(node)?;
+        if matches!(native, Ty::Record(_)) && self.checked().lent.contains(&node.span) {
+            let value = Value {
+                native,
+                ty: self.compiler.source_type(native),
+                ..Value::unit()
+            };
+            return Ok(self.borrow_value(value).native);
+        }
+        if matches!(native, Ty::Ref(_)) && self.checked().taken.contains(&node.span) {
+            let ty = self.ty(node);
+            if !crate::types::copies(&ty) {
+                return self.native_type(&ty, node);
+            }
+        }
+        Ok(native)
+    }
+    /// The layout of an expression before anything borrows it.
+    fn stored_native(&mut self, node: &Node) -> Result<Ty> {
         if let Some(ty) = self.checked().autoboxed.get(&node.span).cloned() {
             return self.native_type(&self.mono.apply(&ty), node);
         }
@@ -7050,6 +7080,19 @@ impl<'a, 'b> Builder<'a, 'b> {
                     );
                 }
             }
+        }
+        // An item of a List whose items move is a view of the stored item.
+        if node.kind == K::Index
+            && !crate::types::copies(&self.ty(node))
+            && let Ty::Record(list) = self.node_native(&node.children[0])?
+            && let LayoutKind::List(Ty::Record(item)) = self.compiler.layouts[list].kind
+        {
+            let item = Value {
+                native: Ty::Record(item),
+                ty: self.ty(node),
+                ..Value::unit()
+            };
+            return Ok(self.borrow_value(item).native);
         }
         if node.kind == K::If && node.children.len() == 3 {
             let a = self.node_native(&node.children[1])?;
@@ -7306,6 +7349,24 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     fn expression(&mut self, node: &Node) -> Result<Value> {
         let mut value = self.lower_expression(node)?;
+        if value.callable.is_none() && self.checked().lent.contains(&node.span) {
+            value = self.borrow_value(value);
+        }
+        if let Ty::Ref(id) = value.native
+            && value.callable.is_none()
+            && self.checked().taken.contains(&node.span)
+            && !crate::types::copies(&value.ty)
+        {
+            // Ownership checking approved this handover, so the value leaves its owner here.
+            value = if self.boxed_view_layout(&value).is_some() {
+                self.move_boxed_payload(value, node)
+            } else {
+                let ty = value.ty;
+                let mut owned = self.temporary(Ty::Record(id), Rhs::Take(value.atom), node);
+                owned.ty = ty;
+                owned
+            };
+        }
         // Bytes and String have one native form, so a part of a tuple or a collection looks like
         // a String. The checked type tells them apart, for example in a union of the two.
         if value.native == Ty::String && value.ty == Type::named("String") {
@@ -7962,6 +8023,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                 {
                     value
                 } else {
+                    // A variable that changes holds whole values, never a view of one.
+                    let value = if mutable && matches!(value.native, Ty::Ref(_)) {
+                        self.freeze_owned(value, value_node)?
+                    } else {
+                        value
+                    };
                     self.own_slot(pattern, value, value_node)?
                 };
                 self.scopes.last_mut().unwrap().names.insert(name, value);
@@ -9349,7 +9416,11 @@ impl<'a, 'b> Builder<'a, 'b> {
             )),
             node,
         );
-        let ty = self.node_native(node)?;
+        // One side may give a view of a copyable value and the other side a new one.
+        let ty = match self.node_native(node)? {
+            Ty::Ref(id) if crate::types::copies(&self.ty(node)) => Ty::Record(id),
+            ty => ty,
+        };
         let slot = (ty != Ty::Unit).then(|| self.local(ty, false, ty.owns()));
         let (left, present) = self.isolated(|builder| {
             let payload = Value {
@@ -10412,6 +10483,10 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         self.code.push(Statement::Match(id, arms));
         owners.extend(mixed);
+        // An arm may give a view of a part of the value that the match reads.
+        if matches!(native, Ty::Ref(_)) {
+            owners.extend(value.keepalive.iter().copied());
+        }
         Ok(slot
             .map(|slot| Value {
                 keepalive: owners,
@@ -11421,11 +11496,20 @@ impl<'a, 'b> Builder<'a, 'b> {
             },
             _ => self.expression(node)?,
         };
-        if matches!(value.native, Ty::Record(_)) {
-            Ok(value)
+        let mut value = if matches!(value.native, Ty::Record(_)) {
+            value
         } else {
-            self.freeze(value, node)
+            self.freeze(value, node)?
+        };
+        // A name of the pattern reads its part in place, so the value has to live as long as
+        // whatever the match gives. The ownership check does the same for values that move.
+        if (value.temporary || crate::types::copies(&value.ty))
+            && value.native.owns()
+            && let Atom::Slot(slot) = value.atom
+        {
+            value.keepalive.insert(slot);
         }
+        Ok(value)
     }
 
     /// A list literal with spreads or conditional items. It starts empty and appends each item in
@@ -14676,6 +14760,16 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         if let Callable::Builtin(name) = &selected.target {
             let receiver = receiver.map(|value| self.unbox_cell(value));
+            // The runtime reads whole values. A view of a class stays a view.
+            let arguments = arguments
+                .into_iter()
+                .map(|value| match value.native {
+                    Ty::Ref(_) if value.callable.is_none() && crate::types::copies(&value.ty) => {
+                        self.freeze_owned(value, node)
+                    }
+                    _ => Ok(value),
+                })
+                .collect::<Result<Vec<_>>>()?;
             let mut values = receiver.into_iter().chain(arguments).collect::<Vec<_>>();
             let short = name.rsplit('.').next().unwrap_or(name);
             // A declared handle is made from the double it carries: the value is kept.
@@ -16180,6 +16274,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     }
                     let mut entries = vec![];
                     for value in values {
+                        let value = self.freeze_owned(value, node)?;
                         entries.push((value.atom, value.native));
                         if info.style != MapStyle::Map {
                             entries.push((Atom::Bool(true), Ty::Bool));

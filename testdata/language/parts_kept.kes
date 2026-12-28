@@ -1,0 +1,99 @@
+// More places that keep a part of a value.
+enum Tree { Leaf(String), Not(Tree), Two(Tree, Tree) }
+
+record Holder(tree : Tree, n : Int)
+
+record Pair[T](a : T, b : T)
+
+enum Rose { Rose(String, List[Rose]) }
+
+class Keeper {
+    public var tree : Tree
+    new(tree : Tree) { this.tree = tree }
+}
+
+function size(t : Tree) : Int =
+    match t { Leaf(a) => a.length(), Not(a) => 1 + size(a), Two(a, b) => size(a) + size(b) }
+
+function part(t : Tree) : Option[Tree] = match t { Two(_, b) => Some(b), _ => None }
+
+function wrap(t : Tree) : Tree = Not(t)
+
+function twice(t : Tree) : Tree = Two(t, t)
+
+function some(t : Tree) : Option[Tree] = Some(t)
+
+function held(t : Tree) : Holder = Holder(t, 1)
+
+function pair(t : Tree) : Pair[Tree] = Pair(t, t)
+
+function listed(t : Tree) : List[Tree] = [t, Not(t)]
+
+function tupled(t : Tree) : (Tree, Int) = (t, 2)
+
+function mapped(t : Tree) : Map[Int, Tree] = Map(1 => t)
+
+function same(t : Tree) : Tree = t
+
+function kept(t : Tree) : Keeper = Keeper(t)
+
+function lazy(t : Tree) : () -> Tree = move () => Not(t)
+
+function other(t : Tree) : Tree {
+    let mut u := t
+    u = Two(u, t)
+    return u
+}
+
+function either(t : Tree, b : Bool) : Tree = if b then Not(t) else t
+
+function fails(t : Tree) : Tree or Error = Not(t)
+
+function nested(t : Tree) : Tree = wrap(twice(wrap(t)))
+
+function arr(t : Tree) : Int {
+    let a : Array[Tree] := Array.empty()
+    a.append(t)
+    a.append(Not(t))
+    return size(a[0]) + size(a[1])
+}
+
+function go(whole : Tree) : Int or Error = match whole {
+    Two(Leaf(_), x) => {
+        let k := kept(x)
+        let f := lazy(x)
+        let n :=
+            size(wrap(x)) +
+                size(twice(x)) +
+                (match some(x) { Some(s) => size(s), None => 0 }) +
+                size(held(x).tree) +
+                size(pair(x).b) +
+                size(listed(x)[1]) +
+                size(tupled(x)[0]) +
+                (match mapped(x).get(1) { Some(s) => size(s), None => 0 }) +
+                size(same(x)) +
+                size(k.tree) +
+                size(f()) +
+                size(other(x)) +
+                size(either(x, true)) +
+                size(either(x, false)) + size(fails(x)?) + size(nested(x)) + arr(x)
+        n + (match part(whole) { Some(p) => size(wrap(p)), None => 0 })
+    },
+    _ => 0,
+}
+
+function grow(r : Rose) : Rose = match r {
+    Rose(n, kids) => Rose(n + "x", kids.map(k => grow(k)).toList() + [r])
+}
+
+function count(r : Rose) : Int = match r {
+    Rose(n, kids) => n.length() + kids.fold(0, (a, k) => a + count(k))
+}
+let whole :=
+    Two(
+        Leaf("0"),
+        Two(Leaf("a longer text that needs memory"), Not(Leaf("another long text for the heap"))),
+    )
+for (_ in 0..3) { print(go(whole)?) }
+print(size(whole))
+print(count(grow(grow(Rose("abc", [Rose("d", []), Rose("e", [Rose("f", [])])])))))

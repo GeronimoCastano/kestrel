@@ -544,7 +544,10 @@ impl Emitter<'_> {
         }
     }
     fn take(&self, atom: &Atom, ty: Ty) -> String {
-        if ty.owns() {
+        if matches!((ty, self.atom_type(atom)), (Ty::Record(a), Ty::Ref(b)) if a == b) {
+            // The value leaves the place that the view points to.
+            format!("k_{}_take({})", suffix(ty), self.atom(atom))
+        } else if ty.owns() {
             format!("k_{}_take(&{})", suffix(ty), self.atom(atom))
         } else {
             self.atom(atom)
@@ -1855,8 +1858,16 @@ impl Emitter<'_> {
                     };
                     let owner = self.atom(&atoms[0]);
                     let i = &args[1];
+                    let mut item = format!("k_list_{id}_at({owner},{i},{at})");
+                    // An Option that is a part of its own item holds that item in a box.
+                    if let LayoutKind::Enum(cases) = &self.program.layouts[option].kind
+                        && let [Ty::Boxed(part)] = cases[0].fields[..]
+                        && matches!(id.parse().map(|id: usize| &self.program.layouts[id].kind), Ok(LayoutKind::List(Ty::Record(whole))) if *whole == part)
+                    {
+                        item = format!("k_box_{part}_new({item})");
+                    }
                     return Ok(format!(
-                        "(({i})>=0 && ({owner}).handle && (size_t)({i})<({owner}).handle->length ? k_aggregate_{option}_0(k_list_{id}_at({owner},{i},{at})) : k_aggregate_{option}_1())"
+                        "(({i})>=0 && ({owner}).handle && (size_t)({i})<({owner}).handle->length ? k_aggregate_{option}_0({item}) : k_aggregate_{option}_1())"
                     ));
                 }
                 if let Some(id) = name.strip_prefix("listAt.") {

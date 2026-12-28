@@ -35,6 +35,8 @@ pub struct Checked {
     pub mutated_receivers: BTreeSet<Span>,
     pub(crate) mutation_roots: BTreeMap<Span, BTreeSet<String>>,
     pub(crate) owned_returns: BTreeSet<Span>,
+    pub(crate) lent: BTreeSet<Span>,
+    pub(crate) taken: BTreeSet<Span>,
     /// Expressions placed into a new box because a `Box[...]` was expected,
     /// with that Box type (Q86).
     pub(crate) autoboxed: BTreeMap<Span, Type>,
@@ -706,6 +708,8 @@ pub(crate) fn check_in(
             mutated_receivers: BTreeSet::new(),
             mutation_roots: BTreeMap::new(),
             owned_returns: BTreeSet::new(),
+            lent: BTreeSet::new(),
+            taken: BTreeSet::new(),
             autoboxed: BTreeMap::new(),
             widened: BTreeMap::new(),
             borrowed_views: BTreeMap::new(),
@@ -919,6 +923,8 @@ pub(crate) fn check_in(
         let (found, exports) = crate::ownership::check(parsed, &checked, module);
         checked.diagnostics.extend(found);
         checked.owned_returns = exports.owned_returns;
+        checked.lent = exports.lent;
+        checked.taken = exports.taken;
         // Check evidence before contract reasoning can use a required theorem.
         let (found, proofs, definitions, promises) = crate::proof::check(parsed, &checked);
         checked.promises = promises;
@@ -983,6 +989,8 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
         mutated_receivers: checker.mutated_receivers,
         mutation_roots: checker.mutation_roots,
         owned_returns: BTreeSet::new(),
+        lent: BTreeSet::new(),
+        taken: BTreeSet::new(),
         autoboxed: checker
             .autoboxed
             .into_iter()
@@ -15141,8 +15149,19 @@ impl Checker<'_> {
                     }
                     self.inference = saved;
                     callback_obligations.truncate(count);
-                    // A subclass stands in where a borrowed superclass is expected (Q85).
+                    // A subclass stands in where a borrowed superclass is expected (Q85). A case
+                    // of an enum and a built-in collection keep the value, so theirs is exact.
                     if parameter.passing != Passing::Move
+                        && !matches!(
+                            function.callable,
+                            Some(
+                                Callable::Builtin(_)
+                                    | Callable::Declaration {
+                                        kind: DeclarationKind::Variant,
+                                        ..
+                                    }
+                            )
+                        )
                         && let Some(steps) = self.superclass_steps(
                             &self.inference.resolve(&arguments[arg].1),
                             &self.inference.resolve(&parameter.ty),
@@ -15514,7 +15533,22 @@ impl Checker<'_> {
                 .map(|a| self.inference.resolve(&a.1).to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            self.error(node, code, format!("Expected one matching call signature, found {} for arguments ({found}). Available: {}.", matches.len(), functions.iter().map(signature).collect::<Vec<_>>().join("; ")), "Check argument names, counts and types. Positional arguments come first.");
+            // A subclass object is refused where the callee keeps it.
+            let kept = functions.iter().find_map(|function| {
+                let order = argument_order(function, arguments)?;
+                order.iter().enumerate().find_map(|(i, argument)| {
+                    let expected = self.inference.resolve(&function.parameters[i].ty);
+                    let found = self.inference.resolve(&arguments[(*argument)?].1);
+                    self.superclass_steps(&found, &expected)?;
+                    Some(format!(
+                        "This call keeps its argument, and such a place holds exactly the class {expected}, not a subclass."
+                    ))
+                })
+            });
+            let hint = kept.as_deref().unwrap_or(
+                "Check argument names, counts and types. Positional arguments come first.",
+            );
+            self.error(node, code, format!("Expected one matching call signature, found {} for arguments ({found}). Available: {}.", matches.len(), functions.iter().map(signature).collect::<Vec<_>>().join("; ")), hint);
             return Type::Invalid;
         }
         let (overload, function, order, inference, substitutions, callback_obligations, boxed, _) =

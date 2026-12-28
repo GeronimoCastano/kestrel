@@ -1639,3 +1639,71 @@ fn a_return_after_a_branch_that_borrows_is_seen() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// A part of an enum value reaches a function as a view, and a `match` may give a part of a
+/// new value. Whatever keeps such a part must not read freed memory.
+#[test]
+fn a_part_of_a_value_can_be_kept_anywhere() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/language");
+    for name in [
+        "parts",
+        "parts_kept",
+        "match_views",
+        "match_views_nested",
+        "branch_views",
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .arg("run")
+            .arg(folder.join(name).with_extension("kes"))
+            .env("KESTREL_SANITIZE", "1")
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            std::fs::read_to_string(folder.join(name).with_extension("out")).unwrap(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// The borrow rules hold for a value that a branch lends.
+#[test]
+fn a_branch_that_lends_keeps_the_borrow_rules() {
+    let item = "class Item { public var n : Int\n public var inner : Option[Item]\n\
+                public new(n : Int) { this.n = n\n this.inner = None } }\n\
+                function same(a : Item) : Item = a\n\
+                let mut p := Item(1)\nlet mut q := Item(2)\n";
+    let program = |body: &str| format!("{item}{body}\n");
+    refuses(
+        &program("function set(a : Item, b : Item) : void { (if a.n > 0 { a } else { b }).n = 9 }"),
+        "E_MUT_PARAMETER",
+    );
+    refuses(
+        &program("let v := same(if p.n > 0 { p } else { q })\np = Item(3)\nprint(v.n)"),
+        "E_BORROW_CONFLICT",
+    );
+    refuses(
+        &program(
+            "let v := p.inner\n(if p.n > 0 { p } else { q }).inner = None\nprint(match v { Some(_) => 1, None => 0 })",
+        ),
+        "E_BORROW_CONFLICT",
+    );
+}
+
+/// An enum case and a built-in collection keep an object, so a subclass object does not fit.
+#[test]
+fn a_kept_object_has_exactly_its_class() {
+    let classes = "class Item { public var n : Int\n public new(n : Int) { this.n = n } }\n\
+                   class Big extends Item { public new(n : Int) { super(n) } }\n\
+                   enum Slot { Full(Item), Empty }\n\
+                   function look(i : Item) : Int = i.n\n";
+    for body in [
+        "let s := Full(Big(4))",
+        "let s := Slot.Full(Big(4))",
+        "let s := MutMap[Int, Item]()\ns.put(1, Big(4))",
+    ] {
+        refuses(&format!("{classes}{body}\n"), "E_CALL_ARGUMENTS");
+    }
+    good(&format!("{classes}print(look(Big(4)))\n"));
+}

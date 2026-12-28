@@ -13331,7 +13331,7 @@
       "parameters": [],
       "module": "std.rat",
       "receiver": "Rat",
-      "documentation": "The nearest double, give or take the last bit."
+      "documentation": "The nearest double. A size past the largest double gives an infinity."
     },
     {
       "name": "text",

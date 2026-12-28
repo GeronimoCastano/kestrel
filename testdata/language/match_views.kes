@@ -1,0 +1,25 @@
+// A `match` on a new value gives a part of that value.
+enum Tree { Leaf(String), Not(Tree), Two(Tree, Tree) }
+
+function size(t : Tree) : Int =
+    match t { Leaf(a) => a.length(), Not(a) => 1 + size(a), Two(a, b) => size(a) + size(b) }
+
+function make(n : Int) : Tree = Not(Two(Leaf(f"a longer text number {n} on the heap"), Leaf("b")))
+
+function first(t : Tree) : Tree = match t { Not(q) => q, _ => t }
+print(size(match make(1) { Not(q) => q, w => w }))
+let a := match make(2) { Not(q) => q, w => w }
+print(size(a))
+let b := Two((match make(3) { Not(q) => q, w => w }), Leaf("x"))
+print(size(b))
+let c := (match make(4) { Not(Two(q, _)) => q, w => w }, 1)
+print(size(c[0]))
+let d := Some(match make(5) { Not(q) => q, w => w })
+print(match d { Some(x) => size(x), None => 0 })
+let e := first(match make(6) { Not(q) => q, w => w })
+print(size(e))
+function f(t : Tree) : Tree = Two((match first(t) { Not(q) => q, w => w }), t)
+print(size(f(make(7))))
+function g(whole : Tree) : Tree =
+    match whole { Not(t) => Two((match first(t) { Two(q, _) => q, w => w }), t), _ => whole }
+print(size(g(make(8))))

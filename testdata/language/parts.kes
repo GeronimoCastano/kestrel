@@ -1,0 +1,141 @@
+// Parts of a recursive value, kept in every kind of place. Each part reaches its function as a view.
+enum Tree { Leaf(String), Not(Tree), Two(Tree, Tree), Many(List[Tree]), Named(Tag) }
+
+record Tag(name : String, tree : Option[Tree])
+
+record Pair[A, B](a : A, b : B)
+
+function same[T](x : T) : T = x
+
+function pick[T : Copy](x : T, y : T, first : Bool) : T = if first then x else y
+
+function show(t : Tree) : String =
+    match t {
+        Leaf(a) => a,
+        Not(a) => "!" + show(a),
+        Two(a, b) => "(" + show(a) + "," + show(b) + ")",
+        Many(xs) => "[" + xs.map(x => show(x)).toList().join(";") + "]",
+        Named(g) => g.name + "=" + (match g.tree { Some(x) => show(x), None => "-" }),
+    }
+
+function size(t : Tree) : Int = show(t).length()
+let whole := Two(Leaf("a" + "bc"), Leaf("a longer " + "text"))
+function f0(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => [x, y].find(z => (match z { Not(_) => true, _ => false })) ?? x, _ => t }
+print(show(f0(whole, 1)))
+function f1(t : Tree, n : Int) : Tree = match t { Two(x, y) => [x].get(0) ?? y, _ => t }
+print(show(f1(whole, 1)))
+function f2(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => [x, y].map(q => Not(q)).toList()[0], _ => t }
+print(show(f2(whole, 1)))
+function f3(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => Many([x, y].map(q => Not(q)).toList()), _ => t }
+print(show(f3(whole, 1)))
+function f4(t : Tree, n : Int) : Tree = match t { Two(x, y) => ([x] + [y])[1], _ => t }
+print(show(f4(whole, 1)))
+function f5(t : Tree, n : Int) : Tree = match t { Two(x, y) => Some(x) ?? y, _ => t }
+print(show(f5(whole, 1)))
+function f6(t : Tree, n : Int) : Tree = match t { Two(x, y) => same(x), _ => t }
+print(show(f6(whole, 1)))
+function f7(t : Tree, n : Int) : Tree = match t { Two(x, y) => pick(x, y, n % 2 == 1), _ => t }
+print(show(f7(whole, 1)))
+function f8(t : Tree, n : Int) : Tree = match t { Two(x, y) => Pair(x, y).b, _ => t }
+print(show(f8(whole, 1)))
+function f9(t : Tree, n : Int) : Tree = match t {
+    Two(x, y) => if let Not(q) := x { q } else { y },
+    _ => t,
+}
+print(show(f9(whole, 1)))
+function f10(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => (match Some(x) { Some(q) => q, None => y }), _ => t }
+print(show(f10(whole, 1)))
+function f11(t : Tree, n : Int) : Tree = match t { Two(x, y) => Named(Tag("a", Some(x))), _ => t }
+print(show(f11(whole, 1)))
+function f12(t : Tree, n : Int) : Tree = match t {
+    Two(x, y) => match Many([x, y]) { Many([q, ..rest]) => q, _ => t },
+    _ => t,
+}
+print(show(f12(whole, 1)))
+function f13(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => [x, y].filter(q => size(q) > 3).toList()[0], _ => t }
+print(show(f13(whole, 1)))
+function f14(t : Tree, n : Int) : Tree = match t { Two(x, y) => [x, y].first() ?? t, _ => t }
+print(show(f14(whole, 1)))
+function f15(t : Tree, n : Int) : Tree = match t { Two(x, y) => [x, y].last() ?? t, _ => t }
+print(show(f15(whole, 1)))
+function f16(t : Tree, n : Int) : Tree = match t { Two(x, y) => [x, y].reversed()[0], _ => t }
+print(show(f16(whole, 1)))
+function f17(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => [x, y].fold(t, (a, b) => Two(a, b)), _ => t }
+print(show(f17(whole, 1)))
+function f18(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => [y, x].sorted(key = q => size(q))[0], _ => t }
+print(show(f18(whole, 1)))
+function f19(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => [x, y].maxBy(q => size(q)) ?? t, _ => t }
+print(show(f19(whole, 1)))
+function f20(t : Tree, n : Int) : Tree = match t { Two(x, y) => [(x, 1), (y, 2)][0][0], _ => t }
+print(show(f20(whole, 1)))
+function f21(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => [(x, 1)].toMap().get(x).map(i => y) ?? t, _ => t }
+print(show(f21(whole, 1)))
+function f22(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => Some(x).map(q => Not(q)) ?? y, _ => t }
+print(show(f22(whole, 1)))
+function f23(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => Some(x).flatMap(q => Some(Not(q))) ?? y, _ => t }
+print(show(f23(whole, 1)))
+function f24(t : Tree, n : Int) : Tree = match t { Two(x, y) => Set(x, y).toList()[0], _ => t }
+print(show(f24(whole, 1)))
+function f25(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => [x, y].zip([y, x]).toList()[1][0], _ => t }
+print(show(f25(whole, 1)))
+function f26(t : Tree, n : Int) : Tree = match t {
+    Two(x, y) => if x == y { x } else { Not(y) },
+    _ => t,
+}
+print(show(f26(whole, 1)))
+function f27(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => Map(1 => x).get(1).map(i => y) ?? t, _ => t }
+print(show(f27(whole, 1)))
+function f28(t : Tree, n : Int) : Tree = match t { Two(x, y) => Some(x).map(i => y) ?? t, _ => t }
+print(show(f28(whole, 1)))
+function f29(t : Tree, n : Int) : Tree = match t { Two(x, y) => Some(1).map(i => y) ?? t, _ => t }
+print(show(f29(whole, 1)))
+function f30(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => [x].get(0).map(i => y) ?? t, _ => t }
+print(show(f30(whole, 1)))
+function f31(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => Some(1).filter(i => i > 0).map(i => y) ?? t, _ => t }
+print(show(f31(whole, 1)))
+function f32(t : Tree, n : Int) : Tree = match t {
+    Two(x, y) => (
+        if [x, y].contains(x) { x } else { y }
+    ),
+    _ => t,
+}
+print(show(f32(whole, 1)))
+function f33(t : Tree, n : Int) : Tree = match t {
+    Two(x, y) => (
+        if x == y { x } else { y }
+    ),
+    _ => t,
+}
+print(show(f33(whole, 1)))
+function f34(t : Tree, n : Int) : Tree = match t {
+    Two(x, y) => (
+        if Map(x => 1).contains(y) { x } else { y }
+    ),
+    _ => t,
+}
+print(show(f34(whole, 1)))
+function f35(t : Tree, n : Int) : Tree =
+    match t { Two(x, y) => Map(1 => x).put(2, y).get(2) ?? t, _ => t }
+print(show(f35(whole, 1)))
+function f36(t : Tree, n : Int) : Tree = match t { Two(x, y) => Set(x).add(y).toList()[1], _ => t }
+print(show(f36(whole, 1)))
+function f37(t : Tree, n : Int) : Tree = match t { Two(x, y) => [x] + [y] |> (z => z[0]), _ => t }
+print(show(f37(whole, 1)))
+function f38(t : Tree, n : Int) : Tree = match t { Two(x, y) => Option.Some(x) ?? y, _ => t }
+print(show(f38(whole, 1)))
+print(show(whole))

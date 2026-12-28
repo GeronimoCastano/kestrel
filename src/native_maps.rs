@@ -310,12 +310,25 @@ pub(super) fn emit(program: &Program, out: &mut String) {
             let (LayoutKind::Enum(cases) | LayoutKind::Step(cases)) = &l.kind else {
                 continue;
             };
+            // An Option that is a part of its own item, as in `enum Tree { Node(Option[Tree]) }`,
+            // holds that item in a box.
+            let boxed = match info.value {
+                Ty::Record(item) if cases[0].fields == [Ty::Boxed(item)] => {
+                    copies(program, info.value).then_some(item)
+                }
+                _ => None,
+            };
             if !matches!(&l.source,Type::Named(name,_) if name=="Option")
-                || cases[0].fields != [result_ty]
+                || cases[0].fields != [result_ty] && boxed.is_none()
             {
                 continue;
             }
-            let value = if matches!(result_ty, Ty::Ref(_)) && matches!(info.value, Ty::Record(_)) {
+            let value = if let Some(item) = boxed {
+                format!(
+                    "k_box_{item}_new({})",
+                    copy_expr(program, info.value, "entry->value")
+                )
+            } else if matches!(result_ty, Ty::Ref(_)) && matches!(info.value, Ty::Record(_)) {
                 "&entry->value".into()
             } else if info.value == Ty::Python {
                 "k_python_copy(entry->value)".into()

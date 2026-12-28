@@ -180,6 +180,10 @@ pub(crate) struct Exports {
     pub borrows: BTreeMap<Key, BTreeSet<String>>,
     /// Return expressions that transfer storage from an owned local or parameter.
     pub owned_returns: BTreeSet<Span>,
+    /// Results of branches and blocks that something only reads. Their owner keeps them.
+    pub lent: BTreeSet<Span>,
+    /// Names and fields whose owned value something else takes.
+    pub taken: BTreeSet<Span>,
 }
 
 pub(crate) fn check(
@@ -223,6 +227,8 @@ pub(crate) fn check(
         task_results: vec![],
         diagnostics: vec![],
         owned_returns: BTreeSet::new(),
+        lent: BTreeSet::new(),
+        taken: BTreeSet::new(),
         global_captures: BTreeMap::new(),
         default_values: BTreeMap::new(),
         active_defaults: BTreeSet::new(),
@@ -279,6 +285,8 @@ pub(crate) fn check(
         parameters: pass.signatures.clone(),
         borrows,
         owned_returns: pass.owned_returns,
+        lent: pass.lent,
+        taken: pass.taken,
     };
     (pass.diagnostics, exports)
 }
@@ -322,6 +330,8 @@ struct Pass<'a> {
     task_results: Vec<BTreeSet<Loan>>,
     diagnostics: Vec<Diagnostic>,
     owned_returns: BTreeSet<Span>,
+    lent: BTreeSet<Span>,
+    taken: BTreeSet<Span>,
     global_captures: BTreeMap<crate::resolution::DeclarationId, BTreeSet<String>>,
     default_values: BTreeMap<Span, Vec<Option<Node>>>,
     active_defaults: BTreeSet<Span>,
@@ -534,6 +544,8 @@ impl Pass<'_> {
         self.tasks.clear();
         self.diagnostics.clear();
         self.owned_returns.clear();
+        self.lent.clear();
+        self.taken.clear();
         self.foreign_globals.clear();
         self.call_borrows.clear();
         self.enter_frame(None, false);
@@ -1373,6 +1385,7 @@ impl Pass<'_> {
                         );
                     }
                     Origin::Owned => {
+                        self.taken.insert(span);
                         self.mark_moved(&canonical, span);
                         if canonical != *place {
                             self.mark_moved(place, span);
@@ -1968,6 +1981,7 @@ impl Pass<'_> {
         let target = ungroup(target);
         if target.kind == K::Name {
             let value = self.eval(value_node, Ctx::Bind);
+            self.lend(value_node, &value, Ctx::Bind);
             let name = self.text(target).to_owned();
             let copy = self.is_copy(target.span);
             if let Some((id, false, false)) = self.resolve(&name, copy) {
@@ -2054,7 +2068,25 @@ impl Pass<'_> {
             BTreeSet::new()
         };
         let Some(place) = self.place_of(target) else {
-            self.eval(&target.children[0], Ctx::Borrow);
+            let owner = self.eval(&target.children[0], Ctx::Borrow);
+            if owner.readonly {
+                self.error(
+                    target.span,
+                    "E_MUT_PARAMETER",
+                    "This value is a read-only borrow, so its field cannot change.".to_owned(),
+                    "Declare the parameter as `mut name : Type`, or change the owner directly.",
+                );
+            }
+            for loan in self.value_loans(&owner) {
+                if let Loan::Local(id) = loan {
+                    let place = Place {
+                        root: Root::Binding(id),
+                        path: vec![],
+                        captured: false,
+                    };
+                    self.event(&place, node.span, "changed");
+                }
+            }
             return;
         };
         let mut base = place.clone();
@@ -2485,6 +2517,7 @@ impl Pass<'_> {
                 }
                 self.check_scope_escape(node.span, &value);
                 self.scopes.pop();
+                self.lend(node, &value, ctx);
                 value
             }
             K::When => self.when_expression(node, ctx),
@@ -4402,10 +4435,35 @@ impl Pass<'_> {
         );
     }
 
+    /// Notes that a branch or block gives a value which its reader leaves where it is.
+    fn lend(&mut self, node: &Node, value: &Value, ctx: Ctx) {
+        let stays = match ctx {
+            Ctx::Borrow => value.place.is_some(),
+            // A new name for a part of a value is a view of that part.
+            Ctx::Bind => value.part.is_some(),
+            Ctx::Strict | Ctx::Return => false,
+        };
+        if value.copy || !stays {
+            return;
+        }
+        let mut result = ungroup(node);
+        while result.kind == K::Block
+            && let Some(last) = result.children.last()
+        {
+            result = ungroup(last);
+        }
+        self.lent.insert(result.span);
+    }
+
     fn branch(&mut self, node: &Node, ctx: Ctx, start: &Moved) -> (Value, Option<Moved>) {
         self.moved = start.clone();
         self.diverged = false;
-        let value = self.eval(node, ctx);
+        let mut value = self.eval(node, ctx);
+        self.lend(node, &value, ctx);
+        // The join forgets the place, so the value keeps what it borrows from it.
+        if ctx == Ctx::Borrow && !value.copy && value.place.is_some() {
+            value.loans = self.value_loans(&value);
+        }
         let state = (!self.diverged).then(|| self.moved.clone());
         (value, state)
     }
@@ -4901,6 +4959,7 @@ fn merge_values(values: Vec<Value>) -> Value {
         result.loans.extend(value.loans);
         result.changed_captures.extend(value.changed_captures);
         result.lambda |= value.lambda;
+        result.readonly |= value.readonly;
         result.copy &= value.copy;
     }
     result.place = None;

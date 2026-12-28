@@ -1,0 +1,66 @@
+// The same in blocks, loops, tuples and calls that can fail.
+enum Tree { Leaf(String), Not(Tree), Two(Tree, Tree) }
+
+record Holder(tree : Tree, n : Int)
+
+function size(t : Tree) : Int =
+    match t { Leaf(a) => a.length(), Not(a) => 1 + size(a), Two(a, b) => size(a) + size(b) }
+
+function make(n : Int) : Tree = Not(Two(Leaf(f"a longer text number {n} on the heap"), Leaf("b")))
+
+function pair(n : Int) : (Tree, Tree) = (make(n), Leaf("x"))
+
+function opt(n : Int) : Option[Tree] = Some(make(n))
+
+function res(n : Int) : Tree or Error = make(n)
+
+function run() : Int or Error {
+    let mut all := 0
+    let a := if let Not(q) := make(1) { q } else { make(2) }
+    all += size(a)
+    let Not(b) := make(3) otherwise { return 0 }
+    all += size(b)
+    let (c, _) := pair(4)
+    all += size(c)
+    let d := opt(5) ?? a
+    all += size(d)
+    let e := res(6)?
+    all += size(e)
+    let f := pair(7)[0]
+    all += size(f)
+    let g := Holder(make(8), 1).tree
+    all += size(g)
+    let h := [make(9), make(10)][1]
+    all += size(h)
+    let i := match opt(11) { Some(Not(Two(x, _))) => x, _ => a }
+    all += size(i)
+    let j := match (make(12), make(13)) { (Not(x), Not(_)) => x, (x, _) => x }
+    all += size(j)
+    let mut k := a
+    for (n in 0..3) {
+        k = match make(n) { Not(x) => x, w => w }
+        all += size(k)
+    }
+    all += size(k)
+    let l := match match make(14) { Not(x) => x, w => w } { Two(x, _) => x, w => w }
+    all += size(l)
+    let m := if all > 3 { match make(15) { Not(x) => x, w => w } } else { a }
+    all += size(m)
+    for (x in [make(16), make(17)]) {
+        let y := match x { Not(z) => z, w => w }
+        all += size(y)
+    }
+    let n := {
+        let t := make(18)
+        match t { Not(x) => x, w => w }
+    }
+    all += size(n)
+    let o := [match make(z) { Not(x) => x, w => w } for z in 0..3]
+    all += size(o[2])
+    let p := Holder(match make(19) { Not(x) => x, w => w }, 3).tree
+    all += size(p)
+    return all
+}
+print(run()?)
+let a := if let Not(q) := make(1) { q } else { make(2) }
+print(size(a))

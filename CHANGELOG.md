@@ -22,6 +22,25 @@ bumps the minor number.
 - An import of a name that the module does not have says to check the name. It said to make it public.
 - An assignment to a parameter says what to do with it. The hint said to use `let mut`, which a parameter cannot have.
 - A function that calls itself on every path, such as `name() : String = this.name()`, gets a message of Kestrel's own.
+- `let a := match make() { Not(q) => q, w => w }` keeps the value that `make()` gave. `a` pointed into memory that the program
+  had freed, so it could print wrong text or stop. A function that gets a part of an enum value and stores it in a new value,
+  such as `Not(part)`, had the same error. Both are in 0.11.0 too.
+- `look(if first { p } else { q })` leaves `p` where it is. A branch, a `match` arm or a block that something only read took
+  the object out of `p`, and a later use of `p` found 0, an empty field or "An exhaustive match reached no case". The same
+  holds for `(if first then p else q).n` and for `let part := if first { p.inner } else { None }`. This error is in 0.11.0
+  too.
+- The borrow rules see through a branch. `(if first { a } else { b }).n = 9` on read-only parameters gives
+  `E_MUT_PARAMETER`, and a change of `p` while a view from such a branch is in use gives `E_BORROW_CONFLICT`.
+- `Some(match a { Some(i) => i, None => Item(1) })` moves `i` out of `a`. It read freed memory, and in a tuple Clang refused
+  it.
+- `Full(big)`, where the case takes an Item and `Big extends Item`, is an error of `kestrel check`, and so is `put` with such
+  an object. The check passed, and Clang then refused the program.
+- A part of an enum value works in a tuple, a Map, a `let mut` and as a key. An enum that holds an Option or a List of itself
+  works with `??` and `get`. Clang refused such programs.
+- `std.math.symbolic` writes `2 * 3y`, `(-3)^2` and `1 / (-x * y)`. It wrote `23y`, `-3^2` and `1 / -x * y`. The derivative
+  of `u ** 0.0` is 0 where `u` is 0. It was NaN.
+- `Rat.toDouble()` gives the nearest double. `10 ** 5 / 10 ** 295` gave 0 and `10 ** 295 / 10 ** 5` gave infinity.
+- `std.toml` refuses `[[a]]` after `a = [1]`, as TOML does. It added a table to the array.
 - `x := 5` without `let` is an error of `kestrel check`. The check passed, and the build then named a missing feature.
 - More forms of other languages get a hint: `->` in a `match`, `x -> x + 1`, `if test:`, `/* */`, `<>`, `[Int]` as a type, `Map("a": 1)`,
   `constructor(...)`, `"%d" % n`, `if` on an Option and `xs.length` without `()`.

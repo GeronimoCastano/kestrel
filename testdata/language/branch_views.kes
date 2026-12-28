@@ -1,0 +1,128 @@
+// A branch that something only reads leaves its value with the owner.
+// A branch that hands its value over takes it out of the owner.
+class Item {
+    public var n : Int
+    public var inner : Option[Item]
+    public new(n : Int) {
+        this.n = n
+        this.inner = None
+    }
+}
+
+class Holder {
+    public var top : Item
+    public new(move top : Item) {
+        this.top = top
+    }
+}
+
+function look(i : Item) : Int = i.n
+
+function change(mut i : Item) : Int {
+    i.n += 1
+    return i.n
+}
+
+function give(move i : Item) : Item = i
+
+function maybe(x : Option[Item]) : Int = match x { Some(i) => i.n, None => -1 }
+
+function total(xs : List[Item]) : Int = xs.fold(0, (sum, x) => sum + x.n)
+
+let first := true
+let mut p := Item(5)
+let mut q := Item(6)
+p.inner = Some(Item(50))
+let xs := [Item(1), Item(2)]
+let ys := [Item(3)]
+let mut option : Option[Item] := Some(Item(8))
+
+// Reads
+print(
+    look(
+        if first { p } else { q },
+    ),
+)
+print(look(if first then p else Item(9)))
+print((if first then p else q).n)
+print(look({ p }))
+print(look(match first { true => p, false => q }))
+print(look(match p.inner { Some(i) => i, None => q }))
+print(
+    look(
+        if first { xs[1] } else { p },
+    ),
+)
+print(
+    total(
+        if first { xs } else { [Item(4)] },
+    ),
+)
+print(
+    maybe(
+        if first { option } else { None },
+    ),
+)
+match (
+    if first { p } else { q }
+) { i => print(i.n) }
+if let Some(i) := (
+    if first { option } else { p.inner }
+) { print(i.n) }
+print(
+    xs.map(
+        x => look(
+            if x.n > 1 { x } else { p },
+        ),
+    ).toList(),
+)
+
+// Names for a part
+let part := if first { p.inner } else { None }
+print(maybe(part))
+let block := { p.inner }
+print(maybe(block))
+let item := if first { xs[0] } else { ys[0] }
+print(item.n)
+
+// Changes reach the owner
+print(
+    change(
+        if first { p } else { q },
+    ),
+)
+(
+    if first { p } else { q }
+).n = 5
+
+// Everything is still in its place.
+print(p.n, q.n, total(xs), total(ys), maybe(option), maybe(p.inner))
+
+// A pattern name hands its part over.
+function stored() : Option[Item] = Some(Item(3))
+
+function pair() : (Item, Int) {
+    let a := stored()
+    return (match a { Some(i) => i, None => Item(1) }, 2)
+}
+
+function listed() : List[Item] {
+    let a := stored()
+    return [match a { Some(i) => i, None => Item(1) }]
+}
+
+function given() : Item {
+    let a := stored()
+    return give(match a { Some(i) => i, None => Item(1) })
+}
+
+function held() : Holder {
+    let a := stored()
+    return Holder(match a { Some(i) => i, None => Item(1) })
+}
+
+function wrapped() : Option[Item] {
+    let a := stored()
+    return Some(match a { Some(i) => i, None => Item(1) })
+}
+print(pair()[0].n, listed()[0].n, given().n, held().top.n, maybe(wrapped()))
