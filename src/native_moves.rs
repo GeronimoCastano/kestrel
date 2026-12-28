@@ -8,16 +8,20 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The loops a statement sits inside, outermost first.
-pub(super) type LoopPath = Vec<usize>;
+pub(crate) type LoopPath = Vec<usize>;
 
 #[derive(Default)]
-pub(super) struct Uses {
+pub(crate) struct Uses {
     /// Every place a slot is named, except where it is assigned or dropped.
-    pub(super) mentions: BTreeMap<Slot, usize>,
+    pub(crate) mentions: BTreeMap<Slot, usize>,
     /// The loops around each assignment to a slot.
     pub(super) sets: BTreeMap<Slot, Vec<LoopPath>>,
     /// The loops around each place a slot is itself a part of a new value.
     parts: BTreeMap<Slot, Vec<LoopPath>>,
+    /// The slots whose own storage a view points into.
+    pub(crate) lent: BTreeSet<Slot>,
+    /// The collections that a view of an item points into.
+    pub(crate) viewed: BTreeSet<Slot>,
 }
 
 /// Local temporaries whose one reader is a new value built in the same loop as every
@@ -53,7 +57,7 @@ fn mention(slot: Slot, uses: &mut Uses) {
     *uses.mentions.entry(slot).or_default() += 1;
 }
 
-pub(super) fn atom(atom: &Atom, uses: &mut Uses) {
+pub(crate) fn atom(atom: &Atom, uses: &mut Uses) {
     match atom {
         Atom::Slot(slot) => mention(*slot, uses),
         Atom::Int(_)
@@ -64,7 +68,6 @@ pub(super) fn atom(atom: &Atom, uses: &mut Uses) {
         | Atom::Unit => {}
         Atom::NatPred(inner)
         | Atom::Field(inner, ..)
-        | Atom::Address(inner, _)
         | Atom::Payload(inner, ..)
         | Atom::Tag(inner)
         | Atom::ErrorType(inner)
@@ -77,11 +80,24 @@ pub(super) fn atom(atom: &Atom, uses: &mut Uses) {
         | Atom::StepOwner(inner)
         | Atom::OwnerValue(inner, ..)
         | Atom::EnvField(inner, ..) => self::atom(inner, uses),
+        Atom::Address(inner, _) => {
+            let mut place = &**inner;
+            while let Atom::Field(owner, ..) | Atom::Payload(owner, ..) = place {
+                place = owner;
+            }
+            if let Atom::Slot(slot) = place {
+                uses.lent.insert(*slot);
+            }
+            self::atom(inner, uses);
+        }
         Atom::ListItem(a, b, _)
         | Atom::ArrayItem(a, b, _)
         | Atom::MapOccupied(a, b)
         | Atom::MapItem(a, b, _)
         | Atom::SetItem(a, b, ..) => {
+            if let Atom::Slot(slot) = **a {
+                uses.viewed.insert(slot);
+            }
             self::atom(a, uses);
             self::atom(b, uses);
         }
@@ -110,7 +126,7 @@ fn test(test: &Test, uses: &mut Uses) {
     }
 }
 
-pub(super) fn rhs(rhs: &Rhs, path: &LoopPath, uses: &mut Uses) {
+pub(crate) fn rhs(rhs: &Rhs, path: &LoopPath, uses: &mut Uses) {
     match rhs {
         Rhs::StaticRead(_) => {}
         Rhs::Copy(a)

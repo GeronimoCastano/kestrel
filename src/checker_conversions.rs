@@ -404,6 +404,19 @@ impl Checker<'_> {
         found: &Type,
         otherwise: &str,
     ) -> (String, Vec<crate::actions::Fix>) {
+        // `area(s : Shape)`, where a value of any type with the trait was meant.
+        let wanted = match expected {
+            Type::Dynamic(inner) => inner,
+            other => other,
+        };
+        if self.implements(found, wanted, &mut BTreeSet::new()) {
+            return (
+                format!(
+                    "`{wanted}` is a trait. For a value of any type that has it, write the type `&dyn {wanted}`."
+                ),
+                vec![],
+            );
+        }
         match self.conversion(node, expected, found) {
             Some(Conversion { hint, replacement }) => {
                 let fix = replacement.map(|(shown, text)| crate::actions::Fix {

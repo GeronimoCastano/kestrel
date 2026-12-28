@@ -1,0 +1,13 @@
+4 9
+popped 9
+1
+Some(Node(n = 3, next = Some(Node(n = 1, next = None)))) None
+Some(Node(n = 3, next = Some(Node(n = 1, next = None)))) None
+Some(Pair(n = 1, text = one))
+Some(Node(n = 2, next = Some(Node(n = 1, next = None))))
+true false true true
+2 Some(found) 2
+true false
+2 1
+2 2
+true false false

@@ -147,6 +147,41 @@ fn forms_of_other_languages_name_the_form_to_write() {
 }
 
 #[test]
+fn a_trait_as_a_type_names_the_view() {
+    let module = "trait Has { function n() : Int }
+class H { has Has
+    public new() {}
+    public function n() : Int = 3 }
+function use1(h : Has) : Int = 1
+";
+    for call in ["let h := H()\nprint(use1(h))", "print(use1(H()))"] {
+        let result = checked(&format!("{module}{call}"));
+        assert!(
+            result.diagnostics.iter().any(|d| d
+                .hint
+                .as_deref()
+                .is_some_and(|h| h.contains("write the type `&dyn Has`"))),
+            "{call}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+/// A function of an `extend` block asks its receiver for the same traits as any other function.
+#[test]
+fn the_bounds_of_an_extend_function_hold() {
+    let module = "class P { public new() {} }
+extend List { public function same[T : Equals](xs : List[T]) : Bool = xs[0] == xs[0] }
+";
+    good(&format!("{module}print([1, 2].same())"));
+    refuses(&format!("{module}print([P()].same())"), "E_TRAIT_BOUND");
+    refuses(
+        &format!("{module}let fs : List[Int -> Int] := [x => x]\nprint(fs.same())"),
+        "E_TRAIT_BOUND",
+    );
+}
+
+#[test]
 fn a_case_with_the_name_of_a_type_says_how_to_reach_it() {
     let result = checked("enum Json { Null, Bool(Bool) }\nlet a := Bool(true)");
     let hint = "For the case of `Json`, write `Json.Bool(...)`.";

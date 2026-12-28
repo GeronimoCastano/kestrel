@@ -2036,7 +2036,7 @@ print(seen.length())                     // 1
 
 - An enum compares, prints and hashes by its case and payloads. A record does the same with its fields. Nothing has to be written, as long as every payload or field type has Equals and Text.
 - A record that writes its own `text()` or `equals()` keeps its own version. A class still writes `has Equals` and `equals` itself.
-- Enums, records and tuples hash by their parts, so they work as fast Map and Set keys.
+- Enums, records, tuples, Options, Lists, Sets and Maps hash by their parts, so they work as fast Map and Set keys.
 
 ## Updating a record
 

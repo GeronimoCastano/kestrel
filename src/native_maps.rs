@@ -1,5 +1,5 @@
 //! Hash tables with counted immutable entries and copy-on-write persistent handles.
-use super::{c_type, copies, suffix};
+use super::{boxed_part, c_type, copies, suffix};
 use crate::{
     core::{LayoutKind, MapLayout, MapStyle, Program, Ty},
     types::Type,
@@ -310,14 +310,8 @@ pub(super) fn emit(program: &Program, out: &mut String) {
             let (LayoutKind::Enum(cases) | LayoutKind::Step(cases)) = &l.kind else {
                 continue;
             };
-            // An Option that is a part of its own item, as in `enum Tree { Node(Option[Tree]) }`,
-            // holds that item in a box.
-            let boxed = match info.value {
-                Ty::Record(item) if cases[0].fields == [Ty::Boxed(item)] => {
-                    copies(program, info.value).then_some(item)
-                }
-                _ => None,
-            };
+            let boxed =
+                boxed_part(program, option, info.value).filter(|_| copies(program, info.value));
             if !matches!(&l.source,Type::Named(name,_) if name=="Option")
                 || cases[0].fields != [result_ty] && boxed.is_none()
             {

@@ -35,8 +35,25 @@ bumps the minor number.
   it.
 - `Full(big)`, where the case takes an Item and `Big extends Item`, is an error of `kestrel check`, and so is `put` with such
   an object. The check passed, and Clang then refused the program.
+- Two equal values of `record Node(n : Int, next : Option[Node])` are equal. `==` gave false when both had a `next`, and a
+  Set, a Map and `distinct` took them for different keys. This error is in 0.11.0 too.
+- `a == b` compares two Arrays by their items. The check passed, and the build then refused it.
+- Lists, Options, Sets and Maps are fast keys. A set of 16,000 sets took 4.5 seconds and takes 0.02.
+- `Array.pop()` and `Array.get(i)` work for items that hold an Option of their own type, and `Arena.get` for every record.
+  `if first { items[0] } else { items[1] }` works for an Array of objects. Clang or the build refused these programs.
 - A part of an enum value works in a tuple, a Map, a `let mut` and as a key. An enum that holds an Option or a List of itself
   works with `??` and `get`. Clang refused such programs.
+- A `Box[dyn Shape]` works inside an Option, a Map, a tuple and a `Box[dyn Shape] or Error`, and with `first`, `last`, `find`
+  and functions that you pass. The program read freed memory or Clang refused it. The same errors are in 0.11.0.
+- `return total([item])` with a `List[&Item]` over a local keeps `item` until the call ends. The last call of a function
+  read `item` after the function had ended, and so did `return shown(maker.give())` with a trait object.
+- `(item, 1)` works as a `(&Item, Int)`, and `Channel.receive()` for items that hold an Option of their own type.
+- A function that calls itself last and returns a String or a record runs at any depth in `kestrel run` and `kestrel test`.
+  Those builds record the calls, and at some 100,000 calls the stack was full.
+- `drop`, `chunks`, `partition` and `distinct` work on an `Array[Bytes]`.
+- A function of an `extend` block checks its bounds. `[P()].distinct()` on a class without `Equals` gives `E_TRAIT_BOUND`, as
+  a call of `f[T : Equals]` does.
+- `area(s : Shape)`, where `Shape` is a trait, says to write `&dyn Shape`.
 - `std.math.symbolic` writes `2 * 3y`, `(-3)^2` and `1 / (-x * y)`. It wrote `23y`, `-3^2` and `1 / -x * y`. The derivative
   of `u ** 0.0` is 0 where `u` is 0. It was NaN.
 - `Rat.toDouble()` gives the nearest double. `10 ** 5 / 10 ** 295` gave 0 and `10 ** 295 / 10 ** 5` gave infinity.

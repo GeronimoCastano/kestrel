@@ -1,0 +1,65 @@
+// Items that hold an Option of their own type, in each container.
+import std.memory.{Arena}
+
+record Node(n : Int, next : Option[Node])
+
+record Pair(n : Int, text : String)
+
+enum Bin { Tip, Bin(Option[Bin], Int) }
+
+class Item {
+    public var n : Int
+    public var inner : Option[Item]
+    public new(n : Int) {
+        this.n = n
+        this.inner = None
+    }
+}
+
+function look(item : Item) : Int = item.n
+
+function chain(n : Int) : Option[Node] = if n == 0 then None else Some(Node(n, chain(n - 1)))
+
+function either(items : Array[Item], first : Bool) : Int = look(
+    if first { items[0] } else { items[items.length() - 1] },
+)
+
+function texts(items : List[String]) : Array[String] {
+    let found : Array[String] := Array.empty()
+    for (item in items) {
+        found.append(item)
+    }
+    return found
+}
+
+let items : Array[Item] := Array.empty()
+items.append(Item(4))
+items.append(Item(9))
+print(either(items, true), either(items, false))
+match items.pop() { Some(item) => print("popped", item.n), None => print("empty") }
+print(items.length())
+
+let nodes : Array[Node] := Array.empty()
+nodes.append(Node(3, chain(1)))
+print(nodes.get(0), nodes.get(5))
+print(nodes.pop(), nodes.pop())
+
+let pairs := Arena[Pair]()
+print(pairs.get(pairs.insert(Pair(1, "one"))))
+let links := Arena[Node]()
+print(links.get(links.insert(Node(2, chain(1)))))
+
+// Equality and keys look at the values, wherever they are stored.
+let a := Node(7, chain(2))
+let b := Node(7, chain(2))
+let c := Node(7, chain(3))
+print(a == b, a == c, a.next == b.next, chain(200) == chain(200))
+print(Set(a, b, c).length(), Map(a => "found").get(b), [a, b, c].distinct().length())
+print(Bin(Some(Tip), 1) == Bin(Some(Tip), 1), Bin(Some(Tip), 1) == Bin(None, 1))
+print(Set([1, 2], [2, 1], [1, 2]).length(), Set(Set(1, 2), Set(2, 1)).length())
+print(Set(Some([a]), Some([b]), None).length(), Set(Map(1 => 2), Map(1 => 3)).length())
+print(
+    texts(["x", "y"]) == texts(["x", "y"]),
+    texts(["x"]) == texts(["y"]),
+    texts([]) == texts(["x"]),
+)

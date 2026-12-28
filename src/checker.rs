@@ -3870,7 +3870,7 @@ impl<'a> Checker<'a> {
                     node,
                     "E_TRAIT_BOUND",
                     format!("Expected {ty} to provide {requirement}, but it does not."),
-                    "Use a function whose type and trait requirements fit the argument type.",
+                    "Use a type that declares and implements the required trait.",
                 );
             }
         }
@@ -17175,6 +17175,24 @@ impl Checker<'_> {
             );
             return Type::Invalid;
         }
+        // Opening the type replaces its parameters by unknowns, which the bounds name no more.
+        // As requirements they follow the unknowns, so the call checks them.
+        let bounded = |mut function: FunctionType| {
+            for (parameter, bounds) in &function.bounds {
+                for bound in bounds {
+                    let parameter = Type::Parameter(parameter.clone());
+                    function.requirements.push((parameter, bound.clone()));
+                }
+            }
+            function
+        };
+        let ty = match ty {
+            Type::Function(function) => Type::Function(bounded(function)),
+            Type::Overloaded(functions) => {
+                Type::Overloaded(functions.into_iter().map(bounded).collect())
+            }
+            other => other,
+        };
         let full = self.inference.instantiate(&ty);
         let without_receiver = |function: &FunctionType| {
             let mut function = function.clone();

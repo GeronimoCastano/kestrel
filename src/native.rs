@@ -12,7 +12,7 @@ mod dead;
 #[path = "native_maps.rs"]
 mod maps;
 #[path = "native_moves.rs"]
-mod moves;
+pub(crate) mod moves;
 #[path = "native_objects.rs"]
 mod objects;
 #[doc(hidden)]
@@ -250,6 +250,24 @@ fn parameter_type(ty: Ty, mode: Passing) -> String {
         format!("{} *", c_type(ty))
     } else {
         c_type(ty)
+    }
+}
+/// The record that `option` holds in a box, when its item is `element`. An Option that is a part
+/// of its own item, as in `enum Tree { Node(Option[Tree]) }`, has that layout.
+fn boxed_part(program: &Program, option: usize, element: Ty) -> Option<usize> {
+    let (LayoutKind::Enum(cases) | LayoutKind::Step(cases)) = &program.layouts[option].kind else {
+        return None;
+    };
+    match (element, cases[0].fields.as_slice()) {
+        (Ty::Record(item), [Ty::Boxed(part)]) if item == *part => Some(item),
+        _ => None,
+    }
+}
+/// C text for the owned `item` as `option` holds it.
+fn option_item(program: &Program, option: usize, element: Ty, item: String) -> String {
+    match boxed_part(program, option, element) {
+        Some(part) => format!("k_box_{part}_new({item})"),
+        None => item,
     }
 }
 fn copies(program: &Program, ty: Ty) -> bool {
@@ -1457,6 +1475,9 @@ impl Emitter<'_> {
                         .iter()
                         .map(|atom| self.bigint_pointer(atom))
                         .collect::<Vec<_>>();
+                    if operation == "hash" {
+                        return Ok(format!("(int64_t)k_bigint_hash({})", operands[0]));
+                    }
                     let comparison = matches!(
                         operation,
                         "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "compare"
@@ -1625,6 +1646,12 @@ impl Emitter<'_> {
                         _ => format!("((int64_t)(({a}) > ({b})) - (int64_t)(({a}) < ({b})))"),
                     });
                 }
+                if name == "hashAdd" {
+                    return Ok(format!(
+                        "(int64_t)((uint64_t)({}) + (uint64_t)({}))",
+                        args[0], args[1]
+                    ));
+                }
                 if name == "hashCombine" {
                     return Ok(format!(
                         "(int64_t)k_hash_mix(((uint64_t)({}) * UINT64_C(0x100000001b3)) ^ (uint64_t)({}))",
@@ -1739,8 +1766,14 @@ impl Emitter<'_> {
                     } else {
                         format!("&{}", self.atom(owner))
                     };
+                    let id: usize = id.parse().map_err(|_| "Malformed Array operation")?;
+                    let LayoutKind::Array(element) = self.program.layouts[id].kind else {
+                        unreachable!()
+                    };
+                    let item = format!("k_array_{id}_take({pointer})");
+                    let item = option_item(self.program, option, element, item);
                     return Ok(format!(
-                        "(({pointer})->length ? k_aggregate_{option}_0(k_array_{id}_take({pointer})) : k_aggregate_{option}_1())"
+                        "(({pointer})->length ? k_aggregate_{option}_0({item}) : k_aggregate_{option}_1())"
                     ));
                 }
                 if let Some(id) = name.strip_prefix("arrayPrepend.") {
@@ -1858,14 +1891,12 @@ impl Emitter<'_> {
                     };
                     let owner = self.atom(&atoms[0]);
                     let i = &args[1];
-                    let mut item = format!("k_list_{id}_at({owner},{i},{at})");
-                    // An Option that is a part of its own item holds that item in a box.
-                    if let LayoutKind::Enum(cases) = &self.program.layouts[option].kind
-                        && let [Ty::Boxed(part)] = cases[0].fields[..]
-                        && matches!(id.parse().map(|id: usize| &self.program.layouts[id].kind), Ok(LayoutKind::List(Ty::Record(whole))) if *whole == part)
-                    {
-                        item = format!("k_box_{part}_new({item})");
-                    }
+                    let id: usize = id.parse().map_err(|_| "Malformed List operation")?;
+                    let LayoutKind::List(element) = self.program.layouts[id].kind else {
+                        unreachable!()
+                    };
+                    let item = format!("k_list_{id}_at({owner},{i},{at})");
+                    let item = option_item(self.program, option, element, item);
                     return Ok(format!(
                         "(({i})>=0 && ({owner}).handle && (size_t)({i})<({owner}).handle->length ? k_aggregate_{option}_0({item}) : k_aggregate_{option}_1())"
                     ));
@@ -1907,7 +1938,8 @@ impl Emitter<'_> {
                     let item = if matches!(element, Ty::Record(_)) && matches!(field, Ty::Ref(_)) {
                         format!("&{item}")
                     } else if copies(self.program, element) || element == Ty::Python {
-                        format!("k_{}_copy({item})", suffix(element))
+                        let copy = format!("k_{}_copy({item})", suffix(element));
+                        option_item(self.program, option, element, copy)
                     } else {
                         item
                     };
@@ -2707,17 +2739,11 @@ fn tail_group(program: &Program, index: usize) -> Option<usize> {
 /// 4). A larger result comes back through a hidden pointer, and GCC refuses `musttail` on
 /// such a call ("cannot tail-call: callee returns a structure", MinGW for Windows).
 fn register_arguments(function: &Function) -> bool {
-    let register = |ty: &Ty| {
-        matches!(
-            ty,
-            Ty::Int | Ty::Nat | Ty::Double | Ty::Bool | Ty::Ref(_) | Ty::Pointer(_)
-        )
-    };
-    (register(&function.result) || function.result == Ty::Unit)
+    (function.result.in_register() || function.result == Ty::Unit)
         && function
             .parameters
             .iter()
-            .all(|(_, ty, mode)| *mode == Passing::Mut || register(ty))
+            .all(|(_, ty, mode)| *mode == Passing::Mut || ty.in_register())
 }
 fn tail_signature(function: &Function) -> (Vec<(Ty, bool)>, Ty) {
     (

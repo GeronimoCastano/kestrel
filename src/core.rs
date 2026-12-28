@@ -16,6 +16,16 @@ use std::{
 #[path = "core_views.rs"]
 mod views;
 
+/// The form in which a closure or a trait method takes a parameter: a view of a value that
+/// stays with the caller, unless the call moves it.
+fn lent_form(native: Ty, ty: &Type, passing: Passing) -> Ty {
+    match native {
+        Ty::Record(id) if passing != Passing::Move && !crate::types::copies(ty) => Ty::Ref(id),
+        Ty::DynBox(id) if passing == Passing::Borrow => Ty::Dyn(id),
+        other => other,
+    }
+}
+
 fn layout_key(ty: &Type) -> String {
     let mut key = ty.without_parameter_names().to_string();
     // A type prints without its module, and two modules can each have an `Item`.
@@ -88,6 +98,13 @@ impl Ty {
                 | Self::Python
                 | Self::Owner
                 | Self::Variable
+        )
+    }
+    /// Whether C passes and returns a value of this type in one register.
+    pub fn in_register(self) -> bool {
+        matches!(
+            self,
+            Self::Int | Self::Nat | Self::Double | Self::Bool | Self::Ref(_) | Self::Pointer(_)
         )
     }
 }
@@ -2172,15 +2189,8 @@ impl<'a> Compiler<'a> {
         for (name, function) in methods {
             let mut parameters = vec![];
             for parameter in &function.parameters {
-                let native = match self.stored_type(&parameter.ty)? {
-                    Ty::Record(id)
-                        if parameter.passing != Passing::Move
-                            && !crate::types::copies(&parameter.ty) =>
-                    {
-                        Ty::Ref(id)
-                    }
-                    other => other,
-                };
+                let native = self.stored_type(&parameter.ty)?;
+                let native = lent_form(native, &parameter.ty, parameter.passing);
                 parameters.push((native, parameter.passing));
             }
             let result = self.layout_type(&function.result)?;
@@ -2399,15 +2409,8 @@ impl<'a> Compiler<'a> {
         if let Type::Function(function) = ty {
             let mut parameters = vec![];
             for parameter in &function.parameters {
-                let native = match self.stored_type(&parameter.ty)? {
-                    Ty::Record(id)
-                        if parameter.passing != Passing::Move
-                            && !crate::types::copies(&parameter.ty) =>
-                    {
-                        Ty::Ref(id)
-                    }
-                    other => other,
-                };
+                let native = self.stored_type(&parameter.ty)?;
+                let native = lent_form(native, &parameter.ty, parameter.passing);
                 parameters.push((native, parameter.passing));
             }
             let result = self.layout_type(&function.result)?;
@@ -4223,6 +4226,26 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         Ok(value)
     }
+    /// A box of one type, moved into a place that holds a box of a trait, such as the item of an
+    /// `Option[Box[dyn Shape]]`. Any other value stays as it is.
+    fn dyn_boxed(&mut self, value: Value, wanted: Option<&Type>, node: &Node) -> Result<Value> {
+        let Some(wanted) = wanted.map(|ty| self.mono.apply(ty)) else {
+            return Ok(value);
+        };
+        if !matches!(&wanted, Type::Named(name, _) if name == "Box")
+            || !matches!(value.native, Ty::Record(_) | Ty::Boxed(_))
+        {
+            return Ok(value);
+        }
+        let native = self.native_type(&wanted, node)?;
+        if !matches!(native, Ty::DynBox(_)) {
+            return Ok(value);
+        }
+        let rhs = self.transfer(value, native, node)?;
+        let mut boxed = self.temporary(native, rhs, node);
+        boxed.ty = wanted;
+        Ok(boxed)
+    }
     fn boxed_view_layout(&self, value: &Value) -> Option<usize> {
         let Ty::Ref(id) = value.native else {
             return None;
@@ -4416,6 +4439,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                     || matches!((part, &value.ty), (Type::LiteralStrings(wanted), Type::LiteralStrings(actual)) if actual.is_subset(wanted))
                     || *part == Type::named("String") && matches!(value.ty, Type::LiteralStrings(_))
                     || *part == Type::named("Error") && self.compiler.is_error_type(&value.ty)
+            })
+            // A box of a type with the trait goes into the part that holds a box of the trait.
+            .or_else(|| {
+                matches!(value.native, Ty::Record(_) | Ty::Boxed(_) | Ty::DynBox(_))
+                    .then(|| cases.iter().position(|case| matches!(case.fields[..], [Ty::DynBox(_)])))
+                    .flatten()
             }) {
                 let fields = cases[case].fields.clone();
                 if fields.is_empty() {
@@ -5808,7 +5837,8 @@ impl<'a, 'b> Builder<'a, 'b> {
         let source = if sequence.native == result {
             sequence
         } else {
-            self.collect_list(sequence, element, node)?
+            let item = self.compiler.source_type(element);
+            self.collect_list(sequence, item, node)?
         };
         let source = self.freeze(source, node)?;
         let Type::Function(signature) = key.ty.clone() else {
@@ -5902,11 +5932,16 @@ impl<'a, 'b> Builder<'a, 'b> {
         };
         let item = self.mono.apply(&item);
         let element = self.native_type(&item, receiver)?;
-        self.collect_list(value, element, receiver)
+        // Bytes and String share one native form, so the item's own type names the List.
+        let item = match element {
+            Ty::String => item,
+            _ => self.compiler.source_type(element),
+        };
+        self.collect_list(value, item, receiver)
     }
     /// Collects a sequence into a new List of its items, as toList does (Q134).
-    fn collect_list(&mut self, sequence: Value, element: Ty, node: &Node) -> Result<Value> {
-        let list_type = Type::applied("List", vec![self.compiler.source_type(element)]);
+    fn collect_list(&mut self, sequence: Value, item: Type, node: &Node) -> Result<Value> {
+        let list_type = Type::applied("List", vec![item]);
         let list = self.native_type(&list_type, node)?;
         let Ty::Record(id) = list else {
             return self.unsupported(node, "this List");
@@ -6253,6 +6288,14 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
     }
     /// A `Box[T]` holding a built-in value is read through its single field.
+    /// A value in a box as a view of it, and other values as they are.
+    fn unboxed(&self, value: Value) -> Value {
+        let value = self.unbox_cell(value);
+        if matches!(value.native, Ty::Boxed(_)) {
+            return self.borrow_value(value);
+        }
+        value
+    }
     fn unbox_cell(&self, value: Value) -> Value {
         if let Ty::Boxed(id) | Ty::Ref(id) = value.native
             && matches!(self.compiler.layouts[id].kind, LayoutKind::Cell)
@@ -7081,11 +7124,12 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
             }
         }
-        // An item of a List whose items move is a view of the stored item.
+        // An item of a List or an Array whose items move is a view of the stored item.
         if node.kind == K::Index
             && !crate::types::copies(&self.ty(node))
-            && let Ty::Record(list) = self.node_native(&node.children[0])?
-            && let LayoutKind::List(Ty::Record(item)) = self.compiler.layouts[list].kind
+            && let Ty::Record(list) | Ty::Ref(list) = self.node_native(&node.children[0])?
+            && let LayoutKind::List(Ty::Record(item)) | LayoutKind::Array(Ty::Record(item)) =
+                self.compiler.layouts[list].kind
         {
             let item = Value {
                 native: Ty::Record(item),
@@ -7867,13 +7911,27 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let Ty::Record(id) = native else {
                     unreachable!()
                 };
+                let parts = match self.ty(node) {
+                    Type::Tuple(parts) => parts,
+                    _ => vec![],
+                };
                 let mut values = vec![];
-                for child in &node.children {
+                let mut owners = BTreeSet::new();
+                for (index, child) in node.children.iter().enumerate() {
                     let value = self.expression(child)?;
-                    let value = self.freeze_owned(value, child)?;
+                    let value = if matches!(parts.get(index), Some(Type::Borrow(_))) {
+                        let value = self.borrow_value(value);
+                        owners.extend(value.keepalive.iter().copied());
+                        value
+                    } else {
+                        let value = self.dyn_boxed(value, parts.get(index), child)?;
+                        self.freeze_owned(value, child)?
+                    };
                     values.push((value.atom, value.native));
                 }
-                Ok(self.temporary(native, Rhs::Aggregate(id, None, values), node))
+                let mut tuple = self.temporary(native, Rhs::Aggregate(id, None, values), node);
+                tuple.keepalive = owners;
+                Ok(tuple)
             }
             K::Match => self.match_expression(node),
             K::Propagate => self.propagate(node),
@@ -11924,7 +11982,23 @@ impl<'a, 'b> Builder<'a, 'b> {
             } else {
                 value
             };
-            let value = if consumes && matches!(value.native, Ty::Record(_) | Ty::Boxed(_)) {
+            let value = if consumes || mode == Passing::Move {
+                let wanted = selected
+                    .arguments
+                    .iter()
+                    .zip(&selected.signature.parameters)
+                    .find_map(|(arg, param)| {
+                        matches!(arg, Argument::Supplied { expression, .. } if expression == span)
+                            .then_some(&param.ty)
+                    })
+                    .cloned();
+                self.dyn_boxed(value, wanted.as_ref(), expression)?
+            } else {
+                value
+            };
+            let value = if consumes
+                && matches!(value.native, Ty::Record(_) | Ty::Boxed(_) | Ty::DynBox(_))
+            {
                 self.freeze_owned(value, expression)?
             } else if value.native.owns()
                 && mode == Passing::Move
@@ -13130,7 +13204,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         let function = builder.finish();
         self.compiler.functions[index] = Some(function);
         // Hash tuple, enum and record keys by their parts, so lookups stay constant
-        // time. Other keys keep one bucket hash, which equality still keeps correct.
+        // time. A key with its own `equals` keeps one bucket hash, which stays correct.
         let hash = if info.style != MapStyle::SortedSet {
             let hash_index = self.compiler.functions.len();
             self.compiler.functions.push(None);
@@ -13169,8 +13243,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
     /// A negative, zero or positive Int ordering two values of one type.
     fn compare_values(&mut self, left: Value, right: Value, node: &Node) -> Result<Value> {
-        let left = self.unbox_cell(left);
-        let right = self.unbox_cell(right);
+        let (left, right) = (self.unboxed(left), self.unboxed(right));
         match left.native {
             Ty::Int | Ty::Nat | Ty::Bool | Ty::Double | Ty::String => Ok(self.temporary(
                 Ty::Int,
@@ -13192,9 +13265,23 @@ impl<'a, 'b> Builder<'a, 'b> {
                 ));
             }
             Ty::Record(id) | Ty::Ref(id) | Ty::Boxed(id) => {
-                let hashable = match &self.compiler.layouts[id].kind {
+                let layout = &self.compiler.layouts[id];
+                let option =
+                    matches!(&layout.source, Type::Named(name, _) if name.as_str() == "Option");
+                let hashable = match layout.kind {
                     LayoutKind::Tuple => true,
+                    LayoutKind::Enum(_) if option => true,
                     LayoutKind::Enum(_) | LayoutKind::Class => self.structural_layout(id, "equals"),
+                    LayoutKind::BigInt => {
+                        return self.bigint_operation("hash", id, vec![value], Ty::Int, node);
+                    }
+                    LayoutKind::List(_) | LayoutKind::Array(_) => {
+                        return self.hash_items(value, None, node);
+                    }
+                    // Equal keys of a SortedSet are the ones that its order calls equal.
+                    LayoutKind::Map(info) if info.style != MapStyle::SortedSet => {
+                        return self.hash_items(value, Some(info), node);
+                    }
                     _ => false,
                 };
                 if hashable {
@@ -13204,6 +13291,33 @@ impl<'a, 'b> Builder<'a, 'b> {
             _ => {}
         }
         Ok(self.temporary(Ty::Int, Rhs::Copy(Atom::Int(0)), node))
+    }
+    /// The hash of a List or an Array, or of the keys of a Map or a Set, which have no order.
+    fn hash_items(&mut self, value: Value, keys: Option<MapLayout>, node: &Node) -> Result<Value> {
+        let output = self.temporary(Ty::Int, Rhs::Copy(Atom::Int(1)), node);
+        let Atom::Slot(slot) = output.atom else {
+            unreachable!()
+        };
+        let step = if keys.is_some() {
+            "hashAdd"
+        } else {
+            "hashCombine"
+        };
+        self.for_each(value, node, |builder, mut item, _| {
+            if let Some(info) = keys
+                && info.style == MapStyle::Map
+            {
+                item.atom = Atom::Field(Box::new(item.atom), 0, info.key);
+                item.native = info.key;
+                item.ty = builder.compiler.source_type(info.key);
+                item = builder.borrow_value(item);
+            }
+            let hashed = builder.hash_value(item, node)?;
+            let combined = Rhs::Builtin(step.into(), Ty::Int, vec![Atom::Slot(slot), hashed.atom]);
+            let combined = builder.temporary(Ty::Int, combined, node);
+            builder.assign(slot, combined, node)
+        })?;
+        Ok(output)
     }
     fn bigint_operation(
         &mut self,
@@ -13381,6 +13495,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.invoke(&selected, arguments, Some(receiver), node, Some(result))
     }
     fn equal_values(&mut self, left: Value, right: Value, node: &Node) -> Result<Value> {
+        let (left, right) = (self.unboxed(left), self.unboxed(right));
         if let Some(id) = self.compiler.bigint_layout(left.native) {
             return self.bigint_operation("eq", id, vec![left, right], Ty::Bool, node);
         }
@@ -13391,23 +13506,30 @@ impl<'a, 'b> Builder<'a, 'b> {
         };
         if let Some(id) = layout {
             match self.compiler.layouts[id].kind.clone() {
-                LayoutKind::List(element) => {
+                kind @ (LayoutKind::List(element) | LayoutKind::Array(element)) => {
+                    let list = matches!(kind, LayoutKind::List(_));
+                    let length = |value: &Value| {
+                        let owner = Box::new(value.atom.clone());
+                        if list {
+                            Atom::CollectionLength(owner)
+                        } else {
+                            Atom::ArrayLength(owner)
+                        }
+                    };
                     let result = self.temporary(
                         Ty::Bool,
-                        Rhs::Test(Test::Equal(
-                            Ty::Int,
-                            Atom::CollectionLength(Box::new(left.atom.clone())),
-                            Atom::CollectionLength(Box::new(right.atom.clone())),
-                        )),
+                        Rhs::Test(Test::Equal(Ty::Int, length(&left), length(&right))),
                         node,
                     );
                     let Atom::Slot(slot) = result.atom else {
                         unreachable!()
                     };
-                    self.for_each(left, node, |builder, item, cell| {
-                        let Some(IterationOwner::Collection(_, _, index)) = cell else {
-                            unreachable!()
-                        };
+                    let position = self.local(Ty::Int, false, false);
+                    let start = Rhs::Copy(Atom::Int(0));
+                    let location = self.location(node);
+                    self.code.push(Statement::Set(position, start, location));
+                    self.for_each(left, node, |builder, item, _| {
+                        let index = Atom::Slot(position);
                         let (loop_id, depth) = *builder.loops.last().unwrap();
                         builder.code.push(Statement::If(
                             result.atom.clone(),
@@ -13417,18 +13539,31 @@ impl<'a, 'b> Builder<'a, 'b> {
                         let other = Value {
                             keepalive: right.keepalive.clone(),
                             native: element,
-                            atom: Atom::ListItem(
-                                Box::new(right.atom.clone()),
-                                Box::new(index),
-                                element,
-                            ),
+                            atom: if list {
+                                Atom::ListItem(
+                                    Box::new(right.atom.clone()),
+                                    Box::new(index),
+                                    element,
+                                )
+                            } else {
+                                Atom::ArrayItem(
+                                    Box::new(right.atom.clone()),
+                                    Box::new(index),
+                                    element,
+                                )
+                            },
                             ty: builder.compiler.source_type(element),
                             temporary: false,
                             callable: None,
                         };
                         let other = builder.borrow_value(other);
                         let equal = builder.equal_values(item, other, node)?;
-                        builder.assign(slot, equal, node)
+                        builder.assign(slot, equal, node)?;
+                        let next =
+                            Rhs::Binary("+".into(), Ty::Int, Atom::Slot(position), Atom::Int(1));
+                        let location = builder.location(node);
+                        builder.code.push(Statement::Set(position, next, location));
+                        Ok(())
                     })?;
                     return Ok(result);
                 }
@@ -13642,6 +13777,22 @@ impl<'a, 'b> Builder<'a, 'b> {
                     );
                 }
             }
+        }
+        // C compares the rest as they are. An address says nothing about the value behind it.
+        if !matches!(
+            left.native,
+            Ty::Int
+                | Ty::Nat
+                | Ty::Double
+                | Ty::Bool
+                | Ty::String
+                | Ty::Unit
+                | Ty::C(_)
+                | Ty::Pointer(_)
+                | Ty::Handle(..)
+                | Ty::ArenaRef(_)
+        ) {
+            return self.unsupported(node, "`==` on this type");
         }
         Ok(self.temporary(
             Ty::Bool,
@@ -15323,7 +15474,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.require_copyable_pair_item(right_ty, node)?;
                 let other = values.pop().unwrap();
                 let sequence = values.pop().unwrap();
-                let right_list = self.collect_list(other, right_ty, node)?;
+                let right_item = self.compiler.source_type(right_ty);
+                let right_list = self.collect_list(other, right_item, node)?;
                 let mut output = self.temporary(result, Rhs::ListNew(list, vec![]), node);
                 let counter = self.local(Ty::Int, false, false);
                 self.code.push(Statement::Set(
@@ -15788,7 +15940,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 };
                 let element = cases[some].fields[0];
                 // A stored view of a class is a pointer, so the Option keeps a view of the item.
-                let view = matches!(element, Ty::Ref(_));
+                let view = matches!(element, Ty::Ref(_) | Ty::Dyn(_));
                 if !view && !crate::types::copies(&self.compiler.source_type(element)) {
                     return self.unsupported(node, "this method on items that cannot be copied");
                 }
@@ -16397,6 +16549,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                                 builder.borrow_value(item)
                             };
                             let changed = builder.callback(&change, vec![item], node)?;
+                            let changed = builder.dyn_boxed(changed, Some(&stored), node)?;
                             let changed = builder.freeze_owned(changed, node)?;
                             let owned_key =
                                 builder.temporary(key.native, Rhs::Copy(key.atom.clone()), node);
@@ -17651,8 +17804,10 @@ fn prepare_tail_calls(
         match atom {
             Atom::Slot(slot) => derived.contains(slot),
             Atom::Address(inner, _) => place(inner, derived),
-            Atom::Field(inner, _, Ty::Ref(_) | Ty::Boxed(_))
-            | Atom::Payload(inner, _, _, Ty::Ref(_) | Ty::Boxed(_)) => place(inner, derived),
+            Atom::Field(inner, _, held) | Atom::Payload(inner, _, _, held) => {
+                matches!(held, Ty::Ref(_) | Ty::Boxed(_) | Ty::Dyn(_) | Ty::DynBox(_))
+                    && place(inner, derived)
+            }
             _ => false,
         }
     }
@@ -17670,7 +17825,11 @@ fn prepare_tail_calls(
         fn assignments<'c>(code: &'c [Statement], out: &mut Vec<(Slot, Option<&'c Atom>)>) {
             for statement in code {
                 match statement {
-                    Statement::Set(slot, Rhs::Copy(atom) | Rhs::Take(atom), _) => {
+                    Statement::Set(
+                        slot,
+                        Rhs::Copy(atom) | Rhs::Take(atom) | Rhs::MakeDyn(_, _, atom),
+                        _,
+                    ) => {
                         out.push((*slot, Some(atom)));
                     }
                     Statement::Set(slot, _, _) => out.push((*slot, None)),
@@ -17704,7 +17863,7 @@ fn prepare_tail_calls(
         let parameters = function
             .parameters
             .iter()
-            .filter(|(_, ty, mode)| matches!(ty, Ty::Ref(_)) || *mode == Passing::Mut)
+            .filter(|(_, ty, mode)| matches!(ty, Ty::Ref(_) | Ty::Dyn(_)) || *mode == Passing::Mut)
             .map(|(slot, _, _)| *slot);
         let mut found = vec![];
         assignments(&function.body, &mut found);
@@ -17712,7 +17871,7 @@ fn prepare_tail_calls(
         let candidates = found
             .iter()
             .map(|(slot, _)| *slot)
-            .filter(|slot| matches!(function.locals[slot.id].ty, Ty::Ref(_)))
+            .filter(|slot| matches!(function.locals[slot.id].ty, Ty::Ref(_) | Ty::Dyn(_)))
             .filter(|slot| !derived.contains(slot))
             .collect::<BTreeSet<_>>();
         let mut assumed = derived.union(&candidates).copied().collect::<BTreeSet<_>>();
@@ -17738,12 +17897,26 @@ fn prepare_tail_calls(
         derived
     }
     /// Closures whose environment points at this frame: a capture by reference, or a view
-    /// that does not reach the caller's data, and every slot that copies one of them.
-    fn frame_closures(function: &Function, derived: &BTreeSet<Slot>) -> BTreeSet<Slot> {
+    /// that does not reach the caller's data, and every slot that copies one of them. The same
+    /// holds for a value with a view inside, such as a `List[&Item]` over a local.
+    fn frame_values(
+        function: &Function,
+        layouts: &[Layout],
+        derived: &BTreeSet<Slot>,
+    ) -> BTreeSet<Slot> {
         fn collect<'c>(code: &'c [Statement], out: &mut Vec<(Slot, &'c Rhs)>) {
             for statement in code {
                 match statement {
                     Statement::Set(slot, rhs, _) => out.push((*slot, rhs)),
+                    Statement::Store(place, _, rhs, _) => {
+                        let mut place = place;
+                        while let Atom::Field(owner, ..) | Atom::Payload(owner, ..) = place {
+                            place = owner;
+                        }
+                        if let Atom::Slot(slot) = place {
+                            out.push((*slot, rhs));
+                        }
+                    }
                     Statement::If(_, a, b) => {
                         collect(a, out);
                         collect(b, out);
@@ -17777,13 +17950,46 @@ fn prepare_tail_calls(
             .iter()
             .filter(|(_, rhs)| {
                 matches!(rhs, Rhs::ClosureNew(_, _, Some((_, values))) if values.iter().any(|(atom, ty, by_ref)| {
-                    *by_ref && !place(atom, derived) || matches!(ty, Ty::Ref(_)) && !outer(atom, derived)
+                    *by_ref && !place(atom, derived) || matches!(ty, Ty::Ref(_) | Ty::Dyn(_)) && !outer(atom, derived)
                 }))
             })
             .map(|(slot, _)| *slot)
             .collect::<BTreeSet<_>>();
+        let parts = sets
+            .iter()
+            .filter(|(slot, _)| {
+                !slot.global
+                    && holds_view(function.locals[slot.id].ty, layouts, &mut BTreeSet::new())
+            })
+            .map(|(slot, rhs)| {
+                let mut uses = crate::native::moves::Uses::default();
+                crate::native::moves::rhs(rhs, &vec![], &mut uses);
+                (*slot, uses)
+            })
+            .collect::<Vec<_>>();
+        for (slot, uses) in &parts {
+            let local = |source: &&Slot| !source.global && !derived.contains(source);
+            if uses.lent.iter().any(|source| local(&source))
+                || uses.viewed.iter().filter(local).any(|source| {
+                    let held = &function.locals[source.id];
+                    held.owned && !holds_view(held.ty, layouts, &mut BTreeSet::new())
+                })
+                || uses
+                    .mentions
+                    .keys()
+                    .filter(local)
+                    .any(|source| matches!(function.locals[source.id].ty, Ty::Ref(_) | Ty::Dyn(_)))
+            {
+                escaping.insert(*slot);
+            }
+        }
         loop {
             let before = escaping.len();
+            for (slot, uses) in &parts {
+                if uses.mentions.keys().any(|source| escaping.contains(source)) {
+                    escaping.insert(*slot);
+                }
+            }
             for (slot, rhs) in &sets {
                 if let Rhs::Copy(Atom::Slot(source)) | Rhs::Take(Atom::Slot(source)) = rhs
                     && escaping.contains(source)
@@ -17794,6 +18000,35 @@ fn prepare_tail_calls(
             if escaping.len() == before {
                 return escaping;
             }
+        }
+    }
+    /// Whether a value of this type can hold a view of something that another value owns.
+    fn holds_view(ty: Ty, layouts: &[Layout], seen: &mut BTreeSet<usize>) -> bool {
+        match ty {
+            Ty::Ref(_) | Ty::Dyn(_) => true,
+            Ty::Record(id) | Ty::Boxed(id) if seen.insert(id) => {
+                let layout = &layouts[id];
+                let mut held = layout
+                    .fields
+                    .iter()
+                    .map(|field| field.ty)
+                    .collect::<Vec<_>>();
+                held.extend(
+                    layout
+                        .kind
+                        .cases()
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|case| &case.fields),
+                );
+                match layout.kind {
+                    LayoutKind::List(item) | LayoutKind::Array(item) => held.push(item),
+                    LayoutKind::Map(info) => held.extend([info.key, info.value]),
+                    _ => {}
+                }
+                held.into_iter().any(|ty| holds_view(ty, layouts, seen))
+            }
+            _ => false,
         }
     }
     fn safe(
@@ -17815,7 +18050,7 @@ fn prepare_tail_calls(
                 .iter()
                 .zip(args)
                 .all(|((ty, pointer), (atom, _))| {
-                    !(*pointer || matches!(ty, Ty::Ref(_))) || outer(atom, derived)
+                    !(*pointer || matches!(ty, Ty::Ref(_) | Ty::Dyn(_))) || outer(atom, derived)
                 })
     }
     fn visit(
@@ -17954,7 +18189,7 @@ fn prepare_tail_calls(
     let mut graph = vec![Vec::new(); signatures.len()];
     for (index, function) in program.functions.iter_mut().enumerate().skip(1) {
         let derived = derived(function);
-        let escaping = frame_closures(function, &derived);
+        let escaping = frame_values(function, &program.layouts, &derived);
         visit(
             &mut function.body,
             index,
@@ -17979,21 +18214,16 @@ fn prepare_tail_calls(
     }
     // Aggregate arguments can be passed indirectly by the C ABI. A tail call
     // must not depend on local aggregate storage surviving the replaced frame,
-    // even when both signatures match. Keep those values in the shared block.
+    // even when both signatures match. Keep those values in the shared block. A larger
+    // result also comes back through a pointer, and Clang keeps such a call in the frame
+    // once the frame records a call trace.
     let mut grouped = BTreeSet::new();
     for (caller, edges) in graph.iter().enumerate() {
-        let aggregate = signatures[caller].0.iter().any(|(ty, by_ref)| {
-            !*by_ref
-                && matches!(
-                    ty,
-                    Ty::Record(_)
-                        | Ty::String
-                        | Ty::Error
-                        | Ty::Dyn(_)
-                        | Ty::DynBox(_)
-                        | Ty::ArenaRef(_)
-                )
-        });
+        let (parameters, result) = &signatures[caller];
+        let aggregate = !(result.in_register() || *result == Ty::Unit)
+            || parameters
+                .iter()
+                .any(|(ty, by_ref)| !*by_ref && !ty.in_register());
         for (target, _, identical, safe) in edges {
             if *identical && !aggregate || !*safe || grouped.contains(&caller) {
                 continue;

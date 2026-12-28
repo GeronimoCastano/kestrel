@@ -1,0 +1,104 @@
+// A boxed trait object keeps its owner through every place that can hold it, and a last call
+// never hands over a view of a value that ends with the function.
+trait Named {
+    function name() : String
+}
+
+class Item {
+    has Named
+    public var n : Int
+
+    public new(n : Int) {
+        this.n = n
+    }
+
+    public function name() : String = f"item {this.n}"
+}
+
+class Other {
+    has Named
+
+    public new() {}
+
+    public function name() : String = "other"
+}
+
+trait Maker {
+    function give() : Box[dyn Named]
+}
+
+class Two {
+    has Maker
+
+    public new() {}
+
+    public function give() : Box[dyn Named] = box(Item(2))
+}
+
+function make(n : Int) : Box[dyn Named] = box(Item(n))
+
+function shown(x : Box[dyn Named]) : String = x.name()
+
+function through(maker : &dyn Maker) : String = shown(maker.give())
+
+function twice(f : Box[dyn Named] -> String, x : Box[dyn Named]) : String = f(x) + f(x)
+
+function perhaps(n : Int) : Box[dyn Named] or Error {
+    if n == 0 {
+        return Error("nothing")
+    }
+    return box(Item(n))
+}
+
+function firstOf(items : List[&Item]) : String = items[0].name()
+
+function overLocal() : String {
+    let item := Item(7)
+    return firstOf([item])
+}
+
+function overItem() : String {
+    let items := [Item(8)]
+    return firstOf([items[0]])
+}
+
+function inPair(pair : (&Item, Int)) : String {
+    let (item, n) := pair
+    return f"{item.name()} {n}"
+}
+
+function overPair() : String {
+    let item := Item(9)
+    return inPair((item, 1))
+}
+
+function deep(item : Item, n : Int) : String = if n == 0 { item.name() } else { deep(item, n - 1) }
+
+function main() : void with Effects {
+    let one : Option[Box[dyn Named]] := Some(box(Item(1)))
+    match one { Some(x) => print(x.name()), None => print("-") }
+    let made := Some(make(3))
+    match made { Some(x) => print(shown(x)), None => print("-") }
+    let table := MutMap[Int, Box[dyn Named]]()
+    table.put(1, box(Other()))
+    table.put(2, make(4))
+    for (key in [1, 2]) {
+        match table.get(key) { Some(x) => print(x.name()), None => print("-") }
+    }
+    let pair : (Box[dyn Named], Int) := (box(Item(5)), 6)
+    let (left, right) := pair
+    print(left.name(), right)
+    let all : List[Box[dyn Named]] := [Item(1), Other()]
+    match all.first() { Some(x) => print(x.name()), None => print("-") }
+    match all.find(x => x.name() == "other") { Some(x) => print(x.name()), None => print("-") }
+    print(all.any(x => shown(x) == "other"))
+    print(twice(x => shown(x), make(6)))
+    print(through(Two()))
+    for (n in [0, 1]) {
+        match perhaps(n) { Error(e) => print(e.message()), x => print(x.name()) }
+    }
+    print(overLocal(), overItem(), overPair())
+    print(deep(Item(3), 1000000))
+}
+
+main()
