@@ -372,6 +372,7 @@ fn k9_projects_conjunctions_and_chains_calc() {
 }
 
 #[test]
+#[ignore = "takes minutes; tools/check_mathlib.sh checks the same with the small kernel"]
 fn mathlib_checks_and_uses_no_trusted_construct() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("mathlib");
     let entries = fs::read_dir(&root).unwrap();
