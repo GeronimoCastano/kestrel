@@ -193,3 +193,30 @@ print(symbolic.evalAt(expression, "x", 2.0)?)
     assert_eq!(lines[6], "ok");
     assert_eq!(lines[7], "9.0");
 }
+
+#[test]
+fn text_means_what_the_expression_means() {
+    let output = run_program(
+        r#"
+import math.symbolic.{constant, diff, log, simplify, variable}
+
+let x := variable("x")
+let y := variable("y")
+let three := constant(3.0)
+print(constant(2.0) * (three * y))
+print(constant(2.0) * three ** 2.0)
+print(constant(-3.0) ** 2.0)
+print(constant(1.0) / -(x * y))
+print(constant(2.0) * (x + y))
+// The first term becomes 0 and leaves only the second.
+print(simplify(x * constant(0.0) - y))
+// `u ** 0` is 1 where `u` is 0 too, so its slope is 0 there.
+print(diff(log(x) ** 0.0, "x"))
+print(diff(x ** 1.0, "x"))
+"#,
+    );
+    assert_eq!(
+        output,
+        "2 * 3y\n2 * 3^2\n(-3)^2\n1 / (-x * y)\n2(x + y)\n-y\n0\n1\n"
+    );
+}

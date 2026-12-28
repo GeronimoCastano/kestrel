@@ -119,6 +119,9 @@ function derivative(kind : ExprKind, name : String) : ExprKind = match kind {
             ),
             Multiply(right, right),
         ),
+    // At a base of 0 the rule below would divide by zero.
+    Power(_, exponent) if exponent == 0.0 => Constant(0.0),
+    Power(base, exponent) if exponent == 1.0 => derivative(base, name),
     Power(base, exponent) =>
         Multiply(Multiply(Constant(exponent), Power(base, exponent - 1.0)), derivative(base, name)),
     Negate(inner) => Negate(derivative(inner, name)),
@@ -517,16 +520,20 @@ function evalKind(kind : ExprKind, bindings : Map[String, double]) : double or E
 
 // Printing. A coefficient sits next to what it multiplies (`2x`), powers use
 // `^`, and parentheses appear only where precedence needs them.
-function precedence(kind : ExprKind) : Int =
-    match kind {
-        Add(_, _) => 1,
-        Subtract(_, _) => 1,
-        Multiply(_, _) => 2,
-        Divide(_, _) => 2,
-        Power(_, _) => 3,
-        Negate(_) => 3,
-        _ => 4,
-    }
+function precedence(kind : ExprKind) : Int = match kind {
+    Add(_, _) => 1,
+    Subtract(_, _) => 1,
+    Multiply(_, _) => 2,
+    Divide(_, _) => 2,
+    Power(_, _) => 3,
+    // `-x * y` reads as a product.
+    Negate(Multiply(_, _)) => 2,
+    Negate(Divide(_, _)) => 2,
+    Negate(_) => 3,
+    // `(-3)^2` keeps its parentheses, as `-3^2` is -9.
+    Constant(value) if value < 0.0 => 3,
+    _ => 4,
+}
 
 function render(kind : ExprKind, outer : Int) : String {
     let body := piece(kind)
@@ -563,7 +570,10 @@ function renderProduct(left : ExprKind, right : ExprKind) : String = match left 
             if value == 1.0 {
                 return render(right, 2)
             }
-            numberText(value) + render(right, 2)
+            // `2x` and `2(x + 1)`, but `2 * 3x`: two numbers side by side read as one.
+            let rest := render(right, 2)
+            let apart := "-0123456789".contains(rest.slice(0, 1))
+            numberText(value) + (if apart then " * " else "") + rest
         },
     },
     _ => render(left, 2) + " * " + render(right, 3),
