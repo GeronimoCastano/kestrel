@@ -499,9 +499,12 @@ function varianceOf(xs : List[double], ddof : Int) : double {
 
 // quantileOf interpolates linearly between neighbours, as pandas does.
 function quantileOf(xs : List[double], q : double) : double {
-    let n := xs.length()
+    sortedQuantile(sortedFloats(xs).toArray(), xs.length(), q)
+}
+
+// sortedQuantile reads a quantile from the first `n` items, which are in order.
+function sortedQuantile(items : Array[double], n : Int, q : double) : double {
     if n == 0 { return nanValue() }
-    let items := sortedFloats(xs).toArray()
     let position := q * (n - 1).toDouble()
     let low := wholeInt(position.floor())
     let high := min(low + 1, n - 1)
@@ -1341,17 +1344,19 @@ function interpolateColumn(c : Column) : Column {
     let mut out := Array(n, nanValue())
     let mut filled := Array(n, true)
     let mut previous := -1
+    let mut next := -1
     for (i in range(n)) {
         if !gone[i] {
             out[i] = xs[i]
             filled[i] = false
             previous = i
         } else if previous >= 0 {
-            let mut next := -1
-            for (j in range(i + 1, n)) {
-                if !gone[j] && next < 0 { next = j }
+            // The search for the next present entry goes on from the last one it found.
+            if next < i {
+                next = i + 1
+                while next < n && gone[next] { next += 1 }
             }
-            if next < 0 {
+            if next >= n {
                 out[i] = xs[previous]
             } else {
                 let span := (next - previous).toDouble()
@@ -1365,32 +1370,20 @@ function interpolateColumn(c : Column) : Column {
 }
 
 function windowed(c : Column, window : Int, needed : Int, statistic : Int) : Column {
+    if statistic == 0 && c.isNumeric() { return __columnRollingMean(c, window, needed) }
+    if statistic <= 3 { return windowedFold(c, window, needed, statistic) }
+    if statistic == 5 { return windowedCount(c, window, needed) }
+    if statistic == 6 { return windowedQuantile(c, window, needed, 0.5) }
     let xs := c.toFloats().toArray()
     let n := xs.length()
     let mut out : Array[double] = Array.empty()
     for (i in range(n)) {
         let start := max(0, i - window + 1)
         let present := [xs[j] for j in range(start, i + 1) if xs[j] == xs[j]]
-        if statistic == 5 {
-            // pandas validates count against the rows the window covers, then
-            // reports how many of those rows are present.
-            out.append(
-                if min(i + 1, window) < needed then nanValue() else present.length().toDouble(),
-            )
-        } else if present.length() < needed {
+        if present.length() < needed {
             out.append(nanValue())
-        } else if statistic == 0 {
-            out.append(meanOf(present))
-        } else if statistic == 1 {
-            out.append(present.sum())
-        } else if statistic == 2 {
-            out.append(match present.min() { Some(v) => v, None => nanValue() })
-        } else if statistic == 3 {
-            out.append(match present.max() { Some(v) => v, None => nanValue() })
         } else if statistic == 4 {
             out.append(sqrt(varianceOf(present, 1)))
-        } else if statistic == 6 {
-            out.append(quantileOf(present, 0.5))
         } else if statistic == 7 {
             out.append(varianceOf(present, 1))
         } else if statistic == 8 {
@@ -1406,66 +1399,55 @@ function windowed(c : Column, window : Int, needed : Int, statistic : Int) : Col
     Column.floats(out.toList())
 }
 
-// rollingMean keeps one running sum, so a window costs one addition and one
-// subtraction per row instead of rebuilding and rescanning a list.
-// Numeric rolling means run over the contiguous column storage in C; the
-// Kestrel loop below remains for other kinds.
-function rollingMean(c : Column, window : Int, needed : Int) : Column =
-    if c.isNumeric() then __columnRollingMean(c, window, needed)
-    else rollingMeanSlow(c, window, needed)
+// foldTwo joins two parts of a window: the lower, the higher or the sum.
+function foldTwo(statistic : Int, a : double, b : double) : double =
+    if statistic == 2 then (if b < a then b else a)
+    else if statistic == 3 then (if b > a then b else a) else a + b
 
-function rollingMeanSlow(c : Column, window : Int, needed : Int) : Column {
+// windowedFold gives the mean, sum, minimum or maximum of every window in two passes. The rows are
+// cut into blocks as long as the window, so a window is the end of one block and the start of the
+// next. Nothing is subtracted: a large value or an infinity leaves no trace once it is out.
+function windowedFold(c : Column, window : Int, needed : Int, statistic : Int) : Column {
     let xs := c.toFloats().toArray()
-    let gone := c.missing.toArray()
     let n := xs.length()
-    let mut total := 0.0
+    let width := max(1, min(window, n))
+    let nothing := if statistic == 2 then 1.0 / 0.0 else if statistic == 3 then -1.0 / 0.0 else 0.0
+    let mut ahead := Array(n, nothing)
+    for (back in 1..=n) {
+        let i := n - back
+        let here := if xs[i] == xs[i] then xs[i] else nothing
+        ahead[i] =
+            if back == 1 || (i + 1) % width == 0 then here
+            else foldTwo(statistic, here, ahead[i + 1])
+    }
+    let mut behind := nothing
     let mut count := 0
-    let mut out : Array[double] = Array.empty()
-    for (i in range(n)) {
-        if !gone[i] {
-            total = total + xs[i]
-            count = count + 1
+    let mut out := Array(n, nanValue())
+    for (i in 0..n) {
+        let here := if xs[i] == xs[i] then xs[i] else nothing
+        behind = if i % width == 0 then here else foldTwo(statistic, behind, here)
+        if xs[i] == xs[i] { count += 1 }
+        let left := i - max(0, window)
+        if left >= 0 && xs[left] == xs[left] { count -= 1 }
+        if count >= needed && (count > 0 || statistic == 1) {
+            let whole :=
+                if count == 0 then 0.0
+                else if i < width || (i + 1) % width == 0 then behind
+                else foldTwo(statistic, ahead[i - width + 1], behind)
+            out[i] = if statistic == 0 then whole / count.toDouble() else whole
         }
-        let old := i - window
-        if old >= 0 && !gone[old] {
-            total = total - xs[old]
-            count = count - 1
-        }
-        out.append(if count < needed then nanValue() else total / count.toDouble())
     }
     Column.floats(out.toList())
 }
 
-function rollingSum(c : Column, window : Int, needed : Int) : Column {
-    let xs := c.toFloats().toArray()
-    let gone := c.missing.toArray()
-    let n := xs.length()
-    let mut total := 0.0
-    let mut count := 0
-    let mut out : Array[double] = Array.empty()
-    for (i in range(n)) {
-        if !gone[i] {
-            total = total + xs[i]
-            count = count + 1
-        }
-        let old := i - window
-        if old >= 0 && !gone[old] {
-            total = total - xs[old]
-            count = count - 1
-        }
-        out.append(if count < needed then nanValue() else total)
-    }
-    Column.floats(out.toList())
-}
-
-function rollingCount(c : Column, window : Int, needed : Int) : Column {
+function windowedCount(c : Column, window : Int, needed : Int) : Column {
     let gone := c.missing.toArray()
     let n := gone.length()
     let mut count := 0
     let mut out : Array[double] = Array.empty()
     for (i in range(n)) {
         if !gone[i] { count = count + 1 }
-        let old := i - window
+        let old := i - max(0, window)
         if old >= 0 && !gone[old] { count = count - 1 }
         // pandas decides count's validity from window occupancy, not from the
         // number of present observations: once `needed` rows fit in the window,
@@ -1476,14 +1458,41 @@ function rollingCount(c : Column, window : Int, needed : Int) : Column {
     Column.floats(out.toList())
 }
 
+// placeOf is the first position among the first `size` sorted items that is not below `x`.
+function placeOf(items : Array[double], size : Int, x : double) : Int {
+    let mut low := 0
+    let mut high := size
+    while low < high {
+        let middle := (low + high) / 2
+        if items[middle] < x { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+// windowedQuantile keeps the window sorted, so a row costs one search and one move.
 function windowedQuantile(c : Column, window : Int, needed : Int, q : double) : Column {
     let xs := c.toFloats().toArray()
     let n := xs.length()
-    let mut out : Array[double] = Array.empty()
-    for (i in range(n)) {
-        let start := max(0, i - window + 1)
-        let present := [xs[j] for j in range(start, i + 1) if xs[j] == xs[j]]
-        out.append(if present.length() < needed then nanValue() else quantileOf(present, q))
+    let mut items := Array(max(1, min(window, n) + 1), 0.0)
+    let mut size := 0
+    let mut out := Array(n, nanValue())
+    for (i in 0..n) {
+        if xs[i] == xs[i] && window > 0 {
+            let place := placeOf(items, size, xs[i])
+            let mut k := size
+            while k > place {
+                items[k] = items[k - 1]
+                k -= 1
+            }
+            items[place] = xs[i]
+            size += 1
+        }
+        let left := i - window
+        if left >= 0 && window > 0 && xs[left] == xs[left] {
+            size -= 1
+            for (k in placeOf(items, size, xs[left])..size) { items[k] = items[k + 1] }
+        }
+        if size >= needed { out[i] = sortedQuantile(items, size, q) }
     }
     Column.floats(out.toList())
 }
@@ -1500,7 +1509,8 @@ function windowedApply(c : Column, window : Int, needed : Int, f : List[double] 
     Column.floats(out.toList())
 }
 
-// ewmColumn computes one exponentially weighted statistic for every row.
+// ewmColumn computes one exponentially weighted statistic for every row in one pass. A missing row
+// stays missing, and the weight of the values before it still decays.
 function ewmColumn(
     c : Column,
     alpha : double,
@@ -1509,60 +1519,56 @@ function ewmColumn(
     statistic : Int,
     bias : Bool,
 ) : Column {
-    let xs := c.toFloats().toArray()
-    let gone := c.missing.toArray()
-    let n := xs.length()
+    let xs := c.toFloats()
+    let decay := 1.0 - alpha
+    let fresh := if adjust then 1.0 else alpha
+    let mut count := 0
+    let mut mean := 0.0
+    let mut total := 0.0
+    let mut spread := 0.0
+    // `old` weighs everything seen so far. The two sums serve the unbiased variance.
+    let mut old := 0.0
+    let mut sumW := 0.0
+    let mut sumW2 := 0.0
     let mut out : Array[double] = Array.empty()
-    for (i in range(n)) {
-        if gone[i] {
+    for ((x, gone) in xs.zip(c.missing)) {
+        old = old * decay
+        sumW = sumW * decay
+        sumW2 = sumW2 * decay * decay
+        total = total * decay
+        if gone {
             out.append(nanValue())
         } else {
-            let mut count := 0
-            let mut sumW := 0.0
-            let mut sumW2 := 0.0
-            let mut sumWX := 0.0
-            let mut first := -1
-            for (j in range(i + 1)) {
-                if !gone[j] {
-                    if first < 0 { first = j }
-                    let weight :=
-                        if adjust then (1.0 - alpha).pow((i - j).toDouble())
-                        else if j == first then (1.0 - alpha).pow((i - j).toDouble())
-                        else alpha * (1.0 - alpha).pow((i - j).toDouble())
-                    count = count + 1
-                    sumW = sumW + weight
-                    sumW2 = sumW2 + weight * weight
-                    sumWX = sumWX + weight * xs[j]
-                }
+            let weight := if count == 0 then 1.0 else fresh
+            let all := old + weight
+            let before := mean
+            count += 1
+            total += weight * x
+            mean = if count == 1 then x else (old * before + weight * x) / all
+            let moved := before - mean
+            let away := x - mean
+            spread =
+                if count == 1 then 0.0
+                else (old * (spread + moved * moved) + weight * away * away) / all
+            sumW += weight
+            sumW2 += weight * weight
+            old = all
+            if !adjust {
+                sumW = sumW / all
+                sumW2 = sumW2 / (all * all)
+                old = 1.0
             }
-            if count < minPeriods || sumW == 0.0 {
-                out.append(nanValue())
-            } else {
-                let mean := sumWX / sumW
-                let mut deviation := 0.0
-                for (j in range(i + 1)) {
-                    if !gone[j] {
-                        let weight :=
-                            if adjust then (1.0 - alpha).pow((i - j).toDouble())
-                            else if j == first then (1.0 - alpha).pow((i - j).toDouble())
-                            else alpha * (1.0 - alpha).pow((i - j).toDouble())
-                        deviation = deviation + weight * (xs[j] - mean) * (xs[j] - mean)
-                    }
-                }
-                if statistic == 0 {
-                    out.append(mean)
-                } else if statistic == 1 {
-                    out.append(sumWX)
-                } else if statistic == 2 || statistic == 3 {
-                    let variance := if bias then deviation / sumW else {
-                        let denominator := sumW - (sumW2 / sumW)
-                        if denominator <= 0.0 then nanValue() else deviation / denominator
-                    }
-                    out.append(if statistic == 3 then sqrt(variance) else variance)
-                } else {
-                    out.append(count.toDouble())
-                }
-            }
+            let free := sumW * sumW - sumW2
+            let variance :=
+                if bias then spread
+                else if free <= 0.0 then nanValue() else spread * sumW * sumW / free
+            out.append(
+                if count < minPeriods then nanValue()
+                    else if statistic == 0 then mean
+                    else if statistic == 1 then total
+                    else if statistic == 2 then variance
+                    else if statistic == 3 then sqrt(variance) else count.toDouble(),
+            )
         }
     }
     Column.floats(out.toList())
@@ -2614,9 +2620,9 @@ public class Rolling {
     }
 
     public function mean() : Series =
-        this.series.derive(rollingMean(this.series.data, this.window, this.minPeriods))
+        this.series.derive(windowed(this.series.data, this.window, this.minPeriods, 0))
     public function sum() : Series =
-        this.series.derive(rollingSum(this.series.data, this.window, this.minPeriods))
+        this.series.derive(windowed(this.series.data, this.window, this.minPeriods, 1))
     public function min() : Series =
         this.series.derive(windowed(this.series.data, this.window, this.minPeriods, 2))
     public function max() : Series =
@@ -2628,7 +2634,7 @@ public class Rolling {
     public function median() : Series =
         this.series.derive(windowed(this.series.data, this.window, this.minPeriods, 6))
     public function count() : Series =
-        this.series.derive(rollingCount(this.series.data, this.window, this.minPeriods))
+        this.series.derive(windowed(this.series.data, this.window, this.minPeriods, 5))
     public function sem() : Series =
         this.series.derive(windowed(this.series.data, this.window, this.minPeriods, 8))
     public function skew() : Series =
@@ -2724,35 +2730,34 @@ public class StringMethods {
 
     public function upper() : Series = this.mapped(s => s.toUpper())
     public function lower() : Series = this.mapped(s => s.toLower())
-    public function swapcase() : Series = this.mapped(s => swapCaseText(s))
+    public function swapcase() : Series = this.mapped(s => s.swapcase())
     public function strip() : Series = this.mapped(s => s.trim())
-    public function stripLeading() : Series = this.mapped(s => trimLeading(s))
-    public function stripTrailing() : Series = this.mapped(s => trimTrailing(s))
+    public function stripLeading() : Series = this.mapped(s => s.lstrip())
+    public function stripTrailing() : Series = this.mapped(s => s.rstrip())
     public function replace(old : String, replacement : String) : Series =
         this.mapped(s => s.replace(old, replacement))
-    public function capitalize() : Series =
-        this.mapped(
-            s =>
-                if s.length() == 0 then s
-                else s[0].toUpper() + sliceString(s, 1, s.length()).toLower(),
-        )
-    public function title() : Series = this.mapped(s => titleCase(s))
-    public function slice(start : Int, stop : Int) : Series =
-        this.mapped(s => sliceString(s, min(start, s.length()), min(stop, s.length())))
+    public function capitalize() : Series = this.mapped(s => s.capitalize())
+    public function title() : Series = this.mapped(s => s.title())
+    public function slice(start : Int, stop : Int) : Series = this.mapped(
+        s => {
+            let first := placeIn(s, start)
+            s.slice(first, max(first, placeIn(s, stop)))
+        },
+    )
     public function sliceReplace(start : Int, stop : Int, replacement : String) : Series =
         this.mapped(
-            s =>
-                sliceString(s, 0, min(start, s.length())) +
-                    replacement + sliceString(s, min(stop, s.length()), s.length()),
+            s => {
+                let first := placeIn(s, start)
+                s.slice(0, first) + replacement + s.slice(max(first, placeIn(s, stop)), s.length())
+            },
         )
     public function cat(other : String) : Series = this.mapped(s => s + other)
-    public function repeat(times : Int) : Series = this.mapped(s => repeatText(s, max(0, times)))
-    public function pad(width : Int) : Series = this.mapped(s => padLeft(s, width))
-    public function ljust(width : Int) : Series = this.mapped(s => padRight(s, width))
-    public function rjust(width : Int) : Series = this.mapped(s => padLeft(s, width))
-    public function center(width : Int) : Series = this.mapped(s => centerText(s, width))
-    public function zfill(width : Int) : Series =
-        this.mapped(s => repeatText("0", max(0, width - s.length())) + s)
+    public function repeat(times : Int) : Series = this.mapped(s => s * max(0, times))
+    public function pad(width : Int) : Series = this.mapped(s => s.rjust(width))
+    public function ljust(width : Int) : Series = this.mapped(s => s.ljust(width))
+    public function rjust(width : Int) : Series = this.mapped(s => s.rjust(width))
+    public function center(width : Int) : Series = this.mapped(s => s.center(width))
+    public function zfill(width : Int) : Series = this.mapped(s => s.zfill(width))
     public function contains(part : String) : Series = this.tested(s => s.contains(part))
     public function startsWith(part : String) : Series = this.tested(s => s.startsWith(part))
     public function endsWith(part : String) : Series = this.tested(s => s.endsWith(part))
@@ -2769,7 +2774,7 @@ public class StringMethods {
     public function count(part : String) : Series =
         this.series.derive(
             Column.ofInts(
-                this.series.data.strs.map(s => textCount(s, part)).toList(),
+                this.series.data.strs.map(s => s.count(part)).toList(),
                 this.series.data.missing,
             ),
         )
@@ -2777,7 +2782,7 @@ public class StringMethods {
     public function find(part : String) : Series =
         this.series.derive(
             Column.ofInts(
-                this.series.data.strs.map(s => findPart(s, part)).toList(),
+                this.series.data.strs.map(s => s.find(part)).toList(),
                 this.series.data.missing,
             ),
         )
@@ -2785,131 +2790,48 @@ public class StringMethods {
     public function rfind(part : String) : Series =
         this.series.derive(
             Column.ofInts(
-                this.series.data.strs.map(s => rfindPart(s, part)).toList(),
+                this.series.data.strs.map(s => s.rfind(part)).toList(),
                 this.series.data.missing,
             ),
         )
 
-    // get keeps the character at one position; a position outside a text is missing.
-    public function get(position : Int) : Series {
-        let texts := this.series.data.strs
-        let gone :=
+    // get keeps the character at one position; a negative one counts from the end, and a position
+    // outside a text is missing.
+    public function get(position : Int) : Series = this.picked(
+        s => {
+            let place := if position < 0 then position + s.length() else position
+            if place >= 0 && place < s.length() then Some(s[place]) else None
+        },
+    )
+
+    // splitPart splits each text at a separator and keeps the part at the given position. A text
+    // without that part is missing.
+    public function splitPart(separator : String, position : Int) : Series = this.picked(
+        s => {
+            let parts := s.split(separator)
+            parts.get(if position < 0 then position + parts.length() else position)
+        },
+    )
+
+    function picked(f : String -> Option[String]) : Series {
+        let parts :=
             [
-                m || position < 0 || position >= t.length()
-                for (t, m) in texts.zip(this.series.data.missing)
+                if gone then None else f(text)
+                for (text, gone) in this.series.data.strs.zip(this.series.data.missing)
             ]
         this.series.derive(
             Column.ofStrings(
-                [
-                    if t.length() == 0 then "" else t[min(max(position, 0), t.length() - 1)]
-                    for t in texts
-                ],
-                gone,
+                parts.map(part => part ?? "").toList(),
+                parts.map(part => part == None).toList(),
             ),
         )
     }
-
-    // splitPart splits each text at a separator and keeps the part at the given position.
-    public function splitPart(separator : String, position : Int) : Series =
-        this.mapped(s => nthPart(s.split(separator), position))
 }
 
-function nthPart(parts : List[String], position : Int) : String {
-    let items := parts.toArray()
-    if position >= 0 && position < items.length() { items[position] } else { "" }
-}
-
-function findPart(text : String, part : String) : Int {
-    if part.length() == 0 { return 0 }
-    if part.length() > text.length() { return -1 }
-    for (i in range(text.length() - part.length() + 1)) {
-        if sliceString(text, i, i + part.length()) == part { return i }
-    }
-    -1
-}
-
-function rfindPart(text : String, part : String) : Int {
-    if part.length() == 0 { return text.length() }
-    if part.length() > text.length() { return -1 }
-    for (i in range(text.length() - part.length(), -1, -1)) {
-        if sliceString(text, i, i + part.length()) == part { return i }
-    }
-    -1
-}
-
-function textCount(text : String, part : String) : Int {
-    if part.length() == 0 { return text.length() + 1 }
-    let mut at := 0
-    let mut total := 0
-    while at + part.length() <= text.length() {
-        if sliceString(text, at, at + part.length()) == part {
-            total = total + 1
-            at = at + part.length()
-        } else {
-            at = at + 1
-        }
-    }
-    total
-}
-
-function repeatText(text : String, times : Int) : String {
-    let mut out : Array[String] = Array.empty()
-    for (i in range(times)) { out.append(text) }
-    out.toList().join("")
-}
-
-function centerText(text : String, width : Int) : String {
-    let total := max(0, width - text.length())
-    let left := total / 2
-    spaces(left) + text + spaces(total - left)
-}
-
-function trimLeading(text : String) : String {
-    let mut start := 0
-    while start < text.length() &&
-        (text[start] == " " || text[start] == "\t" || text[start] == "\n" || text[start] == "\r") {
-            start = start + 1
-        }
-    sliceString(text, start, text.length())
-}
-
-function trimTrailing(text : String) : String {
-    let mut stop := text.length()
-    while stop > 0 &&
-        (
-            text[stop - 1] == " " ||
-                text[stop - 1] == "\t" || text[stop - 1] == "\n" || text[stop - 1] == "\r"
-        ) {
-            stop = stop - 1
-        }
-    sliceString(text, 0, stop)
-}
-
-function swapCaseText(text : String) : String {
-    let mut out : Array[String] = Array.empty()
-    for (i in range(text.length())) {
-        let ch := text[i]
-        if ch.toUpper() != ch {
-            out.append(ch.toLower())
-        } else if ch.toLower() != ch {
-            out.append(ch.toUpper())
-        } else {
-            out.append(ch)
-        }
-    }
-    out.toList().join("")
-}
-
-function titleCase(text : String) : String {
-    let mut out : Array[String] = Array.empty()
-    let mut startOfWord := true
-    for (i in range(text.length())) {
-        let ch := text[i]
-        if startOfWord { out.append(ch.toUpper()) } else { out.append(ch.toLower()) }
-        startOfWord = ch == " " || ch == "-" || ch == "_"
-    }
-    out.toList().join("")
-}
+// placeIn reads a slice bound as Python does: a negative one counts from the end, and the ends of
+// the text limit it.
+function placeIn(text : String, position : Int) : Int =
+    if position < 0 then max(0, position + text.length()) else min(position, text.length())
 
 // ---------------------------------------------------------------- aggregation by name
 
@@ -5089,12 +5011,7 @@ public class FrameRolling {
             let c := this.frame.keyColumn(name)
             if c.isNumeric() {
                 names.append(name)
-                out.append(
-                    if statistic == 0 then rollingMean(c, this.window, this.minPeriods)
-                        else if statistic == 1 then rollingSum(c, this.window, this.minPeriods)
-                        else if statistic == 5 then rollingCount(c, this.window, this.minPeriods)
-                        else windowed(c, this.window, this.minPeriods, statistic),
-                )
+                out.append(windowed(c, this.window, this.minPeriods, statistic))
             }
         }
         DataFrame(names.toList(), out, this.frame.index.copy(), this.frame.indexName)

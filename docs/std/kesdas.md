@@ -128,7 +128,7 @@ print(byRegion.sortValues("revenue", ascending = false)?)
 |---|---|
 | `series.rolling(n)` | A window of the last `n` rows; `.mean()`, `.sum()`, `.std()` and others follow. |
 | `series.expanding()` | A window from the first row to the current one. |
-| `series.ewm(alpha)` | An exponentially weighted window. |
+| `series.ewm(alpha)` | An exponentially weighted window. A missing row stays missing, and older values still lose weight there. |
 | `frame.rolling(n)` | The same over every numeric column. |
 
 ## Reading and writing

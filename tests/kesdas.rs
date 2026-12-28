@@ -426,3 +426,51 @@ fn series_where_takes_its_other_values_from_a_series() {
     );
     assert_eq!(output, "0    10.0\n1     2.0\n2     3.0\ndtype: float64\n");
 }
+
+#[test]
+fn a_window_forgets_the_values_that_left_it() {
+    let output = run_program(
+        r#"
+import std.kesdas.{DataFrame, Series}
+function column(values : List[double]) : Series = DataFrame.empty().assign("a", values)["a"].copy()
+let s := column([1.0e16, 1.0, 1.0, 1.0 / 0.0, 2.0, 4.0])
+print(s.rolling(2).sum().toFloats().drop(2))
+print(s.rolling(2).mean().toFloats().drop(2))
+print(s.rolling(2).min().toFloats().drop(1))
+print(column([3.0, 1.0, 2.0, 8.0]).expanding().median().toFloats())
+let gaps := DataFrame.parseCsv("a,b\n1.5,1\n2.5,1\n,1\n-0.5,1\n4.25,1\n")["a"]
+print(gaps.ewm(0.4, adjust = false).mean().toFloats())
+print(gaps.interpolate().toFloats())
+let t := DataFrame.parseCsv("a\n-5\nx\n")["a"]
+print(t.str().zfill(4).toStrings())
+"#,
+    );
+    // pandas gives these numbers. For the infinity it gives NaN, and a missing row carries the last mean.
+    assert_eq!(
+        output,
+        "[2.0, inf, inf, 6.0]\n[1.0, inf, inf, 3.0]\n[1.0, 1.0, 1.0, 2.0, 2.0]\n\
+         [3.0, 2.0, 2.0, 2.5]\n\
+         [1.5, 1.9, nan, 0.6368421052631578, 2.082105263157895]\n[1.5, 2.5, 1.0, -0.5, 4.25]\n[-005, 000x]\n"
+    );
+}
+
+#[test]
+fn text_columns_follow_the_string_methods() {
+    let output = run_program(
+        r#"
+import std.kesdas.{DataFrame}
+let t := DataFrame.parseCsv("t,u\nbanana,1\nAb,1\n,1\n")["t"].str()
+print(t.swapcase().toStrings())
+print(t.slice(-3, -1).toStrings(), t.slice(2, 1).toStrings())
+print(t.sliceReplace(-2, -1, "_").toStrings())
+print(t.center(5).toStrings())
+print(t.get(-1).toStrings(), t.get(4).missingMask())
+print(t.splitPart("a", 1).toStrings(), t.splitPart("a", 1).missingMask())
+"#,
+    );
+    assert_eq!(
+        output,
+        "[BANANA, aB, NaN]\n[an, A, NaN] [, , NaN]\n[bana_a, _b, NaN]\n[banana,   Ab , NaN]\n\
+         [a, b, NaN] [false, true, true]\n[n, NaN, NaN] [false, true, true]\n"
+    );
+}

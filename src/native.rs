@@ -5809,6 +5809,12 @@ static KRecord_$COLUMN$ k_kesdas_both(KRecord_$COLUMN$ *left, KRecord_$COLUMN$ *
     return result;
 }
 
+static bool k_kesdas_present(const KRecord_$COLUMN$ *source, size_t i) {
+    bool marked = source->f$MISSING_FIELD$.handle && source->f$MISSING_FIELD$.handle->length > i
+        && source->f$MISSING_FIELD$.handle->storage[i].value;
+    return !marked && !(source->f$KIND_FIELD$ == 1 && isnan(source->f$FLOATS_FIELD$.handle->storage[i].value));
+}
+
 static KRecord_$COLUMN$ k_kesdas_rolling_mean(KRecord_$COLUMN$ *source, int64_t window, int64_t needed) {
     size_t n = source->f$SIZE_FIELD$ > 0 ? (size_t)source->f$SIZE_FIELD$ : 0;
     KRecord_$COLUMN$ result = {0};
@@ -5817,31 +5823,37 @@ static KRecord_$COLUMN$ k_kesdas_rolling_mean(KRecord_$COLUMN$ *source, int64_t 
     KRecord_$FLOATS$ floats = k_list_$FLOATS$_blank(n);
     KRecord_$MISSING$ gone = k_list_$MISSING$_blank(n);
     int64_t kind = source->f$KIND_FIELD$;
-    double total = 0.0;
+    // The rows are cut into blocks as long as the window. `block` holds the sums from a row to the end
+    // of the block before, and past `place` rows of this one it holds their values. A window is the end
+    // of one block and the start of the next, so nothing is subtracted and no large value leaves a trace.
+    size_t width = window < 1 || n == 0 ? 1 : (uint64_t)window < n ? (size_t)window : n;
+    double *block = calloc(width, sizeof(double));
+    if (!block) k_fatal("Out of memory");
+    double behind = 0.0;
+    size_t place = 0;
     int64_t count = 0;
     for (size_t i = 0; i < n; ++i) {
-        bool missing = source->f$MISSING_FIELD$.handle && source->f$MISSING_FIELD$.handle->length > i
-            && source->f$MISSING_FIELD$.handle->storage[i].value;
-        if (!missing) {
-            double value = kind == 1 ? source->f$FLOATS_FIELD$.handle->storage[i].value
+        double value = 0.0;
+        if (k_kesdas_present(source, i)) {
+            value = kind == 1 ? source->f$FLOATS_FIELD$.handle->storage[i].value
                 : kind == 0 ? (double)source->f$INTS_FIELD$.handle->storage[i].value
                 : source->f$BOOLS_FIELD$.handle->storage[i].value ? 1.0 : 0.0;
-            total += value; count += 1;
+            count += 1;
         }
-        if (window >= 0 && (int64_t)i >= window) {
-            size_t old = i - (size_t)window;
-            bool oldMissing = source->f$MISSING_FIELD$.handle->storage[old].value;
-            if (!oldMissing) {
-                double oldValue = kind == 1 ? source->f$FLOATS_FIELD$.handle->storage[old].value
-                    : kind == 0 ? (double)source->f$INTS_FIELD$.handle->storage[old].value
-                    : source->f$BOOLS_FIELD$.handle->storage[old].value ? 1.0 : 0.0;
-                total -= oldValue; count -= 1;
-            }
+        if (window < 1) count = 0;
+        else if ((int64_t)i >= window && k_kesdas_present(source, i - (size_t)window)) count -= 1;
+        behind = place == 0 ? value : behind + value;
+        double total = place + 1 == width ? behind : behind + block[place + 1];
+        block[place] = value;
+        if (++place == width) {
+            for (size_t k = width - 1; k > 0; --k) block[k - 1] += block[k];
+            place = 0;
         }
         bool valid = count >= needed && count > 0;
         floats.handle->storage[i].value = valid ? total / (double)count : (0.0 / 0.0);
         gone.handle->storage[i].value = !valid;
     }
+    free(block);
     result.f$FLOATS_FIELD$ = floats;
     result.f$MISSING_FIELD$ = gone;
     return result;
