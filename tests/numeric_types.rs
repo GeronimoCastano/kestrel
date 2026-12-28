@@ -155,6 +155,20 @@ print((1 / big).toDouble())
 }
 
 #[test]
+fn a_fraction_far_from_one_becomes_the_nearest_double() {
+    prints(
+        &format!(
+            "{RAT}let ten : BigInt := 10\n\
+             print(Rat(ten ** 5, ten ** 295).toDouble(), Rat(ten ** 295, -(ten ** 5)).toDouble())\n\
+             print(Rat(1, ten ** 310).toDouble(), Rat(0, 3).toDouble(), Rat(ten ** 400, 3).toDouble())\n\
+             let tie : BigInt := 9007199254740993\n\
+             print(Rat(tie, 1).toDouble() == 9007199254740992.0, Rat(tie * 3 + 1, 3).toDouble() == 9007199254740994.0)\n"
+        ),
+        "1e-290 -1e+290\n1e-310 0.0 inf\ntrue true\n",
+    );
+}
+
+#[test]
 fn a_fraction_over_zero_stops_the_program() {
     stops(&format!("{RAT}print(Rat(1, 0))\n"), "No Rat has this value");
     stops(

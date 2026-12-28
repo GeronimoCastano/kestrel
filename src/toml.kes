@@ -682,7 +682,7 @@ function tableId(r : TomlReader, path : List[String]) : String {
 function checkSealed(r : TomlReader, path : List[String]) : void or Error {
     for (i in range(1, path.length() + 1)) {
         if r.closedTables.contains(tableId(r, path.take(i))) {
-            return r.fail("an inline table cannot be extended")
+            return r.fail("an inline table or array cannot be extended")
         }
     }
 }
@@ -738,7 +738,8 @@ public function parse(text : String) : Toml or Error {
             for (i in range(1, key.length())) {
                 r.declarations = r.declarations.add(tableId(r, current + key.take(i)))
             }
-            if match value { TTable(fields) => true, _ => false } {
+            // A value in brackets is complete: no header or key adds to it later.
+            if match value { TTable(_) => true, TArray(_) => true, _ => false } {
                 r.closedTables = r.closedTables.add(tableId(r, path))
             }
             root = setAt(r, root, path, value)?

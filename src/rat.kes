@@ -567,17 +567,36 @@ public quotient Rat = Fraction by near {
     /// Less than 0, 0 or more than 0 as this number is less than, equal to or more than `other`.
     public function compare(other : Rat) : Int =
         signs(Rat.raw(this).top * Rat.raw(other).bottom, Rat.raw(other).top * Rat.raw(this).bottom)
-    /// The nearest double, give or take the last bit.
+    /// The nearest double. A size past the largest double gives an infinity.
     public function toDouble() : double {
-        let mut top := this.numerator()
-        let mut bottom := this.denominator()
         let step : BigInt := 18446744073709551616 // 2 ** 64
-        let limit := step ** 15
-        while (top.abs() >= limit || bottom >= limit) {
-            top = top / step
-            bottom = bottom / step
+        let negative := this.numerator() < 0
+        let mut top := this.numerator().abs()
+        let mut bottom := this.denominator()
+        if top == 0 { return 0.0 }
+        // The quotient gets 64 to 128 bits, more than the 53 of a double.
+        let mut steps := 0
+        while (steps > -20 && top < bottom * step) {
+            top = top * step
+            steps -= 1
         }
-        nearest(top) / nearest(bottom)
+        while (steps < 20 && top >= bottom * step * step) {
+            bottom = bottom * step
+            steps += 1
+        }
+        let quotient := top / bottom
+        // One more bit tells whether something is left, so a tie rounds the right way.
+        let left : BigInt := if quotient * bottom == top then 0 else 1
+        let mut value := nearest(quotient * 2 + left) / 2.0
+        while (steps < 0) {
+            value = value / 18446744073709551616.0
+            steps += 1
+        }
+        while (steps > 0) {
+            value = value * 18446744073709551616.0
+            steps -= 1
+        }
+        if negative then -value else value
     }
     /// The fraction as text, such as `1/3`, or `2` for a whole number.
     public function text() : String {

@@ -125,6 +125,8 @@ print("7" + " => " + (match toml.parse("a = { x = 1, }") { RuntimeError.Message(
 print("8" + " => " + (match toml.parse("[x]\na=1\n[x]\nb=2") { RuntimeError.Message(m) => "ERROR " + m, v => "ACCEPT", _ => "ERROR" }))
 print("9" + " => " + (match toml.parse("a = \"x\u0001y\"") { RuntimeError.Message(m) => "ERROR " + m, v => "ACCEPT", _ => "ERROR" }))
 print("10" + " => " + (match toml.parse("a = \"x\\ey\"") { RuntimeError.Message(m) => "ERROR " + m, v => "ACCEPT", _ => "ERROR" }))
+print("11" + " => " + (match toml.parse("a = [1]\n[[a]]") { RuntimeError.Message(m) => "ERROR " + m, v => "ACCEPT", _ => "ERROR" }))
+print("12" + " => " + (match toml.parse("a = [1]\n[[b]]\n[[b]]") { RuntimeError.Message(m) => "ERROR " + m, v => "ACCEPT", _ => "ERROR" }))
 "####,
             &[]
         ),
@@ -139,6 +141,8 @@ print("10" + " => " + (match toml.parse("a = \"x\\ey\"") { RuntimeError.Message(
 8 => ERROR TOML line 3: a table is declared twice.
 9 => ERROR TOML contains an invalid control character.
 10 => ERROR TOML line 1: unknown escape.
+11 => ERROR TOML line 2: an inline table or array cannot be extended.
+12 => ACCEPT
 "####
     );
 }
