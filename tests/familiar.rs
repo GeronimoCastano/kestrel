@@ -142,6 +142,11 @@ fn a_value_of_another_type_names_the_conversion() {
         ("print(o + 1)", "`o ?? fallback`"),
         ("print(xs.map(x => x))", ".toList()"),
         ("print(xs.map(x => x) == [1, 2])", ".toList()"),
+        (
+            "let a : List[double] = [2.5, ..xs]",
+            "`..xs.map(x => x.toDouble())`",
+        ),
+        ("let ds := [2.5]\nprint(ds + [n])", "`n.toDouble()`"),
         ("print(n ?? 0)", "leave `??` out"),
     ] {
         hints(&[(&format!("{start}{line}\n"), expected)]);

@@ -4209,6 +4209,14 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// caller filled with a part of its own value, points into storage of somebody else, so the
     /// taker gets a copy that shares the counted parts.
     fn freeze_owned(&mut self, value: Value, node: &Node) -> Result<Value> {
+        if value.callable.is_some() && matches!(value.ty, Type::Function(_)) {
+            // A generic function has no closure of its own: the place that takes it names one.
+            let ty = self.mono.apply(&value.ty);
+            return match self.native_type(&ty, node) {
+                Ok(_) => self.materialize(value, &ty, node),
+                Err(_) => Ok(value),
+            };
+        }
         if let Ty::Ref(id) = value.native
             && crate::types::copies(&value.ty)
         {
@@ -4226,12 +4234,26 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         Ok(value)
     }
-    /// A box of one type, moved into a place that holds a box of a trait, such as the item of an
-    /// `Option[Box[dyn Shape]]`. Any other value stays as it is.
-    fn dyn_boxed(&mut self, value: Value, wanted: Option<&Type>, node: &Node) -> Result<Value> {
+    /// A value in the form that its place holds: a box of a trait for a box of one type, such as
+    /// the item of an `Option[Box[dyn Shape]]`, a closure for a function, and a whole `Int or
+    /// Error` for its Int. Any other value stays as it is.
+    fn fitted(&mut self, value: Value, wanted: Option<&Type>, node: &Node) -> Result<Value> {
         let Some(wanted) = wanted.map(|ty| self.mono.apply(ty)) else {
             return Ok(value);
         };
+        if value.callable.is_some() && matches!(wanted, Type::Function(_)) {
+            return self.materialize(value, &wanted, node);
+        }
+        if matches!(wanted, Type::Union(_)) {
+            let native = self.native_type(&wanted, node)?;
+            if value.native == native {
+                return Ok(value);
+            }
+            let rhs = self.transfer(value, native, node)?;
+            let mut whole = self.temporary(native, rhs, node);
+            whole.ty = wanted;
+            return Ok(whole);
+        }
         if !matches!(&wanted, Type::Named(name, _) if name == "Box")
             || !matches!(value.native, Ty::Record(_) | Ty::Boxed(_))
         {
@@ -7926,7 +7948,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                         owners.extend(value.keepalive.iter().copied());
                         value
                     } else {
-                        let value = self.dyn_boxed(value, parts.get(index), child)?;
+                        let value = self.fitted(value, parts.get(index), child)?;
                         self.freeze_owned(value, child)?
                     };
                     values.push((value.atom, value.native));
@@ -9829,6 +9851,17 @@ impl<'a, 'b> Builder<'a, 'b> {
             ),
         })
     }
+    /// Whether a name stands for a whole union. The checker leaves the errors out of a name in a
+    /// `match` over `Int or Error`; a name of a `let`, of `Int or String` or of a type parameter
+    /// `T` takes every case.
+    fn names_whole(&self, pattern: &Node, whole: &Type) -> bool {
+        pattern.kind == K::PatternName
+            && self
+                .checked()
+                .binding_types
+                .get(&pattern.span)
+                .is_some_and(|ty| self.mono.apply(ty) == *whole)
+    }
     fn pattern_bind(&mut self, pattern: &Node, value: Value) -> Result<(Test, Vec<Statement>)> {
         let mut bindings = vec![];
         let test = self.pattern_bind_into(pattern, value, &mut bindings)?;
@@ -9887,6 +9920,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         if let Ty::Record(layout) | Ty::Ref(layout) = value.native
             && let LayoutKind::Union(parts, cases) = self.compiler.layouts[layout].kind.clone()
             && pattern.kind != K::PatternWildcard
+            && !self.names_whole(pattern, &value.ty)
         {
             let mut selected = None;
             for (case, part) in parts.iter().enumerate() {
@@ -11992,7 +12026,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                             .then_some(&param.ty)
                     })
                     .cloned();
-                self.dyn_boxed(value, wanted.as_ref(), expression)?
+                self.fitted(value, wanted.as_ref(), expression)?
             } else {
                 value
             };
@@ -16549,7 +16583,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                                 builder.borrow_value(item)
                             };
                             let changed = builder.callback(&change, vec![item], node)?;
-                            let changed = builder.dyn_boxed(changed, Some(&stored), node)?;
+                            let changed = builder.fitted(changed, Some(&stored), node)?;
                             let changed = builder.freeze_owned(changed, node)?;
                             let owned_key =
                                 builder.temporary(key.native, Rhs::Copy(key.atom.clone()), node);
@@ -17434,6 +17468,13 @@ impl<'a, 'b> Builder<'a, 'b> {
                 for (name, assigned) in names.clone() {
                     let Some(value) = self.lookup(&name) else {
                         return self.unsupported(node, "a local function called where its enclosing variables are out of scope");
+                    };
+                    // A function that a function captures travels as a closure.
+                    let value = if value.callable.is_some() {
+                        let ty = value.ty.clone();
+                        self.materialize(value, &ty, node)?
+                    } else {
+                        value
                     };
                     let value = if assigned {
                         value

@@ -1,0 +1,65 @@
+// A name in a pattern takes the whole union where the checker gives it that type.
+function failing() : Int or Error = Error("e")
+
+function three() : Int or Error = 3
+
+function kind(value : Int or String) : String {
+    match value {
+        1 => "one",
+        other => match other { "a" => "letter", _ => "other" }
+    }
+}
+
+function letterOr(flag : Bool) : Int or String {
+    if flag { return "a" }
+    return 7
+}
+
+function held[T](option : Option[T]) : String {
+    match option { Some(value) => "some", None => "none" }
+}
+
+function count[T](items : List[T]) : String {
+    match items { [first, second] => "two", [only] => "one", _ => "more" }
+}
+
+function second[T](pair : (T, Int)) : Int {
+    let (first, last) := pair
+    return last
+}
+
+print([kind(1), kind(5), kind("a"), kind("b")])
+print([held(Some(failing())), held(Some(three()))])
+print([count([failing()]), count([three(), failing()])])
+print([second((failing(), 3)), second((three(), 4))])
+
+let pair := (failing(), 2)
+let (first, last) := pair
+match first { Error(e) => print(e), n => print(n) }
+print(last)
+
+print([kind(x) for (x, _) in [(letterOr(true), 1), (letterOr(false), 2)]])
+for ((x, n) in [(letterOr(true), 1), (letterOr(false), 2)]) {
+    print(f"{n} {kind(x)}")
+}
+
+// A written collection reads its items as the value beside it does.
+let halves := [1.5]
+print(halves + [2])
+print([1] + halves)
+print(halves == [1.5, 2])
+let counts : List[Nat] = [1] + [2, ..[3]]
+print(counts + [4])
+let measured : Option[double] = Some(2.0)
+print(measured == Some(2))
+let steps : List[(Int) -> Int] = []
+let doubling := steps + [x => x * 2]
+print(doubling[0](4))
+
+// The place settles the type that a constructor holds.
+let mut choice : Option[Int or String] := Some("a")
+if let Some("a") := choice { print("letter") }
+choice = Some(4)
+if let Some(4) := choice { print("four") }
+let result : Option[Int or Error] = Some(3)
+match result { Some(Error(e)) => print(e), Some(n) => print(n), None => print("none") }

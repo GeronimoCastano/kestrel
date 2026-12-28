@@ -68,6 +68,21 @@ bumps the minor number.
   its check and ran with a value that breaks the condition, also in 0.11.0.
 - `(n, m) = (0, 1)` counts as a change of `n` and of `m`. A proof of `n > 0` from before that line still passed as
   evidence, also in 0.11.0, and so did a lambda that reads `n`, which now gives `E_BORROW_CONFLICT` as `n = 0` does.
+- `(count, method) = (2, "POST")` reads each item as the place it goes to, so a Nat, a double and a restricted text work as
+  they do in `count = 2`.
+- A tuple, an enum case, `Some`, `Map`, `MutMap.put` and `box` can hold a function: `let step := (x => x + 1, "next")`. The
+  check passed, and Clang then refused the program. The same holds for a local function that returns a function around it.
+  A tuple and a `box` can hold an `Int or Error` too.
+- `let zeros : List[double] = [0 for i in 0..3]` gives doubles, as `[0, 0, 0]` does.
+- `xs + [1]`, `xs == [1]` and `[..[1]]` read the written list as `xs` does, so the 1 is a double
+  beside a `List[double]` and a Nat beside a `List[Nat]`. The same holds for a written tuple,
+  `Some`, `Map` and `Set` in `==`. A wrong item gets an error of its own.
+- `Some("a")` fits an `Option[Int or String]`, and `box(3)` fits a `Box[Int or String]`. The
+  compiler took the argument's type and refused both.
+- A name in a pattern takes the whole value where its type is the whole union. A generic
+  `match o { Some(x) => ..., None => ... }` stopped the program for an `Option[Int or Error]`
+  that held an error, `let (a, b) := pair` read an error as an Int, and `n` in a `match` over an
+  `Int or String` missed the String.
 - `drop`, `chunks`, `partition` and `distinct` work on an `Array[Bytes]`.
 - A function of an `extend` block checks its bounds. `[P()].distinct()` on a class without `Equals` gives `E_TRAIT_BOUND`, as
   a call of `f[T : Equals]` does.

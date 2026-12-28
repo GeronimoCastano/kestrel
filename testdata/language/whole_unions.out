@@ -1,0 +1,18 @@
+[one, other, letter, other]
+[some, some]
+[one, two]
+[3, 4]
+RuntimeError.Message("e")
+2
+[letter, other]
+1 letter
+2 other
+[1.5, 2.0]
+[1.0, 1.5]
+false
+[1, 2, 3, 4]
+true
+8
+letter
+four
+3

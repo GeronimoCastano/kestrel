@@ -1898,7 +1898,25 @@ impl<'a> Checker<'a> {
     /// assignable and copyable, and each item type must match its place (Q130).
     fn destructuring_assignment(&mut self, node: &Node) -> Type {
         let targets = node.children[0].children.clone();
-        let value = self.infer(&node.children[1], None);
+        // Each item is read as the place it goes to: `(count, name) = (2, "a")` gives a Nat
+        // `count` a Nat.
+        let places = targets
+            .iter()
+            .map(|target| {
+                if !matches!(target.kind, K::Name | K::Member | K::Index) {
+                    return Type::Invalid;
+                }
+                let place = self.infer(target, None);
+                self.inference.resolve(&place)
+            })
+            .collect::<Vec<_>>();
+        let expected = Type::Tuple(places.clone());
+        let same_length = |value: &Node| {
+            let value = ungroup(value);
+            value.kind != K::Tuple || value.children.len() == targets.len()
+        };
+        let readable = !places.contains(&Type::Invalid) && same_length(&node.children[1]);
+        let value = self.infer(&node.children[1], readable.then_some(&expected));
         let Type::Tuple(parts) = self.inference.resolve(&value) else {
             self.error(
                 node,
@@ -1924,7 +1942,7 @@ impl<'a> Checker<'a> {
             );
             return Type::named("void");
         }
-        for (target, part) in targets.iter().zip(parts) {
+        for ((target, place), part) in targets.iter().zip(places).zip(parts) {
             match target.kind {
                 K::Name => {
                     let name = self.text(target).to_owned();
@@ -1951,11 +1969,9 @@ impl<'a> Checker<'a> {
                     continue;
                 }
             }
-            let place = self.infer(target, None);
             if target.kind == K::Index {
                 self.require_mutable_index(node, target);
             }
-            let place = self.inference.resolve(&place);
             if !crate::types::copies(&place) {
                 self.error(
                     target,
@@ -8665,7 +8681,9 @@ impl Checker<'_> {
         match item.kind {
             K::Spread => {
                 let source = &item.children[0];
-                let collection = self.infer(source, None);
+                let list = Type::applied("List", vec![element.clone()]);
+                let written = self.written_collection(source);
+                let collection = self.infer(source, written.then_some(&list));
                 let found = self.iteration_item(item, &collection, source);
                 self.require(item, element, &found);
             }
@@ -11949,9 +11967,17 @@ impl Checker<'_> {
                         self.require(guard, &Type::named("Bool"), &ty);
                     }
                 }
-                let result = self.infer(&node.children[0], None);
+                // The items of `let xs : List[double] = [0 for i in 0..3]` are doubles, as in
+                // `[0, 0, 0]`.
+                let item = match self.value_expected(expected) {
+                    Some(Type::Named(name, args)) if name == "List" && args.len() == 1 => {
+                        self.list_literal_item(&node.children[0], &args[0]);
+                        self.inference.resolve(&args[0])
+                    }
+                    _ => self.infer(&node.children[0], None),
+                };
                 self.scopes.pop();
-                Type::applied("List", vec![result])
+                Type::applied("List", vec![item])
             }
             K::FormatString => {
                 for interpolation in node.children.iter().filter(|n| n.kind == K::Interpolation) {
@@ -13015,6 +13041,25 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether an expression writes out a collection, whose items can take the types of a value
+    /// beside it: `[1, 2]`, `(1, 2)`, `Some(1)`, `Set(1)` or `Map("a" => 1)`.
+    fn written_collection(&self, side: &Node) -> bool {
+        let side = ungroup(side);
+        match side.kind {
+            K::List | K::Comprehension | K::Tuple => true,
+            K::Call => {
+                side.children[0].kind == K::Name
+                    && matches!(self.text(&side.children[0]), "Some" | "Map" | "Set")
+            }
+            K::Binary => {
+                self.text(&side.children[1]) == "+"
+                    && self.written_collection(&side.children[0])
+                    && self.written_collection(&side.children[2])
+            }
+            _ => false,
+        }
+    }
+
     /// The type of the right side of an operator with such a number on the left.
     /// This reads that side twice, so only a program with exact numbers does it.
     fn beside_number(&mut self, node: &Node, expected: Option<&Type>) -> Option<Type> {
@@ -13045,9 +13090,12 @@ impl Checker<'_> {
         let library = value_expected
             .as_ref()
             .is_some_and(|ty| self.holds_whole_numbers(ty));
-        let wanted = value_expected
-            .as_ref()
-            .filter(|ty| bigint_context(ty) || library);
+        let joins = matches!(operator.as_str(), "+" | "==" | "!=");
+        let wanted = value_expected.as_ref().filter(|ty| {
+            bigint_context(ty)
+                || library
+                || operator == "+" && matches!(ty, Type::Named(name, _) if name == "List")
+        });
         let mut left = self.infer(
             &node.children[0],
             if expected_double {
@@ -13068,9 +13116,14 @@ impl Checker<'_> {
         let right_double = expected_double
             || (self.inference.resolve(&left) == double
                 && int_literal_expression(&node.children[2], self.source));
+        // A written list beside a list has its items, as the 3 of `x + 3` is a double beside one.
+        let list_left = (joins && self.written_collection(&node.children[2]))
+            .then(|| owned_type(&self.inference.resolve(&left)));
         let mut right = self.infer(
             &node.children[2],
-            if big_left {
+            if list_left.is_some() {
+                list_left.as_ref()
+            } else if big_left {
                 Some(&bigint)
             } else if right_double {
                 Some(&double)
@@ -13082,6 +13135,12 @@ impl Checker<'_> {
                 nat_wanted.as_ref()
             },
         );
+        if joins && list_left.is_none() && self.written_collection(&node.children[0]) {
+            let beside = owned_type(&self.inference.resolve(&right));
+            if !self.inference.clone().unify(&left, &beside) {
+                left = self.infer(&node.children[0], Some(&beside));
+            }
+        }
         // An integer literal adopts double when the other operand is already double.
         if self.inference.resolve(&left) == double
             && int_literal_expression(&node.children[2], self.source)
@@ -15068,6 +15127,31 @@ impl Checker<'_> {
                     ..function.clone()
                 })
             };
+            // `Some(3)` is an `Option[Int or Error]` where one goes, so the place settles T
+            // before the 3 does.
+            if let Some(expected) = expected.map(|ty| self.inference.resolve(ty))
+                && let Type::Named(_, parts) = &expected
+                && parts.iter().any(holds_union)
+                && matches!(candidate_result, Type::Named(..))
+            {
+                let before = self.inference.clone();
+                let settled = self
+                    .inference
+                    .unify(&expected, &candidate_result)
+                    .then(|| self.inference.clone())
+                    .filter(|_| {
+                        order.iter().enumerate().all(|(i, argument)| {
+                            argument.is_none_or(|argument| {
+                                self.constrain_argument(
+                                    &function.parameters[i].ty,
+                                    &arguments[argument].1,
+                                    &mut vec![],
+                                )
+                            })
+                        })
+                    });
+                self.inference = settled.unwrap_or(before);
+            }
             // A later argument can determine the parts of an earlier n + m.
             // Retry only indexed equalities; evaluation still follows source order.
             let mut pending = order
@@ -19324,6 +19408,16 @@ fn bigint_context(ty: &Type) -> bool {
     *ty == Type::named("BigInt")
         || matches!(ty,Type::Union(parts) if parts.contains(&Type::named("BigInt")) && !parts.contains(&Type::named("Int")) && !parts.contains(&Type::named("Nat")))
 }
+/// Whether a type is a union or keeps one in its parts.
+fn holds_union(ty: &Type) -> bool {
+    let mut found = false;
+    ty.map(&mut |part| {
+        found |= matches!(part, Type::Union(_));
+        None
+    });
+    found
+}
+
 fn int_literal_expression(node: &Node, source: &SourceFile) -> bool {
     match node.kind {
         K::Literal => {

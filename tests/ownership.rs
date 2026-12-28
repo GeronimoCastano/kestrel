@@ -1655,6 +1655,8 @@ fn a_part_of_a_value_can_be_kept_anywhere() {
         "trait_boxes",
         "this_views",
         "contract_facts",
+        "function_places",
+        "whole_unions",
     ] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"))
             .arg("run")

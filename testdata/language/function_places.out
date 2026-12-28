@@ -1,0 +1,16 @@
+5 4
+2 one
+20 1
+less 2
+times 15
+8
+9
+6
+one 21
+twice 40
+101
+15
+2 POST 3.0
+[0.0, 0.0, 0.0]
+[10, 20, 30]
+RuntimeError.Message("odd") three

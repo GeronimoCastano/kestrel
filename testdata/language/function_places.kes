@@ -1,0 +1,71 @@
+// A function value in every place that can hold a value.
+enum Step {
+    Run(f : (Int) -> Int)
+    Wait
+}
+
+function one(x : Int) : Int = x + 1
+
+function times(k : Int) : (Int) -> Int = move x => x * k
+
+function same[T](x : T) : T = x
+
+function pair(k : Int) : ((Int) -> Int, Int) = (move x => x + k, k)
+
+function outer() : (Int) -> Int {
+    let triple : (Int) -> Int = x => x * 3
+    function inner() : (Int) -> Int { return triple }
+    inner()
+}
+
+let (add, by) := pair(4)
+print(add(1), by)
+
+let named := (one, "one")
+print(named[0](1), named[1])
+
+let mut current : (Int) -> Int := x => x
+let mut count := 0
+(current, count) = (x => x * 10, 1)
+print(current(2), count)
+
+for ((f, name) in [(x => x - 1, "less"), (times(5), "times")]) {
+    print(name, f(3))
+}
+
+let some : Option[(Int) -> Int] := Some(x => x + 7)
+if let Some(f) := some { print(f(1)) }
+
+let generic : Option[(Int) -> Int] := Some(same)
+if let Some(f) := generic { print(f(9)) }
+
+match Run(one) { Run(f) => print(f(5)), Wait => print("wait") }
+
+let table : Map[String, (Int) -> Int] := Map("one" => one, "twice" => (x => x * 2))
+for (key in ["one", "twice"]) {
+    if let Some(f) := table.get(key) { print(key, f(20)) }
+}
+
+let later : MutMap[Int, (Int) -> Int] = MutMap()
+later.put(1, x => x + 100)
+if let Some(f) := later.get(1) { print(f(1)) }
+
+print(outer()(5))
+
+// Each item of a tuple target is read as the place it goes to.
+let mut size : Nat := 1
+let mut method : "GET" or "POST" := "GET"
+let mut share : double := 0.5
+(size, method, share) = (2, "POST", 3)
+print(size, method, share)
+
+// A comprehension reads its items as the List that it fills, and steps can come from one.
+let zeros : List[double] = [0 for i in 0..3]
+print(zeros)
+let steps : List[(Int) -> Int] = [move x => x * i for i in 1..=3]
+print([step(10) for step in steps])
+
+function half(n : Int) : Int or Error = if n % 2 == 0 { n / 2 } else { Error("odd") }
+
+let checked : (Int or Error, String) := (half(3), "three")
+match checked[0] { Error(e) => print(e, checked[1]), n => print(n) }

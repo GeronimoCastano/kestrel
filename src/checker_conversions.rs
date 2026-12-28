@@ -257,6 +257,12 @@ impl Checker<'_> {
         let expected = owned_type(&self.inference.resolve(expected));
         let found = owned_type(&self.inference.resolve(found));
         let node = argument_value(node);
+        if node.kind == K::Spread {
+            return Some(Conversion {
+                hint: "Convert the items first, as in `..xs.map(x => x.toDouble())`.".into(),
+                replacement: None,
+            });
+        }
         let written = self.text(node);
         // A long value keeps its place in the fix, and the hint calls it `value`.
         let short = written.chars().count() <= 32 && !written.contains('\n');
