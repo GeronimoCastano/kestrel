@@ -150,6 +150,89 @@ fn changes_after_the_condition_undo_the_proof() {
 }
 
 #[test]
+fn a_function_value_that_changes_the_place_undoes_the_proof() {
+    for body in [
+        "let z := () => { m = 0 }\nif m > 0 { z()\nreturn half(m) }\n0",
+        "if m > 0 { let z := () => { m = 0 }\nz()\nreturn half(m) }\n0",
+        "if m > 0 { function z() : void { m = 0 }\nz()\nreturn half(m) }\n0",
+    ] {
+        assert_eq!(
+            statuses(&format!(
+                "{HALF}function f(x : Int) : Int or Error {{ let mut m := x\n{body} }}"
+            )),
+            [Runtime],
+            "{body}"
+        );
+    }
+    // A lambda that only reads the place leaves the fact alone.
+    assert_eq!(
+        statuses(&format!(
+            "{HALF}function f(x : Int) : Int or Error {{ let mut m := x\nm += 1\nlet z := () => m + 1\nif m > 0 {{ let k := z()\nreturn half(m) }}\n0 }}"
+        )),
+        [Proved]
+    );
+}
+
+const JAR: &str = "class Jar { public var n : Int\npublic new() { this.n = 5 } }\nfunction zero(mut b : Jar) : void { b.n = 0 }\nfunction read(b : Jar) : Int or Error requires b.n > 0 { 10 % b.n }\n";
+
+#[test]
+fn a_change_through_a_lambda_or_a_pipe_undoes_facts_about_fields() {
+    for change in ["let z := () => { b.n = 0 }\nz()", "b |> zero", "zero(b)"] {
+        assert_eq!(
+            statuses(&format!(
+                "{JAR}function f(mut b : Jar) : Int or Error {{ if b.n > 0 {{ {change}\nreturn read(b) }}\n0 }}"
+            )),
+            [Runtime],
+            "{change}"
+        );
+    }
+}
+
+#[test]
+fn a_tuple_assignment_changes_each_of_its_places() {
+    assert_eq!(
+        statuses(&format!(
+            "{HALF}function f(x : Int) : Int or Error {{ let mut m := x\nlet mut k := 0\nif m > 0 {{ (k, m) = (1, 0)\nreturn half(m) }}\n0 }}"
+        )),
+        [Runtime]
+    );
+    assert_eq!(
+        statuses(&format!(
+            "{JAR}function f(mut b : Jar) : Int or Error {{ let mut k := 0\nif b.n > 0 {{ (b.n, k) = (0, 1)\nreturn read(b) }}\n0 }}"
+        )),
+        [Runtime]
+    );
+    // A proof has no check at run time, so the call must not pass.
+    let proved = |change: &str| {
+        codes(&format!(
+            "function part(n : Int, proof h : n > 0) : Int = 10 % n\nlet mut n := 5\nlet mut m := 0\nif h : n > 0 {{\n{change}\nprint(part(n, h))\n}}\n"
+        ))
+    };
+    assert!(proved("m = 4").is_empty(), "{:?}", proved("m = 4"));
+    assert!(proved("(n, m) = (0, 1)").contains(&"E_PROOF_ASSUMPTION"));
+    assert!(proved("(m, n) = (n, m)").contains(&"E_PROOF_ASSUMPTION"));
+}
+
+#[test]
+fn a_fact_of_an_inner_block_does_not_outlive_it() {
+    // The change of `m` drops a fact from the list, and the end of the inner block must still
+    // drop its own.
+    for inner in [
+        "if c > 0 { m = 6 }",
+        "while c > 0 && m < 9 { m += 1 }",
+        "match c { 3 => { m = 6 }, x if x > 7 => { m = 7 }, _ => {} }",
+    ] {
+        assert_eq!(
+            statuses(&format!(
+                "{HALF}function f(c : Int) : Int or Error {{ let mut m := 5\nif m > 0 {{ {inner}\nreturn half(c) }}\n0 }}"
+            )),
+            [Runtime],
+            "{inner}"
+        );
+    }
+}
+
+#[test]
 fn combined_conditions_constants_and_pipes() {
     let between = "const LIMIT : Int = 10\nfunction between(n : Int) : Int or Error requires (n > 0) && (n < LIMIT) = n\n";
     assert_eq!(statuses(&format!("{between}let a := between(5)")), [Proved]);

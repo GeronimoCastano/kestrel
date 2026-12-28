@@ -270,6 +270,14 @@ impl Node {
         )
     }
 
+    /// The places that an assignment changes: `a` and `b.c` in `(a, b.c) = (1, 2)`.
+    pub(crate) fn assigned_places(&self) -> &[Node] {
+        match self.children.first() {
+            Some(target) if target.kind == SyntaxKind::Tuple => &target.children,
+            _ => &self.children[..self.children.len().min(1)],
+        }
+    }
+
     pub fn descendants(&self) -> impl Iterator<Item = &Node> {
         let mut pending = vec![self];
         std::iter::from_fn(move || {

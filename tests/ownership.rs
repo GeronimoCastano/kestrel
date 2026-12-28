@@ -1654,6 +1654,7 @@ fn a_part_of_a_value_can_be_kept_anywhere() {
         "recursive_items",
         "trait_boxes",
         "this_views",
+        "contract_facts",
     ] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"))
             .arg("run")
@@ -1668,6 +1669,29 @@ fn a_part_of_a_value_can_be_kept_anywhere() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+/// `(n, m) = (3, 4)` changes `n` and `m` as two assignments do.
+#[test]
+fn a_tuple_assignment_keeps_the_borrow_rules() {
+    for source in [
+        "let mut n := 1\nlet mut m := 2\nlet f := () => n\n(n, m) = (3, 4)\nprint(f())",
+        "let a : Array[Int] = Array.empty()\na.append(1)\nlet mut k := 0\nlet s := a.map(x => x * 2)\n(a[0], k) = (9, 1)\nprint(s.toList())",
+    ] {
+        let result = check(&parse_file("tuple.kes", source));
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "E_BORROW_CONFLICT"),
+            "{source}\n{:#?}",
+            result.diagnostics
+        );
+    }
+    let fine =
+        "let mut n := 1\nlet mut m := 2\nlet f := () => n\nprint(f())\n(n, m) = (m, n)\nprint(n)";
+    let result = check(&parse_file("tuple.kes", fine));
+    assert!(result.is_ok(), "{:#?}", result.diagnostics);
 }
 
 /// The borrow rules hold for a value that a branch lends.

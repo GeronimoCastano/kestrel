@@ -120,6 +120,7 @@ pub(crate) fn check(
         constants: BTreeMap::new(),
         local: BTreeMap::new(),
         facts: vec![],
+        later: Changes::default(),
         diagnostics: vec![],
         statuses: BTreeMap::new(),
         proofs,
@@ -135,6 +136,13 @@ pub(crate) fn check(
     pass.collect(&parsed.root.children, None);
     pass.collect_state();
     pass.check_function_values(&parsed.root);
+    for node in &parsed.root.children {
+        if !matches!(node.kind, K::Function | K::Class | K::Trait) {
+            let found = pass.changed_later(node);
+            pass.later.names.extend(found.names);
+            pass.later.fields |= found.fields;
+        }
+    }
     pass.items(&parsed.root.children);
     pass.check_unclaimed_evidence();
     if let Some(error) = crate::proof::dispatch_override_error(
@@ -167,6 +175,13 @@ pub(crate) fn check(
     )
 }
 
+/// Names that some code assigns, and whether it changes a field, an item or an object.
+#[derive(Default)]
+struct Changes {
+    names: std::collections::BTreeSet<String>,
+    fields: bool,
+}
+
 struct Pass<'a> {
     parsed: &'a Parsed,
     source: &'a SourceFile,
@@ -177,6 +192,7 @@ struct Pass<'a> {
     local: BTreeMap<Key, Vec<Requirement>>,
     /// Conditions known to hold at the current point.
     facts: Vec<Term>,
+    later: Changes,
     diagnostics: Vec<Diagnostic>,
     statuses: BTreeMap<Span, Status>,
     proofs: &'a BTreeMap<Span, Requirement>,
@@ -477,11 +493,18 @@ impl Pass<'_> {
     fn items(&mut self, nodes: &[Node]) {
         for node in nodes {
             match node.kind {
-                K::Function | K::Constructor => self.function(node),
+                K::Function | K::Constructor => {
+                    // Code of the script does not run inside a function of the file.
+                    let script = std::mem::take(&mut self.later);
+                    self.function(node);
+                    self.later = script;
+                }
                 K::Class | K::Trait => {
                     for member in &node.children {
                         if matches!(member.kind, K::Function | K::Constructor) {
+                            let script = std::mem::take(&mut self.later);
                             self.function(member);
+                            self.later = script;
                         }
                     }
                 }
@@ -528,6 +551,10 @@ impl Pass<'_> {
                 self.facts.extend(conjuncts(term));
             }
         }
+        let later = self.changed_later(node);
+        let outer = std::mem::replace(&mut self.later, later);
+        self.later.names.extend(outer.names.iter().cloned());
+        self.later.fields |= outer.fields;
         if let Some(body) = function_body(node) {
             self.walk(body);
             if self.types.get(&body.span).copied() != Some(&Type::Never) {
@@ -541,6 +568,7 @@ impl Pass<'_> {
                 self.walk(expression);
             }
         }
+        self.later = outer;
         self.facts = saved;
         self.state = state;
         self.result_claim = result_claim;
@@ -730,7 +758,11 @@ impl Pass<'_> {
                 for child in node.children.iter().skip(1) {
                     self.walk(child);
                 }
-                if let Some(target) = node.children.first() {
+                if node.assigned_places().len() > 1 {
+                    for place in node.assigned_places() {
+                        self.forget(place);
+                    }
+                } else if let Some(target) = node.children.first() {
                     let value = node.children.last().map(|n| self.snapshot_value(n));
                     self.forget(target);
                     if let Some(value) = value {
@@ -760,6 +792,13 @@ impl Pass<'_> {
                     self.walk(child);
                 }
                 self.pipe(node);
+                self.forget_later_changes();
+                for part in node.descendants() {
+                    if self.checked.changes_receiver(part.span) {
+                        self.forget(part);
+                        self.forget_facts(has_field);
+                    }
+                }
                 // The pipe's implicit argument positions do not yet carry state summaries.
                 self.invalidate_state(None);
             }
@@ -784,13 +823,74 @@ impl Pass<'_> {
     fn forget(&mut self, target: &Node) {
         self.invalidate_state(Some(self.term(target)));
         match self.term(target) {
-            Term::Name(name) => self.facts.retain(|fact| !mentions(fact, &name)),
-            _ => self.facts.retain(|fact| !has_field(fact)),
+            Term::Name(name) => self.forget_facts(|fact| mentions(fact, &name)),
+            _ => self.forget_facts(has_field),
         }
+    }
+
+    /// A forgotten fact leaves a plain `true` in its place: the end of a block cuts the list back
+    /// to the length it had before the block.
+    fn forget_facts(&mut self, gone: impl Fn(&Term) -> bool) {
+        for fact in self.facts.iter_mut().filter(|fact| gone(fact)) {
+            *fact = Term::Bool(true);
+        }
+    }
+
+    /// What lambdas and local functions in this code change. Any call may run one of them.
+    fn changed_later(&self, body: &Node) -> Changes {
+        let mut changes = Changes::default();
+        let inner = body
+            .descendants()
+            .filter(|node| matches!(node.kind, K::Lambda | K::Function) && node.span != body.span);
+        for node in inner.flat_map(Node::descendants) {
+            let targets: Vec<&Node> = match node.kind {
+                K::Assignment => node.assigned_places().iter().collect(),
+                K::Call => {
+                    let receiver = node.children.first().filter(|c| c.kind == K::Member);
+                    receiver
+                        .and_then(|c| c.children.first())
+                        .into_iter()
+                        .chain(
+                            node.children
+                                .iter()
+                                .skip(1)
+                                .filter_map(|a| a.children.last()),
+                        )
+                        .filter(|value| self.checked.changes_receiver(value.span))
+                        .collect()
+                }
+                _ => continue,
+            };
+            for target in targets {
+                match self.term(target) {
+                    Term::Name(name) => {
+                        changes.names.insert(name);
+                        changes.fields |= node.kind == K::Call;
+                    }
+                    _ => changes.fields = true,
+                }
+            }
+        }
+        changes
+    }
+
+    /// Drops the facts that a lambda or a local function may change when a call runs it.
+    fn forget_later_changes(&mut self) {
+        let later = std::mem::take(&mut self.later);
+        if later.fields {
+            self.forget_facts(has_field);
+            self.invalidate_state(None);
+        }
+        for name in &later.names {
+            self.forget_facts(|fact| mentions(fact, name));
+            self.invalidate_state(Some(Term::Name(name.clone())));
+        }
+        self.later = later;
     }
 
     /// A call that changes its receiver or a mut argument may change fields.
     fn forget_mutation(&mut self, call: &Node) {
+        self.forget_later_changes();
         let receiver = call
             .children
             .first()
@@ -813,7 +913,7 @@ impl Pass<'_> {
             }
         }
         if changes_receiver || changes_argument {
-            self.facts.retain(|fact| !has_field(fact));
+            self.forget_facts(has_field);
             if let Some(receiver) = receiver.filter(|_| changes_receiver) {
                 self.invalidate_state(Some(self.term(receiver)));
             }
@@ -833,8 +933,8 @@ impl Pass<'_> {
         for child in node.descendants() {
             match child.kind {
                 K::Assignment => {
-                    if let Some(target) = child.children.first() {
-                        self.forget(target);
+                    for place in child.assigned_places() {
+                        self.forget(place);
                     }
                 }
                 K::Call => self.forget_mutation(child),

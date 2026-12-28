@@ -1,0 +1,58 @@
+// A `requires` check stays when the value changed after the condition that proved it.
+class Jar {
+    public var n : Int
+    public new(n : Int) { this.n = n }
+}
+
+function zero(mut b : Jar) : void { b.n = 0 }
+
+function part(n : Int) : Int or Error requires n > 0 = 10 % n
+
+function inside(b : Jar) : Int or Error requires b.n > 0 = 10 % b.n
+
+function byLambda() : Int or Error {
+    let mut n := 5
+    let clear := () => { n = 0 }
+    if n > 0 {
+        clear()
+        return part(n)
+    }
+    0
+}
+
+function byLocalFunction() : Int or Error {
+    let mut n := 5
+    function clear() : void { n = 0 }
+    if n > 0 {
+        clear()
+        return part(n)
+    }
+    0
+}
+
+function byPipe(mut b : Jar) : Int or Error {
+    if b.n > 0 {
+        b |> zero
+        return inside(b)
+    }
+    0
+}
+
+// `c > 0` holds inside the inner branch only.
+function innerBranch(c : Int) : Int or Error {
+    let mut n := 5
+    if n > 0 {
+        if c > 0 { n = 6 }
+        return part(c)
+    }
+    0
+}
+
+function show(result : Int or Error) : String =
+    match result { Error(e) => "refused", value => f"{value}" }
+
+print(show(byLambda()))
+print(show(byLocalFunction()))
+print(show(byPipe(Jar(5))))
+print(show(innerBranch(0)))
+print(show(innerBranch(3)))

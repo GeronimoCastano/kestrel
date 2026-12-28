@@ -4936,8 +4936,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let source = &self.compiler.project.modules[origin].parsed.source;
                 let assigned = body
                     .descendants()
-                    .filter(|n| n.kind == K::Assignment && n.children[0].kind == K::Name)
-                    .map(|n| source.slice(n.children[0].span).to_owned())
+                    .filter(|n| n.kind == K::Assignment)
+                    .flat_map(|n| n.assigned_places())
+                    .filter(|place| place.kind == K::Name)
+                    .map(|place| source.slice(place.span).to_owned())
                     .collect::<BTreeSet<_>>();
                 let mut names = vec![];
                 let mut fields = vec![];
@@ -8890,12 +8892,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                     return;
                 }
                 K::Assignment => {
-                    if let Some(root) = node
-                        .children
-                        .first()
-                        .and_then(|place| place_root_name(place, source))
-                    {
-                        assigned.insert(root.to_owned());
+                    for place in node.assigned_places() {
+                        if let Some(root) = place_root_name(place, source) {
+                            assigned.insert(root.to_owned());
+                        }
                     }
                 }
                 _ => {}
@@ -18373,14 +18373,14 @@ fn changed_names(
     source: &crate::source::SourceFile,
     names: &mut BTreeSet<String>,
 ) {
-    let place = if node.kind == K::Assignment {
-        node.children.first()
+    let places = if node.kind == K::Assignment {
+        node.assigned_places()
     } else if node.kind != K::Argument && checked.changes_receiver(node.span) {
-        Some(node)
+        std::slice::from_ref(node)
     } else {
-        None
+        &[]
     };
-    if let Some(place) = place {
+    for place in places {
         names.insert(changed_root(place, source).unwrap_or(UNKNOWN).to_owned());
     }
     if let Some(roots) = checked.mutation_roots.get(&node.span) {

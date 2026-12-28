@@ -672,8 +672,8 @@ class Counter {
 ```
 
   Primary constructor parameters become fields and use ordinary named and default arguments. Owned fields require `move` when ownership transfer is necessary. An initialized field declared with `:=` infers its type and is initialized for each instance, not shared between instances. Explicit constructors remain available.
-- `requires` states a condition the input must meet.
-- `invariant this.balance >= 0.0` in a class body states what holds between calls. The program checks it after the constructor and after each public method that can change the object, and stops when it fails. A record cannot change, so it takes no invariant (`E_INVARIANT_RECORD`).
+- `requires` states a condition the input must meet. A call skips the check when the compiler can prove the condition from an `if` or a constant. A method that implements a trait or overrides another method states its own conditions, and a call checks those of the method that runs.
+- `invariant this.balance >= 0.0` in a class body states what holds between calls. The program checks it after the constructor and after each public method that can change the object, and stops when it fails. A method that returns an Error is not checked. A record cannot change, so it takes no invariant (`E_INVARIANT_RECORD`).
 - Only the file that declares a `sealed trait` may implement it. Another file gets `E_SEALED_IMPLEMENTATION`.
 - `public`, `private`, `package`, and `static` set who can see a member. `static` also marks static methods and static final fields; see Static fields at the end.
 - A class can name traits in its body with `has`. A trait method may declare a signature or supply a default body. A class may omit a method with a default; replacing it requires `@override`. Distinct defaults for one signature require an explicit class method and otherwise report `E_TRAIT_CONFLICT`. Traits declare methods and associated types, not fields; a property requirement is a method such as `name()`.

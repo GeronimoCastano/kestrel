@@ -63,6 +63,11 @@ bumps the minor number.
 - The borrow rules know that `return`, `break` and `continue` leave. `if done { this.clear(); return }` is fine before a later
   use of `item`. So are `this.remove(item.id)` and `items.append(Item(first.n))`, because the call reads those values first,
   and `if let Some(card) := deck.draw() { … }` where `draw` changes the deck.
+- A `requires` check runs again after a change that the compiler overlooked: `if n > 0 { clear(); half(n) }` where the lambda
+  `clear` sets `n` to 0, `b |> zero` before `read(b)`, and a condition that held inside an inner `if` alone. The call skipped
+  its check and ran with a value that breaks the condition, also in 0.11.0.
+- `(n, m) = (0, 1)` counts as a change of `n` and of `m`. A proof of `n > 0` from before that line still passed as
+  evidence, also in 0.11.0, and so did a lambda that reads `n`, which now gives `E_BORROW_CONFLICT` as `n = 0` does.
 - `drop`, `chunks`, `partition` and `distinct` work on an `Array[Bytes]`.
 - A function of an `extend` block checks its bounds. `[P()].distinct()` on a class without `Equals` gives `E_TRAIT_BOUND`, as
   a call of `f[T : Equals]` does.

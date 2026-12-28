@@ -141,11 +141,12 @@ fn unread<T>(span: Span, message: impl Into<String>) -> Found<T> {
 /// The names that the statements inside `node` assign.
 fn assigned<'n>(node: &'n Node, text: &dyn Fn(&'n Node) -> &'n str, out: &mut BTreeSet<&'n str>) {
     if node.kind == K::Assignment {
-        let mut place = &node.children[0];
-        while matches!(place.kind, K::Member | K::Index | K::Group) {
-            place = &place.children[0];
+        for mut place in node.assigned_places() {
+            while matches!(place.kind, K::Member | K::Index | K::Group) {
+                place = &place.children[0];
+            }
+            out.insert(text(place));
         }
-        out.insert(text(place));
     }
     for child in &node.children {
         assigned(child, text, out);

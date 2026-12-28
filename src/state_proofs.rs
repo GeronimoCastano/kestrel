@@ -236,6 +236,7 @@ impl Pass<'_> {
     fn state_steps(&self, node: &Node, steps: &mut Vec<Step>) -> bool {
         match node.kind {
             K::Block => node.children.iter().all(|n| self.state_steps(n, steps)),
+            K::Assignment if node.assigned_places().len() > 1 => false,
             K::Assignment if node.children.len() == 2 => {
                 if !self.state_steps(&node.children[1], steps) {
                     return false;
@@ -533,8 +534,8 @@ impl Pass<'_> {
         self.state.epoch += 1;
         let place = target.map(|t| self.reference(self.location(&t)));
         if self.state_enabled {
-            self.facts.retain(|fact| {
-                place.as_ref().is_some_and(|p| !reads(fact, root(p))) && !has_field(fact)
+            self.forget_facts(|fact| {
+                has_field(fact) || place.as_ref().is_none_or(|p| reads(fact, root(p)))
             });
         }
         for witness in self

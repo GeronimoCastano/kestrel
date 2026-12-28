@@ -782,12 +782,10 @@ impl Pass<'_> {
                             .or_default()
                             .extend(changes);
                     }
-                    if let Some(root) = part
-                        .children
-                        .first()
-                        .and_then(|p| place_root_text(p, self.source))
-                    {
-                        changed.insert(root.to_owned());
+                    for place in part.assigned_places() {
+                        if let Some(root) = place_root_text(place, self.source) {
+                            changed.insert(root.to_owned());
+                        }
                     }
                 }
                 K::Call => {
@@ -2114,6 +2112,23 @@ impl Pass<'_> {
         }
         if target.kind != K::Member {
             self.eval(value_node, Ctx::Borrow);
+            // Each place of a tuple target takes a copyable item.
+            for part in node.assigned_places() {
+                if part.kind != K::Name {
+                    self.eval(&part.children[0], Ctx::Borrow);
+                }
+                let (owner, change) = match part.kind {
+                    K::Name => (part, "reassigned"),
+                    K::Index => {
+                        self.eval(&part.children[1], Ctx::Borrow);
+                        (&part.children[0], "changed")
+                    }
+                    _ => (part, "changed"),
+                };
+                if let Some(place) = self.place_of(owner) {
+                    self.event(&place, node.span, change);
+                }
+            }
             return;
         }
         let stored_callable = self.frame().constructor
