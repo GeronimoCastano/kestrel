@@ -9093,6 +9093,29 @@ fn probability_parameter_failures_stop_with_clear_messages() {
 }
 
 #[test]
+fn a_distribution_keeps_its_digits_at_its_edges() {
+    // The reference values come from SciPy.
+    prints(
+        r#"
+import std.numeric.prob.{Poisson, Rayleigh, Weibull, Triangular}
+import std.random.{Rng}
+function near(x : double, wanted : double) : Bool = (x / wanted - 1.0).abs() < 1.0e-9
+print(near(Poisson.create(lambda = 150.0).cdf(5), 4.6959578959561177e-57))
+print(near(Rayleigh.create(sigma = 2.0).cdf(0.000001), 1.249999999999922e-13))
+print(near(Weibull.create(k = 1.5, lambda = 2.0).cdf(0.000001), 3.5355339053077377e-10))
+let falling := Triangular.create(low = 0.0, mode = 0.0, high = 1.0)
+let rising := Triangular.create(low = 0.0, mode = 1.0, high = 1.0)
+print(near(falling.cdf(0.2), 0.36), near(rising.cdf(0.2), 0.04))
+let mut rng := Rng.seeded(7)
+let low := [falling.sample(rng) for i in 0..20000].sum() / 20000.0
+let high := [rising.sample(rng) for i in 0..20000].sum() / 20000.0
+print((low - 1.0 / 3.0).abs() < 0.01, (high - 2.0 / 3.0).abs() < 0.01)
+"#,
+        "true\ntrue\ntrue\ntrue true\ntrue true\n",
+    );
+}
+
+#[test]
 fn probability_densities_and_cdfs_match_reference_values() {
     prints(
         r#"
@@ -10871,5 +10894,24 @@ let kept := match inside(e) { Some(x) => inside(x), None => None }
 print(inside(e), kept, inside(Num(1)), e)
 "#,
         "Some(Named(name = a, inner = Num(3))) Some(Num(3)) None Neg(Named(name = a, inner = Num(3)))\n",
+    );
+}
+
+#[test]
+fn a_generic_call_with_a_type_that_keeps_growing_is_refused() {
+    for next in ["[x]", "(x, x)", "Some(x)"] {
+        let source = format!(
+            "function f[T : Copy](x : T, n : Int) : Int = if n == 0 {{ 0 }} else {{ 1 + f({next}, n - 1) }}\nprint(f(1, 3))"
+        );
+        let project = ProjectCheck {
+            modules: vec![check_source("growing.kes", source)],
+        };
+        assert!(project.is_ok(), "{}", project.render_diagnostics());
+        let errors = core::lower(&project).unwrap_err();
+        assert_eq!(errors[0].diagnostic.code, "E_NATIVE_TYPE", "{next}");
+    }
+    prints(
+        "function f[T : Copy](x : T, n : Int) : Int = if n == 0 { 0 } else { 1 + f(x, n - 1) }\nprint(f([[[[1]]]], 3))",
+        "3\n",
     );
 }

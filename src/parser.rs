@@ -718,6 +718,17 @@ impl<'a> Parser<'a> {
         {
             prefix.push(Node::leaf(K::Modifier, self.bump().span));
         }
+        if member && matches!(self.word(), "class" | "trait" | "enum" | "alias" | "const") {
+            let word = self.word().to_owned();
+            let hint = if word == "const" {
+                "Write `static final limit : Int = 10`, or put the constant outside the class."
+            } else {
+                "Put it outside the class, at the top level of the file."
+            };
+            let message =
+                format!("A class body holds members, and `{word}` declares its own name.");
+            self.err("E_MEMBER", message, hint);
+        }
         let mut node = match self.word() {
             "import" if !member => self.import()?,
             "function" => self.function(false)?,
@@ -856,10 +867,25 @@ impl<'a> Parser<'a> {
         let start = self.start();
         self.expect("[")?;
         self.soft();
-        let mut params = vec![];
+        let mut params: Vec<Node> = vec![];
         while !self.eof() && !self.at("]") {
             let start = self.start();
-            let mut children = vec![self.name()?];
+            let name = self.name()?;
+            let text = &self.text[name.span.range()];
+            if params
+                .iter()
+                .any(|p| &self.text[p.children[0].span.range()] == text)
+            {
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        "E_DUPLICATE_NAME",
+                        format!("Type parameter `{text}` is repeated."),
+                        name.span,
+                    )
+                    .with_hint("Give each type parameter a different name."),
+                );
+            }
+            let mut children = vec![name];
             if self.eat(":") {
                 loop {
                     self.soft();
@@ -1269,7 +1295,15 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        if self.eat("extends") {
+        if self.at("extends") {
+            if kind == K::Trait {
+                self.err(
+                    "E_TRAIT_EXTENDS",
+                    "A trait names another trait with `has`, inside its braces.",
+                    "Write `trait Pet { has Animal`, and one `has` for each trait.",
+                );
+            }
+            self.bump();
             children.push(self.ty_atom()?);
         }
         let checkpoint = self.pos;

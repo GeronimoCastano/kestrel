@@ -712,6 +712,10 @@ struct Pending {
     mono: Mono,
 }
 
+/// The most names that the types of one call may have together. Types that people write
+/// have a few; a function that calls itself with a longer type passes any limit.
+const LARGEST_TYPES: usize = 400;
+
 #[derive(Clone, Default)]
 struct Mono {
     names: BTreeMap<String, Type>,
@@ -17602,6 +17606,19 @@ impl<'a, 'b> Builder<'a, 'b> {
         let index = if let Some(index) = self.compiler.instances.get(&key) {
             *index
         } else {
+            // `f([x])` inside `f` needs another copy of `f` for each longer type.
+            let mut size = 0;
+            for ty in mono.names.values().chain(mono.variables.values()) {
+                ty.visit(&mut |_| size += 1);
+            }
+            if size > LARGEST_TYPES {
+                return self.refuse(
+                    node,
+                    "E_NATIVE_TYPE",
+                    "This call needs a copy of its function for a type that keeps growing.",
+                    "A generic function that calls itself passes on its own types, as in `f(x)` and not `f([x])`.",
+                );
+            }
             let index = self.compiler.functions.len();
             self.compiler.instances.insert(key, index);
             self.compiler.functions.push(None);

@@ -14,6 +14,38 @@ bumps the minor number.
   `try { intro a }` did nothing. `repeat { ... }` stops before the round that fails; that round was an error.
 - A tactic with a missing bracket, as in `simp [h }`, is an error, and so is a word in `try` that is no tactic. The proof
   passed when it did not need that line.
+- A constant that depends on itself, as in `const A : Int = B + 1` beside `const B : Int = A + 1`, is `E_CONST_CYCLE`. The
+  check passed, and then the compiler crashed or built a program that never ended.
+- A constant, class, enum, trait or alias inside a class is `E_MEMBER`. The compiler skipped it, with any mistake in it, and
+  nothing could name it. `trait B extends A` is `E_TRAIT_EXTENDS`; the form was ignored, and `trait B { has A` is the one that works.
+- A generic function that calls itself with a longer type each time, as in `f([x], n - 1)`, is `E_NATIVE_TYPE`. The compiler
+  never came to an end.
+- A header that names a type parameter twice, as in `f[T, T]`, is `E_DUPLICATE_NAME`.
+- An enum case with a type that does not exist, as in `Circle(Dubble)`, is `E_UNKNOWN_TYPE`, as it was for a record or a class.
+- The length of an enum is a `Nat`. `enum Vec[T](n : Int)` and `(n : Missing)` passed the check; they are `E_INDEX_TYPE`.
+- KesNet had wrong gradients, some of them since 0.1. `exp` gave $x e^x$. `expm1`, `log1p`, `rsqrt`, `sin`, `cos`, `tan`, `asin`,
+  `acos`, `atan`, `sinh`, `cosh`, max pooling, the weights of a layer norm and a computed bias were wrong or got no gradient.
+  Tests now compare the gradients with finite differences. Train a model again if it used one of these.
+- `gelu` uses the formula of PyTorch. It was off by up to 3 percent. A `TransformerEncoderLayer` has a ReLU between its two
+  linear layers; without one they acted as a single layer.
+- `Adam` with `weightDecay` applied the decay twice. All seven optimizers now match NumPy versions of their formulas.
+- Batch norm in `eval()` mode uses its running statistics. It used those of the batch.
+- `backward()` a second time on one graph stops and names `retainGraph`, and so does a value that changed in place after the
+  calculation used it. Both gave wrong gradients. `backward(true)` twice counted the inner gradients twice.
+- `2.0 / x` and `3.0 - x` on a Variable had their sides swapped, `Variable.randLike` gave zeros, and `dot`, `log2` and `log10` did
+  not build. A graph of 200,000 steps no longer fills the stack.
+- `kestrel check` knows the type of each argument of a Variable function, so `Variable.zeros((2, "a"))` is `E_TYPE`. Clang
+  refused such calls.
+- `rolling(n).sum()` and `.mean()` in `std.kesdas` forget a value once it leaves the window. After `1e16` the sum of 0.1 and 0.2
+  was -1.7, and an infinity made each later row NaN.
+- `ewm(alpha, adjust = false)` gives the right values after a missing row. `str().zfill(4)` writes `-005`; it wrote `00-5`.
+- `str().swapcase()` changes the letters; it changed nothing. `str().slice(-3, -1)` counts from the end as Python does, and
+  stopped the program before. `get(-1)` gives the last character, `center` pads as `String.center` does, and `splitPart` gives
+  a missing value for a text without that part.
+- Expanding windows, `ewm`, `interpolate` and rolling `min`, `max`, `median` and `quantile` are fast on long columns.
+  `expanding().median()` on 40,000 rows took 51 seconds and takes 0.4.
+- `Triangular` with its mode at one end has the right `cdf` and samples; both were uniform. `Poisson` and other
+  distributions keep their digits where `cdf` is close to 0.
 - `rfl` proves an equation that a name stands for, such as `same(x, x)` with `function same(a b : Int) : Prop = a = b`.
 - New operator `≫`, or `\bind`, for steps that each return an Option, a List or a type of your own: `Some(12) ≫ half ≫ half`.
   `m ≫ f` calls `m.flatMap(f)`, so your type needs that method and nothing else. In `a => half(a) ≫ b => Some(a + b)` a

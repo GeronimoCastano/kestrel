@@ -966,9 +966,62 @@ pub(crate) fn check_in(
     // branch cannot rot on the platform nobody builds.
     let inactive = check_inactive_items(parsed, module, &checked.environment, kernel_ready);
     checked.diagnostics.extend(inactive);
+    let cycles = constant_cycles(parsed, &checked);
+    checked.diagnostics.extend(cycles);
     let refused = !checked.environment.refused.is_empty();
     tidy_diagnostics(&mut checked.diagnostics, &parsed.source, refused);
     checked
+}
+
+/// Each constant whose value needs that value first, through the constants it reads and
+/// the functions it calls. Each use of a constant works its value out, so such a program
+/// never ends. Files that import each other declare no constants, so one file is enough.
+fn constant_cycles(parsed: &Parsed, checked: &Checked) -> Vec<Diagnostic> {
+    let constants = parsed.root.children.iter().filter(|n| n.kind == K::Const);
+    let here = |id: &DeclarationId| (id.file == parsed.source.name).then_some(id.span);
+    let needs = |span: Span| {
+        let inside = Span::new(span.start, span.start)..Span::new(span.end, span.end);
+        let read = checked.references.range(inside.clone());
+        let read = read.filter_map(|(_, reference)| match reference {
+            Reference::Constant(id) => here(id),
+            _ => None,
+        });
+        let called = checked.resolved_calls.range(inside);
+        let called = called.filter_map(|(_, call)| match &call.target {
+            Callable::Declaration { id, .. } => here(id),
+            _ => None,
+        });
+        read.chain(called).collect::<Vec<_>>()
+    };
+    let mut found = vec![];
+    let mut told = BTreeSet::new();
+    for constant in constants {
+        if told.contains(&constant.span) {
+            continue;
+        }
+        let mut seen = BTreeSet::new();
+        let mut next = needs(constant.span);
+        while let Some(span) = next.pop() {
+            if seen.insert(span) {
+                next.extend(needs(span));
+            }
+        }
+        if seen.contains(&constant.span) {
+            told.extend(seen);
+            let name = binding_name(constant, &parsed.source);
+            found.push(
+                Diagnostic::new(
+                    "E_CONST_CYCLE",
+                    format!("The value of `{name}` depends on itself."),
+                    constant.span,
+                )
+                .with_hint(
+                    "Write one of the values out, or use a function that takes what it needs.",
+                ),
+            );
+        }
+    }
+    found
 }
 
 /// Wraps a finished checker into the result type the later passes read.
@@ -5844,7 +5897,7 @@ impl<'a> Checker<'a> {
             if let Type::Parameter(parameter) = part
                 && !definition.parameters.contains(parameter)
             {
-                self.undeclared_parameter(node, annotation, &name, parameter);
+                self.undeclared_parameter(node, annotation, &format!("Field `{name}`"), parameter);
             }
             None
         });
@@ -6178,7 +6231,12 @@ impl<'a> Checker<'a> {
                             if let Type::Parameter(parameter) = part
                                 && !definition.parameters.contains(parameter)
                             {
-                                self.undeclared_parameter(member, written, &name, parameter);
+                                self.undeclared_parameter(
+                                    member,
+                                    written,
+                                    &format!("Field `{name}`"),
+                                    parameter,
+                                );
                             }
                             None
                         });
@@ -6398,6 +6456,19 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                K::ParameterList if node.kind == K::Enum => {
+                    for length in &member.children {
+                        let written = length.children.iter().find(|n| is_type(n.kind));
+                        if written.is_none_or(|ty| self.text(ty) != "Nat") {
+                            self.error(
+                                written.unwrap_or(length),
+                                "E_INDEX_TYPE",
+                                "The length of an enum is a Nat.",
+                                "Write it as in `enum Vec[T](n : Nat)`.",
+                            );
+                        }
+                    }
+                }
                 K::Variant => {
                     let name = self.named_child(member);
                     self.naming(member, &name, "PascalCase");
@@ -6439,6 +6510,27 @@ impl<'a> Checker<'a> {
                                 fields.pop();
                                 field_names.pop();
                             }
+                        }
+                    }
+                    let written = member.children.iter().filter(|n| n.kind != K::Name);
+                    let used = fields.iter().chain([&result]).cloned().collect::<Vec<_>>();
+                    let mut missing = BTreeSet::new();
+                    for ty in &used {
+                        ty.visit(&mut |part| {
+                            if let Type::Parameter(parameter) = part
+                                && !definition.parameters.contains(parameter)
+                            {
+                                missing.insert(parameter.clone());
+                            }
+                        });
+                    }
+                    if let Some(first) = written.clone().next() {
+                        for parameter in missing {
+                            let holds =
+                                |n: &&Node| n.descendants().any(|d| self.text(d) == parameter);
+                            let place = written.clone().find(holds).unwrap_or(first);
+                            let user = format!("Case `{name}`");
+                            self.undeclared_parameter(member, place, &user, &parameter);
                         }
                     }
                     // A case names every payload or none of them, never a mix.
@@ -10811,9 +10903,9 @@ impl Checker<'_> {
         Some((hint, fixes.collect()))
     }
 
-    /// A field's type names a parameter that the header lacks. A longer name such as `DateTime`
+    /// The type of a field or of an enum case names a parameter that the header lacks. A longer name such as `DateTime`
     /// means a type that is missing.
-    fn undeclared_parameter(&mut self, field: &Node, written: &Node, name: &str, parameter: &str) {
+    fn undeclared_parameter(&mut self, field: &Node, written: &Node, user: &str, parameter: &str) {
         let source = self.source;
         let place = written
             .descendants()
@@ -10823,8 +10915,8 @@ impl Checker<'_> {
             _ => self.error(
                 field,
                 "E_UNBOUND_TYPE_PARAMETER",
-                format!("Field `{name}` uses undeclared type parameter `{parameter}`."),
-                "Declare the parameter in the class header.",
+                format!("{user} uses undeclared type parameter `{parameter}`."),
+                "Declare the parameter in the header, after the name of the type.",
             ),
         }
     }

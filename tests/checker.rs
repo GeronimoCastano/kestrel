@@ -3989,3 +3989,108 @@ fn a_file_with_many_classes_checks_in_time_that_grows_with_its_size() {
     // A debug build takes about ten times as long as a release build.
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
+
+#[test]
+fn a_constant_does_not_need_its_own_value() {
+    for source in [
+        "const A : Int = A + 1",
+        "const A : Int = B + 1\nconst B : Int = A + 1",
+        "const A : List[Int] = [B.length()]\nconst B : List[Int] = [A.length()]",
+        "const A : Int = f()\nfunction f() : Int = g()\nfunction g() : Int = A",
+        "const A : Int = S().n()\nclass S {\n    public new() {}\n    public function n() : Int = A\n}",
+        "const F : Int -> Int = n => if n == 0 { 1 } else { n * F(n - 1) }",
+        // Another constant reads the cycle and is not part of it.
+        "const C : Int = A\nconst A : Int = B\nconst B : Int = A",
+    ] {
+        let result = checked(source);
+        let found = result.diagnostics.iter().map(|d| d.code);
+        assert_eq!(found.collect::<Vec<_>>(), ["E_CONST_CYCLE"], "{source}");
+    }
+    let fine = "const A : Int = B\nconst B : Int = f(2)\nfunction f(n : Int) : Int = n + C\nconst C : Int = 3\nfunction g() : Int = A";
+    good(fine);
+}
+
+#[test]
+fn a_class_body_holds_no_declaration_that_nothing_can_reach() {
+    for inner in [
+        "const Z : Int = \"text\"",
+        "public class I { public new() {} }",
+        "enum I { X }",
+        "alias I = Int",
+        "trait I { function f() : Int }",
+    ] {
+        for outer in ["class A", "trait A"] {
+            let source = format!("{outer} {{\n    {inner}\n}}");
+            refuses(&source, "E_MEMBER");
+        }
+    }
+    good("class A {\n    public static final z : Int = 1\n}\nlet z := A.z");
+}
+
+#[test]
+fn a_trait_names_another_trait_with_has_and_not_extends() {
+    let source = "trait A { function a() : Int }\ntrait B extends A { function b() : Int }";
+    refuses(source, "E_TRAIT_EXTENDS");
+}
+
+#[test]
+fn an_enum_case_holds_types_that_exist() {
+    for case in [
+        "Circle(Dubble)",
+        "Circle(r : List[Dubble])",
+        "Circle(double, () -> Dubble)",
+    ] {
+        let result = checked(&format!("enum Shape {{ {case}, Dot }}"));
+        let codes = result.diagnostics.iter().map(|d| d.code);
+        assert_eq!(codes.collect::<Vec<_>>(), ["E_UNKNOWN_TYPE"], "{case}");
+    }
+    refuses(
+        "enum Tree[T] { Leaf, Node(T, U) }",
+        "E_UNBOUND_TYPE_PARAMETER",
+    );
+    good("enum Tree[T] { Leaf, Node(rest : Tree[T], value : T) }");
+}
+
+#[test]
+fn the_length_of_an_enum_is_a_nat() {
+    let vec = |length: &str| {
+        format!("enum Vec[T]({length}) {{ Nil : Vec[T](0), Cons(T, Vec[T](n)) : Vec[T](n + 1) }}")
+    };
+    good(&vec("n : Nat"));
+    for length in ["n : Int", "n : Missing", "n : String", "n"] {
+        refuses(&vec(length), "E_INDEX_TYPE");
+    }
+}
+
+#[test]
+fn a_header_names_each_type_parameter_once() {
+    for header in [
+        "function f[T, T](a : T) : T = a",
+        "class C[T, U, T] { public new() {} }",
+        "record R[T, T](x : T)",
+        "enum E[T, T] { X(T) }",
+        "trait A[T, T] { function f(a : T) : Int }",
+        "theorem t[T, T](a : T) : a = a by { rfl }",
+    ] {
+        refuses(header, "E_DUPLICATE_NAME");
+    }
+}
+
+#[test]
+fn a_variable_function_checks_the_type_of_each_argument() {
+    let start = "let x := Variable.ones((2, 2))\n";
+    for call in [
+        "Variable.zeros((2, \"a\"))",
+        "Variable.zeros([2, 2])",
+        "Variable.eye(2.0)",
+        "Variable.arange(\"a\", 3)",
+        "Variable.fromArray([\"a\"].toArray())",
+        "x.reshape(\"a\")",
+        "x.softmax(1.0)",
+        "x.dot(\"a\")",
+        "x.clamp(\"a\", 1.0)",
+    ] {
+        refuses(&format!("{start}let y := {call}"), "E_TYPE");
+    }
+    good("let x := Variable.arange(0, 3)\nlet y := Variable.arange(0.5, 3.0)\nlet z := x.add(2.0)");
+}

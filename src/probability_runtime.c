@@ -165,11 +165,13 @@ static void k_prob_validate(int kind, double a, double b, double c, KLocation lo
     if (!valid) k_trap(loc, message);
 }
 
-// Regularized lower incomplete gamma P(a, x), series or continued fraction.
-static double k_prob_gamma_p(double a, double x) {
+// Regularized incomplete gamma, series or continued fraction: P(a, x), or its
+// complement Q(a, x) when `upper` is set. Each side is computed without
+// subtracting from 1 where it is small, so a tail keeps its digits.
+static double k_prob_gamma(double a, double x, bool upper) {
     if (!(a > 0.0) || isnan(x)) return NAN;
-    if (x <= 0.0) return 0.0;
-    if (isinf(x)) return 1.0;
+    if (x <= 0.0) return upper ? 1.0 : 0.0;
+    if (isinf(x)) return upper ? 0.0 : 1.0;
     double factor = exp(a * log(x) - x - lgamma(a));
     if (x < a + 1.0) {
         double term = 1.0 / a, sum = term, ap = a;
@@ -179,7 +181,8 @@ static double k_prob_gamma_p(double a, double x) {
             sum += term;
             if (fabs(term) < fabs(sum) * 1e-15) break;
         }
-        return sum * factor;
+        double p = fmin(1.0, sum * factor);
+        return upper ? 1.0 - p : p;
     }
     double b = x + 1.0 - a, c = 1.0 / DBL_MIN, d = 1.0 / b, h = d;
     for (int i = 1; i < 2000; ++i) {
@@ -197,7 +200,7 @@ static double k_prob_gamma_p(double a, double x) {
     double q = factor * h;
     if (!(q >= 0.0)) q = 0.0;
     if (q > 1.0) q = 1.0;
-    return 1.0 - q;
+    return upper ? q : 1.0 - q;
 }
 
 static double k_prob_beta_cf(double a, double b, double x) {
@@ -414,13 +417,13 @@ static double k_prob_cdf(int kind, double a, double b, double c, double x, KLoca
                 : (x * 0.5 - a * 0.5) / (b * 0.5 - a * 0.5);
         }
         case K_DIST_EXPONENTIAL:
-            return x <= 0.0 ? 0.0 : 1.0 - exp(-a * x);
+            return x <= 0.0 ? 0.0 : -expm1(-a * x);
         case K_DIST_GAMMA:
-            return k_prob_gamma_p(a, b * x);
+            return k_prob_gamma(a, b * x, false);
         case K_DIST_BETA:
             return k_prob_beta_i(a, b, x);
         case K_DIST_CHI_SQUARED:
-            return k_prob_gamma_p(a / 2.0, x / 2.0);
+            return k_prob_gamma(a / 2.0, x / 2.0, false);
         case K_DIST_STUDENT_T: {
             double value = a / (a + x * x);
             double tail = 0.5 * k_prob_beta_i(a / 2.0, 0.5, value);
@@ -433,22 +436,20 @@ static double k_prob_cdf(int kind, double a, double b, double c, double x, KLoca
         case K_DIST_LOGISTIC:
             return 1.0 / (1.0 + exp(-(x - a) / b));
         case K_DIST_WEIBULL:
-            return x <= 0.0 ? 0.0 : 1.0 - exp(-pow(x / b, a));
+            return x <= 0.0 ? 0.0 : -expm1(-pow(x / b, a));
         case K_DIST_LOGNORMAL:
             return x <= 0.0 ? 0.0 : 0.5 * erfc(-(log(x) - a) / (b * 1.4142135623730950488));
         case K_DIST_PARETO:
-            return x <= a ? 0.0 : 1.0 - pow(a / x, b);
+            return x <= a ? 0.0 : -expm1(b * log(a / x));
         case K_DIST_GUMBEL: {
             double z = (x - a) / b;
             return exp(-exp(-z));
         }
         case K_DIST_RAYLEIGH:
-            return x <= 0.0 ? 0.0 : 1.0 - exp(-x * x / (2.0 * a * a));
+            return x <= 0.0 ? 0.0 : -expm1(-x * x / (2.0 * a * a));
         case K_DIST_TRIANGULAR:
             if (x <= a) return 0.0;
             if (x >= c) return 1.0;
-            if (b == a) return (x - a) / (c - a);
-            if (b == c) return (x - a) / (c - a);
             if (x < b) return (x - a) * (x - a) / ((c - a) * (b - a));
             return 1.0 - (c - x) * (c - x) / ((c - a) * (c - b));
         case K_DIST_BERNOULLI:
@@ -464,11 +465,11 @@ static double k_prob_cdf(int kind, double a, double b, double c, double x, KLoca
         }
         case K_DIST_POISSON:
             if (x < 0.0) return 0.0;
-            return 1.0 - k_prob_gamma_p(floor(x) + 1.0, a);
+            return k_prob_gamma(floor(x) + 1.0, a, true);
         case K_DIST_GEOMETRIC:
             if (x < 1.0) return 0.0;
             if (a == 1.0) return 1.0;
-            return 1.0 - pow(1.0 - a, floor(x));
+            return -expm1(floor(x) * log1p(-a));
         case K_DIST_NEGATIVE_BINOMIAL: {
             if (x < 0.0) return 0.0;
             return k_prob_beta_i(a, floor(x) + 1.0, b);
@@ -558,8 +559,6 @@ static double k_prob_sample(int kind, double a, double b, double c, int64_t *raw
         case K_DIST_TRIANGULAR: {
             u = k_rng_unit(state);
             double split = (b - a) / (c - a);
-            if (b == a) return a + u * (c - a);
-            if (b == c) return a + u * (c - a);
             if (u < split) return a + sqrt(u * (c - a) * (b - a));
             return c - sqrt((1.0 - u) * (c - a) * (c - b));
         }

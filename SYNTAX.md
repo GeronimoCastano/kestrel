@@ -333,7 +333,7 @@ const LIMIT : Int = 10
 - `let name : Type =` creates a name with a written type.
 - A plain `=` only changes a value declared with `let mut`.
 - The basic types are `Int`, `double`, `Bool`, `String`, and `void`.
-- A constant writes its type (`const LIMIT : Int = 10`) or infers it with `:=` (`const LIMIT := 10`). It has an immutable type and reads only stable values: immutable bindings, other constants, literals and pure calls. Reaching a mutable container or a mutable binding reports E_CONST_TYPE or E_CONST_DEPENDENCY.
+- A constant writes its type (`const LIMIT : Int = 10`) or infers it with `:=` (`const LIMIT := 10`). It has an immutable type and reads only stable values: immutable bindings, other constants, literals and pure calls. Reaching a mutable container or a mutable binding reports E_CONST_TYPE or E_CONST_DEPENDENCY. A constant whose value needs itself, also through another constant or a function, reports E_CONST_CYCLE.
 
 ## Functions
 
