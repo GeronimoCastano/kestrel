@@ -1653,6 +1653,7 @@ fn a_part_of_a_value_can_be_kept_anywhere() {
         "branch_views",
         "recursive_items",
         "trait_boxes",
+        "this_views",
     ] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"))
             .arg("run")
@@ -1708,4 +1709,178 @@ fn a_kept_object_has_exactly_its_class() {
         refuses(&format!("{classes}{body}\n"), "E_CALL_ARGUMENTS");
     }
     good(&format!("{classes}print(look(Big(4)))\n"));
+}
+
+const SHELF: &str = "class Item {\npublic var n : Int\npublic new(n : Int) { this.n = n }\n}\nclass Shelf {\npublic var items : Array[Item]\npublic var other : Array[Item]\npublic var one : Option[Item]\npublic new() { this.items = Array.empty(); this.other = Array.empty(); this.one = None }\npublic function first() : Item = this.items[0]\nmut function clear() : void { this.items = Array.empty() }\nmut function pick(n : Int) : void { this.items = Array.empty() }\nmut function put(item : Item) : void { this.items = Array.empty() }\npublic mut function work(c : Bool) : Int {\n";
+
+/// A method that reads a part of `this`, changes the object and reads the part again.
+fn shelf(body: &str) -> String {
+    format!("{SHELF}{body}\n}}\n}}\n")
+}
+
+#[test]
+fn a_method_cannot_change_what_a_view_of_this_still_reads() {
+    for body in [
+        "let o := this.items[0]\nthis.items = Array.empty()\nreturn o.n",
+        "let o := this.items[0]\nthis.clear()\nreturn o.n",
+        "let o := this.items[0]\nthis.items.append(Item(1))\nreturn o.n",
+        "let o := this.first()\nthis.clear()\nreturn o.n",
+        "let me := this\nlet o := me.items[0]\nthis.items = Array.empty()\nreturn o.n",
+        "match this.one { Some(o) => { this.one = None; return o.n }, None => { return 0 } }",
+        "if let Some(o) := this.one { this.one = None; return o.n }\nreturn 0",
+        "for (o in this.items) { this.items = Array.empty() }\nreturn 0",
+        "for (o in this.items) { this.clear(); if c { continue }; return 1 }\nreturn 0",
+        "let o := this.items[0]\nthis.put(o)\nreturn 0",
+        "let h := () => { let o := this.items[0]; this.items = Array.empty(); o.n }\nreturn h()",
+        "let o := this.items[0]\nlet h := () => { this.items = Array.empty() }\nh()\nreturn o.n",
+        "let o := this.items[0]\nif c { this.clear() }\nreturn o.n",
+        "let o := this.items[0]\nfor (i in 0..2) { if c { this.clear(); break } }\nreturn o.n",
+        "let o := this.items[0]\nlet mut n := 0\nfor (i in 0..2) { if c { this.clear(); continue }; n += o.n }\nreturn n",
+        "let o := this.items[0]\nif c { this.clear(); if o.n > 5 { return 1 } }\nreturn o.n",
+    ] {
+        refuses(&shelf(body), "E_BORROW_CONFLICT");
+    }
+    // The same rule for a variable that a function value captures.
+    refuses(
+        &format!(
+            "{SHELF}return 0\n}}\n}}\nlet s := Shelf()\nlet h := () => {{ let o := s.items[0]; s.items = Array.empty(); o.n }}\nprint(h())"
+        ),
+        "E_BORROW_CONFLICT",
+    );
+}
+
+#[test]
+fn a_method_can_change_this_once_its_views_are_done() {
+    for body in [
+        "let n := this.items[0].n\nthis.clear()\nreturn n",
+        "let o := this.items[0]\nlet n := o.n\nthis.clear()\nreturn n",
+        "let o := this.items[0]\nthis.other = Array.empty()\nreturn o.n",
+        "let o := this.first()\nthis.other.append(Item(1))\nreturn o.n",
+        "let o := this.items[0]\nthis.pick(o.n)\nreturn 0",
+        "let o := this.items[0]\nif c { this.clear(); return 1 }\nreturn o.n",
+        "for (o in this.items) { if o.n == 1 { this.clear(); return 1 } }\nreturn 0",
+        "for (o in this.items) { if o.n == 1 { this.clear(); break } }\nreturn 0",
+        "let mut n := 0\nfor (i in 0..2) { let o := this.items[i]; if c { this.clear(); continue }; n += o.n }\nreturn n",
+        "for (o in this.items) { this.other.append(Item(o.n)) }\nreturn 0",
+        "let o := this.items[0]\nthis.items.append(Item(o.n + 1))\nreturn 0",
+    ] {
+        good(&shelf(body));
+    }
+}
+
+#[test]
+fn an_extend_method_can_change_or_take_its_receiver() {
+    let extended = |body: &str| {
+        format!(
+            "class Item {{\npublic var n : Int\npublic new(n : Int) {{ this.n = n }}\n}}\nextend Item {{\npublic function eat(move x : Item) : Int = x.n\npublic function same(x : Item) : Item = x\npublic function twin(x : Item) : Item = Item(x.n)\npublic function other(x : Item, y : Item) : Item = y\npublic function bump(mut x : Item) : void {{ x.n += 1 }}\n}}\nextend Array {{\npublic function shorten[T](mut xs : Array[T]) : void {{ let _ := xs.pop() }}\n}}\nlet mut items : Array[Item] := Array.empty()\nitems.append(Item(1))\nlet mut i := Item(4)\n{body}"
+        )
+    };
+    for body in [
+        "let o := items[0]\nitems.shorten()\nprint(o.n)",
+        "for (o in items) { items.shorten() }",
+        "let o := i.same()\ni = Item(5)\nprint(o.n)",
+        "let j := Item(6)\nlet o := j.other(i)\ni = Item(5)\nprint(o.n)",
+    ] {
+        refuses(&extended(body), "E_BORROW_CONFLICT");
+    }
+    refuses(&extended("print(i.eat())\nprint(i.n)"), "E_USE_AFTER_MOVE");
+    refuses(
+        &extended("for (k in 0..2) { print(i.eat()) }"),
+        "E_USE_AFTER_MOVE",
+    );
+    refuses(
+        &extended("function f(x : Item) : Int = x.eat()"),
+        "E_MOVE_BORROWED",
+    );
+    refuses(&extended("print(items[0].eat())"), "E_MOVE_BORROWED");
+    refuses(
+        &extended("function f() : Item { let x := Item(1); return x.same() }"),
+        "E_BORROW_ESCAPE",
+    );
+    refuses(
+        &extended("scope { spawn items.shorten(); spawn items.shorten() }"),
+        "E_TASK_CONFLICT",
+    );
+    for body in [
+        "print(i.eat())\ni = Item(5)\nprint(i.n)",
+        "let o := i.twin()\ni = Item(5)\nprint(o.n)",
+        "let j := Item(6)\nlet o := i.other(j)\ni = Item(5)\nprint(o.n)",
+        "let n := items[0].n\nitems.shorten()\nprint(n)",
+        "i.bump()\nprint(i.n)",
+        "print(Item(3).eat())",
+    ] {
+        good(&extended(body));
+    }
+}
+
+#[test]
+fn the_librarys_array_methods_count_as_changes() {
+    for change in [
+        "items.clear()",
+        "let _ := items.remove(0)",
+        "items.insert(0, Item(2))",
+        "items.reverse()",
+        "items.swap(0, 0)",
+        "items.sort(key = x => x.n)",
+    ] {
+        let source = format!(
+            "class Item {{\npublic var n : Int\npublic new(n : Int) {{ this.n = n }}\n}}\nlet items : Array[Item] = Array.empty()\nitems.append(Item(1))\nlet o := items[0]\n{change}\nprint(o.n)\n"
+        );
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .args(["check", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), source.as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        let shown =
+            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        assert!(shown.contains("E_BORROW_CONFLICT"), "{change}: {shown}");
+    }
+}
+
+#[test]
+fn a_lazy_sequence_borrows_the_array_it_reads() {
+    let array = |body: &str| {
+        format!(
+            "class Item {{\npublic var n : Int\npublic new(n : Int) {{ this.n = n }}\n}}\nlet mut items : Array[Item] := Array.empty()\nitems.append(Item(1))\n{body}"
+        )
+    };
+    for body in [
+        "let r := items.map(z => z.n)\nitems.append(Item(2))\nprint(r.toList())",
+        "let r := items.map(z => z.n)\nitems = Array.empty()\nprint(r.toList())",
+        "let r := items.map(z => z.n)\nlet other := items\nprint(r.toList())",
+        "let r := items.map(z => z.n).filter(n => n > 0)\nlet _ := items.pop()\nprint(r.toList())",
+        "for (z in items.filter(q => q.n > 0)) { let _ := items.pop() }",
+        "print([{ let _ := items.pop(); z.n } for z in items])",
+    ] {
+        refuses(&array(body), "E_BORROW_CONFLICT");
+    }
+    for body in [
+        "let r := items.map(z => z.n).toList()\nitems.append(Item(2))\nprint(r)",
+        "for (n in items.map(z => z.n).toList()) { items.append(Item(n)) }",
+        "for (n in items.map(z => z.n)) { let _ := items.pop(); break }",
+        "let mut xs := [1, 2]\nlet r := xs.map(n => n + 1)\nxs = []\nprint(r.toList())",
+    ] {
+        good(&array(body));
+    }
+}
+
+#[test]
+fn a_change_that_makes_a_value_comes_before_its_names() {
+    let deck = |body: &str| {
+        format!(
+            "class Item {{\npublic var n : Int\npublic new(n : Int) {{ this.n = n }}\n}}\nclass Deck {{\npublic var items : Array[Item]\npublic new() {{ this.items = Array.empty() }}\npublic mut function draw() : Option[&Item] {{ this.items.append(Item(1)); return this.items.get(0) }}\n}}\nlet deck := Deck()\n{body}"
+        )
+    };
+    good(&deck("if let Some(card) := deck.draw() { print(card.n) }"));
+    good(&deck(
+        "match deck.draw() { Some(card) => print(card.n), None => {} }",
+    ));
+    refuses(
+        &deck("if let Some(card) := deck.draw() { let _ := deck.draw(); print(card.n) }"),
+        "E_BORROW_CONFLICT",
+    );
 }

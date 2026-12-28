@@ -789,8 +789,8 @@ private class Parser {
     }
 
     public mut function parseAggregate() : SelectItem or Error {
-        let word := this.peek()
-        let stat := aggregateCode(word.text.toUpper())
+        let at := this.peek().at
+        let stat := aggregateCode(this.peek().text.toUpper())
         this.at += 1
         this.expectPunct("(")?
         let inner := this.peek()
@@ -804,7 +804,7 @@ private class Parser {
             this.at += 1
             this.expectPunct(")")?
             let named := this.readAlias()?
-            return SelectItem(ITEM_AGG, "", stat, named, word.at)
+            return SelectItem(ITEM_AGG, "", stat, named, at)
         }
         if inner.kind == TOK_PUNCT && inner.text == "(" {
             return SqlError.Unsupported(
@@ -815,7 +815,7 @@ private class Parser {
         let column := this.parseName("a column name inside the aggregate")?
         this.expectPunct(")")?
         let named := this.readAlias()?
-        return SelectItem(ITEM_AGG, column.text, stat, named, word.at)
+        return SelectItem(ITEM_AGG, column.text, stat, named, at)
     }
 
     public mut function parseGroupKeys() : List[String] or Error {
@@ -842,6 +842,7 @@ private class Parser {
 
     public mut function parseOrder() : SortKey or Error {
         let token := this.peek()
+        let at := token.at
         let mut name := ""
         let mut ordinal := -1
         if token.kind == TOK_NUMBER && !token.fraction {
@@ -865,7 +866,7 @@ private class Parser {
             this.at += 1
             ascending = false
         }
-        return SortKey(name, ordinal, ascending, token.at)
+        return SortKey(name, ordinal, ascending, at)
     }
 
     public mut function parseOr() : Pred or Error {

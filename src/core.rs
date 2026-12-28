@@ -18375,10 +18375,7 @@ fn changed_names(
 ) {
     let place = if node.kind == K::Assignment {
         node.children.first()
-    } else if node.kind != K::Argument
-        && (checked.mutated_receivers.contains(&node.span)
-            || checked.argument_modes.get(&node.span) == Some(&Passing::Mut))
-    {
+    } else if node.kind != K::Argument && checked.changes_receiver(node.span) {
         Some(node)
     } else {
         None

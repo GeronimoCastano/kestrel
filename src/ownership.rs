@@ -34,7 +34,9 @@ enum Loan {
     Param(String),
     /// Borrowed dependencies inside copied storage, rather than that storage's address.
     Captures(String),
-    This,
+    /// The object a method runs on, or the field of it that lends. A change of one field leaves
+    /// a borrow of another alone.
+    This(Vec<String>),
     Temporary,
     Global(usize),
     /// An item lent by a traversal until its next step (Q67). The id is the
@@ -78,6 +80,9 @@ struct Binding {
     dependency_copy: bool,
     lends: bool,
     declared: Span,
+    /// Where the expression that gives the name its value ends. A change before that point does
+    /// not touch what the name reads.
+    made: usize,
     lifetime: Span,
 }
 
@@ -141,6 +146,8 @@ struct Scope {
 }
 
 struct Frame {
+    /// The entry of `this` among the bindings.
+    this: usize,
     id: usize,
     key: Option<Key>,
     constructor: bool,
@@ -157,6 +164,9 @@ struct Event {
     loops: Vec<Span>,
     frame: usize,
     branches: Vec<BranchStep>,
+    /// A function value changes something from outside it. The change runs when a call runs it, so
+    /// it conflicts here with the function's own borrows only.
+    captured: bool,
 }
 
 /// One arm of an if or match that encloses some code. Two pieces of code in different arms of
@@ -165,6 +175,15 @@ struct Event {
 struct BranchStep {
     node: usize,
     arm: usize,
+}
+
+/// A `return`, `break` or `continue` that stands as a statement of a block. Code before it in the same block
+/// runs into it, unless a jump in between leaves first.
+struct Exit {
+    block: Span,
+    span: Span,
+    frame: usize,
+    kind: K,
 }
 
 #[derive(Default)]
@@ -184,6 +203,8 @@ pub(crate) struct Exports {
     pub lent: BTreeSet<Span>,
     /// Names and fields whose owned value something else takes.
     pub taken: BTreeSet<Span>,
+    /// Copyable arguments that the call has to copy, because it changes their owner.
+    pub(crate) retained: BTreeSet<Span>,
 }
 
 pub(crate) fn check(
@@ -204,6 +225,8 @@ pub(crate) fn check(
             .collect(),
         signatures: BTreeMap::new(),
         summaries: BTreeMap::new(),
+        early_reads: BTreeMap::new(),
+        retained: BTreeSet::new(),
         next: BTreeMap::new(),
         bindings: vec![],
         scopes: vec![],
@@ -223,6 +246,8 @@ pub(crate) fn check(
         branch_path: vec![],
         events: vec![],
         loop_spans: vec![],
+        exits: BTreeMap::new(),
+        jumps: BTreeSet::new(),
         tasks: vec![],
         task_results: vec![],
         diagnostics: vec![],
@@ -274,7 +299,7 @@ pub(crate) fn check(
                 .filter_map(|loan| match loan {
                     Loan::Param(name) => Some(name.clone()),
                     Loan::Captures(name) => Some(format!("$captures:{name}")),
-                    Loan::This => Some("this".to_owned()),
+                    Loan::This(_) => Some("this".to_owned()),
                     _ => None,
                 })
                 .collect();
@@ -287,6 +312,7 @@ pub(crate) fn check(
         owned_returns: pass.owned_returns,
         lent: pass.lent,
         taken: pass.taken,
+        retained: pass.retained,
     };
     (pass.diagnostics, exports)
 }
@@ -300,6 +326,10 @@ struct Pass<'a> {
     signatures: BTreeMap<Key, Vec<Vec<String>>>,
     /// Which parameters, or `this`, a function's result may borrow.
     summaries: BTreeMap<Key, BTreeSet<Loan>>,
+    /// The arguments that a call finishes with before it changes this place.
+    early_reads: BTreeMap<Span, Vec<(Span, bool)>>,
+    /// Those that belong to an owner the call changes, so the call takes its own copy.
+    retained: BTreeSet<Span>,
     next: BTreeMap<Key, BTreeSet<Loan>>,
     bindings: Vec<Binding>,
     scopes: Vec<Scope>,
@@ -325,6 +355,10 @@ struct Pass<'a> {
     /// with the loops that enclose each one.
     events: Vec<Event>,
     loop_spans: Vec<Span>,
+    /// By the statement and its frame.
+    exits: BTreeMap<(Span, usize), Exit>,
+    /// Every `break` and `continue`.
+    jumps: BTreeSet<Span>,
     /// Places the tasks of each enclosing `scope` use, innermost last.
     tasks: Vec<Vec<Task>>,
     task_results: Vec<BTreeSet<Loan>>,
@@ -461,7 +495,7 @@ impl Pass<'_> {
                     if let Some(parameter) = name.strip_prefix("$captures:") {
                         Loan::Captures(parameter.to_owned())
                     } else if name == "this" {
-                        Loan::This
+                        Loan::This(vec![])
                     } else {
                         Loan::Param(name.clone())
                     }
@@ -541,11 +575,15 @@ impl Pass<'_> {
         self.branch_path.clear();
         self.events.clear();
         self.loop_spans.clear();
+        self.exits.clear();
+        self.jumps.clear();
         self.tasks.clear();
         self.diagnostics.clear();
         self.owned_returns.clear();
         self.lent.clear();
         self.taken.clear();
+        self.early_reads.clear();
+        self.retained.clear();
         self.foreign_globals.clear();
         self.call_borrows.clear();
         self.enter_frame(None, false);
@@ -561,7 +599,29 @@ impl Pass<'_> {
     }
 
     fn enter_frame(&mut self, key: Option<Key>, constructor: bool) {
+        // `this` has an entry like a parameter's, so a change of the object conflicts with what
+        // it lends. No scope names it: `this` is a place of its own.
+        let this = self.bindings.len();
+        self.bindings.push(Binding {
+            mutable: false,
+            readonly: false,
+            name: "this".to_owned(),
+            frame: self.frame_count,
+            origin: Origin::Param,
+            loans: BTreeSet::new(),
+            lambda: false,
+            changed_captures: BTreeSet::new(),
+            dependency_copy: false,
+            lends: false,
+            declared: Span { start: 0, end: 0 },
+            made: 0,
+            lifetime: Span {
+                start: 0,
+                end: usize::MAX,
+            },
+        });
         self.frames.push(Frame {
+            this,
             id: self.frame_count,
             key,
             constructor,
@@ -601,6 +661,7 @@ impl Pass<'_> {
             dependency_copy: value.dependency_copy,
             lends: value.lends,
             declared: span,
+            made: span.end,
             lifetime: self.scopes.last().map(|s| s.lifetime).unwrap_or(span),
         });
         self.scopes
@@ -732,10 +793,7 @@ impl Pass<'_> {
                 K::Call => {
                     if let Some(callee) = part.children.first().map(ungroup) {
                         if callee.kind == K::Member
-                            && self
-                                .checked
-                                .mutated_receivers
-                                .contains(&callee.children[0].span)
+                            && self.checked.changes_receiver(callee.children[0].span)
                             && let Some(root) = place_root_text(&callee.children[0], self.source)
                         {
                             changed.insert(root.to_owned());
@@ -1045,7 +1103,7 @@ impl Pass<'_> {
 
     fn place_loans_within(&self, place: &Place, depth: usize) -> BTreeSet<Loan> {
         match &place.root {
-            Root::This => [Loan::This].into(),
+            Root::This => [Loan::This(place.path.clone())].into(),
             Root::Global(id) => [Loan::Global(*id)].into(),
             Root::Binding(id) => {
                 let binding = &self.bindings[*id];
@@ -1090,7 +1148,7 @@ impl Pass<'_> {
                 Origin::Param => [Loan::Captures(self.bindings[id].name.clone())].into(),
                 Origin::Part(_) => self.place_loans(&place),
             },
-            Root::This => [Loan::This].into(),
+            Root::This => [Loan::This(place.path.clone())].into(),
             Root::Global(id) => self.bindings[id]
                 .loans
                 .iter()
@@ -1118,7 +1176,7 @@ impl Pass<'_> {
             .filter_map(|loan| match loan {
                 Loan::Local(id) => Some(format!("`{}`", self.bindings[*id].name)),
                 Loan::Param(name) | Loan::Captures(name) => Some(format!("`{name}`")),
-                Loan::This => Some("`this`".to_owned()),
+                Loan::This(_) => Some("`this`".to_owned()),
                 Loan::Temporary => Some("a temporary value".to_owned()),
                 Loan::Global(_) => None,
                 Loan::Step(id) if self.bindings[*id].name == STEP => {
@@ -1128,11 +1186,11 @@ impl Pass<'_> {
                     Some(format!("the current step of `{}`", self.bindings[*id].name))
                 }
             })
-            .collect::<Vec<_>>();
+            .collect::<BTreeSet<_>>();
         if names.is_empty() {
             "another value".to_owned()
         } else {
-            names.join(" and ")
+            names.into_iter().collect::<Vec<_>>().join(" and ")
         }
     }
 
@@ -1214,9 +1272,6 @@ impl Pass<'_> {
                 "Change the owner through an explicit mut parameter instead.",
             );
         }
-        if place.captured {
-            return;
-        }
         let through = match place.root {
             Root::Binding(id) => Some(id),
             _ => None,
@@ -1228,6 +1283,8 @@ impl Pass<'_> {
             && matches!(self.bindings[id].origin, Origin::Owned | Origin::Param)
         {
             vec![(id, canonical.path)]
+        } else if canonical.root == Root::This {
+            vec![(self.frame().this, canonical.path)]
         } else {
             vec![]
         };
@@ -1243,6 +1300,7 @@ impl Pass<'_> {
                 loops: self.loop_spans.clone(),
                 frame,
                 branches: branches.clone(),
+                captured: place.captured,
             });
         }
     }
@@ -1250,8 +1308,10 @@ impl Pass<'_> {
     /// Changing aliases conservatively retain all of their possible owners.
     fn accessed_places(&self, place: &Place) -> Vec<(usize, Vec<String>)> {
         let place = self.canonical(place);
-        let Root::Binding(id) = place.root else {
-            return vec![];
+        let id = match place.root {
+            Root::Binding(id) => id,
+            Root::This => return vec![(self.frame().this, place.path)],
+            Root::Global(_) => return vec![],
         };
         let mut places = vec![(id, place.path)];
         if matches!(self.bindings[id].origin, Origin::View) {
@@ -1265,6 +1325,7 @@ impl Pass<'_> {
                                 && matches!(binding.origin, Origin::Param)
                         })
                     }
+                    Loan::This(_) => Some(self.frame().this),
                     _ => None,
                 };
                 if let Some(owner) = owner
@@ -1559,7 +1620,7 @@ impl Pass<'_> {
                     "This item is lent only until the traversal's next step, so it cannot leave the function.".into(),
                     "Return an owned value built from its fields, or collect the items with toList().",
                 ),
-                Loan::Param(_) | Loan::Captures(_) | Loan::This | Loan::Global(_) => {
+                Loan::Param(_) | Loan::Captures(_) | Loan::This(_) | Loan::Global(_) => {
                     if let Some(key) = self.frame().key.clone() {
                         self.next.entry(key).or_default().insert(loan.clone());
                     }
@@ -1602,8 +1663,8 @@ impl Pass<'_> {
                     format!("The object would keep a borrow of parameter `{name}` after this call returns."),
                     "Store borrows in a constructor, or take the value with `move` and store it in an owned field.",
                 ),
-                Loan::This if constructor => self.error(span,"E_BORROW_SELF","An object cannot store a borrow into itself because moving it would leave a dangling pointer.".to_owned(),"Store the field by ownership, or borrow an object owned by the caller."),
-                Loan::Param(_) | Loan::Captures(_) | Loan::This | Loan::Global(_) => {
+                Loan::This(_) if constructor => self.error(span,"E_BORROW_SELF","An object cannot store a borrow into itself because moving it would leave a dangling pointer.".to_owned(),"Store the field by ownership, or borrow an object owned by the caller."),
+                Loan::Param(_) | Loan::Captures(_) | Loan::This(_) | Loan::Global(_) => {
                     if let Some(key) = self.frame().key.clone() {
                         self.next.entry(key).or_default().insert(loan.clone());
                     }
@@ -1663,12 +1724,14 @@ impl Pass<'_> {
                 self.eval(&node.children[0], Ctx::Borrow);
             }
             K::Break => {
+                self.jumps.insert(node.span);
                 if let Some(flow) = self.loops.last_mut() {
                     flow.breaks.push(self.moved.clone());
                 }
                 self.diverged = true;
             }
             K::Continue => {
+                self.jumps.insert(node.span);
                 if let Some(flow) = self.loops.last_mut() {
                     flow.continues.push(self.moved.clone());
                 }
@@ -1907,10 +1970,19 @@ impl Pass<'_> {
         let mutable = self.modifier(node, "mut");
         for binding in &mut self.bindings[first..] {
             binding.declared = node.span;
+            binding.made = node.span.end;
             binding.mutable = mutable;
             if mutable && matches!(binding.origin, Origin::Part(_)) {
                 binding.origin = Origin::View;
             }
+        }
+    }
+
+    /// In `if let Some(card) := deck.draw()` the names stand before the expression that makes
+    /// them, so a change inside that expression comes before they exist.
+    fn made_by(&mut self, first: usize, source: &Node) {
+        for binding in &mut self.bindings[first..] {
+            binding.made = binding.made.max(source.span.end);
         }
     }
 
@@ -2242,6 +2314,19 @@ impl Pass<'_> {
         }
     }
 
+    /// The collection that a loop over `items.filter(f).map(g)` reads step by step.
+    fn walked<'n>(&self, collection: &'n Node) -> &'n Node {
+        let mut walked = ungroup(collection);
+        while walked.kind == K::Call
+            && matches!(self.type_of(walked.span), Some(Type::Lazy(..)))
+            && let Some(callee) = walked.children.first().map(ungroup)
+            && callee.kind == K::Member
+        {
+            walked = ungroup(&callee.children[0]);
+        }
+        walked
+    }
+
     fn for_loop(&mut self, node: &Node) {
         self.push_scope(Boundary::None, node.span);
         let body = node.children.last();
@@ -2258,6 +2343,7 @@ impl Pass<'_> {
                     [Loan::Temporary].into()
                 };
                 self.step_loans(collection, &mut loans);
+                let first = self.bindings.len();
                 for name in pattern
                     .descendants()
                     .filter(|n| n.kind == K::PatternName)
@@ -2271,6 +2357,7 @@ impl Pass<'_> {
                     };
                     self.declare(&name.0, Origin::View, &view, name.1);
                 }
+                self.made_by(first, collection);
             }
             // The loop's cursor reads the collection before each pass, so the body may
             // not change it, even when the item goes unused (REVIEW2 1.10).
@@ -2279,20 +2366,33 @@ impl Pass<'_> {
             let iterated = binding
                 .children
                 .last()
+                .map(|collection| self.walked(collection))
                 .filter(|collection| !self.type_of(collection.span).is_some_and(copies))
                 .and_then(|collection| self.place_of(collection))
                 .map(|place| self.canonical(&place));
             let first_event = self.events.len();
+            let depth = self.loop_spans.len();
+            let frame = self.frame().id;
             if let Some(body) = body {
                 self.loop_body(body, None, None);
             }
+            let owner = iterated.as_ref().and_then(|place| match place.root {
+                Root::Binding(owner) => Some(owner),
+                Root::This => Some(self.frame().this),
+                Root::Global(_) => None,
+            });
             if let Some(place) = iterated
-                && let Root::Binding(owner) = place.root
+                && let Some(owner) = owner
             {
                 let changed = self.events[first_event..]
                     .iter()
                     .find(|event| {
                         event.owner == owner
+                            && (!event.captured || event.frame == frame)
+                            // The cursor reads nothing more after `this.remove(id); return`.
+                            && !event.loops.get(depth).is_some_and(|step| {
+                                self.leaves_loop(event.span, frame, &event.loops, *step)
+                            })
                             && matches!(event.what, "changed" | "reassigned" | "moved")
                             && (event.path.starts_with(&place.path)
                                 || place.path.starts_with(&event.path))
@@ -2498,6 +2598,20 @@ impl Pass<'_> {
                 self.apply(node.span, value, ctx)
             }
             K::Block => {
+                let frame = self.frame().id;
+                for child in &node.children {
+                    if matches!(child.kind, K::Return | K::Break | K::Continue) {
+                        self.exits.insert(
+                            (child.span, frame),
+                            Exit {
+                                block: node.span,
+                                span: child.span,
+                                frame,
+                                kind: child.kind,
+                            },
+                        );
+                    }
+                }
                 self.push_scope(Boundary::None, node.span);
                 let mut value = self.items(&node.children, ctx);
                 if let Some(place) = &value.place {
@@ -2937,7 +3051,7 @@ impl Pass<'_> {
             let changed_captures = self.callable_changes(node);
             for id in &changed_captures {
                 loans.insert(if *id == THIS {
-                    Loan::This
+                    Loan::This(vec![])
                 } else {
                     Loan::Local(*id)
                 });
@@ -3033,7 +3147,7 @@ impl Pass<'_> {
             && callee.kind == K::Member
         {
             let base = &callee.children[0];
-            let exclusive = self.checked.mutated_receivers.contains(&base.span);
+            let exclusive = self.checked.changes_receiver(base.span);
             add(self, base, exclusive);
         }
         for argument in &call.children[1..] {
@@ -3102,7 +3216,10 @@ impl Pass<'_> {
                 self.events
                     .iter()
                     .find(|e| {
-                        e.owner == task.owner && overlap(&e.path, &task.path) && after(&e.span)
+                        !e.captured
+                            && e.owner == task.owner
+                            && overlap(&e.path, &task.path)
+                            && after(&e.span)
                     })
                     .map(|e| e.span)
             };
@@ -3319,6 +3436,43 @@ impl Pass<'_> {
     fn call(&mut self, node: &Node) -> Value {
         self.call_with_piped(node, None)
     }
+
+    /// In `this.pick(item.id)` the call reads `item.id` before it changes `this`, and in
+    /// `items.append(Item(first.n))` it builds the new item first. Records such arguments beside
+    /// each place that the call changes, and whether the call has to copy the value it reads.
+    fn note_early_reads(&mut self, node: &Node, callee: &Node) {
+        let arguments = node.children[1..]
+            .iter()
+            .filter_map(|argument| argument.children.last())
+            .collect::<Vec<_>>();
+        let mut changed = arguments
+            .iter()
+            .filter(|value| self.checked.argument_modes.get(&value.span) == Some(&Passing::Mut))
+            .map(|value| value.span)
+            .collect::<Vec<_>>();
+        if callee.kind == K::Member && self.checked.changes_receiver(callee.children[0].span) {
+            changed.push(callee.children[0].span);
+        }
+        if changed.is_empty() {
+            return;
+        }
+        let read = arguments
+            .iter()
+            .filter_map(|value| {
+                let mode = self.checked.argument_modes.get(&value.span);
+                let moves = mode == Some(&Passing::Move);
+                (mode != Some(&Passing::Mut)
+                    && self.type_of(value.span).is_some_and(|ty| {
+                        (moves || copies(ty)) && !callable_type(ty) && !contains_borrow(ty)
+                    }))
+                .then_some((value.span, !moves))
+            })
+            .collect::<Vec<_>>();
+        for span in changed {
+            self.early_reads.insert(span, read.clone());
+        }
+    }
+
     fn call_with_piped(&mut self, node: &Node, piped: Option<(Span, Value)>) -> Value {
         let call_events = self.events.len();
         let mut call_loans = vec![];
@@ -3326,6 +3480,7 @@ impl Pass<'_> {
             return Value::owned(true);
         };
         let callee = ungroup(callee);
+        self.note_early_reads(node, callee);
         let mut changed_captures = self.callable_changes(callee);
         let mut capture_accesses = BTreeMap::from([(callee.span, changed_captures.clone())]);
         let mut capture_through = BTreeMap::new();
@@ -3392,7 +3547,9 @@ impl Pass<'_> {
                     consuming = true;
                 } else {
                     receiver_place = self.place_of(base);
-                    let value = self.eval(base, Ctx::Borrow);
+                    // An `extend` method can take its receiver over.
+                    let taken = self.checked.argument_modes.get(&base.span) == Some(&Passing::Move);
+                    let value = self.eval(base, if taken { Ctx::Strict } else { Ctx::Borrow });
                     // A copyable receiver that the checker let stand beside a mut borrow
                     // of its owner is an owned copy for the call (see `argument`).
                     let value = if self.checked.retained_reads.contains(&base.span) {
@@ -3414,7 +3571,7 @@ impl Pass<'_> {
                     if self.record_update_moves(node.span) {
                         self.take(base.span, &value);
                     }
-                    if self.checked.mutated_receivers.contains(&base.span) && value.readonly {
+                    if self.checked.changes_receiver(base.span) && value.readonly {
                         self.error(
                             base.span,
                             "E_MUT_PARAMETER",
@@ -3422,15 +3579,15 @@ impl Pass<'_> {
                             "Change the owner through an explicit mut parameter instead.",
                         );
                     }
-                    if self.checked.mutated_receivers.contains(&base.span) && !value.readonly {
+                    if self.checked.changes_receiver(base.span) && !value.readonly {
                         self.refuse_list_write(base);
                     }
-                    if self.checked.mutated_receivers.contains(&base.span)
+                    if self.checked.changes_receiver(base.span)
                         && let Some(place) = &value.place
                     {
                         let place = place.clone();
                         self.event(&place, base.span, "changed");
-                    } else if self.checked.mutated_receivers.contains(&base.span)
+                    } else if self.checked.changes_receiver(base.span)
                         && ungroup(base).kind == K::Index
                         && let Some(place) = self.place_of(&ungroup(base).children[0])
                     {
@@ -3457,6 +3614,7 @@ impl Pass<'_> {
                             loops: self.loop_spans.clone(),
                             frame,
                             branches,
+                            captured: false,
                         });
                     }
                     if let Some(class) = self.class_of(base.span) {
@@ -3490,7 +3648,7 @@ impl Pass<'_> {
                     .any(|scope| scope.names.contains_key(&name))
                 {
                     let value = self.eval(callee, Ctx::Borrow);
-                    if self.checked.mutated_receivers.contains(&callee.span) {
+                    if self.checked.changes_receiver(callee.span) {
                         if value.readonly {
                             self.error(
                                 callee.span,
@@ -3541,7 +3699,7 @@ impl Pass<'_> {
                 let value = self.eval(callee, Ctx::Borrow);
                 changed_captures.extend(value.changed_captures.iter().copied());
                 capture_accesses.insert(callee.span, changed_captures.clone());
-                if self.checked.mutated_receivers.contains(&callee.span) && value.readonly {
+                if self.checked.changes_receiver(callee.span) && value.readonly {
                     self.error(
                         callee.span,
                         "E_MUT_PARAMETER",
@@ -3665,6 +3823,19 @@ impl Pass<'_> {
         let mut lent_errors = BTreeSet::new();
         let mut hole = false;
         let mut position = 0;
+        let mut extended = false;
+        // A method of an `extend` block gets its receiver as the first argument, so its result can
+        // borrow from it.
+        if callee.kind == K::Member
+            && let Some(mode) = self.checked.argument_modes.get(&callee.children[0].span)
+            && let Some(value) = &receiver
+        {
+            position = 1;
+            extended = true;
+            if !consuming && (*mode != Passing::Move || value.copy) {
+                arguments.push((None, Some(0), value.clone()));
+            }
+        }
         for argument in &node.children[1..] {
             match argument.kind {
                 K::ArrowArgument => {
@@ -3810,7 +3981,7 @@ impl Pass<'_> {
             self.resolve_global_loans(&mut loans);
             for id in &changed_captures {
                 loans.insert(if *id == THIS {
-                    Loan::This
+                    Loan::This(vec![])
                 } else {
                     Loan::Local(*id)
                 });
@@ -3970,9 +4141,18 @@ impl Pass<'_> {
             for source in sources {
                 let captures = matches!(source, Loan::Captures(_));
                 match source {
-                    Loan::This => {
+                    Loan::This(field) => {
                         if let Some(receiver) = &receiver {
-                            loans.extend(self.value_loans(receiver));
+                            // A method of `this` that lends one field borrows that field alone.
+                            loans.extend(self.value_loans(receiver).into_iter().map(|loan| {
+                                match loan {
+                                    Loan::This(mut path) => {
+                                        path.extend(field.iter().cloned());
+                                        Loan::This(path)
+                                    }
+                                    other => other,
+                                }
+                            }));
                         }
                     }
                     Loan::Global(id) => {
@@ -4009,9 +4189,14 @@ impl Pass<'_> {
                 }
             }
         }
-        if let Some(receiver) = &receiver
+        // The summary of an `extend` method says which argument lends, its receiver included.
+        let summarized = extended && key.as_ref().is_some_and(|key| self.summary(key).is_some());
+        if let Some(receiver) = receiver.as_ref().filter(|_| !summarized)
             && self.type_of(node.span).is_some_and(|ty| {
                 contains_borrow(ty)
+                    // `items.map(f)` reads the Array when something reads the sequence. Over a
+                    // List it keeps the List it started with.
+                    || matches!(ty, Type::Lazy(..)) && !self.is_copy(callee.children[0].span)
                     || self.holds_dependencies(ty)
                         && self.class_of(callee.children[0].span).as_deref() != Some("Arena")
                     || matches!(ty, Type::Guard(_))
@@ -4287,7 +4472,7 @@ impl Pass<'_> {
                     .iter()
                     .map(|id| {
                         if *id == THIS {
-                            Loan::This
+                            Loan::This(vec![])
                         } else {
                             Loan::Local(*id)
                         }
@@ -4358,14 +4543,14 @@ impl Pass<'_> {
         let mut loans = globals;
         for id in &changed_captures {
             loans.insert(if *id == THIS {
-                Loan::This
+                Loan::This(vec![])
             } else {
                 Loan::Local(*id)
             });
         }
         for id in captured.keys() {
             if *id == THIS {
-                loans.insert(Loan::This);
+                loans.insert(Loan::This(vec![]));
             } else {
                 let place = Place {
                     root: Root::Binding(*id),
@@ -4516,7 +4701,9 @@ impl Pass<'_> {
                 let value = self.scrutinee_value(&item.children[1]);
                 let start = self.moved.clone();
                 self.push_scope(Boundary::None, item.span);
+                let first = self.bindings.len();
                 self.declare_pattern(&item.children[0], &value, false);
+                self.made_by(first, &item.children[1]);
                 let body = self.list_arm(item, 0, &item.children[2], &start);
                 // The pattern's names are not in scope in the `else if` after the item.
                 self.scopes.pop();
@@ -4646,7 +4833,9 @@ impl Pass<'_> {
             self.moved = start.clone();
             self.push_scope(Boundary::None, arm.span);
             if let Some(pattern) = arm.children.first() {
+                let first = self.bindings.len();
                 self.declare_pattern(pattern, &value, false);
+                self.made_by(first, scrutinee);
             }
             if let Some(guard) = arm.child(K::Guard) {
                 for child in &guard.children {
@@ -4682,13 +4871,13 @@ impl Pass<'_> {
 
     fn comprehension(&mut self, node: &Node) {
         self.push_scope(Boundary::None, node.span);
-        self.comprehension_clause(node);
+        self.comprehension_clause(node, node.span.start);
         for clause in node
             .children
             .iter()
             .filter(|c| c.kind == K::ComprehensionFor)
         {
-            self.comprehension_clause(clause);
+            self.comprehension_clause(clause, node.span.start);
         }
         if let Some(element) = node.children.first().filter(|c| is_expression(c.kind)) {
             self.eval(element, Ctx::Strict);
@@ -4696,7 +4885,7 @@ impl Pass<'_> {
         self.scopes.pop();
     }
     /// One `for pattern in collection if guard` clause of a comprehension.
-    fn comprehension_clause(&mut self, node: &Node) {
+    fn comprehension_clause(&mut self, node: &Node, start: usize) {
         let pattern = node.children.iter().find(|c| is_pattern(c.kind));
         let pattern_index = node.children.iter().position(|c| is_pattern(c.kind));
         let collection = pattern_index.and_then(|i| node.children.get(i + 1));
@@ -4711,6 +4900,7 @@ impl Pass<'_> {
             };
             self.step_loans(collection, &mut loans);
             if let Some(pattern) = pattern {
+                let first = self.bindings.len();
                 for (name, span) in pattern
                     .descendants()
                     .filter(|n| n.kind == K::PatternName)
@@ -4723,6 +4913,10 @@ impl Pass<'_> {
                         ..Value::default()
                     };
                     self.declare(&name, Origin::View, &view, span);
+                }
+                // The element that uses these names stands before them.
+                for binding in &mut self.bindings[first..] {
+                    binding.made = start;
                 }
             }
         }
@@ -4741,6 +4935,7 @@ impl Pass<'_> {
         event: Span,
         frame: usize,
         branches: &[BranchStep],
+        loops: &[Span],
         use_span: Span,
     ) -> bool {
         let Some((use_frame, use_branches)) = self.use_paths.get(&use_span.start) else {
@@ -4762,6 +4957,42 @@ impl Pass<'_> {
                 && ret.start <= event.start
                 && event.end <= ret.end
                 && ret.end <= use_span.start
+        }) && !self.skips(event, frame, loops, use_span)
+    }
+
+    /// The statements that leave the block of an event once the event has run.
+    fn exits_after(&self, event: Span, frame: usize) -> impl Iterator<Item = &Exit> {
+        self.exits.values().filter(move |exit| {
+            exit.frame == frame
+                && exit.block.start <= event.start
+                && (event.end <= exit.span.start
+                    || exit.span.start <= event.start && event.end <= exit.span.end)
+                && !self.jumps.iter().any(|jump| {
+                    event.end <= jump.start && jump.end <= exit.span.end && *jump != exit.span
+                })
+        })
+    }
+
+    /// Whether the code after an event leaves this loop before another step, as in
+    /// `for (item in items) { if item.id == id { this.remove(id); return true } }`.
+    fn leaves_loop(&self, event: Span, frame: usize, loops: &[Span], around: Span) -> bool {
+        self.exits_after(event, frame).any(|exit| {
+            encloses(around, exit.span)
+                && match exit.kind {
+                    K::Return => true,
+                    K::Break => innermost(loops, exit.span) == Some(around),
+                    _ => false,
+                }
+        })
+    }
+
+    /// Whether a use after an event stands behind a block that the event's code leaves first, as
+    /// in `if done { this.clear(); return }` before the use.
+    fn skips(&self, event: Span, frame: usize, loops: &[Span], use_span: Span) -> bool {
+        self.exits_after(event, frame).any(|exit| {
+            exit.block.end <= use_span.start
+                && (exit.kind == K::Return
+                    || innermost(loops, exit.span).is_some_and(|step| encloses(step, use_span)))
         })
     }
 
@@ -4770,8 +5001,13 @@ impl Pass<'_> {
         let mut of_parameter: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
         for (id, binding) in self.bindings.iter().enumerate() {
             if let Origin::Part(place) = &binding.origin {
-                if let Root::Binding(owner) = self.canonical(place).root {
-                    of_binding.entry(owner).or_default().push(id);
+                match self.canonical(place).root {
+                    Root::Binding(owner) => of_binding.entry(owner).or_default().push(id),
+                    Root::This => of_parameter
+                        .entry((binding.frame, "this"))
+                        .or_default()
+                        .push(id),
+                    Root::Global(_) => {}
                 }
                 continue;
             }
@@ -4782,6 +5018,10 @@ impl Pass<'_> {
                     }
                     Loan::Param(name) | Loan::Captures(name) => of_parameter
                         .entry((binding.frame, name))
+                        .or_default()
+                        .push(id),
+                    Loan::This(_) => of_parameter
+                        .entry((binding.frame, "this"))
                         .or_default()
                         .push(id),
                     _ => {}
@@ -4832,6 +5072,7 @@ impl Pass<'_> {
                 loops,
                 frame,
                 branches,
+                captured,
             } = event;
             if !self.charge(calls_around[event_index].len(), span) {
                 return;
@@ -4840,11 +5081,13 @@ impl Pass<'_> {
                 .iter()
                 .map(|index| &self.call_borrows[*index])
                 .find(|borrow| {
-                    !borrow.own_events.contains(&event_index)
+                    !captured
+                        && !borrow.own_events.contains(&event_index)
                         && !borrow.capture_events.contains(&event_index)
                         && (!borrow.receiver || what != "changed")
                         && !borrow.place.as_ref().is_some_and(|place| {
-                            matches!(place.root, Root::Binding(id) if id == owner)
+                            (matches!(place.root, Root::Binding(id) if id == owner)
+                                || place.root == Root::This && self.bindings[owner].name == "this")
                                 && !place.path.starts_with(&path)
                                 && !path.starts_with(&place.path)
                         })
@@ -4855,14 +5098,15 @@ impl Pass<'_> {
                                 && self.bindings[owner].frame == borrow.frame
                                 && borrow
                                     .loans
-                                    .iter().any(|loan| matches!(loan, Loan::Param(name) | Loan::Captures(name) if *name == self.bindings[owner].name)))
+                                    .iter()
+                                    .any(|loan| lent_by(loan, &self.bindings[owner], &path)))
                 })
                 .map(|borrow| borrow.span);
             if let Some(callback) = conflicts {
                 let name = &self.bindings[owner].name;
                 self.error(span, "E_BORROW_CONFLICT", format!("`{name}` is {what} during a call whose argument still borrows it (line {}).", self.line(callback)), "Keep borrowed arguments and their owners alive and unchanged until the call finishes.");
             }
-            if self.foreign_globals.contains(&owner) {
+            if !captured && self.foreign_globals.contains(&owner) {
                 let name = &self.bindings[owner].name;
                 self.error(span, "E_BORROW_CONFLICT", format!("`{name}` is {what} here, but foreign code may still call a function that reads it."), "Keep script storage unchanged after exporting a function, or pass a move lambda that owns its captures.");
             }
@@ -4870,14 +5114,20 @@ impl Pass<'_> {
                 if !self.charge(1, span) {
                     return;
                 }
-                if id == owner || Some(id) == through || self.bindings[id].declared.end > span.start
+                if id == owner
+                    || Some(id) == through
+                    || self.bindings[id].made > span.start
+                    || captured && self.bindings[id].frame != frame
                 {
                     continue;
                 }
                 let borrows = match &self.bindings[id].origin {
                     Origin::Part(place) => {
                         let place = self.canonical(place);
-                        place.root == Root::Binding(owner)
+                        let of_this = place.root == Root::This
+                            && self.bindings[owner].name == "this"
+                            && self.bindings[owner].frame == self.bindings[id].frame;
+                        (place.root == Root::Binding(owner) || of_this)
                             && (place.path.starts_with(&path) || path.starts_with(&place.path))
                     }
                     _ => {
@@ -4887,7 +5137,8 @@ impl Pass<'_> {
                                 && self.bindings[id].frame == self.bindings[owner].frame
                                 && self.bindings[id]
                                     .loans
-                                    .iter().any(|loan| matches!(loan, Loan::Param(name) | Loan::Captures(name) if *name == self.bindings[owner].name))
+                                    .iter()
+                                    .any(|loan| lent_by(loan, &self.bindings[owner], &path))
                     }
                 };
                 if !borrows {
@@ -4895,7 +5146,7 @@ impl Pass<'_> {
                 }
                 // A use later in the source runs later; so does any use inside a
                 // loop around the event, if the borrow was made before that loop.
-                let declared = self.bindings[id].declared;
+                let made = self.bindings[id].made;
                 let work = self
                     .uses
                     .get(&id)
@@ -4904,14 +5155,30 @@ impl Pass<'_> {
                 if !self.charge(work, span) {
                     return;
                 }
+                let early = self.early_reads.get(&span).cloned().unwrap_or_default();
+                let before = |u: &Span| {
+                    early
+                        .iter()
+                        .find(|(read, _)| read.start <= u.start && u.end <= read.end)
+                };
+                // The call takes its own copy of what it reads first.
+                let read = self.uses.get(&id).into_iter().flatten().filter_map(before);
+                let read = read.filter(|(_, copy)| *copy).map(|(span, _)| *span);
+                let read = read.collect::<Vec<_>>();
+                self.retained.extend(read);
                 let later = self
                     .uses
                     .get(&id)
                     .and_then(|uses| {
                         uses.iter().find(|u| {
-                            u.start >= span.end && self.reachable(span, frame, &branches, **u)
+                            u.start >= span.end
+                                && before(u).is_none()
+                                && self.reachable(span, frame, &branches, &loops, **u)
                                 || loops.iter().any(|l| {
-                                    declared.end <= l.start && l.start <= u.start && u.end <= l.end
+                                    made <= l.start
+                                        && l.start <= u.start
+                                        && u.end <= l.end
+                                        && !self.leaves_loop(span, frame, &loops, *l)
                                 })
                         })
                     })
@@ -4930,6 +5197,31 @@ impl Pass<'_> {
                 }
             }
         }
+    }
+}
+
+fn encloses(outer: Span, inner: Span) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
+/// The smallest of these loops around some code.
+fn innermost(loops: &[Span], code: Span) -> Option<Span> {
+    loops
+        .iter()
+        .copied()
+        .filter(|step| encloses(*step, code))
+        .min_by_key(|step| step.end - step.start)
+}
+
+/// Whether a loan comes from the changed part of this parameter or of the object that a method
+/// runs on.
+fn lent_by(loan: &Loan, owner: &Binding, changed: &[String]) -> bool {
+    match loan {
+        Loan::Param(name) | Loan::Captures(name) => *name == owner.name,
+        Loan::This(field) => {
+            owner.name == "this" && (field.starts_with(changed) || changed.starts_with(field))
+        }
+        _ => false,
     }
 }
 

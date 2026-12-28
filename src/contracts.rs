@@ -796,8 +796,7 @@ impl Pass<'_> {
             .first()
             .filter(|c| c.kind == K::Member)
             .and_then(|c| c.children.first());
-        let changes_receiver =
-            receiver.is_some_and(|r| self.checked.mutated_receivers.contains(&r.span));
+        let changes_receiver = receiver.is_some_and(|r| self.checked.changes_receiver(r.span));
         let changes_argument = call.children.iter().skip(1).any(|argument| {
             argument.children.last().is_some_and(|value| {
                 self.checked.argument_modes.get(&value.span) == Some(&crate::types::Passing::Mut)

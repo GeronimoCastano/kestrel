@@ -135,6 +135,13 @@ impl Checked {
             .iter()
             .all(|diagnostic| diagnostic.severity == crate::diagnostic::Severity::Warning)
     }
+
+    /// Whether a call changes this receiver. A method of an `extend` block gets it as a `mut`
+    /// argument.
+    pub(crate) fn changes_receiver(&self, span: Span) -> bool {
+        self.mutated_receivers.contains(&span)
+            || self.argument_modes.get(&span) == Some(&Passing::Mut)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -925,6 +932,7 @@ pub(crate) fn check_in(
         checked.owned_returns = exports.owned_returns;
         checked.lent = exports.lent;
         checked.taken = exports.taken;
+        checked.retained_reads.extend(exports.retained);
         // Check evidence before contract reasoning can use a required theorem.
         let (found, proofs, definitions, promises) = crate::proof::check(parsed, &checked);
         checked.promises = promises;

@@ -50,6 +50,19 @@ bumps the minor number.
 - `(item, 1)` works as a `(&Item, Int)`, and `Channel.receive()` for items that hold an Option of their own type.
 - A function that calls itself last and returns a String or a record runs at any depth in `kestrel run` and `kestrel test`.
   Those builds record the calls, and at some 100,000 calls the stack was full.
+- A method cannot change a part of `this` that a name still reads. `let item := this.items[0]`, then `this.items = Array.empty()`
+  and `item.name` read freed memory. It gives `E_BORROW_CONFLICT`, as it does for a variable, and so do a loop over `this.items`
+  that changes it and a function value that does either. The hole is in 0.11.0 too, so code that passed may get this error.
+- `items.clear()`, `remove`, `insert` and `reverse` on an Array count as changes, so `let o := items[0]`, `items.clear()` and
+  `o.name` give `E_BORROW_CONFLICT`. The same holds for each function of an `extend` block with a `mut` first parameter. With a
+  `move` one the call takes the value, and a later use gives `E_USE_AFTER_MOVE`. A result that is a part of the receiver keeps
+  it borrowed. These programs read freed memory, also in 0.11.0.
+- A lazy sequence such as `let names := items.map(f)` over an Array borrows the Array, and so does a loop over
+  `items.filter(f)`. A change before the last use of `names` gives `E_BORROW_CONFLICT`. The program read the changed Array.
+  `items.map(f).toList()` gives a List of its own.
+- The borrow rules know that `return`, `break` and `continue` leave. `if done { this.clear(); return }` is fine before a later
+  use of `item`. So are `this.remove(item.id)` and `items.append(Item(first.n))`, because the call reads those values first,
+  and `if let Some(card) := deck.draw() { … }` where `draw` changes the deck.
 - `drop`, `chunks`, `partition` and `distinct` work on an `Array[Bytes]`.
 - A function of an `extend` block checks its bounds. `[P()].distinct()` on a class without `Equals` gives `E_TRAIT_BOUND`, as
   a call of `f[T : Equals]` does.

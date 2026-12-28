@@ -58,4 +58,4 @@ function main() : void or Error with Effects {
     fig.save("/tmp/plotbench/kestrel_panels4.svg")?
     reportSize("/tmp/plotbench/kestrel_panels4.svg")?
 }
-main()
+main()?

@@ -1307,6 +1307,9 @@ print(squares.length())   // 4
 - `pop()` takes out the last item and `remove(index)` the one at an index. Both return an Option. `clear()` takes out every item.
 - `sort()` and `reverse()` change the order in place, and `swap(i, j)` exchanges two items. `sorted()` and `reversed()` leave the Array alone and return a List.
 - Growing can move every element, so `append` is refused while a borrow of an element is still in use (E_BORROW_CONFLICT).
+- The same holds inside a method. After `let item := this.items[0]`, a change of `this.items` or a call such as `this.clear()` is refused while `item` is still in use. A change of another field is fine. Take what you need first, as in `let name := this.items[0].name`.
+- `items.map(f)` and `items.filter(f)` over an Array read it later, when something reads the sequence, so they borrow it as `items[0]` does. Write `items.map(f).toList()` for a List of its own.
+- A loop refuses a change of the Array it walks, unless a `return` or `break` follows: `if item.id == id { this.remove(id); return true }`.
 
 ## Joining and searching
 

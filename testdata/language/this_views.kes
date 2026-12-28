@@ -1,0 +1,84 @@
+// Methods that read a part of their object and then change the object.
+class Item {
+    public final n : Int
+    public final name : String
+    public new(n : Int) {
+        this.n = n
+        this.name = "item " + n.text()
+    }
+}
+
+class Shelf {
+    public var items : Array[Item]
+    public var sold : Array[Item]
+    public var last : String
+
+    public new() {
+        this.items = Array.empty()
+        this.sold = Array.empty()
+        this.last = ""
+        for (n in 1..=3) { this.items.append(Item(n)) }
+    }
+
+    public function first() : Item = this.items[0]
+
+    mut function note(name : String) : void {
+        this.items = Array.empty()
+        this.last = name + "!"
+    }
+
+    // Another field changes, so `item` stays.
+    public mut function twoFields() : String {
+        let item := this.first()
+        this.sold.append(Item(9))
+        return item.name
+    }
+
+    // The loop reads nothing after the change.
+    public mut function sell(n : Int) : Bool {
+        for (item in this.items) {
+            if item.n == n {
+                let _ := this.items.remove(0)
+                return true
+            }
+        }
+        return false
+    }
+
+    // The change leaves before the last line.
+    public mut function early(clear : Bool) : String {
+        let item := this.items[0]
+        if clear {
+            this.items = Array.empty()
+            return "cleared"
+        }
+        return item.name
+    }
+
+    // The call takes its own copy of the name before it empties the shelf.
+    public mut function rename() : String {
+        let item := this.items[0]
+        this.note(item.name)
+        return this.last
+    }
+
+    // A function value that changes another field.
+    public mut function inside() : String {
+        let work := () => {
+            let item := this.items[0]
+            this.sold = Array.empty()
+            item.name
+        }
+        return work()
+    }
+}
+
+let shelf := Shelf()
+print(shelf.twoFields())
+print(f"{shelf.sell(1)} {shelf.items.length()} {shelf.sell(7)}")
+print(shelf.inside())
+print(shelf.early(false))
+print(shelf.rename())
+print(f"{shelf.items.length()} {shelf.sold.length()}")
+let other := Shelf()
+print(f"{other.early(true)} {other.items.length()}")

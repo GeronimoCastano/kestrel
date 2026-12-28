@@ -93,4 +93,4 @@ function main() : void or Error with Effects {
     for (i in range(reps)) { total = total + pipeline(frame, a[1])? }
     print(total)
 }
-main()
+main()?
