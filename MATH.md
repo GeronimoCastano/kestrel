@@ -722,7 +722,7 @@ In a project of your own, use the package
 [kesmath](https://github.com/GeronimoCastano/kesmath), which holds the same files:
 
 ```text
-depends kesmath from "https://github.com/GeronimoCastano/kesmath.git" at "main"
+depends kesmath from "https://github.com/GeronimoCastano/kesmath.git" at "v0.1.0"
 ```
 
 The import is then `import kesmath.geometry.{Point, middle, rightAngle, squared, thales}`.

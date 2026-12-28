@@ -4,7 +4,7 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
-## Unreleased
+## 0.12.0 - 2026-12-28
 
 - A theorem names each parameter and assumption once, and a repeated name is `E_DUPLICATE_NAME`. With
   `theorem all(k : Int, k : One)` the two parameters traded types, and `kestrel check` accepted a proof of `5 = 6`.
