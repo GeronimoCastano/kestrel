@@ -6,6 +6,23 @@ use kestrel::{core, modules::check_path, native};
 use std::{fs, process::Command};
 
 fn run_program(source: &str) -> String {
+    let output = run_native(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// The message of a program that stops.
+fn stops(source: &str) -> String {
+    let output = run_native(source);
+    assert!(!output.status.success());
+    String::from_utf8(output.stderr).unwrap()
+}
+
+fn run_native(source: &str) -> std::process::Output {
     let dir = native::TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
     let file = dir.path().join("program.kes");
     // Programs that save files name /tmp; they write into this test's folder instead,
@@ -17,13 +34,7 @@ fn run_program(source: &str) -> String {
     let program = core::lower(&project).unwrap_or_else(|errors| panic!("{errors:#?}"));
     let binary = dir.path().join("program");
     native::build(&program, &binary).unwrap();
-    let output = Command::new(&binary).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
+    Command::new(&binary).output().unwrap()
 }
 
 #[test]
@@ -276,16 +287,15 @@ fn recurrent_and_transformer_graphs_release_after_backward() {
 import std.kesnet.{LSTM, GRU, RNN, mseLoss}
 let sequence := Variable.fromArray([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2].toArray(), (3, 2, 2))
 let lstm := LSTM(2, 3)
-let output := lstm.forward(sequence)
-let target := Variable.zeros(output.shape())
+let target := Variable.zeros((3, 2, 3))
 let base := Variable.liveNodes()
 for (step in range(5)) {
-    let loss := mseLoss(output, target)
+    let loss := mseLoss(lstm.forward(sequence), target)
     lstm.zeroGrad()
     loss.backward()
 }
-print(Variable.liveNodes() <= base + 2)
-print(output.shape())
+print(Variable.liveNodes() == base)
+print(lstm.forward(sequence).shape())
 "#,
     );
     assert_eq!(output, "true\n[3, 2, 3]\n");
@@ -313,7 +323,7 @@ match x.grad() { Some(g) => print(g), None => print("none") }
     assert!(output.contains("[-0.8646647167633873, -0.6321205588285577, 0.0, 1.0, 2.0]"));
     assert!(output.contains("3.1622776601683795"));
     assert!(output.contains("[3, 2]"));
-    assert!(output.contains("[-3.008524503898356"));
+    assert!(output.contains("[-2.983755504"));
     let layers = run_program(
         r#"
 import std.kesnet.{Sequential, GELU, SiLU, ELU, LeakyReLU, Sigmoid, Tanh, Softmax, LogSoftmax}
@@ -873,3 +883,204 @@ print(Shared.w.item(), Shared.w.item(), Shared.k.item() + Shared.k.item())
         "3.0 4.0 3.0\n4.0\n[3.0, 4.0] 3.0\n7.0\n[3.0]\n6.0 6.0 10.0\n"
     );
 }
+
+#[test]
+fn gradients_match_finite_differences() {
+    let output = run_program(
+        r#"
+import std.kesnet.{cat, stack}
+
+// Compares each gradient with (f(x + h) - f(x - h)) / 2h and names the operations that differ.
+function same(name : String, start : List[double], f : Variable -> Variable) : void with Effects {
+    let x := Variable.parameter(start.toArray(), (2, 3))
+    f(x).sum().backward()
+    let found := x.gradVariable().data().toList()
+    let h := 0.00001
+    for (i in 0..start.length()) {
+        let up := [if k == i then v + h else v for (k, v) in start.enumerate()]
+        let down := [if k == i then v - h else v for (k, v) in start.enumerate()]
+        let high := f(Variable.fromArray(up.toArray(), (2, 3))).sum().item()
+        let low := f(Variable.fromArray(down.toArray(), (2, 3))).sum().item()
+        let slope := (high - low) / (2.0 * h)
+        if (slope - found[i]).abs() > 0.0001 { print(name, i, slope, found[i]) }
+    }
+}
+let few := [0.3, -0.7, 0.45, -0.2, 0.6, 0.1]
+let above := [0.3, 0.7, 1.45, 2.2, 0.6, 1.1]
+let w := Variable.fromArray([0.5, -1.0, 2.0, 0.25, 1.5, -0.75].toArray(), (2, 3))
+let row := Variable.fromArray([1.0, -2.0, 0.5].toArray())
+same("exp", few, x => x.exp() * w)
+same("expm1", few, x => x.expm1() * w)
+same("log", above, x => x.log() * w)
+same("log1p", few, x => x.log1p() * w)
+same("log2", above, x => x.log2() * w)
+same("log10", above, x => x.log10() * w)
+same("sqrt", above, x => x.sqrt() * w)
+same("rsqrt", above, x => x.rsqrt() * w)
+same("sin", few, x => x.sin() * w)
+same("cos", few, x => x.cos() * w)
+same("tan", few, x => x.tan() * w)
+same("asin", few, x => x.asin() * w)
+same("acos", few, x => x.acos() * w)
+same("atan", few, x => x.atan() * w)
+same("sinh", few, x => x.sinh() * w)
+same("cosh", few, x => x.cosh() * w)
+same("tanh", few, x => x.tanh() * w)
+same("sigmoid", few, x => x.sigmoid() * w)
+same("gelu", few, x => x.gelu() * w)
+same("silu", few, x => x.silu() * w)
+same("softmax", few, x => x.softmax(1) * w)
+same("logSoftmax", few, x => x.logSoftmax(0) * w)
+same("scalar minus", few, x => (3.0 - x) * w)
+same("scalar over", above, x => 2.0 / x * w)
+same("dot", few, x => x.flatten(0).dot(w.flatten(0)))
+same("dot with itself", few, x => x.flatten(0).dot(x.flatten(0)))
+same("layerNorm", few, x => x.layerNorm(row, row, 0.00001) * w)
+same("layerNorm weight", few, x => w.layerNorm(x[0], x[1], 0.00001) * w)
+let image := Variable.fromArray([(i * 7 % 16).toDouble() for i in 0..16].toArray(), (1, 1, 4, 4))
+same("maxPool2d", few, x => (image * x[0, 1] * x[1, 2]).maxPool2d(2, 2, 0))
+let kernel := Variable.fromArray([0.5, -1.0, 2.0, 0.25, 1.0, 1.0, -1.0, 0.5].toArray(), (2, 1, 2, 2))
+same("computed bias", few, x => image.conv2d(kernel, x.sum(1) * 2.0, 1, 0, 1, 1))
+print("done")
+"#,
+    );
+    assert_eq!(output, "done\n");
+}
+
+#[test]
+fn operations_give_the_values_of_their_formulas() {
+    let output = run_program(
+        r#"
+function near(x : Variable, wanted : List[double]) : Bool =
+    x.data().toList().zip(wanted).all(pair => (pair[0] - pair[1]).abs() < 1.0e-12)
+let x := Variable.fromArray([-1.0, 0.5, 2.0].toArray())
+print(near(x.gelu(), [-0.15865525393145707, 0.34573123063700656, 1.9544997361036416]))
+let p := Variable.fromArray([0.5, 2.0, 100.0].toArray())
+print(near(p.log2(), [-1.0, 1.0, 6.643856189774724]))
+print(near(p.log10(), [-0.3010299956639812, 0.3010299956639812, 2.0]))
+print(near(3.0 - x, [4.0, 2.5, 1.0]), near(2.0 / x, [-2.0, 4.0, 1.0]))
+print(x.dot(p).item())
+let random := Variable.randLike(Variable.zeros((50,))).data().toList()
+print(random.all(v => v >= 0.0 && v < 1.0), random.distinct().length() > 40)
+print(Variable.arange(0, x.shape()[0]).data(), Variable.arange(0.5, 2.0).data())
+"#,
+    );
+    assert_eq!(
+        output,
+        "true\ntrue\ntrue\ntrue true\n200.5\ntrue true\n[0.0, 1.0, 2.0] [0.5, 1.5]\n"
+    );
+}
+
+#[test]
+fn a_graph_runs_backward_once_unless_it_is_kept() {
+    let output = run_program(
+        r#"
+let x := Variable.parameter([1.0, 2.0].toArray())
+let y := (x * x).sum()
+y.backward(true)
+y.backward()
+print(x.gradVariable().data())
+let mut deep := x * 1.0
+for (step in 0..200000) { deep = deep + 0.0 }
+x.zeroGrad()
+deep.sum().backward()
+print(x.gradVariable().data())
+"#,
+    );
+    assert_eq!(output, "[4.0, 8.0]\n[1.0, 1.0]\n");
+    let start = "let x := Variable.parameter([1.0, 2.0].toArray())\nlet y := (x * x).sum()\n";
+    for (rest, message) in [
+        ("y.backward()\ny.backward()", "already used this graph"),
+        ("x.add_(1.0)\ny.backward()", "changed in place"),
+    ] {
+        let error = stops(&format!("{start}{rest}\n"));
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn batch_norm_uses_its_running_statistics_in_eval_mode() {
+    let output = run_program(
+        r#"
+import std.kesnet.{BatchNorm1d}
+let mut layer := BatchNorm1d(1)
+layer.eval()
+let x := Variable.fromArray([1.0, 3.0].toArray(), (2, 1))
+print(layer.forward(x).data().toList().map(v => v.round()).toList())
+"#,
+    );
+    // The running mean is 0 and the running variance 1, so the values stay.
+    assert_eq!(output, "[1.0, 3.0]\n");
+}
+
+#[test]
+fn optimizers_follow_their_published_formulas() {
+    // Five steps on (c * (p - 0.3) ** 2).sum(); the numbers come from NumPy.
+    let mut source = String::from(
+        "import std.kesnet.optim.{SGD, Adam, AdamW, RMSprop, Adagrad, Adadelta, Adamax, Optimizer}\n\
+         function run(mut o : Optimizer, p : Variable, wanted : List[double]) : void with Effects {\n    \
+         let c := Variable.fromArray([1.0, 2.0, 3.0].toArray())\n    \
+         for (i in 0..5) {\n        o.zeroGrad()\n        (c * (p - 0.3) ** 2).sum().backward()\n        o.step()\n    }\n    \
+         print(p.data().toList().zip(wanted).all(pair => (pair[0] - pair[1]).abs() < 1.0e-9))\n}\n",
+    );
+    let cases = OPTIMIZERS;
+    for (index, (optimizer, wanted)) in cases.iter().enumerate() {
+        source += &format!(
+            "let p{index} := Variable.parameter([0.5, -1.0, 2.0].toArray())\n\
+             let mut o{index} := {}\nrun(o{index}, p{index}, {wanted:?})\n",
+            optimizer.replace("[p]", &format!("[p{index}]"))
+        );
+    }
+    assert_eq!(run_program(&source), "true\n".repeat(cases.len()));
+}
+
+const OPTIMIZERS: &[(&str, [f64; 3])] = &[
+    (
+        "SGD([p], 0.01)",
+        [0.48078415936, -0.75998450688, 1.54763683808],
+    ),
+    (
+        "SGD([p], 0.01, momentum = 0.9, weightDecay = 0.1)",
+        [0.44373105225553544, -0.36848387604646693, 0.819987226398936],
+    ),
+    (
+        "SGD([p], 0.01, momentum = 0.9, weightDecay = 0.1, nesterov = true)",
+        [
+            0.43051641445801925,
+            -0.24696450744560275,
+            0.6418122819398313,
+        ],
+    ),
+    (
+        "Adam([p], 0.1)",
+        [0.18290497770627434, -0.5053463725925882, 1.5036682312517653],
+    ),
+    (
+        "Adam([p], 0.1, weightDecay = 0.3)",
+        [0.13342390206486152, -0.5054746885590642, 1.5036269170652963],
+    ),
+    (
+        "AdamW([p], 0.1, weightDecay = 0.3)",
+        [0.17640005225767866, -0.3952533217013663, 1.253328839965647],
+    ),
+    (
+        "RMSprop([p], 0.01, weightDecay = 0.2)",
+        [0.2925058986289149, -0.6914530971789931, 1.6872723313950304],
+    ),
+    (
+        "RMSprop([p], 0.01, momentum = 0.8)",
+        [0.18950909048229916, -0.23562039113144698, 1.220348364227467],
+    ),
+    (
+        "Adagrad([p], 0.1, weightDecay = 0.2)",
+        [0.29300804361013716, -0.6927183371574028, 1.6885484374520618],
+    ),
+    (
+        "Adadelta([p], 1.0, weightDecay = 0.2)",
+        [0.4777814032125035, -0.9773122008434574, 1.9772875551583275],
+    ),
+    (
+        "Adamax([p], 0.01, weightDecay = 0.2)",
+        [0.4522617415783118, -0.9503230489583582, 1.95021832312544],
+    ),
+];

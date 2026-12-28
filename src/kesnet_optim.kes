@@ -165,9 +165,6 @@ public class Adam extends Optimizer {
         let mut index := 0
         for (parameter in this.parameters) {
             let gradient := parameter.gradVariable()
-            if this.weightDecay > 0.0 {
-                gradient.add_(parameter * this.weightDecay)
-            }
             let first := this.firstMoments[index]
             let second := this.secondMoments[index]
             Variable.adamStep(

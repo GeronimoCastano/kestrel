@@ -100,6 +100,10 @@ the `Network` trait so layers of different classes can sit in one list.
   `stack(values, axis)` join a list of values.
 - `x.backward()` seeds the graph with ones. Call it on a scalar loss after
   `optimizer.zeroGrad()` or `x.zeroGrad()`.
+- A graph runs backward once. A second `loss.backward()` on it stops with a message, as in PyTorch. Pass
+  `retainGraph = true` to the first call to keep the graph; the gradients of both calls add up.
+- A `Variable` that you change in place, with `add_` for example, after a calculation used it stops `backward()`. Change it
+  after the call, as an optimizer does.
 - Leaf gradients are stored on the leaf. `x.grad()` returns
   `Option[DynTensor[double]]`; `x.gradVariable()` returns a `Variable` of zeros
   when there is no gradient, which is convenient in optimizers.
@@ -156,7 +160,7 @@ unless noted.
 | `MaxPool2d` | `MaxPool2d(kernel, stride = kernel, padding = 0)` | saves argmax positions for backward |
 | `AvgPool2d` | `AvgPool2d(kernel, stride = kernel, padding = 0)` | divides by the valid cell count |
 | `AdaptiveAvgPool2d` | `AdaptiveAvgPool2d(outHeight, outWidth)` | overlapping bins when the input is not divisible |
-| `BatchNorm2d` | `BatchNorm2d(channels, eps = 1e-5, momentum = 0.1, affine = true)` | running statistics update in `train()` mode |
+| `BatchNorm2d` | `BatchNorm2d(channels, eps = 1e-5, momentum = 0.1, affine = true)` | running statistics update in `train()` mode and normalize in `eval()` mode |
 | `BatchNorm1d` | `BatchNorm1d(channels, ...)` | reshapes `(N, C)` for the 2-D kernel |
 | `LayerNorm` | `LayerNorm(size, eps = 1e-5, affine = true)` | normalizes the last axis |
 | `GroupNorm` | `GroupNorm(groups, channels, eps = 1e-5, affine = true)` | normalizes each channel group over its spatial positions |

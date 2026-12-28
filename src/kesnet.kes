@@ -770,7 +770,9 @@ public class TransformerEncoderLayer extends Module {
         let afterAttention := x + this.dropout.forward(attended)
         let fed :=
             this.linear2.forward(
-                this.dropout.forward(this.linear1.forward(this.norm2.forward(afterAttention))),
+                this.dropout.forward(
+                    this.linear1.forward(this.norm2.forward(afterAttention)).relu(),
+                ),
             )
         afterAttention + this.dropout.forward(fed)
     }

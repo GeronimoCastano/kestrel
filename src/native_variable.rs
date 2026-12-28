@@ -204,7 +204,11 @@ impl Emitter<'_> {
                     format!("k_ad_uniform({rank}, {dims}, {low}, {high}, false, K_AD_F64, {at})")
                 })
             }
-            "zerosLike" | "onesLike" | "randLike" => {
+            "randLike" => Ok(format!(
+                "({{ KVariable source_ = {}; k_ad_uniform(source_.node->rank, source_.node->shape, 0.0, 1.0, false, source_.node->dtype, {at}); }})",
+                pointer(0)?
+            )),
+            "zerosLike" | "onesLike" => {
                 let fill = if operation == "onesLike" { "1.0" } else { "0.0" };
                 Ok(format!(
                     "({{ KVariable source_ = {}; k_ad_zeros(source_.node->rank, source_.node->shape, {fill}, false, source_.node->dtype, {at}); }})",
@@ -252,8 +256,8 @@ impl Emitter<'_> {
                 } else if reverse {
                     Ok(format!(
                         "k_ad_scalar_binary({}, {}, {kind}, {at})",
-                        as_double(0)?,
-                        pointer(1)?
+                        as_double(1)?,
+                        pointer(0)?
                     ))
                 } else {
                     Ok(format!(
@@ -358,6 +362,8 @@ impl Emitter<'_> {
             "square" => Ok(format!("k_ad_pow_scalar({}, 2.0, {at})", pointer(0)?)),
             "exp" => Ok(format!("k_ad_unary({}, 1, {at})", pointer(0)?)),
             "log" => Ok(format!("k_ad_unary({}, 2, {at})", pointer(0)?)),
+            "log2" => Ok(format!("k_ad_log_base({}, 2.0, {at})", pointer(0)?)),
+            "log10" => Ok(format!("k_ad_log_base({}, 10.0, {at})", pointer(0)?)),
             "sqrt" => Ok(format!("k_ad_unary({}, 3, {at})", pointer(0)?)),
             "tanh" => Ok(format!("k_ad_unary({}, 4, {at})", pointer(0)?)),
             "sigmoid" => Ok(format!("k_ad_unary({}, 5, {at})", pointer(0)?)),

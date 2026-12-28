@@ -25,7 +25,7 @@ typedef enum {
     K_AD_OP_SUB,
     K_AD_OP_MUL,
     K_AD_OP_DIV,
-    K_AD_OP_NEG,
+    K_AD_OP_UNARY,
     K_AD_OP_MATMUL,
     K_AD_OP_SUM,
     K_AD_OP_MEAN,
@@ -35,13 +35,6 @@ typedef enum {
     K_AD_OP_RESHAPE,
     K_AD_OP_TRANSPOSE,
     K_AD_OP_BROADCAST,
-    K_AD_OP_RELU,
-    K_AD_OP_SIGMOID,
-    K_AD_OP_TANH,
-    K_AD_OP_EXP,
-    K_AD_OP_LOG,
-    K_AD_OP_SQRT,
-    K_AD_OP_ABS,
     K_AD_OP_POW,
     K_AD_OP_CLAMP,
     K_AD_OP_SOFTMAX,
@@ -89,6 +82,7 @@ typedef struct KAdOp {
     KTensor saved_b;
     KAdNode *keep_a;
     KAdNode *keep_b;
+    int64_t version_a, version_b;
     int64_t stride_h, stride_w, pad_h, pad_w, dilation_h, dilation_w, groups;
     double *xhat;
     double *invstd;
@@ -120,6 +114,7 @@ struct KAdNode {
     double *grad;
     KAdOp *op;
     int64_t version;
+    struct KAdNode *next_free;
     int64_t id;
 };
 
@@ -260,7 +255,8 @@ static void k_ad_node_release(KAdNode *node);
 
 static void k_ad_node_release(KAdNode *node);
 // Saved tensors borrow the input's storage instead of copying it. The op and
-// keep references hold the input node, so the storage outlives the product.
+// keep references hold the input node, so the storage outlives the product, and
+// the version tells the backward pass when a later write changed the values.
 static KTensor k_ad_saved_view(const KAdNode *node) {
     KTensor view = {0};
     if (!node) return view;
@@ -274,8 +270,8 @@ static KTensor k_ad_saved_view(const KAdNode *node) {
 static void k_ad_op_save(KAdOp *op, bool second, KAdNode *node) {
     if (!op || !node) return;
     atomic_fetch_add_explicit(&node->references, 1, memory_order_relaxed);
-    if (second) { op->saved_b = k_ad_saved_view(node); op->keep_b = node; }
-    else { op->saved_a = k_ad_saved_view(node); op->keep_a = node; }
+    if (second) { op->saved_b = k_ad_saved_view(node); op->keep_b = node; op->version_b = node->version; }
+    else { op->saved_a = k_ad_saved_view(node); op->keep_a = node; op->version_a = node->version; }
 }
 static void k_ad_op_drop(KAdOp *op) {
     if (!op) return;
@@ -295,17 +291,32 @@ static void k_ad_op_drop(KAdOp *op) {
     free(op);
 }
 
+// A graph can hold one node for each step of a long loop, so the nodes that a release
+// frees wait in a list instead of in nested calls.
+static _Thread_local KAdNode *k_ad_freed;
+static _Thread_local bool k_ad_freeing;
+
 static void k_ad_node_release(KAdNode *node) {
     if (!node) return;
     if (atomic_fetch_sub_explicit(&node->references, 1, memory_order_acq_rel) != 1) return;
-    int64_t bytes = (long long)(sizeof(KAdNode) + (node->rank ? node->rank : 1) * (int64_t)sizeof(int64_t) + (node->length ? node->length : 1) * (int64_t)sizeof(double));
-    free(node->shape);
-    free(node->data);
-    if (node->grad) free(node->grad);
-    k_ad_op_drop(node->op);
-    atomic_fetch_sub_explicit(&k_ad_live_nodes, 1, memory_order_relaxed);
-    atomic_fetch_sub_explicit(&k_ad_live_bytes, (long long)bytes + (node->grad ? (long long)node->length * (long long)sizeof(double) : 0), memory_order_relaxed);
-    free(node);
+    node->next_free = k_ad_freed;
+    k_ad_freed = node;
+    if (k_ad_freeing) return;
+    k_ad_freeing = true;
+    while (k_ad_freed) {
+        node = k_ad_freed;
+        k_ad_freed = node->next_free;
+        int64_t bytes = (long long)(sizeof(KAdNode) + (node->rank ? node->rank : 1) * (int64_t)sizeof(int64_t) + (node->length ? node->length : 1) * (int64_t)sizeof(double));
+        if (node->grad) bytes += node->length * (int64_t)sizeof(double);
+        free(node->shape);
+        free(node->data);
+        free(node->grad);
+        k_ad_op_drop(node->op);
+        atomic_fetch_sub_explicit(&k_ad_live_nodes, 1, memory_order_relaxed);
+        atomic_fetch_sub_explicit(&k_ad_live_bytes, bytes, memory_order_relaxed);
+        free(node);
+    }
+    k_ad_freeing = false;
 }
 
 static KAdNode *k_ad_retain_node(KAdNode *node) {
@@ -741,7 +752,6 @@ static KVariable k_ad_binary(KVariable left, KVariable right, int kind, KLocatio
     KAdOpKind op_kind = kind == 0 ? K_AD_OP_ADD : kind == 1 ? K_AD_OP_SUB : kind == 2 ? K_AD_OP_MUL : K_AD_OP_DIV;
     k_ad_set_op(result, op_kind, left, right);
     if (result.node->requires_grad && result.node->op) {
-        // Saved tensors make the backward pass independent of later in-place writes.
         k_ad_op_save(result.node->op, false, a);
         k_ad_op_save(result.node->op, true, b);
     }
@@ -816,25 +826,6 @@ typedef enum {
     K_AD_UNARY_SIGN
 } KAdUnary;
 
-static KAdOpKind k_ad_unary_op(int operation) {
-    switch (operation) {
-        case K_AD_UNARY_NEG: return K_AD_OP_NEG;
-        case K_AD_UNARY_EXP:
-        case K_AD_UNARY_EXPM1: return K_AD_OP_EXP;
-        case K_AD_UNARY_LOG:
-        case K_AD_UNARY_LOG1P: return K_AD_OP_LOG;
-        case K_AD_UNARY_SQRT:
-        case K_AD_UNARY_RSQRT: return K_AD_OP_SQRT;
-        case K_AD_UNARY_TANH:
-        case K_AD_UNARY_SINH:
-        case K_AD_UNARY_COSH: return K_AD_OP_TANH;
-        case K_AD_UNARY_SIGMOID: return K_AD_OP_SIGMOID;
-        case K_AD_UNARY_RELU: return K_AD_OP_RELU;
-        case K_AD_UNARY_ABS: return K_AD_OP_ABS;
-        default: return K_AD_OP_NONE;
-    }
-}
-
 static double k_ad_unary_value(double x, int operation) {
     switch (operation) {
         case K_AD_UNARY_NEG: return -x;
@@ -864,11 +855,41 @@ static double k_ad_unary_value(double x, int operation) {
     }
 }
 
+static double k_ad_normal_cdf(double x) {
+    return 0.5 * erfc(-0.70710678118654752440 * x);
+}
+
+/// The derivative at `x` of the function whose value there is `y`.
+static double k_ad_unary_slope(double x, double y, int operation) {
+    switch (operation) {
+        case K_AD_UNARY_NEG: return -1.0;
+        case K_AD_UNARY_EXP: return y;
+        case K_AD_UNARY_LOG: return 1.0 / x;
+        case K_AD_UNARY_SQRT: return 0.5 / y;
+        case K_AD_UNARY_TANH: return 1.0 - y * y;
+        case K_AD_UNARY_SIGMOID: return y * (1.0 - y);
+        case K_AD_UNARY_RELU: return x > 0.0 ? 1.0 : 0.0;
+        case K_AD_UNARY_ABS: return x > 0.0 ? 1.0 : x < 0.0 ? -1.0 : 0.0;
+        case K_AD_UNARY_SIN: return cos(x);
+        case K_AD_UNARY_COS: return -sin(x);
+        case K_AD_UNARY_TAN: return 1.0 + y * y;
+        case K_AD_UNARY_ASIN: return 1.0 / sqrt(1.0 - x * x);
+        case K_AD_UNARY_ACOS: return -1.0 / sqrt(1.0 - x * x);
+        case K_AD_UNARY_ATAN: return 1.0 / (1.0 + x * x);
+        case K_AD_UNARY_SINH: return cosh(x);
+        case K_AD_UNARY_COSH: return sinh(x);
+        case K_AD_UNARY_LOG1P: return 1.0 / (1.0 + x);
+        case K_AD_UNARY_EXPM1: return y + 1.0;
+        case K_AD_UNARY_RSQRT: return -0.5 * y / x;
+        default: return 0.0; // floor, ceil, round and sign are flat between their steps
+    }
+}
+
 static KVariable k_ad_unary(KVariable value, int operation, KLocation loc) {
     if (!value.node) k_ad_trap(loc, "Variable operation needs a value");
     KAdNode *a = value.node;
     KVariable result = k_ad_zeros(a->rank, a->shape, 0.0, false, a->dtype, loc);
-    k_ad_set_op(result, k_ad_unary_op(operation), value, k_variable_empty());
+    k_ad_set_op(result, K_AD_OP_UNARY, value, k_variable_empty());
     if (result.node->requires_grad && result.node->op) {
         result.node->op->scalar = (double)operation;
         k_ad_op_save(result.node->op, false, a);
@@ -1022,13 +1043,6 @@ static KVariable k_ad_matmul(KVariable left, KVariable right, KLocation loc) {
     }
     k_ad_matmul_values(a, b, result.node, loc);
     return result;
-}
-
-static double k_ad_dot(KVariable a, KVariable b, KLocation loc) {
-    if (!a.node || !b.node || a.node->length != b.node->length) k_ad_trap(loc, "Variable.dot needs vectors of equal length");
-    double sum = 0.0;
-    for (int64_t i = 0; i < a.node->length; ++i) sum += a.node->data[i] * b.node->data[i];
-    return sum;
 }
 
 // ---------------------------------------------------------------- reductions
@@ -1439,21 +1453,76 @@ static void k_ad_set_add(KAdSet *set, KAdNode *node) {
     set->length += 1;
 }
 
-static void k_ad_topo_visit(KAdNode *node, KAdSet *seen, KAdNode ***order, size_t *length, size_t *capacity) {
-    if (!node || k_ad_set_contains(seen, node)) return;
-    k_ad_set_add(seen, node);
-    k_ad_retain_node(node);
-    if (node->op) {
-        k_ad_topo_visit(node->op->a, seen, order, length, capacity);
-        k_ad_topo_visit(node->op->b, seen, order, length, capacity);
+typedef struct {
+    KAdNode *node;
+    int next;
+} KAdVisit;
+
+/// Lists the graph of `root` with the inputs of each operation before its result.
+static KAdNode **k_ad_topo_order(KAdNode *root, size_t *count) {
+    KAdSet seen;
+    k_ad_set_init(&seen);
+    size_t length = 0, capacity = 64, depth = 0, room = 64;
+    KAdNode **order = malloc(capacity * sizeof *order);
+    KAdVisit *path = malloc(room * sizeof *path);
+    if (!order || !path) k_fatal("Out of memory");
+    k_ad_set_add(&seen, root);
+    path[depth++] = (KAdVisit){k_ad_retain_node(root), 0};
+    while (depth) {
+        KAdVisit *top = &path[depth - 1];
+        KAdOp *op = top->node->op;
+        if (op && top->next < 5) {
+            KAdNode *inputs[5] = {op->a, op->b, op->c, op->d, op->e};
+            KAdNode *input = inputs[top->next++];
+            if (!input || k_ad_set_contains(&seen, input)) continue;
+            k_ad_set_add(&seen, input);
+            if (depth == room) {
+                room *= 2;
+                path = realloc(path, room * sizeof *path);
+                if (!path) k_fatal("Out of memory");
+            }
+            path[depth++] = (KAdVisit){k_ad_retain_node(input), 0};
+            continue;
+        }
+        if (length == capacity) {
+            capacity *= 2;
+            order = realloc(order, capacity * sizeof *order);
+            if (!order) k_fatal("Out of memory");
+        }
+        order[length++] = top->node;
+        depth -= 1;
     }
-    if (*length == *capacity) {
-        *capacity = *capacity ? *capacity * 2 : 64;
-        KAdNode **grown = realloc(*order, *capacity * sizeof **order);
-        if (!grown) k_fatal("Out of memory");
-        *order = grown;
+    free(path);
+    k_ad_set_free(&seen);
+    *count = length;
+    return order;
+}
+
+/// Whether the derivative of `op` reads the values of its inputs.
+static bool k_ad_op_reads_inputs(const KAdOp *op) {
+    switch (op->kind) {
+        case K_AD_OP_ADD:
+        case K_AD_OP_SUB: return false;
+        case K_AD_OP_MUL: return op->a && op->b;
+        case K_AD_OP_DIV: return op->b != NULL;
+        default: return true;
     }
-    (*order)[(*length)++] = node;
+}
+
+/// Stops when the graph lacks a part, or when a value changed that a derivative needs.
+static void k_ad_check_graph(KAdNode **order, size_t length, KLocation loc) {
+    for (size_t i = 0; i < length; ++i) {
+        const KAdNode *node = order[i];
+        const KAdOp *op = node->op;
+        if (!op) {
+            if (node->requires_grad && !node->is_leaf)
+                k_ad_trap(loc, "Variable.backward already used this graph; pass retainGraph = true to the first call");
+            continue;
+        }
+        if (k_ad_op_reads_inputs(op) &&
+            ((op->keep_a && op->keep_a->version != op->version_a) || (op->keep_b && op->keep_b->version != op->version_b)))
+            k_ad_trap(loc, "A Variable changed in place after the calculation used it; call backward() before the change");
+    }
 }
 
 static KVariable k_ad_ones_like(KVariable value, KLocation loc) {
@@ -1555,11 +1624,12 @@ static void k_ad_adam_step(KVariable parameter, KVariable gradient, KVariable fi
 static void k_ad_backward(KVariable root, bool retain_graph, KLocation loc) {
     if (!root.node) k_ad_trap(loc, "Variable.backward needs a value");
     if (!root.node->requires_grad) k_ad_trap(loc, "Variable.backward needs a value with requiresGrad");
-    KAdSet seen;
-    k_ad_set_init(&seen);
-    KAdNode **order = NULL;
-    size_t length = 0, capacity = 0;
-    k_ad_topo_visit(root.node, &seen, &order, &length, &capacity);
+    size_t length = 0;
+    KAdNode **order = k_ad_topo_order(root.node, &length);
+    k_ad_check_graph(order, length, loc);
+    // What an earlier pass left on a result is no part of this one. Leaves add up.
+    for (size_t i = 0; i < length; ++i)
+        if (!order[i]->is_leaf) k_ad_grad_reset(order[i]);
     double *seed = malloc((size_t)(root.node->length ? root.node->length : 1) * sizeof(double));
     if (!seed) k_fatal("Out of memory");
     for (int64_t i = 0; i < root.node->length; ++i) seed[i] = 1.0;
@@ -1648,16 +1718,21 @@ static void k_ad_backward(KVariable root, bool retain_graph, KLocation loc) {
                     free(contrib);
                 }
                 break;
-            case K_AD_OP_NEG: {
+            case K_AD_OP_UNARY:
                 if (a) {
-                    double *contrib = calloc((size_t)n, sizeof(double));
+                    double *contrib = malloc((size_t)(n ? n : 1) * sizeof(double));
                     if (!contrib) k_fatal("Out of memory");
-                    for (int64_t i = 0; i < n; ++i) contrib[i] = -g[i];
+                    int operation = (int)op->scalar;
+                    const double *x = op->saved_a.items;
+                    if (operation == K_AD_UNARY_RELU) {
+                        for (int64_t i = 0; i < n; ++i) contrib[i] = x[i] > 0.0 ? g[i] : 0.0;
+                    } else {
+                        for (int64_t i = 0; i < n; ++i) contrib[i] = g[i] * k_ad_unary_slope(x[i], node->data[i], operation);
+                    }
                     k_ad_accumulate(a, node->rank, node->shape, contrib);
                     free(contrib);
                 }
                 break;
-            }
             case K_AD_OP_MATMUL:
                 if (a && b && a->rank == 2 && b->rank == 2) {
                     int64_t rows = a->shape[0], inner = a->shape[1], cols = b->shape[1];
@@ -1833,16 +1908,13 @@ static void k_ad_backward(KVariable root, bool retain_graph, KLocation loc) {
                 break;
             case K_AD_OP_GELU:
                 if (a) {
-                    const double root = 0.70710678118654752440;
                     const double scale = 0.39894228040143267794; // 1/sqrt(2*pi)
                     double *contrib = calloc((size_t)n, sizeof(double));
                     if (!contrib) k_fatal("Out of memory");
                     for (int64_t i = 0; i < n; ++i) {
                         double x = op->saved_a.items[i];
-                        double inner = root * (x + 0.044715 * x * x * x);
-                        double t = tanh(inner);
-                        double derivative = 0.5 * (1.0 + t) + 0.5 * x * (1.0 - t * t) * root * (1.0 + 3.0 * 0.044715 * x * x);
-                        contrib[i] = g[i] * derivative;
+                        double slope = k_ad_normal_cdf(x) + x * scale * exp(-0.5 * x * x);
+                        contrib[i] = g[i] * slope;
                     }
                     k_ad_accumulate(a, node->rank, node->shape, contrib);
                     free(contrib);
@@ -1894,69 +1966,6 @@ static void k_ad_backward(KVariable root, bool retain_graph, KLocation loc) {
                     if (!contrib) k_fatal("Out of memory");
                     if (length > 0.0) for (int64_t i = 0; i < a->length; ++i) contrib[i] = g[0] * op->saved_a.items[i] / length;
                     k_ad_accumulate(a, a->rank, a->shape, contrib);
-                    free(contrib);
-                }
-                break;
-            case K_AD_OP_RELU:
-                if (a) {
-                    double *contrib = calloc((size_t)n, sizeof(double));
-                    if (!contrib) k_fatal("Out of memory");
-                    for (int64_t i = 0; i < n; ++i) contrib[i] = op->saved_a.items[i] > 0.0 ? g[i] : 0.0;
-                    k_ad_accumulate(a, node->rank, node->shape, contrib);
-                    free(contrib);
-                }
-                break;
-            case K_AD_OP_SIGMOID:
-                if (a) {
-                    double *contrib = calloc((size_t)n, sizeof(double));
-                    if (!contrib) k_fatal("Out of memory");
-                    for (int64_t i = 0; i < n; ++i) contrib[i] = g[i] * node->data[i] * (1.0 - node->data[i]);
-                    k_ad_accumulate(a, node->rank, node->shape, contrib);
-                    free(contrib);
-                }
-                break;
-            case K_AD_OP_TANH:
-                if (a) {
-                    double *contrib = calloc((size_t)n, sizeof(double));
-                    if (!contrib) k_fatal("Out of memory");
-                    for (int64_t i = 0; i < n; ++i) contrib[i] = g[i] * (1.0 - node->data[i] * node->data[i]);
-                    k_ad_accumulate(a, node->rank, node->shape, contrib);
-                    free(contrib);
-                }
-                break;
-            case K_AD_OP_EXP:
-                if (a) {
-                    double *contrib = calloc((size_t)n, sizeof(double));
-                    if (!contrib) k_fatal("Out of memory");
-                    for (int64_t i = 0; i < n; ++i) contrib[i] = g[i] * op->saved_a.items[i] * exp(op->saved_a.items[i]);
-                    k_ad_accumulate(a, node->rank, node->shape, contrib);
-                    free(contrib);
-                }
-                break;
-            case K_AD_OP_LOG:
-                if (a) {
-                    double *contrib = calloc((size_t)n, sizeof(double));
-                    if (!contrib) k_fatal("Out of memory");
-                    for (int64_t i = 0; i < n; ++i) contrib[i] = g[i] / op->saved_a.items[i];
-                    k_ad_accumulate(a, node->rank, node->shape, contrib);
-                    free(contrib);
-                }
-                break;
-            case K_AD_OP_SQRT:
-                if (a) {
-                    double *contrib = calloc((size_t)n, sizeof(double));
-                    if (!contrib) k_fatal("Out of memory");
-                    for (int64_t i = 0; i < n; ++i) contrib[i] = g[i] / (2.0 * node->data[i]);
-                    k_ad_accumulate(a, node->rank, node->shape, contrib);
-                    free(contrib);
-                }
-                break;
-            case K_AD_OP_ABS:
-                if (a) {
-                    double *contrib = calloc((size_t)n, sizeof(double));
-                    if (!contrib) k_fatal("Out of memory");
-                    for (int64_t i = 0; i < n; ++i) contrib[i] = g[i] * (op->saved_a.items[i] > 0.0 ? 1.0 : op->saved_a.items[i] < 0.0 ? -1.0 : 0.0);
-                    k_ad_accumulate(a, node->rank, node->shape, contrib);
                     free(contrib);
                 }
                 break;
@@ -2247,10 +2256,10 @@ static void k_ad_backward(KVariable root, bool retain_graph, KLocation loc) {
                     free(gx); free(gw); free(gb);
                 }
                 break;
-            case K_AD_OP_MAXPOOL2D:
             case K_AD_OP_ADAPTIVE_AVGPOOL2D:
                 if (a) k_ad_adaptive_avg_pool2d_grad(a, g, (int64_t)op->scalar, (int64_t)op->scalar2, loc);
                 break;
+            case K_AD_OP_MAXPOOL2D:
             case K_AD_OP_AVGPOOL2D:
                 if (a) {
                     int64_t n = a->shape[0], c = a->shape[1], h = a->shape[2], width = a->shape[3];
@@ -2313,7 +2322,8 @@ static void k_ad_backward(KVariable root, bool retain_graph, KLocation loc) {
                         for (int64_t o = 0; o < outer; ++o)
                             for (int64_t i = 0; i < per_group; ++i) {
                                 int64_t at = (o * channels + c) * per_group + i;
-                                gx[at] = gamma * op->invstd[c] / (count ? count : 1.0) * (count * g[at] - sum - op->xhat[at] * sum_xhat);
+                                gx[at] = op->flag ? gamma * op->invstd[c] * g[at]
+                                    : gamma * op->invstd[c] / (count ? count : 1.0) * (count * g[at] - sum - op->xhat[at] * sum_xhat);
                                 gw[c] += g[at] * op->xhat[at];
                                 gb[c] += g[at];
                             }
@@ -2336,13 +2346,14 @@ static void k_ad_backward(KVariable root, bool retain_graph, KLocation loc) {
                         double sum = 0.0, sum_xhat = 0.0;
                         for (int64_t i = 0; i < width; ++i) {
                             int64_t at = row * width + i;
-                            sum += g[at];
-                            sum_xhat += g[at] * op->xhat[at];
+                            double scaled = g[at] * (b ? b->data[i] : 1.0);
+                            sum += scaled;
+                            sum_xhat += scaled * op->xhat[at];
                         }
                         for (int64_t i = 0; i < width; ++i) {
                             int64_t at = row * width + i;
-                            double gamma = b ? b->data[i] : 1.0;
-                            gx[at] = gamma * op->invstd[row] / (double)(width ? width : 1) * ((double)width * g[at] - sum - op->xhat[at] * sum_xhat);
+                            double scaled = g[at] * (b ? b->data[i] : 1.0);
+                            gx[at] = op->invstd[row] / (double)(width ? width : 1) * ((double)width * scaled - sum - op->xhat[at] * sum_xhat);
                             gw[i] += g[at] * op->xhat[at];
                             gb[i] += g[at];
                         }
@@ -2465,12 +2476,9 @@ static void k_ad_backward(KVariable root, bool retain_graph, KLocation loc) {
         }
     }
     for (size_t i = 0; i < length; ++i) {
-        if (order[i]->grad) {
-        }
         k_ad_node_release(order[i]);
     }
     free(order);
-    k_ad_set_free(&seen);
 }
 
 static void k_ad_zero_grad(KVariable value) {
@@ -3001,6 +3009,9 @@ static KVariable k_ad_batch_norm(KVariable input, KVariable weight, KVariable bi
     for (int64_t d = 2; d < x->rank; ++d) per_group *= x->shape[d];
     outer = x->length / (channels * per_group);
     (void)per_channel;
+    // Outside training the running statistics stand in for those of this batch.
+    bool tracked = running_mean.node && running_var.node && running_mean.node->length == channels && running_var.node->length == channels;
+    bool fixed = !training && tracked;
     for (int64_t c = 0; c < channels; ++c) {
         double sum = 0.0;
         for (int64_t o = 0; o < outer; ++o)
@@ -3014,6 +3025,10 @@ static KVariable k_ad_batch_norm(KVariable input, KVariable weight, KVariable bi
                 variation += difference * difference;
             }
         variance[c] = variation / (double)(count ? count : 1);
+        if (fixed) {
+            mean[c] = running_mean.node->data[c];
+            variance[c] = running_var.node->data[c];
+        }
         invstd[c] = 1.0 / sqrt(variance[c] + epsilon);
         for (int64_t o = 0; o < outer; ++o)
             for (int64_t i = 0; i < per_group; ++i) {
@@ -3024,7 +3039,7 @@ static KVariable k_ad_batch_norm(KVariable input, KVariable weight, KVariable bi
                 result.node->data[at] = k_ad_round_dtype(xhat[at] * gamma + beta, result.node->dtype);
             }
     }
-    if (training && running_mean.node && running_var.node && running_mean.node->length == channels && running_var.node->length == channels) {
+    if (training && tracked) {
         int64_t count = outer * per_group;
         double unbiased = count > 1 ? (double)count / (double)(count - 1) : 1.0;
         for (int64_t c = 0; c < channels; ++c) {
@@ -3039,7 +3054,9 @@ static KVariable k_ad_batch_norm(KVariable input, KVariable weight, KVariable bi
         if (bias.node) { op->c = bias.node; k_ad_retain_node(bias.node); }
         op->xhat = xhat;
         op->invstd = invstd;
+        k_ad_op_save(op, true, weight.node);
         op->normalized = channels;
+        op->flag = fixed;
         op->scalar = epsilon;
         result.node->op = op;
     } else {
@@ -3089,6 +3106,7 @@ static KVariable k_ad_layer_norm(KVariable input, KVariable weight, KVariable bi
         if (bias.node) { op->c = bias.node; k_ad_retain_node(bias.node); }
         op->xhat = xhat;
         op->invstd = invstd;
+        k_ad_op_save(op, true, weight.node);
         op->normalized = width;
         op->scalar = epsilon;
         result.node->op = op;
@@ -3382,11 +3400,9 @@ static KVariable k_ad_gelu(KVariable value, KLocation loc) {
     KVariable result = k_ad_zeros(a->rank, a->shape, 0.0, false, a->dtype, loc);
     k_ad_set_op(result, K_AD_OP_GELU, value, k_variable_empty());
     if (result.node->op) k_ad_op_save(result.node->op, false, a);
-    const double root = 0.70710678118654752440; // sqrt(1/2)
     for (int64_t i = 0; i < a->length; ++i) {
         double x = a->data[i];
-        double inner = root * (x + 0.044715 * x * x * x);
-        result.node->data[i] = k_ad_round_dtype(0.5 * x * (1.0 + tanh(inner)), result.node->dtype);
+        result.node->data[i] = k_ad_round_dtype(x * k_ad_normal_cdf(x), result.node->dtype);
     }
     return result;
 }
@@ -3435,6 +3451,30 @@ static KVariable k_ad_clamp(KVariable value, double minimum, double maximum, KLo
     for (int64_t i = 0; i < a->length; ++i) {
         double x = a->data[i];
         result.node->data[i] = k_ad_round_dtype(x < minimum ? minimum : x > maximum ? maximum : x, result.node->dtype);
+    }
+    return result;
+}
+
+/// The product of two vectors, as the sum of a recorded multiplication.
+static KVariable k_ad_dot(KVariable left, KVariable right, KLocation loc) {
+    if (!left.node || !right.node || left.node->rank != 1 || right.node->rank != 1 ||
+        left.node->length != right.node->length)
+        k_ad_trap(loc, "Variable.dot needs two vectors of equal length");
+    KVariable product = k_ad_binary(left, right, 2, loc);
+    KVariable result = k_ad_reduce(product, 0, -1000000, false, loc);
+    k_variable_drop(&product);
+    return result;
+}
+
+/// log(x) / log(base). The gradient comes from the division, and each value from the C function,
+/// because log(1000) / log(10) is a little less than 3.
+static KVariable k_ad_log_base(KVariable value, double base, KLocation loc) {
+    KVariable natural = k_ad_unary(value, 2, loc);
+    KVariable result = k_ad_binary_scalar(natural, log(base), 3, loc);
+    k_variable_drop(&natural);
+    for (int64_t i = 0; i < result.node->length; ++i) {
+        double x = value.node->data[i];
+        result.node->data[i] = k_ad_round_dtype(base == 2.0 ? log2(x) : log10(x), result.node->dtype);
     }
     return result;
 }

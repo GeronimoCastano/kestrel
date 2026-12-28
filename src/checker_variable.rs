@@ -102,14 +102,14 @@ impl Checker<'_> {
         let mut effects = false;
         for (position, input) in inputs.iter().enumerate() {
             let label = labels[position].unwrap_or("");
-            let hint = spec.hint_for(label);
-            let ty = self.infer(input, hint.as_ref());
+            let wanted = variable_argument(&name, label);
+            let hint = match &wanted {
+                VariableArgument::Exactly(ty) => Some(ty),
+                _ => None,
+            };
+            let ty = self.infer(input, hint);
             let ty = self.inference.resolve(&ty);
-            if let Some(wanted) = &hint
-                && !matches!(name.as_str(), "fromArray" | "parameter" | "spline")
-            {
-                self.require(input, wanted, &ty);
-            }
+            self.require_variable_argument(input, &wanted, &ty);
             parameters.push(ty.clone());
             arguments.push((ordered[position].0.clone(), ty, *input, false));
             if matches!(name.as_str(), "backward") {
@@ -153,6 +153,48 @@ impl Checker<'_> {
         function.effects = effects;
         arguments.sort_by_key(|argument| argument.2.span.start);
         Some(self.apply(node, Type::Function(function.clone()), &arguments, expected))
+    }
+
+    fn require_variable_argument(&mut self, input: &Node, wanted: &VariableArgument, ty: &Type) {
+        let mut plain = ty;
+        while let Type::Borrow(inner) | Type::StoredView(inner) = plain {
+            plain = inner;
+        }
+        if matches!(plain, Type::Invalid | Type::Never | Type::Variable(_)) {
+            return;
+        }
+        let int = Type::named("Int");
+        let (fits, needs, hint) = match wanted {
+            VariableArgument::Exactly(expected) => return self.require(input, expected, ty),
+            VariableArgument::Operand => (
+                crate::types::is_variable(plain) || *plain == int || *plain == Type::named("double"),
+                "a Variable or a number",
+                "Pass a Variable, an Int or a double.",
+            ),
+            VariableArgument::Number => (
+                *plain == int || *plain == Type::named("double"),
+                "a number",
+                "Pass an Int or a double.",
+            ),
+            VariableArgument::Shape => (
+                match plain {
+                    Type::Tuple(sizes) => sizes.iter().all(|size| *size == int),
+                    Type::Named(name, item) => name == "Array" && item[..] == [int],
+                    _ => false,
+                },
+                "a tuple of Int or an Array[Int]",
+                "Write each size, as in `(2, 3)`, or `(4,)` for one dimension.",
+            ),
+            VariableArgument::Tensor => (
+                crate::types::is_tensor(plain),
+                "a Tensor",
+                "Use `Variable.fromArray(values, shape)` for an Array[double].",
+            ),
+        };
+        if !fits {
+            let found = format!("Expected {needs}, found {ty} in `{}`.", self.text(input));
+            self.error(input, "E_TYPE", found, hint);
+        }
     }
 
     /// The members that are values rather than calls. Only the transpose alias
@@ -318,30 +360,49 @@ struct VariableSpec {
 }
 
 impl VariableSpec {
-    fn hint_for(&self, label: &str) -> Option<Type> {
-        use crate::types::Type;
-        match label {
-            "axis" | "dim" | "start" | "stop" | "steps" | "n" | "dim0" | "dim1" => {
-                Some(Type::named("Int"))
-            }
-            "keepdim" | "retainGraph" | "training" | "requiresGrad" | "enabled" => Some(Type::named("Bool")),
-            "value" | "min" | "max" | "slope" | "eps" | "p" | "alpha" | "low" | "high"
-            | "step" | "beta" | "fill" | "scale" => Some(Type::named("double")),
-            "dtype" | "device" | "path" => Some(Type::named("String")),
-            "stride" | "padding" | "dilation" | "groups" | "kernel" => Some(Type::named("Int")),
-            "epsilon" | "momentum" => Some(Type::named("double")),
-            "shape" | "axes" | "source" => None,
-            "values" => Some(Type::applied(
-                "Array",
-                vec![Type::named("double")],
-            )),
-            _ => None,
-        }
-    }
-
     fn hint(&self) -> &'static str {
         (self.hint)()
     }
+}
+
+/// What one argument of a Variable function accepts.
+enum VariableArgument {
+    Exactly(Type),
+    /// A Variable or a number, as in `x.add(2.0)`.
+    Operand,
+    /// An Int or a double, as in `Variable.arange(0, x.shape()[1])`.
+    Number,
+    /// A tuple of Int or an Array[Int].
+    Shape,
+    Tensor,
+}
+
+/// The type of the argument that `variable_labels` or `variable_static_labels` calls `label`.
+fn variable_argument(name: &str, label: &str) -> VariableArgument {
+    use VariableArgument::{Exactly, Number, Operand, Shape, Tensor};
+    let ty = match (name, label) {
+        ("eye", _) | ("seed", _) | ("randint", "low" | "high") => "Int",
+        ("arange" | "linspace", "start" | "stop") => return Number,
+        ("fromTensor", _) => return Tensor,
+        ("matmul" | "mm" | "bmm" | "dot" | "cat" | "copy_", "other") => "Variable",
+        ("rightAdd" | "rightSubtract" | "rightMultiply" | "rightDivide", _) => "Variable",
+        (_, "other") => return Operand,
+        (_, "shape") => return Shape,
+        (_, "values") => return Exactly(Type::applied("Array", vec![Type::named("double")])),
+        (_, "dtype" | "device" | "path") => "String",
+        (_, "keepdim" | "retainGraph" | "training" | "requiresGrad" | "enabled") => "Bool",
+        (_, "axis" | "dim" | "dim0" | "dim1" | "startDim" | "start" | "end" | "steps") => "Int",
+        (_, "stride" | "padding" | "dilation" | "groups" | "kernel" | "outHeight" | "outWidth") => {
+            "Int"
+        }
+        (_, "source" | "target" | "weight" | "bias" | "indices" | "cell") => "Variable",
+        (_, "runningMean" | "runningVar" | "parameter" | "gradient" | "first" | "second") => {
+            "Variable"
+        }
+        (_, "weightInput" | "biasInput" | "weightHidden" | "biasHidden") => "Variable",
+        _ => "double",
+    };
+    Exactly(Type::named(ty))
 }
 
 fn variable_static(name: &str) -> Option<VariableSpec> {
@@ -542,8 +603,7 @@ fn variable_labels(name: &str, arity: usize) -> Option<Vec<Option<&'static str>>
         | "log2" | "log10" | "sqrt" | "rsqrt" | "sin" | "cos" | "tan" | "asin" | "acos"
         | "atan" | "sinh" | "cosh" | "tanh" | "sigmoid" | "relu" | "silu" | "gelu"
         | "sum" | "mean" | "prod" | "max" | "min" | "argmax" | "argmin" | "norm"
-        | "squeeze" | "flatten" | "add_" | "sub_" | "mul_" | "div_" | "fill_" | "zero_"
-        | "copy_", 0) => &[],
+        | "squeeze" | "flatten" | "zero_", 0) => &[],
         ("isTraining", 0) => &[],
         ("backward", 0) => &[],
         ("backward", 1) => &[Some("retainGraph")],
