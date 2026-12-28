@@ -24817,7 +24817,7 @@
         "receiver": "Rat",
         "signature": "Rat.toDouble() : double",
         "parameters": [],
-        "documentation": "The nearest double, give or take the last bit.",
+        "documentation": "The nearest double. A size past the largest double gives an infinity.",
         "module": "std.rat"
       },
       {
