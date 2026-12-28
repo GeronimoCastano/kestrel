@@ -8614,6 +8614,19 @@ impl Kernel<'_> {
         let known = self.parsed.source.proved.get();
         let known = known.map(|kept| kept.contains(&node.span.start));
         let mut presupposes = known.unwrap_or(false);
+        // A citation finds its arguments by name, so two parameters with one name would trade types.
+        let mut names = BTreeSet::new();
+        let mut once = |name: &str, span: Span| {
+            if name == "_" || names.insert(name.to_owned()) {
+                return Ok(());
+            }
+            fail(
+                span,
+                "E_DUPLICATE_NAME",
+                format!("Parameter `{name}` is repeated."),
+                "Give each parameter and assumption a different name.",
+            )
+        };
         for parameter in node
             .child(K::ParameterList)
             .map(|p| p.children.as_slice())
@@ -8623,6 +8636,7 @@ impl Kernel<'_> {
                 .child(K::Name)
                 .map(|n| self.text(n).to_owned())
                 .unwrap_or_default();
+            once(&pname, parameter.span)?;
             if let Some(claim) = parameter.child(K::Proposition) {
                 let claim = claim.children.first().unwrap_or(claim);
                 let prop = self.prop(claim, &ctx.scope)?;
@@ -8654,6 +8668,7 @@ impl Kernel<'_> {
         }
         for requirement in node.children.iter().filter(|n| n.kind == K::Requires) {
             let hname = self.text(&requirement.children[0]).to_owned();
+            once(&hname, requirement.span)?;
             let prop = self.prop(&requirement.children[1], &ctx.scope)?;
             self.transparent(&prop, requirement.span)?;
             // An assumption carries its own definedness (Q82): inside the proof,

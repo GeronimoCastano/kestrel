@@ -6,6 +6,15 @@ bumps the minor number.
 
 ## Unreleased
 
+- A theorem names each parameter and assumption once, and a repeated name is `E_DUPLICATE_NAME`. With
+  `theorem all(k : Int, k : One)` the two parameters traded types, and `kestrel check` accepted a proof of `5 = 6`.
+  `kestrel check --trusted` did list that proof as not checked by the kernel.
+- A proof without its last `}` at the end of a file is an error.
+- `try { ... }` in a proof keeps what its block did. It ran the block again until it failed and then undid all of it, so
+  `try { intro a }` did nothing. `repeat { ... }` stops before the round that fails; that round was an error.
+- A tactic with a missing bracket, as in `simp [h }`, is an error, and so is a word in `try` that is no tactic. The proof
+  passed when it did not need that line.
+- `rfl` proves an equation that a name stands for, such as `same(x, x)` with `function same(a b : Int) : Prop = a = b`.
 - New operator `≫`, or `\bind`, for steps that each return an Option, a List or a type of your own: `Some(12) ≫ half ≫ half`.
   `m ≫ f` calls `m.flatMap(f)`, so your type needs that method and nothing else. In `a => half(a) ≫ b => Some(a + b)` a
   later step uses an earlier value. The formatter gives each step of a long chain its own line.

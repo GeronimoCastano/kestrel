@@ -474,3 +474,104 @@ fn names_from_lean_say_which_word_to_write() {
         assert!(format!("{:?}", found.hint).contains(word), "{found:?}");
     }
 }
+
+/// A citation finds its arguments by name. Two parameters called `k` traded types, and `5 = 6` followed.
+#[test]
+fn a_theorem_names_each_parameter_once() {
+    let one = "enum One { A }\n";
+    for theorem in [
+        "theorem all(k : Int, k : One) : k = One.A by { cases k { A => { trivial } } }\n\
+         theorem odd(z : One) : 5 = 6 by { have p := all(5, z); have q := all(6, z); auto }",
+        "theorem all(k k : Int) : k = k by { trivial }",
+        "theorem all(k : Int, h : k = 1, h : k = k) : k = k by { trivial }",
+        "theorem all(k : Int, k : 1 = 1) : 1 = 1 by { trivial }",
+        "theorem all(h : Int) : h = 1 requires h : h = 1 by { exact h }",
+        "trait Law { theorem all(k : Int, k : Bool) : k = k }",
+    ] {
+        let module = check_source("proof.kes", &format!("{one}{theorem}"));
+        let found = module.checked.diagnostics.first().map(|d| d.code);
+        assert_eq!(found, Some("E_DUPLICATE_NAME"), "{theorem}");
+    }
+    let unnamed = "theorem all(_ : Int, _ : Bool) : 1 = 1 by { trivial }";
+    assert!(check_source("proof.kes", unnamed).checked.is_ok());
+}
+
+#[test]
+fn a_proof_ends_with_its_brace() {
+    for (open, code) in [
+        ("{", "E_PROOF_INCOMPLETE"),
+        ("{ trivial", "E_EXPECTED"),
+        ("{ try { trivial", "E_EXPECTED"),
+        ("{ have h : n = n by { trivial", "E_EXPECTED"),
+        (
+            "{ cases n { Zero => { trivial } Succ(k) => { trivial }",
+            "E_EXPECTED",
+        ),
+        ("{ exact by { trivial", "E_EXPECTED"),
+    ] {
+        let source = format!("theorem a(n : Nat) : n = n by {open}");
+        let module = check_source("proof.kes", &source);
+        let mut found = module
+            .parsed
+            .diagnostics
+            .iter()
+            .chain(&module.checked.diagnostics);
+        assert_eq!(found.next().map(|d| d.code), Some(code), "{source}");
+    }
+}
+
+#[test]
+fn rfl_proves_an_equation_behind_a_name() {
+    for proof in [
+        "theorem ex(P : Int -> Prop, x : Int, h : P(x)) : exists y : Int, P(y) by { exists x; exact h }\n\
+         theorem fine(x : Int) : exists z : Int, z = x by { exact ex(y => y = x, x)(by { rfl }) }",
+        "function same(a b : Int) : Prop = a = b\n\
+         theorem fine(x : Int) : same(x, x) by { rfl }",
+    ] {
+        assert_eq!(listed("proof.kes", proof), [], "{proof}");
+    }
+    let wrong = "function same(a b : Int) : Prop = a = b\n\
+                 theorem bad(x y : Int) : same(x, y) by { rfl }";
+    assert!(!check_source("proof.kes", wrong).checked.is_ok());
+}
+
+#[test]
+fn try_keeps_what_worked_and_repeat_stops_before_a_round_that_fails() {
+    let both = "theorem t(P : Prop, Q : Prop, p : P, q : Q) : P and Q by";
+    for proof in [
+        "theorem t() : forall a : Int, a = a by { try { intro a }; rfl }".to_owned(),
+        "theorem t() : forall a b c : Int, a = a by { repeat { intro a }; rfl }".to_owned(),
+        format!("{both} {{ try {{ constructor }}; repeat {{ assumption }} }}"),
+        format!("{both} {{ repeat {{ constructor; exact p }}; exact q }}"),
+        // A block that fails halfway leaves nothing behind.
+        format!("{both} {{ try {{ constructor; exact q }}; constructor; exact p; exact q }}"),
+        format!("{both} {{ try {{ sorry; exact p }}; constructor; exact p; exact q }}"),
+    ] {
+        assert_eq!(listed("proof.kes", &proof), [], "{proof}");
+        let module = check_source("proof.kes", &proof);
+        assert!(module.checked.diagnostics.is_empty(), "{proof}");
+    }
+}
+
+#[test]
+fn a_mistyped_tactic_is_an_error_wherever_it_stands() {
+    for (tactics, code) in [
+        ("simp [h }", "E_TACTIC_ARGUMENT"),
+        ("rw [h\n trivial }", "E_TACTIC_ARGUMENT"),
+        ("arith [h; trivial }", "E_TACTIC_ARGUMENT"),
+        ("auto [ }", "E_TACTIC_ARGUMENT"),
+        ("try { ) }; trivial }", "E_TACTIC_UNKNOWN"),
+        ("try { autoo }; trivial }", "E_TACTIC_UNKNOWN"),
+        ("try { exact }; trivial }", "E_TACTIC_ARGUMENT"),
+        ("repeat { autoo; trivial } }", "E_TACTIC_UNKNOWN"),
+    ] {
+        let source = format!("theorem t(n : Nat, h : n = n) : n = n by {{ {tactics}");
+        let module = check_source("proof.kes", &source);
+        let mut found = module
+            .parsed
+            .diagnostics
+            .iter()
+            .chain(&module.checked.diagnostics);
+        assert_eq!(found.next().map(|d| d.code), Some(code), "{source}");
+    }
+}

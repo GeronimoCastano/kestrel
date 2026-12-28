@@ -3386,10 +3386,25 @@ impl<'a> Parser<'a> {
                         if let Some(token) = token {
                             let keyword = Node::leaf(K::Name, token.span);
                             let end = p.start().max(token.span.end);
+                            let mut parts = vec![keyword];
+                            // These may stand alone, so the kernel has to see that this one
+                            // has a part that did not parse.
+                            if matches!(
+                                &p.text[token.span.range()],
+                                "rw" | "simp"
+                                    | "auto"
+                                    | "arith"
+                                    | "algebra"
+                                    | "ext"
+                                    | "pushNeg"
+                                    | "try"
+                            ) {
+                                parts.push(Node::leaf(K::Error, Span::new(token.span.end, end)));
+                            }
                             children.push(Node::new(
                                 K::Tactic,
                                 Span::new(token.span.start, end),
-                                vec![keyword],
+                                parts,
                             ));
                         }
                         p.separators();
@@ -3412,7 +3427,11 @@ impl<'a> Parser<'a> {
                 }
                 p.separators();
             }
-            if !p.eof() {
+            if p.eof() {
+                // The kernel reports the missing brace once the proof is finished. Until
+                // then an editor shows the goal that is left.
+                children.push(Node::leaf(K::Error, Span::new(p.end(), p.end())));
+            } else {
                 p.expect("}")?;
             }
             Ok(p.node(K::TacticScript, start, children))

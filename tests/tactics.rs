@@ -441,6 +441,27 @@ fn goals_stay_visible_before_the_tactic_block_is_closed() {
 }
 
 #[test]
+fn goals_stay_visible_inside_an_open_bracket() {
+    for open in [
+        "simp [",
+        "simp [h",
+        "rw [",
+        "auto [h,",
+        "try {",
+        "pushNeg at",
+    ] {
+        for close in ["", "\n}\n"] {
+            let source = format!("theorem t(P : Prop, h : P) : P by {{\n    {open}{close}");
+            let parsed = parse_file("tactics.kes", &source);
+            let checked = check(&parsed);
+            let report = goals_at(&parsed, &checked, source.find(open).unwrap());
+            assert_eq!(report.goals.len(), 1, "{source}");
+            assert_eq!(report.goals[0].target, "P", "{source}");
+        }
+    }
+}
+
+#[test]
 fn goals_stay_visible_when_exact_has_no_argument_yet() {
     let source = "example[U](A : Set[U], x : U, h : x ∈ A) : x ∈ A by {\n    exact\n}\n";
     let parsed = parse_file("tactics.kes", source);

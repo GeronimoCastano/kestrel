@@ -469,8 +469,8 @@ Lean users expect.
 | `sorry` | Closes the goal with an admitted proof and a warning. |
 | `skip` | Does nothing. |
 | `done` | Fails unless every goal is closed. |
-| `repeat { ... }` | Repeats a block until it makes no progress or every goal closes. |
-| `try { ... }` | Runs a block and restores the state if it fails. |
+| `repeat { ... }` | Repeats a block until it fails, makes no progress or closes every goal. The first round must work. |
+| `try { ... }` | Runs a block once and restores the state if it fails. |
 | `{ ... }` | A bullet: runs the block on the current goal. |
 
 The proof must close every goal. An unfinished script reports

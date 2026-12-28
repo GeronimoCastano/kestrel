@@ -282,6 +282,14 @@ impl Kernel<'_> {
         let mut state = vec![initial];
         self.run_tactics_into(script, &mut state, current, Some(record))?;
         if state.is_empty() {
+            if let Some(end) = script.child(K::Error) {
+                return fail(
+                    end.span,
+                    "E_EXPECTED",
+                    "Expected `}`, found the end of the input.",
+                    "Put `}` here.",
+                );
+            }
             self.record.proof = self.record.finish(root);
             Ok(())
         } else {
@@ -302,6 +310,9 @@ impl Kernel<'_> {
         _record: Option<&mut Vec<StepState>>,
     ) -> Found<()> {
         for tactic in &script.children {
+            if tactic.kind == K::Error {
+                continue;
+            }
             if tactic.kind == K::TacticBlock {
                 self.run_tactics_into(tactic, state, current, None)?;
                 continue;
@@ -337,6 +348,14 @@ impl Kernel<'_> {
                 "Start the line with a tactic such as intro, exact or simp.",
             );
         };
+        if let Some(rest) = node.child(K::Error) {
+            return fail(
+                rest.span,
+                "E_TACTIC_ARGUMENT",
+                format!("What follows `{keyword}` is not complete."),
+                "Finish the line and close each bracket.",
+            );
+        }
         if keyword == "done" {
             if state.is_empty() {
                 return Ok(());
@@ -830,12 +849,12 @@ impl Kernel<'_> {
     }
 
     fn close_rfl(&mut self, node: &Node, goal: &TacticGoal) -> Found<()> {
-        // A membership goal unfolds one step, so `rfl` proves `A ∈ {A}` and
-        // `A ∈ {x : U | x = A}` as the equalities they are.
-        let target = if matches!(goal.target, Prop::Mem(..)) {
-            self.unfold_head(&goal.target)
-        } else {
+        // Another goal unfolds one step, so `rfl` proves `A ∈ {A}`,
+        // `A ∈ {x : U | x = A}` and `P(x)` with `y => y = x` for `P` as the equalities they are.
+        let target = if matches!(goal.target, Prop::Eq(..) | Prop::Iff(..)) {
             goal.target.clone()
+        } else {
+            self.unfold_head(&goal.target)
         };
         let target = &target;
         if matches!(
@@ -2264,7 +2283,7 @@ impl Kernel<'_> {
                             "A tuple names the parts of an `and`, an `iff` or an `exists`, and this is `{}`.",
                             pretty_prop(&fact)
                         ),
-                        "Use cases for an `or`, or bind one name.",
+                        "Use cases for an `or`, or bind one name. `P and Q and R` groups to the left: `let ((p, q), r) := h`.",
                     );
                 }
             };
@@ -3251,33 +3270,36 @@ impl Kernel<'_> {
         span: Span,
         attempt: bool,
     ) -> Found<()> {
-        let saved = state.clone();
-        let saved_trust = self.smt_trusted.get();
         let mut rounds = 0;
         loop {
+            let saved = state.clone();
+            let mut start = self.attempt(current);
             let before = snapshot(state);
             if let Err(error) = self.run_tactics_into(block, state, current, None) {
-                if attempt {
-                    *state = saved;
-                    self.smt_trusted.set(saved_trust);
-                    return Ok(());
+                // `try` undoes a block that fails, and `repeat` stops before the round that
+                // fails. A word that is no tactic, or one without its argument, is a mistake.
+                if error.code.starts_with("E_TACTIC_") || (!attempt && rounds == 0) {
+                    return Err(error);
                 }
-                return Err(error);
+                *state = saved;
+                // The editor still shows the goals inside the block.
+                start.states = self.tactic_states.len();
+                self.undo(start, current);
+                return Ok(());
             }
             rounds += 1;
-            if state.is_empty() || snapshot(state) == before || rounds >= 64 {
-                break;
+            if attempt || state.is_empty() || snapshot(state) == before {
+                return Ok(());
+            }
+            if rounds >= 64 {
+                return fail(
+                    span,
+                    "E_PROOF_LIMIT",
+                    "repeat stopped after 64 rounds without finishing.",
+                    "Make each round simplify the goal.",
+                );
             }
         }
-        if !attempt && rounds >= 64 && !state.is_empty() {
-            return fail(
-                span,
-                "E_PROOF_LIMIT",
-                "repeat stopped after 64 rounds without finishing.",
-                "Make each round simplify the goal.",
-            );
-        }
-        Ok(())
     }
 }
 
