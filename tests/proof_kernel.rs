@@ -488,7 +488,7 @@ fn a_theorem_names_each_parameter_once() {
         "theorem all(h : Int) : h = 1 requires h : h = 1 by { exact h }",
         "trait Law { theorem all(k : Int, k : Bool) : k = k }",
     ] {
-        let module = check_source("proof.kes", &format!("{one}{theorem}"));
+        let module = check_source("proof.kes", format!("{one}{theorem}"));
         let found = module.checked.diagnostics.first().map(|d| d.code);
         assert_eq!(found, Some("E_DUPLICATE_NAME"), "{theorem}");
     }

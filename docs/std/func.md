@@ -4,7 +4,7 @@ Three functions for passing behaviour around: `identity`, `compose` and
 `constant`.
 
 ```kestrel
-import std.func
+import std.func.{identity, compose, constant}
 
 function twice(x : Int) : Int = x * 2
 function plusOne(x : Int) : Int = x + 1

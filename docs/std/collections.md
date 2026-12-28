@@ -5,7 +5,7 @@ The names of the standard containers, in one import.
 ```kestrel
 import std.collections
 
-let names := List()            // an immutable list
+let names := ["Ada", "Alan"]   // an immutable list
 let mut counts := MutMap()     // a map you can change
 counts.put("a", 1)
 print(names.length())

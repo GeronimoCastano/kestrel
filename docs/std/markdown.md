@@ -29,7 +29,8 @@ A comment in the source, `<!-- like this -->`, is left out.
 ```kestrel
 import std.markdown.{parse, plainText, Block}
 
-let titles := [plainText(parts) for (Block.Heading(_, parts)) in parse("# Bread\n\nText\n\n## Rolls")]
+let page := parse("# Bread\n\nText\n\n## Rolls")
+let titles := page.flatMap(block => if let Block.Heading(_, parts) := block { Some(plainText(parts)) } else { None })
 print(titles.toList())   // [Bread, Rolls]
 ```
 
@@ -60,7 +61,9 @@ print(toHtml(blocks))
 // <h1>Bread</h1>
 // <p>Buy <strong>two</strong> loaves.</p>
 
-print([plainText(parts) for (Block.Paragraph(parts)) in blocks].toList())   // [Buy two loaves.]
+for (block in blocks) {
+    if let Block.Paragraph(parts) := block { print(plainText(parts)) }   // Buy two loaves.
+}
 ```
 
 - Titles, paragraphs, lists, tables, quotes, code, links and pictures stay. Scripts, styles, forms and

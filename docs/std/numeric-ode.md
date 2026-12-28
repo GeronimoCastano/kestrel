@@ -59,7 +59,7 @@ import std.math
 
 let decay := ode.solve((t, y) => -y, 1.0, 0.0, 2.0)?
 print(decay.steps())                              // 200
-print((decay.finalValue() - math.exp(-2.0)).abs())   // 2.2744639505134501e-11
+print((decay.finalValue() - math.exp(-2.0)).abs())   // 2.27446395051345e-11
 ```
 
 Neighbouring grid points are at most `step` apart, and the last step is
@@ -93,7 +93,7 @@ let tight := ode.solveAdaptive((t, y) => y, 1.0, 0.0, 2.0, tolerance = 1.0e-9)?
 print(loose.steps())                                  // 6
 print(tight.steps())                                  // 33
 print((loose.finalValue() - math.exp(2.0)).abs())     // 0.00010722611179048158
-print((tight.finalValue() - math.exp(2.0)).abs())     // 3.8899079513043944e-09
+print((tight.finalValue() - math.exp(2.0)).abs())     // 3.889907951304394e-09
 ```
 
 The promise is on each step, not on the whole solve. A smaller tolerance gives a

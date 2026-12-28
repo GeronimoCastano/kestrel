@@ -6,8 +6,8 @@ name; the calls are checked while the program runs, not by the checker.
 ```kestrel
 import python "numpy" as np
 
-let a := np.array([1.0, 2.0])
-print(a)
+let total : double := np.array([1.0, 2.0])?.sum()?
+print(total)   // 3.0
 ```
 
 ## How it works

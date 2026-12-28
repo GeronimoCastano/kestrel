@@ -53,7 +53,7 @@ differentiable value from them.
 ## Defining a model
 
 ```kestrel
-import std.kesnet.{Module, Linear, ReLU, Variable}
+import std.kesnet.{Module, Linear, ReLU}
 
 public class TwoLayerNet extends Module {
     public var first : Linear

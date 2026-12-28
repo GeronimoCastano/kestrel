@@ -7,8 +7,8 @@ import std.time
 
 let started := time.monotonic()
 time.sleep(0.25)
-let elapsed := time.monotonic() - started
-print(f"{elapsed / 1_000_000.0:.3f} s")
+let elapsed := time.monotonic() - started          // nanoseconds
+print(f"{elapsed.toDouble() / 1_000_000_000.0:.3f} s")
 ```
 
 ## Functions

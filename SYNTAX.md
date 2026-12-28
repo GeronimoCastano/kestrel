@@ -253,9 +253,9 @@ boundary's Kestrel functions and never C.
 ```kestrel
 boundary
 import c "math.h"                  // the compiler reads the signatures from the header
-let r := unsafe { sqrt(2.0) }      // unchecked call, marked by the unsafe block
-
 import python "numpy" as np
+
+let r := unsafe { sqrt(2.0) }      // unchecked call, marked by the unsafe block
 let a := np.array([1.0, 2.0])      // Python values are checked when they run
 ```
 
@@ -625,7 +625,7 @@ async function calculate(x : Int) {
 
 scope {
     let work := calculate(9)
-    let other := async calculate(4)
+    let other := calculate(4)
     print(await work)
     print(await other)
 }
@@ -761,8 +761,8 @@ The catch binding is an Error. The finally block runs once after a normal result
 ## Equality
 
 ```kestrel
-let same := square1 == square2     // calls your equals method
-let plain := add(n, Zero) = n      // in a theorem: a statement to prove
+let alike := square1 == square2     // calls your equals method
+theorem plain(n : Nat) : n + 0 = n by { algebra }  // a statement to prove
 // 1 == 1.0 is true: the integer literal adopts double exactly
 ```
 
@@ -1002,7 +1002,7 @@ function count(n : Nat) : Nat requires addZeroR(n) {
 ```kestrel
 function gcd(a : Nat, b : Nat) : Nat decreases b = if b == 0 { a } else { gcd(b, a % b) }
 
-theorem example() : gcd(12, 18) = 6 by { decide }
+theorem sample() : gcd(12, 18) = 6 by { decide }
 
 theorem step(a b : Nat, h : 0 < b) : gcd(a, b) = gcd(b, a % b) by { simp [gcd] }
 
