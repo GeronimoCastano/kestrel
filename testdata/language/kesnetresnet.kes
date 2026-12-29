@@ -2,7 +2,7 @@
 // so a published model loads as it is, 87 MB:
 //
 //     curl -LO https://huggingface.co/timm/resnet34.a1_in1k/resolve/main/model.safetensors
-//     kestrel run kesnetresnet.kes photo.jpg
+//     kestrel run kesnetresnet.kes -- photo.jpg
 //
 // It prints the five classes of ImageNet that fit best, by number. Class 281 is a tabby cat.
 import std.fs
