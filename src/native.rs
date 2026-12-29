@@ -2829,6 +2829,21 @@ enum Target {
     Session,
 }
 
+/// The arithmetic of KesNet for values stored as `real`, which is `double` or `float`. The C file
+/// says what its placeholders mean.
+fn autograd_kernels(real: &str) -> String {
+    let (prefix, suffix) = if real == "float" {
+        ("k_ad32_", "f(")
+    } else {
+        ("k_ad64_", "(")
+    };
+    include_str!("autograd_kernels.c")
+        .replace("KReal", real)
+        .replace("kr_", prefix)
+        .replace("Kr", if real == "float" { "KAd32" } else { "KAd64" })
+        .replace("_r(", suffix)
+}
+
 /// The C runtime. A program has the parts that it uses. A session has every part, as a later
 /// entry may import any module, and brings its own Python and no traces.
 fn runtime_source(program: Option<&Program>, trace: Option<&trace::Analysis>) -> String {
@@ -2841,6 +2856,9 @@ fn runtime_source(program: Option<&Program>, trace: Option<&trace::Analysis>) ->
         include_str!("bigint_runtime.c"),
         include_str!("tensor_runtime.c"),
         include_str!("autograd_runtime.c"),
+        &autograd_kernels("double"),
+        &autograd_kernels("float"),
+        include_str!("autograd_api.c"),
         include_str!("numerical_runtime.c"),
         include_str!("probability_runtime.c"),
     ] {

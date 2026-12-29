@@ -95,13 +95,13 @@ impl Emitter<'_> {
                 };
                 let call = match operation {
                     "randn" => self.variable_shape_call(&atoms[0], |rank, dims| {
-                        format!("k_ad_randn({rank}, {dims}, false, K_AD_F64, {at})")
+                        format!("k_ad_randn({rank}, {dims}, false, k_ad_default_dtype, {at})")
                     })?,
                     "rand" => self.variable_shape_call(&atoms[0], |rank, dims| {
-                        format!("k_ad_uniform({rank}, {dims}, 0.0, 1.0, false, K_AD_F64, {at})")
+                        format!("k_ad_uniform({rank}, {dims}, 0.0, 1.0, false, k_ad_default_dtype, {at})")
                     })?,
                     _ => self.variable_shape_call(&atoms[0], |rank, dims| {
-                        format!("k_ad_zeros({rank}, {dims}, {fill}, false, K_AD_F64, {at})")
+                        format!("k_ad_zeros({rank}, {dims}, {fill}, false, k_ad_default_dtype, {at})")
                     })?,
                 };
                 Ok(call)
@@ -113,14 +113,14 @@ impl Emitter<'_> {
                 }
                 if atoms.len() == 1 {
                     Ok(format!(
-                        "({{ KRecord_{id} values_ = {values}; k_ad_from_values(values_.length, values_.items, 1, (int64_t[]){{values_.length}}, {}, K_AD_F64, {at}); }})",
+                        "({{ KRecord_{id} values_ = {values}; k_ad_from_values(values_.length, values_.items, 1, (int64_t[]){{values_.length}}, {}, k_ad_default_dtype, {at}); }})",
                         if operation == "parameter" { "true" } else { "false" }
                     ))
                 } else {
                     let mut prologue = String::new();
                     let (rank, dims) = self.variable_shape(&atoms[1], &mut prologue)?;
                     Ok(format!(
-                        "({{ KRecord_{id} values_ = {values}; {prologue} k_ad_from_values(values_.length, values_.items, {rank}, {dims}, {}, K_AD_F64, {at}); }})",
+                        "({{ KRecord_{id} values_ = {values}; {prologue} k_ad_from_values(values_.length, values_.items, {rank}, {dims}, {}, k_ad_default_dtype, {at}); }})",
                         if operation == "parameter" { "true" } else { "false" }
                     ))
                 }
@@ -131,24 +131,24 @@ impl Emitter<'_> {
                     return Err("Variable.fromTensor needs a DynTensor".into());
                 }
                 Ok(format!(
-                    "k_ad_from_tensor(&({}).value, false, K_AD_F64, {at})",
+                    "k_ad_from_tensor(&({}).value, false, k_ad_default_dtype, {at})",
                     expression
                 ))
             }
             "scalar" => Ok(format!(
-                "({{ int64_t shape_[1] = {{0}}; k_ad_zeros(0, shape_, {}, false, K_AD_F64, {at}); }})",
+                "({{ int64_t shape_[1] = {{0}}; k_ad_zeros(0, shape_, {}, false, k_ad_default_dtype, {at}); }})",
                 as_double(0)?
             )),
             "arange" => {
                 let step = if atoms.len() > 2 { as_double(2)? } else { "1.0".into() };
                 Ok(format!(
-                    "k_ad_arange({}, {}, {step}, false, K_AD_F64, {at})",
+                    "k_ad_arange({}, {}, {step}, false, k_ad_default_dtype, {at})",
                     as_double(0)?,
                     as_double(1)?
                 ))
             }
             "linspace" => Ok(format!(
-                "k_ad_linspace({}, {}, {}, false, K_AD_F64, {at})",
+                "k_ad_linspace({}, {}, {}, false, k_ad_default_dtype, {at})",
                 as_double(0)?,
                 as_double(1)?,
                 as_double(2)?
@@ -201,7 +201,7 @@ impl Emitter<'_> {
                 let low = as_double(1)?;
                 let high = as_double(2)?;
                 self.variable_shape_call(&atoms[0], |rank, dims| {
-                    format!("k_ad_uniform({rank}, {dims}, {low}, {high}, false, K_AD_F64, {at})")
+                    format!("k_ad_uniform({rank}, {dims}, {low}, {high}, false, k_ad_default_dtype, {at})")
                 })
             }
             "randLike" => Ok(format!(
@@ -362,8 +362,8 @@ impl Emitter<'_> {
             "square" => Ok(format!("k_ad_pow_scalar({}, 2.0, {at})", pointer(0)?)),
             "exp" => Ok(format!("k_ad_unary({}, 1, {at})", pointer(0)?)),
             "log" => Ok(format!("k_ad_unary({}, 2, {at})", pointer(0)?)),
-            "log2" => Ok(format!("k_ad_log_base({}, 2.0, {at})", pointer(0)?)),
-            "log10" => Ok(format!("k_ad_log_base({}, 10.0, {at})", pointer(0)?)),
+            "log2" => Ok(format!("k_ad_unary({}, K_AD_UNARY_LOG2, {at})", pointer(0)?)),
+            "log10" => Ok(format!("k_ad_unary({}, K_AD_UNARY_LOG10, {at})", pointer(0)?)),
             "sqrt" => Ok(format!("k_ad_unary({}, 3, {at})", pointer(0)?)),
             "tanh" => Ok(format!("k_ad_unary({}, 4, {at})", pointer(0)?)),
             "sigmoid" => Ok(format!("k_ad_unary({}, 5, {at})", pointer(0)?)),
