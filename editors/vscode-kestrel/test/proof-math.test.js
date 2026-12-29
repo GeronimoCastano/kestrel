@@ -17,6 +17,11 @@ assert.strictEqual(math.toTex('∀ x : U, x ∈ A → x ∈ B'), '\\forall\\,x:U
 assert.strictEqual(math.toTex('¬(x ∈ A)'), '\\neg(x\\in A)');
 assert.strictEqual(math.toTex('x ≠ 3'), 'x\\ne3');
 assert.strictEqual(math.toTex('a ↔ b'), 'a\\iff b');
+assert.strictEqual(math.toTex('x < y'), 'x<y');
+assert.strictEqual(math.toTex('y <= x'), 'y\\le x');
+assert.strictEqual(math.toTex('y >= 2'), 'y\\ge2');
+assert.strictEqual(math.toTex('x != y'), 'x\\ne y');
+assert.strictEqual(math.toTex('fun x => x'), '\\lambda x\\Rightarrow x');
 
 // Identifiers keep their own shape: one letter is math italic, a longer name is
 // wrapped so TeX does not read it as a product, and a type name stays upright.

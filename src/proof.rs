@@ -839,6 +839,9 @@ impl fmt::Display for Prop {
             Prop::Or(a, b) => write!(f, "({a} or {b})"),
             Prop::Not(inner) => match inner.as_ref() {
                 Prop::Mem(a, b) => write!(f, "{a} ∉ {b}"),
+                Prop::Atom(term) if let Some(("<=", a, b)) = term.infix() => {
+                    write!(f, "{b} < {a}")
+                }
                 p => write!(f, "not {p}"),
             },
             Prop::Implies(a, b) => write!(f, "({a} -> {b})"),
@@ -853,6 +856,28 @@ impl fmt::Display for Prop {
 }
 
 impl Term {
+    /// A call that prints as an operator between two terms, such as the order of Real. That order
+    /// is a proposition, and `a < b` stands for `not (b <= a)` there, so a printer turns it back.
+    pub(crate) fn infix(&self) -> Option<(&'static str, &Term, &Term)> {
+        let (name, args) = match self {
+            Term::Call {
+                function,
+                name,
+                args,
+                dispatch: Some(_),
+            } => (name.as_str(), laws::written(function, args)),
+            Term::App(function, args) => match &**function {
+                Term::Var(name) if name.contains('.') => {
+                    (name.rsplit('.').next()?, args.as_slice())
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let [a, b] = args else { return None };
+        Some((method_symbol(name, 2)?, a, b))
+    }
+
     fn free(&self, out: &mut BTreeSet<String>) {
         match self {
             Term::Var(name) => {

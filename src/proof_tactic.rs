@@ -150,6 +150,7 @@ fn pretty_at(p: &Prop, outer: u8) -> String {
             Term::Op(op, _) if matches!(op.as_str(), "&&" | "||") => 0,
             Term::Op(op, args) if args.len() == 2 && power(op) > 0 => 5,
             Term::If(..) | Term::Lam(..) => 0,
+            term if term.infix().is_some() => 5,
             _ => 7,
         };
         (text, prec)
@@ -163,6 +164,9 @@ fn pretty_at(p: &Prop, outer: u8) -> String {
         Prop::Or(a, b) => (format!("{} ∨ {}", pretty_at(a, 3), pretty_at(b, 3)), 2),
         Prop::Not(inner) => match inner.as_ref() {
             Prop::Mem(a, b) => (format!("{} ∉ {}", side(a), side(b)), 5),
+            Prop::Atom(term) if let Some(("<=", a, b)) = term.infix() => {
+                (format!("{} < {}", side(b), side(a)), 5)
+            }
             p => (format!("¬{}", pretty_at(p, 6)), 6),
         },
         Prop::Implies(a, b) => (format!("{} → {}", pretty_at(a, 3), pretty_at(b, 1)), 1),

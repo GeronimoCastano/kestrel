@@ -14,6 +14,8 @@ bumps the minor number.
   `E_PROOF_TYPE`, because the compiler read the braces as a block.
 - The editor lists opaque declarations in the outline and colors `opaque`. A `///` comment before one is in its hover and
   on its `kestrel doc` page.
+- A goal shows `x < y` for two values of Real, or of another type whose order is a proposition. It showed `¬y <= x`. The
+  proof state draws `<=`, `>=` and `!=` as one sign in its math view.
 - Go to definition, references and rename read the names in the statement of an axiom.
 - A file finds the packages that its own `kestrel.project` names when the folder you open, or run `kestrel` from, is one
   that holds several packages. The editor showed `E_MODULE_NOT_FOUND` on those imports. `--root` still wins.

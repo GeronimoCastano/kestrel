@@ -1155,3 +1155,20 @@ fn an_assumption_hides_a_theorem_of_the_same_name() {
     refuses(&with("r + r = 7", "rw [h]; rfl"), "E_PROOF");
     refuses(&with("r + r = 7", "simp [h]"), "E_PROOF");
 }
+
+/// `a < b` in Real stands for `not (b <= a)`, and a goal shows the words of the source.
+#[test]
+fn a_goal_keeps_the_strict_order_of_real() {
+    let source = "import std.real.{Real}
+theorem t(x y : Real, h : x < y, i : x <= y, j : x > y, k : x < y -> x <= y) : x + x < y + y by {
+    sorry
+}
+";
+    let parsed = parse_file("goals.kes", source);
+    let checked = check(&parsed);
+    let report = goals_at(&parsed, &checked, source.find("sorry").unwrap());
+    let goal = &report.goals[0];
+    let shown: Vec<_> = goal.hypotheses.iter().map(|(_, text)| &**text).collect();
+    assert_eq!(shown, ["x < y", "x <= y", "y < x", "x < y → x <= y"]);
+    assert_eq!(goal.target, "x + x < y + y");
+}
