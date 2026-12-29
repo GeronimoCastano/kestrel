@@ -23,6 +23,7 @@ find .site-src -name '*.md' -exec perl -pi -e '
   s{\]\(docs/}{](}g;
   s{\]\((?:\.\./)?((?:\.\./)*)SYNTAX\.md}{]($1manual.md}g;
   s{\]\((?:\.\./)?((?:\.\./)*)MATH\.md}{]($1math.md}g;
+  s{\]\((?:\.\./)?((?:\.\./)*)KESNET\.md}{]($1kesnet.md}g;
 ' {} +
 
 case "${1:-build}" in
