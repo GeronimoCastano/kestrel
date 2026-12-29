@@ -2547,6 +2547,7 @@ type Under = Result<Option<(Vec<Target>, Span)>, String>;
 /// The text a hover or a completion is asked about. `None` when the message does
 /// not carry one, which the protocol allows a server to answer with nothing.
 fn outline<'a>(parsed: &'a crate::Parsed, node: &'a Node) -> Option<(&'a Node, u64)> {
+    let node = node.opaque_declaration().unwrap_or(node);
     let name = match node.kind {
         K::Function | K::Class | K::Trait | K::Enum | K::Theorem | K::Axiom => {
             node.child(K::Name)?

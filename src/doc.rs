@@ -340,10 +340,7 @@ fn alias_section(parsed: &Parsed, node: &Node) -> Section {
 /// `opaque function f(...) : T` and `opaque type T[U]`. The modifiers and the
 /// documentation are on the outer node, the signature on the inner one.
 fn opaque_section(parsed: &Parsed, node: &Node) -> Option<Section> {
-    let inner = node
-        .children
-        .iter()
-        .find(|child| matches!(child.kind, K::Function | K::Enum))?;
+    let inner = node.opaque_declaration()?;
     let name = declaration_name(parsed, inner).unwrap_or_default();
     let prefix = declaration_prefix(parsed, node, &[]);
     let block = if inner.kind == K::Function {
@@ -352,7 +349,8 @@ fn opaque_section(parsed: &Parsed, node: &Node) -> Option<Section> {
             callable(parsed, inner, &format!("opaque function {name}"))
         )
     } else {
-        let mut block = format!("{prefix}opaque type {name}");
+        let words = declaration_prefix(parsed, inner, &[]);
+        let mut block = format!("{prefix}{words}opaque type {name}");
         if let Some(parameters) = inner.child(K::TypeParameters) {
             block.push_str(&one_line(parsed.source.slice(parameters.span)));
         }
@@ -361,7 +359,7 @@ fn opaque_section(parsed: &Parsed, node: &Node) -> Option<Section> {
     Some(Section {
         title: name,
         block,
-        prose: prose(parsed, node),
+        prose: prose(parsed, inner),
         parameters: if inner.kind == K::Function {
             parameter_rows(parsed, inner)
         } else {
@@ -626,9 +624,16 @@ fn parameter_list(parsed: &Parsed, node: &Node) -> String {
     let Some(list) = node.child(K::ParameterList) else {
         return String::new();
     };
+    // In `a b : Int` the first parameter's text holds the second.
+    let mut end = 0;
     let parameters = list
         .children
         .iter()
+        .filter(|parameter| {
+            let own = parameter.span.end > end;
+            end = end.max(parameter.span.end);
+            own
+        })
         .map(|parameter| one_line(parsed.source.slice(parameter.span)))
         .collect::<Vec<_>>();
     format!("({})", parameters.join(", "))
@@ -719,6 +724,7 @@ fn has_modifier(parsed: &Parsed, node: &Node, word: &str) -> bool {
 }
 
 fn is_public(parsed: &Parsed, node: &Node) -> bool {
+    let node = node.opaque_declaration().unwrap_or(node);
     has_modifier(parsed, node, "public")
 }
 

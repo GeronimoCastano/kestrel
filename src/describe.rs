@@ -116,7 +116,9 @@ impl Snapshot {
         })?;
         let parsed = self.file(&definition.file)?;
         let name = id.rsplit('.').next().unwrap_or(id);
-        let node = parsed.root.children.iter().find(|node| {
+        let nodes = parsed.root.children.iter();
+        let mut nodes = nodes.map(|node| node.opaque_declaration().unwrap_or(node));
+        let node = nodes.find(|node| {
             matches!(node.kind, K::Class | K::Trait | K::Enum | K::Alias)
                 && node
                     .child(K::Name)

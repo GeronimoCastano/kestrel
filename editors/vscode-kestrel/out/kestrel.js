@@ -956,7 +956,7 @@ function indexModel(model) {
 // further left belongs to an earlier declaration.
 function visibilityOf(clean, index) {
   const lineStart = clean.lastIndexOf('\n', index) + 1;
-  const modifiers = /(?:\b(?:public|private|package)\s+)*$/.exec(clean.slice(lineStart, index))[0];
+  const modifiers = /(?:\b(?:public|private|package|opaque)\s+)*$/.exec(clean.slice(lineStart, index))[0];
   return (modifiers.match(/\b(public|private|package)\b/g) || []).pop() || 'private';
 }
 
@@ -1010,7 +1010,7 @@ function parseDocument(text) {
   const docs = documentationIndex(text);
   const docAt = offset => documentationAt(docs, offset);
   const classes = [];
-  const classPattern = /\b(class|trait|enum|record|quotient)\s+([A-Z][A-Za-z0-9_]*)(?:\s*\[[^\]]*\])?(?:\s+extends\s+([A-Z][A-Za-z0-9_]*))?/g;
+  const classPattern = /\b(class|trait|enum|record|quotient|(?<=\bopaque\s+)type)\s+([A-Z][A-Za-z0-9_]*)(?:\s*\[[^\]]*\])?(?:\s+extends\s+([A-Z][A-Za-z0-9_]*))?/g;
   let match;
   while ((match = classPattern.exec(clean)) !== null) {
     const kind = match[1];
@@ -1052,7 +1052,8 @@ function parseDocument(text) {
       });
       continue;
     }
-    let open = clean.indexOf('{', nameIndex + match[2].length);
+    // An opaque type has no body, so the next brace belongs to something else.
+    let open = kind === 'type' ? -1 : clean.indexOf('{', nameIndex + match[2].length);
     if (open < 0) open = nameIndex + match[2].length;
     const close = open < clean.length && clean[open] === '{'
       ? matching(clean, open, '{', '}')
@@ -1168,12 +1169,17 @@ function parseDocument(text) {
     const rawParameters = text.slice(open + 1, close);
     const parameters = parseParameters(rawParameters, open + 1);
     const result = parseReturnType(text, clean, close + 1);
-    const body = bodyRange(clean, close + 1);
     const lineStart = clean.lastIndexOf('\n', match.index) + 1;
     // Only the modifiers directly before `function`, so an earlier declaration
     // that happens to share the line does not lend it `static`.
-    const modifiers = /(?:\b(?:public|private|package|static|override|sealed|async|infer|pure)\s+)*$/
+    const modifiers = /(?:\b(?:public|private|package|static|override|sealed|async|infer|pure|opaque)\s+)*$/
       .exec(clean.slice(lineStart, match.index))[0];
+    let body = bodyRange(clean, close + 1);
+    if (/\bopaque\b/.test(modifiers)) {
+      const lineEnd = clean.indexOf('\n', close);
+      const end = lineEnd < 0 ? clean.length : lineEnd;
+      body = { start: end, end };
+    }
     const visibility = (modifiers.match(/\b(public|private|package)\b/g) || []).pop() || 'private';
     functions.push({
       kind: 'function',
@@ -1263,7 +1269,7 @@ function parseDocument(text) {
       bodyStart = lineEnd < 0 ? clean.length : lineEnd;
       end = bodyStart;
     } else {
-      const next = /\n\s*(?:(?:public|private|package|static|override|async)\s+)*(?:function|theorem|class|trait|new)\b|\n\s*\}/.exec(clean.slice(close + 1));
+      const next = /\n\s*(?:(?:public|private|package|static|override|async|opaque)\s+)*(?:function|theorem|class|trait|new)\b|\n\s*\}/.exec(clean.slice(close + 1));
       const proof = clean.indexOf('{', close + 1);
       const limit = next ? close + 1 + next.index : clean.length;
       if (ownerOf(match.index) && (proof < 0 || limit < proof)) {

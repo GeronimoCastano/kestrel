@@ -602,7 +602,7 @@ impl<'a, 'p> Verifier<'a, 'p> {
             // A declared opaque function has a value everywhere; nothing else
             // that the kernel cannot read is known to.
             Term::Opaque { name, args } => {
-                if !self.kernel.declared_opaque_names.contains(name) {
+                if !self.kernel.opaque_ids.contains_key(name) {
                     return self.error(term);
                 }
                 for arg in args {

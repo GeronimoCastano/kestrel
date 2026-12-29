@@ -245,4 +245,19 @@ assert.strictEqual(
   '**Bold** and \`code\`.\n\n- item\n$h^{GC}(s)$'
 );
 
+// An opaque declaration has no body, so it ends before the next one.
+const plane = kestrel.parseDocument(`/// A place.
+public opaque type Point
+/// The middle.
+public opaque function mid(a : Point, b : Point) : Point
+public class Box { final x : Int }
+`);
+assert.deepStrictEqual(plane.classes.map(type => [type.kind, type.name, type.visibility]), [
+  ['type', 'Point', 'public'], ['class', 'Box', 'public']
+]);
+assert.strictEqual(plane.classes[0].documentation, 'A place.');
+const [mid] = plane.functions;
+assert.deepStrictEqual([mid.name, mid.visibility, mid.documentation], ['mid', 'public', 'The middle.']);
+assert(plane.classes[0].end <= mid.start && mid.end < plane.classes[1].start);
+
 console.log('kestrel editor parser tests pass');

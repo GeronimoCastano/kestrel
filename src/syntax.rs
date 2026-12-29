@@ -251,6 +251,13 @@ impl Node {
         self.children.iter().find(|child| child.kind == kind)
     }
 
+    /// The function or type that an `opaque` declaration declares.
+    pub(crate) fn opaque_declaration(&self) -> Option<&Node> {
+        (self.kind == SyntaxKind::Opaque)
+            .then(|| self.children.last())
+            .flatten()
+    }
+
     /// Before optional chaining, ?. was two tokens: postfix propagation
     /// followed by member access. The checker keeps that meaning for Error unions.
     pub(crate) fn propagated_member(&self, source: &SourceFile) -> Self {

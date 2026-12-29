@@ -229,6 +229,88 @@ fn imported_functions_keep_their_theorem_assumptions() {
     }
 }
 
+const PLANE: &str = "public opaque type Point
+public opaque function between(a b c : Point) : Prop
+public axiom flip(a b c : Point) : between(a, b, c) -> between(c, b, a)
+public opaque function pick[T]() : T
+opaque function hidden(a : Point) : Prop
+";
+
+#[test]
+fn proofs_use_imported_opaque_declarations() {
+    for source in [
+        "import plane.{Point, between, flip}
+theorem t(a b c : Point) : between(a, b, c) -> between(c, b, a) by { intro h; exact flip(a, b, c)(h) }",
+        "import plane as p
+theorem t(a b c : p.Point) : p.between(a, b, c) -> p.between(c, b, a) by { intro h; apply p.flip; exact h }",
+    ] {
+        let project = Project::new(&[("plane.kes", PLANE), ("main.kes", source)]);
+        let result = project.check("main.kes");
+        assert!(result.is_ok(), "{}", result.render_diagnostics());
+    }
+}
+
+#[test]
+fn an_imported_opaque_declaration_keeps_its_limits() {
+    for (source, code) in [
+        ("import plane.{hidden}", "E_PRIVATE_IMPORT"),
+        (
+            "import plane.{pick}\nfunction f() : Int = pick()",
+            "E_OPAQUE_BODY",
+        ),
+        // It assumes that `No` has a value, so no program may rely on it.
+        (
+            "import plane.{pick}
+enum No { }
+theorem some() : exists n : No, n = n by { exists pick(); rfl }",
+            "W_PROOF_SORRY",
+        ),
+    ] {
+        let project = Project::new(&[("plane.kes", PLANE), ("main.kes", source)]);
+        let found = project.check("main.kes").render_diagnostics();
+        assert!(found.contains(code), "{source}\n{found}");
+    }
+}
+
+/// Two files may say different things about an `f` of their own.
+#[test]
+fn opaque_functions_of_two_files_stay_apart() {
+    let zero = "public opaque function f(x : Int) : Int\npublic axiom zero(x : Int) : f(x) = 0";
+    let one = "public opaque function f(x : Int) : Int\npublic axiom one(x : Int) : f(x) = 1";
+    let both = "import zero as a\nimport one as b\n";
+    for source in [
+        format!("{both}theorem bad(x : Int) : a.f(x) = b.f(x) by {{ rfl }}"),
+        format!(
+            "{both}theorem bad() : 0 = 1 by {{ have h := a.zero(5); have g := b.one(5); rw [h] at g; exact g }}"
+        ),
+        format!(
+            "{both}theorem bad() : 0 = 1 by {{ have h := a.zero(5); have g := b.one(5); simp [h] at g; exact g }}"
+        ),
+        format!(
+            "{both}theorem bad() : 0 = 1 by {{ have h := a.zero(5); have g := b.one(5); smt }}"
+        ),
+        "import zero.{zero}
+opaque function f(x : Int) : Int
+axiom one(x : Int) : f(x) = 1
+theorem bad() : 0 = 1 by { have h := zero(5); have g := one(5); rw [h] at g; exact g }"
+            .into(),
+    ] {
+        let project = Project::new(&[("zero.kes", zero), ("one.kes", one), ("main.kes", &source)]);
+        let result = project.check("main.kes");
+        assert!(!result.is_ok(), "accepted:\n{source}");
+        let found = result.render_diagnostics();
+        assert!(found.contains("error[E_PROOF_"), "{source}\n{found}");
+        // No message shows the name that tells the two apart.
+        assert!(!found.contains("f@"), "{found}");
+    }
+    let apart = format!(
+        "{both}theorem fine(x : Int) : a.f(x) + 1 = b.f(x) by {{ rw [a.zero(x), b.one(x)]; decide }}"
+    );
+    let project = Project::new(&[("zero.kes", zero), ("one.kes", one), ("main.kes", &apart)]);
+    let result = project.check("main.kes");
+    assert!(result.is_ok(), "{}", result.render_diagnostics());
+}
+
 #[test]
 fn importing_a_script_is_refused() {
     let project = Project::new(&[

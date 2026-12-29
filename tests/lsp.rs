@@ -1019,6 +1019,36 @@ fn completion_after_the_http_alias_lists_its_functions() {
 }
 
 #[test]
+fn opaque_declarations_have_symbols_hovers_and_definitions() {
+    let directory = root();
+    let plane = "/// Whether they meet.\npublic opaque function meet(a b : Int) : Prop\npublic opaque type Point\n";
+    std::fs::write(directory.path().join("plane.kes"), plane).unwrap();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let plane_uri = file_uri(&directory, "plane.kes");
+    client.open(&plane_uri, plane);
+    let symbols = client.request(
+        2,
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": plane_uri}}),
+    );
+    let names = symbols["result"].as_array().unwrap().iter();
+    let names = names.map(|s| s["name"].as_str().unwrap());
+    assert_eq!(names.collect::<Vec<_>>(), ["meet", "Point"]);
+    let uri = file_uri(&directory, "use.kes");
+    let text = "import plane.{meet}\n\naxiom always(a b : Int) : meet(a, b)\n";
+    client.open(&uri, text);
+    let at = json!({"textDocument": {"uri": uri}, "position": {"line": 2, "character": 28}});
+    let hover = client.request(3, "textDocument/hover", at.clone());
+    let value = hover["result"]["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("Whether they meet."), "{value}");
+    let definition = client.request(4, "textDocument/definition", at);
+    let definition = definition["result"].to_string();
+    assert!(definition.contains("plane.kes"), "{definition}");
+    assert_eq!(client.finish(), 0);
+}
+
+#[test]
 fn hover_on_an_http_call_shows_its_signature() {
     let directory = root();
     let mut client = Client::start(directory.path());

@@ -1558,25 +1558,8 @@ impl Kernel<'_> {
                 self.call_kernel(head, args, s)
             }
             Term::Opaque { name, args } => {
-                let mut named = vec![];
-                for id in &self.declared_opaque {
-                    if let Some((declared, params, _)) = self.signatures.get(id)
-                        && declared == name
-                        && params.len() == args.len()
-                    {
-                        named.push((id, params));
-                    }
-                }
-                // The arguments pick one of several declarations.
-                if named.len() > 1 {
-                    let found = args.iter().map(|a| self.term_type(a, ctx));
-                    let found = found.collect::<Vec<_>>();
-                    named.retain(|(_, params)| {
-                        let mut pairs = params.iter().zip(&found);
-                        pairs.all(|((_, p), f)| *f == Type::Invalid || compatible(p, f))
-                    });
-                }
-                let id = named.first().map(|(id, _)| (*id).clone());
+                let id = self.opaque_ids.get(name).cloned();
+                let name = written_name(name);
                 let id =
                     id.ok_or_else(|| format!("`{name}` has no declaration the kernel can read"))?;
                 let constant = self.ensure_function(&id, name)?;

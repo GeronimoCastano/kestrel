@@ -1919,6 +1919,7 @@ pub fn is_script(parsed: &Parsed) -> bool {
                 | K::Theorem
                 | K::Axiom
                 | K::Example
+                | K::Opaque
         )
     })
 }
@@ -1986,6 +1987,7 @@ fn exported_environment(module: &ModuleCheck, same_package: bool) -> Environment
         ..Environment::default()
     };
     for node in &module.parsed.root.children {
+        let node = node.opaque_declaration().unwrap_or(node);
         let name = if node.kind == K::Const {
             node.descendants()
                 .find(|n| n.kind == K::Name && n.children.is_empty())

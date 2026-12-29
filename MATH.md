@@ -882,6 +882,11 @@ have no run-time representation: a call inside an ordinary function reports
 `E_OPAQUE_BODY`. Axioms are admitted, so a theorem that relies on one is
 reported as admitted and cannot satisfy a function's `requires`.
 
+Other files may import a declaration marked `public`, as in
+`public opaque function between(...) : Prop`, together with its public axioms.
+Two files that each declare an opaque `f` have two functions, and an axiom about
+one says nothing about the other.
+
 ## Functions as proof values
 
 A theorem may take a function as a parameter or quantify over one. A function

@@ -893,18 +893,18 @@ pub(crate) fn check_in(
         .root
         .children
         .iter()
-        .filter(|node| node.kind == K::Opaque)
-        .filter_map(|node| node.children.first())
+        .filter_map(Node::opaque_declaration)
         .map(|node| node.span)
         .collect::<BTreeSet<_>>();
-    if !opaque_spans.is_empty() {
+    let imported = checker.environment.proofs.declares_opaque();
+    if imported || !opaque_spans.is_empty() {
         let mut reported = BTreeSet::new();
         for (span, call) in &checker.resolved_calls {
             let Callable::Declaration { id, kind, .. } = &call.target else {
                 continue;
             };
-            if id.file == parsed.source.name
-                && opaque_spans.contains(&id.span)
+            let own = id.file == parsed.source.name && opaque_spans.contains(&id.span);
+            if (own || checker.environment.proofs.is_opaque(id))
                 && *kind == DeclarationKind::Function
                 && reported.insert(*span)
             {
@@ -1171,8 +1171,7 @@ fn item_name(node: &Node, source: &SourceFile) -> Option<String> {
             .map(|name| source.slice(name.span).to_owned()),
         K::Theorem | K::Axiom | K::Example => theorem_name(node, source),
         K::Opaque => node
-            .children
-            .first()
+            .opaque_declaration()
             .and_then(|function| function.child(K::Name))
             .map(|name| source.slice(name.span).to_owned()),
         K::Const => {
@@ -4092,6 +4091,12 @@ impl<'a> Checker<'a> {
     /// Top-level declarations accept visibility and, for a trait, `sealed`.
     /// `mut` keeps its dedicated diagnostic in function_body.
     fn check_declaration_modifiers(&mut self, node: &Node) {
+        if let Some(declared) = node.opaque_declaration() {
+            let words = ["public", "private", "package", "mut"];
+            // The check of a type names a `mut` before it.
+            let count = words.len() - usize::from(declared.kind == K::Function);
+            return self.check_modifiers(declared, &words[..count]);
+        }
         let allowed: &[&str] = match node.kind {
             // Imports are file-local; this version has no re-export rule.
             K::Import => &[],
@@ -4594,11 +4599,7 @@ impl<'a> Checker<'a> {
     fn register_types(&mut self, nodes: &[Node]) {
         for wrapper in nodes {
             let opaque_type = wrapper.kind == K::Opaque;
-            let node = if opaque_type {
-                wrapper.children.first().unwrap_or(wrapper)
-            } else {
-                wrapper
-            };
+            let node = wrapper.opaque_declaration().unwrap_or(wrapper);
             if node.kind != K::Enum && opaque_type {
                 continue;
             }
@@ -4721,10 +4722,8 @@ impl<'a> Checker<'a> {
                 self.definition(node);
             }
         }
-        for wrapper in nodes.iter().filter(|n| n.kind == K::Opaque) {
-            let Some(function) = wrapper.children.first().filter(|n| n.kind == K::Function) else {
-                continue;
-            };
+        let opaque = nodes.iter().filter_map(Node::opaque_declaration);
+        for function in opaque.filter(|n| n.kind == K::Function) {
             let name = self.named_child(function);
             self.naming(function, &name, "camelCase");
             let signature = self.signature(function);

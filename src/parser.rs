@@ -791,6 +791,15 @@ impl<'a> Parser<'a> {
             _ => self.statement()?,
         };
         node.span.start = start;
+        // `public opaque function f` makes `f` public, so its words go to `f`.
+        if node.kind == K::Opaque
+            && let Some(declared) = node.children.last_mut()
+        {
+            let split = prefix.into_iter().partition(|n| n.kind == K::Modifier);
+            let words: Vec<Node>;
+            (words, prefix) = split;
+            declared.children.splice(0..0, words);
+        }
         if !prefix.is_empty() {
             prefix.append(&mut node.children);
             node.children = prefix;
@@ -800,7 +809,11 @@ impl<'a> Parser<'a> {
         {
             // The block is part of the declaration it documents, so its span covers it.
             node.span.start = doc.span.start;
-            node.children.insert(0, doc);
+            let declared = match node.kind {
+                K::Opaque => node.children.last_mut().unwrap(),
+                _ => &mut node,
+            };
+            declared.children.insert(0, doc);
         }
         Ok(node)
     }
@@ -2578,6 +2591,8 @@ impl<'a> Parser<'a> {
             "if" => self.if_expr(),
             "match" => self.match_expr(),
             "{" if self.proposition || self.set_builder_ahead() => self.set_braces(),
+            // In a proof `{ w }` is a set as well, and a block starts with `let`.
+            "{" if self.scripted && self.peek_word(1) != "let" => self.set_braces(),
             "{" => self.block(),
             "[" => self.list(),
             "(" => self.group(),
@@ -4804,6 +4819,7 @@ fn documented(kind: K) -> bool {
             | K::Theorem
             | K::Axiom
             | K::Example
+            | K::Opaque
     )
 }
 

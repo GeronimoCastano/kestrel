@@ -85,6 +85,25 @@ fn opaque_functions_are_refused_in_runtime_code() {
 }
 
 #[test]
+fn an_opaque_declaration_takes_a_visibility() {
+    good(
+        "public opaque type Point\n\
+         public opaque function mid(a b : Point) : Point\n\
+         package opaque function near(a b : Point) : Prop\n\
+         axiom same(a b : Point) : near(mid(a, b), mid(b, a))\n\
+         theorem swap(a b : Point) : near(mid(a, b), mid(b, a)) by { exact same(a, b) }",
+    );
+    for (source, code) in [
+        ("static opaque function f() : Int", "E_STATIC_CONTEXT"),
+        ("mut opaque function f() : Int", "E_MODIFIER_CONTEXT"),
+        ("sealed opaque type T", "E_SEALED_CONTEXT"),
+        ("public private opaque type T", "E_MODIFIER_CONFLICT"),
+    ] {
+        refuses(source, code);
+    }
+}
+
+#[test]
 fn prop_parameters_cannot_be_used_as_values() {
     refuses("theorem t(P : Prop) : P by { exact P }", "E_PROOF_UNKNOWN");
 }

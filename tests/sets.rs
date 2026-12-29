@@ -108,3 +108,20 @@ fn a_checked_rewrite_turns_add_into_builtin_addition() {
          }\n",
     );
 }
+
+/// A proof step reads `{ w }` as the statement does.
+#[test]
+fn braces_in_a_proof_step_hold_a_set() {
+    let same = "theorem same[V](A : Set[V]) : A ⊆ A by { intro x h; exact h }\n";
+    for set in ["{ w }", "{ w }ᶜ", "A ∩ { w }ᶜ", "A ∪ { w, v }"] {
+        let source = format!(
+            "{same}theorem use[V](A : Set[V], v w : V) : {set} ⊆ {set} by {{ exact same({set}) }}"
+        );
+        let checked = check(&parse_file("sets.kes", &source));
+        assert!(checked.is_ok(), "{source}\n{:#?}", checked.diagnostics);
+    }
+    let wrong = format!(
+        "{same}theorem use[V](A : Set[V], v w : V) : {{ w }} ⊆ {{ v }} by {{ exact same({{ w }}) }}"
+    );
+    assert!(!check(&parse_file("sets.kes", &wrong)).is_ok(), "{wrong}");
+}

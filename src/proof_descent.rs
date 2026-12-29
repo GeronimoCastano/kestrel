@@ -74,7 +74,7 @@ impl Kernel<'_> {
         self.release();
         self.lemmas.clear();
         self.total = total_functions(&self.functions, None);
-        self.total_math = total_functions(&self.functions, Some(&self.declared_opaque_names));
+        self.total_math = total_functions(&self.functions, Some(&self.opaque_ids));
         self.check_whole_bodies();
     }
 

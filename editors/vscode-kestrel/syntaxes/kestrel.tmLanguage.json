@@ -122,6 +122,18 @@
           }
         },
         {
+          "match": "\\b(opaque)\\s+(type)\\s+([A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.kestrel" },
+            "2": { "name": "storage.type.kestrel" },
+            "3": { "name": "entity.name.type.kestrel" }
+          }
+        },
+        {
+          "match": "\\bopaque(?=\\s+function\\b)",
+          "name": "storage.modifier.kestrel"
+        },
+        {
           "match": "\\b(quotient)\\s+([A-Z][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.kestrel" },

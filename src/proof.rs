@@ -302,6 +302,17 @@ fn shown(name: &str) -> &str {
     name.split('#').next().unwrap_or(name)
 }
 
+/// What a term calls an opaque function. Its place is part of the name, because
+/// two files may each declare an `f` and say different things about it.
+fn opaque_name(id: &DeclarationId, name: &str) -> String {
+    format!("{name}@{}:{}", id.file.as_str(), id.span.start)
+}
+
+/// The name of an opaque function as its declaration writes it.
+fn written_name(name: &str) -> &str {
+    name.split('@').next().unwrap_or(name)
+}
+
 /// The value of an integer pattern literal, as a range bound needs it.
 fn integer_literal(text: &str) -> Option<i64> {
     let text = text.replace('_', "");
@@ -725,6 +736,7 @@ impl fmt::Display for Shown<'_> {
                 )
             }
             Term::Opaque { name, args } => {
+                let name = written_name(name);
                 let shown = match name.rmatch_indices('.').nth(1) {
                     Some((at, _)) => &name[at + 1..],
                     None => name,
@@ -1662,6 +1674,9 @@ pub(crate) struct Definitions {
     constraints: Table<Vec<(Type, Type)>>,
     functions: Table<Definition>,
     opaque: Table<String>,
+    /// The functions declared with `opaque function`, and whether naming one
+    /// assumes that its result type has a value.
+    declared_opaque: Table<bool>,
     theorems: Table<Exported>,
     /// What the small kernel has checked, for the modules that import this one.
     theory: Option<Arc<crate::kernel::Theory>>,
@@ -1672,6 +1687,7 @@ impl Definitions {
         self.constraints.extend(&other.constraints);
         self.functions.extend(&other.functions);
         self.opaque.extend(&other.opaque);
+        self.declared_opaque.extend(&other.declared_opaque);
         self.theorems.extend(&other.theorems);
         let Some(theirs) = &other.theory else { return };
         match &mut self.theory {
@@ -1683,6 +1699,12 @@ impl Definitions {
                 let _ = Arc::make_mut(ours).merge(theirs);
             }
         }
+    }
+    pub(crate) fn declares_opaque(&self) -> bool {
+        self.declared_opaque.keys().next().is_some()
+    }
+    pub(crate) fn is_opaque(&self, id: &DeclarationId) -> bool {
+        self.declared_opaque.contains_key(id)
     }
     pub(crate) fn hide_cycle_files(&mut self, files: &BTreeSet<String>) {
         for id in self
@@ -3212,8 +3234,9 @@ pub(crate) struct Kernel<'a> {
     opaque: Table<String>,
     /// Functions declared with `opaque function`. A theorem may name them; the
     /// kernel never unfolds them.
-    declared_opaque: BTreeSet<DeclarationId>,
-    declared_opaque_names: BTreeSet<String>,
+    declared_opaque: BTreeMap<DeclarationId, String>,
+    /// The same functions by the name that a term gives them.
+    opaque_ids: BTreeMap<String, DeclarationId>,
     pub theorems: BTreeMap<String, Theorem>,
     simp_theorems: Vec<String>,
     /// The form of a general theorem that `apply` is trying.
@@ -3330,8 +3353,8 @@ impl<'a> Kernel<'a> {
             method_infos: BTreeMap::new(),
             functions: checked.environment.proofs.functions.clone(),
             opaque: checked.environment.proofs.opaque.clone(),
-            declared_opaque: BTreeSet::new(),
-            declared_opaque_names: BTreeSet::new(),
+            declared_opaque: BTreeMap::new(),
+            opaque_ids: BTreeMap::new(),
             theorems: BTreeMap::new(),
             simp_theorems: vec![],
             chosen: None,
@@ -3495,10 +3518,19 @@ impl<'a> Kernel<'a> {
             }
             kernel.signatures.insert(id, (name, params, result));
         }
-        for wrapper in parsed.root.children.iter().filter(|n| n.kind == K::Opaque) {
-            let Some(function) = wrapper.children.first().filter(|n| n.kind == K::Function) else {
+        for (id, assumed) in checked.environment.proofs.declared_opaque.iter() {
+            let Some((name, _, _)) = kernel.signatures.get(id) else {
                 continue;
             };
+            let name = opaque_name(id, name);
+            kernel.declare_opaque(id.clone(), name);
+            if *assumed {
+                kernel.assumed_values.insert(id.clone());
+            }
+        }
+        let nodes = parsed.root.children.iter();
+        let nodes = nodes.filter_map(Node::opaque_declaration);
+        for function in nodes.filter(|n| n.kind == K::Function) {
             let name = function
                 .child(K::Name)
                 .map(|n| kernel.text(n).to_owned())
@@ -3556,11 +3588,8 @@ impl<'a> Kernel<'a> {
                 id.clone(),
                 "it is an opaque declaration with no body".into(),
             );
-            kernel.declared_opaque.insert(id);
-            kernel.declared_opaque_names.insert(name.clone());
-            kernel
-                .declared_opaque_names
-                .insert(crate::lexer::path_name(&name).to_owned());
+            let name = opaque_name(&id, &name);
+            kernel.declare_opaque(id, name);
         }
         for node in parsed
             .root
@@ -3745,9 +3774,15 @@ impl<'a> Kernel<'a> {
         kernel.reject_opaque_dependencies();
         kernel.settle_recursions();
         kernel.total = total_functions(&kernel.functions, None);
-        kernel.total_math = total_functions(&kernel.functions, Some(&kernel.declared_opaque_names));
+        kernel.total_math = total_functions(&kernel.functions, Some(&kernel.opaque_ids));
         kernel.check_whole_bodies();
         kernel
+    }
+
+    /// Makes a function without a body known by the name its terms have.
+    fn declare_opaque(&mut self, id: DeclarationId, name: String) {
+        self.opaque_ids.insert(name.clone(), id.clone());
+        self.declared_opaque.insert(id, name);
     }
 
     fn signature_entry(&self, name: &str, span: Span) -> Option<crate::types::FunctionType> {
@@ -4650,7 +4685,7 @@ impl<'a> Kernel<'a> {
                 && !kernel.names_quotient(name)
                 && ![IS_FINITE, TO_REAL].contains(&name.as_str())
             {
-                return Some(name.clone());
+                return Some(written_name(name).to_owned());
             }
             let mut found = None;
             term.each_child(&mut |child| {
@@ -5056,7 +5091,7 @@ impl<'a> Kernel<'a> {
             let visible = visible.map(|((name, (_, ty)), arg)| (name, ty.clone(), arg.clone()));
             let visible = visible.collect::<Vec<_>>();
             args.extend(self.hidden_arguments(&id, &visible, scope));
-            if !self.function_operations(&id).is_empty() || self.declared_opaque.contains(&id) {
+            if !self.function_operations(&id).is_empty() || self.declared_opaque.contains_key(&id) {
                 continue;
             }
             let call = Term::Call {
@@ -7105,7 +7140,8 @@ impl<'a> Kernel<'a> {
                 }
                 let result = settle(&instantiate(&result, &variables), &holes);
                 terms.extend(self.hidden_arguments(&span, &visible, scope));
-                if !self.declared_opaque.contains(&span) {
+                let declared = self.declared_opaque.get(&span).cloned();
+                if declared.is_none() {
                     let mut given = vec![];
                     for operation in self.function_operations(&span) {
                         let owner = Type::Parameter(operation.owner.clone());
@@ -7124,14 +7160,11 @@ impl<'a> Kernel<'a> {
                 }
                 let widens = |t: &Term| matches!(t, Term::Op(op, _) if op == AS_INT);
                 let widens = several && terms.iter().any(widens);
-                let made = if self.declared_opaque.contains(&span) {
+                let made = if let Some(name) = declared {
                     if self.assumed_values.contains(&span) {
                         self.uses_assumed_value.set(true);
                     }
-                    Term::Opaque {
-                        name: name.clone(),
-                        args: terms,
-                    }
+                    Term::Opaque { name, args: terms }
                 } else {
                     let types = variables.iter();
                     let types = types.map(|(own, hole)| (own.clone(), settle(hole, &holes)));
@@ -7363,13 +7396,13 @@ impl<'a> Kernel<'a> {
 fn total_functions(
     functions: &Table<Definition>,
     // In a proof, the names of declared functions that have a value everywhere.
-    math: Option<&BTreeSet<String>>,
+    math: Option<&BTreeMap<String, DeclarationId>>,
 ) -> BTreeSet<DeclarationId> {
     fn safe(
         t: &Term,
         me: &DeclarationId,
         total: &BTreeSet<DeclarationId>,
-        whole: Option<&BTreeSet<String>>,
+        whole: Option<&BTreeMap<String, DeclarationId>>,
     ) -> bool {
         let math = whole.is_some();
         let all = |ts: &[Term]| ts.iter().all(|t| safe(t, me, total, whole));
@@ -7392,7 +7425,7 @@ fn total_functions(
             }
             Term::App(function, args) => safe(function, me, total, whole) && all(args),
             Term::Opaque { name, args } => {
-                name != TO_REAL && whole.is_some_and(|names| names.contains(name)) && all(args)
+                name != TO_REAL && whole.is_some_and(|names| names.contains_key(name)) && all(args)
             }
             Term::Ctor { ty, case, args } => {
                 (math || !(ty == "Nat" && case == "Succ")) && all(args)
@@ -8534,8 +8567,8 @@ impl Kernel<'_> {
                         }
                     }
                     Term::Opaque { name, args } => {
-                        if !kernel.declared_opaque_names.contains(name) {
-                            problem.get_or_insert(format!("names `{name}`, which is not a supported visible pure function, so the kernel cannot unfold it"));
+                        if !kernel.opaque_ids.contains_key(name) {
+                            problem.get_or_insert(format!("names `{}`, which is not a supported visible pure function, so the kernel cannot unfold it", written_name(name)));
                         }
                         args.iter().for_each(|a| visit(a, kernel, problem, seen));
                     }
@@ -10733,14 +10766,11 @@ impl Kernel<'_> {
                 .get(function)
                 .and_then(|signature| self.call_type(signature, args, ctx))
                 .unwrap_or(Type::Invalid),
-            // An opaque call keeps only its name, so its arguments pick the
-            // declaration it means.
             Term::Opaque { name, args } => self
-                .declared_opaque
-                .iter()
-                .filter_map(|id| self.signatures.get(id))
-                .filter(|(declared, _, _)| declared == name)
-                .find_map(|signature| self.call_type(signature, args, ctx))
+                .opaque_ids
+                .get(name)
+                .and_then(|id| self.signatures.get(id))
+                .and_then(|signature| self.call_type(signature, args, ctx))
                 .unwrap_or(Type::Invalid),
             // Applying a function parameter: its result type is the function
             // type bound in scope. `congrArg` over such a call needs this to
@@ -11556,7 +11586,15 @@ fn check_module(parsed: &Parsed, checked: &Checked) -> Outcome {
     let (found, requirements) = kernel.function_requirements();
     errors.extend(found);
     errors.extend(kernel.warnings);
+    let mut declared_opaque = Table::default();
+    // A file that imports a quotient declares its two functions again.
+    let declared = kernel.declared_opaque.into_iter();
+    for (id, _) in declared.filter(|(id, name)| *name == opaque_name(id, written_name(name))) {
+        let assumed = kernel.assumed_values.contains(&id);
+        declared_opaque.insert(id, assumed);
+    }
     let definitions = Definitions {
+        declared_opaque,
         signatures: kernel.signatures,
         constraints: kernel.constraints,
         functions: kernel.functions,

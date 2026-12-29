@@ -116,6 +116,23 @@ fn a_page_holds_the_signature_the_prose_and_the_parameter_table() {
 }
 
 #[test]
+fn a_page_holds_public_opaque_declarations() {
+    let dir = package();
+    let source = "/// A place.\npublic opaque type Point\n\n/// The middle.\npublic opaque function mid(a b : Point) : Point\n\nopaque function secret(a : Point) : Prop\n";
+    fs::write(dir.path().join("shop/plane.kes"), source).unwrap();
+    let pages = doc::render(dir.path(), dir.path()).unwrap();
+    let page = pages.iter().find(|p| p.module == "shop.plane").unwrap();
+    for part in [
+        "public opaque type Point\n",
+        "public opaque function mid(a b : Point) : Point\n",
+        "The middle.",
+    ] {
+        assert!(page.text.contains(part), "{}", page.text);
+    }
+    assert!(!page.text.contains("secret"), "{}", page.text);
+}
+
+#[test]
 fn private_package_and_imports_stay_out_of_the_page() {
     let dir = package();
     let pages = doc::render(dir.path(), dir.path()).unwrap();

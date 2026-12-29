@@ -4,6 +4,19 @@ All notable changes to Kestrel. Versions follow the policy in the README:
 within a minor line, a patch release fixes bugs; a syntax or feature change
 bumps the minor number.
 
+## Unreleased
+
+- A file may import `public opaque function` and `public opaque type` declarations, with the axioms about them. The
+  compiler ignored `public` and `package` before `opaque`, and no file could import one that had an opaque declaration.
+  When two files each declare an opaque `f`, proofs keep the two apart.
+- A word that has no meaning before `opaque`, as in `static opaque function`, is an error. The compiler skipped it.
+- In a proof step `{ w }` is the set that holds `w`, as it is in the statement. `exact spanSubspace(A ∩ { w }ᶜ)` was
+  `E_PROOF_TYPE`, because the compiler read the braces as a block.
+- The editor lists opaque declarations in the outline and colors `opaque`. A `///` comment before one is in its hover and
+  on its `kestrel doc` page.
+- Go to definition, references and rename read the names in the statement of an axiom.
+- `kestrel doc` writes `f(a b : Int)` as the source does. It wrote `f(a b : Int, b : Int)`.
+
 ## 0.12.0 - 2026-12-28
 
 - A theorem names each parameter and assumption once, and a repeated name is `E_DUPLICATE_NAME`. With

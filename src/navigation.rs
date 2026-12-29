@@ -186,9 +186,6 @@ impl Snapshot {
     /// tactics bind with `have` or `intro`, and the declarations a tactic names.
     /// A use resolves to the latest binding of its name before it.
     fn resolve_proof(&self, theorem: &Node, found: &mut BTreeMap<Span, Target>) {
-        let Some(proof) = theorem.child(K::Proof) else {
-            return;
-        };
         let source = &self.module.parsed.source;
         let here = |span: Span| Target {
             file: self.path.clone(),
@@ -213,6 +210,10 @@ impl Snapshot {
         for prop in header {
             self.resolve_names(prop, &mut scope, found);
         }
+        // An axiom ends here.
+        let Some(proof) = theorem.child(K::Proof) else {
+            return;
+        };
         // A proof written as an expression, such as an `induction` over cases.
         for block in proof.children.iter().filter(|node| node.kind == K::Block) {
             self.resolve_names(block, &mut scope, found);
@@ -559,18 +560,15 @@ impl Snapshot {
         let Some(written) = parsed.source.text.get(target.span.range()) else {
             return alone();
         };
-        let is_function = parsed.root.children.iter().any(|node| {
-            node.kind == K::Function
-                && declared_name_node(node).is_some_and(|name| name.span == target.span)
-        });
+        let nodes = parsed.root.children.iter();
+        let nodes = nodes.map(|node| node.opaque_declaration().unwrap_or(node));
+        let functions = nodes.filter(|node| node.kind == K::Function);
+        let is_function = functions
+            .clone()
+            .any(|node| declared_name_node(node).is_some_and(|name| name.span == target.span));
         if !is_function {
             return alone();
         }
-        let functions = parsed
-            .root
-            .children
-            .iter()
-            .filter(|node| node.kind == K::Function);
         functions
             .filter_map(|node| declared_name_node(node))
             .filter(|name| parsed.source.slice(name.span) == written)
@@ -796,7 +794,7 @@ impl Snapshot {
                     add(name.span, relation);
                 }
             }
-            K::Theorem => {
+            K::Theorem | K::Axiom => {
                 if let Some(name) = declared_name_node(node) {
                     add(
                         name.span,
@@ -814,7 +812,6 @@ impl Snapshot {
             | K::Trait
             | K::Enum
             | K::Alias
-            | K::Axiom
             | K::Const
             | K::Variant
             | K::Parameter
@@ -840,6 +837,7 @@ pub(crate) fn top_level_spans(parsed: &crate::Parsed, written: &str) -> Vec<Span
         .root
         .children
         .iter()
+        .map(|node| node.opaque_declaration().unwrap_or(node))
         .filter(|node| {
             matches!(
                 node.kind,

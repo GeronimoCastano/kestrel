@@ -50,8 +50,7 @@ impl Kernel<'_> {
                 let result = (*signature.result).clone();
                 let entry = (name.clone(), parameters.collect(), result);
                 self.signatures.insert(id.clone(), entry);
-                self.declared_opaque.insert(id.clone());
-                self.declared_opaque_names.insert(name);
+                self.declare_opaque(id.clone(), name);
             }
         }
     }
@@ -73,8 +72,7 @@ impl Kernel<'_> {
             };
             self.signatures
                 .insert(id.clone(), (name.to_owned(), double(), result));
-            self.declared_opaque.insert(id);
-            self.declared_opaque_names.insert(name.to_owned());
+            self.declare_opaque(id, name.to_owned());
         }
     }
 
