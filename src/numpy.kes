@@ -1,0 +1,468 @@
+// std.numpy: the array files of Python's NumPy, `.npy` for one array and `.npz` for several.
+//
+//     import std.numpy
+//
+//     let images := numpy.load("images.npy")?
+//     print(images.shape, images.dtype)          // [60000, 28, 28] uint8
+//     let x := images.toVariable().to("float32")
+//
+//     numpy.save("out.npy", x)?
+//     let labels := numpy.load("train.npz", "y")?   // one array of a .npz file
+//     let parts := numpy.loadAll("train.npz")?      // Map[String, NumpyArray]
+//
+// An array keeps the type and the bytes of the file, so nothing is lost before you say what you
+// want it as. Files of Python objects are refused: opening one runs code in Python.
+
+import std.binary.{
+    BinaryReader,
+    BinaryWriter,
+    decodeInts,
+    decodeNumbers,
+    decompress,
+    encodeInts,
+    encodeNumbers,
+}
+import std.encoding.{crc32}
+import std.fs
+
+const KINDS : List[(String, String)] =
+    [
+        ("f8", "float64"),
+        ("f4", "float32"),
+        ("f2", "float16"),
+        ("i8", "int64"),
+        ("i4", "int32"),
+        ("i2", "int16"),
+        ("i1", "int8"),
+        ("u8", "uint64"),
+        ("u4", "uint32"),
+        ("u2", "uint16"),
+        ("u1", "uint8"),
+        ("b1", "bool"),
+    ]
+
+const ZIP_ENTRY : Int = 0x04034b50
+
+const ZIP_LISTED : Int = 0x02014b50
+
+const ZIP_END : Int = 0x06054b50
+
+/// A size that takes this value stands in a wider field elsewhere.
+const LARGE : Int = 0xffffffff
+
+/// An array as a file holds it: the values one after another, the last axis first, in `data`.
+/// `dtype` is a name such as `float32`, `int64`, `bool`, or `str` for texts of a fixed width.
+public record NumpyArray(shape : List[Int], dtype : String, data : Bytes) {
+    /// How many values there are.
+    public function count() : Int = this.shape.product()
+
+    /// The values as a tensor of doubles.
+    public function toTensor() : DynTensor[double] =
+        Tensor.fromArray(this.numbers()).reshape(this.shape.toArray())
+
+    /// The values for KesNet. `float32`, `float16` and `float64` stay what they are, and other numbers become `float64`.
+    public function toVariable() : Variable = if this.dtype.startsWith("float") {
+        Variable.fromBytes(this.data, this.shape.toArray(), this.dtype)
+    } else {
+        Variable.fromArray(this.numbers(), this.shape.toArray())
+    }
+
+    /// Every value as a double, in one list.
+    public function toDoubles() : List[double] = this.numbers().toList()
+
+    /// Every value as an Int, in one list. The program stops for an array of fractions.
+    public function toInts() : List[Int] = decodeInts(this.data, this.dtype).toList()
+
+    /// Every value of a `bool` array, in one list.
+    public function toBools() : List[Bool] = [value != 0 for value in this.toInts()]
+
+    /// Every text of a `str` array, in one list.
+    public function toTexts() : List[String] {
+        let letters := decodeInts(this.data, "uint32")
+        let count := this.count()
+        let width := if count == 0 then 0 else letters.length() / count
+        [
+            [letters[at * width + k].chr() for k in 0..width if letters[at * width + k] != 0].join(
+                "",
+            )
+            for at in 0..count
+        ]
+    }
+
+    private function numbers() : Array[double] {
+        if this.dtype == "str" { return Array.empty() }
+        decodeNumbers(this.data, this.dtype)
+    }
+}
+
+/// An array of doubles from a tensor.
+public function array(values : DynTensor[double]) : NumpyArray =
+    NumpyArray(values.shape().toList(), "float64", encodeNumbers(values.toArray(), "float64"))
+
+/// An array from a KesNet value, in the value's own type.
+public function array(values : Variable) : NumpyArray {
+    let plain := if values.dtype() == "bfloat16" then values.to("float32") else values
+    NumpyArray(plain.shape().toList(), plain.dtype(), plain.toBytes())
+}
+
+/// An `int64` array with one axis.
+public function array(values : List[Int]) : NumpyArray =
+    NumpyArray([values.length()], "int64", encodeInts(values.toArray(), "int64"))
+
+/// A `float64` array with one axis.
+public function array(values : List[double]) : NumpyArray =
+    NumpyArray([values.length()], "float64", encodeNumbers(values.toArray(), "float64"))
+
+/// A `bool` array with one axis.
+public function array(values : List[Bool]) : NumpyArray =
+    NumpyArray(
+        [values.length()],
+        "bool",
+        encodeInts([if value then 1 else 0 for value in values].toArray(), "bool"),
+    )
+
+/// A `str` array with one axis.
+public function array(values : List[String]) : NumpyArray =
+    NumpyArray([values.length()], "str", textBytes(values))
+
+/// Four bytes for each letter, and zeros after a text that is shorter than the longest one.
+function textBytes(values : List[String]) : Bytes {
+    let width := [text.length() for text in values].max() ?? 0
+    let letters : Array[Int] = Array.empty()
+    for (text in values) {
+        let mut at := 0
+        for (letter in text.chars()) {
+            letters.append(letter.ord())
+            at += 1
+        }
+        while at < max(width, 1) {
+            letters.append(0)
+            at += 1
+        }
+    }
+    encodeInts(letters, "uint32")
+}
+
+function damaged(path : String, detail : String) : Error = RuntimeError.Io(f"{path}: {detail}")
+
+/// The text between two marks of a header, or an empty one.
+function between(text : String, start : String, stop : String) : String {
+    let parts := text.split(start)
+    if parts.length() < 2 { return "" }
+    parts[1].split(stop)[0]
+}
+
+/// The array in the bytes of a `.npy` file. `path` is for the words of an error.
+function parseArray(path : String, bytes : Bytes) : NumpyArray or Error {
+    let mut reader := BinaryReader(bytes)
+    if bytes.length() < 10 || bytes.slice(0, 6).toHex() != "934e554d5059" {
+        return damaged(path, "this is no .npy file")
+    }
+    reader.seek(6)?
+    let version := reader.u8()?
+    reader.u8()?
+    let length := if version == 1 then reader.u16le()? else reader.u32le()?
+    let header := reader.text(length)?
+    let rest := header.split("'descr':")
+    let descr := if rest.length() > 1 then rest[1].trim() else ""
+    if !descr.startsWith("'") { return damaged(path, "arrays with named fields are not supported") }
+    let kind := between(descr, "'", "'")
+    let mut shape : List[Int] = []
+    for (part in between(header, "(", ")").split(",")) {
+        if part.trim() != "" { shape = shape + [parseInt(part.trim())?] }
+    }
+    if shape.any(size => size < 0) { return damaged(path, "a size is negative") }
+    let code := kind[1:]
+    let letter := kind[1:2]
+    if letter == "O" {
+        return damaged(path, "it holds Python objects, and opening them would run code")
+    }
+    // A damaged size could be too large to multiply, so each one meets the length of the file first.
+    let mut count := if shape.contains(0) then 0 else 1
+    for (size in shape) {
+        if count > 0 && size > bytes.length() / count {
+            return damaged(path, "the file ends too soon")
+        }
+        count *= size
+    }
+    let dtype := KINDS.find(pair => pair[0] == code)
+    let width := if letter == "U" || letter == "S" {
+        parseInt(code[1:])? * (if letter == "U" then 4 else 1)
+    } else {
+        match dtype {
+            Some(_) => parseInt(code[1:])?,
+            None => return damaged(path, f"the type {kind} is not supported"),
+        }
+    }
+    if width < 0 || width > bytes.length() || count * width > reader.remaining() {
+        return damaged(path, "the file ends too soon")
+    }
+    let start := reader.position()
+    let stored := bytes.slice(start, start + count * width)
+    let unit := if letter == "U" then 4 else if letter == "S" then 1 else width
+    let ordered := if kind.startsWith(">") then turned(stored, unit) else stored
+    let plain :=
+        match dtype {
+            Some(pair) => NumpyArray(shape, pair[1], ordered),
+            None => NumpyArray(shape, "str", if letter == "U" then ordered else widened(ordered)),
+        }
+    if plain.dtype == "str" &&
+        decodeInts(plain.data, "uint32").any(c => c > 1114111 || (c >= 55296 && c < 57344)) {
+            return damaged(path, "a text has a letter that does not exist")
+        }
+    if header.replace(" ", "").contains("'fortran_order':True") then columnsLast(plain) else plain
+}
+
+/// Each number with its bytes in the other order.
+function turned(bytes : Bytes, width : Int) : Bytes {
+    if width < 2 { return bytes }
+    let items := bytes.toList()
+    let count := items.length() / width
+    encodeInts(
+        [items[at * width + width - 1 - k] for at in 0..count for k in 0..width].toArray(),
+        "uint8",
+    )
+}
+
+/// Texts of one byte a letter as texts of four.
+function widened(bytes : Bytes) : Bytes = encodeInts(bytes.toList().toArray(), "uint32")
+
+/// Files from Fortran, and from a transposed array, have the first axis next to each other.
+function columnsLast(source : NumpyArray) : NumpyArray {
+    let rank := source.shape.length()
+    let count := source.count()
+    if rank < 2 || count == 0 { return source }
+    let mut steps : Array[Int] = Array.empty()
+    let mut step := 1
+    for (size in source.shape) {
+        steps.append(step)
+        step *= size
+    }
+    let width := source.data.length() / count
+    let places : Array[Int] = Array.empty()
+    let at := [0 for _ in 0..rank].toArray()
+    let mut place := 0
+    for (_ in 0..count) {
+        places.append(place)
+        let mut axis := rank - 1
+        while axis >= 0 {
+            at[axis] += 1
+            place += steps[axis]
+            if at[axis] < source.shape[axis] { break }
+            place -= steps[axis] * source.shape[axis]
+            at[axis] = 0
+            axis -= 1
+        }
+    }
+    let data := if source.dtype.startsWith("float") {
+        let values := decodeNumbers(source.data, source.dtype)
+        encodeNumbers([values[from] for from in places].toArray(), source.dtype)
+    } else if source.dtype == "str" {
+        let letters := decodeInts(source.data, "uint32")
+        let long := width / 4
+        encodeInts(
+            [letters[from * long + k] for from in places for k in 0..long].toArray(),
+            "uint32",
+        )
+    } else {
+        let values := decodeInts(source.data, source.dtype)
+        encodeInts([values[from] for from in places].toArray(), source.dtype)
+    }
+    NumpyArray(source.shape, source.dtype, data)
+}
+
+/// The array in a `.npy` file, as `numpy.load` opens it in Python.
+public function load(path : String) : NumpyArray or Error with Effects =
+    parseArray(path, fs.readBytes(path)?)?
+
+/// The bytes of a `.npy` file.
+function arrayBytes(value : NumpyArray) : (Bytes, Bytes) {
+    let kind :=
+        match KINDS.find(pair => pair[1] == value.dtype) {
+            Some(pair) =>
+                (
+                    if value.dtype.endsWith("8") && value.dtype.length() < 6 ||
+                            value.dtype == "bool" then "|"
+                        else "<"
+                ) +
+                    pair[0],
+            None => f"<U{if value.count() == 0 then 1 else value.data.length() / value.count() / 4}",
+        }
+    let sizes := value.shape.map(size => size.text()).toList().join(", ")
+    let comma := if value.shape.length() == 1 then "," else ""
+    let text :=
+        "{" + f"'descr': '{kind}', 'fortran_order': False, 'shape': ({sizes}{comma}), " + "}"
+    // Spaces fill the header up, so that the values start at a multiple of 64.
+    let header := text.padEnd(text.length() + (64 - (text.length() + 11) % 64) % 64, " ") + "\n"
+    let mut writer := BinaryWriter()
+    writer.u8(147)
+    writer.text("NUMPY")
+    writer.u8(1)
+    writer.u8(0)
+    writer.u16le(header.length())
+    writer.text(header)
+    (writer.toBytes(), value.data)
+}
+
+/// Writes one array as a `.npy` file, which `numpy.load` opens in Python.
+public function save(path : String, value : NumpyArray) : void or Error with Effects {
+    let (header, data) := arrayBytes(value)
+    fs.writeBytes(path, header)?
+    fs.appendBytes(path, data)?
+}
+
+public function save(path : String, value : DynTensor[double]) : void or Error with Effects =
+    save(path, array(value))?
+
+public function save(path : String, value : Variable) : void or Error with Effects =
+    save(path, array(value))?
+
+// ---------------------------------------------------------------- .npz
+
+/// The arrays of a `.npz` file by name, plain or from `savez_compressed`.
+public function loadAll(path : String) : Map[String, NumpyArray] or Error with Effects =
+    parseArrays(path, fs.readBytes(path)?, None)?.toMap()
+
+/// One array of a `.npz` file. The others stay packed.
+public function load(path : String, name : String) : NumpyArray or Error with Effects =
+    parseArrays(path, fs.readBytes(path)?, Some(name))?[0][1]
+
+/// The names and the arrays in the bytes of a `.npz` file, or the one array called `only`.
+function parseArrays(
+    path : String,
+    bytes : Bytes,
+    only : Option[String],
+) : List[(String, NumpyArray)] or Error {
+    // The list of the files sits at the end, behind a mark that a comment may follow.
+    let mut end := bytes.length() - 22
+    while end >= 0 && !(bytes.at(end) == 80 && bytes.slice(end, end + 4).toHex() == "504b0506") {
+        end -= 1
+    }
+    if end < 0 { return damaged(path, "this is no .npz file") }
+    let mut reader := BinaryReader(bytes)
+    reader.seek(end + 10)?
+    let mut count := reader.u16le()?
+    reader.u32le()?
+    let mut at := reader.u32le()?
+    if (at == LARGE || count == 65535) && end >= 20 {
+        // a large file has a second list
+        reader.seek(end - 12)?
+        let far := reader.u64le()?
+        if far > end { return damaged(path, "the list of its arrays is damaged") }
+        reader.seek(far + 32)?
+        count = reader.u64le()?
+        reader.u64le()?
+        at = reader.u64le()?
+    }
+    let mut found : List[(String, NumpyArray)] = []
+    let mut others : List[String] = []
+    for (_ in 0..count) {
+        reader.seek(at)?
+        if reader.u32le()? != ZIP_LISTED {
+            return damaged(path, "the list of its arrays is damaged")
+        }
+        reader.seek(at + 10)?
+        let method := reader.u16le()?
+        reader.seek(at + 16)?
+        let check := reader.u32le()?
+        let mut packed := reader.u32le()?
+        let mut size := reader.u32le()?
+        let nameLength := reader.u16le()?
+        let extraLength := reader.u16le()?
+        let commentLength := reader.u16le()?
+        reader.seek(at + 42)?
+        let mut start := reader.u32le()?
+        let name := reader.text(nameLength)?
+        // Sizes that need 64 bits sit in an extra field, in this order and only when they do.
+        let stop := reader.position() + extraLength
+        while reader.position() + 4 <= stop {
+            let tag := reader.u16le()?
+            let next := reader.position() + 2 + reader.u16le()?
+            if tag == 1 {
+                if size == LARGE { size = reader.u64le()? }
+                if packed == LARGE { packed = reader.u64le()? }
+                if start == LARGE { start = reader.u64le()? }
+            }
+            reader.seek(next)?
+        }
+        at = stop + commentLength
+        let short := if name.endsWith(".npy") then name[:-4] else name
+        if only.isSome() && only != Some(short) {
+            others = others + [short]
+            continue
+        }
+        if start > bytes.length() { return damaged(path, "the file ends too soon") }
+        reader.seek(start + 26)?
+        let from := start + 30 + reader.u16le()? + reader.u16le()?
+        if packed > bytes.length() - from { return damaged(path, "the file ends too soon") }
+        let stored := bytes.slice(from, from + packed)
+        if method != 0 && method != 8 {
+            return damaged(path, f"{name} has a compression that .npz files do not use")
+        }
+        let content := if method == 0 then stored else decompress(stored, "deflate", size)?
+        if crc32(content) != check { return damaged(path, f"{name} is damaged") }
+        found = found + [(short, parseArray(f"{path}, {name}", content)?)]
+    }
+    if found.isEmpty() {
+        match only {
+            Some(name) =>
+                return damaged(path, f"it has no array {name}. It has {others.join(", ")}"),
+            None => {},
+        }
+    }
+    found
+}
+
+/// Writes several arrays as one `.npz` file, which `numpy.load` opens in Python. The file can
+/// have up to 4 GB.
+public function saveAll(
+    path : String,
+    values : Map[String, NumpyArray],
+) : void or Error with Effects {
+    let mut list := BinaryWriter()
+    let mut at := 0
+    let mut count := 0
+    fs.writeBytes(path, "".bytes())?
+    for ((name, value) in values) {
+        let (header, data) := arrayBytes(value)
+        let content := header.concat(data)
+        let file := (name + ".npy").bytes()
+        if at + content.length() + file.length() + 30 > LARGE {
+            return RuntimeError.Contract("std.numpy: a .npz file has up to 4 GB")
+        }
+        // The same fields stand before the array and in the list at the end.
+        let mut fields := BinaryWriter()
+        fields.u16le(20)
+        fields.u16le(2048)
+        fields.u16le(0)
+        fields.u16le(0)
+        fields.u16le(33) // 1 January 1980
+        fields.u32le(crc32(content))
+        fields.u32le(content.length())
+        fields.u32le(content.length())
+        fields.u16le(file.length())
+        fields.u16le(0)
+        let mut entry := BinaryWriter()
+        entry.u32le(ZIP_ENTRY)
+        entry.bytes(fields.toBytes())
+        entry.bytes(file)
+        list.u32le(ZIP_LISTED)
+        list.u16le(20)
+        list.bytes(fields.toBytes())
+        for (_ in 0..5) { list.u16le(0) } // no comment, the first disk, no attributes
+        list.u32le(at)
+        list.bytes(file)
+        fs.appendBytes(path, entry.toBytes().concat(content))?
+        at += entry.length() + content.length()
+        count += 1
+    }
+    let size := list.length()
+    list.u32le(ZIP_END)
+    list.u32le(0)
+    list.u16le(count)
+    list.u16le(count)
+    list.u32le(size)
+    list.u32le(at)
+    list.u16le(0)
+    fs.appendBytes(path, list.toBytes())?
+}

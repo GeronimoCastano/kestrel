@@ -37,7 +37,10 @@ public trait Network {
 
     /// Every value that a file of weights needs, with its name.
     function namedState() : List[StateEntry] =
-        [StateEntry(f"parameters.{at}", [value], true) for (at, value) in this.parameters().enumerate()]
+        [
+            StateEntry(f"parameters.{at}", [value], true)
+            for (at, value) in this.parameters().enumerate()
+        ]
 }
 
 /// The weights of a layer and their names. A constructor adds them once every field has a value:
@@ -66,7 +69,11 @@ public class ModuleState {
 
     /// Adds the weights of a layer, as `name.weight` and so on. An empty name adds no prefix.
     public mut function add[T : Network](name : String, layer : T) : void {
-        this.insert(if name.isEmpty() then "" else name + ".", layer.namedState(), layer.parameters())
+        this.insert(
+            if name.isEmpty() then "" else name + ".",
+            layer.namedState(),
+            layer.parameters(),
+        )
     }
 
     /// Adds the layers of a list, as `name.0`, `name.1` and so on.
@@ -90,13 +97,18 @@ public class ModuleState {
 
     mut function insert(prefix : String, entries : List[StateEntry], values : List[Variable]) : void {
         for (entry in entries) {
-            this.entries = this.entries + [StateEntry(prefix + entry.name, entry.values, entry.trained)]
+            this.entries =
+                this.entries + [StateEntry(prefix + entry.name, entry.values, entry.trained)]
         }
         this.parameters = this.parameters + values
     }
 
     /// Adds linear layers whose weights a file stores as one matrix, and their biases as one vector.
-    package mut function addStacked(weight : String, bias : String, parts : List[(Variable, Variable)]) : void {
+    package mut function addStacked(
+        weight : String,
+        bias : String,
+        parts : List[(Variable, Variable)],
+    ) : void {
         this.entries = this.entries + [StateEntry(weight, [matrix for (matrix, _) in parts], true)]
         let biases := [offset for (_, offset) in parts if offset.count() > 0]
         if !biases.isEmpty() { this.entries = this.entries + [StateEntry(bias, biases, true)] }
@@ -138,7 +150,8 @@ public class Module {
         [
             StateEntry(f"parameters.{at}", [value], true)
             for (at, value) in this.registered.toList().enumerate()
-        ] + this.state.entries
+        ] +
+            this.state.entries
 
     /// Converts every value of the model in place: to a type such as `"float32"`, or to a device.
     public function to(target : String) : void {
@@ -1037,7 +1050,10 @@ class Suffixed {
     public function parameters() : List[Variable] = this.values
     @override
     public function namedState() : List[StateEntry] =
-        [StateEntry(entry.name + this.suffix, entry.values, entry.trained) for entry in this.entries]
+        [
+            StateEntry(entry.name + this.suffix, entry.values, entry.trained)
+            for entry in this.entries
+        ]
 }
 
 /// One LSTM step. Four input projections and four hidden projections are kept
@@ -1123,7 +1139,11 @@ public class LSTM extends Module {
         this.cell = LSTMCell(inputSize, hiddenSize, bias)
         this.others =
             [
-                LSTMCell(if at < directions then inputSize else hiddenSize * directions, hiddenSize, bias)
+                LSTMCell(
+                    if at < directions then inputSize else hiddenSize * directions,
+                    hiddenSize,
+                    bias,
+                )
                 for at in 1..layers * directions
             ]
         this.state.add("", Suffixed("_l0", this.cell.namedState(), this.cell.parameters()))
@@ -1232,7 +1252,11 @@ public class GRU extends Module {
         this.cell = GRUCell(inputSize, hiddenSize, bias)
         this.others =
             [
-                GRUCell(if at < directions then inputSize else hiddenSize * directions, hiddenSize, bias)
+                GRUCell(
+                    if at < directions then inputSize else hiddenSize * directions,
+                    hiddenSize,
+                    bias,
+                )
                 for at in 1..layers * directions
             ]
         this.state.add("", Suffixed("_l0", this.cell.namedState(), this.cell.parameters()))
@@ -1321,7 +1345,11 @@ public class RNN extends Module {
         this.cell = RNNCell(inputSize, hiddenSize, bias)
         this.others =
             [
-                RNNCell(if at < directions then inputSize else hiddenSize * directions, hiddenSize, bias)
+                RNNCell(
+                    if at < directions then inputSize else hiddenSize * directions,
+                    hiddenSize,
+                    bias,
+                )
                 for at in 1..layers * directions
             ]
         this.state.add("", Suffixed("_l0", this.cell.namedState(), this.cell.parameters()))
@@ -1389,14 +1417,26 @@ public function stack(values : List[Variable], axis : Int) : Variable {
 record Stored(name : String, kind : String, shape : List[Int], start : Int, count : Int)
 
 // The type names of the format, and those of Kestrel.
-const KINDS : List[(String, String)] = [
-    ("F64", "float64"), ("F32", "float32"), ("F16", "float16"), ("BF16", "bfloat16"),
-    ("I64", "int64"), ("I32", "int32"), ("I16", "int16"), ("I8", "int8"),
-    ("U64", "uint64"), ("U32", "uint32"), ("U16", "uint16"), ("U8", "uint8"), ("BOOL", "bool"),
-]
+const KINDS : List[(String, String)] =
+    [
+        ("F64", "float64"),
+        ("F32", "float32"),
+        ("F16", "float16"),
+        ("BF16", "bfloat16"),
+        ("I64", "int64"),
+        ("I32", "int32"),
+        ("I16", "int16"),
+        ("I8", "int8"),
+        ("U64", "uint64"),
+        ("U32", "uint32"),
+        ("U16", "uint16"),
+        ("U8", "uint8"),
+        ("BOOL", "bool"),
+    ]
 
 function sizeOf(kind : String) : Int =
-    if kind.endsWith("64") then 8 else if kind.endsWith("32") then 4 else if kind.endsWith("16") then 2 else 1
+    if kind.endsWith("64") then 8
+    else if kind.endsWith("32") then 4 else if kind.endsWith("16") then 2 else 1
 
 /// The values that a safetensors file lists. The file starts with the length of a JSON header.
 function storedValues(path : String) : List[Stored] or Error with Effects {
@@ -1429,7 +1469,8 @@ function storedValues(path : String) : List[Stored] or Error with Effects {
             }
         }
         let count := shape.product() * sizeOf(kind)
-        let fits := place.length() == 2 && place[1] - place[0] == count && place[1] <= size - 8 - length
+        let fits :=
+            place.length() == 2 && place[1] - place[0] == count && place[1] <= size - 8 - length
         if kind.isEmpty() || !fits {
             return Error(f"{path} describes `{name}` in a way that this version does not read.")
         }
@@ -1442,7 +1483,11 @@ function wholeNumbers(values : List[Json]) : List[Int] =
     [match value { JNumber(number) => number.toInt(), _ => -1 } for value in values]
 
 function readStored(path : String, value : Stored) : Variable or Error with Effects =
-    Variable.fromBytes(fs.readBytes(path, value.start, value.count)?, value.shape.toArray(), value.kind)
+    Variable.fromBytes(
+        fs.readBytes(path, value.start, value.count)?,
+        value.shape.toArray(),
+        value.kind,
+    )
 
 /// Every value of a safetensors file, by name. PyTorch and Hugging Face write these files.
 public function readSafetensors(path : String) : Map[String, Variable] or Error with Effects {
@@ -1452,10 +1497,15 @@ public function readSafetensors(path : String) : Map[String, Variable] or Error 
 }
 
 /// Writes values as a safetensors file, each in its own type.
-public function writeSafetensors(path : String, values : Map[String, Variable]) : void or Error with Effects =
-    writeEntries(path, [(name, [value]) for (name, value) in values])?
+public function writeSafetensors(
+    path : String,
+    values : Map[String, Variable],
+) : void or Error with Effects = writeEntries(path, [(name, [value]) for (name, value) in values])?
 
-function writeEntries(path : String, values : List[(String, List[Variable])]) : void or Error with Effects {
+function writeEntries(
+    path : String,
+    values : List[(String, List[Variable])],
+) : void or Error with Effects {
     let sorted := values.sorted(key = entry => entry[0])
     let mut fields : List[(String, Json)] = [("__metadata__", JObject([("format", JString("pt"))]))]
     let mut at := 0
@@ -1521,7 +1571,9 @@ public function loadSafetensors(
         if let Some(value) := stored.get(name) {
             let wanted := stackedShape(entry.values)
             if value.shape != wanted {
-                return Error(f"`{name}` has the shape {value.shape} in {path}, and {wanted} in the model.")
+                return Error(
+                    f"`{name}` has the shape {value.shape} in {path}, and {wanted} in the model.",
+                )
             }
             let source := readStored(path, value)?
             let mut start := 0
@@ -1540,15 +1592,22 @@ public function loadSafetensors(
     }
     if strict {
         // PyTorch counts the batches of a batch norm, and no calculation uses the count.
-        let unused := [name for (name, _) in stored if !name.endsWith("num_batches_tracked")].sorted()
-        let some := (names : List[String]) =>
-            names.take(5).join(", ") + (if names.length() > 5 then f" and {names.length() - 5} more" else "")
+        let unused :=
+            [name for (name, _) in stored if !name.endsWith("num_batches_tracked")].sorted()
+        let some :=
+            (names : List[String]) =>
+            names.take(5).join(", ") +
+                (if names.length() > 5 then f" and {names.length() - 5} more" else "")
         if !missing.isEmpty() {
-            let others := if unused.isEmpty() then "" else f" The file also has {some(unused)}, which the model does not use."
+            let others :=
+                if unused.isEmpty() then ""
+                else f" The file also has {some(unused)}, which the model does not use."
             return Error(f"{path} has no {some(missing)}.{others}")
         }
         if !unused.isEmpty() {
-            return Error(f"The model has no {some(unused)}, which {path} contains. Pass `strict = false` to ignore them.")
+            return Error(
+                f"The model has no {some(unused)}, which {path} contains. Pass `strict = false` to ignore them.",
+            )
         }
     }
 }

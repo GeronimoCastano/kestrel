@@ -551,6 +551,8 @@ pub struct Program {
     pub sql_runtime: bool,
     /// The program imports std.redis, so its C includes the Redis runtime.
     pub redis_runtime: bool,
+    /// The program imports std.binary, so its C can decompress the files of other tools.
+    pub unpack_runtime: bool,
     /// The program imports std.encoding, so its C includes SHA-256 and HMAC.
     pub hash_runtime: bool,
     /// The program imports std.crypto, so its C includes Monocypher.
@@ -1203,6 +1205,10 @@ fn lower_inner(
             .modules
             .iter()
             .any(|module| module.parsed.source.name == "std.redis"),
+        unpack_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.binary"),
         hash_runtime: project
             .modules
             .iter()
@@ -15277,6 +15283,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
             if name.starts_with("std.binary.rt.") {
+                self.native_type(&Type::named("std.core.RuntimeError"), node)?;
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
             // Pictures sit behind std.image.rt, whose fixed signatures the module table

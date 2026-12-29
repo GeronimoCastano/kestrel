@@ -1,0 +1,1072 @@
+// std.kesdas.parquet: the table files that pandas, Polars, DuckDB and Spark share.
+//
+//     import std.kesdas.parquet.{readParquet, writeParquet}
+//
+//     let trips := readParquet("trips.parquet", columns = ["city", "price"])?
+//     print(trips.groupBy("city").mean())
+//     writeParquet(trips, "short.parquet")?
+//
+// A file has groups of rows, a group has one chunk for each column, and a chunk has pages of
+// values. The list of all of them stands at the end of the file, so a read of a few columns
+// takes only their bytes from the disk.
+//
+// A DataFrame has numbers, truth values and texts. A date arrives as "2026-01-31" and a moment as
+// "2026-01-31 14:05:00", which sort in the order of time. Lists and records inside a column are
+// refused by name.
+
+import std.binary.{BinaryWriter, decodeInts, decodeNumbers, decompress, encodeInts, encodeNumbers}
+import std.binary.rt as rt
+import std.datetime
+import std.fs
+import std.json.{Json, parse, stringify}
+import std.kesdas.{Column, DataFrame}
+
+// ---------------------------------------------------------------- the compact form of Thrift
+
+/// A value of the file's own descriptions. A record maps the number of a field to its value.
+enum Part {
+    Whole(value : Int)
+    Data(bytes : Bytes)
+    Items(parts : List[Part])
+    Fields(parts : Map[Int, Part])
+}
+
+function damaged(detail : String) : Error =
+    RuntimeError.Io(f"The Parquet file is damaged: {detail}")
+
+class PartReader {
+    private final bytes : Bytes
+    public var at : Int
+
+    new(bytes : Bytes, at : Int) {
+        this.bytes = bytes
+        this.at = at
+    }
+
+    private mut function byte() : Int or Error {
+        if this.at >= this.bytes.length() { return damaged("a description ends too soon") }
+        this.at += 1
+        this.bytes.at(this.at - 1)
+    }
+
+    private mut function number() : Int or Error {
+        let mut value := 0
+        for (shift in 0..9) {
+            let byte := this.byte()?
+            value = value | ((byte & 127) << (7 * shift))
+            if byte < 128 { return value }
+        }
+        // The tenth byte holds the sign bit.
+        if this.byte()? == 1 then value - 9223372036854775807 - 1 else value
+    }
+
+    private mut function signed() : Int or Error {
+        let raw := this.number()?
+        ((raw >> 1) & 9223372036854775807) ^ (if raw % 2 == 0 then 0 else -1)
+    }
+
+    /// A value of one of the format's types. `depth` keeps damaged data from going down forever.
+    private mut function part(kind : Int, depth : Int) : Part or Error {
+        if depth > 32 { return damaged("a description is too deep") }
+        if kind == 3 { return Whole(this.byte()?) }
+        if kind >= 4 && kind <= 6 { return Whole(this.signed()?) }
+        if kind == 7 || kind == 8 {
+            let length := if kind == 7 then 8 else this.number()?
+            if length < 0 || length > this.bytes.length() - this.at {
+                return damaged("a text ends too soon")
+            }
+            this.at += length
+            return Data(this.bytes.slice(this.at - length, this.at))
+        }
+        if kind == 9 || kind == 10 {
+            let head := this.byte()?
+            let count := if (head >> 4) == 15 then this.number()? else head >> 4
+            if count < 0 || count > this.bytes.length() - this.at {
+                return damaged("a list ends too soon")
+            }
+            let items : Array[Part] = Array.empty()
+            for (_ in 0..count) {
+                let item :=
+                    if (head & 15) <= 2 then Whole(if this.byte()? == 1 then 1 else 0)
+                    else this.part(head & 15, depth + 1)?
+                items.append(item)
+            }
+            return Items(items.toList())
+        }
+        if kind == 12 { return this.fields(depth + 1)? }
+        damaged(f"a description has the type {kind}")
+    }
+
+    public mut function fields(depth : Int = 0) : Part or Error {
+        let mut found : List[(Int, Part)] = []
+        let mut id := 0
+        while true {
+            let head := this.byte()?
+            if head == 0 { break }
+            id = if (head >> 4) == 0 then this.signed()? else id + (head >> 4)
+            let kind := head & 15
+            let value := if kind == 1 || kind == 2 then Whole(2 - kind) else this.part(kind, depth)?
+            found = found + [(id, value)]
+        }
+        Fields(found.toMap())
+    }
+}
+
+/// Part of a description, by the number of its field.
+function field(part : Part, id : Int) : Option[Part] =
+    match part { Fields(parts) => parts.get(id), _ => None }
+
+function whole(part : Part, id : Int, fallback : Int = 0) : Int =
+    match field(part, id) { Some(Whole(value)) => value, _ => fallback }
+
+function text(part : Part, id : Int) : String = match field(part, id) {
+    Some(Data(bytes)) => match bytes.decodeUtf8() { Error(_) => "", words => words },
+    _ => "",
+}
+
+function items(part : Part, id : Int) : List[Part] =
+    match field(part, id) { Some(Items(parts)) => parts, _ => [] }
+
+// ---------------------------------------------------------------- what the values of a column mean
+
+/// `perSecond` counts the units of a time, and `scale` the digits after the point.
+enum Meaning {
+    Number
+    Unsigned
+    Fraction
+    Half
+    Truth
+    Words
+    Date
+    Clock(perSecond : Int)
+    Moment(perSecond : Int)
+    Decimal(scale : Int)
+    Uuid
+    Binary
+}
+
+/// The types of the file.
+const BOOLEAN : Int = 0
+
+const INT32 : Int = 1
+
+const INT64 : Int = 2
+
+const INT96 : Int = 3
+
+const FLOAT : Int = 4
+
+const DOUBLE : Int = 5
+
+const BYTES : Int = 6
+
+const FIXED : Int = 7
+
+/// One column of the file. `place` is its chunk in each group, and `reason` says why it cannot be read.
+record Leaf(
+    name : String,
+    place : Int,
+    stored : Int,
+    width : Int,
+    optional : Bool,
+    meaning : Meaning,
+    reason : String,
+)
+
+function meaningOf(element : Part, stored : Int) : Meaning {
+    match field(element, 10) {
+        Some(logical) => {
+            let time :=
+                match field(logical, 7) { Some(part) => Some(part), None => field(logical, 8) }
+            if field(logical, 14).isSome() { return Uuid }
+            if field(logical, 15).isSome() { return Half }
+            match time {
+                Some(part) => {
+                    let unit := field(part, 2).unwrapOr(Whole(0))
+                    let perSecond :=
+                        if field(unit, 1).isSome() then 1000
+                        else if field(unit, 2).isSome() then 1000000 else 1000000000
+                    return if field(logical, 7).isSome() then Clock(perSecond)
+                        else Moment(perSecond)
+                },
+                None => {},
+            }
+        },
+        None => {},
+    }
+    match whole(element, 6, -1) {
+        0 => Words,
+        4 => Words,
+        19 => Words,
+        5 => Decimal(whole(element, 7)),
+        6 => Date,
+        7 => Clock(1000),
+        8 => Clock(1000000),
+        9 => Moment(1000),
+        10 => Moment(1000000),
+        13 => Unsigned,
+        _ => match field(element, 10) {
+            Some(logical) => match field(logical, 5) {
+                Some(decimal) => Decimal(whole(decimal, 1)),
+                None =>
+                    if field(logical, 6).isSome() then Date
+                    else if field(logical, 1).isSome() ||
+                        field(logical, 4).isSome() || field(logical, 12).isSome() then Words
+                    else plainMeaning(stored),
+            },
+            None => plainMeaning(stored),
+        },
+    }
+}
+
+function plainMeaning(stored : Int) : Meaning =
+    if stored == BOOLEAN then Truth
+    else if stored == FLOAT || stored == DOUBLE then Fraction
+    else if stored == INT96 then Moment(1000000000)
+    else if stored == BYTES || stored == FIXED then Binary else Number
+
+/// The columns of the table. A list or a record has parts of its own, and its first part is kept with a reason.
+function leavesOf(schema : List[Part]) : List[Leaf] or Error {
+    let found : Array[Leaf] = Array.empty()
+    let mut at := 1
+    let mut place := 0
+    while at < schema.length() {
+        let element := schema[at]
+        let stored := whole(element, 1, -1)
+        let repetition := whole(element, 3)
+        // Skip the parts of a list or a record, and count their chunks.
+        let mut waiting := whole(element, 5)
+        let first := place
+        if waiting <= 0 { place += 1 }
+        at += 1
+        while waiting > 0 && at < schema.length() {
+            let below := whole(schema[at], 5)
+            if below > 0 { waiting += below } else { place += 1 }
+            waiting -= 1
+            at += 1
+        }
+        let reason :=
+            if place - first != 1 || whole(element, 5) > 0 then "a record or a list in each row"
+            else if repetition == 2 then "a list in each row" else ""
+        let meaning := if reason == "" then meaningOf(element, stored) else Number
+        found.append(
+            Leaf(
+                text(element, 4),
+                first,
+                stored,
+                whole(element, 2),
+                repetition == 1,
+                meaning,
+                reason,
+            ),
+        )
+    }
+    found.toList()
+}
+
+/// "00", "01" and so on to "59". Files hold millions of times, and a slice is faster than a format.
+const PAIRS : String =
+    "000102030405060708091011121314151617181920212223242526272829303132333435363738394041424344454647484950515253545556575859"
+
+function two(value : Int) : String = PAIRS.byteSlice(value * 2, value * 2 + 2)
+
+/// The time of a day, with six digits after the second when they say something, or nine when six are not enough.
+function clock(value : Int, perSecond : Int) : String {
+    let seconds := value / perSecond
+    let nanos := value.mod(perSecond) * (1000000000 / perSecond)
+    let rest :=
+        if nanos == 0 then ""
+        else if nanos % 1000 == 0 then f".{nanos / 1000:06d}" else f".{nanos:09d}"
+    [two(seconds / 3600), ":", two(seconds / 60 % 60), ":", two(seconds % 60), rest].join("")
+}
+
+/// A day from its number, where 0 is 1 January 1970.
+function day(number : Int) : String = datetime.formatDate(datetime.fromUnix(number * 86400))
+
+/// Values as a DataFrame holds them. One of the three lists is in use.
+class Cells {
+    private final meaning : Meaning
+    private final scale : double
+    public var ints : Array[Int]
+    public var reals : Array[double]
+    public var texts : Array[String]
+    /// 0 for `ints`, 1 for `reals` and 2 for `texts`.
+    public final kind : Int
+    /// The last day and its text, since moments next to each other often share it.
+    private var lastDay : Int
+    private var lastText : String
+    /// The first value that did not fit its type.
+    public var problem : String
+
+    new(meaning : Meaning) {
+        this.meaning = meaning
+        this.scale = match meaning { Decimal(scale) => 10.0 ** scale.toDouble(), _ => 1.0 }
+        this.ints = Array.empty()
+        this.reals = Array.empty()
+        this.texts = Array.empty()
+        this.kind =
+            match meaning {
+                Number => 0,
+                Unsigned => 0,
+                Truth => 0,
+                Fraction => 1,
+                Half => 1,
+                Decimal(_) => 1,
+                _ => 2,
+            }
+        this.lastDay = 0
+        this.lastText = day(0)
+        this.problem = ""
+    }
+
+    /// Adds a moment from its day and the time in that day.
+    public mut function addMoment(number : Int, time : Int, perSecond : Int) : void {
+        if number != this.lastDay {
+            this.lastDay = number
+            this.lastText = day(number)
+        }
+        this.texts.append(this.lastText + " " + clock(time, perSecond))
+    }
+
+    public function length() : Int =
+        if this.kind == 0 then this.ints.length()
+        else if this.kind == 1 then this.reals.length() else this.texts.length()
+
+    public mut function addWhole(value : Int) : void = match this.meaning {
+        Unsigned => this.ints.append(value & 4294967295),
+        Decimal(_) => this.reals.append(value.toDouble() / this.scale),
+        Date => this.texts.append(day(value)),
+        Clock(perSecond) => this.texts.append(clock(value.mod(perSecond * 86400), perSecond)),
+        Moment(perSecond) => {
+            let perDay := perSecond * 86400
+            let days := value / perDay
+            this.addMoment(
+                if days * perDay > value then days - 1 else days,
+                value.mod(perDay),
+                perSecond,
+            )
+        },
+        _ => this.ints.append(value),
+    }
+
+    public mut function addReal(value : double) : void = this.reals.append(value)
+
+    public mut function addBytes(value : Bytes) : void = match this.meaning {
+        Decimal(_) => this.reals.append(bigNumber(value) / this.scale),
+        Half =>
+            this.reals.append(
+                if value.length() == 2 then decodeNumbers(value, "float16")[0] else 0.0,
+            ),
+        Uuid => {
+            let hex := value.toHex()
+            this.texts.append(f"{hex[0:8]}-{hex[8:12]}-{hex[12:16]}-{hex[16:20]}-{hex[20:]}")
+        },
+        _ => match value.decodeUtf8() {
+            Error(_) => {
+                this.texts.append("")
+                this.problem = "it holds bytes that are no text"
+            },
+            words => this.texts.append(words),
+        },
+    }
+
+    /// The value at `at` of other cells with the same meaning.
+    public mut function addFrom(other : Cells, at : Int) : void {
+        if this.kind == 0 { this.ints.append(other.ints[at]) } else if this.kind == 1 {
+            this.reals.append(other.reals[at])
+        } else { this.texts.append(other.texts[at]) }
+    }
+
+    public mut function addGap() : void {
+        if this.kind == 0 { this.ints.append(0) } else if this.kind == 1 {
+            this.reals.append(0.0 / 0.0)
+        } else { this.texts.append("") }
+    }
+
+    public function column(missing : List[Bool]) : Column = match this.meaning {
+        Truth => Column.ofBools([value == 1 for value in this.ints], missing),
+        _ =>
+            if this.kind == 0 then Column.ofInts(this.ints.toList(), missing)
+            else if this.kind == 1 then Column.ofFloats(this.reals.toList(), missing)
+            else Column.ofStrings(this.texts.toList(), missing),
+    }
+}
+
+/// A signed number with its high byte first.
+function bigNumber(bytes : Bytes) : double {
+    let length := bytes.length()
+    if length == 0 { return 0.0 }
+    let negative := bytes.at(0) >= 128
+    let mut start := 0
+    // A leading byte that only repeats the sign says nothing.
+    while length - start > 8 &&
+        bytes.at(start) == (if negative then 255 else 0) && (bytes.at(start + 1) >= 128) == negative {
+            start += 1
+        }
+    let first := if negative then bytes.at(start) - 256 else bytes.at(start)
+    if length - start <= 8 {
+        let mut value := first
+        for (at in start + 1..length) { value = value * 256 + bytes.at(at) }
+        return value.toDouble()
+    }
+    let mut value := first.toDouble()
+    for (at in start + 1..length) { value = value * 256.0 + bytes.at(at).toDouble() }
+    value
+}
+
+// ---------------------------------------------------------------- the pages of a chunk
+
+/// `count` whole numbers from runs. The first byte gives their width in bits.
+function runs(bytes : Bytes, count : Int) : Array[Int] or Error =
+    decodeInts(rt.unpack(bytes, "runs", count * 8)?, "int64")
+
+/// `count` whole numbers from differences, and how many bytes they took.
+function deltas(bytes : Bytes, count : Int) : (Array[Int], Int) or Error {
+    let numbers := decodeInts(rt.unpack(bytes, "deltas", count * 8 + 8)?, "int64")
+    let taken := numbers[count]
+    (numbers, taken)
+}
+
+function littleEndian(bytes : Bytes, at : Int) : Int =
+    bytes.at(at) | (bytes.at(at + 1) << 8) | (bytes.at(at + 2) << 16) | (bytes.at(at + 3) << 24)
+
+const TOO_SHORT : String = "a page ends too soon"
+
+/// How many bytes a value of a fixed size has, or 0.
+function sizeOf(leaf : Leaf) : Int =
+    if leaf.stored == INT32 || leaf.stored == FLOAT then 4
+    else if leaf.stored == INT64 || leaf.stored == DOUBLE then 8
+    else if leaf.stored == INT96 then 12 else if leaf.stored == FIXED then leaf.width else 0
+
+/// Values one after another.
+function plainValues(leaf : Leaf, bytes : Bytes, count : Int) : Cells or Error {
+    let mut out := Cells(leaf.meaning)
+    let size := sizeOf(leaf)
+    if size < 0 || (size > 0 && count > bytes.length() / size) { return damaged(TOO_SHORT) }
+    if leaf.stored == BOOLEAN {
+        if count > bytes.length() * 8 { return damaged(TOO_SHORT) }
+        for (at in 0..count) { out.addWhole((bytes.at(at >> 3) >> (at & 7)) & 1) }
+    } else if leaf.stored == INT32 || leaf.stored == INT64 {
+        for (
+            value in decodeInts(
+                bytes.slice(0, count * size),
+                if size == 4 then "int32" else "int64",
+            )
+        ) { out.addWhole(value) }
+    } else if leaf.stored == FLOAT || leaf.stored == DOUBLE {
+        for (
+            value in decodeNumbers(
+                bytes.slice(0, count * size),
+                if size == 4 then "float32" else "float64",
+            )
+        ) { out.addReal(value) }
+    } else if leaf.stored == INT96 {
+        // The nanoseconds of a day and the number of the day, from noon on 24 November 4714 BC.
+        let words := decodeInts(bytes.slice(0, count * 12), "uint32")
+        for (at in 0..count) {
+            let nanos := (words[at * 3 + 1] & 2147483647) << 32 | words[at * 3]
+            let date := words[at * 3 + 2]
+            if date > 10000000 || nanos >= 86400000000000 {
+                return damaged("a moment is out of range")
+            }
+            out.addMoment(date - 2440588, nanos, 1000000000)
+        }
+    } else if leaf.stored == FIXED {
+        for (at in 0..count) { out.addBytes(bytes.slice(at * size, at * size + size)) }
+    } else {
+        let mut at := 0
+        for (_ in 0..count) {
+            if bytes.length() - at < 4 { return damaged(TOO_SHORT) }
+            let length := littleEndian(bytes, at)
+            at += 4
+            if length > bytes.length() - at { return damaged(TOO_SHORT) }
+            out.addBytes(bytes.slice(at, at + length))
+            at += length
+        }
+    }
+    out
+}
+
+/// Values in one of the other encodings of the format.
+function pageValues(leaf : Leaf, encoding : Int, bytes : Bytes, count : Int) : Cells or Error {
+    if encoding == 0 { return plainValues(leaf, bytes, count)? }
+    let mut out := Cells(leaf.meaning)
+    if encoding == 3 && leaf.stored == BOOLEAN {
+        if bytes.length() < 4 { return damaged(TOO_SHORT) }
+        for (value in runs(oneBit(bytes.slice(4, bytes.length())), count)?) { out.addWhole(value) }
+    } else if encoding == 5 && (leaf.stored == INT32 || leaf.stored == INT64) {
+        let (values, _) := deltas(bytes, count)?
+        for (at in 0..count) {
+            // The sums of 32-bit numbers wrap at 32 bits.
+            let value := values[at]
+            let low := value & 4294967295
+            out.addWhole(
+                if leaf.stored == INT64 then value
+                    else if low >= 2147483648 then low - 4294967296 else low,
+            )
+        }
+    } else if (encoding == 6 || encoding == 7) && (leaf.stored == BYTES || leaf.stored == FIXED) {
+        // With encoding 7 each text says how much of the one before it repeats.
+        let mut rest := bytes
+        let mut shared : Array[Int] = Array.empty()
+        if encoding == 7 {
+            let (counts, taken) := deltas(rest, count)?
+            shared = counts
+            rest = rest.slice(taken, rest.length())
+        }
+        let (lengths, taken) := deltas(rest, count)?
+        rest = rest.slice(taken, rest.length())
+        let mut at := 0
+        let mut before := "".bytes()
+        for (k in 0..count) {
+            let length := lengths[k]
+            if length < 0 || length > rest.length() - at { return damaged(TOO_SHORT) }
+            let mut value := rest.slice(at, at + length)
+            at += length
+            if encoding == 7 {
+                if shared[k] < 0 || shared[k] > before.length() {
+                    return damaged("a text repeats too much")
+                }
+                value = before.slice(0, shared[k]).concat(value)
+                before = value
+            }
+            out.addBytes(value)
+        }
+    } else if encoding == 9 && sizeOf(leaf) > 0 {
+        // All first bytes, then all second bytes, and so on.
+        let size := sizeOf(leaf)
+        if count > bytes.length() / size { return damaged(TOO_SHORT) }
+        let joined := [bytes.at(k * count + at) for at in 0..count for k in 0..size]
+        return plainValues(leaf, encodeInts(joined.toArray(), "uint8"), count)?
+    } else {
+        return RuntimeError.Io(
+            f"The column {leaf.name} has the encoding {encoding}, which std.kesdas.parquet does not read",
+        )
+    }
+    out
+}
+
+/// Runs of single bits, with their width in front.
+function oneBit(bytes : Bytes) : Bytes = encodeInts([1].toArray(), "uint8").concat(bytes)
+
+function unpacked(bytes : Bytes, codec : Int, size : Int) : Bytes or Error {
+    match codec {
+        0 => bytes,
+        1 => decompress(bytes, "snappy", size)?,
+        2 => decompress(bytes, "gzip", size)?,
+        5 => {
+            // Older files put the two sizes in front, with the high byte first.
+            let framed :=
+                bytes.length() >= 8 && bytes.slice(4, 8).toHex() == f"{bytes.length() - 8:08x}"
+            decompress(if framed then bytes.slice(8, bytes.length()) else bytes, "lz4", size)?
+        },
+        6 => decompress(bytes, "zstd", size)?,
+        7 => decompress(bytes, "lz4", size)?,
+        _ =>
+            return RuntimeError.Io(
+                f"The Parquet file has {if codec == 4 then "Brotli" else "LZO"} compression. Write it with zstd or snappy",
+            ),
+    }
+}
+
+/// Adds the values of one chunk to `out`, and a mark for each missing one to `missing`.
+function readChunk(
+    leaf : Leaf,
+    bytes : Bytes,
+    codec : Int,
+    rows : Int,
+    mut out : Cells,
+    mut missing : Array[Bool],
+) : void or Error {
+    let mut at := 0
+    let mut done := 0
+    let mut known := Cells(leaf.meaning)
+    while done < rows {
+        let mut reader := PartReader(bytes, at)
+        let page := reader.fields()?
+        let kind := whole(page, 1)
+        let size := whole(page, 2)
+        let packed := whole(page, 3)
+        if size < 0 || packed < 0 || packed > bytes.length() - reader.at {
+            return damaged(TOO_SHORT)
+        }
+        let content := bytes.slice(reader.at, reader.at + packed)
+        at = reader.at + packed
+        let head :=
+            field(page, if kind == 0 then 5 else if kind == 2 then 7 else 8).unwrapOr(Whole(0))
+        let count := whole(head, 1)
+        if kind == 2 {
+            known = plainValues(leaf, unpacked(content, codec, size)?, count)?
+            if known.problem != "" {
+                return RuntimeError.Io(f"The column {leaf.name} cannot be read: {known.problem}")
+            }
+            continue
+        }
+        if kind != 0 && kind != 3 { continue }
+        if count < 0 || count > rows - done { return damaged("a page has too many values") }
+        let mut body := content
+        let mut levels := "".bytes()
+        let mut encoding := whole(head, 2)
+        if kind == 3 {
+            encoding = whole(head, 4)
+            let repeats := whole(head, 6)
+            let marks := whole(head, 5)
+            if repeats < 0 ||
+                marks < 0 || repeats > content.length() || marks > content.length() - repeats {
+                    return damaged(TOO_SHORT)
+                }
+            levels = content.slice(repeats, repeats + marks)
+            body = content.slice(repeats + marks, content.length())
+            if whole(head, 7, 1) == 1 && body.length() > 0 {
+                body = unpacked(body, codec, size - repeats - marks)?
+            }
+        } else {
+            body = unpacked(content, codec, size)?
+            if leaf.optional {
+                if body.length() < 4 { return damaged(TOO_SHORT) }
+                let marks := littleEndian(body, 0)
+                if marks > body.length() - 4 { return damaged(TOO_SHORT) }
+                levels = body.slice(4, 4 + marks)
+                body = body.slice(4 + marks, body.length())
+            }
+        }
+        let present := if leaf.optional then runs(oneBit(levels), count)? else Array.empty()
+        let held := if leaf.optional then present.count(level => level == 1) else count
+        let named := encoding == 2 || encoding == 8
+        let places := if named && held > 0 then runs(body, held)? else Array.empty()
+        if named && places.any(place => place >= known.length()) {
+            return damaged("a value is not in the dictionary")
+        }
+        let values := if named then Cells(leaf.meaning) else pageValues(leaf, encoding, body, held)?
+        if values.problem != "" {
+            return RuntimeError.Io(f"The column {leaf.name} cannot be read: {values.problem}")
+        }
+        let mut next := 0
+        for (row in 0..count) {
+            let gone := leaf.optional && present[row] != 1
+            missing.append(gone)
+            if gone { out.addGap() } else {
+                if named { out.addFrom(known, places[next]) } else { out.addFrom(values, next) }
+                next += 1
+            }
+        }
+        done += count
+    }
+}
+
+// ---------------------------------------------------------------- reading a file
+
+/// The index that pandas saved: the column that holds it, its name, and a start and a step for one that counts.
+record SavedIndex(column : String, name : String, start : Int, step : Int)
+
+function member(value : Json, name : String) : Json = match value {
+    JObject(fields) =>
+        match fields.find(pair => pair[0] == name) { Some(pair) => pair[1], None => JNull },
+    _ => JNull,
+}
+
+function words(value : Json) : String = match value { JString(text) => text, _ => "" }
+
+function savedIndex(meta : Part) : SavedIndex {
+    let plain := SavedIndex("", "", 0, 1)
+    for (pair in items(meta, 5)) {
+        if text(pair, 1) != "pandas" { continue }
+        let saved := match parse(text(pair, 2)) { Error(_) => JNull, value => value }
+        let index := match member(saved, "index_columns") { JArray(items) => items, _ => [] }
+        // Kesdas has one index, so the columns of a deeper one stay columns.
+        if index.length() != 1 { return plain }
+        match index[0] {
+            JString(column) => {
+                let columns := match member(saved, "columns") { JArray(items) => items, _ => [] }
+                let found := columns.find(item => words(member(item, "field_name")) == column)
+                return SavedIndex(
+                    column,
+                    match found { Some(item) => words(member(item, "name")), None => "" },
+                    0,
+                    1,
+                )
+            },
+            JObject(fields) => {
+                let number :=
+                    (name : String, fallback : Int) =>
+                    match member(index[0], name) { JNumber(value) => value.toInt(), _ => fallback }
+                return SavedIndex(
+                    "",
+                    words(member(index[0], "name")),
+                    number("start", 0),
+                    number("step", 1),
+                )
+            },
+            _ => return plain,
+        }
+    }
+    plain
+}
+
+/// The table in a Parquet file. `columns` picks some of them, in that order, and only their bytes
+/// are read.
+public function readParquet(
+    path : String,
+    columns : List[String] = [],
+) : DataFrame or Error with Effects {
+    let size := fs.size(path)?
+    let end := if size < 12 then "".bytes() else fs.readBytes(path, size - 8, 8)?
+    if size < 12 || end.slice(4, 8).toHex() != "50415231" {
+        return RuntimeError.Io(f"{path} is no Parquet file, or it is encrypted")
+    }
+    let length := littleEndian(end, 0)
+    if length > size - 12 { return damaged("its list of columns ends too soon") }
+    let mut reader := PartReader(fs.readBytes(path, size - 8 - length, length)?, 0)
+    let meta := reader.fields()?
+    let leaves := leavesOf(items(meta, 2))?
+    let index := savedIndex(meta)
+    let mut wanted : List[Leaf] = []
+    if columns.isEmpty() {
+        wanted = leaves
+    } else {
+        for (name in columns) {
+            match leaves.find(leaf => leaf.name == name) {
+                Some(leaf) => { wanted = wanted + [leaf] },
+                None =>
+                    return RuntimeError.Contract(
+                        f"{path} has no column {name}. It has {leaves.map(leaf => leaf.name).toList().join(", ")}",
+                    ),
+            }
+        }
+        match leaves.find(leaf => leaf.name == index.column) {
+            Some(leaf) => if !columns.contains(index.column) { wanted = wanted + [leaf] },
+            None => {},
+        }
+    }
+    let rows := [whole(group, 3) for group in items(meta, 4)].sum()
+    let mut names : List[String] = []
+    let mut store : Array[Column] = Array.empty()
+    let mut labels := Column.ints([])
+    let mut labelled := false
+    for (leaf in wanted) {
+        if leaf.reason != "" {
+            return RuntimeError.Io(
+                f"The column {leaf.name} has {leaf.reason}. Name the columns to read with `columns = [...]`",
+            )
+        }
+        let mut out := Cells(leaf.meaning)
+        let mut missing : Array[Bool] = Array.empty()
+        for (group in items(meta, 4)) {
+            let chunks := items(group, 1)
+            if leaf.place >= chunks.length() { return damaged("a group has too few columns") }
+            let chunk := field(chunks[leaf.place], 3).unwrapOr(Whole(0))
+            let first := whole(chunk, 9)
+            let dictionary := whole(chunk, 11)
+            let start := if dictionary > 0 && dictionary < first then dictionary else first
+            let taken := whole(chunk, 7)
+            if start < 0 || taken < 0 || start > size || taken > size - start {
+                return damaged("a column ends too soon")
+            }
+            readChunk(
+                leaf,
+                fs.readBytes(path, start, taken)?,
+                whole(chunk, 4),
+                whole(group, 3),
+                out,
+                missing,
+            )?
+        }
+        let column := out.column(missing.toList())
+        if leaf.name == index.column && !columns.contains(leaf.name) {
+            labels = column
+            labelled = true
+        } else {
+            names = names + [leaf.name]
+            store.append(column)
+        }
+    }
+    if !labelled { labels = Column.ints([index.start + index.step * row for row in 0..rows]) }
+    DataFrame(names, store, labels, index.name)
+}
+
+// ---------------------------------------------------------------- writing a file
+
+/// Writes the descriptions of a file in the compact form of Thrift.
+class PartWriter {
+    public var bytes : Array[Int]
+    /// The number of the last field in each record that is still open.
+    private var last : Array[Int]
+
+    new() {
+        this.bytes = Array.empty()
+        this.last = Array.empty()
+        this.last.append(0)
+    }
+
+    private mut function number(value : Int) : void {
+        let mut rest := value
+        while rest >= 128 {
+            this.bytes.append((rest & 127) | 128)
+            rest = rest >> 7
+        }
+        this.bytes.append(rest)
+    }
+
+    private mut function field(id : Int, kind : Int) : void {
+        let top := this.last.length() - 1
+        this.bytes.append(((id - this.last[top]) << 4) | kind)
+        this.last[top] = id
+    }
+
+    private mut function words(value : String) : void {
+        let bytes := value.bytes()
+        this.number(bytes.length())
+        for (byte in bytes.toList()) { this.bytes.append(byte) }
+    }
+
+    /// A number of 32 bits that is not negative.
+    public mut function small(id : Int, value : Int) : void {
+        this.field(id, 5)
+        this.number(value * 2)
+    }
+
+    /// A number of 64 bits that is not negative.
+    public mut function large(id : Int, value : Int) : void {
+        this.field(id, 6)
+        this.number(value * 2)
+    }
+
+    public mut function text(id : Int, value : String) : void {
+        this.field(id, 8)
+        this.words(value)
+    }
+
+    public mut function numbers(id : Int, values : List[Int]) : void {
+        this.list(id, 5, values.length())
+        for (value in values) { this.number(value * 2) }
+    }
+
+    public mut function texts(id : Int, values : List[String]) : void {
+        this.list(id, 8, values.length())
+        for (value in values) { this.words(value) }
+    }
+
+    /// Starts a list. For a list of records, `begin` and `end` go around each one.
+    public mut function list(id : Int, kind : Int, count : Int) : void {
+        this.field(id, 9)
+        if count < 15 { this.bytes.append((count << 4) | kind) } else {
+            this.bytes.append(240 | kind)
+            this.number(count)
+        }
+    }
+
+    public mut function open(id : Int) : void {
+        this.field(id, 12)
+        this.begin()
+    }
+
+    public mut function begin() : void = this.last.append(0)
+
+    public mut function end() : void {
+        this.bytes.append(0)
+        let _ := this.last.pop()
+    }
+}
+
+const RECORD : Int = 12
+
+/// How many rows one group has. A reader can take the groups one by one.
+const GROUP_ROWS : Int = 131072
+
+const MARK : String = "PAR1"
+
+function storedType(column : Column) : Int =
+    if column.dtype() == "int64" then INT64
+    else if column.dtype() == "float64" then DOUBLE
+    else if column.dtype() == "bool" then BOOLEAN else BYTES
+
+/// The marks for the values that are there, eight in a byte, with their length in front.
+function levelBytes(missing : List[Bool]) : Bytes {
+    let groups := (missing.length() + 7) / 8
+    let mut writer := BinaryWriter()
+    writer.varint(groups * 2 + 1)
+    let marks := writer.toBytes().concat(packedBits([!gone for gone in missing]))
+    encodeInts([marks.length()].toArray(), "uint32").concat(marks)
+}
+
+function packedBits(values : List[Bool]) : Bytes {
+    let mut bytes : Array[Int] = Array.empty()
+    let mut byte := 0
+    let mut at := 0
+    for (value in values) {
+        if value { byte = byte | (1 << at) }
+        at += 1
+        if at == 8 {
+            bytes.append(byte)
+            byte = 0
+            at = 0
+        }
+    }
+    if at > 0 { bytes.append(byte) }
+    encodeInts(bytes, "uint8")
+}
+
+/// The values of a column from `start` to `stop`, without the missing ones.
+function valueBytes(column : Column, start : Int, stop : Int, missing : List[Bool]) : Bytes =
+    match storedType(column) {
+        BOOLEAN =>
+            packedBits([value for (value, gone) in column.bools[start:stop].zip(missing) if !gone]),
+        INT64 => encodeInts(column.ints[start:stop].toArray(), "int64"),
+        DOUBLE =>
+            encodeNumbers(
+                [value for (value, gone) in column.floats[start:stop].zip(missing) if !gone].toArray(),
+                "float64",
+            ),
+        _ => {
+            let mut bytes : Array[Int] = Array.empty()
+            for ((value, gone) in column.strs[start:stop].zip(missing)) {
+                if gone { continue }
+                let text := value.bytes()
+                for (shift in 0..4) { bytes.append((text.length() >> (8 * shift)) & 255) }
+                for (byte in text.toList()) { bytes.append(byte) }
+            }
+            encodeInts(bytes, "uint8")
+        },
+    }
+
+/// What pandas needs to find the index again.
+function pandasNote(names : List[String], columns : List[Column], indexName : String) : String {
+    let field := names[names.length() - 1]
+    let described := (at : Int) => {
+        let kind := columns[at].dtype()
+        let inPandas :=
+            if kind == "int64" || kind == "float64" || kind == "bool" then kind else "unicode"
+        let inNumpy := if inPandas == "unicode" then "object" else kind
+        let shown :=
+            if at < names.length() - 1 then JString(names[at])
+            else if indexName == "" then JNull else JString(indexName)
+        JObject(
+            [
+                ("name", shown),
+                ("field_name", JString(names[at])),
+                ("pandas_type", JString(inPandas)),
+                ("numpy_type", JString(inNumpy)),
+                ("metadata", JNull),
+            ],
+        )
+    }
+    stringify(
+        JObject(
+            [
+                ("index_columns", JArray([JString(field)])),
+                ("column_indexes", JArray([])),
+                ("columns", JArray([described(at) for at in 0..names.length()])),
+                ("creator", JObject([("library", JString("kestrel")), ("version", JString("1"))])),
+                ("pandas_version", JString("2.0.0")),
+            ],
+        ),
+    )
+}
+
+/// Where a chunk landed in the file.
+record Placed(at : Int, size : Int, rows : Int)
+
+/// Writes a table that pandas, Polars, DuckDB and Spark open. An index other than 0, 1, 2 and so
+/// on goes along, and pandas puts it back.
+public function writeParquet(frame : DataFrame, path : String) : void or Error with Effects {
+    let rows := frame.index.size
+    let mut names := frame.names
+    let mut columns := [frame.at(name).data for name in names]
+    let counts :=
+        frame.index.dtype() == "int64" &&
+            frame.indexName == "" && (0..rows).all(row => frame.index.ints[row] == row)
+    if !counts {
+        names = names + [if frame.indexName == "" then "__index_level_0__" else frame.indexName]
+        columns = columns + [frame.index.copy()]
+    }
+    if names.distinct().length() != names.length() {
+        return RuntimeError.Contract("A Parquet file needs a different name for each column")
+    }
+    fs.writeBytes(path, MARK.bytes())?
+    let mut at := 4
+    let mut placed : Array[Placed] = Array.empty()
+    let mut start := 0
+    while start < rows {
+        let stop := min(start + GROUP_ROWS, rows)
+        for (column in columns) {
+            let missing := column.missing[start:stop]
+            let body := levelBytes(missing).concat(valueBytes(column, start, stop, missing))
+            if body.length() > 2147483647 {
+                return RuntimeError.Contract(
+                    "The texts of a column are too long for a Parquet file",
+                )
+            }
+            let mut head := PartWriter()
+            head.small(1, 0)
+            head.small(2, body.length())
+            head.small(3, body.length())
+            head.open(5)
+            head.small(1, stop - start)
+            head.small(2, 0)
+            head.small(3, 3)
+            head.small(4, 3)
+            head.end()
+            head.end()
+            let page := encodeInts(head.bytes, "uint8").concat(body)
+            fs.appendBytes(path, page)?
+            placed.append(Placed(at, page.length(), stop - start))
+            at += page.length()
+        }
+        start = stop
+    }
+    let mut meta := PartWriter()
+    meta.small(1, 1)
+    meta.list(2, RECORD, names.length() + 1)
+    meta.begin()
+    meta.text(4, "schema")
+    meta.small(5, names.length())
+    meta.end()
+    for (k in 0..names.length()) {
+        meta.begin()
+        meta.small(1, storedType(columns[k]))
+        meta.small(3, 1)
+        meta.text(4, names[k])
+        if storedType(columns[k]) == BYTES { meta.small(6, 0) }
+        meta.end()
+    }
+    meta.large(3, rows)
+    let groups := if columns.isEmpty() then 0 else placed.length() / columns.length()
+    meta.list(4, RECORD, groups)
+    for (group in 0..groups) {
+        let chunks := [placed[group * columns.length() + k] for k in 0..columns.length()]
+        meta.begin()
+        meta.list(1, RECORD, columns.length())
+        for ((k, chunk) in chunks.enumerate()) {
+            meta.begin()
+            meta.large(2, chunk.at)
+            meta.open(3)
+            meta.small(1, storedType(columns[k]))
+            meta.numbers(2, [0, 3])
+            meta.texts(3, [names[k]])
+            meta.small(4, 0)
+            meta.large(5, chunk.rows)
+            meta.large(6, chunk.size)
+            meta.large(7, chunk.size)
+            meta.large(9, chunk.at)
+            meta.end()
+            meta.end()
+        }
+        meta.large(2, chunks.map(chunk => chunk.size).sum())
+        meta.large(3, chunks[0].rows)
+        meta.end()
+    }
+    if !counts {
+        meta.list(5, RECORD, 1)
+        meta.begin()
+        meta.text(1, "pandas")
+        meta.text(2, pandasNote(names, columns, frame.indexName))
+        meta.end()
+    }
+    meta.text(6, "Kestrel")
+    meta.end()
+    let footer := encodeInts(meta.bytes, "uint8")
+    fs.appendBytes(
+        path,
+        footer.concat(encodeInts([footer.length()].toArray(), "uint32")).concat(MARK.bytes()),
+    )?
+}

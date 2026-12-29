@@ -166,7 +166,7 @@ fn prelude_path(root: &Path) -> PathBuf {
 const PRELUDE_NAME: &str = "kestrel_prelude.kes";
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 42] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 44] = [
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -241,6 +241,11 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 42] = [
         "kestrel_std_kesplot.kes",
         include_str!("kesplot.kes"),
     ),
+    (
+        "std.numpy",
+        "kestrel_std_numpy.kes",
+        include_str!("numpy.kes"),
+    ),
     ("std.rat", "kestrel_std_rat.kes", include_str!("rat.kes")),
     ("std.real", "kestrel_std_real.kes", include_str!("real.kes")),
     (
@@ -303,6 +308,11 @@ const VIRTUAL_MODULES: [(&str, &str, &str); 42] = [
         "std.kesdas.sql",
         "kestrel_std_kesdas_sql.kes",
         include_str!("kesdas_sql.kes"),
+    ),
+    (
+        "std.kesdas.parquet",
+        "kestrel_std_kesdas_parquet.kes",
+        include_str!("kesdas_parquet.kes"),
     ),
     ("std.http", "kestrel_std_http.kes", include_str!("http.kes")),
     ("std.sql", "kestrel_std_sql.kes", include_str!("sql.kes")),
@@ -2914,6 +2924,7 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             let bytes = || Type::named("Bytes");
             add("sha256", Type::function(vec![bytes()], bytes()));
             add("hmac", Type::function(vec![bytes(), bytes()], bytes()));
+            add("crc32", Type::function(vec![bytes()], Type::named("Int")));
             env.names.insert("Bytes".into(), "Bytes".into());
         }
         // The secrets behind std.crypto, run by crypto_runtime.c. src/crypto.kes checks every
@@ -2962,17 +2973,25 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             );
             env.names.insert("Bytes".into(), "Bytes".into());
         }
-        // Arrays of numbers behind std.binary: the bytes and the name of a type.
+        // Arrays of numbers behind std.binary, from bytes and the name of a type, and the
+        // decompression in unpack_runtime.c, which takes a format and the size of the result.
         "std.binary.rt" => {
             let bytes = || Type::named("Bytes");
-            let numbers = || Type::applied("Array", vec![Type::named("double")]);
+            let name = || Type::named("String");
+            for (decode, encode, item) in [
+                ("decode", "encode", "double"),
+                ("decodeWhole", "encodeWhole", "Int"),
+            ] {
+                let numbers = || Type::applied("Array", vec![Type::named(item)]);
+                add(decode, Type::function(vec![bytes(), name()], numbers()));
+                add(encode, Type::function(vec![numbers(), name()], bytes()));
+            }
             add(
-                "decode",
-                Type::function(vec![bytes(), Type::named("String")], numbers()),
-            );
-            add(
-                "encode",
-                Type::function(vec![numbers(), Type::named("String")], bytes()),
+                "unpack",
+                Type::function(
+                    vec![bytes(), name(), Type::named("Int")],
+                    Type::union(bytes(), Type::named("Error")),
+                ),
             );
             env.names.insert("Bytes".into(), "Bytes".into());
         }

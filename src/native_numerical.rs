@@ -9,19 +9,40 @@ impl Emitter<'_> {
         if let Some(operation) = operation.strip_prefix("image.rt.") {
             return self.image_rhs(operation, atoms, result);
         }
-        if operation == "binary.rt.decode" {
+        if let "binary.rt.decode" | "binary.rt.decodeWhole" = operation {
+            let (item, decode) = if operation == "binary.rt.decode" {
+                ("double", "k_numbers_decode")
+            } else {
+                ("int64_t", "k_numbers_decode_whole")
+            };
             let Ty::Record(id) = result else {
                 return Err("Decoded numbers need an Array".into());
             };
             let (bytes, name) = (self.atom(&atoms[0]), self.atom(&atoms[1]));
             return Ok(format!(
-                "({{ int64_t length_; double *items_ = k_numbers_decode({bytes}, {name}, &length_, {at}); (KRecord_{id}){{(size_t)length_, items_, (size_t)length_}}; }})"
+                "({{ int64_t length_; {item} *items_ = {decode}({bytes}, {name}, &length_, {at}); (KRecord_{id}){{(size_t)length_, items_, (size_t)length_}}; }})"
             ));
         }
-        if operation == "binary.rt.encode" {
+        if let "binary.rt.encode" | "binary.rt.encodeWhole" = operation {
+            let encode = if operation == "binary.rt.encode" {
+                "k_numbers_encode"
+            } else {
+                "k_numbers_encode_whole"
+            };
             let (values, name) = (self.through(&atoms[0]), self.atom(&atoms[1]));
             return Ok(format!(
-                "k_numbers_encode({values}items, (int64_t){values}length, {name}, {at})"
+                "{encode}({values}items, (int64_t){values}length, {name}, {at})"
+            ));
+        }
+        if operation == "binary.rt.unpack" {
+            let (id, success, failure, _) = self.fallible_cases(result)?;
+            let args = atoms
+                .iter()
+                .map(|atom| self.atom(atom))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Ok(format!(
+                "(({{ KString bytes_; KError error_; k_unpack({args}, &bytes_, &error_) ? k_aggregate_{id}_{success}(bytes_) : k_aggregate_{id}_{failure}(error_); }}))"
             ));
         }
         if let Some(operation) = operation.strip_prefix("http.rt.") {
@@ -35,6 +56,9 @@ impl Emitter<'_> {
         }
         if operation == "encoding.rt.sha256" {
             return Ok(format!("k_hash_sha256({})", self.atom(&atoms[0])));
+        }
+        if operation == "encoding.rt.crc32" {
+            return Ok(format!("k_hash_crc32({})", self.atom(&atoms[0])));
         }
         if operation == "encoding.rt.hmac" {
             let (key, message) = (self.atom(&atoms[0]), self.atom(&atoms[1]));

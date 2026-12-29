@@ -448,3 +448,52 @@ true
 "
     );
 }
+
+#[test]
+fn whole_numbers_keep_every_digit() {
+    let output = stdout(
+        r#"import std.binary
+let bytes := binary.encodeInts([1, -2, 9007199254740993].toArray(), "int64")
+print(bytes.length(), binary.decodeInts(bytes, "int64").toList())
+print(binary.decodeInts(binary.encodeInts([0, 255].toArray(), "uint8"), "uint8").toList())
+"#,
+    );
+    assert_eq!(output, "24 [1, -2, 9007199254740993]\n[0, 255]\n");
+    assert!(
+        failure(
+            "import std.binary\nprint(binary.encodeInts([256].toArray(), \"uint8\").length())\n"
+        )
+        .contains("runtime error")
+    );
+}
+
+/// Python's zlib and gzip, and PyArrow's Snappy, LZ4 and Zstandard, wrote these bytes.
+#[test]
+fn compressed_bytes_open_in_every_format() {
+    let output = stdout(
+        r#"import std.binary
+import std.encoding
+let packed := [PACKED]
+for ((format, hex) in packed) {
+    print(format, binary.decompress(encoding.hexDecodeBytes(hex)?, format, 60)?.decodeUtf8()?)
+}
+print(match binary.decompress("abc".bytes(), "zstd", 5) { Error(e) => e.message(), _ => "read" })
+print(match binary.decompress("abc".bytes(), "zip", 5) { Error(e) => e.message(), _ => "read" })
+"#
+        .replace("PACKED", PACKED)
+        .as_str(),
+    );
+    let text = "kestrel kestrel kestrel falcon falcon kestrel kestrel hawk!!";
+    let mut expected: String = ["deflate", "gzip", "snappy", "lz4", "zstd"]
+        .iter()
+        .map(|format| format!("{format} {text}\n"))
+        .collect();
+    expected += "The compressed data is damaged\nstd.binary: no format zip\n";
+    assert_eq!(output, expected);
+}
+
+const PACKED: &str = r#"("deflate", "cb4e2d2e294acd51c846a3d3127392f3f36014ba6c466279b6a22200"),
+("gzip", "1f8b0800000000000213cb4e2d2e294acd51c846a3d3127392f3f36014ba6c466279b6a2220015501fef3c000000"),
+("snappy", "3c1c6b65737472656c203e08001466616c636f6e11073e1e00146861776b2121"),
+("lz4", "8c6b65737472656c2008006466616c636f6e07000c1e00606861776b2121"),
+("zstd", "28b52ffd203cfd0000a06b65737472656c2066616c636f6e6861776b212103004121a0429421850b")"#;

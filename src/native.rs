@@ -2919,6 +2919,9 @@ fn runtime_source(program: Option<&Program>, trace: Option<&trace::Analysis>) ->
     if uses(|program| program.redis_runtime) {
         output.push_str(include_str!("redis_runtime.c"));
     }
+    if uses(|program| program.unpack_runtime) {
+        output.push_str(include_str!("unpack_runtime.c"));
+    }
     if uses(|program| program.hash_runtime) {
         output.push_str(&hacl());
         output.push_str(include_str!("hash_runtime.c"));

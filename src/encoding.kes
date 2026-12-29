@@ -169,16 +169,7 @@ public function percentDecode(text : String) : String or Error {
 }
 
 // CRC-32 (IEEE 802.3), as zlib computes it.
-public function crc32(data : Bytes) : Int {
-    let mut crc := 4294967295
-    for (b in data.toList()) {
-        crc = crc ^ b
-        for (k in range(8)) {
-            crc = if (crc & 1) == 1 then (crc >> 1) ^ 3988292384 else crc >> 1
-        }
-    }
-    return crc ^ 4294967295
-}
+public function crc32(data : Bytes) : Int = rt.crc32(data)
 
 public function crc32(text : String) : Int = crc32(text.bytes())
 

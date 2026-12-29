@@ -122,3 +122,39 @@ static KString k_numbers_encode(const double *items, int64_t length, KString nam
     for (int64_t i = 0; i < length; ++i) k_number_put(result.owner->bytes, type, i, items[i], loc);
     return result;
 }
+
+/// The same for whole numbers, which keeps every digit. Numbers of 64 bits without a sign read their
+/// bits as an Int, and `type` must be a whole-number type or bool.
+static int64_t *k_numbers_decode_whole(KString bytes, KString name, int64_t *length, KLocation loc) {
+    KNumberType type = k_number_type(name, loc);
+    if (type < K_NUMBER_I64) k_trap(loc, "This type has fractions; use decodeNumbers");
+    *length = k_number_count(bytes, type, loc);
+    if (!*length) return NULL;
+    int64_t *items = malloc((size_t)*length * sizeof *items);
+    if (!items) k_fatal("Out of memory");
+    #define K_NUMBER_WHOLE(kind, ctype) case kind: \
+        for (int64_t i = 0; i < *length; ++i) { ctype item; memcpy(&item, bytes.data + (size_t)i * sizeof item, sizeof item); items[i] = (int64_t)item; } break;
+    switch (type) {
+        K_NUMBER_WHOLE(K_NUMBER_I32, int32_t)
+        K_NUMBER_WHOLE(K_NUMBER_I16, int16_t)
+        K_NUMBER_WHOLE(K_NUMBER_I8, int8_t)
+        K_NUMBER_WHOLE(K_NUMBER_U32, uint32_t)
+        K_NUMBER_WHOLE(K_NUMBER_U16, uint16_t)
+        K_NUMBER_WHOLE(K_NUMBER_U8, uint8_t)
+        K_NUMBER_WHOLE(K_NUMBER_BOOL, uint8_t)
+        default: memcpy(items, bytes.data, bytes.length);
+    }
+    #undef K_NUMBER_WHOLE
+    return items;
+}
+
+static KString k_numbers_encode_whole(const int64_t *items, int64_t length, KString name, KLocation loc) {
+    KNumberType type = k_number_type(name, loc);
+    if (type < K_NUMBER_I64) k_trap(loc, "This type has fractions; use encodeNumbers");
+    size_t size = k_number_types[type].size;
+    KString result = k_string_new((size_t)length * size);
+    char *out = result.owner->bytes;
+    if (size == 8) { if (length) memcpy(out, items, result.length); }
+    else for (int64_t i = 0; i < length; ++i) k_number_put(out, type, i, (double)items[i], loc);
+    return result;
+}

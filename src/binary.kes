@@ -556,4 +556,22 @@ function floatFrom(bytes : List[Int]) : double {
 public function decodeNumbers(bytes : Bytes, kind : String) : Array[double] = rt.decode(bytes, kind)
 
 /// The reverse of `decodeNumbers`. The program stops when a whole-number `kind` cannot hold a value.
-public function encodeNumbers(values : Array[double], kind : String) : Bytes = rt.encode(values, kind)
+public function encodeNumbers(values : Array[double], kind : String) : Bytes =
+    rt.encode(values, kind)
+
+/// The whole numbers in `bytes`, with every digit. `kind` is one of the types above that hold whole
+/// numbers, or `bool`. A `uint64` of 2^63 or more reads as a negative number.
+public function decodeInts(bytes : Bytes, kind : String) : Array[Int] = rt.decodeWhole(bytes, kind)
+
+/// The reverse of `decodeInts`. The program stops when `kind` cannot hold a value.
+public function encodeInts(values : Array[Int], kind : String) : Bytes =
+    rt.encodeWhole(values, kind)
+
+/// Unpacks compressed `bytes` into exactly `size` bytes. `format` is `deflate`, `gzip`, `snappy`,
+/// `lz4` (one block without a frame) or `zstd`. Damaged data is an error.
+public function decompress(bytes : Bytes, format : String, size : Int) : Bytes or Error {
+    if !["deflate", "gzip", "snappy", "lz4", "zstd"].contains(format) {
+        return RuntimeError.Contract(f"std.binary: no format {format}")
+    }
+    rt.unpack(bytes, format, size)?
+}
