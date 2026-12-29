@@ -2206,6 +2206,54 @@ fn an_unsaved_file_is_the_one_its_importers_and_definitions_read() {
 }
 
 #[test]
+fn a_package_below_the_open_folder_resolves_its_own_dependencies() {
+    let directory = root();
+    for (folder, project) in [
+        ("matrix", "package matrix\n"),
+        ("game", "package game\ndepends matrix\n"),
+    ] {
+        let folder = directory.path().join(folder);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("kestrel.project"), project).unwrap();
+    }
+    let ops = "public function twice(n : Int) : Int = n * 2\n";
+    std::fs::write(directory.path().join("matrix/ops.kes"), ops).unwrap();
+    let main = "import matrix.ops.{twice}\n\nprint(twice(4))\n";
+    std::fs::write(directory.path().join("game/main.kes"), main).unwrap();
+
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "game/main.kes");
+    client.open(&uri, main);
+    assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
+    let response = client.request(
+        2,
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": position(main, "twice(4)", 1),
+            "context": {"includeDeclaration": false},
+        }),
+    );
+    assert_eq!(
+        response["result"].as_array().unwrap().len(),
+        2,
+        "{response}"
+    );
+    assert_eq!(client.finish(), 0);
+
+    for command in ["check", "run"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+            .current_dir(directory.path())
+            .args([command, "game/main.kes"])
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{command}: {errors}");
+    }
+}
+
+#[test]
 fn renaming_a_local_leaves_the_same_spelled_names_in_other_functions_alone() {
     let directory = root();
     let mut client = Client::start(directory.path());

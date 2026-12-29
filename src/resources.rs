@@ -95,6 +95,22 @@ pub fn package_root(file: &Path) -> std::path::PathBuf {
     package_folder(folder)
 }
 
+/// The folder that the imports of `file` start from when nobody names one: `folder` when it
+/// is a package, else the nearest package above the file, else `folder`. So a file checks the
+/// same from its own package and from a folder that holds several packages.
+pub fn import_root(file: &Path, folder: &Path) -> std::path::PathBuf {
+    let is_package = |root: &Path| root.join(crate::modules::PROJECT_FILE).is_file();
+    if is_package(folder) {
+        return folder.to_owned();
+    }
+    let package = package_root(file);
+    if is_package(&package) {
+        package
+    } else {
+        folder.to_owned()
+    }
+}
+
 /// [`package_root`] for a folder rather than a file.
 pub(crate) fn package_folder(folder: &Path) -> std::path::PathBuf {
     let mut current = folder.to_owned();

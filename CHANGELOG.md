@@ -15,6 +15,8 @@ bumps the minor number.
 - The editor lists opaque declarations in the outline and colors `opaque`. A `///` comment before one is in its hover and
   on its `kestrel doc` page.
 - Go to definition, references and rename read the names in the statement of an axiom.
+- A file finds the packages that its own `kestrel.project` names when the folder you open, or run `kestrel` from, is one
+  that holds several packages. The editor showed `E_MODULE_NOT_FOUND` on those imports. `--root` still wins.
 - `kestrel doc` writes `f(a b : Int)` as the source does. It wrote `f(a b : Int, b : Int)`.
 
 ## 0.12.0 - 2026-12-28

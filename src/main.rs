@@ -356,6 +356,14 @@ fn run() -> Result<bool, String> {
             _ => paths.push(arg),
         }
     }
+    // A file of a package inside the working directory resolves its imports from that package.
+    let root_of = |file: &Path| {
+        if root_given {
+            root.clone()
+        } else {
+            kestrel::resources::import_root(file, &root)
+        }
+    };
     if command != "test" && (cases.is_some() || seed.is_some()) {
         return Err("--cases and --seed belong to kestrel test.".into());
     }
@@ -633,7 +641,8 @@ fn run() -> Result<bool, String> {
         } else {
             fs::read_to_string(path).map_err(|e| format!("Cannot read {path}: {e}"))?
         };
-        let checked = check_text(path, &root, text).map_err(|e| e.to_string())?;
+        let checked =
+            check_text(path, root_of(Path::new(path)), text).map_err(|e| e.to_string())?;
         let module = checked
             .modules
             .into_iter()
@@ -823,7 +832,7 @@ fn run() -> Result<bool, String> {
         return native_command(
             &command,
             &paths[0],
-            &root,
+            &root_of(Path::new(&paths[0])),
             Artifacts {
                 executable: output,
                 c: emit_c,
@@ -863,8 +872,8 @@ fn run() -> Result<bool, String> {
     let count = paths.len();
     for (index, path) in paths.into_iter().enumerate() {
         if command == "check" && path != "-" {
-            let result =
-                check_path(&path, &root).map_err(|e| format!("Cannot check {path}: {e}"))?;
+            let result = check_path(&path, root_of(Path::new(&path)))
+                .map_err(|e| format!("Cannot check {path}: {e}"))?;
             eprint!("{}", result.render_diagnostics());
             if trusted {
                 print_trusted(&result);
@@ -890,7 +899,7 @@ fn run() -> Result<bool, String> {
         };
         if command == "check" {
             if let Some(source_path) = &stdin_path {
-                let result = check_text(source_path, &root, text)
+                let result = check_text(source_path, root_of(source_path), text)
                     .map_err(|e| format!("Cannot check {}: {e}", source_path.display()))?;
                 eprint!("{}", result.render_diagnostics());
                 if trusted {

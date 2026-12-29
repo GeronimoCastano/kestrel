@@ -40,7 +40,7 @@ package geometry
 depends matrix
 depends vectors from "https://example.org/vectors.git" at "v1.2.0"
 ```
-- The project file is named `kestrel.project`. `depends matrix` finds the folder `matrix` beside the package's folder, and its modules are imported with the package name first: `import matrix.ops.{scale}`.
+- The project file is named `kestrel.project`. `depends matrix` finds the folder `matrix` beside the package's folder, and its modules are imported with the package name first: `import matrix.ops.{scale}`. Imports start from the folder where `kestrel` runs. When that folder has no project file, they start from the package that holds the file; `--root` names another folder.
 - A Git dependency writes `from "url" at "ref"`, where the ref is a tag, branch or commit. `kestrel fetch` resolves new sources into `kestrel.lock`, recording each source URL, ref, exact commit and SHA-256 content hash. Commit the lockfile with the project.
 - Builds use only the lockfile and verified per-user cache, so they work offline. `kestrel update vectors` resolves that dependency's configured ref again while preserving other pins. `fetch` preserves existing pins and repairs changed cache contents. Two different pins for one package name report `E_PACKAGE_VERSION` with both dependency paths. Fetching never compiles or runs package code; a registry remains deferred.
 - Standard modules drop the `std.` prefix: `import math`, `import kesdas.{DataFrame}`, `import kesnet.optim.{Adam}`. A local module with the same path wins, so `import math` reads a local `math.kes` when one exists; `import std.math` selects the standard one. `import c` and `import python` stay reserved for foreign imports.

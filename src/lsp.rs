@@ -29,6 +29,7 @@ use crate::{
     parse_file,
     paths::CanonicalPath,
     resolution::Callable,
+    resources::import_root,
     server,
     source::{SourceFile, Span},
     syntax::{Node, SyntaxKind as K},
@@ -157,8 +158,8 @@ const KEYWORDS: &[&str] = &[
 
 /// Runs the server until the client sends `exit` or closes standard input.
 ///
-/// `root` is the folder project-local imports resolve from, the same one
-/// `check --root` takes. The result is the process's success: `true` when the
+/// `root` is the folder that the editor has open. The imports of a file resolve from it, or
+/// from the file's own package when `root` is not one. The result is the process's success: `true` when the
 /// client asked for `shutdown` first, which is what the protocol calls a clean
 /// exit.
 pub fn run(root: PathBuf) -> Result<bool, String> {
@@ -405,7 +406,7 @@ fn prove_imports(root: &Path, job: &Job, done: Sender<Work>) -> bool {
         .name("imports".into())
         .stack_size(64 << 20)
         .spawn(move || {
-            let whole = CheckCache::proved(&path, &root, text, &overlays);
+            let whole = CheckCache::proved(&path, &import_root(&path, &root), text, &overlays);
             let _ = done.send(Work::Proved(whole.map(Box::new)));
         })
         .is_ok()
@@ -434,7 +435,12 @@ fn check(checks: &mut CheckCache, root: &Path, job: &Job) -> Option<Snapshot> {
         uri_to_path(&job.uri)
             .and_then(|path| {
                 checks
-                    .draft_text_with(&path, root, text.to_owned(), &job.overlays)
+                    .draft_text_with(
+                        &path,
+                        &import_root(&path, root),
+                        text.to_owned(),
+                        &job.overlays,
+                    )
                     .ok()
             })
             .unwrap_or_else(|| (check_source("-", text), false))

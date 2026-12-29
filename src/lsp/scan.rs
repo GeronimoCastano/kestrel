@@ -15,6 +15,7 @@ use crate::{
     describe::Snapshot,
     modules::CheckCache,
     navigation::{Occurrence, Target},
+    resources::import_root,
     source::{SourceFile, Span},
 };
 use serde_json::{Value, json};
@@ -160,8 +161,12 @@ fn each_file(
                 Err(_) => continue,
             },
         };
-        let Ok(module) = checks.check_text_with(&path, &job.root, text.clone(), &job.overlays)
-        else {
+        let Ok(module) = checks.check_text_with(
+            &path,
+            &import_root(&path, &job.root),
+            text.clone(),
+            &job.overlays,
+        ) else {
             continue;
         };
         let snapshot = Snapshot {
@@ -298,7 +303,7 @@ fn rename(
         let file = Path::new(path);
         let text = overlays.get(file).unwrap_or(text).clone();
         let module = checks
-            .check_text_with(file, &job.root, text.clone(), &overlays)
+            .check_text_with(file, &import_root(file, &job.root), text.clone(), &overlays)
             .map_err(|error| (LSP_INVALID_PARAMS, error.to_string()))?;
         let mut known = before[path].clone();
         let broken = module.checked.diagnostics.iter().find(|diagnostic| {
