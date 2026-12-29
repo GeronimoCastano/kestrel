@@ -45,7 +45,7 @@ LAYERS = {
     "encoder":(nn.TransformerEncoderLayer(8,2,32,dropout=0.0,norm_first=True,batch_first=True),(2,5,8)),
     "gelu":(nn.GELU(),(4,50)),"silu":(nn.SiLU(),(4,50)),"elu":(nn.ELU(),(4,50)),"softmax":(nn.Softmax(1),(4,50)),
     "logsoftmax":(nn.LogSoftmax(0),(4,50)),"sigmoid":(nn.Sigmoid(),(4,50)),"tanh":(nn.Tanh(),(4,50)),"leaky":(nn.LeakyReLU(),(4,50)),
-    "maxpool":(nn.MaxPool2d(3,2,1),(2,3,8,9)),"adaptive":(nn.AdaptiveAvgPool2d((3,2)),(2,3,8,9)),
+    "maxpool":(nn.MaxPool2d(3,2,1),(2,3,8,9)),"maxpool2":(nn.MaxPool2d(2),(2,3,7,6)),"maxpool3":(nn.MaxPool2d(3,1,1),(2,3,5,5)),"adaptive":(nn.AdaptiveAvgPool2d((3,2)),(2,3,8,9)),
 }
 
 found = {}

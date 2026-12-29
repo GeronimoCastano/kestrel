@@ -222,14 +222,14 @@ static inline float k_ad_expf(float x) {
 
 static inline float k_ad_tanhf(float x) {
     float size = fabsf(x), square = x * x;
-    float near = -5.70498872745e-3f;
-    near = near * square + 2.06390887954e-2f;
-    near = near * square - 5.37397155531e-2f;
-    near = near * square + 1.33314422036e-1f;
-    near = near * square - 3.33332819422e-1f;
-    near = near * square * x + x;
-    float far = 1.0f - 2.0f / (k_ad_expf(2.0f * size) + 1.0f);
-    return size < 0.625f ? near : x < 0.0f ? -far : far;
+    float inner = -5.70498872745e-3f;
+    inner = inner * square + 2.06390887954e-2f;
+    inner = inner * square - 5.37397155531e-2f;
+    inner = inner * square + 1.33314422036e-1f;
+    inner = inner * square - 3.33332819422e-1f;
+    inner = inner * square * x + x;
+    float outer = 1.0f - 2.0f / (k_ad_expf(2.0f * size) + 1.0f);
+    return size < 0.625f ? inner : x < 0.0f ? -outer : outer;
 }
 
 /// A Chebyshev fit. The relative error grows to 1e-5 near x = 9, where the value is below 1e-36.

@@ -311,8 +311,8 @@ static KObject k_gpu_expm1(KObject graph, KObject x) {
 }
 /// max(x, 0) + log(1 + exp(-|x|)), which no x overflows
 static KObject k_gpu_softplus(KObject graph, KObject x) {
-    KObject small = k_gpu_op1(graph, "exponent", k_gpu_op1(graph, "negative", k_gpu_op1(graph, "absolute", x)));
-    return k_gpu_add(graph, k_gpu_op1(graph, "reLU", x), k_gpu_op1(graph, "logarithm", k_gpu_add(graph, small, k_gpu_constant(graph, 1.0))));
+    KObject tail = k_gpu_op1(graph, "exponent", k_gpu_op1(graph, "negative", k_gpu_op1(graph, "absolute", x)));
+    return k_gpu_add(graph, k_gpu_op1(graph, "reLU", x), k_gpu_op1(graph, "logarithm", k_gpu_add(graph, tail, k_gpu_constant(graph, 1.0))));
 }
 
 static KObject k_gpu_unary(KObject graph, KObject x, KAdUnary operation, KObject p, KObject q) {
@@ -712,6 +712,10 @@ static bool k_gpu_slopes(KObject graph, const struct KAdGpuSaved *call, KObject 
             slopes[0] = k_gpu_mul(graph, k_gpu_sub(graph, k_gpu_softmax(graph, x[0], 1), k_gpu_classes(graph, a, x[1])), share);
             return true;
         }
+        case K_AD_OP_MAXPOOL2D: // asked for by name, because the derived one stops the program before macOS 27
+            slopes[0] = K_SEND(KObject, (KObject, KObject, KObject, KObject), graph, "maxPooling2DGradientWithGradientTensor:sourceTensor:descriptor:name:",
+                               g, x[0], k_gpu_steps((int64_t[]){n[0], n[0], n[1], n[1], n[2]}, "pool"), NULL);
+            return true;
         case K_AD_OP_PROD:
         case K_AD_OP_MAX:
         case K_AD_OP_MIN: {

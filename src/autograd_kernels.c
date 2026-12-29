@@ -296,12 +296,12 @@ static void kr_adam_step(KAdNode *p, KAdNode *g, KAdNode *m, KAdNode *v,
     const KReal *restrict gv = KD(g);
     KReal b1 = (KReal)beta1, b2 = (KReal)beta2, keep1 = (KReal)(1.0 - beta1), keep2 = (KReal)(1.0 - beta2);
     KReal rate = (KReal)step, inverse = (KReal)widen;
-    KReal decay = (KReal)weight_decay, small = (KReal)epsilon;
+    KReal decay = (KReal)weight_decay, least = (KReal)epsilon;
     for (int64_t i = 0; i < p->length; ++i) {
         KReal grad = gv[i] + decay * pv[i];
         mv[i] = b1 * mv[i] + keep1 * grad;
         vv[i] = b2 * vv[i] + keep2 * grad * grad;
-        pv[i] -= rate * mv[i] / (sqrt_r(vv[i] * inverse) + small);
+        pv[i] -= rate * mv[i] / (sqrt_r(vv[i] * inverse) + least);
     }
 }
 

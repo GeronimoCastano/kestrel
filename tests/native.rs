@@ -10915,3 +10915,25 @@ fn a_generic_call_with_a_type_that_keeps_growing_is_refused() {
         "3\n",
     );
 }
+
+/// The headers of Windows define these words, so a variable of that name does not compile there.
+#[test]
+fn the_c_runtime_uses_no_word_that_windows_defines() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|kind| kind != "c") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (at, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or_default();
+            for word in ["near", "far", "small", "hyper"] {
+                let declared = [" = ", ";", ","]
+                    .iter()
+                    .any(|end| code.contains(&format!(" {word}{end}")));
+                assert!(!declared, "{}:{}: {line}", path.display(), at + 1);
+            }
+        }
+    }
+}
