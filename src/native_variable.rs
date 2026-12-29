@@ -136,6 +136,7 @@ impl Emitter<'_> {
                 "k_ad_set_default_dtype({}, {at})",
                 self.atom(&atoms[0])
             )),
+            "hasDevice" => Ok(format!("k_ad_has_device({})", self.atom(&atoms[0]))),
             "defaultDtype" => Ok("k_ad_default_dtype_text()".into()),
             "flip" => Ok(format!(
                 "k_ad_flip({}, {}, {at})",

@@ -3,6 +3,7 @@
 // Each one brings its inputs to one type, runs the kernel for that kind of storage and rounds a
 // half-precision result. The type rules are PyTorch's: the wider type wins, and a Variable without
 // dimensions counts as a plain number, so it takes the type of the other input.
+// The GPU wins over the CPU in the same way: an input on the CPU moves there. It has no float64.
 
 typedef struct {
     bool wide;
@@ -25,25 +26,41 @@ static KAdCall k_ad_begin(int count, KVariable *inputs, KLocation loc) {
             if (!inputs[i].node || (!numbers && !inputs[i].node->rank)) continue;
             dtype = dtype < 0 ? (int)inputs[i].node->dtype : (int)k_ad_wider((KAdDtype)dtype, inputs[i].node->dtype);
         }
+    KAdDevice device = K_AD_CPU;
+    for (int i = 0; i < count; ++i) if (inputs[i].node && inputs[i].node->device != K_AD_CPU) device = inputs[i].node->device;
+    if (device != K_AD_CPU && dtype == K_AD_F64) dtype = K_AD_F32;
     for (int i = 0; i < count; ++i) {
-        if (!inputs[i].node || (int)inputs[i].node->dtype == dtype) continue;
-        inputs[i] = call.owned[call.count++] = k_ad_cast(inputs[i], (KAdDtype)dtype, loc);
+        if (!inputs[i].node || ((int)inputs[i].node->dtype == dtype && inputs[i].node->device == device)) continue;
+        inputs[i] = call.owned[call.count++] = k_ad_cast(inputs[i], (KAdDtype)dtype, device, loc);
     }
     call.wide = dtype == K_AD_F64;
+    k_ad_device = device;
     return call;
 }
 
 /// Rounds the values of a half-precision node, which a kernel computed as `float`.
 static void k_ad_settle(KAdNode *node) {
     if (!node || node->dtype == K_AD_F64 || node->dtype == K_AD_F32) return;
+    if (node->buffer && k_ad_gpu_pending(node->buffer)) return; // the GPU rounds its own results
     float *data = node->data;
     for (int64_t i = 0; i < node->length; ++i) data[i] = (float)k_ad_round_dtype(data[i], node->dtype);
 }
 
 static KVariable k_ad_end(KAdCall *call, KVariable result) {
+    k_ad_device = K_AD_CPU;
     k_ad_settle(result.node);
     for (int i = 0; i < call->count; ++i) k_variable_drop(&call->owned[i]);
     return result;
+}
+
+/// Positions or class numbers, which keep their type, on the device of `other`.
+static KVariable k_ad_beside(KAdCall *call, KVariable value, KVariable other, KLocation loc) {
+    KAdDevice device = other.node->device;
+    if (value.node->device == device) return value;
+    KAdDtype dtype = device == K_AD_MPS && value.node->dtype == K_AD_F64 ? K_AD_F32 : value.node->dtype;
+    KVariable moved = call->owned[call->count++] = k_ad_cast(value, dtype, device, loc);
+    k_ad_device = device;
+    return moved;
 }
 
 static void k_ad_need(int count, const KVariable *inputs, const char *message, KLocation loc) {
@@ -118,8 +135,8 @@ static KVariable k_ad_touched(KVariable value) {
 static KVariable k_ad_inplace(KVariable value, KVariable other, int kind, KLocation loc) {
     k_ad_require_leaf(value, loc);
     if (!other.node) k_ad_trap(loc, "In-place update needs a value");
-    bool same = other.node->dtype == value.node->dtype;
-    KVariable right = same ? other : k_ad_cast(other, value.node->dtype, loc);
+    bool same = other.node->dtype == value.node->dtype && other.node->device == value.node->device;
+    KVariable right = same ? other : k_ad_cast(other, value.node->dtype, value.node->device, loc);
     K_AD_KERNEL(k_ad_wide(value.node), inplace, value, right, kind, loc);
     if (!same) k_variable_drop(&right);
     return k_ad_touched(value);
@@ -131,6 +148,13 @@ static KVariable k_ad_inplace_scalar(KVariable value, double scalar, int kind, K
     return k_ad_touched(value);
 }
 
+/// Moves a leaf to the device of `other`.
+static void k_ad_follow(KVariable value, const KAdNode *other, KLocation loc) {
+    if (value.node->device == other->device) return;
+    KVariable moved = k_ad_to_(value, other->device == K_AD_MPS ? K_TEXT("mps") : K_TEXT("cpu"), loc);
+    k_variable_drop(&moved);
+}
+
 static void k_ad_adam_step(KVariable parameter, KVariable gradient, KVariable first, KVariable second,
                            double learning_rate, double beta1, double beta2, double epsilon,
                            double correction1, double correction2, double weight_decay, KLocation loc) {
@@ -140,6 +164,10 @@ static void k_ad_adam_step(KVariable parameter, KVariable gradient, KVariable fi
     if (g->length != p->length || m->length != p->length || s->length != p->length) k_ad_trap(loc, "Variable.adamStep needs matching shapes");
     if (g->dtype != p->dtype || m->dtype != p->dtype || s->dtype != p->dtype) k_ad_trap(loc, "Variable.adamStep needs one dtype; make the optimizer after `to`");
     if (!p->is_leaf) k_ad_trap(loc, "Variable.adamStep updates a leaf parameter");
+    // The averages start on the CPU, and follow the parameter.
+    k_ad_follow(first, p, loc);
+    k_ad_follow(second, p, loc);
+    if (g->device != p->device) k_ad_trap(loc, "Variable.adamStep needs the gradient on the device of the parameter");
     K_AD_KERNEL(k_ad_wide(p), adam_step, p, g, m, s, learning_rate, beta1, beta2, epsilon, correction1, correction2, weight_decay);
     for (int i = 0; i < 4; ++i) if (i != 1) { k_ad_settle(v[i].node); v[i].node->version += 1; }
 }
@@ -156,6 +184,7 @@ static KVariable k_ad_arg_reduce(KVariable value, bool maximum, int64_t axis, bo
     if (!value.node) k_ad_trap(loc, "Variable.arg reduction needs a value");
     int64_t shape[64], rank = k_ad_reduced_shape(value.node, &axis, keepdim, shape, loc);
     KVariable result = k_ad_raw(rank, shape, K_AD_F64, loc); // a position can be larger than a float holds
+    k_ad_host(value.node);
     K_AD_KERNEL(k_ad_wide(value.node), arg_reduce, value.node, axis, maximum, result.node->data);
     return result;
 }
@@ -252,7 +281,9 @@ static KVariable k_ad_slice(KVariable value, int64_t axis, int64_t start, int64_
 static KVariable k_ad_embedding(KVariable weight, KVariable indices, KLocation loc) {
     KVariable v[2] = {weight, indices};
     k_ad_need(2, v, "Embedding needs a weight and indices", loc);
-    K_AD_RETURN(1, embedding, weight, indices, loc);
+    KAdCall call = k_ad_begin(1, v, loc);
+    KVariable places = k_ad_beside(&call, indices, weight, loc);
+    return k_ad_end(&call, K_AD_KERNEL(call.wide, embedding, weight, places, loc));
 }
 
 // ---------------------------------------------------------------- softmax and losses
@@ -273,7 +304,9 @@ static KVariable k_ad_class_loss(KVariable scores, KVariable target, bool logits
     if (a->rank != 2) k_ad_trap(loc, logits ? "Variable.crossEntropy needs rank-2 logits with rows of class scores" : "Variable.nllLoss needs rank-2 log probabilities");
     if (!(b->rank == 1 || (b->rank == 2 && b->shape[1] == 1)) || b->length != a->shape[0])
         k_ad_trap(loc, logits ? "Variable.crossEntropy needs one integer class per row" : "Variable.nllLoss needs one target for each row");
-    K_AD_RETURN(1, class_loss, scores, target, logits, loc);
+    KAdCall call = k_ad_begin(1, v, loc);
+    KVariable labels = k_ad_beside(&call, target, scores, loc);
+    return k_ad_end(&call, K_AD_KERNEL(call.wide, class_loss, scores, labels, logits, loc));
 }
 
 static KVariable k_ad_cross_entropy(KVariable logits, KVariable target, KLocation loc) { return k_ad_class_loss(logits, target, true, loc); }
@@ -390,7 +423,11 @@ static KVariable k_ad_batch_norm(KVariable input, KVariable weight, KVariable bi
     int64_t channels = input.node->shape[1];
     if (weight.node && weight.node->length != channels) k_ad_trap(loc, "BatchNorm weight must have one value per channel");
     if (bias.node && bias.node->length != channels) k_ad_trap(loc, "BatchNorm bias must have one value per channel");
-    K_AD_RETURN(3, batch_norm, v[0], v[1], v[2], running_mean, running_var, epsilon, momentum, training, loc);
+    KAdCall call = k_ad_begin(3, v, loc);
+    if (running_mean.node) k_ad_follow(running_mean, v[0].node, loc);
+    if (running_var.node) k_ad_follow(running_var, v[0].node, loc);
+    k_ad_device = v[0].node->device;
+    return k_ad_end(&call, K_AD_KERNEL(call.wide, batch_norm, v[0], v[1], v[2], running_mean, running_var, epsilon, momentum, training, loc));
 }
 
 static KVariable k_ad_layer_norm(KVariable input, KVariable weight, KVariable bias, double epsilon, KLocation loc) {
@@ -449,6 +486,7 @@ static KVariable k_ad_from_bytes(KString bytes, int64_t rank, const int64_t *sha
 static KString k_ad_to_bytes(KVariable value, KLocation loc) {
     if (!value.node) k_ad_trap(loc, "Variable.toBytes needs a value");
     KNumberType type = (KNumberType)value.node->dtype;
+    k_ad_host(value.node);
     KString result = k_string_new((size_t)value.node->length * k_number_types[type].size);
     if (type <= K_NUMBER_F32) { memcpy(result.owner->bytes, value.node->data, result.length); return result; }
     for (int64_t i = 0; i < value.node->length; ++i) k_number_put(result.owner->bytes, type, i, k_ad_get(value.node, i), loc);
@@ -461,6 +499,8 @@ static KString k_ad_to_bytes(KVariable value, KLocation loc) {
 static void k_ad_cast_grad(KAdNode *node) {
     KAdNode *a = node->op->a;
     if (!a->requires_grad) return;
+    if (node->device == a->device && k_ad_gpu_accumulate(a, node->grad_buffer)) return;
+    k_ad_host(node);
     if (k_ad_wide(a) == k_ad_wide(node)) { K_AD_KERNEL(k_ad_wide(a), add_grad, a, node->grad); return; }
     if (k_ad_wide(a)) {
         double *grad = k_ad_grad_buffer(a);

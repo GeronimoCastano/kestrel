@@ -126,7 +126,7 @@ impl Checker<'_> {
             Type::named("Int")
         } else if name == "item" {
             Type::named("double")
-        } else if matches!(name.as_str(), "requiresGrad" | "isLeaf") {
+        } else if matches!(name.as_str(), "requiresGrad" | "isLeaf" | "hasDevice") {
             Type::named("Bool")
         } else if matches!(name.as_str(), "text" | "debug" | "dtype" | "device" | "defaultDtype") {
             Type::named("String")
@@ -446,6 +446,7 @@ fn variable_static(name: &str) -> Option<VariableSpec> {
             | "fromBytes"
             | "setDefaultDtype"
             | "defaultDtype"
+            | "hasDevice"
     )
     .then_some(VariableSpec {
         hint: || "Use a shape tuple or Array[Int], then the values the factory needs.",
@@ -461,6 +462,7 @@ fn variable_static_labels(name: &str, arity: usize) -> Option<Vec<Option<&'stati
         ("bernoulli", 2) => &[Some("shape"), Some("p")],
         ("setTraining", 1) => &[Some("training")],
         ("isTraining" | "empty" | "liveNodes" | "liveBytes" | "isGradEnabled" | "defaultDtype", 0) => &[],
+        ("hasDevice", 1) => &[Some("device")],
         ("setDefaultDtype", 1) => &[Some("dtype")],
         ("fromBytes", 3) => &[Some("bytes"), Some("shape"), Some("dtype")],
         ("setGradEnabled", 1) => &[Some("enabled")],

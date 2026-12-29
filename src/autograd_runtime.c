@@ -66,10 +66,12 @@ typedef enum {
     K_AD_OP_NORM,
     K_AD_OP_LSTM_CELL,
     K_AD_OP_LSTM_HIDDEN,
-    K_AD_OP_LSTM_SEQUENCE
+    K_AD_OP_LSTM_SEQUENCE,
+    K_AD_OP_ADAM // an update of a leaf, which no graph records
 } KAdOpKind;
 
 typedef struct KAdNode KAdNode;
+typedef struct KAdBuffer KAdBuffer;
 
 typedef struct KAdOp {
     KAdOpKind kind;
@@ -93,6 +95,7 @@ typedef struct KAdOp {
     double scalar2;
     bool flag;
     int64_t *indices;
+    struct KAdGpuSaved *gpu; // set when the operation ran on the GPU
 } KAdOp;
 
 struct KAdNode {
@@ -108,6 +111,9 @@ struct KAdNode {
     int64_t *shape;
     void *data;
     void *grad;
+    // On the GPU, `data` and `grad` point into these.
+    KAdBuffer *buffer;
+    KAdBuffer *grad_buffer;
     KAdOp *op;
     int64_t version;
     struct KAdNode *next_free;
@@ -122,9 +128,63 @@ static _Atomic int64_t k_ad_live_bytes = 0;
 static bool k_ad_grad_enabled = true;
 // The type of a Variable that a program makes without naming one.
 static KAdDtype k_ad_default_dtype = K_AD_F64;
+// Where the result of the running operation goes. It is the CPU between operations.
+static _Thread_local KAdDevice k_ad_device = K_AD_CPU;
 static uint64_t k_ad_rng_state = UINT64_C(0x9e3779b97f4a7c15);
 
-static void k_ad_trap(KLocation loc, const char *message) { k_trap(loc, message); }
+static void k_ad_trap(KLocation loc, const char *message) {
+    k_ad_device = K_AD_CPU;
+    k_trap(loc, message);
+}
+
+// ---------------------------------------------------------------- the GPU, in autograd_gpu.c
+
+/// Memory that the GPU can see. `written` and `used` are the last batches of GPU work that touch it.
+struct KAdBuffer {
+    _Atomic int64_t references;
+    void *handle;
+    void *contents;
+    size_t size;
+    uint64_t written, used;
+    struct KAdBuffer *next;
+};
+
+enum { K_AD_GPU_INPUTS = 5, K_AD_GPU_RANK = 8, K_AD_GPU_NUMBERS = 12 };
+
+/// One operation. `n` holds whole numbers that shape the graph and `x` numbers that may differ
+/// from call to call. `also` has nodes whose values the operation replaces.
+typedef struct {
+    KAdOpKind kind;
+    KAdNode *in[K_AD_GPU_INPUTS];
+    int64_t n[K_AD_GPU_NUMBERS];
+    int scalars;
+    double x[8];
+    KAdNode *also[2];
+} KAdGpu;
+
+static bool k_ad_gpu_available(void);
+static KAdBuffer *k_ad_gpu_buffer(size_t size, bool idle);
+static KAdBuffer *k_ad_gpu_share(KAdBuffer *buffer);
+static void k_ad_gpu_drop(KAdBuffer *buffer);
+static void k_ad_gpu_wait_written(KAdBuffer *buffer);
+static void k_ad_gpu_wait_used(KAdBuffer *buffer);
+static bool k_ad_gpu_pending(KAdBuffer *buffer);
+static void k_ad_gpu_wait(void);
+static bool k_ad_gpu(KVariable result, KAdGpu call);
+static bool k_ad_gpu_update(KAdGpu call, int outputs, KAdNode *const *nodes);
+static bool k_ad_gpu_change_grad(KAdNode *node, KAdGpu call, KAdBuffer *other);
+static bool k_ad_gpu_accumulate(KAdNode *node, KAdBuffer *gradient);
+static bool k_ad_gpu_backward(KAdNode *node);
+static void k_ad_gpu_replace(KAdNode *node, KAdBuffer *buffer);
+static void k_ad_gpu_set_grad(KAdNode *node, KAdBuffer *buffer);
+static void k_ad_gpu_forget(struct KAdGpuSaved *saved);
+
+/// Makes the values of `node` ready for the CPU to read.
+static const KAdNode *k_ad_host(const KAdNode *node) {
+    if (node->buffer) k_ad_gpu_wait_written(node->buffer);
+    if (node->grad_buffer) k_ad_gpu_wait_written(node->grad_buffer);
+    return node;
+}
 
 // Eight running sums, which the compiler puts in vector registers. A single one would have to add
 // in order, and would lose more precision.
@@ -323,8 +383,8 @@ static int64_t k_ad_node_bytes(const KAdNode *node) {
     return (int64_t)sizeof(KAdNode) + (node->rank ? node->rank : 1) * (int64_t)sizeof(int64_t) + (int64_t)k_ad_bytes(node);
 }
 
-/// A node whose values the caller writes.
-static KAdNode *k_ad_node_raw(int64_t rank, const int64_t *shape, KAdDtype dtype, bool requires_grad, KLocation loc) {
+/// A node on the current device. On the GPU it has no memory yet.
+static KAdNode *k_ad_node_bare(int64_t rank, const int64_t *shape, KAdDtype dtype, bool requires_grad, KLocation loc) {
     KAdNode *node = calloc(1, sizeof *node);
     if (!node) k_fatal("Out of memory");
     node->references = 1;
@@ -332,18 +392,30 @@ static KAdNode *k_ad_node_raw(int64_t rank, const int64_t *shape, KAdDtype dtype
     node->is_leaf = true;
     node->grad_enabled = requires_grad;
     node->dtype = dtype;
-    node->device = K_AD_CPU;
+    node->device = k_ad_device;
     node->rank = rank;
     node->length = k_ad_length_for(rank, shape, loc);
     if ((uint64_t)node->length > SIZE_MAX / sizeof(double)) k_ad_trap(loc, "Variable shape is too large");
     node->shape = malloc((size_t)(rank ? rank : 1) * sizeof(int64_t));
     if (!node->shape) k_fatal("Out of memory");
     if (rank) memcpy(node->shape, shape, (size_t)rank * sizeof(int64_t));
-    node->data = malloc(k_ad_bytes(node));
-    if (!node->data) k_fatal("Out of memory");
+    if (node->device == K_AD_CPU) {
+        node->data = malloc(k_ad_bytes(node));
+        if (!node->data) k_fatal("Out of memory");
+    }
     node->id = atomic_fetch_add_explicit(&k_ad_next_id, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&k_ad_live_nodes, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&k_ad_live_bytes, k_ad_node_bytes(node), memory_order_relaxed);
+    return node;
+}
+
+/// A node whose values the caller writes.
+static KAdNode *k_ad_node_raw(int64_t rank, const int64_t *shape, KAdDtype dtype, bool requires_grad, KLocation loc) {
+    KAdNode *node = k_ad_node_bare(rank, shape, dtype, requires_grad, loc);
+    if (node->device != K_AD_CPU) {
+        node->buffer = k_ad_gpu_buffer(k_ad_bytes(node), true);
+        node->data = node->buffer->contents;
+    }
     return node;
 }
 
@@ -370,6 +442,7 @@ static void k_ad_op_drop(KAdOp *op) {
     free(op->indices);
     free(op->xhat);
     free(op->invstd);
+    k_ad_gpu_forget(op->gpu);
     free(op);
 }
 
@@ -391,8 +464,10 @@ static void k_ad_node_release(KAdNode *node) {
         int64_t bytes = k_ad_node_bytes(node);
         if (node->grad) bytes += (int64_t)k_ad_bytes(node);
         free(node->shape);
-        free(node->data);
-        free(node->grad);
+        if (node->buffer) k_ad_gpu_drop(node->buffer);
+        else free(node->data);
+        if (node->grad_buffer) k_ad_gpu_drop(node->grad_buffer);
+        else free(node->grad);
         k_ad_op_drop(node->op);
         atomic_fetch_sub_explicit(&k_ad_live_nodes, 1, memory_order_relaxed);
         atomic_fetch_sub_explicit(&k_ad_live_bytes, bytes, memory_order_relaxed);
@@ -457,12 +532,34 @@ static void k_ad_broadcast_shape(const KAdNode *a, const KAdNode *b, int64_t ran
 static void k_ad_grad_reset(KAdNode *node) {
     if (node->grad) {
         atomic_fetch_sub_explicit(&k_ad_live_bytes, (int64_t)k_ad_bytes(node), memory_order_relaxed);
-        free(node->grad);
+        if (node->grad_buffer) k_ad_gpu_drop(node->grad_buffer);
+        else free(node->grad);
         node->grad = NULL;
+        node->grad_buffer = NULL;
     }
 }
 
+/// Makes the values of `node` ready for the CPU to change, apart from those of nodes that share them.
+static void k_ad_host_write(KAdNode *node) {
+    if (!node->buffer) return;
+    if (atomic_load_explicit(&node->buffer->references, memory_order_acquire) == 1) { k_ad_gpu_wait_used(node->buffer); return; }
+    k_ad_gpu_wait_written(node->buffer);
+    KAdBuffer *own = k_ad_gpu_buffer(k_ad_bytes(node), true);
+    memcpy(own->contents, node->data, k_ad_bytes(node));
+    k_ad_gpu_replace(node, own);
+}
+
+/// The gradient of `node`, which the CPU may change.
 static void *k_ad_grad_buffer(KAdNode *node) {
+    if (node->device != K_AD_CPU) {
+        KAdBuffer *old = node->grad_buffer;
+        if (old && atomic_load_explicit(&old->references, memory_order_acquire) == 1) { k_ad_gpu_wait_used(old); return node->grad; }
+        KAdBuffer *own = k_ad_gpu_buffer(k_ad_bytes(node), true);
+        if (old) { k_ad_gpu_wait_written(old); memcpy(own->contents, node->grad, k_ad_bytes(node)); }
+        else memset(own->contents, 0, k_ad_bytes(node));
+        k_ad_gpu_set_grad(node, own);
+        return node->grad;
+    }
     if (!node->grad) {
         node->grad = calloc(1, k_ad_bytes(node));
         if (!node->grad) k_fatal("Out of memory");
@@ -511,6 +608,16 @@ static void k_ad_copy_steps(KAdOp *op, const KAdOp *step) {
 
 static KVariable k_ad_raw(int64_t rank, const int64_t *shape, KAdDtype dtype, KLocation loc) {
     return k_ad_handle(k_ad_node_raw(rank, shape, dtype, false, loc));
+}
+
+/// `source` with another shape and the same values. On the GPU both share them.
+static KVariable k_ad_reshaped(KAdNode *source, int64_t rank, const int64_t *shape, KLocation loc) {
+    k_ad_device = source->device;
+    KAdNode *node = k_ad_node_bare(rank, shape, source->dtype, false, loc);
+    k_ad_device = K_AD_CPU;
+    if (source->buffer) { node->buffer = k_ad_gpu_share(source->buffer); node->data = source->data; }
+    else memcpy(node->data, source->data, k_ad_bytes(source));
+    return k_ad_handle(node);
 }
 
 static KVariable k_ad_zeros(int64_t rank, const int64_t *shape, double fill, bool requires_grad, KAdDtype dtype, KLocation loc) {
@@ -568,6 +675,7 @@ static KVariable k_ad_uniform(int64_t rank, const int64_t *shape, double low, do
 
 static KTensor k_ad_tensor_of(const KAdNode *node, const void *values, KLocation loc) {
     KTensor result = k_tensor_new_empty(node->rank, node->shape, loc);
+    k_ad_host(node);
     k_ad_widen(values, k_ad_wide(node), result.items, node->length);
     return result;
 }
@@ -594,7 +702,7 @@ static int64_t k_ad_count(KVariable value) { return value.node ? value.node->len
 static double k_ad_item(KVariable value, KLocation loc) {
     if (!value.node) k_ad_trap(loc, "Variable is empty");
     if (value.node->length != 1) k_ad_trap(loc, "Variable.item needs exactly one element; use data() for a whole tensor");
-    return k_ad_get(value.node, 0);
+    return k_ad_get(k_ad_host(value.node), 0);
 }
 static bool k_ad_requires_grad(KVariable value) { return value.node && value.node->requires_grad; }
 static bool k_ad_is_leaf(KVariable value) { return value.node && value.node->is_leaf; }
@@ -614,8 +722,7 @@ static KString k_ad_dtype_text(KVariable value) {
 }
 
 static KString k_ad_device_text(KVariable value) {
-    (void)value;
-    return K_TEXT("cpu");
+    return value.node && value.node->device == K_AD_MPS ? K_TEXT("mps") : K_TEXT("cpu");
 }
 
 static KString k_ad_text(KVariable value, KLocation loc) {
@@ -800,9 +907,8 @@ static KVariable k_ad_reshape(KVariable value, int64_t rank, const int64_t *shap
     }
     int64_t length = k_ad_length_for(rank, resolved, loc);
     if (length != value.node->length) k_ad_trap(loc, "Variable reshape needs the same number of elements");
-    KVariable result = k_ad_raw(rank, resolved, value.node->dtype, loc);
+    KVariable result = k_ad_reshaped(value.node, rank, resolved, loc);
     k_ad_set_op(result, K_AD_OP_RESHAPE, value, k_variable_empty());
-    memcpy(result.node->data, value.node->data, k_ad_bytes(value.node));
     return result;
 }
 
@@ -816,9 +922,8 @@ static KVariable k_ad_squeeze(KVariable value, int64_t dim, KLocation loc) {
         if (a->shape[d] == 1 && (dim < 0 || d == dim)) continue;
         shape[rank++] = a->shape[d];
     }
-    KVariable result = k_ad_raw(rank, shape, a->dtype, loc);
+    KVariable result = k_ad_reshaped(a, rank, shape, loc);
     k_ad_set_op(result, K_AD_OP_RESHAPE, value, k_variable_empty());
-    memcpy(result.node->data, a->data, k_ad_bytes(a));
     free(shape);
     return result;
 }
@@ -831,9 +936,8 @@ static KVariable k_ad_unsqueeze(KVariable value, int64_t dim, KLocation loc) {
     int64_t *shape = malloc((size_t)rank * sizeof(int64_t));
     if (!shape) k_fatal("Out of memory");
     for (int64_t d = 0, s = 0; d < rank; ++d) shape[d] = d == dim ? 1 : a->shape[s++];
-    KVariable result = k_ad_raw(rank, shape, a->dtype, loc);
+    KVariable result = k_ad_reshaped(a, rank, shape, loc);
     k_ad_set_op(result, K_AD_OP_RESHAPE, value, k_variable_empty());
-    memcpy(result.node->data, a->data, k_ad_bytes(a));
     free(shape);
     return result;
 }
@@ -847,6 +951,7 @@ static void k_ad_require_leaf(KVariable value, KLocation loc) {
 
 static KVariable k_ad_fill(KVariable value, double fill, KLocation loc) {
     k_ad_require_leaf(value, loc);
+    k_ad_host_write(value.node);
     k_ad_fill_node(value.node, fill);
     value.node->version += 1;
     return k_variable_copy(value);
@@ -855,7 +960,13 @@ static KVariable k_ad_fill(KVariable value, double fill, KLocation loc) {
 static KVariable k_ad_copy_inplace(KVariable target, KVariable source, KLocation loc) {
     k_ad_require_leaf(target, loc);
     if (!source.node || !k_ad_same_shape(target.node, source.node)) k_ad_trap(loc, "Variable.copy_ needs values with the same shape");
-    k_ad_convert(source.node, source.node->data, target.node, target.node->data);
+    KAdNode *from = source.node, *to = target.node;
+    if (from->buffer && to->buffer && from->dtype == to->dtype) k_ad_gpu_replace(to, k_ad_gpu_share(from->buffer));
+    else {
+        k_ad_host(from);
+        k_ad_host_write(to);
+        k_ad_convert(from, from->data, to, to->data);
+    }
     target.node->version += 1;
     return k_variable_copy(target);
 }
@@ -1024,23 +1135,23 @@ static bool k_ad_get_grad_enabled(void) { return k_ad_grad_enabled; }
 
 static KVariable k_ad_detach(KVariable value) {
     if (!value.node) return k_variable_empty();
-    KVariable result = k_ad_raw(value.node->rank, value.node->shape, value.node->dtype, (KLocation){0});
-    memcpy(result.node->data, value.node->data, k_ad_bytes(value.node));
-    return result;
+    return k_ad_reshaped(value.node, value.node->rank, value.node->shape, (KLocation){0});
 }
 
 static KVariable k_ad_clone(KVariable value, KLocation loc) {
     if (!value.node) k_ad_trap(loc, "Variable.clone needs a value");
-    KVariable result = k_ad_raw(value.node->rank, value.node->shape, value.node->dtype, loc);
+    KVariable result = k_ad_reshaped(value.node, value.node->rank, value.node->shape, loc);
     k_ad_set_op(result, K_AD_OP_CLONE, value, k_variable_empty());
-    memcpy(result.node->data, value.node->data, k_ad_bytes(value.node));
     return result;
 }
 
-/// `value` in another type. The gradient comes back in the type of `value`.
-static KVariable k_ad_cast(KVariable value, KAdDtype dtype, KLocation loc) {
+/// `value` in another type or on another device. The gradient comes back to where `value` is.
+static KVariable k_ad_cast(KVariable value, KAdDtype dtype, KAdDevice device, KLocation loc) {
+    k_ad_device = device;
     KVariable result = k_ad_raw(value.node->rank, value.node->shape, dtype, loc);
+    k_ad_device = K_AD_CPU;
     k_ad_set_op(result, K_AD_OP_CAST, value, k_variable_empty());
+    k_ad_host(value.node);
     k_ad_convert(value.node, value.node->data, result.node, result.node->data);
     return result;
 }
@@ -1081,8 +1192,19 @@ static KVariable k_ad_flatten(KVariable value, KLocation loc) {
 
 static KVariable k_ad_grad_variable(KVariable value, KLocation loc) {
     if (!value.node) k_ad_trap(loc, "Variable.gradVariable needs a value");
-    KVariable result = k_ad_zeros(value.node->rank, value.node->shape, 0.0, false, value.node->dtype, loc);
-    if (value.node->grad) memcpy(result.node->data, value.node->grad, k_ad_bytes(value.node));
+    KAdNode *a = value.node;
+    if (a->grad_buffer) { // the two share it, and an update of either makes its own
+        k_ad_device = a->device;
+        KAdNode *node = k_ad_node_bare(a->rank, a->shape, a->dtype, false, loc);
+        k_ad_device = K_AD_CPU;
+        node->buffer = k_ad_gpu_share(a->grad_buffer);
+        node->data = a->grad;
+        return k_ad_handle(node);
+    }
+    k_ad_device = a->device;
+    KVariable result = k_ad_zeros(a->rank, a->shape, 0.0, false, a->dtype, loc);
+    k_ad_device = K_AD_CPU;
+    if (a->grad) memcpy(result.node->data, a->grad, k_ad_bytes(a));
     return result;
 }
 
@@ -1092,6 +1214,8 @@ static KVariable k_ad_grad_variable(KVariable value, KLocation loc) {
 static void k_ad_scale_grad(KVariable value, double factor, KLocation loc) {
     if (!value.node) k_ad_trap(loc, "Variable.__scaleGrad needs a value");
     if (!value.node->grad) return;
+    if (k_ad_gpu_change_grad(value.node, (KAdGpu){.kind = K_AD_OP_MUL, .scalars = 1, .x = {factor}}, NULL)) return;
+    k_ad_grad_buffer(value.node);
     if (k_ad_wide(value.node)) for (int64_t i = 0; i < value.node->length; ++i) ((double *)value.node->grad)[i] *= factor;
     else for (int64_t i = 0; i < value.node->length; ++i) ((float *)value.node->grad)[i] *= (float)factor;
 }
@@ -1099,6 +1223,8 @@ static void k_ad_scale_grad(KVariable value, double factor, KLocation loc) {
 static void k_ad_clamp_grad(KVariable value, double minimum, double maximum, KLocation loc) {
     if (!value.node) k_ad_trap(loc, "Variable.__clampGrad needs a value");
     if (!value.node->grad) return;
+    if (k_ad_gpu_change_grad(value.node, (KAdGpu){.kind = K_AD_OP_UNARY, .n = {K_AD_UNARY_CLAMP}, .scalars = 2, .x = {minimum, maximum}}, NULL)) return;
+    k_ad_grad_buffer(value.node);
     for (int64_t i = 0; i < value.node->length; ++i) {
         double gradient = k_ad_wide(value.node) ? ((double *)value.node->grad)[i] : (double)((float *)value.node->grad)[i];
         if (gradient < minimum) gradient = minimum;
@@ -1116,6 +1242,19 @@ static int k_ad_dtype_named(KString name) {
     return -1;
 }
 
+/// The device that `name` stands for, or -1.
+static int k_ad_device_named(KString name) {
+    static const char *const names[] = {"cpu", "mps", "cuda"};
+    for (int i = 0; i < 3; ++i)
+        if (name.length == strlen(names[i]) && !memcmp(name.data, names[i], name.length)) return i;
+    return -1;
+}
+
+static bool k_ad_has_device(KString name) {
+    int device = k_ad_device_named(name);
+    return device == K_AD_CPU || (device == K_AD_MPS && k_ad_gpu_available());
+}
+
 static void k_ad_set_default_dtype(KString name, KLocation loc) {
     int dtype = k_ad_dtype_named(name);
     if (dtype < 0) k_ad_trap(loc, "Unknown Variable dtype; use float64, float32, float16 or bfloat16");
@@ -1129,13 +1268,22 @@ static KString k_ad_default_dtype_text(void) {
 
 static KVariable k_ad_to(KVariable value, KString name, KLocation loc) {
     if (!value.node) k_ad_trap(loc, "Variable.to needs a value");
-    if (name.length == 3 && !memcmp(name.data, "cpu", 3)) return k_variable_copy(value);
-    if (name.length == 3 && !memcmp(name.data, "mps", 3)) k_ad_trap(loc, "The MPS backend is not available in this build; use cpu");
-    if (name.length == 4 && !memcmp(name.data, "cuda", 4)) k_ad_trap(loc, "The CUDA backend is not available in this build; use cpu");
-    int dtype = k_ad_dtype_named(name);
-    if (dtype < 0) k_ad_trap(loc, "Unknown Variable dtype or device");
-    if ((KAdDtype)dtype == value.node->dtype) return k_variable_copy(value);
-    return k_ad_cast(value, (KAdDtype)dtype, loc);
+    KAdDevice device = value.node->device;
+    KAdDtype dtype = value.node->dtype;
+    int named = k_ad_device_named(name);
+    if (named >= 0) {
+        device = (KAdDevice)named;
+        if (device == K_AD_CUDA) k_ad_trap(loc, "KesNet has no CUDA support; use \"mps\" on a Mac, or \"cpu\"");
+        if (device == K_AD_MPS && !k_ad_gpu_available()) k_ad_trap(loc, "This computer has no GPU that KesNet can use; ask Variable.hasDevice(\"mps\") first");
+        if (device == K_AD_MPS && dtype == K_AD_F64) dtype = K_AD_F32; // the GPU has no float64
+    } else {
+        named = k_ad_dtype_named(name);
+        if (named < 0) k_ad_trap(loc, "Unknown Variable dtype or device");
+        dtype = (KAdDtype)named;
+        if (device == K_AD_MPS && dtype == K_AD_F64) k_ad_trap(loc, "The GPU has no float64; call to(\"cpu\") first");
+    }
+    if (dtype == value.node->dtype && device == value.node->device) return k_variable_copy(value);
+    return k_ad_cast(value, dtype, device, loc);
 }
 
 /// `k_ad_to` for a leaf, whose handles all see the change. A gradient does not survive it.
@@ -1143,16 +1291,19 @@ static KVariable k_ad_to_(KVariable value, KString name, KLocation loc) {
     k_ad_require_leaf(value, loc);
     KVariable plain = k_ad_detach(value), changed = k_ad_to(plain, name, loc);
     k_variable_drop(&plain);
-    KAdNode *node = value.node;
-    if (changed.node->dtype != node->dtype) {
+    KAdNode *node = value.node, *other = changed.node;
+    if (other->dtype != node->dtype || other->device != node->device) {
         k_ad_grad_reset(node);
         // Every handle keeps its node, so the two nodes trade their values.
-        void *data = node->data;
-        KAdDtype dtype = node->dtype;
-        node->data = changed.node->data;
-        node->dtype = changed.node->dtype;
-        changed.node->data = data;
-        changed.node->dtype = dtype;
+        KAdNode old = *node;
+        node->data = other->data;
+        node->buffer = other->buffer;
+        node->dtype = other->dtype;
+        node->device = other->device;
+        other->data = old.data;
+        other->buffer = old.buffer;
+        other->dtype = old.dtype;
+        other->device = old.device;
         node->version += 1;
     }
     k_variable_drop(&changed);
@@ -1212,6 +1363,7 @@ static void k_ad_save(KVariable value, KString path, KLocation loc) {
     fwrite(&flags, sizeof flags, 1, file);
     fwrite(&rank, sizeof rank, 1, file);
     k_ad_write_all(file, value.node->shape, (size_t)rank * sizeof(int64_t), loc);
+    k_ad_host(value.node);
     for (int64_t i = 0; i < value.node->length; ++i) {
         double item = k_ad_get(value.node, i);
         k_ad_write_all(file, &item, sizeof item, loc);
@@ -1264,9 +1416,12 @@ static KVariable k_ad_index(KVariable value, int64_t count, const int64_t *indic
         if (d < count && (index < 0 || index >= a->shape[d])) k_ad_trap(loc, "Variable index out of range");
         base = base * a->shape[d] + index;
     }
+    k_ad_device = a->device;
     KVariable result = k_ad_raw(a->rank - count, a->shape + count, a->dtype, loc);
+    k_ad_device = K_AD_CPU;
     k_ad_set_op(result, K_AD_OP_INDEX, value, k_variable_empty());
     if (result.node->op) result.node->op->start = base;
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_INDEX, .in = {a}, .n = {base, result.node->length}})) return result;
     memcpy(result.node->data, (const char *)a->data + (size_t)base * k_ad_item_size(a), (size_t)result.node->length * k_ad_item_size(a));
     return result;
 }

@@ -3034,10 +3034,9 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             else {
                 unreachable!()
             };
-            let Type::Function(part) = effectful(
-                vec![string(), int(), int()],
-                fallible(Type::named("Bytes")),
-            ) else {
+            let Type::Function(part) =
+                effectful(vec![string(), int(), int()], fallible(Type::named("Bytes")))
+            else {
                 unreachable!()
             };
             add("readBytes", Type::Overloaded(vec![whole, part]));

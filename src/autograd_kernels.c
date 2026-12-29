@@ -84,7 +84,7 @@ static void kr_add_grad(KAdNode *node, const KReal *values) {
 
 /// Adds `values` and frees them, or keeps the buffer when it is the first gradient.
 static void kr_give_grad(KAdNode *node, KReal *values) {
-    if (node && node->requires_grad && !node->grad) {
+    if (node && node->requires_grad && !node->grad && node->device == K_AD_CPU) {
         node->grad = values;
         atomic_fetch_add_explicit(&k_ad_live_bytes, (int64_t)k_ad_bytes(node), memory_order_relaxed);
         return;
@@ -153,6 +153,7 @@ static KVariable kr_binary(KVariable left, KVariable right, int kind, KLocation 
     k_ad_set_op(result, kr_binary_ops[kind], left, right);
     k_ad_op_save(result.node->op, false, a);
     k_ad_op_save(result.node->op, true, b);
+    if (k_ad_gpu(result, (KAdGpu){.kind = kr_binary_ops[kind], .in = {a, b}})) return result;
     kr_combine(kind, a, KD(a), b, KD(b), rank, shape, KD(result.node));
     return result;
 }
@@ -163,6 +164,7 @@ static KVariable kr_binary_scalar(KVariable left, double scalar, int kind, KLoca
     k_ad_set_op(result, kr_binary_ops[kind], left, k_variable_empty());
     if (result.node->op) result.node->op->scalar = scalar;
     k_ad_op_save(result.node->op, false, a);
+    if (k_ad_gpu(result, (KAdGpu){.kind = kr_binary_ops[kind], .in = {a}, .n = {kind == 4 ? k_ad_gpu_power_form(scalar) : 0}, .scalars = 1, .x = {scalar}})) return result;
     KReal value = (KReal)scalar, *out = KD(result.node);
     const KReal *x = KD(a);
     // A square, a cube and a root are common enough to skip the general power.
@@ -177,6 +179,7 @@ static KVariable kr_scalar_binary(double scalar, KVariable right, int kind, KLoc
     k_ad_set_op(result, kr_binary_ops[kind], k_variable_empty(), right);
     if (result.node->op) result.node->op->scalar = scalar;
     k_ad_op_save(result.node->op, true, b);
+    if (k_ad_gpu(result, (KAdGpu){.kind = kr_binary_ops[kind], .in = {NULL, b}, .scalars = 1, .x = {scalar}})) return result;
     KReal value = (KReal)scalar;
     kr_binary_run(kind, b->length, KD(result.node), &value, false, KD(b), true);
     return result;
@@ -251,6 +254,9 @@ static void kr_inplace(KVariable value, KVariable other, int kind, KLocation loc
     int64_t rank, shape[64];
     KAdBroadcast plan = k_ad_broadcast_plan(a, b, &rank, shape, loc);
     if (rank != a->rank || plan.length != a->length) k_ad_trap(loc, "In-place update cannot grow a Variable");
+    if (k_ad_gpu_update((KAdGpu){.kind = kr_binary_ops[kind], .in = {a, b}}, 1, &a)) return;
+    k_ad_host(b);
+    k_ad_host_write(a);
     int64_t at[64] = {0}, ai = 0, bi = 0, last = plan.rank - 1, run = plan.shape[last];
     KReal *x = KD(a);
     // `x.add_(x)` reads what it writes, one element at a time, so the runs need no copy.
@@ -266,6 +272,8 @@ static void kr_inplace(KVariable value, KVariable other, int kind, KLocation loc
 }
 
 static void kr_inplace_scalar(KVariable value, double scalar, int kind) {
+    if (k_ad_gpu_update((KAdGpu){.kind = kr_binary_ops[kind], .in = {value.node}, .scalars = 1, .x = {scalar}}, 1, &value.node)) return;
+    k_ad_host_write(value.node);
     KReal *x = KD(value.node), y = (KReal)scalar;
     int64_t count = value.node->length;
     if (kind == 0) for (int64_t i = 0; i < count; ++i) x[i] += y;
@@ -276,14 +284,18 @@ static void kr_inplace_scalar(KVariable value, double scalar, int kind) {
 
 // The Adam update as one pass over the leaf storage. It is deliberately not
 // part of the autograd graph: optimizers change leaves in place.
-static void kr_adam_step(KAdNode *p, const KAdNode *g, KAdNode *m, KAdNode *v,
+static void kr_adam_step(KAdNode *p, KAdNode *g, KAdNode *m, KAdNode *v,
                          double learning_rate, double beta1, double beta2, double epsilon,
                          double correction1, double correction2, double weight_decay) {
+    double step = learning_rate / (correction1 > 0.0 ? correction1 : 1.0), widen = correction2 > 0.0 ? 1.0 / correction2 : 1.0;
+    KAdNode *changed[3] = {p, m, v};
+    if (k_ad_gpu_update((KAdGpu){.kind = K_AD_OP_ADAM, .in = {p, g, m, v}, .scalars = 6, .x = {weight_decay, beta1, beta2, step, widen, epsilon}}, 3, changed)) return;
+    k_ad_host(g);
+    for (int i = 0; i < 3; ++i) k_ad_host_write(changed[i]);
     KReal *restrict pv = KD(p), *restrict mv = KD(m), *restrict vv = KD(v);
     const KReal *restrict gv = KD(g);
     KReal b1 = (KReal)beta1, b2 = (KReal)beta2, keep1 = (KReal)(1.0 - beta1), keep2 = (KReal)(1.0 - beta2);
-    KReal rate = (KReal)(learning_rate / (correction1 > 0.0 ? correction1 : 1.0));
-    KReal inverse = (KReal)(correction2 > 0.0 ? 1.0 / correction2 : 1.0);
+    KReal rate = (KReal)step, inverse = (KReal)widen;
     KReal decay = (KReal)weight_decay, small = (KReal)epsilon;
     for (int64_t i = 0; i < p->length; ++i) {
         KReal grad = gv[i] + decay * pv[i];
@@ -386,6 +398,7 @@ static KVariable kr_unary(KVariable value, KAdUnary operation, double p, double 
         result.node->op->scalar2 = q;
     }
     k_ad_op_save(result.node->op, false, a);
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_UNARY, .in = {a}, .n = {operation}, .scalars = 2, .x = {p, q}})) return result;
     const KReal *restrict x = KD(a);
     KReal *restrict out = KD(result.node);
     // The compiler vectorizes these because each loop knows its operation.
@@ -434,6 +447,7 @@ static KVariable kr_matmul(KVariable left, KVariable right, KLocation loc) {
     k_ad_set_op(result, K_AD_OP_MATMUL, left, right);
     k_ad_op_save(result.node->op, false, a);
     k_ad_op_save(result.node->op, true, b);
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_MATMUL, .in = {a, b}})) return result;
     kr_gemm(rows, inner, cols, KD(a), false, KD(b), false, KD(result.node));
     return result;
 }
@@ -448,6 +462,7 @@ static KVariable kr_bmm(KVariable left, KVariable right, KLocation loc) {
     k_ad_set_op(result, K_AD_OP_BMM, left, right);
     k_ad_op_save(result.node->op, false, a);
     k_ad_op_save(result.node->op, true, b);
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_BMM, .in = {a, b}})) return result;
     for (int64_t batch = 0; batch < batches; ++batch)
         kr_gemm(rows, inner, cols, KD(a) + batch * rows * inner, false, KD(b) + batch * inner * cols, false,
                 KD(result.node) + batch * rows * cols);
@@ -503,6 +518,7 @@ static KVariable kr_reduce(KVariable value, int kind, int64_t axis, bool keepdim
     k_ad_set_op(result, (KAdOpKind)(K_AD_OP_SUM + kind), value, k_variable_empty());
     if (result.node->op) result.node->op->axis = axis;
     k_ad_op_save(result.node->op, false, a);
+    if (k_ad_gpu(result, (KAdGpu){.kind = (KAdOpKind)(K_AD_OP_SUM + kind), .in = {a}, .n = {axis}})) return result;
     KrAxis size = kr_axis(a, axis);
     KReal *out = KD(result.node);
     for (int64_t o = 0; o < size.outer; ++o)
@@ -551,11 +567,12 @@ static void kr_arg_reduce(const KAdNode *a, int64_t axis, bool largest, double *
 
 static KVariable kr_norm(KVariable value, KLocation loc) {
     KAdNode *a = value.node;
-    double total = 0.0;
-    for (int64_t i = 0; i < a->length; ++i) total += (double)KD(a)[i] * (double)KD(a)[i];
     KVariable result = k_ad_raw(0, NULL, a->dtype, loc);
     k_ad_set_op(result, K_AD_OP_NORM, value, k_variable_empty());
     k_ad_op_save(result.node->op, false, a);
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_NORM, .in = {a}})) return result;
+    double total = 0.0;
+    for (int64_t i = 0; i < a->length; ++i) total += (double)KD(a)[i] * (double)KD(a)[i];
     KD(result.node)[0] = (KReal)sqrt(total);
     return result;
 }
@@ -627,6 +644,9 @@ static KVariable kr_permute(KVariable value, const int64_t *axes, KLocation loc)
         if (!result.node->op->axes) k_fatal("Out of memory");
         for (int64_t d = 0; d < a->rank; ++d) result.node->op->axes[axes[d]] = d;
     }
+    KAdGpu call = {.kind = K_AD_OP_PERMUTE, .in = {a}};
+    for (int64_t d = 0; d < a->rank && d < K_AD_GPU_RANK; ++d) call.n[d] = axes[d];
+    if (k_ad_gpu(result, call)) return result;
     kr_reorder(KD(a), a->rank, a->shape, axes, KD(result.node));
     return result;
 }
@@ -641,6 +661,9 @@ static KVariable kr_broadcast_to(KVariable value, int64_t rank, const int64_t *s
     KAdNode *a = value.node;
     KVariable result = k_ad_raw(rank, shape, a->dtype, loc);
     k_ad_set_op(result, K_AD_OP_BROADCAST, value, k_variable_empty());
+    KAdGpu call = {.kind = K_AD_OP_BROADCAST, .in = {a}, .n = {rank}};
+    for (int64_t d = 0; d < rank && d < K_AD_GPU_RANK; ++d) call.n[d + 1] = shape[d];
+    if (k_ad_gpu(result, call)) return result;
     KAdBroadcast plan = k_ad_align(a, result.node, rank, shape);
     int64_t at[64] = {0}, from = 0, to = 0, last = plan.rank - 1, run = plan.shape[last];
     KReal *out = KD(result.node);
@@ -657,6 +680,7 @@ static KVariable kr_flip(KVariable value, int64_t axis, KLocation loc) {
     KVariable result = k_ad_raw(a->rank, a->shape, a->dtype, loc);
     k_ad_set_op(result, K_AD_OP_FLIP, value, k_variable_empty());
     if (result.node->op) result.node->op->axis = axis;
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_FLIP, .in = {a}, .n = {axis}})) return result;
     KrAxis size = kr_axis(a, axis);
     for (int64_t o = 0; o < size.outer; ++o)
         for (int64_t k = 0; k < size.width; ++k)
@@ -684,9 +708,11 @@ static KVariable kr_pad(KVariable value, int64_t left, int64_t right, int64_t to
     int64_t out_h = height + top + bottom, out_w = width + left + right;
     shape[a->rank - 2] = out_h;
     shape[a->rank - 1] = out_w;
-    KVariable result = k_ad_zeros(a->rank, shape, fill, false, a->dtype, loc);
+    KVariable result = k_ad_raw(a->rank, shape, a->dtype, loc);
     k_ad_set_op(result, K_AD_OP_PAD, value, k_variable_empty());
     if (result.node->op) { result.node->op->pad_h = top; result.node->op->pad_w = left; }
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_PAD, .in = {a}, .n = {left, right, top, bottom, k_ad_gpu_bits(fill)}})) return result;
+    k_ad_fill_node(result.node, fill);
     int64_t planes = height * width ? a->length / (height * width) : 0;
     for (int64_t p = 0; p < planes; ++p)
         for (int64_t y = 0; y < height; ++y)
@@ -719,6 +745,7 @@ static KVariable kr_cat(KVariable left, KVariable right, int64_t axis, KLocation
     KVariable result = k_ad_raw(a->rank, shape, a->dtype, loc);
     k_ad_set_op(result, K_AD_OP_CAT, left, right);
     if (result.node->op) result.node->op->axis = axis;
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_CAT, .in = {a, b}, .n = {axis}})) return result;
     KrAxis size = kr_axis(a, axis);
     int64_t first = size.width * size.inner, second = b->shape[axis] * size.inner;
     for (int64_t o = 0; o < size.outer; ++o) {
@@ -750,6 +777,7 @@ static KVariable kr_slice(KVariable value, int64_t axis, int64_t start, int64_t 
     KVariable result = k_ad_raw(a->rank, shape, a->dtype, loc);
     k_ad_set_op(result, K_AD_OP_SLICE, value, k_variable_empty());
     if (result.node->op) { result.node->op->axis = axis; result.node->op->start = start; }
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_SLICE, .in = {a}, .n = {axis, start, end - start}})) return result;
     KrAxis size = kr_axis(a, axis);
     int64_t part = (end - start) * size.inner;
     for (int64_t o = 0; o < size.outer; ++o)
@@ -785,9 +813,14 @@ static KVariable kr_embedding(KVariable weight, KVariable indices, KLocation loc
     KVariable result = k_ad_raw(t->rank + 1, shape, w->dtype, loc);
     k_ad_set_op(result, K_AD_OP_EMBEDDING, weight, k_variable_empty());
     k_ad_op_save(result.node->op, true, t);
+    k_ad_host(t);
     for (int64_t i = 0; i < t->length; ++i) {
         int64_t index = (int64_t)k_ad_get(t, i);
         if (index < 0 || index >= vocabulary) k_ad_trap(loc, "Embedding index is outside the vocabulary");
+    }
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_EMBEDDING, .in = {w, t}})) return result;
+    for (int64_t i = 0; i < t->length; ++i) {
+        int64_t index = (int64_t)k_ad_get(t, i);
         memcpy(KD(result.node) + i * dimension, KD(w) + index * dimension, (size_t)dimension * sizeof(KReal));
     }
     return result;
@@ -810,6 +843,7 @@ static KVariable kr_softmax(KVariable value, int64_t axis, bool log_mode, KLocat
     KVariable result = k_ad_raw(a->rank, a->shape, a->dtype, loc);
     k_ad_set_op(result, log_mode ? K_AD_OP_LOGSOFTMAX : K_AD_OP_SOFTMAX, value, k_variable_empty());
     if (result.node->op) result.node->op->axis = axis;
+    if (k_ad_gpu(result, (KAdGpu){.kind = log_mode ? K_AD_OP_LOGSOFTMAX : K_AD_OP_SOFTMAX, .in = {a}, .n = {axis}})) return result;
     KrAxis size = kr_axis(a, axis);
     int64_t step = size.inner;
     for (int64_t o = 0; o < size.outer; ++o)
@@ -856,11 +890,16 @@ static KVariable kr_class_loss(KVariable scores, KVariable target, bool logits, 
     k_ad_set_op(result, logits ? K_AD_OP_CROSS_ENTROPY : K_AD_OP_NLL, scores, k_variable_empty());
     k_ad_op_save(result.node->op, false, a);
     k_ad_op_save(result.node->op, true, target.node);
+    k_ad_host(target.node);
+    for (int64_t row = 0; row < rows; ++row) {
+        int64_t label = (int64_t)k_ad_get(target.node, row);
+        if (label < 0 || label >= classes) k_ad_trap(loc, logits ? "Variable.crossEntropy target is outside the class range" : "Variable.nllLoss target is outside the class range");
+    }
+    if (k_ad_gpu(result, (KAdGpu){.kind = logits ? K_AD_OP_CROSS_ENTROPY : K_AD_OP_NLL, .in = {a, target.node}})) return result;
     double total = 0.0;
     for (int64_t row = 0; row < rows; ++row) {
         const KReal *x = KD(a) + row * classes;
         int64_t label = (int64_t)k_ad_get(target.node, row);
-        if (label < 0 || label >= classes) k_ad_trap(loc, logits ? "Variable.crossEntropy target is outside the class range" : "Variable.nllLoss target is outside the class range");
         if (logits) {
             KReal largest = x[kr_best(x, classes, 1, true)];
             double sum = 0.0;
@@ -900,6 +939,7 @@ static KVariable kr_binary_cross_entropy(KVariable logits, KVariable target, KLo
     k_ad_set_op(result, K_AD_OP_BCE, logits, target);
     k_ad_op_save(result.node->op, false, a);
     k_ad_op_save(result.node->op, true, b);
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_BCE, .in = {a, b}})) return result;
     double total = 0.0;
     int64_t at[64] = {0}, ai = 0, bi = 0, last = plan.rank - 1, run = plan.shape[last];
     for (int64_t done = 0; done < plan.length; done += run) {
@@ -1062,6 +1102,9 @@ static KVariable kr_conv2d(KVariable input, KVariable weight, KVariable bias, co
         k_ad_op_save(result.node->op, false, x);
         k_ad_op_save(result.node->op, true, w);
     }
+    if (k_ad_gpu(result, (KAdGpu){.kind = transposed ? K_AD_OP_CONV_TRANSPOSE2D : K_AD_OP_CONV2D, .in = {x, w, bias.node},
+                                  .n = {step->stride_h, step->stride_w, step->pad_h, step->pad_w, step->dilation_h, step->dilation_w, step->groups,
+                                        shape[0], shape[1], shape[2], shape[3]}})) return result;
     if (transposed) {
         memset(KD(result.node), 0, k_ad_bytes(result.node));
         kr_conv_to_image(kr_conv_sizes(result.node, w, x, step), KD(x), KD(w), KD(result.node));
@@ -1104,6 +1147,7 @@ static KVariable kr_pool2d(KVariable input, int64_t kernel, int64_t stride, int6
     int64_t h = x->shape[2], width = x->shape[3], out_h = shape[2], out_w = shape[3];
     KVariable result = k_ad_raw(4, shape, x->dtype, loc);
     k_ad_set_op(result, maximum ? K_AD_OP_MAXPOOL2D : K_AD_OP_AVGPOOL2D, input, k_variable_empty());
+    if (k_ad_gpu(result, (KAdGpu){.kind = maximum ? K_AD_OP_MAXPOOL2D : K_AD_OP_AVGPOOL2D, .in = {x}, .n = {kernel, stride, padding}})) return result;
     KAdOp *op = result.node->op;
     if (op) {
         op->stride_h = stride;
@@ -1179,6 +1223,7 @@ static KVariable kr_adaptive_avg_pool2d(KVariable value, int64_t out_h, int64_t 
     int64_t shape[4] = {a->shape[0], a->shape[1], out_h, out_w}, h = a->shape[2], w = a->shape[3], at = 0;
     KVariable result = k_ad_raw(4, shape, a->dtype, loc);
     k_ad_set_op(result, K_AD_OP_ADAPTIVE_AVGPOOL2D, value, k_variable_empty());
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_ADAPTIVE_AVGPOOL2D, .in = {a}, .n = {out_h, out_w}})) return result;
     for (int64_t plane = 0; plane < shape[0] * shape[1]; ++plane)
         for (int64_t oy = 0; oy < out_h; ++oy)
             for (int64_t ox = 0; ox < out_w; ++ox, ++at) {
@@ -1214,6 +1259,7 @@ static KVariable kr_upsample2d(KVariable value, int64_t out_h, int64_t out_w, bo
     KVariable result = k_ad_raw(4, shape, a->dtype, loc);
     k_ad_set_op(result, K_AD_OP_UPSAMPLE2D, value, k_variable_empty());
     if (result.node->op) result.node->op->flag = linear;
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_UPSAMPLE2D, .in = {a}, .n = {out_h, out_w, linear}})) return result;
     KrSample *rows = kr_samples(h, out_h, linear), *columns = kr_samples(w, out_w, linear);
     for (int64_t plane = 0; plane < shape[0] * shape[1]; ++plane)
         for (int64_t y = 0; y < out_h; ++y) {
@@ -1265,9 +1311,17 @@ static KVariable kr_batch_norm(KVariable input, KVariable weight, KVariable bias
     KVariable result = k_ad_raw(x->rank, x->shape, x->dtype, loc);
     k_ad_record3(result, K_AD_OP_BATCHNORM, input, weight, bias);
     KAdOp *op = result.node->op;
+    if (op) k_ad_op_save(op, true, weight.node);
     // Outside training the running statistics stand in for those of this batch.
     bool tracked = running_mean.node && running_var.node && running_mean.node->length == channels && running_var.node->length == channels;
-    bool fixed = !training && tracked;
+    bool fixed = !training && tracked, update = training && tracked;
+    if (update) {
+        running_mean.node->version += 1;
+        running_var.node->version += 1;
+    }
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_BATCHNORM, .in = {x, weight.node, bias.node, tracked ? running_mean.node : NULL, tracked ? running_var.node : NULL},
+                                  .n = {fixed, k_ad_gpu_bits(epsilon), update, k_ad_gpu_bits(momentum)},
+                                  .also = {update ? running_mean.node : NULL, update ? running_var.node : NULL}})) return result;
     KReal *xhat = op ? kr_buffer(x->length) : NULL, *invstd = op ? kr_buffer(channels) : NULL;
     double unbiased = count > 1 ? (double)count / (double)(count - 1) : 1.0;
     for (int64_t c = 0; c < channels; ++c) {
@@ -1292,20 +1346,15 @@ static KVariable kr_batch_norm(KVariable input, KVariable weight, KVariable bias
             for (int64_t i = 0; i < size.inner; ++i) out[i] = (in[i] - center) * scale * gamma + beta;
         }
         if (op) invstd[c] = scale;
-        if (training && tracked) {
+        if (update) {
             k_ad_put(running_mean.node, c, (1.0 - momentum) * k_ad_get(running_mean.node, c) + momentum * mean);
             k_ad_put(running_var.node, c, (1.0 - momentum) * k_ad_get(running_var.node, c) + momentum * variance * unbiased);
         }
-    }
-    if (training && tracked) {
-        running_mean.node->version += 1;
-        running_var.node->version += 1;
     }
     if (op) {
         op->xhat = xhat;
         op->invstd = invstd;
         op->flag = fixed;
-        k_ad_op_save(op, true, weight.node);
     }
     return result;
 }
@@ -1347,6 +1396,8 @@ static KVariable kr_row_norm(KVariable input, KVariable weight, KVariable bias, 
     KVariable result = k_ad_raw(x->rank, x->shape, x->dtype, loc);
     k_ad_record3(result, K_AD_OP_ROWNORM, input, weight, bias);
     KAdOp *op = result.node->op;
+    if (op) k_ad_op_save(op, true, weight.node);
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_ROWNORM, .in = {x, weight.node, bias.node}, .n = {width, span, groups, k_ad_gpu_bits(epsilon)}})) return result;
     KReal *invstd = op ? kr_buffer(rows) : NULL, *xhat = op ? kr_buffer(x->length) : NULL;
     for (int64_t row = 0; row < rows; ++row) {
         const KReal *restrict in = KD(x) + row * width;
@@ -1368,7 +1419,6 @@ static KVariable kr_row_norm(KVariable input, KVariable weight, KVariable bias, 
         op->normalized = width;
         op->start = span;
         op->groups = groups;
-        k_ad_op_save(op, true, weight.node);
     }
     return result;
 }
@@ -1419,6 +1469,7 @@ static KVariable kr_lstm_cell(KVariable gates, KVariable cell, KLocation loc) {
     k_ad_set_op(result, K_AD_OP_LSTM_CELL, gates, cell);
     k_ad_op_save(result.node->op, false, gates.node);
     k_ad_op_save(result.node->op, true, cell.node);
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_LSTM_CELL, .in = {gates.node, cell.node}})) return result;
     const KReal *source = KD(gates.node), *previous = KD(cell.node);
     KReal *target = KD(result.node);
     for (int64_t row = 0; row < batch; ++row)
@@ -1442,6 +1493,7 @@ static KVariable kr_lstm_hidden(KVariable gates, KVariable cell, KLocation loc) 
     k_ad_set_op(result, K_AD_OP_LSTM_HIDDEN, gates, cell);
     k_ad_op_save(result.node->op, false, gates.node);
     k_ad_op_save(result.node->op, true, cell.node);
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_LSTM_HIDDEN, .in = {gates.node, cell.node}})) return result;
     const KReal *source = KD(gates.node), *cellValue = KD(cell.node);
     KReal *target = KD(result.node);
     for (int64_t row = 0; row < batch; ++row)
@@ -1478,6 +1530,7 @@ static KVariable kr_lstm_sequence(KVariable x, KVariable wih, KVariable bih,
         k_ad_op_save(result.node->op, false, x.node);
         k_ad_op_save(result.node->op, true, wih.node);
     }
+    if (k_ad_gpu(result, (KAdGpu){.kind = K_AD_OP_LSTM_SEQUENCE, .in = {x.node, wih.node, bih.node, whh.node, bhh.node}})) return result;
     int64_t cellsAt = steps * batch * gates;
     int64_t hiddenAt = cellsAt + steps * batch * hidden;
     int64_t scratchAt = hiddenAt + steps * batch * hidden;
@@ -1636,6 +1689,7 @@ static void kr_lstm_hidden_grad(KAdNode *node, const KReal *g) {
 
 /// Adds the gradient of `node` to the gradients of its inputs.
 static void kr_backward(KAdNode *node) {
+    if (k_ad_gpu_backward(node)) return;
     const KReal *g = node->grad;
     KAdNode *a = node->op->a;
     switch (node->op->kind) {
@@ -1680,6 +1734,7 @@ static void kr_backward(KAdNode *node) {
         case K_AD_OP_LSTM_CELL: kr_lstm_cell_grad(node, g); break;
         case K_AD_OP_LSTM_HIDDEN: kr_lstm_hidden_grad(node, g); break;
         case K_AD_OP_LSTM_SEQUENCE: kr_lstm_sequence_grad(node, g); break;
+        case K_AD_OP_ADAM:
         case K_AD_OP_CAST: // autograd_api.c converts the gradient
         case K_AD_OP_NONE: break;
     }

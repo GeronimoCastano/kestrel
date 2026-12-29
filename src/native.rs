@@ -2872,6 +2872,7 @@ fn runtime_source(program: Option<&Program>, trace: Option<&trace::Analysis>) ->
         include_str!("tensor_runtime.c"),
         include_str!("number_runtime.c"),
         include_str!("autograd_runtime.c"),
+        include_str!("autograd_gpu.c"),
         &autograd_kernels("double"),
         &autograd_kernels("float"),
         include_str!("autograd_api.c"),
