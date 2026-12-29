@@ -3401,3 +3401,29 @@ fn a_method_that_bind_calls_keeps_its_name() {
     let refused = renamed(text, "flatMap", "after").unwrap_err();
     assert!(refused.contains("`≫` calls `flatMap`"), "{refused}");
 }
+
+#[test]
+fn members_of_a_variable_and_of_a_parent_class_complete() {
+    let directory = root();
+    let mut client = Client::start(directory.path());
+    client.initialize();
+    let uri = file_uri(&directory, "layers.kes");
+    let text = "import std.numpy\nimport std.kesnet.{Linear}\nlet v := Variable.ones((2,))\nlet m := Linear(1, 2)\n\
+                let a := v.\nlet b := m.\nlet c := Variable.\nlet d := numpy.\n";
+    client.open(&uri, text);
+    for (id, line, wanted) in [
+        (2, 4, &["flip", "upsample2d", "backward"][..]),
+        (3, 5, &["weight", "parameters", "namedState", "to"]),
+        (4, 6, &["zeros", "hasDevice", "setDefaultDtype"]),
+        (5, 7, &["load", "loadAll", "NumpyArray"]),
+    ] {
+        let end = text.lines().nth(line).unwrap().len();
+        let place =
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": end}});
+        let found = labels(&client.request(id, "textDocument/completion", place));
+        for name in wanted {
+            assert!(found.iter().any(|label| label == name), "{name}: {found:?}");
+        }
+    }
+    assert_eq!(client.finish(), 0);
+}

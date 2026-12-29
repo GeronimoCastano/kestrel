@@ -139,7 +139,7 @@ print(match numpy.loadAll("cut.npz") { Error(e) => e.message(), _ => "read" })
     assert_eq!(
         output,
         "objects.npy: it holds Python objects, and opening them would run code
-arrays.npz: this is no .npy file
+arrays.npz: a .npz file has several arrays; pass a name too, or use loadAll
 short.npy: the file ends too soon
 cut.npz: this is no .npz file
 "

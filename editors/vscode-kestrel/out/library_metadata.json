@@ -8348,6 +8348,61 @@
       "documentation": ""
     },
     {
+      "name": "add",
+      "signature": "ModuleState.add(name : String, value : Variable) : void",
+      "parameters": [
+        "name : String",
+        "value : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "ModuleState",
+      "documentation": "Adds a trained value. An empty Variable, such as the bias of a layer without one, is left out."
+    },
+    {
+      "name": "addBuffer",
+      "signature": "ModuleState.addBuffer(name : String, value : Variable) : void",
+      "parameters": [
+        "name : String",
+        "value : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "ModuleState",
+      "documentation": ""
+    },
+    {
+      "name": "add",
+      "signature": "ModuleState.add[T : Network](name : String, layer : T) : void",
+      "parameters": [
+        "name : String",
+        "layer : T"
+      ],
+      "module": "std.kesnet",
+      "receiver": "ModuleState",
+      "documentation": "Adds the weights of a layer, as `name.weight` and so on. An empty name adds no prefix."
+    },
+    {
+      "name": "add",
+      "signature": "ModuleState.add[T : Network](name : String, layers : List[T]) : void",
+      "parameters": [
+        "name : String",
+        "layers : List[T]"
+      ],
+      "module": "std.kesnet",
+      "receiver": "ModuleState",
+      "documentation": "Adds the layers of a list, as `name.0`, `name.1` and so on."
+    },
+    {
+      "name": "addBoxes",
+      "signature": "ModuleState.addBoxes(name : String, layers : List[Box[dyn Network]]) : void",
+      "parameters": [
+        "name : String",
+        "layers : List[Box[dyn Network]]"
+      ],
+      "module": "std.kesnet",
+      "receiver": "ModuleState",
+      "documentation": "`add` for a list whose layers have different classes, each in a box."
+    },
+    {
       "name": "addParameter",
       "signature": "Module.addParameter(parameter : Variable) : void",
       "parameters": [
@@ -8355,7 +8410,7 @@
       ],
       "module": "std.kesnet",
       "receiver": "Module",
-      "documentation": "Registers one trainable value. Registering the same Variable twice is harmless for gradients but makes an optimizer visit it twice; register each parameter once."
+      "documentation": "Registers one trainable value without a name. Registering the same Variable twice is harmless for gradients but makes an optimizer visit it twice; register each parameter once."
     },
     {
       "name": "parameters",
@@ -8364,6 +8419,24 @@
       "module": "std.kesnet",
       "receiver": "Module",
       "documentation": ""
+    },
+    {
+      "name": "namedState",
+      "signature": "Module.namedState() : List[StateEntry]",
+      "parameters": [],
+      "module": "std.kesnet",
+      "receiver": "Module",
+      "documentation": ""
+    },
+    {
+      "name": "to",
+      "signature": "Module.to(target : String) : void",
+      "parameters": [
+        "target : String"
+      ],
+      "module": "std.kesnet",
+      "receiver": "Module",
+      "documentation": "Converts every value of the model in place: to a type such as `\"float32\"`, or to a device."
     },
     {
       "name": "parameterCount",
@@ -8413,7 +8486,7 @@
       "parameters": [],
       "module": "std.kesnet",
       "receiver": "Module",
-      "documentation": "Names and shapes, one line per registered parameter. It is intentionally simple: Kestrel has no reflection over subclass fields."
+      "documentation": "The name, shape and type of every value, one line each."
     },
     {
       "name": "forward",
@@ -8771,6 +8844,56 @@
     },
     {
       "name": "forward",
+      "signature": "Conv1d.forward(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "Conv1d",
+      "documentation": ""
+    },
+    {
+      "name": "forward",
+      "signature": "ConvTranspose1d.forward(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "ConvTranspose1d",
+      "documentation": ""
+    },
+    {
+      "name": "forward",
+      "signature": "ConvTranspose2d.forward(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "ConvTranspose2d",
+      "documentation": ""
+    },
+    {
+      "name": "forward",
+      "signature": "Upsample.forward(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "Upsample",
+      "documentation": ""
+    },
+    {
+      "name": "forward",
+      "signature": "ZeroPad2d.forward(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "ZeroPad2d",
+      "documentation": ""
+    },
+    {
+      "name": "forward",
       "signature": "MaxPool2d.forward(x : Variable) : Variable",
       "parameters": [
         "x : Variable"
@@ -8837,6 +8960,16 @@
       ],
       "module": "std.kesnet",
       "receiver": "GroupNorm",
+      "documentation": ""
+    },
+    {
+      "name": "forward",
+      "signature": "RMSNorm.forward(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "RMSNorm",
       "documentation": ""
     },
     {
@@ -8923,6 +9056,32 @@
       "documentation": ""
     },
     {
+      "name": "forward",
+      "signature": "Suffixed.forward(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "Suffixed",
+      "documentation": ""
+    },
+    {
+      "name": "parameters",
+      "signature": "Suffixed.parameters() : List[Variable]",
+      "parameters": [],
+      "module": "std.kesnet",
+      "receiver": "Suffixed",
+      "documentation": ""
+    },
+    {
+      "name": "namedState",
+      "signature": "Suffixed.namedState() : List[StateEntry]",
+      "parameters": [],
+      "module": "std.kesnet",
+      "receiver": "Suffixed",
+      "documentation": ""
+    },
+    {
       "name": "step",
       "signature": "LSTMCell.step(x : Variable, hidden : Variable, cell : Variable) : (Variable, Variable)",
       "parameters": [
@@ -8945,6 +9104,16 @@
       "module": "std.kesnet",
       "receiver": "LSTMCell",
       "documentation": ""
+    },
+    {
+      "name": "run",
+      "signature": "LSTMCell.run(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "LSTMCell",
+      "documentation": "Every step of a `(steps, batch, features)` sequence, in one native operation: the input projection is a single product and the backward pass walks the recurrence once."
     },
     {
       "name": "zeros",
@@ -8978,6 +9147,16 @@
       "documentation": ""
     },
     {
+      "name": "run",
+      "signature": "GRUCell.run(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "GRUCell",
+      "documentation": "Every step of a `(steps, batch, features)` sequence."
+    },
+    {
       "name": "zeros",
       "signature": "GRUCell.zeros(batch : Int) : Variable",
       "parameters": [
@@ -9007,6 +9186,16 @@
       "module": "std.kesnet",
       "receiver": "RNNCell",
       "documentation": ""
+    },
+    {
+      "name": "run",
+      "signature": "RNNCell.run(x : Variable) : Variable",
+      "parameters": [
+        "x : Variable"
+      ],
+      "module": "std.kesnet",
+      "receiver": "RNNCell",
+      "documentation": "Every step of a `(steps, batch, features)` sequence."
     },
     {
       "name": "zeros",
@@ -9049,6 +9238,52 @@
       "module": "std.kesnet",
       "gated": true,
       "documentation": "Stacks a nonempty list of equal-shaped Variables along a new axis."
+    },
+    {
+      "name": "readSafetensors",
+      "signature": "std.kesnet.readSafetensors(path : String) : Map[String, Variable] or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "module": "std.kesnet",
+      "gated": true,
+      "documentation": "Every value of a safetensors file, by name. PyTorch and Hugging Face write these files."
+    },
+    {
+      "name": "writeSafetensors",
+      "signature": "std.kesnet.writeSafetensors(path : String, values : Map[String, Variable]) : void or Error with Effects",
+      "parameters": [
+        "path : String",
+        "values : Map[String, Variable]"
+      ],
+      "module": "std.kesnet",
+      "gated": true,
+      "documentation": "Writes values as a safetensors file, each in its own type."
+    },
+    {
+      "name": "saveSafetensors",
+      "signature": "std.kesnet.saveSafetensors(model : Module, path : String, rename : (String) -> String = name => name) : void or Error with Effects",
+      "parameters": [
+        "model : Module",
+        "path : String",
+        "rename : (String) -> String = name => name"
+      ],
+      "module": "std.kesnet",
+      "gated": true,
+      "documentation": "Writes the weights of a model as one safetensors file, which `safetensors.torch.load_file` in Python opens. `rename` gives the name in the file for a name in the model."
+    },
+    {
+      "name": "loadSafetensors",
+      "signature": "std.kesnet.loadSafetensors(model : Module, path : String, rename : (String) -> String = name => name, strict : Bool = true) : void or Error with Effects",
+      "parameters": [
+        "model : Module",
+        "path : String",
+        "rename : (String) -> String = name => name",
+        "strict : Bool = true"
+      ],
+      "module": "std.kesnet",
+      "gated": true,
+      "documentation": "Fills a model with the weights of a safetensors file. The names and shapes must match; the numbers convert to the type of the model. `rename` gives the name in the file for a name in the model. With `strict = false` the model keeps the values that the file does not have, and ignores the others in the file."
     },
     {
       "name": "saveParameters",
@@ -9168,11 +9403,43 @@
       "documentation": ""
     },
     {
+      "name": "StateEntry",
+      "type": true,
+      "module": "std.kesnet",
+      "gated": true,
+      "signature": "record StateEntry",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "values",
+          "type": "List[Variable]"
+        },
+        {
+          "name": "trained",
+          "type": "Bool"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "Network",
       "type": true,
       "module": "std.kesnet",
       "gated": true,
       "signature": "trait Network",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "ModuleState",
+      "type": true,
+      "module": "std.kesnet",
+      "gated": true,
+      "signature": "class ModuleState",
       "parameters": [],
       "documentation": ""
     },
@@ -9384,6 +9651,51 @@
       "documentation": ""
     },
     {
+      "name": "Conv1d",
+      "type": true,
+      "module": "std.kesnet",
+      "gated": true,
+      "signature": "class Conv1d",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "ConvTranspose1d",
+      "type": true,
+      "module": "std.kesnet",
+      "gated": true,
+      "signature": "class ConvTranspose1d",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "ConvTranspose2d",
+      "type": true,
+      "module": "std.kesnet",
+      "gated": true,
+      "signature": "class ConvTranspose2d",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "Upsample",
+      "type": true,
+      "module": "std.kesnet",
+      "gated": true,
+      "signature": "class Upsample",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "ZeroPad2d",
+      "type": true,
+      "module": "std.kesnet",
+      "gated": true,
+      "signature": "class ZeroPad2d",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "MaxPool2d",
       "type": true,
       "module": "std.kesnet",
@@ -9443,6 +9755,15 @@
       "module": "std.kesnet",
       "gated": true,
       "signature": "class GroupNorm",
+      "parameters": [],
+      "documentation": ""
+    },
+    {
+      "name": "RMSNorm",
+      "type": true,
+      "module": "std.kesnet",
+      "gated": true,
+      "signature": "class RMSNorm",
       "parameters": [],
       "documentation": ""
     },
@@ -13196,6 +13517,220 @@
       "documentation": ""
     },
     {
+      "name": "count",
+      "signature": "NumpyArray.count() : Int",
+      "parameters": [],
+      "module": "std.numpy",
+      "receiver": "NumpyArray",
+      "documentation": "How many values there are."
+    },
+    {
+      "name": "toTensor",
+      "signature": "NumpyArray.toTensor() : DynTensor[double]",
+      "parameters": [],
+      "module": "std.numpy",
+      "receiver": "NumpyArray",
+      "documentation": "The values as a tensor of doubles."
+    },
+    {
+      "name": "toVariable",
+      "signature": "NumpyArray.toVariable() : Variable",
+      "parameters": [],
+      "module": "std.numpy",
+      "receiver": "NumpyArray",
+      "documentation": "The values for KesNet. `float32`, `float16` and `float64` stay what they are, and other numbers become `float64`."
+    },
+    {
+      "name": "toDoubles",
+      "signature": "NumpyArray.toDoubles() : List[double]",
+      "parameters": [],
+      "module": "std.numpy",
+      "receiver": "NumpyArray",
+      "documentation": "Every value as a double, in one list."
+    },
+    {
+      "name": "toInts",
+      "signature": "NumpyArray.toInts() : List[Int]",
+      "parameters": [],
+      "module": "std.numpy",
+      "receiver": "NumpyArray",
+      "documentation": "Every value as an Int, in one list. The program stops for an array of fractions."
+    },
+    {
+      "name": "toBools",
+      "signature": "NumpyArray.toBools() : List[Bool]",
+      "parameters": [],
+      "module": "std.numpy",
+      "receiver": "NumpyArray",
+      "documentation": "Every value of a `bool` array, in one list."
+    },
+    {
+      "name": "toTexts",
+      "signature": "NumpyArray.toTexts() : List[String]",
+      "parameters": [],
+      "module": "std.numpy",
+      "receiver": "NumpyArray",
+      "documentation": "Every text of a `str` array, in one list."
+    },
+    {
+      "name": "array",
+      "signature": "std.numpy.array(values : DynTensor[double]) : NumpyArray",
+      "parameters": [
+        "values : DynTensor[double]"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "An array of doubles from a tensor."
+    },
+    {
+      "name": "array",
+      "signature": "std.numpy.array(values : Variable) : NumpyArray",
+      "parameters": [
+        "values : Variable"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "An array from a KesNet value, in the value's own type."
+    },
+    {
+      "name": "array",
+      "signature": "std.numpy.array(values : List[Int]) : NumpyArray",
+      "parameters": [
+        "values : List[Int]"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "An `int64` array with one axis."
+    },
+    {
+      "name": "array",
+      "signature": "std.numpy.array(values : List[double]) : NumpyArray",
+      "parameters": [
+        "values : List[double]"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "A `float64` array with one axis."
+    },
+    {
+      "name": "array",
+      "signature": "std.numpy.array(values : List[Bool]) : NumpyArray",
+      "parameters": [
+        "values : List[Bool]"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "A `bool` array with one axis."
+    },
+    {
+      "name": "array",
+      "signature": "std.numpy.array(values : List[String]) : NumpyArray",
+      "parameters": [
+        "values : List[String]"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "A `str` array with one axis."
+    },
+    {
+      "name": "load",
+      "signature": "std.numpy.load(path : String) : NumpyArray or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "The array in a `.npy` file, as `numpy.load` opens it in Python."
+    },
+    {
+      "name": "save",
+      "signature": "std.numpy.save(path : String, value : NumpyArray) : void or Error with Effects",
+      "parameters": [
+        "path : String",
+        "value : NumpyArray"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "Writes one array as a `.npy` file, which `numpy.load` opens in Python."
+    },
+    {
+      "name": "save",
+      "signature": "std.numpy.save(path : String, value : DynTensor[double]) : void or Error with Effects",
+      "parameters": [
+        "path : String",
+        "value : DynTensor[double]"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "save",
+      "signature": "std.numpy.save(path : String, value : Variable) : void or Error with Effects",
+      "parameters": [
+        "path : String",
+        "value : Variable"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": ""
+    },
+    {
+      "name": "loadAll",
+      "signature": "std.numpy.loadAll(path : String) : Map[String, NumpyArray] or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "The arrays of a `.npz` file by name, plain or from `savez_compressed`."
+    },
+    {
+      "name": "load",
+      "signature": "std.numpy.load(path : String, name : String) : NumpyArray or Error with Effects",
+      "parameters": [
+        "path : String",
+        "name : String"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "One array of a `.npz` file. The others stay packed."
+    },
+    {
+      "name": "saveAll",
+      "signature": "std.numpy.saveAll(path : String, values : Map[String, NumpyArray]) : void or Error with Effects",
+      "parameters": [
+        "path : String",
+        "values : Map[String, NumpyArray]"
+      ],
+      "module": "std.numpy",
+      "gated": true,
+      "documentation": "Writes several arrays as one `.npz` file, which `numpy.load` opens in Python. The file can have up to 4 GB."
+    },
+    {
+      "name": "NumpyArray",
+      "type": true,
+      "module": "std.numpy",
+      "gated": true,
+      "signature": "record NumpyArray",
+      "fields": [
+        {
+          "name": "shape",
+          "type": "List[Int]"
+        },
+        {
+          "name": "dtype",
+          "type": "String"
+        },
+        {
+          "name": "data",
+          "type": "Bytes"
+        }
+      ],
+      "parameters": [],
+      "documentation": ""
+    },
+    {
       "name": "normal",
       "signature": "Rat.normal(a : Fraction) : Option[Fraction]",
       "parameters": [
@@ -14768,6 +15303,62 @@
       "documentation": ""
     },
     {
+      "name": "decodeNumbers",
+      "signature": "std.binary.decodeNumbers(bytes : Bytes, kind : String) : Array[double]",
+      "parameters": [
+        "bytes : Bytes",
+        "kind : String"
+      ],
+      "module": "std.binary",
+      "gated": true,
+      "documentation": "The numbers in `bytes`, little-endian and one after another. `kind` is the type that wrote them: `float64`, `float32`, `float16`, `bfloat16`, `int64`, `int32`, `int16`, `int8`, `uint64`, `uint32`, `uint16`, `uint8` or `bool`. A 64-bit whole number beyond 2^53 loses its last digits."
+    },
+    {
+      "name": "encodeNumbers",
+      "signature": "std.binary.encodeNumbers(values : Array[double], kind : String) : Bytes",
+      "parameters": [
+        "values : Array[double]",
+        "kind : String"
+      ],
+      "module": "std.binary",
+      "gated": true,
+      "documentation": "The reverse of `decodeNumbers`. The program stops when a whole-number `kind` cannot hold a value."
+    },
+    {
+      "name": "decodeInts",
+      "signature": "std.binary.decodeInts(bytes : Bytes, kind : String) : Array[Int]",
+      "parameters": [
+        "bytes : Bytes",
+        "kind : String"
+      ],
+      "module": "std.binary",
+      "gated": true,
+      "documentation": "The whole numbers in `bytes`, with every digit. `kind` is one of the types above that hold whole numbers, or `bool`. A `uint64` of 2^63 or more reads as a negative number."
+    },
+    {
+      "name": "encodeInts",
+      "signature": "std.binary.encodeInts(values : Array[Int], kind : String) : Bytes",
+      "parameters": [
+        "values : Array[Int]",
+        "kind : String"
+      ],
+      "module": "std.binary",
+      "gated": true,
+      "documentation": "The reverse of `decodeInts`. The program stops when `kind` cannot hold a value."
+    },
+    {
+      "name": "decompress",
+      "signature": "std.binary.decompress(bytes : Bytes, format : String, size : Int) : Bytes or Error",
+      "parameters": [
+        "bytes : Bytes",
+        "format : String",
+        "size : Int"
+      ],
+      "module": "std.binary",
+      "gated": true,
+      "documentation": "Unpacks compressed `bytes` into exactly `size` bytes. `format` is `deflate`, `gzip`, `snappy`, `lz4` (one block without a frame) or `zstd`. Damaged data is an error."
+    },
+    {
       "name": "BinaryReader",
       "type": true,
       "module": "std.binary",
@@ -16133,6 +16724,210 @@
       "signature": "enum SqlError",
       "parameters": [],
       "documentation": ""
+    },
+    {
+      "name": "fields",
+      "signature": "PartReader.fields(depth : Int = 0) : Part or Error",
+      "parameters": [
+        "depth : Int = 0"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartReader",
+      "documentation": ""
+    },
+    {
+      "name": "addMoment",
+      "signature": "Cells.addMoment(number : Int, time : Int, perSecond : Int) : void",
+      "parameters": [
+        "number : Int",
+        "time : Int",
+        "perSecond : Int"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "Cells",
+      "documentation": "Adds a moment from its day and the time in that day."
+    },
+    {
+      "name": "length",
+      "signature": "Cells.length() : Int",
+      "parameters": [],
+      "module": "std.kesdas.parquet",
+      "receiver": "Cells",
+      "documentation": ""
+    },
+    {
+      "name": "addWhole",
+      "signature": "Cells.addWhole(value : Int) : void",
+      "parameters": [
+        "value : Int"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "Cells",
+      "documentation": ""
+    },
+    {
+      "name": "addReal",
+      "signature": "Cells.addReal(value : double) : void",
+      "parameters": [
+        "value : double"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "Cells",
+      "documentation": ""
+    },
+    {
+      "name": "addBytes",
+      "signature": "Cells.addBytes(value : Bytes) : void",
+      "parameters": [
+        "value : Bytes"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "Cells",
+      "documentation": ""
+    },
+    {
+      "name": "addFrom",
+      "signature": "Cells.addFrom(other : Cells, at : Int) : void",
+      "parameters": [
+        "other : Cells",
+        "at : Int"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "Cells",
+      "documentation": "The value at `at` of other cells with the same meaning."
+    },
+    {
+      "name": "addGap",
+      "signature": "Cells.addGap() : void",
+      "parameters": [],
+      "module": "std.kesdas.parquet",
+      "receiver": "Cells",
+      "documentation": ""
+    },
+    {
+      "name": "column",
+      "signature": "Cells.column(missing : List[Bool]) : Column",
+      "parameters": [
+        "missing : List[Bool]"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "Cells",
+      "documentation": ""
+    },
+    {
+      "name": "readParquet",
+      "signature": "std.kesdas.parquet.readParquet(path : String, columns : List[String] = []) : DataFrame or Error with Effects",
+      "parameters": [
+        "path : String",
+        "columns : List[String] = []"
+      ],
+      "module": "std.kesdas.parquet",
+      "gated": true,
+      "documentation": "The table in a Parquet file. `columns` picks some of them, in that order, and only their bytes are read."
+    },
+    {
+      "name": "small",
+      "signature": "PartWriter.small(id : Int, value : Int) : void",
+      "parameters": [
+        "id : Int",
+        "value : Int"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartWriter",
+      "documentation": "A number of 32 bits that is not negative."
+    },
+    {
+      "name": "large",
+      "signature": "PartWriter.large(id : Int, value : Int) : void",
+      "parameters": [
+        "id : Int",
+        "value : Int"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartWriter",
+      "documentation": "A number of 64 bits that is not negative."
+    },
+    {
+      "name": "text",
+      "signature": "PartWriter.text(id : Int, value : String) : void",
+      "parameters": [
+        "id : Int",
+        "value : String"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartWriter",
+      "documentation": ""
+    },
+    {
+      "name": "numbers",
+      "signature": "PartWriter.numbers(id : Int, values : List[Int]) : void",
+      "parameters": [
+        "id : Int",
+        "values : List[Int]"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartWriter",
+      "documentation": ""
+    },
+    {
+      "name": "texts",
+      "signature": "PartWriter.texts(id : Int, values : List[String]) : void",
+      "parameters": [
+        "id : Int",
+        "values : List[String]"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartWriter",
+      "documentation": ""
+    },
+    {
+      "name": "list",
+      "signature": "PartWriter.list(id : Int, kind : Int, count : Int) : void",
+      "parameters": [
+        "id : Int",
+        "kind : Int",
+        "count : Int"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartWriter",
+      "documentation": "Starts a list. For a list of records, `begin` and `end` go around each one."
+    },
+    {
+      "name": "open",
+      "signature": "PartWriter.open(id : Int) : void",
+      "parameters": [
+        "id : Int"
+      ],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartWriter",
+      "documentation": ""
+    },
+    {
+      "name": "begin",
+      "signature": "PartWriter.begin() : void",
+      "parameters": [],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartWriter",
+      "documentation": ""
+    },
+    {
+      "name": "end",
+      "signature": "PartWriter.end() : void",
+      "parameters": [],
+      "module": "std.kesdas.parquet",
+      "receiver": "PartWriter",
+      "documentation": ""
+    },
+    {
+      "name": "writeParquet",
+      "signature": "std.kesdas.parquet.writeParquet(frame : DataFrame, path : String) : void or Error with Effects",
+      "parameters": [
+        "frame : DataFrame",
+        "path : String"
+      ],
+      "module": "std.kesdas.parquet",
+      "gated": true,
+      "documentation": "Writes a table that pandas, Polars, DuckDB and Spark open. An index other than 0, 1, 2 and so on goes along, and pandas puts it back."
     },
     {
       "name": "json",
@@ -18599,6 +19394,28 @@
     },
     {
       "module": "std.fs",
+      "name": "readBytes",
+      "gated": true,
+      "parameters": [
+        "path : String",
+        "start : Int",
+        "count : Int"
+      ],
+      "signature": "std.fs.readBytes(path : String, start : Int, count : Int) : Bytes or Error with Effects",
+      "documentation": ""
+    },
+    {
+      "module": "std.fs",
+      "name": "size",
+      "gated": true,
+      "parameters": [
+        "path : String"
+      ],
+      "signature": "std.fs.size(path : String) : Int or Error with Effects",
+      "documentation": ""
+    },
+    {
+      "module": "std.fs",
       "name": "writeFile",
       "gated": true,
       "parameters": [
@@ -19444,7 +20261,10 @@
         "BCEWithLogitsLoss",
         "BatchNorm1d",
         "BatchNorm2d",
+        "Conv1d",
         "Conv2d",
+        "ConvTranspose1d",
+        "ConvTranspose2d",
         "CrossEntropyLoss",
         "Dropout",
         "ELU",
@@ -19468,9 +20288,11 @@
         "MaxPool2d",
         "Module",
         "ModuleList",
+        "ModuleState",
         "MultiheadAttention",
         "NLLLoss",
         "Network",
+        "RMSNorm",
         "RNN",
         "RNNCell",
         "ReLU",
@@ -19478,9 +20300,12 @@
         "SiLU",
         "Sigmoid",
         "Softmax",
+        "StateEntry",
         "Tanh",
         "TransformerEncoder",
         "TransformerEncoderLayer",
+        "Upsample",
+        "ZeroPad2d",
         "accuracy",
         "binaryCrossEntropy",
         "cat",
@@ -19491,6 +20316,7 @@
         "l1Loss",
         "linear",
         "loadParameters",
+        "loadSafetensors",
         "logSoftmax",
         "meanAbsoluteError",
         "meanSquaredError",
@@ -19499,13 +20325,16 @@
         "normalInit",
         "onesInit",
         "paddingMask",
+        "readSafetensors",
         "relu",
         "saveParameters",
+        "saveSafetensors",
         "sigmoid",
         "silu",
         "softmax",
         "stack",
         "tanh",
+        "writeSafetensors",
         "xavierUniform",
         "zerosInit"
       ]
@@ -19553,6 +20382,17 @@
         "Style",
         "backendReport",
         "version"
+      ]
+    },
+    {
+      "path": "std.numpy",
+      "names": [
+        "NumpyArray",
+        "array",
+        "load",
+        "loadAll",
+        "save",
+        "saveAll"
       ]
     },
     {
@@ -19677,7 +20517,12 @@
       "path": "std.binary",
       "names": [
         "BinaryReader",
-        "BinaryWriter"
+        "BinaryWriter",
+        "decodeInts",
+        "decodeNumbers",
+        "decompress",
+        "encodeInts",
+        "encodeNumbers"
       ]
     },
     {
@@ -19749,6 +20594,13 @@
       "names": [
         "SqlError",
         "run"
+      ]
+    },
+    {
+      "path": "std.kesdas.parquet",
+      "names": [
+        "readParquet",
+        "writeParquet"
       ]
     },
     {
@@ -19859,6 +20711,7 @@
         "readFile",
         "remove",
         "rename",
+        "size",
         "tempDir",
         "writeBytes",
         "writeFile"

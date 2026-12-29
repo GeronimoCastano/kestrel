@@ -1,0 +1,239 @@
+// A diffusion model (DDPM) that draws small pictures of animals and vehicles from noise. Its UNet looks
+// at a noisy picture and answers which part of it is noise, and the program takes that part away in steps.
+//
+// The names of the weights are those of the diffusers library, so the model that Google published loads
+// as it is, 143 MB:
+//
+//     curl -LO https://huggingface.co/google/ddpm-cifar10-32/resolve/main/diffusion_pytorch_model.safetensors
+//     kestrel run kesnetdiffusion.kes
+//
+// It writes pictures.png. Without the file it says where to get it.
+import std.fs
+import std.image
+import std.image.{Image}
+import std.kesnet.{Conv2d, GroupNorm, Linear, Module, loadSafetensors}
+import std.math
+
+/// Two convolutions that also hear the time step, around a shortcut.
+class ResnetBlock extends Module {
+    public var norm1 : GroupNorm
+    public var conv1 : Conv2d
+    public var time : Linear
+    public var norm2 : GroupNorm
+    public var conv2 : Conv2d
+    public var shortcut : Option[Conv2d]
+
+    new(inputs : Int, outputs : Int) {
+        super()
+        this.norm1 = GroupNorm(32, inputs, 1e-6)
+        this.conv1 = Conv2d(inputs, outputs, 3, padding = 1)
+        this.time = Linear(512, outputs)
+        this.norm2 = GroupNorm(32, outputs, 1e-6)
+        this.conv2 = Conv2d(outputs, outputs, 3, padding = 1)
+        this.shortcut = if inputs == outputs then None else Some(Conv2d(inputs, outputs, 1))
+        this.state.add("norm1", this.norm1)
+        this.state.add("conv1", this.conv1)
+        this.state.add("time_emb_proj", this.time)
+        this.state.add("norm2", this.norm2)
+        this.state.add("conv2", this.conv2)
+        if let Some(layer) := this.shortcut { this.state.add("conv_shortcut", layer) }
+    }
+
+    public function run(x : Variable, time : Variable) : Variable {
+        let first := this.conv1.forward(this.norm1.forward(x).silu())
+        let timed := first + this.time.forward(time.silu()).unsqueeze(2).unsqueeze(3)
+        let second := this.conv2.forward(this.norm2.forward(timed).silu())
+        match this.shortcut { Some(layer) => layer.forward(x) + second, None => x + second }
+    }
+}
+
+/// Attention between all the pixels of a small picture.
+class Attention extends Module {
+    public var norm : GroupNorm
+    public var query : Linear
+    public var key : Linear
+    public var value : Linear
+    public var output : Linear
+
+    new(channels : Int) {
+        super()
+        this.norm = GroupNorm(32, channels, 1e-6)
+        this.query = Linear(channels, channels)
+        this.key = Linear(channels, channels)
+        this.value = Linear(channels, channels)
+        this.output = Linear(channels, channels)
+        this.state.add("group_norm", this.norm)
+        this.state.add("query", this.query)
+        this.state.add("key", this.key)
+        this.state.add("value", this.value)
+        this.state.add("proj_attn", this.output)
+    }
+
+    @override
+    public function forward(x : Variable) : Variable {
+        let shape := x.shape()
+        let channels := shape[1]
+        let pixels := this.norm.forward(x).reshape((shape[0], channels, -1)).transpose(1, 2)
+        let scores := this.query.forward(pixels).bmm(this.key.forward(pixels).transpose(1, 2))
+        let seen :=
+            (scores / channels.toDouble().sqrt()).softmax(-1).bmm(this.value.forward(pixels))
+        x + this.output.forward(seen).transpose(1, 2).reshape(shape)
+    }
+}
+
+/// The blocks for one size of the picture. `resize` halves the size after them on the way down and
+/// doubles it on the way up.
+class Level extends Module {
+    public var blocks : List[ResnetBlock]
+    public var attentions : List[Attention]
+    public var resize : List[Conv2d]
+
+    new(sizes : List[(Int, Int)], attentions : Int, resize : String) {
+        super()
+        let channels := sizes[0][1]
+        this.blocks = [ResnetBlock(inputs, outputs) for (inputs, outputs) in sizes]
+        this.attentions = [Attention(channels) for _ in 0..attentions]
+        this.resize =
+            if resize == "down" then [Conv2d(channels, channels, 3, stride = 2)]
+            else if resize == "up" then [Conv2d(channels, channels, 3, padding = 1)] else []
+        this.state.add("resnets", this.blocks)
+        this.state.add("attentions", this.attentions)
+        for (layer in this.resize) { this.state.add(f"{resize}samplers.0.conv", layer) }
+    }
+
+    public function run(at : Int, x : Variable, time : Variable) : Variable {
+        let y := this.blocks[at].run(x, time)
+        if this.attentions.isEmpty() then y else this.attentions[at].forward(y)
+    }
+}
+
+class UNet extends Module {
+    public var first : Conv2d
+    public var time1 : Linear
+    public var time2 : Linear
+    public var down : List[Level]
+    public var middle : Level
+    public var up : List[Level]
+    public var norm : GroupNorm
+    public var last : Conv2d
+
+    new() {
+        super()
+        this.first = Conv2d(3, 128, 3, padding = 1)
+        this.time1 = Linear(128, 512)
+        this.time2 = Linear(512, 512)
+        this.down =
+            [
+                Level([(128, 128), (128, 128)], 0, "down"),
+                Level([(128, 256), (256, 256)], 2, "down"),
+                Level([(256, 256), (256, 256)], 0, "down"),
+                Level([(256, 256), (256, 256)], 0, ""),
+            ]
+        this.middle = Level([(256, 256), (256, 256)], 1, "")
+        this.up =
+            [
+                Level([(512, 256), (512, 256), (512, 256)], 0, "up"),
+                Level([(512, 256), (512, 256), (512, 256)], 0, "up"),
+                Level([(512, 256), (512, 256), (384, 256)], 3, "up"),
+                Level([(384, 128), (256, 128), (256, 128)], 0, ""),
+            ]
+        this.norm = GroupNorm(32, 128, 1e-6)
+        this.last = Conv2d(128, 3, 3, padding = 1)
+        this.state.add("conv_in", this.first)
+        this.state.add("time_embedding.linear_1", this.time1)
+        this.state.add("time_embedding.linear_2", this.time2)
+        this.state.add("down_blocks", this.down)
+        this.state.add("mid_block", this.middle)
+        this.state.add("up_blocks", this.up)
+        this.state.add("conv_norm_out", this.norm)
+        this.state.add("conv_out", this.last)
+    }
+
+    /// The noise in the pictures `x`, all of them after `step` of the 1000 steps.
+    public function noise(x : Variable, step : Int) : Variable {
+        let waves :=
+            [step.toDouble() * math.exp(-math.log(10000.0) * at.toDouble() / 63.0) for at in 0..64]
+        let place := [math.sin(wave) for wave in waves] + [math.cos(wave) for wave in waves]
+        let time :=
+            this.time2.forward(
+                this.time1.forward(Variable.fromArray(place.toArray(), (1, 128))).silu(),
+            )
+        let mut value := this.first.forward(x)
+        let mut kept := [value]
+        for (level in this.down) {
+            for (at in 0..2) {
+                value = level.run(at, value, time)
+                kept = kept + [value]
+            }
+            for (layer in level.resize) {
+                value = layer.forward(value.pad2d(0, 1, 0, 1))
+                kept = kept + [value]
+            }
+        }
+        value = this.middle.blocks[1].run(this.middle.run(0, value, time), time)
+        for (level in this.up) {
+            for (at in 0..3) {
+                value = level.run(at, value.cat(kept[kept.length() - 1], 1), time)
+                kept = kept[:-1]
+            }
+            for (layer in level.resize) {
+                let size := value.shape()
+                value = layer.forward(value.upsample2d(size[2] * 2, size[3] * 2, "nearest"))
+            }
+        }
+        this.last.forward(this.norm.forward(value).silu())
+    }
+}
+
+/// The share of the picture that is left after each of the 1000 steps that added noise.
+function shares() : List[double] {
+    let mut left := 1.0
+    let found : Array[double] = Array.empty()
+    for (step in 0..1000) {
+        left *= 1.0 - (0.0001 + (0.02 - 0.0001) * step.toDouble() / 999.0)
+        found.append(left)
+    }
+    found.toList()
+}
+
+/// Draws `count` pictures. More `steps` give cleaner ones.
+function draw(model : UNet, count : Int, steps : Int, device : String) : Variable {
+    let left := shares()
+    let mut x := Variable.randn((count, 3, 32, 32)).to(device)
+    for (at in 0..steps) {
+        let step := 999 - at * (1000 / steps)
+        let next := step - 1000 / steps
+        let now := left[step]
+        let after := if next < 0 then 1.0 else left[next]
+        let noise := model.noise(x, step)
+        // What the picture would be without the noise, and then a little less noise than before.
+        let clean := ((x - noise * (1.0 - now).sqrt()) / now.sqrt()).clamp(-1.0, 1.0)
+        let rest := (x - clean * now.sqrt()) / (1.0 - now).sqrt()
+        x = clean * after.sqrt() + rest * (1.0 - after).sqrt()
+    }
+    x
+}
+
+const WEIGHTS : String = "diffusion_pytorch_model.safetensors"
+
+function main() : void or Error with Effects {
+    if !fs.exists(WEIGHTS) {
+        print(f"Download {WEIGHTS} first. The top of this file has the command.")
+        return
+    }
+    Variable.setDefaultDtype("float32")
+    Variable.setGradEnabled(false)
+    Variable.seed(4)
+    let device := if Variable.hasDevice("mps") then "mps" else "cpu"
+    let model := UNet()
+    loadSafetensors(model, WEIGHTS)?
+    model.to(device)
+    let pictures := (draw(model, 16, 50, device).to("cpu") + 1.0) / 2.0
+    // One sheet with four rows of four: the height, the width and then the colors.
+    let sheet := pictures.reshape((4, 4, 3, 32, 32)).permute((0, 3, 1, 4, 2)).reshape((128, 128, 3))
+    let drawn := Image.fromTensor(sheet.clamp(0.0, 1.0).data())?
+    image.writePng(drawn.resize(512, 512)?, "pictures.png")?
+    print("Wrote pictures.png")
+}
+
+main()?

@@ -1,0 +1,117 @@
+// ResNet-34, which recognizes the object in a photo. The names of the weights are those of torchvision,
+// so a published model loads as it is, 87 MB:
+//
+//     curl -LO https://huggingface.co/timm/resnet34.a1_in1k/resolve/main/model.safetensors
+//     kestrel run kesnetresnet.kes photo.jpg
+//
+// It prints the five classes of ImageNet that fit best, by number. Class 281 is a tabby cat.
+import std.fs
+import std.image
+import std.kesnet.{BatchNorm2d, Conv2d, Linear, Module, loadSafetensors}
+import std.process
+
+/// Two convolutions and a shortcut around them.
+class Block extends Module {
+    public var conv1 : Conv2d
+    public var bn1 : BatchNorm2d
+    public var conv2 : Conv2d
+    public var bn2 : BatchNorm2d
+    public var shortcut : Option[(Conv2d, BatchNorm2d)]
+
+    new(inputs : Int, outputs : Int, stride : Int) {
+        super()
+        this.conv1 = Conv2d(inputs, outputs, 3, stride, 1, bias = false)
+        this.bn1 = BatchNorm2d(outputs)
+        this.conv2 = Conv2d(outputs, outputs, 3, 1, 1, bias = false)
+        this.bn2 = BatchNorm2d(outputs)
+        this.shortcut =
+            if inputs == outputs then None
+            else Some((Conv2d(inputs, outputs, 1, stride, bias = false), BatchNorm2d(outputs)))
+        this.state.add("conv1", this.conv1)
+        this.state.add("bn1", this.bn1)
+        this.state.add("conv2", this.conv2)
+        this.state.add("bn2", this.bn2)
+        if let Some((conv, norm)) := this.shortcut {
+            this.state.add("downsample.0", conv)
+            this.state.add("downsample.1", norm)
+        }
+    }
+
+    @override
+    public function forward(x : Variable) : Variable {
+        let first := this.bn1.forward(this.conv1.forward(x)).relu()
+        let second := this.bn2.forward(this.conv2.forward(first))
+        let kept :=
+            match this.shortcut { Some((conv, norm)) => norm.forward(conv.forward(x)), None => x }
+        (second + kept).relu()
+    }
+}
+
+class ResNet34 extends Module {
+    public var conv1 : Conv2d
+    public var bn1 : BatchNorm2d
+    public var layers : List[Block]
+    public var fc : Linear
+
+    new(classes : Int = 1000) {
+        super()
+        this.conv1 = Conv2d(3, 64, 7, 2, 3, bias = false)
+        this.bn1 = BatchNorm2d(64)
+        let sizes := [(64, 3), (128, 4), (256, 6), (512, 3)]
+        this.layers =
+            [
+                Block(
+                    if at > 0 || channels == 64 then channels else channels / 2,
+                    channels,
+                    if at > 0 || channels == 64 then 1 else 2,
+                )
+                for (channels, count) in sizes
+                for at in 0..count
+            ]
+        this.fc = Linear(512, classes)
+        this.state.add("conv1", this.conv1)
+        this.state.add("bn1", this.bn1)
+        let mut next := 0
+        for ((group, (_, count)) in sizes.enumerate()) {
+            for (at in 0..count) {
+                this.state.add(f"layer{group + 1}.{at}", this.layers[next])
+                next += 1
+            }
+        }
+        this.state.add("fc", this.fc)
+    }
+
+    @override
+    public function forward(x : Variable) : Variable {
+        let mut value := this.bn1.forward(this.conv1.forward(x)).relu().maxPool2d(3, 2, 1)
+        for (layer in this.layers) { value = layer.forward(value) }
+        this.fc.forward(value.mean(3).mean(2))
+    }
+}
+
+/// The photo as the model expects it: 224 by 224 pixels, colors first, each color around zero.
+function input(path : String) : Variable or Error with Effects {
+    let photo := Variable.fromTensor(image.read(path)?.resize(224, 224)?.toTensor()).to("float32")
+    let mean := Variable.fromArray([0.485, 0.456, 0.406].toArray())
+    let spread := Variable.fromArray([0.229, 0.224, 0.225].toArray())
+    ((photo.slice(2, 0, 3) - mean) / spread).permute((2, 0, 1)).unsqueeze(0)
+}
+
+function main() : void or Error with Effects {
+    let given := process.args
+    if given.isEmpty() || !fs.exists("model.safetensors") {
+        print("Download model.safetensors and pass a photo. The top of this file has the commands.")
+        return
+    }
+    Variable.setDefaultDtype("float32")
+    Variable.setGradEnabled(false)
+    let mut model := ResNet34()
+    loadSafetensors(model, "model.safetensors")?
+    model.eval()
+    let shares := model.forward(input(given[0])?).softmax(-1).data().toArray().toList()
+    for ((number, share) in shares.enumerate().toList().sorted(key = pair => -pair[1]).take(5)) {
+        print(f"{number:>4}  {share * 100.0:.1f} %")
+    }
+}
+
+main()?

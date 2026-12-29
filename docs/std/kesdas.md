@@ -136,6 +136,7 @@ print(byRegion.sortValues("revenue", ascending = false)?)
 | Call | Meaning |
 |---|---|
 | `kesdas.readCsv(path, separator = ",", header = true, skipRows = 0, nRows = -1)` | A frame from a CSV file; it carries `Effects`. |
+| `readParquet(path, columns = [])`, `writeParquet(frame, path)` | Parquet files, in [`std.kesdas.parquet`](kesdas-parquet.md). |
 | `frame.toCsv(separator = ",", header = true, includeIndex = false)` | The frame as CSV text. |
 | `series.toCsv(...)` | One column as CSV text. |
 

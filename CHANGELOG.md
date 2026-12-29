@@ -6,6 +6,21 @@ bumps the minor number.
 
 ## Unreleased
 
+- KesNet loads the models that people publish for PyTorch. `loadSafetensors(model, path)` fills a model from a `safetensors`
+  file, and an error names each weight that is missing or has another shape. `saveSafetensors` writes a file that Python opens.
+- A KesNet model names its weights as PyTorch does: call `super()` and then `this.state.add("conv1", this.conv1)`.
+  `model.namedState()` lists them. Models that call `addParameter` or fill `registered` work as before.
+- KesNet stores `float32` values in 32 bits, which takes half the memory and runs faster. They took 64 bits and rounded after each
+  step. `Variable.setDefaultDtype("float32")` chooses the type of new values. The default stays `float64`.
+- KesNet runs on the GPU of a Mac: `model.to("mps")` and `x.to("mps")`. `Variable.hasDevice("mps")` says if there is one.
+- New layers: `Conv1d`, `ConvTranspose1d`, `ConvTranspose2d`, `Upsample`, `ZeroPad2d` and `RMSNorm`. `LSTM`, `GRU` and `RNN` take
+  `layers` and `bidirectional`. `BatchNorm1d` takes sequences. Variable has `flip`, `pad2d`, `upsample2d`, `toBytes` and `fromBytes`.
+- `std.numpy` reads and writes `.npy` and `.npz` files.
+- `std.kesdas.parquet` reads and writes Parquet tables. pandas, Polars, DuckDB and Spark use them.
+- `std.binary` has `decompress` for deflate, gzip, Snappy, LZ4 and Zstandard, and `decodeInts` and `encodeInts` for whole numbers of
+  up to 64 bits. `encoding.crc32` runs in native code.
+- `fs.readBytes(path, start, count)` reads a part of a file, and `fs.size(path)` gives its size.
+- The language server lists the members of a Variable after a dot, and those that a class inherits.
 - A file may import `public opaque function` and `public opaque type` declarations, with the axioms about them. The
   compiler ignored `public` and `package` before `opaque`, and no file could import one that had an opaque declaration.
   When two files each declare an opaque `f`, proofs keep the two apart.

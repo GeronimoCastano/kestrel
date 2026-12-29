@@ -198,6 +198,49 @@ print(writer.length())             // 2
 print(writer.toBytes().toHex())    // ac02
 ```
 
+## Many numbers at once
+
+These functions convert a whole buffer in native code. The low byte comes first, as on
+the processors that Kestrel supports. An encoder stops the program when `kind` cannot
+hold a value.
+
+### `decodeNumbers(bytes : Bytes, kind : String) : Array[double]`
+
+The numbers in a buffer. `kind` is `float64`, `float32`, `float16`, `bfloat16`, `int64`,
+`int32`, `int16`, `int8`, `uint64`, `uint32`, `uint16`, `uint8` or `bool`.
+
+### `encodeNumbers(values : Array[double], kind : String) : Bytes`
+
+The inverse.
+
+### `decodeInts(bytes : Bytes, kind : String) : Array[Int]`
+
+Whole numbers with every digit; a `double` is exact up to $2^{53}$. A `uint64` of $2^{63}$ or
+more reads as a negative number.
+
+### `encodeInts(values : Array[Int], kind : String) : Bytes`
+
+The inverse of `decodeInts`.
+
+```kestrel
+let packed := binary.encodeInts([1, -2, 300].toArray(), "int16")
+print(packed.toHex())                                // 0100feff2c01
+print(binary.decodeInts(packed, "int16").toList())   // [1, -2, 300]
+```
+
+### `decompress(bytes : Bytes, format : String, size : Int) : Bytes or Error`
+
+Unpacks compressed bytes. `format` is `deflate`, `gzip`, `snappy`, `lz4`
+(one block without a frame) or `zstd`.
+
+| Argument | Meaning |
+|---|---|
+| `bytes : Bytes` | The compressed bytes. |
+| `format : String` | How they were packed. |
+| `size : Int` | The size of the result, which formats such as zip and Parquet store beside the data. |
+
+Damaged bytes, and a result of another size, are an error.
+
 ## Errors
 
 | Case | When |

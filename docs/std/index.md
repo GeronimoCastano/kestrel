@@ -39,12 +39,14 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.regex` | Regular expressions: match, search, replace, capture. | [documented](regex.md) |
 | `std.encoding` | Base64, hex, percent escapes, CRC-32, SHA-256, HMAC-SHA256 and UUIDs. | [documented](encoding.md) |
 | `std.crypto` | Passwords, encryption and signed tokens. | [documented](crypto.md) |
-| `std.binary` | Fixed-width integers, floats, varints and UTF-8 text over `Bytes`. | [documented](binary.md) |
+| `std.binary` | Fixed-width integers, floats, varints and UTF-8 text over `Bytes`, and decompression. | [documented](binary.md) |
 | `std.tokenizer` | A byte-pair tokenizer: train a vocabulary, encode text to IDs, decode it back. | [documented](tokenizer.md) |
 | `std.image` | PNG, JPEG and WebP pictures: read, write, resize, crop, flips, greyscale and tensors. | [documented](image.md) |
 | `std.str.text` | Edit distance, similarity, normalised words, n-grams, and a tf.idf document model. | [documented](str-text.md) |
 | `std.kesdas` | Series and DataFrames with a pandas-shaped API: grouping, joins, rolling windows, plots. | [documented](kesdas.md) |
 | `std.kesdas.sql` | A SQL query engine over a DataFrame: SELECT, WHERE, GROUP BY, ORDER BY, LIMIT. | [documented](kesdas-sql.md) |
+| `std.kesdas.parquet` | Tables in Parquet files, from and for pandas, Polars, DuckDB and Spark. | [documented](kesdas-parquet.md) |
+| `std.numpy` | Arrays in `.npy` and `.npz` files, from and for NumPy. | [documented](numpy.md) |
 | `std.kesplot` | Figures, axes, styles and the SVG backend. | [documented](kesplot.md) |
 
 ## Numerics
@@ -63,7 +65,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.rat` | Exact fractions, for programs and proofs. | [documented](rat.md) |
 | `std.real` | The exact real numbers, for proofs. | [documented](real.md) |
 | `std.complex` | Double-precision complex numbers. | [documented](complex.md) |
-| `std.kesnet` | Autograd, layers, training, convolution. | [documented](kesnet.md) |
+| `std.kesnet` | Autograd, layers, training, `safetensors` weights, and the GPU of a Mac. | [documented](kesnet.md) |
 | `std.ml` | Classical models: regression, classification, scaling. | [documented](ml.md) |
 
 ## System

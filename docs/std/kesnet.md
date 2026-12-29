@@ -42,6 +42,9 @@ This is the guide. The [reference](kesnet-api.md) lists every member of `std.kes
 | `v.item()` | The single number in a one-element value. |
 | `loss.backward()` | Fills every gradient by walking back through the graph. |
 | `v.zeroGrad()` | Clears the gradients of a value and the ones it depends on. |
+| `Variable.setDefaultDtype("float32")` | New values hold 32-bit numbers, as published models do. The default is `float64`. |
+| `v.to("float32")`, `v.to("mps")` | The value in another type, or on the GPU of a Mac. |
+| `Variable.hasDevice("mps")` | Whether this computer has that GPU. |
 
 ## Modules
 
@@ -53,6 +56,31 @@ This is the guide. The [reference](kesnet-api.md) lists every member of `std.kes
 | `module.train()`, `module.eval()` | Switch dropout and normalisation to training or inference. |
 | `module.zeroGrad()` | Clear every gradient under the module. |
 | `module.summary()` | A line per child with its shapes. |
+| `module.namedState()` | Every value with its name, as a file of weights holds them. |
+| `module.to("mps")`, `module.to("float32")` | Moves the weights to the GPU of a Mac, or to another type. |
+
+A class of your own calls `super()` first, and then names each layer that has weights, as in
+`this.state.add("conv1", this.conv1)`. [KesNet](../../KESNET.md#defining-a-model) has an example.
+
+## Models from PyTorch and Hugging Face
+
+```kestrel
+import std.kesnet.{loadSafetensors, saveSafetensors}
+
+Variable.setDefaultDtype("float32")
+let model := MyNet()
+loadSafetensors(model, "model.safetensors")?
+if Variable.hasDevice("mps") { model.to("mps") }
+model.eval()
+saveSafetensors(model, "copy.safetensors")?
+```
+
+| Function | Meaning |
+|---|---|
+| `loadSafetensors(model, path, rename = name => name, strict = true)` | Fills a model. Names and shapes must match; `strict = false` takes what the two have in common. |
+| `saveSafetensors(model, path, rename = name => name)` | Writes a file that `safetensors.torch.load_file` opens. |
+| `readSafetensors(path)` | A `Map[String, Variable]` of everything in a file. |
+| `writeSafetensors(path, values)` | Writes such a map. |
 
 ## Layers
 
@@ -62,11 +90,11 @@ This is the guide. The [reference](kesnet-api.md) lists every member of `std.kes
 | Activations | `ReLU`, `LeakyReLU`, `ELU`, `GELU`, `SiLU`, `Sigmoid`, `Tanh`, `Softmax`, `LogSoftmax` |
 | Shape | `Flatten`, `Identity` |
 | Regularisation | `Dropout(probability)` |
-| Convolution | `Conv2d`, `MaxPool2d`, `AvgPool2d`, `AdaptiveAvgPool2d` |
-| Normalisation | `BatchNorm1d`, `BatchNorm2d`, `LayerNorm`, `GroupNorm` |
+| Convolution | `Conv1d`, `Conv2d`, `ConvTranspose1d`, `ConvTranspose2d`, `Upsample`, `ZeroPad2d`, `MaxPool2d`, `AvgPool2d`, `AdaptiveAvgPool2d` |
+| Normalisation | `BatchNorm1d`, `BatchNorm2d`, `LayerNorm`, `GroupNorm`, `RMSNorm` |
 | Sequence | `Sequential`, `ModuleList` |
 | Attention | `Embedding`, `MultiheadAttention`, `TransformerEncoderLayer`, `TransformerEncoder`; `causal = true`, `causalMask` and `paddingMask` hide steps |
-| Recurrent | `RNNCell`, `RNN`, `LSTMCell`, `LSTM`, `GRUCell`, `GRU` |
+| Recurrent | `RNNCell`, `RNN`, `LSTMCell`, `LSTM`, `GRUCell`, `GRU`; `layers = 2` and `bidirectional = true` stack them |
 
 Every layer is a `Module`, so it can go into `Sequential`.
 
@@ -388,5 +416,5 @@ The complete member list, with every signature and argument, is in the [std.kesn
 - Everything is eager: each operation runs when it is written, and the graph is
   recorded for `backward`.
 - Gradients live on the `Variable`, not in a separate context.
-- Training uses `float` tensors; a shape mismatch stops with a diagnostic that
+- Training uses `float64` or `float32` numbers; a shape mismatch stops with a diagnostic that
   names both shapes.

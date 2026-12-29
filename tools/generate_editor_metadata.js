@@ -70,6 +70,7 @@ function native(module, name, parameters, result, effects = false) {
 }
 for (const [name, params, result] of [
  ['readFile',['path : String'],'String or Error'], ['readBytes',['path : String'],'Bytes or Error'],
+ ['readBytes',['path : String','start : Int','count : Int'],'Bytes or Error'], ['size',['path : String'],'Int or Error'],
  ...['writeFile','appendFile'].map(n=>[n,['path : String','text : String'],'void or Error']),
  ...['writeBytes','appendBytes'].map(n=>[n,['path : String','data : Bytes'],'void or Error']),
  ...['exists','isDir'].map(n=>[n,['path : String'],'Bool']),

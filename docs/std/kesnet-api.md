@@ -36,6 +36,8 @@ optimizer.step()
 
 - `kesnet.Network`: The trait a module implements: a forward pass.
 - `kesnet.Loss`: The trait a loss implements: a forward pass from a prediction and a target.
+- `kesnet.StateEntry`: One named value of a model.
+- `kesnet.ModuleState`: The weights of a layer and their names, in `this.state`.
 - `kesnet.Module`: A neural-network block: a forward pass and registered parameters.
 - `kesnet.Identity`: A layer that returns its input.
 - `kesnet.Linear`: A dense layer.
@@ -58,6 +60,12 @@ optimizer.step()
 - `kesnet.NLLLoss`: Negative log-likelihood of normalised logits.
 - `kesnet.BCEWithLogitsLoss`: Binary cross-entropy from logits.
 - `kesnet.Conv2d`: A two-dimensional convolution layer.
+- `kesnet.Conv1d`: A one-dimensional convolution layer.
+- `kesnet.ConvTranspose1d`: A convolution that makes a sequence longer.
+- `kesnet.ConvTranspose2d`: A convolution that makes a picture larger.
+- `kesnet.Upsample`: Makes a picture larger without weights.
+- `kesnet.ZeroPad2d`: Puts zeros around a picture.
+- `kesnet.RMSNorm`: Divides by the root mean square of the last axis.
 - `kesnet.MaxPool2d`: A 2-D max-pooling layer.
 - `kesnet.AvgPool2d`: A 2-D average-pooling layer.
 - `kesnet.AdaptiveAvgPool2d`: Average pooling to a fixed output size.
@@ -88,7 +96,25 @@ optimizer.step()
 | `kesnet.Module.eval` | `Module.eval() : void` | Switches the module to inference mode. |
 | `kesnet.Module.zeroGrad` | `Module.zeroGrad() : void` | Clears the gradients. |
 | `kesnet.Module.forward` | `Module.forward(x : Variable) : Variable` | The forward pass of the module. |
+| `kesnet.Module.namedState` | `Module.namedState() : List[StateEntry]` | Every value of the module with its name. |
+| `kesnet.Module.to` | `Module.to(target : String) : void` | Moves the weights to a device or a type, in place. |
 | `kesnet.Module.summary` | `Module.summary() : String` | A one-line summary of the module. |
+
+### ModuleState
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.ModuleState.add` | `ModuleState.add(name : String, value : Variable) : void` | Adds a value that the optimizer trains. |
+| `kesnet.ModuleState.add` | `ModuleState.add[T : Network](name : String, layer : T) : void` | Adds the weights of a layer, as `name.weight`. |
+| `kesnet.ModuleState.add` | `ModuleState.add[T : Network](name : String, layers : List[T]) : void` | Adds a list of layers, as `name.0.weight`. |
+| `kesnet.ModuleState.addBoxes` | `ModuleState.addBoxes(name : String, layers : List[Box[dyn Network]]) : void` | The same for layers of different classes. |
+| `kesnet.ModuleState.addBuffer` | `ModuleState.addBuffer(name : String, value : Variable) : void` | Adds a value that the optimizer leaves alone. |
+
+### StateEntry
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.StateEntry` | `StateEntry(name : String, values : List[Variable], trained : Bool)` | `values` holds one Variable, or several that a file stores as one. |
 
 ### Loss
 
@@ -237,6 +263,10 @@ optimizer.step()
 | `kesnet.binaryCrossEntropy` | `std.kesnet.binaryCrossEntropy(logits : Variable, target : Variable) : Variable` | Binary cross-entropy from logits. |
 | `kesnet.cat` | `std.kesnet.cat(values : List[Variable], axis : Int) : Variable` | Joins variables along an axis. |
 | `kesnet.stack` | `std.kesnet.stack(values : List[Variable], axis : Int) : Variable` | Stacks values along a new axis. |
+| `kesnet.loadSafetensors` | `std.kesnet.loadSafetensors(model : Module, path : String, rename : (String) -> String, strict : Bool) : void or Error with Effects` | Fills a model with the weights of a file. |
+| `kesnet.saveSafetensors` | `std.kesnet.saveSafetensors(model : Module, path : String, rename : (String) -> String) : void or Error with Effects` | Writes the weights of a model. |
+| `kesnet.readSafetensors` | `std.kesnet.readSafetensors(path : String) : Map[String, Variable] or Error with Effects` | Every value in a file, by name. |
+| `kesnet.writeSafetensors` | `std.kesnet.writeSafetensors(path : String, values : Map[String, Variable]) : void or Error with Effects` | Writes values by name. |
 | `kesnet.saveParameters` | `std.kesnet.saveParameters(module : Module, path : String) : void with Effects` | Saves the module parameters to a path. |
 | `kesnet.loadParameters` | `std.kesnet.loadParameters(module : Module, path : String) : void with Effects` | Loads saved parameters into a module. |
 | `kesnet.accuracy` | `std.kesnet.accuracy(logits : Variable, targets : Variable) : double` | The fraction of predictions that equal the labels. |
@@ -253,6 +283,36 @@ optimizer.step()
 | Member | Signature | What it does |
 |---|---|---|
 | `kesnet.Conv2d.forward` | `Conv2d.forward(x : Variable) : Variable` | The forward pass of the module. |
+
+### Conv1d
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.Conv1d.forward` | `Conv1d.forward(x : Variable) : Variable` | The forward pass of the module. |
+
+### ConvTranspose1d
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.ConvTranspose1d.forward` | `ConvTranspose1d.forward(x : Variable) : Variable` | The forward pass of the module. |
+
+### ConvTranspose2d
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.ConvTranspose2d.forward` | `ConvTranspose2d.forward(x : Variable) : Variable` | The forward pass of the module. |
+
+### Upsample
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.Upsample.forward` | `Upsample.forward(x : Variable) : Variable` | The forward pass of the module. |
+
+### ZeroPad2d
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.ZeroPad2d.forward` | `ZeroPad2d.forward(x : Variable) : Variable` | The forward pass of the module. |
 
 ### MaxPool2d
 
@@ -296,6 +356,12 @@ optimizer.step()
 |---|---|---|
 | `kesnet.GroupNorm.forward` | `GroupNorm.forward(x : Variable) : Variable` | The forward pass of the module. |
 
+### RMSNorm
+
+| Member | Signature | What it does |
+|---|---|---|
+| `kesnet.RMSNorm.forward` | `RMSNorm.forward(x : Variable) : Variable` | The forward pass of the module. |
+
 ### Embedding
 
 | Member | Signature | What it does |
@@ -326,9 +392,9 @@ optimizer.step()
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.LSTMCell.step` | `LSTMCell.step(x : Variable, hidden : Variable, cell : Variable) : (Variable, Variable)` | A step plot. |
-| `kesnet.LSTMCell.stepProjected` | `LSTMCell.stepProjected(projected : Variable, hidden : Variable, cell : Variable) : (Variable, Variable)` | A step plot drawn in projection. |
-| `kesnet.LSTMCell.zeros` | `LSTMCell.zeros(batch : Int) : (Variable, Variable)` | A tensor of zeros. |
+| `kesnet.LSTMCell.step` | `LSTMCell.step(x : Variable, hidden : Variable, cell : Variable) : (Variable, Variable)` | One step of the sequence. |
+| `kesnet.LSTMCell.stepProjected` | `LSTMCell.stepProjected(projected : Variable, hidden : Variable, cell : Variable) : (Variable, Variable)` | One step, for an input that already went through the input gates. |
+| `kesnet.LSTMCell.zeros` | `LSTMCell.zeros(batch : Int) : (Variable, Variable)` | The state before the first step. |
 
 ### LSTM
 
@@ -340,8 +406,8 @@ optimizer.step()
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.GRUCell.step` | `GRUCell.step(x : Variable, hidden : Variable) : Variable` | A step plot. |
-| `kesnet.GRUCell.zeros` | `GRUCell.zeros(batch : Int) : Variable` | A tensor of zeros. |
+| `kesnet.GRUCell.step` | `GRUCell.step(x : Variable, hidden : Variable) : Variable` | One step of the sequence. |
+| `kesnet.GRUCell.zeros` | `GRUCell.zeros(batch : Int) : Variable` | The state before the first step. |
 
 ### GRU
 
@@ -353,8 +419,8 @@ optimizer.step()
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesnet.RNNCell.step` | `RNNCell.step(x : Variable, hidden : Variable) : Variable` | A step plot. |
-| `kesnet.RNNCell.zeros` | `RNNCell.zeros(batch : Int) : Variable` | A tensor of zeros. |
+| `kesnet.RNNCell.step` | `RNNCell.step(x : Variable, hidden : Variable) : Variable` | One step of the sequence. |
+| `kesnet.RNNCell.zeros` | `RNNCell.zeros(batch : Int) : Variable` | The state before the first step. |
 
 ### RNN
 

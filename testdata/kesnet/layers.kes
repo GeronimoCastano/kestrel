@@ -1,0 +1,146 @@
+// Every layer against PyTorch, which wrote layers.safetensors. tests/kesnet_layers.rs runs this program.
+import std.kesnet.{
+    AdaptiveAvgPool2d,
+    BatchNorm1d,
+    BatchNorm2d,
+    Conv1d,
+    Conv2d,
+    ConvTranspose1d,
+    ConvTranspose2d,
+    ELU,
+    GELU,
+    GRU,
+    GroupNorm,
+    LSTM,
+    LayerNorm,
+    LeakyReLU,
+    Linear,
+    LogSoftmax,
+    MaxPool2d,
+    Module,
+    RMSNorm,
+    RNN,
+    SiLU,
+    Sigmoid,
+    Softmax,
+    StateEntry,
+    Tanh,
+    TransformerEncoderLayer,
+    Upsample,
+    ZeroPad2d,
+    loadSafetensors,
+    readSafetensors,
+}
+
+let folder := "FOLDER/"
+let file := folder + "layers.safetensors"
+let all := readSafetensors(file)?
+
+function value(name : String) : Variable = all.get(name) ?? Variable.empty()
+
+function gap(a : Variable, b : Variable) : double = (a - b).abs().max().item()
+
+/// The largest difference between a weight, which can have several parts, and the one in the file.
+function gap(parts : List[Variable], name : String, read : (Variable) -> Variable) : double {
+    let mut start := 0
+    let mut worst := 0.0
+    for (part in parts) {
+        let next := start + part.shape()[0]
+        worst = worst.max(gap(read(part), value(name).slice(0, start, next)))
+        start = next
+    }
+    worst
+}
+
+function check(
+    name : String,
+    model : Module,
+    device : String,
+    forward : (Variable) -> Variable,
+) : void or Error with Effects {
+    model.to("float32")
+    model.to(device)
+    loadSafetensors(model, file, rename = key => f"{name}.weights.{key}", strict = false)?
+    let x := value(name + ".in").detach().to(device).requiresGrad_(true)
+    let y := forward(x)
+    (y * value(name + ".scale")).sum().backward()
+    let mut worst := gap(y, value(name + ".out")).max(gap(x.gradVariable(), value(name + ".slope")))
+    for (entry in model.namedState()) {
+        worst =
+            worst.max(
+                if entry.trained then gap(
+                    entry.values,
+                    f"{name}.slopes.{entry.name}",
+                    v => v.gradVariable(),
+                )
+                    else gap(entry.values, f"{name}.after.{entry.name}", v => v),
+            )
+    }
+    if y.dtype() != "float32" || y.device() != device || !(worst < 0.00005) {
+        print(f"{name} on {device}: {y.dtype()}, {y.device()}, {worst:.2e}")
+    }
+}
+
+function checkAll(device : String) : void or Error with Effects {
+    let linear := Linear(5, 3)
+    check("linear", linear, device, x => linear.forward(x))?
+    let conv2d := Conv2d(4, 6, 3, 2, 1, 1, 2)
+    check("conv2d", conv2d, device, x => conv2d.forward(x))?
+    let dilated := Conv2d(3, 5, 3, 1, 2, 2)
+    check("dilated", dilated, device, x => dilated.forward(x))?
+    let conv1d := Conv1d(4, 6, 3, 2, 1)
+    check("conv1d", conv1d, device, x => conv1d.forward(x))?
+    let up1d := ConvTranspose1d(4, 6, 4, 2, 1)
+    check("up1d", up1d, device, x => up1d.forward(x))?
+    let up2d := ConvTranspose2d(4, 6, 3, 2, 1, 1, 2)
+    check("up2d", up2d, device, x => up2d.forward(x))?
+    let batch := BatchNorm2d(3)
+    check("batch", batch, device, x => batch.forward(x))?
+    let batch1 := BatchNorm1d(3)
+    check("batch1", batch1, device, x => batch1.forward(x))?
+    let layer := LayerNorm(6)
+    check("layer", layer, device, x => layer.forward(x))?
+    let group := GroupNorm(2, 6)
+    check("group", group, device, x => group.forward(x))?
+    let nearest := Upsample()
+    check("nearest", nearest, device, x => nearest.forward(x))?
+    let bilinear := Upsample(3, "bilinear")
+    check("bilinear", bilinear, device, x => bilinear.forward(x))?
+    let rms := RMSNorm(6)
+    check("rms", rms, device, x => rms.forward(x))?
+    let pad := ZeroPad2d(0, 1, 2, 1)
+    check("pad", pad, device, x => pad.forward(x))?
+    let lstm := LSTM(3, 4, layers = 2, bidirectional = true)
+    check("lstm", lstm, device, x => lstm.forward(x))?
+    let gru := GRU(3, 4, layers = 2, bidirectional = true)
+    check("gru", gru, device, x => gru.forward(x))?
+    let rnn := RNN(3, 4)
+    check("rnn", rnn, device, x => rnn.forward(x))?
+    let encoder := TransformerEncoderLayer(8, 2, 32, 0.0)
+    check("encoder", encoder, device, x => encoder.forward(x))?
+    let gelu := GELU()
+    check("gelu", gelu, device, x => gelu.forward(x))?
+    let silu := SiLU()
+    check("silu", silu, device, x => silu.forward(x))?
+    let elu := ELU()
+    check("elu", elu, device, x => elu.forward(x))?
+    let softmax := Softmax(1)
+    check("softmax", softmax, device, x => softmax.forward(x))?
+    let logsoftmax := LogSoftmax(0)
+    check("logsoftmax", logsoftmax, device, x => logsoftmax.forward(x))?
+    let sigmoid := Sigmoid()
+    check("sigmoid", sigmoid, device, x => sigmoid.forward(x))?
+    let tanh := Tanh()
+    check("tanh", tanh, device, x => tanh.forward(x))?
+    let leaky := LeakyReLU()
+    check("leaky", leaky, device, x => leaky.forward(x))?
+    let maxpool := MaxPool2d(3, 2, 1)
+    check("maxpool", maxpool, device, x => maxpool.forward(x))?
+    let adaptive := AdaptiveAvgPool2d(3, 2)
+    check("adaptive", adaptive, device, x => adaptive.forward(x))?
+}
+
+checkAll("cpu")?
+// The machines of a test service may have no usable GPU.
+if Variable.hasDevice("mps") { checkAll("mps")? }
+print("done")

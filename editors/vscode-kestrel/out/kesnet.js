@@ -3,13 +3,178 @@
 // Generated from src/kesnet.kes by tools/export_kesnet_metadata.js.
 const entries = [
   {
+    "name": "StateEntry",
+    "module": "std.kesnet",
+    "gated": true,
+    "type": true,
+    "signature": "StateEntry",
+    "parameters": [],
+    "documentation": "One named value of a model, under the name that PyTorch gives it. `trained` is false for a value that `forward` updates itself, such as the running mean of a batch norm. `values` holds one Variable, or several that a file stores as one, stacked along the first axis."
+  },
+  {
+    "name": "StateEntry",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "StateEntry(name : String, values : List[Variable], trained : Bool) : StateEntry",
+    "parameters": [
+      "name : String",
+      "values : List[Variable]",
+      "trained : Bool"
+    ],
+    "documentation": "One named value of a model, under the name that PyTorch gives it. `trained` is false for a value that `forward` updates itself, such as the running mean of a batch norm. `values` holds one Variable, or several that a file stores as one, stacked along the first axis."
+  },
+  {
+    "name": "name",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "StateEntry",
+    "field": true,
+    "signature": "StateEntry.name : String",
+    "parameters": [],
+    "documentation": "Field name of StateEntry."
+  },
+  {
+    "name": "values",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "StateEntry",
+    "field": true,
+    "signature": "StateEntry.values : List[Variable]",
+    "parameters": [],
+    "documentation": "Field values of StateEntry."
+  },
+  {
+    "name": "trained",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "StateEntry",
+    "field": true,
+    "signature": "StateEntry.trained : Bool",
+    "parameters": [],
+    "documentation": "Field trained of StateEntry."
+  },
+  {
+    "name": "ModuleState",
+    "module": "std.kesnet",
+    "gated": true,
+    "type": true,
+    "signature": "ModuleState",
+    "parameters": [],
+    "documentation": "The weights of a layer and their names. A constructor adds them once every field has a value: this.state.add(\"conv1\", this.conv1) // a layer this.state.add(\"blocks\", this.blocks) // a list of layers: blocks.0, blocks.1, ... this.state.add(\"scale\", this.scale) // a Variable that the optimizer trains this.state.addBuffer(\"mean\", this.mean) // a Variable that it leaves alone"
+  },
+  {
+    "name": "entries",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ModuleState",
+    "field": true,
+    "signature": "ModuleState.entries : List[StateEntry]",
+    "parameters": [],
+    "documentation": "Field entries of ModuleState."
+  },
+  {
+    "name": "parameters",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ModuleState",
+    "field": true,
+    "signature": "ModuleState.parameters : List[Variable]",
+    "parameters": [],
+    "documentation": "Field parameters of ModuleState."
+  },
+  {
+    "name": "ModuleState",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "ModuleState() : ModuleState",
+    "parameters": [],
+    "documentation": "The weights of a layer and their names. A constructor adds them once every field has a value: this.state.add(\"conv1\", this.conv1) // a layer this.state.add(\"blocks\", this.blocks) // a list of layers: blocks.0, blocks.1, ... this.state.add(\"scale\", this.scale) // a Variable that the optimizer trains this.state.addBuffer(\"mean\", this.mean) // a Variable that it leaves alone"
+  },
+  {
+    "name": "add",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "ModuleState",
+    "signature": "ModuleState.add(name : String, value : Variable) : void",
+    "parameters": [
+      "name : String",
+      "value : Variable"
+    ],
+    "documentation": "Adds a trained value. An empty Variable, such as the bias of a layer without one, is left out."
+  },
+  {
+    "name": "addBuffer",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "ModuleState",
+    "signature": "ModuleState.addBuffer(name : String, value : Variable) : void",
+    "parameters": [
+      "name : String",
+      "value : Variable"
+    ],
+    "documentation": "Member of ModuleState."
+  },
+  {
+    "name": "add",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "ModuleState",
+    "signature": "ModuleState.add(name : String, layer : T) : void",
+    "parameters": [
+      "name : String",
+      "layer : T"
+    ],
+    "documentation": "Adds the weights of a layer, as `name.weight` and so on. An empty name adds no prefix."
+  },
+  {
+    "name": "add",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "ModuleState",
+    "signature": "ModuleState.add(name : String, layers : List[T]) : void",
+    "parameters": [
+      "name : String",
+      "layers : List[T]"
+    ],
+    "documentation": "Adds the layers of a list, as `name.0`, `name.1` and so on."
+  },
+  {
+    "name": "addBoxes",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "ModuleState",
+    "signature": "ModuleState.addBoxes(name : String, layers : List[Box[dyn Network]]) : void",
+    "parameters": [
+      "name : String",
+      "layers : List[Box[dyn Network]]"
+    ],
+    "documentation": "`add` for a list whose layers have different classes, each in a box."
+  },
+  {
     "name": "Module",
     "module": "std.kesnet",
     "gated": true,
     "type": true,
     "signature": "Module",
     "parameters": [],
-    "documentation": "The base class for models and layers. Parameters are registered explicitly (Kestrel has no field reflection): call `addParameter` in the constructor."
+    "documentation": "The base class for models and layers. A subclass calls `super()`, sets its fields and adds its layers and values to `state` by name."
+  },
+  {
+    "name": "state",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "Module",
+    "field": true,
+    "signature": "Module.state : ModuleState",
+    "parameters": [],
+    "documentation": "Field state of Module."
   },
   {
     "name": "registered",
@@ -38,7 +203,7 @@ const entries = [
     "named": true,
     "signature": "Module() : Module",
     "parameters": [],
-    "documentation": "The base class for models and layers. Parameters are registered explicitly (Kestrel has no field reflection): call `addParameter` in the constructor."
+    "documentation": "The base class for models and layers. A subclass calls `super()`, sets its fields and adds its layers and values to `state` by name."
   },
   {
     "name": "addParameter",
@@ -50,7 +215,7 @@ const entries = [
     "parameters": [
       "parameter : Variable"
     ],
-    "documentation": "Registers one trainable value. Registering the same Variable twice is harmless for gradients but makes an optimizer visit it twice; register each parameter once."
+    "documentation": "Registers one trainable value without a name. Registering the same Variable twice is harmless for gradients but makes an optimizer visit it twice; register each parameter once."
   },
   {
     "name": "parameters",
@@ -61,6 +226,28 @@ const entries = [
     "signature": "Module.parameters() : List[Variable]",
     "parameters": [],
     "documentation": "Member of Module."
+  },
+  {
+    "name": "namedState",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "Module",
+    "signature": "Module.namedState() : List[StateEntry]",
+    "parameters": [],
+    "documentation": "Member of Module."
+  },
+  {
+    "name": "to",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "Module",
+    "signature": "Module.to(target : String) : void",
+    "parameters": [
+      "target : String"
+    ],
+    "documentation": "Converts every value of the model in place: to a type such as `\"float32\"`, or to a device."
   },
   {
     "name": "parameterCount",
@@ -122,7 +309,7 @@ const entries = [
     "receiver": "Module",
     "signature": "Module.summary() : String",
     "parameters": [],
-    "documentation": "Names and shapes, one line per registered parameter. It is intentionally simple: Kestrel has no reflection over subclass fields."
+    "documentation": "The name, shape and type of every value, one line each."
   },
   {
     "name": "Identity",
@@ -1195,6 +1382,453 @@ const entries = [
     "documentation": "Member of Conv2d."
   },
   {
+    "name": "Conv1d",
+    "module": "std.kesnet",
+    "gated": true,
+    "type": true,
+    "signature": "Conv1d",
+    "parameters": [],
+    "documentation": "A convolution over `(batch, channels, steps)`."
+  },
+  {
+    "name": "weight",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "Conv1d",
+    "field": true,
+    "signature": "Conv1d.weight : Variable",
+    "parameters": [],
+    "documentation": "Field weight of Conv1d."
+  },
+  {
+    "name": "biasValue",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "Conv1d",
+    "field": true,
+    "signature": "Conv1d.biasValue : Variable",
+    "parameters": [],
+    "documentation": "Field biasValue of Conv1d."
+  },
+  {
+    "name": "stride",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "Conv1d",
+    "field": true,
+    "signature": "Conv1d.stride : Int",
+    "parameters": [],
+    "documentation": "Field stride of Conv1d."
+  },
+  {
+    "name": "padding",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "Conv1d",
+    "field": true,
+    "signature": "Conv1d.padding : Int",
+    "parameters": [],
+    "documentation": "Field padding of Conv1d."
+  },
+  {
+    "name": "dilation",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "Conv1d",
+    "field": true,
+    "signature": "Conv1d.dilation : Int",
+    "parameters": [],
+    "documentation": "Field dilation of Conv1d."
+  },
+  {
+    "name": "groups",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "Conv1d",
+    "field": true,
+    "signature": "Conv1d.groups : Int",
+    "parameters": [],
+    "documentation": "Field groups of Conv1d."
+  },
+  {
+    "name": "Conv1d",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "Conv1d(inChannels : Int, outChannels : Int, kernelSize : Int, stride : Int = 1, padding : Int = 0, dilation : Int = 1, groups : Int = 1, bias : Bool = true) : Conv1d",
+    "parameters": [
+      "inChannels : Int",
+      "outChannels : Int",
+      "kernelSize : Int",
+      "stride : Int = 1",
+      "padding : Int = 0",
+      "dilation : Int = 1",
+      "groups : Int = 1",
+      "bias : Bool = true"
+    ],
+    "documentation": "A convolution over `(batch, channels, steps)`."
+  },
+  {
+    "name": "forward",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "Conv1d",
+    "signature": "Conv1d.forward(x : Variable) : Variable",
+    "parameters": [
+      "x : Variable"
+    ],
+    "documentation": "Member of Conv1d."
+  },
+  {
+    "name": "ConvTranspose1d",
+    "module": "std.kesnet",
+    "gated": true,
+    "type": true,
+    "signature": "ConvTranspose1d",
+    "parameters": [],
+    "documentation": "The reverse of the sizes of a `Conv1d`: a stride of 2 doubles the steps."
+  },
+  {
+    "name": "weight",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose1d",
+    "field": true,
+    "signature": "ConvTranspose1d.weight : Variable",
+    "parameters": [],
+    "documentation": "Field weight of ConvTranspose1d."
+  },
+  {
+    "name": "biasValue",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose1d",
+    "field": true,
+    "signature": "ConvTranspose1d.biasValue : Variable",
+    "parameters": [],
+    "documentation": "Field biasValue of ConvTranspose1d."
+  },
+  {
+    "name": "stride",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose1d",
+    "field": true,
+    "signature": "ConvTranspose1d.stride : Int",
+    "parameters": [],
+    "documentation": "Field stride of ConvTranspose1d."
+  },
+  {
+    "name": "padding",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose1d",
+    "field": true,
+    "signature": "ConvTranspose1d.padding : Int",
+    "parameters": [],
+    "documentation": "Field padding of ConvTranspose1d."
+  },
+  {
+    "name": "outputPadding",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose1d",
+    "field": true,
+    "signature": "ConvTranspose1d.outputPadding : Int",
+    "parameters": [],
+    "documentation": "Field outputPadding of ConvTranspose1d."
+  },
+  {
+    "name": "dilation",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose1d",
+    "field": true,
+    "signature": "ConvTranspose1d.dilation : Int",
+    "parameters": [],
+    "documentation": "Field dilation of ConvTranspose1d."
+  },
+  {
+    "name": "groups",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose1d",
+    "field": true,
+    "signature": "ConvTranspose1d.groups : Int",
+    "parameters": [],
+    "documentation": "Field groups of ConvTranspose1d."
+  },
+  {
+    "name": "ConvTranspose1d",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "ConvTranspose1d(inChannels : Int, outChannels : Int, kernelSize : Int, stride : Int = 1, padding : Int = 0, outputPadding : Int = 0, groups : Int = 1, bias : Bool = true, dilation : Int = 1) : ConvTranspose1d",
+    "parameters": [
+      "inChannels : Int",
+      "outChannels : Int",
+      "kernelSize : Int",
+      "stride : Int = 1",
+      "padding : Int = 0",
+      "outputPadding : Int = 0",
+      "groups : Int = 1",
+      "bias : Bool = true",
+      "dilation : Int = 1"
+    ],
+    "documentation": "The reverse of the sizes of a `Conv1d`: a stride of 2 doubles the steps."
+  },
+  {
+    "name": "forward",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "ConvTranspose1d",
+    "signature": "ConvTranspose1d.forward(x : Variable) : Variable",
+    "parameters": [
+      "x : Variable"
+    ],
+    "documentation": "Member of ConvTranspose1d."
+  },
+  {
+    "name": "ConvTranspose2d",
+    "module": "std.kesnet",
+    "gated": true,
+    "type": true,
+    "signature": "ConvTranspose2d",
+    "parameters": [],
+    "documentation": "The reverse of the sizes of a `Conv2d`: a stride of 2 doubles the height and the width."
+  },
+  {
+    "name": "weight",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose2d",
+    "field": true,
+    "signature": "ConvTranspose2d.weight : Variable",
+    "parameters": [],
+    "documentation": "Field weight of ConvTranspose2d."
+  },
+  {
+    "name": "biasValue",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose2d",
+    "field": true,
+    "signature": "ConvTranspose2d.biasValue : Variable",
+    "parameters": [],
+    "documentation": "Field biasValue of ConvTranspose2d."
+  },
+  {
+    "name": "stride",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose2d",
+    "field": true,
+    "signature": "ConvTranspose2d.stride : Int",
+    "parameters": [],
+    "documentation": "Field stride of ConvTranspose2d."
+  },
+  {
+    "name": "padding",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose2d",
+    "field": true,
+    "signature": "ConvTranspose2d.padding : Int",
+    "parameters": [],
+    "documentation": "Field padding of ConvTranspose2d."
+  },
+  {
+    "name": "outputPadding",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose2d",
+    "field": true,
+    "signature": "ConvTranspose2d.outputPadding : Int",
+    "parameters": [],
+    "documentation": "Field outputPadding of ConvTranspose2d."
+  },
+  {
+    "name": "dilation",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose2d",
+    "field": true,
+    "signature": "ConvTranspose2d.dilation : Int",
+    "parameters": [],
+    "documentation": "Field dilation of ConvTranspose2d."
+  },
+  {
+    "name": "groups",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ConvTranspose2d",
+    "field": true,
+    "signature": "ConvTranspose2d.groups : Int",
+    "parameters": [],
+    "documentation": "Field groups of ConvTranspose2d."
+  },
+  {
+    "name": "ConvTranspose2d",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "ConvTranspose2d(inChannels : Int, outChannels : Int, kernelSize : Int, stride : Int = 1, padding : Int = 0, outputPadding : Int = 0, groups : Int = 1, bias : Bool = true, dilation : Int = 1) : ConvTranspose2d",
+    "parameters": [
+      "inChannels : Int",
+      "outChannels : Int",
+      "kernelSize : Int",
+      "stride : Int = 1",
+      "padding : Int = 0",
+      "outputPadding : Int = 0",
+      "groups : Int = 1",
+      "bias : Bool = true",
+      "dilation : Int = 1"
+    ],
+    "documentation": "The reverse of the sizes of a `Conv2d`: a stride of 2 doubles the height and the width."
+  },
+  {
+    "name": "forward",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "ConvTranspose2d",
+    "signature": "ConvTranspose2d.forward(x : Variable) : Variable",
+    "parameters": [
+      "x : Variable"
+    ],
+    "documentation": "Member of ConvTranspose2d."
+  },
+  {
+    "name": "Upsample",
+    "module": "std.kesnet",
+    "gated": true,
+    "type": true,
+    "signature": "Upsample",
+    "parameters": [],
+    "documentation": "Makes an image `scale` times as large. `mode` is `\"nearest\"` or `\"bilinear\"`."
+  },
+  {
+    "name": "scale",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "Upsample",
+    "field": true,
+    "signature": "Upsample.scale : Int",
+    "parameters": [],
+    "documentation": "Field scale of Upsample."
+  },
+  {
+    "name": "mode",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "Upsample",
+    "field": true,
+    "signature": "Upsample.mode : String",
+    "parameters": [],
+    "documentation": "Field mode of Upsample."
+  },
+  {
+    "name": "Upsample",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "Upsample(scale : Int = 2, mode : String = \"nearest\") : Upsample",
+    "parameters": [
+      "scale : Int = 2",
+      "mode : String = \"nearest\""
+    ],
+    "documentation": "Makes an image `scale` times as large. `mode` is `\"nearest\"` or `\"bilinear\"`."
+  },
+  {
+    "name": "forward",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "Upsample",
+    "signature": "Upsample.forward(x : Variable) : Variable",
+    "parameters": [
+      "x : Variable"
+    ],
+    "documentation": "Member of Upsample."
+  },
+  {
+    "name": "ZeroPad2d",
+    "module": "std.kesnet",
+    "gated": true,
+    "type": true,
+    "signature": "ZeroPad2d",
+    "parameters": [],
+    "documentation": "Adds rows and columns of zeros around an image, each side with its own size."
+  },
+  {
+    "name": "left",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ZeroPad2d",
+    "field": true,
+    "signature": "ZeroPad2d.left : Int",
+    "parameters": [],
+    "documentation": "Field left of ZeroPad2d."
+  },
+  {
+    "name": "right",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ZeroPad2d",
+    "field": true,
+    "signature": "ZeroPad2d.right : Int",
+    "parameters": [],
+    "documentation": "Field right of ZeroPad2d."
+  },
+  {
+    "name": "top",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ZeroPad2d",
+    "field": true,
+    "signature": "ZeroPad2d.top : Int",
+    "parameters": [],
+    "documentation": "Field top of ZeroPad2d."
+  },
+  {
+    "name": "bottom",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "ZeroPad2d",
+    "field": true,
+    "signature": "ZeroPad2d.bottom : Int",
+    "parameters": [],
+    "documentation": "Field bottom of ZeroPad2d."
+  },
+  {
+    "name": "ZeroPad2d",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "ZeroPad2d(left : Int, right : Int, top : Int, bottom : Int) : ZeroPad2d",
+    "parameters": [
+      "left : Int",
+      "right : Int",
+      "top : Int",
+      "bottom : Int"
+    ],
+    "documentation": "Adds rows and columns of zeros around an image, each side with its own size."
+  },
+  {
+    "name": "forward",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "ZeroPad2d",
+    "signature": "ZeroPad2d.forward(x : Variable) : Variable",
+    "parameters": [
+      "x : Variable"
+    ],
+    "documentation": "Member of ZeroPad2d."
+  },
+  {
     "name": "MaxPool2d",
     "module": "std.kesnet",
     "gated": true,
@@ -1487,7 +2121,7 @@ const entries = [
     "type": true,
     "signature": "BatchNorm1d",
     "parameters": [],
-    "documentation": "Imported BatchNorm1d from std.kesnet."
+    "documentation": "A batch norm over `(rows, channels)` or `(rows, channels, steps)`."
   },
   {
     "name": "inner",
@@ -1511,7 +2145,7 @@ const entries = [
       "momentum : double = 0.1",
       "affine : Bool = true"
     ],
-    "documentation": "Constructs a BatchNorm1d."
+    "documentation": "A batch norm over `(rows, channels)` or `(rows, channels, steps)`."
   },
   {
     "name": "forward",
@@ -1693,6 +2327,59 @@ const entries = [
       "x : Variable"
     ],
     "documentation": "Member of GroupNorm."
+  },
+  {
+    "name": "RMSNorm",
+    "module": "std.kesnet",
+    "gated": true,
+    "type": true,
+    "signature": "RMSNorm",
+    "parameters": [],
+    "documentation": "Divides by the root mean square of the last axis, as the Llama models do."
+  },
+  {
+    "name": "weight",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "RMSNorm",
+    "field": true,
+    "signature": "RMSNorm.weight : Variable",
+    "parameters": [],
+    "documentation": "Field weight of RMSNorm."
+  },
+  {
+    "name": "epsilon",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "RMSNorm",
+    "field": true,
+    "signature": "RMSNorm.epsilon : double",
+    "parameters": [],
+    "documentation": "Field epsilon of RMSNorm."
+  },
+  {
+    "name": "RMSNorm",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "RMSNorm(normalizedSize : Int, epsilon : double = 0.00001) : RMSNorm",
+    "parameters": [
+      "normalizedSize : Int",
+      "epsilon : double = 0.00001"
+    ],
+    "documentation": "Divides by the root mean square of the last axis, as the Llama models do."
+  },
+  {
+    "name": "forward",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "RMSNorm",
+    "signature": "RMSNorm.forward(x : Variable) : Variable",
+    "parameters": [
+      "x : Variable"
+    ],
+    "documentation": "Member of RMSNorm."
   },
   {
     "name": "Embedding",
@@ -2170,6 +2857,18 @@ const entries = [
     "documentation": "Member of LSTMCell."
   },
   {
+    "name": "run",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "LSTMCell",
+    "signature": "LSTMCell.run(x : Variable) : Variable",
+    "parameters": [
+      "x : Variable"
+    ],
+    "documentation": "Every step of a `(steps, batch, features)` sequence, in one native operation: the input projection is a single product and the backward pass walks the recurrence once."
+  },
+  {
     "name": "zeros",
     "module": "std.kesnet",
     "gated": true,
@@ -2188,7 +2887,7 @@ const entries = [
     "type": true,
     "signature": "LSTM",
     "parameters": [],
-    "documentation": "Imported LSTM from std.kesnet."
+    "documentation": "LSTM layers over a `(steps, batch, features)` sequence. `layers` stacks several, each one over the output of the one before. With `bidirectional = true` every layer also reads the sequence backward, and the output holds both results side by side."
   },
   {
     "name": "cell",
@@ -2199,6 +2898,16 @@ const entries = [
     "signature": "LSTM.cell : LSTMCell",
     "parameters": [],
     "documentation": "Field cell of LSTM."
+  },
+  {
+    "name": "others",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "LSTM",
+    "field": true,
+    "signature": "LSTM.others : List[LSTMCell]",
+    "parameters": [],
+    "documentation": "Field others of LSTM."
   },
   {
     "name": "hiddenSize",
@@ -2221,17 +2930,39 @@ const entries = [
     "documentation": "Field inputSize of LSTM."
   },
   {
+    "name": "layers",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "LSTM",
+    "field": true,
+    "signature": "LSTM.layers : Int",
+    "parameters": [],
+    "documentation": "Field layers of LSTM."
+  },
+  {
+    "name": "bidirectional",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "LSTM",
+    "field": true,
+    "signature": "LSTM.bidirectional : Bool",
+    "parameters": [],
+    "documentation": "Field bidirectional of LSTM."
+  },
+  {
     "name": "LSTM",
     "module": "std.kesnet",
     "gated": true,
     "named": true,
-    "signature": "LSTM(inputSize : Int, hiddenSize : Int, bias : Bool = true) : LSTM",
+    "signature": "LSTM(inputSize : Int, hiddenSize : Int, bias : Bool = true, layers : Int = 1, bidirectional : Bool = false) : LSTM",
     "parameters": [
       "inputSize : Int",
       "hiddenSize : Int",
-      "bias : Bool = true"
+      "bias : Bool = true",
+      "layers : Int = 1",
+      "bidirectional : Bool = false"
     ],
-    "documentation": "Constructs a LSTM."
+    "documentation": "LSTM layers over a `(steps, batch, features)` sequence. `layers` stacks several, each one over the output of the one before. With `bidirectional = true` every layer also reads the sequence backward, and the output holds both results side by side."
   },
   {
     "name": "forward",
@@ -2351,6 +3082,18 @@ const entries = [
     "documentation": "Member of GRUCell."
   },
   {
+    "name": "run",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "GRUCell",
+    "signature": "GRUCell.run(x : Variable) : Variable",
+    "parameters": [
+      "x : Variable"
+    ],
+    "documentation": "Every step of a `(steps, batch, features)` sequence."
+  },
+  {
     "name": "zeros",
     "module": "std.kesnet",
     "gated": true,
@@ -2369,7 +3112,7 @@ const entries = [
     "type": true,
     "signature": "GRU",
     "parameters": [],
-    "documentation": "A one-layer GRU over a `(steps, batch, features)` sequence."
+    "documentation": "GRU layers over a `(steps, batch, features)` sequence. `layers` stacks several, each one over the output of the one before. With `bidirectional = true` every layer also reads the sequence backward, and the output holds both results side by side."
   },
   {
     "name": "cell",
@@ -2382,6 +3125,16 @@ const entries = [
     "documentation": "Field cell of GRU."
   },
   {
+    "name": "others",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "GRU",
+    "field": true,
+    "signature": "GRU.others : List[GRUCell]",
+    "parameters": [],
+    "documentation": "Field others of GRU."
+  },
+  {
     "name": "hiddenSize",
     "module": "std.kesnet",
     "gated": true,
@@ -2392,17 +3145,39 @@ const entries = [
     "documentation": "Field hiddenSize of GRU."
   },
   {
+    "name": "layers",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "GRU",
+    "field": true,
+    "signature": "GRU.layers : Int",
+    "parameters": [],
+    "documentation": "Field layers of GRU."
+  },
+  {
+    "name": "bidirectional",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "GRU",
+    "field": true,
+    "signature": "GRU.bidirectional : Bool",
+    "parameters": [],
+    "documentation": "Field bidirectional of GRU."
+  },
+  {
     "name": "GRU",
     "module": "std.kesnet",
     "gated": true,
     "named": true,
-    "signature": "GRU(inputSize : Int, hiddenSize : Int, bias : Bool = true) : GRU",
+    "signature": "GRU(inputSize : Int, hiddenSize : Int, bias : Bool = true, layers : Int = 1, bidirectional : Bool = false) : GRU",
     "parameters": [
       "inputSize : Int",
       "hiddenSize : Int",
-      "bias : Bool = true"
+      "bias : Bool = true",
+      "layers : Int = 1",
+      "bidirectional : Bool = false"
     ],
-    "documentation": "A one-layer GRU over a `(steps, batch, features)` sequence."
+    "documentation": "GRU layers over a `(steps, batch, features)` sequence. `layers` stacks several, each one over the output of the one before. With `bidirectional = true` every layer also reads the sequence backward, and the output holds both results side by side."
   },
   {
     "name": "forward",
@@ -2482,6 +3257,18 @@ const entries = [
     "documentation": "Member of RNNCell."
   },
   {
+    "name": "run",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "receiver": "RNNCell",
+    "signature": "RNNCell.run(x : Variable) : Variable",
+    "parameters": [
+      "x : Variable"
+    ],
+    "documentation": "Every step of a `(steps, batch, features)` sequence."
+  },
+  {
     "name": "zeros",
     "module": "std.kesnet",
     "gated": true,
@@ -2500,7 +3287,7 @@ const entries = [
     "type": true,
     "signature": "RNN",
     "parameters": [],
-    "documentation": "A one-layer tanh RNN over a `(steps, batch, features)` sequence."
+    "documentation": "Tanh RNN layers over a `(steps, batch, features)` sequence. `layers` stacks several, each one over the output of the one before. With `bidirectional = true` every layer also reads the sequence backward, and the output holds both results side by side."
   },
   {
     "name": "cell",
@@ -2513,6 +3300,16 @@ const entries = [
     "documentation": "Field cell of RNN."
   },
   {
+    "name": "others",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "RNN",
+    "field": true,
+    "signature": "RNN.others : List[RNNCell]",
+    "parameters": [],
+    "documentation": "Field others of RNN."
+  },
+  {
     "name": "hiddenSize",
     "module": "std.kesnet",
     "gated": true,
@@ -2523,17 +3320,39 @@ const entries = [
     "documentation": "Field hiddenSize of RNN."
   },
   {
+    "name": "layers",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "RNN",
+    "field": true,
+    "signature": "RNN.layers : Int",
+    "parameters": [],
+    "documentation": "Field layers of RNN."
+  },
+  {
+    "name": "bidirectional",
+    "module": "std.kesnet",
+    "gated": true,
+    "receiver": "RNN",
+    "field": true,
+    "signature": "RNN.bidirectional : Bool",
+    "parameters": [],
+    "documentation": "Field bidirectional of RNN."
+  },
+  {
     "name": "RNN",
     "module": "std.kesnet",
     "gated": true,
     "named": true,
-    "signature": "RNN(inputSize : Int, hiddenSize : Int, bias : Bool = true) : RNN",
+    "signature": "RNN(inputSize : Int, hiddenSize : Int, bias : Bool = true, layers : Int = 1, bidirectional : Bool = false) : RNN",
     "parameters": [
       "inputSize : Int",
       "hiddenSize : Int",
-      "bias : Bool = true"
+      "bias : Bool = true",
+      "layers : Int = 1",
+      "bidirectional : Bool = false"
     ],
-    "documentation": "A one-layer tanh RNN over a `(steps, batch, features)` sequence."
+    "documentation": "Tanh RNN layers over a `(steps, batch, features)` sequence. `layers` stacks several, each one over the output of the one before. With `bidirectional = true` every layer also reads the sequence backward, and the output holds both results side by side."
   },
   {
     "name": "forward",
@@ -2570,6 +3389,56 @@ const entries = [
       "axis : Int"
     ],
     "documentation": "Stacks a nonempty list of equal-shaped Variables along a new axis."
+  },
+  {
+    "name": "readSafetensors",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "readSafetensors(path : String) : Map[String, Variable] or Error with Effects",
+    "parameters": [
+      "path : String"
+    ],
+    "documentation": "Every value of a safetensors file, by name. PyTorch and Hugging Face write these files."
+  },
+  {
+    "name": "writeSafetensors",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "writeSafetensors(path : String, values : Map[String, Variable]) : void or Error with Effects",
+    "parameters": [
+      "path : String",
+      "values : Map[String, Variable]"
+    ],
+    "documentation": "Writes values as a safetensors file, each in its own type."
+  },
+  {
+    "name": "saveSafetensors",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "saveSafetensors(model : Module, path : String, rename : (String) -> String = name => name) : void or Error with Effects",
+    "parameters": [
+      "model : Module",
+      "path : String",
+      "rename : (String) -> String = name => name"
+    ],
+    "documentation": "Writes the weights of a model as one safetensors file, which `safetensors.torch.load_file` in Python opens. `rename` gives the name in the file for a name in the model."
+  },
+  {
+    "name": "loadSafetensors",
+    "module": "std.kesnet",
+    "gated": true,
+    "named": true,
+    "signature": "loadSafetensors(model : Module, path : String, rename : (String) -> String = name => name, strict : Bool = true) : void or Error with Effects",
+    "parameters": [
+      "model : Module",
+      "path : String",
+      "rename : (String) -> String = name => name",
+      "strict : Bool = true"
+    ],
+    "documentation": "Fills a model with the weights of a safetensors file. The names and shapes must match; the numbers convert to the type of the model. `rename` gives the name in the file for a name in the model. With `strict = false` the model keeps the values that the file does not have, and ignores the others in the file."
   },
   {
     "name": "saveParameters",
@@ -2756,11 +3625,23 @@ const entries = [
 ];
 
 const names = [
+  "StateEntry",
+  "name",
+  "values",
+  "trained",
+  "ModuleState",
+  "entries",
+  "parameters",
+  "add",
+  "addBuffer",
+  "addBoxes",
   "Module",
+  "state",
   "registered",
   "trainingMode",
   "addParameter",
-  "parameters",
+  "namedState",
+  "to",
   "parameterCount",
   "train",
   "eval",
@@ -2820,6 +3701,18 @@ const names = [
   "padding",
   "dilation",
   "groups",
+  "Conv1d",
+  "ConvTranspose1d",
+  "outputPadding",
+  "ConvTranspose2d",
+  "Upsample",
+  "scale",
+  "mode",
+  "ZeroPad2d",
+  "left",
+  "right",
+  "top",
+  "bottom",
   "MaxPool2d",
   "AvgPool2d",
   "AdaptiveAvgPool2d",
@@ -2837,6 +3730,7 @@ const names = [
   "GroupNorm",
   "numGroups",
   "numChannels",
+  "RMSNorm",
   "Embedding",
   "numEmbeddings",
   "embeddingDim",
@@ -2868,10 +3762,13 @@ const names = [
   "hiddenSize",
   "step",
   "stepProjected",
+  "run",
   "zeros",
   "LSTM",
   "cell",
+  "others",
   "inputSize",
+  "bidirectional",
   "GRUCell",
   "inputReset",
   "inputUpdate",
@@ -2886,6 +3783,10 @@ const names = [
   "RNN",
   "cat",
   "stack",
+  "readSafetensors",
+  "writeSafetensors",
+  "saveSafetensors",
+  "loadSafetensors",
   "saveParameters",
   "loadParameters",
   "accuracy",
@@ -2902,6 +3803,8 @@ const names = [
   "hidden"
 ];
 const types = [
+  "StateEntry",
+  "ModuleState",
   "Module",
   "Identity",
   "Linear",
@@ -2924,6 +3827,11 @@ const types = [
   "NLLLoss",
   "BCEWithLogitsLoss",
   "Conv2d",
+  "Conv1d",
+  "ConvTranspose1d",
+  "ConvTranspose2d",
+  "Upsample",
+  "ZeroPad2d",
   "MaxPool2d",
   "AvgPool2d",
   "AdaptiveAvgPool2d",
@@ -2931,6 +3839,7 @@ const types = [
   "BatchNorm1d",
   "LayerNorm",
   "GroupNorm",
+  "RMSNorm",
   "Embedding",
   "MultiheadAttention",
   "TransformerEncoderLayer",
@@ -2948,6 +3857,6 @@ for (const entry of entries) {
   if (entry.field) fieldTypes.set(`${entry.receiver}.${entry.name}`, entry.signature.slice(entry.signature.lastIndexOf(':') + 1).trim());
 }
 
-const parents = {"Identity":"Module","Linear":"Module","ReLU":"Module","LeakyReLU":"Module","ELU":"Module","GELU":"Module","SiLU":"Module","Sigmoid":"Module","Tanh":"Module","Softmax":"Module","LogSoftmax":"Module","Flatten":"Module","Dropout":"Module","Sequential":"Module","ModuleList":"Module","Conv2d":"Module","MaxPool2d":"Module","AvgPool2d":"Module","AdaptiveAvgPool2d":"Module","BatchNorm2d":"Module","BatchNorm1d":"Module","LayerNorm":"Module","GroupNorm":"Module","Embedding":"Module","MultiheadAttention":"Module","TransformerEncoderLayer":"Module","TransformerEncoder":"Module","LSTMCell":"Module","LSTM":"Module","GRUCell":"Module","GRU":"Module","RNNCell":"Module","RNN":"Module","MLP":"Module"};
+const parents = {"Identity":"Module","Linear":"Module","ReLU":"Module","LeakyReLU":"Module","ELU":"Module","GELU":"Module","SiLU":"Module","Sigmoid":"Module","Tanh":"Module","Softmax":"Module","LogSoftmax":"Module","Flatten":"Module","Dropout":"Module","Sequential":"Module","ModuleList":"Module","Conv2d":"Module","Conv1d":"Module","ConvTranspose1d":"Module","ConvTranspose2d":"Module","Upsample":"Module","ZeroPad2d":"Module","MaxPool2d":"Module","AvgPool2d":"Module","AdaptiveAvgPool2d":"Module","BatchNorm2d":"Module","BatchNorm1d":"Module","LayerNorm":"Module","GroupNorm":"Module","RMSNorm":"Module","Embedding":"Module","MultiheadAttention":"Module","TransformerEncoderLayer":"Module","TransformerEncoder":"Module","LSTMCell":"Module","LSTM":"Module","GRUCell":"Module","GRU":"Module","RNNCell":"Module","RNN":"Module","MLP":"Module"};
 
 module.exports = { types, names, entries, fieldTypes, parents };

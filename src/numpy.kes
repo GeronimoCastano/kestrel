@@ -156,6 +156,9 @@ function between(text : String, start : String, stop : String) : String {
 function parseArray(path : String, bytes : Bytes) : NumpyArray or Error {
     let mut reader := BinaryReader(bytes)
     if bytes.length() < 10 || bytes.slice(0, 6).toHex() != "934e554d5059" {
+        if bytes.length() > 4 && bytes.slice(0, 4).toHex() == "504b0304" {
+            return damaged(path, "a .npz file has several arrays; pass a name too, or use loadAll")
+        }
         return damaged(path, "this is no .npy file")
     }
     reader.seek(6)?

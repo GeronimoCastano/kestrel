@@ -42,6 +42,30 @@ let bytes := fs.readBytes("logo.png")?
 print(bytes.length())
 ```
 
+### `readBytes(path : String, start : Int, count : Int) : Bytes or Error`
+
+A part of the file: `count` bytes from byte `start` on. The result is shorter when the
+file ends before that.
+
+| Argument | Meaning |
+|---|---|
+| `path : String` | The file to read. |
+| `start : Int` | The first byte, counted from 0. |
+| `count : Int` | How many bytes to read. |
+
+```kestrel
+let size := fs.size("photo.raw")?
+let last := fs.readBytes("photo.raw", size - 16, 16)?
+```
+
+### `size(path : String) : Int or Error`
+
+The size of the file in bytes.
+
+| Argument | Meaning |
+|---|---|
+| `path : String` | The file to measure. |
+
 For a file that is too large for the memory, open it and read one line at a time.
 `nextLine` gives `None` at the end of the file:
 

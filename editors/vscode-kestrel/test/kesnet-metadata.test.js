@@ -67,4 +67,16 @@ for (const name of ['zeros', 'fromArray', 'fromTensor', 'parameter', 'embedding'
   assert(variableStatics.has(name), `Variable.${name} static is in the editor table`);
 }
 
+// The table is written by hand, so each name that the compiler knows must be in it.
+const checker = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'checker_variable.rs'), 'utf8');
+const listed = start => {
+  const from = checker.indexOf(`fn ${start}(`);
+  const list = checker.slice(from, checker.indexOf('\n}\n', from));
+  return [...list.matchAll(/"(\w+)"/g)].map(found => found[1])
+    // What the optimizers and the recurrent layers call.
+    .filter(name => !name.startsWith('__') && !['adamStep', 'lstmCell', 'lstmHidden', 'lstmForward'].includes(name));
+};
+for (const name of listed('variable_method')) assert(variableMethods.has(name), `Variable.${name} is missing from variable.js`);
+for (const name of listed('variable_static')) assert(variableStatics.has(name), `Variable.${name} static is missing from variable.js`);
+
 console.log('kestrel kesnet metadata tests pass');

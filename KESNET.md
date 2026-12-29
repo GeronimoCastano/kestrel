@@ -5,18 +5,21 @@ reverse-mode autograd engine, neural-network layers, losses, optimizers, data
 loaders, and the editor support that makes the types visible while you write.
 The name joins **Kes**trel with a neural **net**. The module is `std.kesnet`.
 
-It is deliberately PyTorch-shaped. A model is a class extending `Module`, its
+It follows the shape of PyTorch. A model is a class extending `Module`, its
 layers and parameters are fields, and `forward` describes the computation. The
-set of operations is smaller than PyTorch's, but the parts needed for a real
-training loop are native code, not a wrapper around another framework.
+set of operations is smaller than PyTorch's. The kernels are native code that
+ships with your program, and they run on the CPU or on the GPU of a Mac. A model
+that somebody published for PyTorch loads from its `safetensors` file.
 
 - [Quick start](#quick-start)
 - [Defining a model](#defining-a-model)
 - [Variables and autograd](#variables-and-autograd)
+- [32-bit numbers and the GPU](#32-bit-numbers-and-the-gpu)
 - [Layers](#layers)
 - [Losses](#losses)
 - [Optimizers and schedules](#optimizers-and-schedules)
 - [Data](#data)
+- [Weights from PyTorch and Hugging Face](#weights-from-pytorch-and-hugging-face)
 - [Serialization](#serialization)
 - [Editor support](#editor-support)
 - [Design](#design)
@@ -53,7 +56,7 @@ differentiable value from them.
 ## Defining a model
 
 ```kestrel
-import std.kesnet.{Module, Linear, ReLU}
+import std.kesnet.{Linear, Module, ReLU}
 
 public class TwoLayerNet extends Module {
     public var first : Linear
@@ -61,32 +64,44 @@ public class TwoLayerNet extends Module {
     public var hidden : ReLU
 
     new(inputs : Int, hiddenSize : Int, outputs : Int) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.first = Linear(inputs, hiddenSize)
         this.second = Linear(hiddenSize, outputs)
         this.hidden = ReLU()
-        let firstWeight := this.first.weight
-        let firstBias := this.first.biasValue
-        let secondWeight := this.second.weight
-        let secondBias := this.second.biasValue
-        this.registered = [firstWeight, firstBias, secondWeight, secondBias].toArray()
+        this.state.add("first", this.first)
+        this.state.add("second", this.second)
     }
 
-    @override public function forward(x : Variable) : Variable {
+    @override
+    public function forward(x : Variable) : Variable =
         this.second.forward(this.hidden.forward(this.first.forward(x)))
-    }
 }
 
 let model := TwoLayerNet(2, 32, 1)
 let parameters := model.parameters()
+print([entry.name for entry in model.namedState()])
+// [first.weight, first.bias, second.weight, second.bias]
 ```
 
-Kestrel has no reflection over fields, so parameters are registered explicitly.
-`Module` holds an `Array[Variable]`; `parameters()` returns a `List` of copies.
-A copy of a `Variable` shares its native node, which is what lets an optimizer
-update the same parameters the model uses. `train()` and `eval()` also set the
-global training flag read by `Dropout` and `BatchNorm`.
+Kestrel has no reflection over fields, so the constructor names each layer that has
+weights. `this.state` takes these:
+
+| Call | What it adds |
+|---|---|
+| `state.add("conv1", layer)` | the weights of a layer: `conv1.weight`, `conv1.bias` |
+| `state.add("blocks", layers)` | a list of layers of one class: `blocks.0.weight`, `blocks.1.weight` |
+| `state.addBoxes("layers", boxes)` | a `List[Box[dyn Network]]`, with the same numbers |
+| `state.add("scale", value)` | a `Variable` that the optimizer trains |
+| `state.addBuffer("mean", value)` | a `Variable` that a file keeps and the optimizer leaves alone |
+
+`parameters()` lists the values that an optimizer trains, and `namedState()` lists
+all of them with their names. A copy of a `Variable` shares its native node, so the
+optimizer updates the weights that the model uses. `train()` and `eval()` set the
+global training flag that `Dropout` and `BatchNorm` read. `parameterCount()` counts
+the numbers, and `summary()` describes the model in text.
+
+A model from an older version that fills `registered` or calls `addParameter` still
+trains. Its weights have the names `parameters.0`, `parameters.1` and so on.
 
 `Sequential` accepts a `List[Box[dyn Network]]`; `box(...)` puts a layer behind
 the `Network` trait so layers of different classes can sit in one list.
@@ -143,10 +158,41 @@ keeps a range. Shape operations are `reshape`, `flatten[startDim]`,
 Reductions are `sum`, `mean`, `prod`, `min`, `max`, `argmin`, and `argmax`, with
 an optional axis and `keepdim`. `norm()` is the L2 norm over every element.
 
-The dtype is `float64` by default. `x.to("float32")`, `x.to("float16")`, and
-`x.to("bfloat16")` round values to that precision; `x.dtype()` reports the name.
-Devices are modelled as `cpu`; `x.to("mps")` and `x.to("cuda")` stop with a
-clear message in this build (see [Limits](#limits)).
+## 32-bit numbers and the GPU
+
+New values are `float64`. Models are trained and published in 32 bits, which take
+half the memory and run faster, so a program for a model starts with one line:
+
+```kestrel
+Variable.setDefaultDtype("float32")
+```
+
+Values made after it hold 32-bit numbers. `Variable.defaultDtype()` gives the
+current choice, `x.dtype()` the type of one value, and `x.to("float32")` a value of
+another type. When an operation has two types, the wider one wins. `"float16"` and
+`"bfloat16"` round values to that precision and keep them in 32 bits.
+
+A Mac with Apple silicon can run the model on its GPU:
+
+```kestrel
+let device := if Variable.hasDevice("mps") then "mps" else "cpu"
+let model := TwoLayerNet(2, 32, 1)
+model.to(device)
+let y := model.forward(x.to(device))
+```
+
+`Module.to` moves the weights in place and takes a device or a dtype. Move the
+model first and create the optimizer after it. `x.to(device)` copies one value, and
+an operation with one value on each device runs on the GPU. `data()`, `item()` and `print`
+bring numbers back by themselves. The GPU has no 64-bit numbers: moving a `float64`
+value there makes it `float32`.
+
+Kestrel calls Metal through the system, so there is nothing to install. The GPU
+runs behind your program, and reading a number waits for it: read the loss every
+few steps instead of after each one when you want full speed. Small models run
+faster on the CPU, because each step has a fixed cost to start.
+
+`x.to("cuda")` stops with a message. This version has no kernels for NVIDIA.
 
 ## Layers
 
@@ -157,19 +203,24 @@ unless noted.
 |---|---|---|
 | `Linear` | `Linear(in, out, bias = true)` | folds leading axes into rows, so it accepts `(rows, in)` and `(batch, time, in)` |
 | `Conv2d` | `Conv2d(in, out, kernel, stride = 1, padding = 0, dilation = 1, groups = 1, bias = true)` | input `(N, C, H, W)`; square kernel, stride, padding and dilation |
+| `Conv1d` | the arguments of `Conv2d` | input `(N, C, L)` |
+| `ConvTranspose1d`, `ConvTranspose2d` | `ConvTranspose2d(in, out, kernel, stride = 1, padding = 0, outputPadding = 0, dilation = 1, groups = 1, bias = true)` | makes a picture larger, with weights that it learns |
+| `Upsample` | `Upsample(scale = 2, mode = "nearest")` | `"nearest"` or `"bilinear"` |
+| `ZeroPad2d` | `ZeroPad2d(left, right, top, bottom)` | zeros around a picture |
 | `MaxPool2d` | `MaxPool2d(kernel, stride = kernel, padding = 0)` | saves argmax positions for backward |
 | `AvgPool2d` | `AvgPool2d(kernel, stride = kernel, padding = 0)` | divides by the valid cell count |
 | `AdaptiveAvgPool2d` | `AdaptiveAvgPool2d(outHeight, outWidth)` | overlapping bins when the input is not divisible |
 | `BatchNorm2d` | `BatchNorm2d(channels, eps = 1e-5, momentum = 0.1, affine = true)` | running statistics update in `train()` mode and normalize in `eval()` mode |
-| `BatchNorm1d` | `BatchNorm1d(channels, ...)` | reshapes `(N, C)` for the 2-D kernel |
+| `BatchNorm1d` | `BatchNorm1d(channels, ...)` | input `(N, C)` or `(N, C, L)` |
 | `LayerNorm` | `LayerNorm(size, eps = 1e-5, affine = true)` | normalizes the last axis |
 | `GroupNorm` | `GroupNorm(groups, channels, eps = 1e-5, affine = true)` | normalizes each channel group over its spatial positions |
+| `RMSNorm` | `RMSNorm(size, eps = 1e-5)` | divides by the root mean square of the last axis |
 | `Embedding` | `Embedding(rows, dimension)` | `forward(indices)` expects integer-valued `Variable`s |
 | `Dropout` | `Dropout(p = 0.5)` | uses the global training flag; scales by `1/(1-p)` |
 | `MultiheadAttention` | `MultiheadAttention(embedDim, heads, bias = true, causal = false)` | self-attention; [masks](#attention-masks) |
 | `TransformerEncoderLayer` | `(embedDim, heads, feedforwardDim = 4*embedDim, dropout = 0.1, causal = false)` | pre-norm, batch-first `(batch, time, features)` |
 | `TransformerEncoder` | `TransformerEncoder(layers)` | a stack of encoder layers |
-| `LSTM`, `GRU`, `RNN` | `(inputSize, hiddenSize, bias = true)` | one layer, sequence-first `(steps, batch, features)` |
+| `LSTM`, `GRU`, `RNN` | `(inputSize, hiddenSize, bias = true, layers = 1, bidirectional = false)` | sequence-first `(steps, batch, features)`; both directions join in the last axis |
 | `LSTMCell`, `GRUCell`, `RNNCell` | `(inputSize, hiddenSize, bias = true)` | single-step `step(...)` |
 | `Sequential` | `Sequential(layers)` | runs layers in order |
 | `MLP` | `MLP(inputs, hidden, outputs, activation = box(ReLU()))` | two linear layers and one activation |
@@ -277,23 +328,71 @@ constructor arguments. `trainTestSplit` holds out a seeded slice.
 Because a Kestrel class owning a dataset moves it, read the held-out data through
 `loader.dataset` after constructing a loader, or split after evaluation.
 
-## Serialization
+## Weights from PyTorch and Hugging Face
 
-`Variable.save(path)` writes a small binary file (magic, version, dtype,
-`requiresGrad`, shape, raw doubles). `Variable.load(path)` reads it back, and
-`target.copyFromFile(path)` copies the values into an existing leaf so an
-optimizer keeps the same node.
-
-`saveParameters(model, path)` and `loadParameters(model, path)` write and read the
-whole positional state in one call:
+Published models keep their weights in `safetensors` files: a list of names, each
+with a type, a shape and numbers. Write the model in Kestrel with the same names
+and load the file:
 
 ```kestrel
-saveParameters(model, "checkpoints/run1")
-loadParameters(restored, "checkpoints/run1")
+import std.kesnet.{loadSafetensors, readSafetensors, saveSafetensors}
+
+Variable.setDefaultDtype("float32")
+let model := ResNet34()
+loadSafetensors(model, "model.safetensors")?
+model.eval()
 ```
 
-The ordering is `module.parameters()`. It is stable as long as the model's
-registration order is stable.
+The names in the file and in the model must match, and so must the shapes. The
+numbers convert to the type and the device of the model. When something differs, the
+error names it:
+
+```text
+model.safetensors has no fc.weight, fc.bias. The file also has classifier.weight, classifier.bias, which the model does not use.
+```
+
+`rename` gives the name in the file for a name in the model. `strict = false`
+loads what the two have in common, which you want when you train a new last layer
+on an old model:
+
+```kestrel
+loadSafetensors(model, "bert.safetensors", rename = name => "bert." + name)?
+loadSafetensors(model, "old.safetensors", strict = false)?
+```
+
+`readSafetensors(path)` gives a `Map[String, Variable]` when you want to see what a
+file holds. Going the other way, `saveSafetensors(model, path)` writes a file that
+Python reads, and `writeSafetensors(path, values)` does it for a map of your own:
+
+```python
+from safetensors.torch import load_file
+model.load_state_dict(load_file("model.safetensors"))
+```
+
+A `.pt` or `.bin` file holds Python objects, which only Python can read. Convert it
+once with `safetensors.torch.save_file`. When a model comes in several files, load
+them one after the other with `strict = false`.
+
+The layers use the names and the shapes of PyTorch, also where the fields differ.
+`MultiheadAttention` has the fields `query`, `key` and `value`, and the file has one
+`in_proj_weight` for the three. The loader splits it, and it does the same for the
+gates of `LSTM` and `GRU`. PyTorch counts the batches that a batch norm has seen, in
+`num_batches_tracked`; no calculation uses the count, and the loader skips it.
+
+Arrays from NumPy are in [`std.numpy`](docs/std/numpy.md), and tables from pandas in
+[`std.kesdas.parquet`](docs/std/kesdas-parquet.md).
+
+## Serialization
+
+Between two runs of your own program, `saveSafetensors` and `loadSafetensors` keep
+a model too, in one file. `saveCheckpoint` and `loadCheckpoint` in
+`std.kesnet.optim` also keep the state of the optimizer.
+
+`Variable.save(path)` writes one value in a small binary format of KesNet.
+`Variable.load(path)` reads it back, and `target.copyFromFile(path)` copies the
+values into an existing leaf, so an optimizer keeps the same node.
+`saveParameters(model, path)` and `loadParameters(model, path)` do that for each
+parameter in order, as `path.0`, `path.1` and so on, without names.
 
 ## Editor support
 
@@ -317,7 +416,8 @@ and `test/kesnet-metadata.test.js` check the behavior and the table's coverage.
 The engine is C, emitted with the rest of the program by the Kestrel native
 backend. A `Variable` is a counted handle to a node. A node holds:
 
-- row-major `double` storage, a rank, a shape, and a dtype;
+- row-major storage of `double` or `float`, or a buffer on the GPU, with a rank, a
+  shape, and a dtype;
 - an optional gradient buffer;
 - a `requires_grad` flag, a leaf flag, a retain-grad flag, and a version;
 - an operation record with strong references to its parents and the inputs it
@@ -327,7 +427,11 @@ The reverse pass performs a topological sort, seeds the root, walks the order in
 reverse, and accumulates vector-Jacobian products. Broadcasting remembers the
 output shape and reduces gradients back to each input. Matrix products,
 convolution, pooling, normalization, embedding, and cross entropy have dedicated
-C kernels; the remaining elementwise and shape operations share small loops.
+C kernels; the remaining elementwise and shape operations share small loops. The
+compiler of the C code sees each kernel twice, once for each width.
+
+On the GPU, KesNet records operations and hands them to Metal Performance Shaders
+in batches. The processor keeps working until your program reads a number.
 
 Memory is reference counted rather than garbage collected. Operations retain
 their parents, and arrays and `List`s that hold `Variable`s copy the handle. The
@@ -348,18 +452,12 @@ The language integration is part of the design:
 
 ## Limits
 
-KesNet is CPU-only in this build. The `Device` surface exists, but `to("mps")`
-and `to("cuda")` stop with a message rather than silently running on the CPU.
-There are no Metal or CUDA kernels.
-
-The engine keeps `double` storage even for `float32` values and rounds after each
-operation; it models the precision, not the memory saving. There is no mixed
-precision autocast.
+The GPU support covers Macs with Apple silicon. There are no kernels for NVIDIA or
+AMD cards. `float16` and `bfloat16` round the numbers and save no memory, and there
+is no mixed-precision autocast.
 
 Not implemented: higher-order gradients (`create_graph`), in-place autograd with
-version checks beyond leaf updates, sparse tensors, FFTs, `ConvTranspose2d`,
-`Conv1d`, multi-layer or bidirectional RNNs,
-`DataLoader` worker processes, distributed training, a JIT, and quantization.
+version checks beyond leaf updates, sparse tensors, FFTs, `DataLoader` worker processes, distributed training, a JIT, and quantization.
 
 `@` handles rank 1 and 2 only; `bmm` handles rank 3. Batched matrix products for
 arbitrary leading dimensions are written by reshaping to rank 3.
@@ -374,6 +472,10 @@ arbitrary leading dimensions are written by reshaping to rank 3.
   transformer encoder trained on a tiny sequence task.
 - [`examples/kesnetgpt.kes`](testdata/language/kesnetgpt.kes) — a small language model that learns a sentence
   and writes it.
+- [`examples/kesnetdiffusion.kes`](testdata/language/kesnetdiffusion.kes): the UNet of a diffusion
+  model, which loads the weights that Google published and draws pictures from noise.
+- [`examples/kesnetresnet.kes`](testdata/language/kesnetresnet.kes): ResNet-34 with the weights of
+  torchvision, which names the object in a photo.
 - [`examples/kesnetrnn.kes`](testdata/language/kesnetrnn.kes) — an LSTM sequence
   regressor.
 - [`examples/kesnetdata.kes`](testdata/language/kesnetdata.kes) — a `kesdas` DataFrame,
@@ -391,3 +493,5 @@ kestrel run examples/kesnet.kes
 
 The native tests are in [`tests/kesnet.rs`](https://github.com/GeronimoCastano/kestrel/blob/main/tests/kesnet.rs); they compile and
 execute real programs through the same backend a user invokes.
+[`tests/kesnet_layers.rs`](https://github.com/GeronimoCastano/kestrel/blob/main/tests/kesnet_layers.rs) compares 28 layers and their
+gradients with the numbers of PyTorch.

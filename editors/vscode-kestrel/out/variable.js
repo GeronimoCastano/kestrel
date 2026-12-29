@@ -74,6 +74,15 @@ const entries = [
     "documentation": "Variable.isLeaf is differentiable where the operation is."
   },
   {
+    "name": "toBytes",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.toBytes() : Bytes",
+    "parameters": [],
+    "documentation": "Variable.toBytes is differentiable where the operation is."
+  },
+  {
     "name": "grad",
     "module": "std.core",
     "named": true,
@@ -224,6 +233,57 @@ const entries = [
     "documentation": "Variable.to is differentiable where the operation is."
   },
   {
+    "name": "to_",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.to_(dtype : String) : Variable",
+    "parameters": [
+      "dtype : String"
+    ],
+    "documentation": "Variable.to_ is differentiable where the operation is."
+  },
+  {
+    "name": "flip",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.flip(axis : Int) : Variable",
+    "parameters": [
+      "axis : Int"
+    ],
+    "documentation": "Variable.flip is differentiable where the operation is."
+  },
+  {
+    "name": "pad2d",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.pad2d(left : Int, right : Int, top : Int, bottom : Int) : Variable",
+    "parameters": [
+      "left : Int",
+      "right : Int",
+      "top : Int",
+      "bottom : Int"
+    ],
+    "documentation": "Variable.pad2d is differentiable where the operation is."
+  },
+  {
+    "name": "pad2d",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.pad2d(left : Int, right : Int, top : Int, bottom : Int, value : double) : Variable",
+    "parameters": [
+      "left : Int",
+      "right : Int",
+      "top : Int",
+      "bottom : Int",
+      "value : double"
+    ],
+    "documentation": "Variable.pad2d is differentiable where the operation is."
+  },
+  {
     "name": "negate",
     "module": "std.core",
     "named": true,
@@ -231,6 +291,15 @@ const entries = [
     "signature": "Variable.negate() : Variable",
     "parameters": [],
     "documentation": "Variable.negate is differentiable where the operation is."
+  },
+  {
+    "name": "square",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.square() : Variable",
+    "parameters": [],
+    "documentation": "Variable.square is differentiable where the operation is."
   },
   {
     "name": "abs",
@@ -1000,6 +1069,22 @@ const entries = [
     "documentation": "Variable.slice is differentiable where the operation is."
   },
   {
+    "name": "conv1d",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.conv1d(weight : Variable, bias : Variable, stride : Int, padding : Int, dilation : Int, groups : Int) : Variable",
+    "parameters": [
+      "weight : Variable",
+      "bias : Variable",
+      "stride : Int",
+      "padding : Int",
+      "dilation : Int",
+      "groups : Int"
+    ],
+    "documentation": "Variable.conv1d is differentiable where the operation is."
+  },
+  {
     "name": "conv2d",
     "module": "std.core",
     "named": true,
@@ -1014,6 +1099,53 @@ const entries = [
       "groups : Int"
     ],
     "documentation": "Variable.conv2d is differentiable where the operation is."
+  },
+  {
+    "name": "convTranspose1d",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.convTranspose1d(weight : Variable, bias : Variable, stride : Int, padding : Int, outputPadding : Int, dilation : Int, groups : Int) : Variable",
+    "parameters": [
+      "weight : Variable",
+      "bias : Variable",
+      "stride : Int",
+      "padding : Int",
+      "outputPadding : Int",
+      "dilation : Int",
+      "groups : Int"
+    ],
+    "documentation": "Variable.convTranspose1d is differentiable where the operation is."
+  },
+  {
+    "name": "convTranspose2d",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.convTranspose2d(weight : Variable, bias : Variable, stride : Int, padding : Int, outputPadding : Int, dilation : Int, groups : Int) : Variable",
+    "parameters": [
+      "weight : Variable",
+      "bias : Variable",
+      "stride : Int",
+      "padding : Int",
+      "outputPadding : Int",
+      "dilation : Int",
+      "groups : Int"
+    ],
+    "documentation": "Variable.convTranspose2d is differentiable where the operation is."
+  },
+  {
+    "name": "upsample2d",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.upsample2d(outHeight : Int, outWidth : Int, mode : String) : Variable",
+    "parameters": [
+      "outHeight : Int",
+      "outWidth : Int",
+      "mode : String"
+    ],
+    "documentation": "Variable.upsample2d is differentiable where the operation is."
   },
   {
     "name": "maxPool2d",
@@ -1069,6 +1201,20 @@ const entries = [
       "training : Bool"
     ],
     "documentation": "Variable.batchNorm is differentiable where the operation is."
+  },
+  {
+    "name": "groupNorm",
+    "module": "std.core",
+    "named": true,
+    "receiver": "Variable",
+    "signature": "Variable.groupNorm(weight : Variable, bias : Variable, groups : Int, epsilon : double) : Variable",
+    "parameters": [
+      "weight : Variable",
+      "bias : Variable",
+      "groups : Int",
+      "epsilon : double"
+    ],
+    "documentation": "Variable.groupNorm is differentiable where the operation is."
   },
   {
     "name": "layerNorm",
@@ -1545,6 +1691,50 @@ const entries = [
       "path : String"
     ],
     "documentation": "Variable.load builds or inspects Variables."
+  },
+  {
+    "name": "fromBytes",
+    "module": "std.core",
+    "named": true,
+    "static": "Variable",
+    "signature": "Variable.fromBytes(bytes : Bytes, shape : (Int, ...) or Array[Int], dtype : String) : Variable",
+    "parameters": [
+      "bytes : Bytes",
+      "shape : (Int, ...) or Array[Int]",
+      "dtype : String"
+    ],
+    "documentation": "Variable.fromBytes builds or inspects Variables."
+  },
+  {
+    "name": "setDefaultDtype",
+    "module": "std.core",
+    "named": true,
+    "static": "Variable",
+    "signature": "Variable.setDefaultDtype(dtype : String) : void",
+    "parameters": [
+      "dtype : String"
+    ],
+    "documentation": "Variable.setDefaultDtype builds or inspects Variables."
+  },
+  {
+    "name": "defaultDtype",
+    "module": "std.core",
+    "named": true,
+    "static": "Variable",
+    "signature": "Variable.defaultDtype() : String",
+    "parameters": [],
+    "documentation": "Variable.defaultDtype builds or inspects Variables."
+  },
+  {
+    "name": "hasDevice",
+    "module": "std.core",
+    "named": true,
+    "static": "Variable",
+    "signature": "Variable.hasDevice(device : String) : Bool",
+    "parameters": [
+      "device : String"
+    ],
+    "documentation": "Variable.hasDevice builds or inspects Variables."
   },
   {
     "name": "seed",

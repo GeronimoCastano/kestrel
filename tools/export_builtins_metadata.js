@@ -60,16 +60,21 @@ const modules = standardModules.modules.map(module => ({
 // reaches the server through that file. `Iterable` has the methods of every
 // collection, and `Text` those of every value that prints.
 const own = {};
-for (const entry of builtins.entries) {
+// What follows the name of the type itself, as in `Variable.zeros`.
+const ofType = {};
+for (const entry of [...builtins.entries, ...require(path.join(root, 'editors/vscode-kestrel/out/variable.js')).entries]) {
+  if (entry.static && (!entry.module || entry.module === 'std.core')) {
+    (ofType[entry.static] ||= []).push([entry.name, entry.signature.slice(entry.static.length + 1), '']);
+  }
   if (!entry.receiver || entry.field || (entry.module && entry.module !== 'std.core')) continue;
   const type = entry.receiver.replace(/\[.*/, '');
   const text = entry.signature.slice(entry.receiver.length + 1);
   (own[type] ||= []).push([entry.name, text, entry.documentation || '']);
 }
 const COLLECTIONS = ['List', 'Array', 'Set', 'SortedSet', 'Map', 'MutMap', 'MutSet'];
-const TYPES = ['Int', 'Nat', 'BigInt', 'double', 'String', 'Bytes', 'Error', 'Option',
+const TYPES = ['Variable', 'Int', 'Nat', 'BigInt', 'double', 'String', 'Bytes', 'Error', 'Option',
   'Atomic', 'Channel', 'Arena', 'Reader', 'Writer', ...COLLECTIONS, 'Iterable'];
-const HANDLES = ['Bytes', 'Atomic', 'Channel', 'Arena', 'Reader', 'Writer'];
+const HANDLES = ['Variable', 'Bytes', 'Atomic', 'Channel', 'Arena', 'Reader', 'Writer'];
 const members = {};
 for (const type of TYPES.sort()) {
   // Every Iterable has the methods of a List too, unless it has its own.
@@ -80,6 +85,9 @@ for (const type of TYPES.sort()) {
   // A map's items are pairs, which have no sum.
   if (type === 'Map' || type === 'MutMap') for (const name of ['sum', 'product']) found.delete(name);
   members[type] = [...found.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const first = new Map();
+  for (const entry of ofType[type] || []) if (!first.has(entry[0])) first.set(entry[0], entry);
+  if (first.size) members[`${type}.static`] = [...first.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
 
 const output = { module: 'builtins', modules, functions, constructors, statics, methods, fields };

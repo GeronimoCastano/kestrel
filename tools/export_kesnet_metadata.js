@@ -164,6 +164,26 @@ function parseSource(source, moduleName) {
       i = close + 1;
       continue;
     }
+    // A record is a type, a constructor and its fields.
+    const recordMatch = /^public record (\w+)\s*(?=\()/.exec(source.slice(i));
+    if (recordMatch) {
+      const open = source.indexOf('(', i);
+      const sig = signatureFrom(source, open);
+      const about = described(source, i);
+      typeEntry(recordMatch[1], about);
+      constructorEntry(recordMatch[1], sig.parameters, recordMatch[1], about);
+      for (const field of sig.parameters) {
+        const [name, type] = field.split(/\s*:\s*/);
+        fieldEntry(recordMatch[1], name, type);
+      }
+      i = open + 1;
+      continue;
+    }
+    // Nothing outside the module can name a class without `public`, or call its functions.
+    if (/^\nclass \w+/.test(source.slice(i))) {
+      i = matching(source, source.indexOf('{', i), '{', '}') + 1;
+      continue;
+    }
     if (freeMatch) {
       const open = source.indexOf('(', i);
       const sig = signatureFrom(source, open);
@@ -189,13 +209,16 @@ function emitModule(sourceFile, moduleName, outFile) {
 const VARIABLE_METHODS = [
   ['shape', [], 'Array[Int]'], ['rank', [], 'Int'], ['count', [], 'Int'],
   ['dtype', [], 'String'], ['device', [], 'String'], ['requiresGrad', [], 'Bool'],
-  ['isLeaf', [], 'Bool'], ['grad', [], 'Option[DynTensor[double]]'], ['gradVariable', [], 'Variable'],
+  ['isLeaf', [], 'Bool'], ['toBytes', [], 'Bytes'], ['grad', [], 'Option[DynTensor[double]]'], ['gradVariable', [], 'Variable'],
   ['data', [], 'DynTensor[double]'], ['toTensor', [], 'DynTensor[double]'], ['item', [], 'double'],
   ['copy', [], 'Variable'], ['clone', [], 'Variable'], ['detach', [], 'Variable'],
   ['text', [], 'String'], ['debug', [], 'String'], ['zeroGrad', [], 'void'],
   ['retainGrad', [], 'Variable'], ['backward', [], 'void'], ['backward', ['retainGraph : Bool'], 'void'],
-  ['requiresGrad_', ['requiresGrad : Bool'], 'Variable'], ['to', ['dtype : String'], 'Variable'],
-  ['negate', [], 'Variable'], ['abs', [], 'Variable'], ['exp', [], 'Variable'], ['expm1', [], 'Variable'],
+  ['requiresGrad_', ['requiresGrad : Bool'], 'Variable'], ['to', ['dtype : String'], 'Variable'], ['to_', ['dtype : String'], 'Variable'],
+  ['flip', ['axis : Int'], 'Variable'],
+  ['pad2d', ['left : Int', 'right : Int', 'top : Int', 'bottom : Int'], 'Variable'],
+  ['pad2d', ['left : Int', 'right : Int', 'top : Int', 'bottom : Int', 'value : double'], 'Variable'],
+  ['negate', [], 'Variable'], ['square', [], 'Variable'], ['abs', [], 'Variable'], ['exp', [], 'Variable'], ['expm1', [], 'Variable'],
   ['log', [], 'Variable'], ['log1p', [], 'Variable'], ['log2', [], 'Variable'], ['log10', [], 'Variable'],
   ['sqrt', [], 'Variable'], ['rsqrt', [], 'Variable'], ['sin', [], 'Variable'], ['cos', [], 'Variable'],
   ['tan', [], 'Variable'], ['asin', [], 'Variable'], ['acos', [], 'Variable'], ['atan', [], 'Variable'],
@@ -230,11 +253,16 @@ const VARIABLE_METHODS = [
   ['expand', ['shape : (Int, ...) or Array[Int]'], 'Variable'],
   ['cat', ['other : Variable', 'axis : Int'], 'Variable'],
   ['slice', ['axis : Int', 'start : Int', 'end : Int'], 'Variable'],
+  ['conv1d', ['weight : Variable', 'bias : Variable', 'stride : Int', 'padding : Int', 'dilation : Int', 'groups : Int'], 'Variable'],
   ['conv2d', ['weight : Variable', 'bias : Variable', 'stride : Int', 'padding : Int', 'dilation : Int', 'groups : Int'], 'Variable'],
+  ['convTranspose1d', ['weight : Variable', 'bias : Variable', 'stride : Int', 'padding : Int', 'outputPadding : Int', 'dilation : Int', 'groups : Int'], 'Variable'],
+  ['convTranspose2d', ['weight : Variable', 'bias : Variable', 'stride : Int', 'padding : Int', 'outputPadding : Int', 'dilation : Int', 'groups : Int'], 'Variable'],
+  ['upsample2d', ['outHeight : Int', 'outWidth : Int', 'mode : String'], 'Variable'],
   ['maxPool2d', ['kernel : Int', 'stride : Int', 'padding : Int'], 'Variable'],
   ['avgPool2d', ['kernel : Int', 'stride : Int', 'padding : Int'], 'Variable'],
   ['adaptiveAvgPool2d', ['outHeight : Int', 'outWidth : Int'], 'Variable'],
   ['batchNorm', ['weight : Variable', 'bias : Variable', 'runningMean : Variable', 'runningVar : Variable', 'epsilon : double', 'momentum : double', 'training : Bool'], 'Variable'],
+  ['groupNorm', ['weight : Variable', 'bias : Variable', 'groups : Int', 'epsilon : double'], 'Variable'],
   ['layerNorm', ['weight : Variable', 'bias : Variable', 'epsilon : double'], 'Variable'],
   ['crossEntropy', ['target : Variable'], 'Variable'], ['nllLoss', ['target : Variable'], 'Variable'],
   ['binaryCrossEntropy', ['target : Variable'], 'Variable'],
@@ -272,6 +300,8 @@ const VARIABLE_STATICS = [
   ['randLike', ['source : Variable'], 'Variable'],
   ['embedding', ['weight : Variable', 'indices : Variable'], 'Variable'],
   ['load', ['path : String'], 'Variable'],
+  ['fromBytes', ['bytes : Bytes', 'shape : (Int, ...) or Array[Int]', 'dtype : String'], 'Variable'],
+  ['setDefaultDtype', ['dtype : String'], 'void'], ['defaultDtype', [], 'String'], ['hasDevice', ['device : String'], 'Bool'],
   ['seed', ['value : Int'], 'void'],
   ['setTraining', ['training : Bool'], 'void'], ['isTraining', [], 'Bool'],
   ['setGradEnabled', ['enabled : Bool'], 'void'], ['isGradEnabled', [], 'Bool'],

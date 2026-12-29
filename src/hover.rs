@@ -270,6 +270,13 @@ pub fn members_at(parsed: &Parsed, checked: &Checked, offset: usize) -> Vec<Memb
         return type_members(checked, definition, &parsed.source, name);
     }
     let mut members = extended_members(&checked.environment, name);
+    for [name, text, _] in builtin_members(&format!("{name}.static")) {
+        members.push(Member {
+            name: name.clone(),
+            text: text.clone(),
+            kind: MemberKind::Function,
+        });
+    }
     for id in parameter_traits(parsed, &checked.environment, name, offset) {
         for member in static_members(&checked.environment.definitions[&id], &parsed.source) {
             if !members.iter().any(|known| known.name == member.name) {
@@ -469,37 +476,38 @@ fn instance_members(checked: &Checked, source: &SourceFile, class: &str) -> Vec<
             .get(class)
             .and_then(|id| definitions.get(id))
     });
-    let mut members = vec![];
-    if let Some(definition) = definition {
-        for (name, ty) in &definition.fields {
-            if hidden(definition, source, name) {
-                continue;
-            }
-            members.push(Member {
-                name: name.clone(),
-                text: ty.to_string(),
-                kind: MemberKind::Field,
-            });
-        }
-        for (name, overloads) in &definition.methods {
-            // A static method is reached through the type name, not a value.
-            if definition.static_methods.contains(name) || hidden(definition, source, name) {
-                continue;
-            }
-            members.push(Member {
-                name: name.clone(),
-                text: overload_text(overloads),
-                kind: MemberKind::Method,
-            });
-        }
-    }
-    // What extend blocks add to the type, and to each class that it extends.
     let environment = &checked.environment;
     let id = match environment.names.get(class) {
         Some(id) if !definitions.contains_key(class) => id.as_str(),
         _ => class,
     };
-    for id in environment.lineage(id) {
+    let lineage = environment.lineage(id);
+    let mut members: Vec<Member> = vec![];
+    // The class first, and then each class that it extends.
+    for definition in lineage.iter().filter_map(|id| definitions.get(id)) {
+        let mut found = vec![];
+        for (name, ty) in &definition.fields {
+            found.push((name, ty.to_string(), MemberKind::Field));
+        }
+        for (name, overloads) in &definition.methods {
+            // A static method is reached through the type name, not a value.
+            if !definition.static_methods.contains(name) {
+                found.push((name, overload_text(overloads), MemberKind::Method));
+            }
+        }
+        for (name, text, kind) in found {
+            if !hidden(definition, source, name) && members.iter().all(|known| known.name != *name)
+            {
+                members.push(Member {
+                    name: name.clone(),
+                    text,
+                    kind,
+                });
+            }
+        }
+    }
+    // What extend blocks add to the type, and to each class that it extends.
+    for id in lineage {
         let prefix = format!("{}.", crate::checker::short_name(&id));
         for (key, symbol) in environment.values.range(prefix.clone()..) {
             let Some(name) = key.strip_prefix(&prefix) else {
@@ -560,9 +568,10 @@ pub(crate) fn builtin_members(class: &str) -> &'static [[String; 3]] {
     builtin_table().get(class).map_or(&[], Vec::as_slice)
 }
 
-/// The names of those types.
+/// The names of those types. The table also has `Variable.static`, for what follows the type itself.
 pub(crate) fn builtin_types<'a>() -> impl Iterator<Item = &'a str> {
-    builtin_table().keys().map(String::as_str)
+    let names = builtin_table().keys().map(String::as_str);
+    names.filter(|name| !name.contains('.'))
 }
 
 fn builtin_table() -> &'static BTreeMap<String, Vec<[String; 3]>> {
