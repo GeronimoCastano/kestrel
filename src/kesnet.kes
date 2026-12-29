@@ -17,13 +17,94 @@
 // Every module is ordinary Kestrel, so fields, constructors, inheritance and
 // the editor's type inference work exactly as they do for any other class.
 
+import std.binary.{BinaryWriter}
+import std.fs
+import std.json
+import std.json.{Json}
+
 // ------------------------------------------------------------------ core
+
+/// One named value of a model, under the name that PyTorch gives it. `trained` is false for a value
+/// that `forward` updates itself, such as the running mean of a batch norm. `values` holds one
+/// Variable, or several that a file stores as one, stacked along the first axis.
+public record StateEntry(name : String, values : List[Variable], trained : Bool)
 
 /// The operations every layer exposes. Models and layers implement this so a
 /// `Sequential` can hold a heterogeneous list behind one trait.
 public trait Network {
     function forward(x : Variable) : Variable
     function parameters() : List[Variable]
+
+    /// Every value that a file of weights needs, with its name.
+    function namedState() : List[StateEntry] =
+        [StateEntry(f"parameters.{at}", [value], true) for (at, value) in this.parameters().enumerate()]
+}
+
+/// The weights of a layer and their names. A constructor adds them once every field has a value:
+///
+///     this.state.add("conv1", this.conv1)       // a layer
+///     this.state.add("blocks", this.blocks)     // a list of layers: blocks.0, blocks.1, ...
+///     this.state.add("scale", this.scale)       // a Variable that the optimizer trains
+///     this.state.addBuffer("mean", this.mean)   // a Variable that it leaves alone
+public class ModuleState {
+    public var entries : List[StateEntry] = []
+    public var parameters : List[Variable] = []
+
+    new() {}
+
+    /// Adds a trained value. An empty Variable, such as the bias of a layer without one, is left out.
+    public mut function add(name : String, value : Variable) : void {
+        if value.count() > 0 {
+            this.entries = this.entries + [StateEntry(name, [value], true)]
+            this.parameters = this.parameters + [value]
+        }
+    }
+
+    public mut function addBuffer(name : String, value : Variable) : void {
+        this.entries = this.entries + [StateEntry(name, [value], false)]
+    }
+
+    /// Adds the weights of a layer, as `name.weight` and so on. An empty name adds no prefix.
+    public mut function add[T : Network](name : String, layer : T) : void {
+        this.insert(if name.isEmpty() then "" else name + ".", layer.namedState(), layer.parameters())
+    }
+
+    /// Adds the layers of a list, as `name.0`, `name.1` and so on.
+    public mut function add[T : Network](name : String, layers : List[T]) : void {
+        let mut at := 0
+        for (layer in layers) {
+            this.add(if name.isEmpty() then at.text() else f"{name}.{at}", layer)
+            at += 1
+        }
+    }
+
+    /// `add` for a list whose layers have different classes, each in a box.
+    public mut function addBoxes(name : String, layers : List[Box[dyn Network]]) : void {
+        let mut at := 0
+        for (layer in layers) {
+            let prefix := if name.isEmpty() then f"{at}." else f"{name}.{at}."
+            this.insert(prefix, layer.namedState(), layer.parameters())
+            at += 1
+        }
+    }
+
+    mut function insert(prefix : String, entries : List[StateEntry], values : List[Variable]) : void {
+        for (entry in entries) {
+            this.entries = this.entries + [StateEntry(prefix + entry.name, entry.values, entry.trained)]
+        }
+        this.parameters = this.parameters + values
+    }
+
+    /// Adds linear layers whose weights a file stores as one matrix, and their biases as one vector.
+    package mut function addStacked(weight : String, bias : String, parts : List[(Variable, Variable)]) : void {
+        this.entries = this.entries + [StateEntry(weight, [matrix for (matrix, _) in parts], true)]
+        let biases := [offset for (_, offset) in parts if offset.count() > 0]
+        if !biases.isEmpty() { this.entries = this.entries + [StateEntry(bias, biases, true)] }
+        for ((matrix, offset) in parts) {
+            this.parameters = this.parameters + [matrix]
+            if offset.count() > 0 { this.parameters = this.parameters + [offset] }
+        }
+    }
 }
 
 /// The two-argument forward pass of a loss. `Trainer` accepts any loss behind
@@ -32,30 +113,43 @@ public trait Loss {
     function forward(prediction : Variable, target : Variable) : Variable
 }
 
-/// The base class for models and layers. Parameters are registered explicitly
-/// (Kestrel has no field reflection): call `addParameter` in the constructor.
+/// The base class for models and layers. A subclass calls `super()`, sets its fields and adds its
+/// layers and values to `state` by name.
 public class Module {
     has Network
-    public var registered : Array[Variable]
-    public var trainingMode : Bool
+    public var state : ModuleState = ModuleState()
+    /// Parameters without a name, from `addParameter`. `state.add` names them.
+    public var registered : Array[Variable] = Array.empty()
+    public var trainingMode : Bool = true
 
-    new() {
-        this.registered = Array.empty()
-        this.trainingMode = true
-    }
+    new() {}
 
-    /// Registers one trainable value. Registering the same Variable twice is
+    /// Registers one trainable value without a name. Registering the same Variable twice is
     /// harmless for gradients but makes an optimizer visit it twice; register
     /// each parameter once.
     public mut function addParameter(parameter : Variable) : void {
         this.registered.append(parameter)
     }
 
-    public function parameters() : List[Variable] = this.registered.toList()
+    public function parameters() : List[Variable] = this.registered.toList() + this.state.parameters
+
+    @override
+    public function namedState() : List[StateEntry] =
+        [
+            StateEntry(f"parameters.{at}", [value], true)
+            for (at, value) in this.registered.toList().enumerate()
+        ] + this.state.entries
+
+    /// Converts every value of the model in place: to a type such as `"float32"`, or to a device.
+    public function to(target : String) : void {
+        for (entry in this.namedState()) {
+            for (value in entry.values) { let _ := value.to_(target) }
+        }
+    }
 
     public function parameterCount() : Int {
         let mut total := 0
-        for (parameter in this.registered) { total += parameter.count() }
+        for (parameter in this.parameters()) { total += parameter.count() }
         total
     }
 
@@ -70,29 +164,33 @@ public class Module {
     }
 
     public function zeroGrad() : void {
-        for (parameter in this.registered) { parameter.zeroGrad() }
+        for (parameter in this.parameters()) { parameter.zeroGrad() }
     }
 
     public function forward(x : Variable) : Variable = x
 
-    /// Names and shapes, one line per registered parameter. It is intentionally
-    /// simple: Kestrel has no reflection over subclass fields.
+    /// The name, shape and type of every value, one line each.
     public function summary() : String {
-        let mut text := "Module with " + this.parameterCount().text() + " parameters\n"
-        for (parameter in this.registered) {
-            text = text + "  " + parameter.shape().text() + "\n"
-        }
-        text
+        let lines :=
+            [
+                f"  {entry.name} {stackedShape(entry.values)} {entry.values[0].dtype()}"
+                for entry in this.namedState()
+            ]
+        ([f"Module with {this.parameterCount()} parameters"] + lines).join("\n") + "\n"
     }
+}
+
+/// The shape of `values` stacked along the first axis.
+function stackedShape(values : List[Variable]) : List[Int] {
+    let first := values[0].shape().toList()
+    if values.length() == 1 { return first }
+    [[value.shape()[0] for value in values].sum()] + first[1:]
 }
 
 // ------------------------------------------------------------------ layers
 
 public class Identity extends Module {
-    new() {
-        this.registered = Array.empty()
-        this.trainingMode = true
-    }
+    new() { super() }
     @override
     public function forward(x : Variable) : Variable = x
 }
@@ -105,8 +203,7 @@ public class Linear extends Module {
     public var outFeatures : Int
 
     new(inFeatures : Int, outFeatures : Int, bias : Bool = true) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.inFeatures = inFeatures
         this.outFeatures = outFeatures
         this.hasBias = bias
@@ -115,39 +212,27 @@ public class Linear extends Module {
             Variable.uniform((outFeatures, inFeatures), 0.0 - bound, bound).requiresGrad_(true)
         this.biasValue =
             if bias then Variable.uniform((outFeatures,), 0.0 - bound, bound).requiresGrad_(true)
-            else Variable.zeros((outFeatures,))
-        this.registered =
-            if bias then [this.weight, this.biasValue].toArray() else [this.weight].toArray()
+            else Variable.empty()
+        this.state.add("weight", this.weight)
+        this.state.add("bias", this.biasValue)
     }
 
     @override
     public function forward(x : Variable) : Variable {
-        // A linear map accepts a matrix or a batched tensor whose last axis is
-        // the feature axis. Leading axes are folded into rows and restored.
-        let shape := x.shape()
-        let rank := shape.length()
-        let projected := if rank == 2 {
+        // The last axis holds the features. The others fold into rows and come back.
+        let shape := x.shape().toList()
+        let projected := if shape.length() <= 2 {
             x @ this.weight.transpose(0, 1)
-        } else if rank == 3 {
-            let rows := shape[0] * shape[1]
-            let flat := x.reshape((rows, this.inFeatures)) @ this.weight.transpose(0, 1)
-            flat.reshape((shape[0], shape[1], this.outFeatures))
-        } else if rank == 4 {
-            let rows := shape[0] * shape[1] * shape[2]
-            let flat := x.reshape((rows, this.inFeatures)) @ this.weight.transpose(0, 1)
-            flat.reshape((shape[0], shape[1], shape[2], this.outFeatures))
         } else {
-            x @ this.weight.transpose(0, 1)
+            let flat := x.reshape((-1, this.inFeatures)) @ this.weight.transpose(0, 1)
+            flat.reshape((shape[:-1] + [this.outFeatures]).toArray())
         }
         if this.hasBias then projected + this.biasValue else projected
     }
 }
 
 public class ReLU extends Module {
-    new() {
-        this.registered = Array.empty()
-        this.trainingMode = true
-    }
+    new() { super() }
     @override
     public function forward(x : Variable) : Variable = x.relu()
 }
@@ -155,8 +240,7 @@ public class ReLU extends Module {
 public class LeakyReLU extends Module {
     public var slope : double
     new(slope : double = 0.01) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.slope = slope
     }
     @override
@@ -166,8 +250,7 @@ public class LeakyReLU extends Module {
 public class ELU extends Module {
     public var alpha : double
     new(alpha : double = 1.0) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.alpha = alpha
     }
     @override
@@ -175,37 +258,25 @@ public class ELU extends Module {
 }
 
 public class GELU extends Module {
-    new() {
-        this.registered = Array.empty()
-        this.trainingMode = true
-    }
+    new() { super() }
     @override
     public function forward(x : Variable) : Variable = x.gelu()
 }
 
 public class SiLU extends Module {
-    new() {
-        this.registered = Array.empty()
-        this.trainingMode = true
-    }
+    new() { super() }
     @override
     public function forward(x : Variable) : Variable = x.silu()
 }
 
 public class Sigmoid extends Module {
-    new() {
-        this.registered = Array.empty()
-        this.trainingMode = true
-    }
+    new() { super() }
     @override
     public function forward(x : Variable) : Variable = x.sigmoid()
 }
 
 public class Tanh extends Module {
-    new() {
-        this.registered = Array.empty()
-        this.trainingMode = true
-    }
+    new() { super() }
     @override
     public function forward(x : Variable) : Variable = x.tanh()
 }
@@ -213,8 +284,7 @@ public class Tanh extends Module {
 public class Softmax extends Module {
     public var axis : Int
     new(axis : Int = 0 - 1) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.axis = axis
     }
     @override
@@ -224,8 +294,7 @@ public class Softmax extends Module {
 public class LogSoftmax extends Module {
     public var axis : Int
     new(axis : Int = 0 - 1) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.axis = axis
     }
     @override
@@ -235,8 +304,7 @@ public class LogSoftmax extends Module {
 public class Flatten extends Module {
     public var startDim : Int
     new(startDim : Int = 1) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.startDim = startDim
     }
     @override
@@ -246,8 +314,7 @@ public class Flatten extends Module {
 public class Dropout extends Module {
     public var probability : double
     new(probability : double = 0.5) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.probability = probability
     }
     @override
@@ -258,7 +325,7 @@ public class Dropout extends Module {
         if this.probability >= 1.0 {
             return x * 0.0
         }
-        let mask := Variable.bernoulli(x.shape(), 1.0 - this.probability)
+        let mask := Variable.bernoulli(x.shape(), 1.0 - this.probability).to(x.dtype())
         (x * mask) / (1.0 - this.probability)
     }
 }
@@ -267,12 +334,9 @@ public class Sequential extends Module {
     public var layers : List[Box[dyn Network]]
 
     new(layers : List[Box[dyn Network]]) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.layers = layers
-        for (layer in this.layers) {
-            for (parameter in layer.parameters()) { this.registered.append(parameter) }
-        }
+        this.state.addBoxes("", this.layers)
     }
 
     @override
@@ -289,12 +353,9 @@ public class ModuleList extends Module {
     public var layers : List[Box[dyn Network]]
 
     new(layers : List[Box[dyn Network]]) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.layers = layers
-        for (layer in this.layers) {
-            for (parameter in layer.parameters()) { this.registered.append(parameter) }
-        }
+        this.state.addBoxes("", this.layers)
     }
 
     @override
@@ -411,8 +472,7 @@ public class Conv2d extends Module {
         groups : Int = 1,
         bias : Bool = true,
     ) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.inChannels = inChannels
         this.outChannels = outChannels
         this.kernelSize = kernelSize
@@ -432,8 +492,8 @@ public class Conv2d extends Module {
         this.biasValue =
             if bias then Variable.uniform((outChannels,), 0.0 - bound, bound).requiresGrad_(true)
             else Variable.empty()
-        this.registered =
-            if bias then [this.weight, this.biasValue].toArray() else [this.weight].toArray()
+        this.state.add("weight", this.weight)
+        this.state.add("bias", this.biasValue)
     }
 
     @override
@@ -441,13 +501,181 @@ public class Conv2d extends Module {
         x.conv2d(this.weight, this.biasValue, this.stride, this.padding, this.dilation, this.groups)
 }
 
+/// A convolution over `(batch, channels, steps)`.
+public class Conv1d extends Module {
+    public var weight : Variable
+    public var biasValue : Variable
+    public var stride : Int
+    public var padding : Int
+    public var dilation : Int
+    public var groups : Int
+
+    new(
+        inChannels : Int,
+        outChannels : Int,
+        kernelSize : Int,
+        stride : Int = 1,
+        padding : Int = 0,
+        dilation : Int = 1,
+        groups : Int = 1,
+        bias : Bool = true,
+    ) {
+        super()
+        this.stride = stride
+        this.padding = padding
+        this.dilation = dilation
+        this.groups = groups
+        let bound := 1.0 / ((inChannels / groups) * kernelSize).toDouble().sqrt()
+        this.weight = trained([outChannels, inChannels / groups, kernelSize].toArray(), bound)
+        this.biasValue = if bias then trained([outChannels].toArray(), bound) else Variable.empty()
+        this.state.add("weight", this.weight)
+        this.state.add("bias", this.biasValue)
+    }
+
+    @override
+    public function forward(x : Variable) : Variable =
+        x.conv1d(this.weight, this.biasValue, this.stride, this.padding, this.dilation, this.groups)
+}
+
+/// The reverse of the sizes of a `Conv1d`: a stride of 2 doubles the steps.
+public class ConvTranspose1d extends Module {
+    public var weight : Variable
+    public var biasValue : Variable
+    public var stride : Int
+    public var padding : Int
+    public var outputPadding : Int
+    public var dilation : Int
+    public var groups : Int
+
+    new(
+        inChannels : Int,
+        outChannels : Int,
+        kernelSize : Int,
+        stride : Int = 1,
+        padding : Int = 0,
+        outputPadding : Int = 0,
+        groups : Int = 1,
+        bias : Bool = true,
+        dilation : Int = 1,
+    ) {
+        super()
+        this.stride = stride
+        this.padding = padding
+        this.outputPadding = outputPadding
+        this.dilation = dilation
+        this.groups = groups
+        let bound := 1.0 / ((outChannels / groups) * kernelSize).toDouble().sqrt()
+        this.weight = trained([inChannels, outChannels / groups, kernelSize].toArray(), bound)
+        this.biasValue = if bias then trained([outChannels].toArray(), bound) else Variable.empty()
+        this.state.add("weight", this.weight)
+        this.state.add("bias", this.biasValue)
+    }
+
+    @override
+    public function forward(x : Variable) : Variable =
+        x.convTranspose1d(
+            this.weight,
+            this.biasValue,
+            this.stride,
+            this.padding,
+            this.outputPadding,
+            this.dilation,
+            this.groups,
+        )
+}
+
+/// The reverse of the sizes of a `Conv2d`: a stride of 2 doubles the height and the width.
+public class ConvTranspose2d extends Module {
+    public var weight : Variable
+    public var biasValue : Variable
+    public var stride : Int
+    public var padding : Int
+    public var outputPadding : Int
+    public var dilation : Int
+    public var groups : Int
+
+    new(
+        inChannels : Int,
+        outChannels : Int,
+        kernelSize : Int,
+        stride : Int = 1,
+        padding : Int = 0,
+        outputPadding : Int = 0,
+        groups : Int = 1,
+        bias : Bool = true,
+        dilation : Int = 1,
+    ) {
+        super()
+        this.stride = stride
+        this.padding = padding
+        this.outputPadding = outputPadding
+        this.dilation = dilation
+        this.groups = groups
+        let bound := 1.0 / ((outChannels / groups) * kernelSize * kernelSize).toDouble().sqrt()
+        this.weight =
+            trained([inChannels, outChannels / groups, kernelSize, kernelSize].toArray(), bound)
+        this.biasValue = if bias then trained([outChannels].toArray(), bound) else Variable.empty()
+        this.state.add("weight", this.weight)
+        this.state.add("bias", this.biasValue)
+    }
+
+    @override
+    public function forward(x : Variable) : Variable =
+        x.convTranspose2d(
+            this.weight,
+            this.biasValue,
+            this.stride,
+            this.padding,
+            this.outputPadding,
+            this.dilation,
+            this.groups,
+        )
+}
+
+/// A trained value with random numbers between `-bound` and `bound`.
+function trained(shape : Array[Int], bound : double) : Variable =
+    Variable.uniform(shape, -bound, bound).requiresGrad_(true)
+
+/// Makes an image `scale` times as large. `mode` is `"nearest"` or `"bilinear"`.
+public class Upsample extends Module {
+    public var scale : Int
+    public var mode : String
+    new(scale : Int = 2, mode : String = "nearest") {
+        super()
+        this.scale = scale
+        this.mode = mode
+    }
+    @override
+    public function forward(x : Variable) : Variable {
+        let shape := x.shape()
+        x.upsample2d(shape[2] * this.scale, shape[3] * this.scale, this.mode)
+    }
+}
+
+/// Adds rows and columns of zeros around an image, each side with its own size.
+public class ZeroPad2d extends Module {
+    public var left : Int
+    public var right : Int
+    public var top : Int
+    public var bottom : Int
+    new(left : Int, right : Int, top : Int, bottom : Int) {
+        super()
+        this.left = left
+        this.right = right
+        this.top = top
+        this.bottom = bottom
+    }
+    @override
+    public function forward(x : Variable) : Variable =
+        x.pad2d(this.left, this.right, this.top, this.bottom)
+}
+
 public class MaxPool2d extends Module {
     public var kernelSize : Int
     public var stride : Int
     public var padding : Int
     new(kernelSize : Int, stride : Int = 0, padding : Int = 0) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.kernelSize = kernelSize
         this.stride = if stride == 0 then kernelSize else stride
         this.padding = padding
@@ -462,8 +690,7 @@ public class AvgPool2d extends Module {
     public var stride : Int
     public var padding : Int
     new(kernelSize : Int, stride : Int = 0, padding : Int = 0) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.kernelSize = kernelSize
         this.stride = if stride == 0 then kernelSize else stride
         this.padding = padding
@@ -477,8 +704,7 @@ public class AdaptiveAvgPool2d extends Module {
     public var outHeight : Int
     public var outWidth : Int
     new(outHeight : Int, outWidth : Int) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.outHeight = outHeight
         this.outWidth = outWidth
     }
@@ -502,8 +728,7 @@ public class BatchNorm2d extends Module {
         momentum : double = 0.1,
         affine : Bool = true,
     ) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.epsilon = epsilon
         this.momentum = momentum
         this.affine = affine
@@ -513,7 +738,10 @@ public class BatchNorm2d extends Module {
             if affine then Variable.zeros((numFeatures,)).requiresGrad_(true) else Variable.empty()
         this.runningMean = Variable.zeros((numFeatures,))
         this.runningVar = Variable.ones((numFeatures,))
-        this.registered = if affine then [this.weight, this.biasValue].toArray() else Array.empty()
+        this.state.add("weight", this.weight)
+        this.state.add("bias", this.biasValue)
+        this.state.addBuffer("running_mean", this.runningMean)
+        this.state.addBuffer("running_var", this.runningVar)
     }
 
     @override
@@ -529,6 +757,7 @@ public class BatchNorm2d extends Module {
         )
 }
 
+/// A batch norm over `(rows, channels)` or `(rows, channels, steps)`.
 public class BatchNorm1d extends Module {
     public var inner : BatchNorm2d
     new(
@@ -537,19 +766,12 @@ public class BatchNorm1d extends Module {
         momentum : double = 0.1,
         affine : Bool = true,
     ) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.inner = BatchNorm2d(numFeatures, epsilon, momentum, affine)
-        for (parameter in this.inner.parameters()) { this.registered.append(parameter) }
+        this.state.add("", this.inner)
     }
     @override
-    public function forward(x : Variable) : Variable {
-        let shape := x.shape()
-        let batch := shape[0]
-        let channels := shape[1]
-        let normalized := this.inner.forward(x.reshape((batch, channels, 1, 1)))
-        normalized.reshape((batch, channels))
-    }
+    public function forward(x : Variable) : Variable = this.inner.forward(x)
 }
 
 public class LayerNorm extends Module {
@@ -558,8 +780,7 @@ public class LayerNorm extends Module {
     public var epsilon : double
     public var affine : Bool
     new(normalizedSize : Int, epsilon : double = 0.00001, affine : Bool = true) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.epsilon = epsilon
         this.affine = affine
         this.weight =
@@ -568,7 +789,8 @@ public class LayerNorm extends Module {
         this.biasValue =
             if affine then Variable.zeros((normalizedSize,)).requiresGrad_(true)
             else Variable.empty()
-        this.registered = if affine then [this.weight, this.biasValue].toArray() else Array.empty()
+        this.state.add("weight", this.weight)
+        this.state.add("bias", this.biasValue)
     }
     @override
     public function forward(x : Variable) : Variable =
@@ -586,8 +808,7 @@ public class GroupNorm extends Module {
     public var affine : Bool
 
     new(numGroups : Int, numChannels : Int, epsilon : double = 0.00001, affine : Bool = true) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.numGroups = numGroups
         this.numChannels = numChannels
         this.epsilon = epsilon
@@ -596,29 +817,28 @@ public class GroupNorm extends Module {
             if affine then Variable.ones((numChannels,)).requiresGrad_(true) else Variable.empty()
         this.biasValue =
             if affine then Variable.zeros((numChannels,)).requiresGrad_(true) else Variable.empty()
-        this.registered = if affine then [this.weight, this.biasValue].toArray() else Array.empty()
+        this.state.add("weight", this.weight)
+        this.state.add("bias", this.biasValue)
     }
 
     @override
-    public function forward(x : Variable) : Variable {
-        let shape := x.shape()
-        let batch := shape[0]
-        let channels := shape[1]
-        let height := shape[2]
-        let width := shape[3]
-        let groupSize := channels / this.numGroups
-        let span := groupSize * height * width
-        let flattened := x.reshape((batch, this.numGroups, span))
-        let normalized :=
-            flattened.layerNorm(Variable.ones((span,)), Variable.zeros((span,)), this.epsilon)
-        let restored := normalized.reshape(shape)
-        if this.affine {
-            restored * this.weight.reshape((1, this.numChannels, 1, 1)) +
-                this.biasValue.reshape((1, this.numChannels, 1, 1))
-        } else {
-            restored
-        }
+    public function forward(x : Variable) : Variable =
+        x.groupNorm(this.weight, this.biasValue, this.numGroups, this.epsilon)
+}
+
+/// Divides by the root mean square of the last axis, as the Llama models do.
+public class RMSNorm extends Module {
+    public var weight : Variable
+    public var epsilon : double
+    new(normalizedSize : Int, epsilon : double = 0.00001) {
+        super()
+        this.epsilon = epsilon
+        this.weight = Variable.ones((normalizedSize,)).requiresGrad_(true)
+        this.state.add("weight", this.weight)
     }
+    @override
+    public function forward(x : Variable) : Variable =
+        x * (x.square().mean(-1, true) + this.epsilon).rsqrt() * this.weight
 }
 
 public class Embedding extends Module {
@@ -626,12 +846,11 @@ public class Embedding extends Module {
     public var numEmbeddings : Int
     public var embeddingDim : Int
     new(numEmbeddings : Int, embeddingDim : Int) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.numEmbeddings = numEmbeddings
         this.embeddingDim = embeddingDim
         this.weight = Variable.normal((numEmbeddings, embeddingDim), 0.0, 1.0).requiresGrad_(true)
-        this.registered = [this.weight].toArray()
+        this.state.add("weight", this.weight)
     }
     @override
     public function forward(x : Variable) : Variable = Variable.embedding(this.weight, x)
@@ -670,8 +889,7 @@ public class MultiheadAttention extends Module {
     public var causal : Bool
 
     new(embedDim : Int, heads : Int, bias : Bool = true, causal : Bool = false) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.embedDim = embedDim
         this.heads = heads
         this.headDim = embedDim / heads
@@ -681,10 +899,17 @@ public class MultiheadAttention extends Module {
         this.key = Linear(embedDim, embedDim, bias)
         this.value = Linear(embedDim, embedDim, bias)
         this.output = Linear(embedDim, embedDim, bias)
-        for (parameter in this.query.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.key.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.value.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.output.parameters()) { this.registered.append(parameter) }
+        // PyTorch keeps the three input projections in one matrix.
+        this.state.addStacked(
+            "in_proj_weight",
+            "in_proj_bias",
+            [
+                (this.query.weight, this.query.biasValue),
+                (this.key.weight, this.key.biasValue),
+                (this.value.weight, this.value.biasValue),
+            ],
+        )
+        this.state.add("out_proj", this.output)
     }
 
     @override
@@ -711,7 +936,7 @@ public class MultiheadAttention extends Module {
             )
         let scale := 1.0 / this.headDim.toDouble().sqrt()
         let scores := q.bmm(k.transpose(1, 2)) * scale
-        let past := if this.causal { scores + causalMask(steps) } else { scores }
+        let past := if this.causal { scores + causalMask(steps).to(x.dtype()) } else { scores }
         let seen := if let Some(hidden) := mask {
             (past.reshape((batch, this.heads, steps, steps)) + hidden).reshape(
                 (flatBatch, steps, steps),
@@ -744,8 +969,7 @@ public class TransformerEncoderLayer extends Module {
         dropout : double = 0.1,
         causal : Bool = false,
     ) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         let inner := if feedforwardDim <= 0 then embedDim * 4 else feedforwardDim
         this.feedforwardDim = inner
         this.attention = MultiheadAttention(embedDim, heads, causal = causal)
@@ -754,11 +978,11 @@ public class TransformerEncoderLayer extends Module {
         this.linear1 = Linear(embedDim, inner)
         this.linear2 = Linear(inner, embedDim)
         this.dropout = Dropout(dropout)
-        for (parameter in this.attention.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.norm1.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.norm2.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.linear1.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.linear2.parameters()) { this.registered.append(parameter) }
+        this.state.add("self_attn", this.attention)
+        this.state.add("norm1", this.norm1)
+        this.state.add("norm2", this.norm2)
+        this.state.add("linear1", this.linear1)
+        this.state.add("linear2", this.linear2)
     }
 
     @override
@@ -781,12 +1005,9 @@ public class TransformerEncoderLayer extends Module {
 public class TransformerEncoder extends Module {
     public var layers : List[Box[dyn Network]]
     new(layers : List[Box[dyn Network]]) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.layers = layers
-        for (layer in this.layers) {
-            for (parameter in layer.parameters()) { this.registered.append(parameter) }
-        }
+        this.state.addBoxes("layers", this.layers)
     }
     @override
     public function forward(x : Variable) : Variable {
@@ -798,6 +1019,27 @@ public class TransformerEncoder extends Module {
 
 // ------------------------------------------------------------------ recurrent layers
 
+/// The weight and the bias of a layer.
+function weights(layer : Linear) : (Variable, Variable) = (layer.weight, layer.biasValue)
+
+/// The weights of a cell with an ending on every name, as PyTorch numbers the layers of an LSTM.
+class Suffixed {
+    has Network
+    var suffix : String
+    var entries : List[StateEntry]
+    var values : List[Variable]
+    new(suffix : String, entries : List[StateEntry], values : List[Variable]) {
+        this.suffix = suffix
+        this.entries = entries
+        this.values = values
+    }
+    public function forward(x : Variable) : Variable = x
+    public function parameters() : List[Variable] = this.values
+    @override
+    public function namedState() : List[StateEntry] =
+        [StateEntry(entry.name + this.suffix, entry.values, entry.trained) for entry in this.entries]
+}
+
 /// One LSTM step. Four input projections and four hidden projections are kept
 /// separate so no gate slicing is needed; the arithmetic is the standard LSTM.
 public class LSTMCell extends Module {
@@ -807,16 +1049,15 @@ public class LSTMCell extends Module {
     public var hasBias : Bool
 
     new(inputSize : Int, hiddenSize : Int, bias : Bool = true) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.hiddenSize = hiddenSize
         this.hasBias = bias
         // One projection for the four input gates and one for the four
         // hidden gates: eight small matrix products per step become two.
         this.inputGates = Linear(inputSize, hiddenSize * 4, bias)
         this.hiddenGates = Linear(hiddenSize, hiddenSize * 4, bias)
-        for (parameter in this.inputGates.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.hiddenGates.parameters()) { this.registered.append(parameter) }
+        this.state.addStacked("weight_ih", "bias_ih", [weights(this.inputGates)])
+        this.state.addStacked("weight_hh", "bias_hh", [weights(this.hiddenGates)])
     }
 
     public function step(x : Variable, hidden : Variable, cell : Variable) : (Variable, Variable) {
@@ -836,36 +1077,80 @@ public class LSTMCell extends Module {
         (nextHidden, nextCell)
     }
 
+    /// Every step of a `(steps, batch, features)` sequence, in one native operation: the input
+    /// projection is a single product and the backward pass walks the recurrence once.
+    public function run(x : Variable) : Variable {
+        let none := Variable.zeros((this.hiddenSize * 4,)).to(x.dtype())
+        x.lstmForward(
+            this.inputGates.weight,
+            if this.hasBias then this.inputGates.biasValue else none,
+            this.hiddenGates.weight,
+            if this.hasBias then this.hiddenGates.biasValue else none,
+        )
+    }
+
     public function zeros(batch : Int) : (Variable, Variable) {
         let shape := (batch, this.hiddenSize)
         (Variable.zeros(shape), Variable.zeros(shape))
     }
 }
 
+/// LSTM layers over a `(steps, batch, features)` sequence. `layers` stacks several, each
+/// one over the output of the one before. With `bidirectional = true` every layer also reads the
+/// sequence backward, and the output holds both results side by side.
 public class LSTM extends Module {
+    /// The first layer. `others` holds the rest: its backward cell, then those of the next layers.
     public var cell : LSTMCell
+    public var others : List[LSTMCell]
     public var hiddenSize : Int
     public var inputSize : Int
+    public var layers : Int
+    public var bidirectional : Bool
 
-    new(inputSize : Int, hiddenSize : Int, bias : Bool = true) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+    new(
+        inputSize : Int,
+        hiddenSize : Int,
+        bias : Bool = true,
+        layers : Int = 1,
+        bidirectional : Bool = false,
+    ) {
+        super()
         this.hiddenSize = hiddenSize
         this.inputSize = inputSize
+        this.layers = layers
+        this.bidirectional = bidirectional
+        let directions := if bidirectional then 2 else 1
         this.cell = LSTMCell(inputSize, hiddenSize, bias)
-        for (parameter in this.cell.parameters()) { this.registered.append(parameter) }
+        this.others =
+            [
+                LSTMCell(if at < directions then inputSize else hiddenSize * directions, hiddenSize, bias)
+                for at in 1..layers * directions
+            ]
+        this.state.add("", Suffixed("_l0", this.cell.namedState(), this.cell.parameters()))
+        for (at in 1..layers * directions) {
+            let suffix := f"_l{at / directions}" + (if at % directions == 1 then "_reverse" else "")
+            this.state.add(
+                "",
+                Suffixed(suffix, this.others[at - 1].namedState(), this.others[at - 1].parameters()),
+            )
+        }
     }
 
     @override
     public function forward(x : Variable) : Variable {
-        // The sequence runs in one native op: the input projection is a single
-        // product and the backward pass walks the hidden recurrence once.
-        x.lstmForward(
-            this.cell.inputGates.weight,
-            this.cell.inputGates.biasValue,
-            this.cell.hiddenGates.weight,
-            this.cell.hiddenGates.biasValue,
-        )
+        let directions := if this.bidirectional then 2 else 1
+        let mut value := x
+        for (layer in 0..this.layers) {
+            let first := layer * directions
+            let ahead :=
+                if first == 0 then this.cell.run(value) else this.others[first - 1].run(value)
+            value = if this.bidirectional {
+                ahead.cat(this.others[first].run(value.flip(0)).flip(0), 2)
+            } else {
+                ahead
+            }
+        }
+        value
     }
 }
 
@@ -880,8 +1165,7 @@ public class GRUCell extends Module {
     public var hiddenSize : Int
 
     new(inputSize : Int, hiddenSize : Int, bias : Bool = true) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.hiddenSize = hiddenSize
         this.inputReset = Linear(inputSize, hiddenSize, bias)
         this.inputUpdate = Linear(inputSize, hiddenSize, bias)
@@ -889,12 +1173,16 @@ public class GRUCell extends Module {
         this.hiddenReset = Linear(hiddenSize, hiddenSize, bias)
         this.hiddenUpdate = Linear(hiddenSize, hiddenSize, bias)
         this.hiddenNew = Linear(hiddenSize, hiddenSize, bias)
-        for (parameter in this.inputReset.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.inputUpdate.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.inputNew.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.hiddenReset.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.hiddenUpdate.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.hiddenNew.parameters()) { this.registered.append(parameter) }
+        this.state.addStacked(
+            "weight_ih",
+            "bias_ih",
+            [weights(this.inputReset), weights(this.inputUpdate), weights(this.inputNew)],
+        )
+        this.state.addStacked(
+            "weight_hh",
+            "bias_hh",
+            [weights(this.hiddenReset), weights(this.hiddenUpdate), weights(this.hiddenNew)],
+        )
     }
 
     public function step(x : Variable, hidden : Variable) : Variable {
@@ -904,40 +1192,74 @@ public class GRUCell extends Module {
         candidate + update * (hidden - candidate)
     }
 
+    /// Every step of a `(steps, batch, features)` sequence.
+    public function run(x : Variable) : Variable {
+        let mut hidden := this.zeros(x.shape()[1]).to(x.dtype())
+        let mut outputs : List[Variable] = []
+        for (step in 0..x.shape()[0]) {
+            hidden = this.step(x[step], hidden)
+            outputs = outputs + [hidden]
+        }
+        stack(outputs, 0)
+    }
+
     public function zeros(batch : Int) : Variable = Variable.zeros((batch, this.hiddenSize))
 }
 
-/// A one-layer GRU over a `(steps, batch, features)` sequence.
+/// GRU layers over a `(steps, batch, features)` sequence. `layers` stacks several, each
+/// one over the output of the one before. With `bidirectional = true` every layer also reads the
+/// sequence backward, and the output holds both results side by side.
 public class GRU extends Module {
+    /// The first layer. `others` holds the rest: its backward cell, then those of the next layers.
     public var cell : GRUCell
+    public var others : List[GRUCell]
     public var hiddenSize : Int
+    public var layers : Int
+    public var bidirectional : Bool
 
-    new(inputSize : Int, hiddenSize : Int, bias : Bool = true) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+    new(
+        inputSize : Int,
+        hiddenSize : Int,
+        bias : Bool = true,
+        layers : Int = 1,
+        bidirectional : Bool = false,
+    ) {
+        super()
         this.hiddenSize = hiddenSize
+        this.layers = layers
+        this.bidirectional = bidirectional
+        let directions := if bidirectional then 2 else 1
         this.cell = GRUCell(inputSize, hiddenSize, bias)
-        for (parameter in this.cell.parameters()) { this.registered.append(parameter) }
+        this.others =
+            [
+                GRUCell(if at < directions then inputSize else hiddenSize * directions, hiddenSize, bias)
+                for at in 1..layers * directions
+            ]
+        this.state.add("", Suffixed("_l0", this.cell.namedState(), this.cell.parameters()))
+        for (at in 1..layers * directions) {
+            let suffix := f"_l{at / directions}" + (if at % directions == 1 then "_reverse" else "")
+            this.state.add(
+                "",
+                Suffixed(suffix, this.others[at - 1].namedState(), this.others[at - 1].parameters()),
+            )
+        }
     }
 
     @override
     public function forward(x : Variable) : Variable {
-        let shape := x.shape()
-        let steps := shape[0]
-        let batch := shape[1]
-        let mut hidden := this.cell.zeros(batch)
-        let mut output := Variable.empty()
-        let mut first := true
-        for (step in range(steps)) {
-            hidden = this.cell.step(x[step], hidden)
-            if first {
-                output = hidden.unsqueeze(0)
-                first = false
+        let directions := if this.bidirectional then 2 else 1
+        let mut value := x
+        for (layer in 0..this.layers) {
+            let first := layer * directions
+            let ahead :=
+                if first == 0 then this.cell.run(value) else this.others[first - 1].run(value)
+            value = if this.bidirectional {
+                ahead.cat(this.others[first].run(value.flip(0)).flip(0), 2)
             } else {
-                output = output.cat(hidden.unsqueeze(0), 0)
+                ahead
             }
         }
-        output
+        value
     }
 }
 
@@ -948,52 +1270,85 @@ public class RNNCell extends Module {
     public var hiddenSize : Int
 
     new(inputSize : Int, hiddenSize : Int, bias : Bool = true) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.hiddenSize = hiddenSize
         this.inputProjection = Linear(inputSize, hiddenSize, bias)
         this.hiddenProjection = Linear(hiddenSize, hiddenSize, bias)
-        for (parameter in this.inputProjection.parameters()) { this.registered.append(parameter) }
-        for (parameter in this.hiddenProjection.parameters()) { this.registered.append(parameter) }
+        this.state.addStacked("weight_ih", "bias_ih", [weights(this.inputProjection)])
+        this.state.addStacked("weight_hh", "bias_hh", [weights(this.hiddenProjection)])
     }
 
     public function step(x : Variable, hidden : Variable) : Variable =
         (this.inputProjection.forward(x) + this.hiddenProjection.forward(hidden)).tanh()
 
+    /// Every step of a `(steps, batch, features)` sequence.
+    public function run(x : Variable) : Variable {
+        let mut hidden := this.zeros(x.shape()[1]).to(x.dtype())
+        let mut outputs : List[Variable] = []
+        for (step in 0..x.shape()[0]) {
+            hidden = this.step(x[step], hidden)
+            outputs = outputs + [hidden]
+        }
+        stack(outputs, 0)
+    }
+
     public function zeros(batch : Int) : Variable = Variable.zeros((batch, this.hiddenSize))
 }
 
-/// A one-layer tanh RNN over a `(steps, batch, features)` sequence.
+/// Tanh RNN layers over a `(steps, batch, features)` sequence. `layers` stacks several, each
+/// one over the output of the one before. With `bidirectional = true` every layer also reads the
+/// sequence backward, and the output holds both results side by side.
 public class RNN extends Module {
+    /// The first layer. `others` holds the rest: its backward cell, then those of the next layers.
     public var cell : RNNCell
+    public var others : List[RNNCell]
     public var hiddenSize : Int
+    public var layers : Int
+    public var bidirectional : Bool
 
-    new(inputSize : Int, hiddenSize : Int, bias : Bool = true) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+    new(
+        inputSize : Int,
+        hiddenSize : Int,
+        bias : Bool = true,
+        layers : Int = 1,
+        bidirectional : Bool = false,
+    ) {
+        super()
         this.hiddenSize = hiddenSize
+        this.layers = layers
+        this.bidirectional = bidirectional
+        let directions := if bidirectional then 2 else 1
         this.cell = RNNCell(inputSize, hiddenSize, bias)
-        for (parameter in this.cell.parameters()) { this.registered.append(parameter) }
+        this.others =
+            [
+                RNNCell(if at < directions then inputSize else hiddenSize * directions, hiddenSize, bias)
+                for at in 1..layers * directions
+            ]
+        this.state.add("", Suffixed("_l0", this.cell.namedState(), this.cell.parameters()))
+        for (at in 1..layers * directions) {
+            let suffix := f"_l{at / directions}" + (if at % directions == 1 then "_reverse" else "")
+            this.state.add(
+                "",
+                Suffixed(suffix, this.others[at - 1].namedState(), this.others[at - 1].parameters()),
+            )
+        }
     }
 
     @override
     public function forward(x : Variable) : Variable {
-        let shape := x.shape()
-        let steps := shape[0]
-        let batch := shape[1]
-        let mut hidden := this.cell.zeros(batch)
-        let mut output := Variable.empty()
-        let mut first := true
-        for (step in range(steps)) {
-            hidden = this.cell.step(x[step], hidden)
-            if first {
-                output = hidden.unsqueeze(0)
-                first = false
+        let directions := if this.bidirectional then 2 else 1
+        let mut value := x
+        for (layer in 0..this.layers) {
+            let first := layer * directions
+            let ahead :=
+                if first == 0 then this.cell.run(value) else this.others[first - 1].run(value)
+            value = if this.bidirectional {
+                ahead.cat(this.others[first].run(value.flip(0)).flip(0), 2)
             } else {
-                output = output.cat(hidden.unsqueeze(0), 0)
+                ahead
             }
         }
-        output
+        value
     }
 }
 
@@ -1029,6 +1384,174 @@ public function stack(values : List[Variable], axis : Int) : Variable {
 }
 
 // ------------------------------------------------------------------ state files
+
+// One value in a safetensors file: its name, type and shape, and the place of its bytes.
+record Stored(name : String, kind : String, shape : List[Int], start : Int, count : Int)
+
+// The type names of the format, and those of Kestrel.
+const KINDS : List[(String, String)] = [
+    ("F64", "float64"), ("F32", "float32"), ("F16", "float16"), ("BF16", "bfloat16"),
+    ("I64", "int64"), ("I32", "int32"), ("I16", "int16"), ("I8", "int8"),
+    ("U64", "uint64"), ("U32", "uint32"), ("U16", "uint16"), ("U8", "uint8"), ("BOOL", "bool"),
+]
+
+function sizeOf(kind : String) : Int =
+    if kind.endsWith("64") then 8 else if kind.endsWith("32") then 4 else if kind.endsWith("16") then 2 else 1
+
+/// The values that a safetensors file lists. The file starts with the length of a JSON header.
+function storedValues(path : String) : List[Stored] or Error with Effects {
+    let size := fs.size(path)?
+    let mut length := 0
+    for (byte in fs.readBytes(path, 0, 8)?.toList().reversed()) {
+        // A larger length is no real header, and would overflow.
+        if length > 100000000 { return Error(f"{path} is not a safetensors file.") }
+        length = length * 256 + byte
+    }
+    if size < 8 || length > size - 8 { return Error(f"{path} is not a safetensors file.") }
+    let header := json.parse(fs.readBytes(path, 8, length)?.decodeUtf8()?)?
+    let JObject(fields) := header otherwise { return Error(f"{path} is not a safetensors file.") }
+    let mut found : List[Stored] = []
+    for ((name, value) in fields) {
+        if name == "__metadata__" { continue }
+        let mut kind := ""
+        let mut shape : List[Int] = []
+        let mut place : List[Int] = []
+        if let JObject(parts) := value {
+            for ((key, part) in parts) {
+                match (key, part) {
+                    ("dtype", JString(text)) => {
+                        kind = [ours for (theirs, ours) in KINDS if theirs == text].first() ?? ""
+                    },
+                    ("shape", JArray(sizes)) => { shape = wholeNumbers(sizes) },
+                    ("data_offsets", JArray(ends)) => { place = wholeNumbers(ends) },
+                    _ => {},
+                }
+            }
+        }
+        let count := shape.product() * sizeOf(kind)
+        let fits := place.length() == 2 && place[1] - place[0] == count && place[1] <= size - 8 - length
+        if kind.isEmpty() || !fits {
+            return Error(f"{path} describes `{name}` in a way that this version does not read.")
+        }
+        found = found + [Stored(name, kind, shape, 8 + length + place[0], count)]
+    }
+    found
+}
+
+function wholeNumbers(values : List[Json]) : List[Int] =
+    [match value { JNumber(number) => number.toInt(), _ => -1 } for value in values]
+
+function readStored(path : String, value : Stored) : Variable or Error with Effects =
+    Variable.fromBytes(fs.readBytes(path, value.start, value.count)?, value.shape.toArray(), value.kind)
+
+/// Every value of a safetensors file, by name. PyTorch and Hugging Face write these files.
+public function readSafetensors(path : String) : Map[String, Variable] or Error with Effects {
+    let mut found : List[(String, Variable)] = []
+    for (value in storedValues(path)?) { found = found + [(value.name, readStored(path, value)?)] }
+    found.toMap()
+}
+
+/// Writes values as a safetensors file, each in its own type.
+public function writeSafetensors(path : String, values : Map[String, Variable]) : void or Error with Effects =
+    writeEntries(path, [(name, [value]) for (name, value) in values])?
+
+function writeEntries(path : String, values : List[(String, List[Variable])]) : void or Error with Effects {
+    let sorted := values.sorted(key = entry => entry[0])
+    let mut fields : List[(String, Json)] = [("__metadata__", JObject([("format", JString("pt"))]))]
+    let mut at := 0
+    for ((name, parts) in sorted) {
+        let dtype := parts[0].dtype()
+        let kind := [theirs for (theirs, ours) in KINDS if ours == dtype][0]
+        let shape := stackedShape(parts)
+        let end := at + shape.product() * sizeOf(dtype)
+        let numbers := (list : List[Int]) => JArray([JNumber(item.toDouble()) for item in list])
+        fields =
+            fields +
+                [
+                    (
+                        name,
+                        JObject(
+                            [
+                                ("dtype", JString(kind)),
+                                ("shape", numbers(shape)),
+                                ("data_offsets", numbers([at, end])),
+                            ],
+                        ),
+                    ),
+                ]
+        at = end
+    }
+    let text := json.stringify(JObject(fields))
+    // Spaces fill the header up, so that the numbers start at a multiple of eight.
+    let header := text.padEnd(text.length() + (8 - text.byteLength() % 8) % 8).bytes()
+    let mut prefix := BinaryWriter()
+    prefix.u64le(header.length())
+    // The old file stays until the new one is complete.
+    let partial := path + ".partial"
+    fs.writeBytes(partial, prefix.toBytes().concat(header))?
+    for ((_, parts) in sorted) {
+        for (part in parts) { fs.appendBytes(partial, part.toBytes())? }
+    }
+    fs.rename(partial, path)?
+}
+
+/// Writes the weights of a model as one safetensors file, which `safetensors.torch.load_file` in
+/// Python opens. `rename` gives the name in the file for a name in the model.
+public function saveSafetensors(
+    model : Module,
+    path : String,
+    rename : (String) -> String = name => name,
+) : void or Error with Effects =
+    writeEntries(path, [(rename(entry.name), entry.values) for entry in model.namedState()])?
+
+/// Fills a model with the weights of a safetensors file. The names and shapes must match; the
+/// numbers convert to the type of the model. `rename` gives the name in the file for a name in the
+/// model. With `strict = false` the model keeps the values that the file does not have, and
+/// ignores the others in the file.
+public function loadSafetensors(
+    model : Module,
+    path : String,
+    rename : (String) -> String = name => name,
+    strict : Bool = true,
+) : void or Error with Effects {
+    let mut stored := [(value.name, value) for value in storedValues(path)?].toMap()
+    let mut missing : List[String] = []
+    for (entry in model.namedState()) {
+        let name := rename(entry.name)
+        if let Some(value) := stored.get(name) {
+            let wanted := stackedShape(entry.values)
+            if value.shape != wanted {
+                return Error(f"`{name}` has the shape {value.shape} in {path}, and {wanted} in the model.")
+            }
+            let source := readStored(path, value)?
+            let mut start := 0
+            for (part in entry.values) {
+                if entry.values.length() == 1 {
+                    let _ := part.copy_(source)
+                } else {
+                    let _ := part.copy_(source.slice(0, start, start + part.shape()[0]))
+                    start += part.shape()[0]
+                }
+            }
+            stored = stored.remove(name)
+        } else {
+            missing = missing + [name]
+        }
+    }
+    if strict {
+        // PyTorch counts the batches of a batch norm, and no calculation uses the count.
+        let unused := [name for (name, _) in stored if !name.endsWith("num_batches_tracked")].sorted()
+        let some := (names : List[String]) =>
+            names.take(5).join(", ") + (if names.length() > 5 then f" and {names.length() - 5} more" else "")
+        if !missing.isEmpty() {
+            let others := if unused.isEmpty() then "" else f" The file also has {some(unused)}, which the model does not use."
+            return Error(f"{path} has no {some(missing)}.{others}")
+        }
+        if !unused.isEmpty() {
+            return Error(f"The model has no {some(unused)}, which {path} contains. Pass `strict = false` to ignore them.")
+        }
+    }
+}
 
 /// Writes every parameter in `Module.parameters()` order to `path.0`,
 /// `path.1`, and so on. Loading must use the same model and the same order.
@@ -1116,13 +1639,12 @@ public class MLP extends Module {
         outputs : Int,
         move activation : Box[dyn Network] = box(ReLU()),
     ) {
-        this.registered = Array.empty()
-        this.trainingMode = true
+        super()
         this.first = Linear(inputs, hiddenSize)
         this.second = Linear(hiddenSize, outputs)
         this.hidden = activation
-        this.registered =
-            [this.first.weight, this.first.biasValue, this.second.weight, this.second.biasValue].toArray()
+        this.state.add("first", this.first)
+        this.state.add("second", this.second)
     }
 
     @override

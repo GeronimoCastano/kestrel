@@ -125,6 +125,69 @@ impl Emitter<'_> {
                     ))
                 }
             }
+            "fromBytes" => {
+                let (bytes, dtype) = (self.atom(&atoms[0]), self.atom(&atoms[2]));
+                self.variable_shape_call(&atoms[1], |rank, dims| {
+                    format!("k_ad_from_bytes({bytes}, {rank}, {dims}, {dtype}, {at})")
+                })
+            }
+            "toBytes" => Ok(format!("k_ad_to_bytes({}, {at})", pointer(0)?)),
+            "setDefaultDtype" => Ok(format!(
+                "k_ad_set_default_dtype({}, {at})",
+                self.atom(&atoms[0])
+            )),
+            "defaultDtype" => Ok("k_ad_default_dtype_text()".into()),
+            "flip" => Ok(format!(
+                "k_ad_flip({}, {}, {at})",
+                pointer(0)?,
+                self.atom(&atoms[1])
+            )),
+            "pad2d" => Ok(format!(
+                "k_ad_pad({}, {}, {}, {}, {}, {}, {at})",
+                pointer(0)?,
+                self.atom(&atoms[1]),
+                self.atom(&atoms[2]),
+                self.atom(&atoms[3]),
+                self.atom(&atoms[4]),
+                if atoms.len() > 5 { as_double(5)? } else { "0.0".into() }
+            )),
+            "conv1d" => Ok(format!(
+                "k_ad_conv1d({}, {}, {}, {}, {}, {}, {}, {at})",
+                pointer(0)?,
+                pointer(1)?,
+                pointer(2)?,
+                self.atom(&atoms[3]),
+                self.atom(&atoms[4]),
+                self.atom(&atoms[5]),
+                self.atom(&atoms[6])
+            )),
+            "convTranspose1d" | "convTranspose2d" => Ok(format!(
+                "k_ad_conv_transpose{}({}, {}, {}, {}, {}, {}, {}, {}, {at})",
+                &operation[13..],
+                pointer(0)?,
+                pointer(1)?,
+                pointer(2)?,
+                self.atom(&atoms[3]),
+                self.atom(&atoms[4]),
+                self.atom(&atoms[5]),
+                self.atom(&atoms[6]),
+                self.atom(&atoms[7])
+            )),
+            "upsample2d" => Ok(format!(
+                "k_ad_upsample2d({}, {}, {}, {}, {at})",
+                pointer(0)?,
+                self.atom(&atoms[1]),
+                self.atom(&atoms[2]),
+                self.atom(&atoms[3])
+            )),
+            "groupNorm" => Ok(format!(
+                "k_ad_group_norm({}, {}, {}, {}, {}, {at})",
+                pointer(0)?,
+                pointer(1)?,
+                pointer(2)?,
+                self.atom(&atoms[3]),
+                self.atom(&atoms[4])
+            )),
             "fromTensor" => {
                 let (id, expression) = self.variable_record(&atoms[0])?;
                 if !matches!(self.program.layouts[id].kind, LayoutKind::Tensor) {
@@ -569,8 +632,8 @@ impl Emitter<'_> {
                 self.atom(&atoms[1]),
                 pointer(0)?
             )),
-            "to" => Ok(format!(
-                "k_ad_to({}, {}, {at})",
+            "to" | "to_" => Ok(format!(
+                "k_ad_{operation}({}, {}, {at})",
                 pointer(0)?,
                 self.atom(&atoms[1])
             )),

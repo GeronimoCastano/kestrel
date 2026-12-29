@@ -15276,6 +15276,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.native_type(&Type::named("std.core.RuntimeError"), node)?;
                 return self.numerical_call_value(name, values, &selected.signature, result, node);
             }
+            if name.starts_with("std.binary.rt.") {
+                return self.numerical_call_value(name, values, &selected.signature, result, node);
+            }
             // Pictures sit behind std.image.rt, whose fixed signatures the module table
             // declares, and run in image_runtime.c.
             if name.starts_with("std.image.rt.") {

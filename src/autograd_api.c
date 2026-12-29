@@ -433,6 +433,28 @@ static KVariable k_ad_lstm_sequence(KVariable x, KVariable wih, KVariable bih, K
     K_AD_RETURN(5, lstm_sequence, v[0], v[1], v[2], v[3], v[4], loc);
 }
 
+// ---------------------------------------------------------------- bytes
+
+/// The numbers of `bytes`, which other tools wrote in the type `name`. Whole numbers become float64.
+static KVariable k_ad_from_bytes(KString bytes, int64_t rank, const int64_t *shape, KString name, KLocation loc) {
+    KNumberType type = k_number_type(name, loc);
+    KVariable result = k_ad_raw(rank, shape, type <= K_NUMBER_BF16 ? (KAdDtype)type : K_AD_F64, loc);
+    if (k_number_count(bytes, type, loc) != result.node->length) k_ad_trap(loc, "Variable.fromBytes needs as many numbers as its shape holds");
+    if (type <= K_NUMBER_F32) { memcpy(result.node->data, bytes.data, bytes.length); return result; }
+    for (int64_t i = 0; i < result.node->length; ++i) k_ad_put(result.node, i, k_number_get(bytes.data, type, i));
+    return result;
+}
+
+/// The values in their own type, little-endian.
+static KString k_ad_to_bytes(KVariable value, KLocation loc) {
+    if (!value.node) k_ad_trap(loc, "Variable.toBytes needs a value");
+    KNumberType type = (KNumberType)value.node->dtype;
+    KString result = k_string_new((size_t)value.node->length * k_number_types[type].size);
+    if (type <= K_NUMBER_F32) { memcpy(result.owner->bytes, value.node->data, result.length); return result; }
+    for (int64_t i = 0; i < value.node->length; ++i) k_number_put(result.owner->bytes, type, i, k_ad_get(value.node, i), loc);
+    return result;
+}
+
 // ---------------------------------------------------------------- the backward pass
 
 /// The gradient of a cast goes back in the type of the input.

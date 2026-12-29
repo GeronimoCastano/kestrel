@@ -1138,6 +1138,27 @@ static KVariable k_ad_to(KVariable value, KString name, KLocation loc) {
     return k_ad_cast(value, (KAdDtype)dtype, loc);
 }
 
+/// `k_ad_to` for a leaf, whose handles all see the change. A gradient does not survive it.
+static KVariable k_ad_to_(KVariable value, KString name, KLocation loc) {
+    k_ad_require_leaf(value, loc);
+    KVariable plain = k_ad_detach(value), changed = k_ad_to(plain, name, loc);
+    k_variable_drop(&plain);
+    KAdNode *node = value.node;
+    if (changed.node->dtype != node->dtype) {
+        k_ad_grad_reset(node);
+        // Every handle keeps its node, so the two nodes trade their values.
+        void *data = node->data;
+        KAdDtype dtype = node->dtype;
+        node->data = changed.node->data;
+        node->dtype = changed.node->dtype;
+        changed.node->data = data;
+        changed.node->dtype = dtype;
+        node->version += 1;
+    }
+    k_variable_drop(&changed);
+    return k_variable_copy(value);
+}
+
 static bool k_ad_training = true;
 static void k_ad_set_training(bool value) { k_ad_training = value; }
 static bool k_ad_is_training(void) { return k_ad_training; }

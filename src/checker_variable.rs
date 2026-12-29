@@ -128,9 +128,11 @@ impl Checker<'_> {
             Type::named("double")
         } else if matches!(name.as_str(), "requiresGrad" | "isLeaf") {
             Type::named("Bool")
-        } else if matches!(name.as_str(), "text" | "debug" | "dtype" | "device") {
+        } else if matches!(name.as_str(), "text" | "debug" | "dtype" | "device" | "defaultDtype") {
             Type::named("String")
-        } else if name == "seed" || name == "backward" || name == "zeroGrad" || name == "setTraining" || name == "setGradEnabled" || name == "save" || name == "copyFromFile" || name == "__scaleGrad" || name == "__clampGrad" || name == "adamStep" {
+        } else if name == "toBytes" {
+            Type::named("Bytes")
+        } else if name == "setDefaultDtype" || name == "seed" || name == "backward" || name == "zeroGrad" || name == "setTraining" || name == "setGradEnabled" || name == "save" || name == "copyFromFile" || name == "__scaleGrad" || name == "__clampGrad" || name == "adamStep" {
             Type::named("void")
         } else if name == "isTraining" || name == "isGradEnabled" {
             Type::named("Bool")
@@ -389,9 +391,12 @@ fn variable_argument(name: &str, label: &str) -> VariableArgument {
         (_, "other") => return Operand,
         (_, "shape") => return Shape,
         (_, "values") => return Exactly(Type::applied("Array", vec![Type::named("double")])),
-        (_, "dtype" | "device" | "path") => "String",
+        (_, "dtype" | "device" | "path" | "mode") => "String",
+        (_, "bytes") => "Bytes",
+        ("pad2d", "left" | "right" | "top" | "bottom") => "Int",
         (_, "keepdim" | "retainGraph" | "training" | "requiresGrad" | "enabled") => "Bool",
         (_, "axis" | "dim" | "dim0" | "dim1" | "startDim" | "start" | "end" | "steps") => "Int",
+        (_, "outputPadding") => "Int",
         (_, "stride" | "padding" | "dilation" | "groups" | "kernel" | "outHeight" | "outWidth") => {
             "Int"
         }
@@ -438,6 +443,9 @@ fn variable_static(name: &str) -> Option<VariableSpec> {
             | "load"
             | "seed"
             | "adamStep"
+            | "fromBytes"
+            | "setDefaultDtype"
+            | "defaultDtype"
     )
     .then_some(VariableSpec {
         hint: || "Use a shape tuple or Array[Int], then the values the factory needs.",
@@ -452,7 +460,9 @@ fn variable_static_labels(name: &str, arity: usize) -> Option<Vec<Option<&'stati
         ("normal", 3) => &[Some("shape"), Some("mean"), Some("sigma")],
         ("bernoulli", 2) => &[Some("shape"), Some("p")],
         ("setTraining", 1) => &[Some("training")],
-        ("isTraining" | "empty" | "liveNodes" | "liveBytes" | "isGradEnabled", 0) => &[],
+        ("isTraining" | "empty" | "liveNodes" | "liveBytes" | "isGradEnabled" | "defaultDtype", 0) => &[],
+        ("setDefaultDtype", 1) => &[Some("dtype")],
+        ("fromBytes", 3) => &[Some("bytes"), Some("shape"), Some("dtype")],
         ("setGradEnabled", 1) => &[Some("enabled")],
         ("load", 1) => &[Some("path")],
         ("embedding", 2) => &[Some("weight"), Some("indices")],
@@ -586,6 +596,15 @@ fn variable_method(name: &str) -> Option<VariableSpec> {
             | "lstmCell"
             | "lstmHidden"
             | "lstmForward"
+            | "toBytes"
+            | "to_"
+            | "flip"
+            | "pad2d"
+            | "conv1d"
+            | "convTranspose1d"
+            | "convTranspose2d"
+            | "upsample2d"
+            | "groupNorm"
     );
     if !known {
         return None;
@@ -603,12 +622,12 @@ fn variable_labels(name: &str, arity: usize) -> Option<Vec<Option<&'static str>>
         | "log2" | "log10" | "sqrt" | "rsqrt" | "sin" | "cos" | "tan" | "asin" | "acos"
         | "atan" | "sinh" | "cosh" | "tanh" | "sigmoid" | "relu" | "silu" | "gelu"
         | "sum" | "mean" | "prod" | "max" | "min" | "argmax" | "argmin" | "norm"
-        | "squeeze" | "flatten" | "zero_", 0) => &[],
+        | "squeeze" | "flatten" | "zero_" | "toBytes", 0) => &[],
         ("isTraining", 0) => &[],
         ("backward", 0) => &[],
         ("backward", 1) => &[Some("retainGraph")],
         ("requiresGrad_", 1) => &[Some("requiresGrad")],
-        ("to", 1) => &[Some("dtype")],
+        ("to" | "to_", 1) => &[Some("dtype")],
         ("save" | "copyFromFile", 1) => &[Some("path")],
         ("__scaleGrad", 1) => &[Some("factor")],
         ("__clampGrad", 2) => &[Some("minimum"), Some("maximum")],
@@ -626,7 +645,13 @@ fn variable_labels(name: &str, arity: usize) -> Option<Vec<Option<&'static str>>
         ("softplus", 2) => &[Some("beta"), Some("threshold")],
         ("clamp", 2) => &[Some("min"), Some("max")],
         ("crossEntropy" | "nllLoss" | "binaryCrossEntropy", 1) => &[Some("target")],
-        ("conv2d", 6) => &[Some("weight"), Some("bias"), Some("stride"), Some("padding"), Some("dilation"), Some("groups")],
+        ("flip", 1) => &[Some("axis")],
+        ("pad2d", 4) => &[Some("left"), Some("right"), Some("top"), Some("bottom")],
+        ("pad2d", 5) => &[Some("left"), Some("right"), Some("top"), Some("bottom"), Some("value")],
+        ("convTranspose1d" | "convTranspose2d", 7) => &[Some("weight"), Some("bias"), Some("stride"), Some("padding"), Some("outputPadding"), Some("dilation"), Some("groups")],
+        ("upsample2d", 3) => &[Some("outHeight"), Some("outWidth"), Some("mode")],
+        ("groupNorm", 4) => &[Some("weight"), Some("bias"), Some("groups"), Some("epsilon")],
+        ("conv1d" | "conv2d", 6) => &[Some("weight"), Some("bias"), Some("stride"), Some("padding"), Some("dilation"), Some("groups")],
         ("maxPool2d" | "avgPool2d", 3) => &[Some("kernel"), Some("stride"), Some("padding")],
         ("adaptiveAvgPool2d", 2) => &[Some("outHeight"), Some("outWidth")],
         ("batchNorm", 7) => &[Some("weight"), Some("bias"), Some("runningMean"), Some("runningVar"), Some("epsilon"), Some("momentum"), Some("training")],

@@ -9,6 +9,21 @@ impl Emitter<'_> {
         if let Some(operation) = operation.strip_prefix("image.rt.") {
             return self.image_rhs(operation, atoms, result);
         }
+        if operation == "binary.rt.decode" {
+            let Ty::Record(id) = result else {
+                return Err("Decoded numbers need an Array".into());
+            };
+            let (bytes, name) = (self.atom(&atoms[0]), self.atom(&atoms[1]));
+            return Ok(format!(
+                "({{ int64_t length_; double *items_ = k_numbers_decode({bytes}, {name}, &length_, {at}); (KRecord_{id}){{(size_t)length_, items_, (size_t)length_}}; }})"
+            ));
+        }
+        if operation == "binary.rt.encode" {
+            let (values, name) = (self.through(&atoms[0]), self.atom(&atoms[1]));
+            return Ok(format!(
+                "k_numbers_encode({values}items, (int64_t){values}length, {name}, {at})"
+            ));
+        }
         if let Some(operation) = operation.strip_prefix("http.rt.") {
             return self.http_rhs(operation, atoms, result);
         }

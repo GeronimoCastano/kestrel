@@ -878,6 +878,21 @@ impl Emitter<'_> {
             ))
         };
         Ok(match system {
+            "fs.readBytes" if args.len() == 3 => fallible(
+                format!(
+                    "k_fs_read_part({}, {}, {}, &text_, &error_)",
+                    arg(0),
+                    arg(1),
+                    arg(2)
+                ),
+                "text_",
+                "KString text_;",
+            )?,
+            "fs.size" => fallible(
+                format!("k_fs_size({}, &size_, &error_)", arg(0)),
+                "size_",
+                "int64_t size_;",
+            )?,
             "fs.readBytes" => fallible(
                 format!("k_fs_read_bytes({}, &text_, &error_)", arg(0)),
                 "text_",
@@ -2855,6 +2870,7 @@ fn runtime_source(program: Option<&Program>, trace: Option<&trace::Analysis>) ->
         include_str!("blas_runtime.c"),
         include_str!("bigint_runtime.c"),
         include_str!("tensor_runtime.c"),
+        include_str!("number_runtime.c"),
         include_str!("autograd_runtime.c"),
         &autograd_kernels("double"),
         &autograd_kernels("float"),

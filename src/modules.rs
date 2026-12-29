@@ -2962,6 +2962,20 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             );
             env.names.insert("Bytes".into(), "Bytes".into());
         }
+        // Arrays of numbers behind std.binary: the bytes and the name of a type.
+        "std.binary.rt" => {
+            let bytes = || Type::named("Bytes");
+            let numbers = || Type::applied("Array", vec![Type::named("double")]);
+            add(
+                "decode",
+                Type::function(vec![bytes(), Type::named("String")], numbers()),
+            );
+            add(
+                "encode",
+                Type::function(vec![numbers(), Type::named("String")], bytes()),
+            );
+            env.names.insert("Bytes".into(), "Bytes".into());
+        }
         // Pictures behind std.image: the bytes of a file or of its pixels and a shape.
         "std.image.rt" => {
             let bytes = || Type::named("Bytes");
@@ -3014,10 +3028,20 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             env.names
                 .insert("Resource".into(), "std.fs.Resource".into());
             add("readFile", effectful(vec![string()], fallible(string())));
-            add(
-                "readBytes",
-                effectful(vec![string()], fallible(Type::named("Bytes"))),
-            );
+            // The whole file, or `count` bytes from `start` on.
+            let int = || Type::named("Int");
+            let Type::Function(whole) = effectful(vec![string()], fallible(Type::named("Bytes")))
+            else {
+                unreachable!()
+            };
+            let Type::Function(part) = effectful(
+                vec![string(), int(), int()],
+                fallible(Type::named("Bytes")),
+            ) else {
+                unreachable!()
+            };
+            add("readBytes", Type::Overloaded(vec![whole, part]));
+            add("size", effectful(vec![string()], fallible(int())));
             for name in ["writeBytes", "appendBytes"] {
                 add(
                     name,

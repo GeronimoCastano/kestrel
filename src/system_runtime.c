@@ -229,6 +229,46 @@ static K_UNUSED bool k_fs_read_bytes(KString path, KString *text, KError *error)
     *text = result;
     return true;
 }
+/* A position in a file beyond 2 GB needs the 64-bit calls, which Windows names its own way. */
+#ifdef _WIN32
+#define k_file_seek _fseeki64
+#define k_file_tell _ftelli64
+#else
+#define k_file_seek(file, at, from) fseeko(file, (off_t)(at), from)
+#define k_file_tell ftello
+#endif
+static FILE *k_fs_open(KString path, KError *error) {
+    if (memchr(path.data, 0, path.length)) { *error = k_runtime_error(3, K_TEXT("A file path contains a NUL character")); return NULL; }
+    char *name = k_c_text(path);
+    FILE *file = fopen(name, "rb");
+    free(name);
+    if (!file) *error = k_io_error("Cannot open file");
+    return file;
+}
+static K_UNUSED bool k_fs_size(KString path, int64_t *size, KError *error) {
+    FILE *file = k_fs_open(path, error);
+    if (!file) return false;
+    int64_t end = k_file_seek(file, 0, SEEK_END) ? -1 : (int64_t)k_file_tell(file);
+    if (end < 0) *error = k_io_error("Cannot read the size of the file");
+    fclose(file);
+    *size = end;
+    return end >= 0;
+}
+/* Reads `count` bytes from `start` on, or fewer when the file ends before. */
+static K_UNUSED bool k_fs_read_part(KString path, int64_t start, int64_t count, KString *bytes, KError *error) {
+    if (start < 0 || count < 0) { *error = k_runtime_error(3, K_TEXT("A part of a file needs a start and a count of 0 or more")); return false; }
+    int64_t size;
+    if (!k_fs_size(path, &size, error)) return false;
+    int64_t left = start < size ? size - start : 0;
+    FILE *file = k_fs_open(path, error);
+    if (!file) return false;
+    KString result = k_string_new((size_t)(count < left ? count : left));
+    bool ok = !k_file_seek(file, start, SEEK_SET) && fread(result.owner->bytes, 1, result.length, file) == result.length;
+    fclose(file);
+    if (!ok) { k_string_drop(&result); *error = k_io_error("Cannot read file"); return false; }
+    *bytes = result;
+    return true;
+}
 static K_UNUSED bool k_fs_read_file(KString path, KString *text, KError *error) {
     KString result;
     if (!k_fs_read_bytes(path, &result, error)) return false;
