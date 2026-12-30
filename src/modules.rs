@@ -2305,6 +2305,26 @@ fn accessible(visibility: Visibility, same_package: bool) -> bool {
     visibility == Visibility::Public || same_package && visibility == Visibility::Package
 }
 
+/// The names of the types that a file declares, and all names that it imports one by one.
+fn own_names(parsed: &Parsed) -> BTreeSet<&str> {
+    let mut names = BTreeSet::new();
+    for node in &parsed.root.children {
+        match node.kind {
+            K::Import => names.extend(
+                node.child(K::ImportNames)
+                    .into_iter()
+                    .flat_map(|list| &list.children)
+                    .map(|name| parsed.source.slice(name.span)),
+            ),
+            K::Class | K::Trait | K::Enum | K::Alias => {
+                names.extend(crate::describe::declared_name(parsed, node));
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
 fn bind_namespace(
     node: &Node,
     parsed: &Parsed,
@@ -2391,6 +2411,7 @@ fn bind_namespace(
             },
         );
     }
+    let own = own_names(parsed);
     for (name, ty) in &imported.names {
         environment
             .names
@@ -2399,6 +2420,11 @@ fn bind_namespace(
         // so `import std.kesdas as kd` lets a signature say `DataFrame` as well
         // as `kd.DataFrame`. Values still need the qualifier: this only adds the
         // type namespace, not unqualified functions or constants.
+        // A type that the file declares or imports by name wins, so a module may get new types
+        // without breaking the files that import it.
+        if own.contains(name.as_str()) {
+            continue;
+        }
         match environment.names.get(name) {
             None => {
                 environment.names.insert(name.clone(), ty.clone());

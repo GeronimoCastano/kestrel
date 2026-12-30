@@ -1018,6 +1018,55 @@ fn whole_module_imports_bind_their_types_unqualified() {
 }
 
 #[test]
+fn a_type_of_the_file_wins_over_one_of_a_whole_module_import() {
+    let project = Project::new(&[
+        (
+            "a.kes",
+            "public record Shared(x : Int)\npublic function two() : Int = 2",
+        ),
+        ("b.kes", "public record Shared(name : String)"),
+        (
+            "chosen.kes",
+            "import a\nimport b.{Shared}\nprint(Shared(\"b\").name)\nprint(a.Shared(1).x)",
+        ),
+        (
+            "turned.kes",
+            "import b.{Shared}\nimport a\nprint(Shared(\"b\").name)\nprint(a.two())",
+        ),
+        (
+            "both.kes",
+            "import a\nimport b\nimport b.{Shared}\nprint(Shared(\"b\").name)\nprint(a.Shared(1).x)",
+        ),
+        (
+            "own.kes",
+            "import a\nenum Shared { One, Two }\nlet s : Shared := Shared.One\nprint(match s { Shared.One => 1, _ => a.Shared(2).x })",
+        ),
+        (
+            "twice.kes",
+            "import a.{Shared}\nimport b.{Shared}\nprint(1)",
+        ),
+        (
+            "still.kes",
+            "import a.{Shared}\nrecord Shared(y : Int)\nprint(1)",
+        ),
+    ]);
+    for file in ["chosen.kes", "turned.kes", "both.kes", "own.kes"] {
+        let result = project.check(file);
+        assert_eq!(result.render_diagnostics(), "", "{file}");
+    }
+    // Two names that the file asks for itself still clash.
+    for (file, code) in [
+        ("twice.kes", "E_DUPLICATE_IMPORT"),
+        ("still.kes", "E_DUPLICATE_NAME"),
+    ] {
+        assert!(
+            project.check(file).render_diagnostics().contains(code),
+            "{file}"
+        );
+    }
+}
+
+#[test]
 fn a_module_and_its_type_can_be_imported_in_any_order() {
     let check = |imports: &str| {
         Project::new(&[
@@ -1037,6 +1086,8 @@ fn a_module_and_its_type_can_be_imported_in_any_order() {
         "import a\nimport a.{P}\nprint(a.f())",
         "import a.{P}\nimport a\nprint(a.f())",
         "import a as x\nimport a.{P}\nprint(x.f())",
+        // The type that is imported by name wins.
+        "import b\nimport a.{P}",
     ] {
         let result = check(imports);
         assert!(result.is_ok(), "{imports}\n{}", result.render_diagnostics());
@@ -1045,7 +1096,6 @@ fn a_module_and_its_type_can_be_imported_in_any_order() {
         ("import a.{P}\nimport a.{P}", "E_DUPLICATE_IMPORT"),
         ("import a\nimport a.{P}\nimport a.{P}", "E_DUPLICATE_IMPORT"),
         ("import a.{P}\nimport b.{P}", "E_DUPLICATE_IMPORT"),
-        ("import b\nimport a.{P}", "E_DUPLICATE_IMPORT"),
     ] {
         let text = check(imports).render_diagnostics();
         assert!(text.contains(code), "{imports}\n{text}");
