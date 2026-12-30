@@ -428,14 +428,15 @@ function propertyCompletionItems(document, text, offset, model, localTypes, shif
   const type = known || receiverTypeAt(text, offset, model, localTypes);
   const base = baseType(type);
   // `T or Error` has no members until `?` unwraps it. Offer the one token that
-  // turns the chain into a valid one, and the two methods that change the Error.
+  // turns the chain into a valid one, and the methods that read or change the Error.
   if (/\bor\s+Error\b/.test(type)) {
     for (const [name, parameter, documentation] of [
       ['withContext', 'message : String', 'Adds a message to the Error, and keeps a value as it is.'],
-      ['mapError', 'transform : (move Error) -> Error', 'Replaces the Error, and keeps a value as it is.']
+      ['mapError', 'transform : (move Error) -> Error', 'Replaces the Error, and keeps a value as it is.'],
+      ['isError', '', 'Whether this is an Error.']
     ]) {
       const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Method);
-      item.detail = `${name}(${parameter}) : ${type}`;
+      item.detail = `${name}(${parameter}) : ${name === 'isError' ? 'Bool' : type}`;
       item.documentation = markdownString(documentation);
       item.sortText = `1_${name}`;
       items.push(item);

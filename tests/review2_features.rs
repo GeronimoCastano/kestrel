@@ -1192,7 +1192,7 @@ regex: a range in [ ] runs backwards at position 4
 regex: nothing to repeat at position 1
 regex: a repeat range runs backwards at position 6
 regex: unknown escape at position 2
-regex: only (?:...) and (?i) groups are supported at position 1
+regex: std.regex has no lookahead or lookbehind; std.regex.backtrack does at position 1
 "####
     );
 }

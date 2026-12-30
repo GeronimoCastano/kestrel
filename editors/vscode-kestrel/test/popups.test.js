@@ -66,7 +66,7 @@ test('the type that the server names before a dot picks the built-in methods', a
   assert(!(await labels('Int')).includes('split'));
   // A result that may be an Error has no members of the value until `?`.
   const failed = await labels('String or Error');
-  assert.deepStrictEqual(['?', 'mapError', 'withContext'].filter(name => !failed.includes(name)), []);
+  assert.deepStrictEqual(['?', 'isError', 'mapError', 'withContext'].filter(name => !failed.includes(name)), []);
   assert(!failed.includes('split'));
 });
 

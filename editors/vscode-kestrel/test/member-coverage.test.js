@@ -21,9 +21,9 @@ const TYPES = [
   'Array[Int]', 'Error', 'BigInt', 'Tensor[double, (2, 2)]'
 ];
 // Operators have methods too, and the library has helpers of its own. A list shows neither.
-// `T or Error` lists the last two.
+// `T or Error` lists the last three.
 const HIDDEN = new Set(['add', 'subtract', 'multiply', 'divide', 'negate', 'power', 'pick', 'splitArray', 'format',
-  'rightAdd', 'rightSubtract', 'rightMultiply', 'rightDivide', 'rightPower', 'withContext', 'mapError']);
+  'rightAdd', 'rightSubtract', 'rightMultiply', 'rightDivide', 'rightPower', 'withContext', 'mapError', 'isError']);
 // These need an import or a certain item type, so the program below cannot use them.
 const CONDITIONAL = new Set(['toReal', 'charNgrams', 'editDistance', 'normalizedWords', 'similarity', 'sum', 'product']);
 
