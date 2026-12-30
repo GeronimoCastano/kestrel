@@ -72,7 +72,7 @@ print(Map("a" => 2, "b" => 1).sorted(key = e => e[1]))   // [(b, 1), (a, 2)]
 |---|---|
 | `append(x)`, `prepend(x)`, `insert(i, x)` | Add an item at the end, the front or an index. |
 | `pop()`, `remove(i)` | Take out the last item, or the one at an index, as `Option`. |
-| `clear()` | Take out every item. |
+| `clear()`, `truncate(n)` | Take out every item, or all after the first `n`. |
 | `sort()`, `sort(key = f)`, `reverse()`, `swap(i, j)` | Change the order in place. |
 
 ## Maps and sets
@@ -137,7 +137,11 @@ print(t.toList())    // [1.0, 2.0, 3.0, 4.0]
 | `slice(start, end)`, `text[start:end]` | By character position. A negative position counts from the end. |
 | `trim()`, `toUpper()`, `toLower()` | A copy without outer whitespace, or in one case. |
 | `contains(part)`, `replace(old, new)` | Search and replace. |
-| `byteSlice(start, end)`, `byteAt(i)` | By byte position. |
+| `byteSlice(start, end)`, `byteAt(i)` | By byte position. `byteSlice` stops the program when it would cut a character. |
+| `checkedByteSlice(start, end)` | The same as `Option`: `None` instead of a stop. |
+| `byteFind(part, from = 0)` | The byte where `part` begins, as `Option`. |
+| `byteOffset(i)`, `charOffset(b)` | The byte of a character, and the character of a byte. |
+| `isBoundary(b)`, `byteFloor(b)` | Whether a cut at a byte is safe, and the last safe one at or before it. |
 | `chars()`, `graphemes()` | Characters, or what a reader sees as one character. |
 | `graphemeLength()` | The number of visible characters. |
 | `split(separator)`, `lines()`, `words()` | Splitting. |

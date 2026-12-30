@@ -37,6 +37,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.xml` | XML text to a tree of elements and back: feeds, site maps, answers of web services. | [documented](xml.md) |
 | `std.markdown` | Markdown and HTML to a tree of blocks, and to safe HTML. | [documented](markdown.md) |
 | `std.regex` | Regular expressions: match, search, replace, capture. | [documented](regex.md) |
+| `std.regex.backtrack` | Patterns with lookaround and back references, and many patterns at once. | [documented](regex-backtrack.md) |
 | `std.encoding` | Base64, hex, percent escapes, CRC-32, SHA-256, HMAC-SHA256 and UUIDs. | [documented](encoding.md) |
 | `std.crypto` | Passwords, encryption and signed tokens. | [documented](crypto.md) |
 | `std.binary` | Fixed-width integers, floats, varints and UTF-8 text over `Bytes`, and decompression. | [documented](binary.md) |
@@ -72,7 +73,7 @@ arguments, and an example whose output is the one Kestrel prints.
 
 | Module | What it holds | Page |
 |---|---|---|
-| `std.fs` | Files and directories: read, write, list, copy, remove. | [documented](fs.md) |
+| `std.fs` | Files and directories: read, write, list, copy, remove, watch. | [documented](fs.md) |
 | `std.path` | Paths as strings: split, join, walk. | [documented](path.md) |
 | `std.io` | Reading input and writing output. | [documented](io.md) |
 | `std.args` | Command-line records, flags and options. | [documented](args.md) |
@@ -80,7 +81,7 @@ arguments, and an example whose output is the one Kestrel prints.
 | `std.time` | Clocks, wall time, monotonic time, sleeping. | [documented](time.md) |
 | `std.datetime` | Calendar dates and times, time zones, Unix seconds and ISO 8601. | [documented](datetime.md) |
 | `std.locale` | Numbers, dates, amounts and plurals in 80 languages, and the best language for a person. | [documented](locale.md) |
-| `std.process` | Running commands, environment variables, exit status. | [documented](process.md) |
+| `std.process` | Running commands and programs beside this one, environment variables, exit status. | [documented](process.md) |
 | `std.http` | HTTP and HTTPS requests, and a server: `http.serve(8080, answer)`. | [documented](http.md) |
 | `std.sql` | SQLite, PostgreSQL and MySQL: statements, rows, transactions and migrations. | [documented](sql.md) |
 | `std.redis` | Redis: a store shared by several copies of a server, and messages between them. | [documented](redis.md) |

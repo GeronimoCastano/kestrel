@@ -8,6 +8,7 @@
 // `(?: )`, `|`, and `* + ? {n} {n,} {n,m}` with a `?` after them for the shortest match.
 // `(?i)` ignores ASCII case. Matching takes time linear in the text: there are no
 // backreferences or lookaround, so no pattern can make a search run exponentially long.
+// std.regex.backtrack has them.
 
 import std.rx
 
@@ -59,9 +60,13 @@ public class Regex {
     // Whether the pattern matches somewhere in `text`.
     public function isMatch(text : String) : Bool = !this.raw(text, 0).isEmpty()
 
-    // The first match, if any.
-    public function find(text : String) : Option[Match] {
-        let found := this.raw(text, 0)
+    // The first match at or after the byte `fromByte`, if any. `\b` and `^` still see the text
+    // before that byte.
+    public function find(text : String, fromByte : Int = 0) : Option[Match] {
+        if fromByte < 0 || fromByte > text.byteLength() {
+            return None
+        }
+        let found := this.raw(text, fromByte)
         if found.isEmpty() {
             return None
         }

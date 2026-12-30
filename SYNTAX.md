@@ -196,7 +196,7 @@ half.toInt()                           // stops: 3.5 has a fraction
 ```
 
 - `Int` is 64-bit and fast. `BigInt` holds numbers of any size.
-- `x.toInt()` gives a whole double as an Int. It never rounds by itself, so write `x.round().toInt()`, `x.floor().toInt()` or `x.ceil().toInt()`. `x.checkedToInt()` returns `Int or Error`.
+- `x.toInt()` gives a whole double as an Int. It never rounds by itself, so write `x.roundToInt()`, `x.floorToInt()` or `x.ceilToInt()`. `x.checkedToInt()` returns `Int or Error`.
 - Overflow and division by zero stop the program. The `checked` versions return `Int or Error`. The stop prints the calls that led to it; see Failures.
 
 ### Bases
@@ -1305,7 +1305,7 @@ print(squares.length())   // 4
 - `append(value)` adds a slot at the end and grows the Array in place. `Array(0, 0)` starts empty, and `length()` reports the current size.
 - `prepend(value)` adds a slot at the front, and `insert(index, value)` at any index. Both move the later items one place up. `insert(xs.length(), value)` appends.
 - `pop()` takes out the last item and `remove(index)` the one at an index. Both return an Option. `clear()` takes out every item.
-- `sort()` and `reverse()` change the order in place, and `swap(i, j)` exchanges two items. `sorted()` and `reversed()` leave the Array alone and return a List.
+- `sort()` and `reverse()` change the order in place, and `swap(i, j)` exchanges two items. `truncate(n)` drops all items after the first `n`. `sorted()` and `reversed()` leave the Array alone and return a List.
 - Growing can move every element, so `append` is refused while a borrow of an element is still in use (E_BORROW_CONFLICT).
 - The same holds inside a method. After `let item := this.items[0]`, a change of `this.items` or a call such as `this.clear()` is refused while `item` is still in use. A change of another field is fine. Take what you need first, as in `let name := this.items[0].name`.
 - `items.map(f)` and `items.filter(f)` over an Array read it later, when something reads the sequence, so they borrow it as `items[0]` does. Write `items.map(f).toList()` for a List of its own.
@@ -1545,7 +1545,7 @@ print(path.fileName("docs/index.md"))
 - If two whole-module imports export the same type name, the later import reports E_AMBIGUOUS_TYPE. Use the qualified name or a selective import to choose one.
 - A namespace is a compile-time name, not a value you can store or pass. Different namespaces can expose functions with the same name; their requirements and borrowing facts stay distinct.
 - Session namespace aliases can be replaced; earlier functions and saved function values retain their selected declarations.
-- Modules may import each other when every file in the cycle declares only imports, functions, classes, traits, enums and aliases, and every function, method and constructor types all its parameters and results. Typed defaults on functions, methods and constructors work in the cycle. Call-free runtime `requires` conditions work too, retaining guards at header calls. Typed constants work in the cycle. Calls inside conditions, theorems and top-level statements report E_IMPORT_CYCLE_UNSUPPORTED. Inside the cycle, a call's result may borrow any of its class-typed arguments and `this`, since the bodies are not known. Proofs cannot unfold functions from these modules.
+- Modules may import each other when every file in the cycle declares only imports, functions, classes, traits, enums and aliases, and every function, method and constructor types all its parameters and results. Typed defaults on functions, methods and constructors work in the cycle. Call-free runtime `requires` conditions work too, retaining guards at header calls. Typed constants work in the cycle. Calls inside conditions, theorems and top-level statements report E_IMPORT_CYCLE_UNSUPPORTED. Proofs cannot unfold functions from these modules.
 
 ## Defined proof arithmetic
 

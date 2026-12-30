@@ -30,7 +30,7 @@ print(regex.compile("\\s+")?.replace("a   b  c", " "))
 | `(?i)` | Ignores ASCII case. |
 
 There are no backreferences and no lookaround, which is what keeps matching
-linear.
+linear. [std.regex.backtrack](regex-backtrack.md) has both.
 
 ## Functions
 
@@ -74,13 +74,14 @@ True when the pattern matches the whole text.
 |---|---|
 | `text : String` | The text to test. |
 
-### `find(text : String) : Option[Match]`
+### `find(text : String, fromByte : Int = 0) : Option[Match]`
 
 The first match, or `None`.
 
 | Argument | Meaning |
 |---|---|
 | `text : String` | The text to search. |
+| `fromByte : Int` | The byte to start from. `^` and `\b` still see the text before it. |
 
 ### `findAll(text : String) : List[Match]`
 

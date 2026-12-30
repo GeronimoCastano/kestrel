@@ -3073,12 +3073,12 @@ print(size("a\u0000b"))
     let program = core::lower(&project).unwrap();
     assert_eq!(program.c_sources.len(), 1);
     let output = execute_program(&program);
-    assert!(!output.status.success());
+    assert!(output.status.success());
+    // U+FFFD, three bytes, stands for the NUL, so the text reaches C whole.
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "7\ntrue\n42\n5\nok?!\nok?!\n"
+        "7\ntrue\n42\n5\nok?!\nok?!\n5\n"
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("contains a NUL character"));
 }
 
 /// Whether a Python to embed exists. CI sets KESTREL_TEST_REQUIRE_PYTHON, so a missing

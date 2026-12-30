@@ -29,6 +29,8 @@ pub struct Checked {
     /// Reads of copyable values that a mut borrow of their owner in the same call may
     /// change. Each takes its own reference for the call instead of being refused.
     pub(crate) retained_reads: BTreeSet<Span>,
+    /// Comparisons of a List with `[]`, which only read its length.
+    pub(crate) empty_tests: BTreeSet<Span>,
     /// Receivers that are read into a List before a List method runs, with their item type.
     pub(crate) listed_receivers: BTreeMap<Span, Type>,
     /// Receiver expressions of calls to mut methods.
@@ -697,6 +699,22 @@ pub(crate) fn check_in(
     imports: Environment,
     resource_root: Option<std::path::PathBuf>,
 ) -> Checked {
+    check_stages(parsed, module, imports, resource_root, false)
+}
+
+/// Checks the names and types of one module and nothing after them, for the borrow facts of an
+/// import cycle.
+pub(crate) fn check_types(parsed: &Parsed, module: &str, imports: Environment) -> Checked {
+    check_stages(parsed, module, imports, None, true)
+}
+
+fn check_stages(
+    parsed: &Parsed,
+    module: &str,
+    imports: Environment,
+    resource_root: Option<std::path::PathBuf>,
+    types_only: bool,
+) -> Checked {
     if !parsed.is_ok() {
         return Checked {
             binding_types: BTreeMap::new(),
@@ -711,6 +729,7 @@ pub(crate) fn check_in(
             static_fields: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
             retained_reads: BTreeSet::new(),
+            empty_tests: BTreeSet::new(),
             listed_receivers: BTreeMap::new(),
             mutated_receivers: BTreeSet::new(),
             mutation_roots: BTreeMap::new(),
@@ -924,6 +943,9 @@ pub(crate) fn check_in(
     // The proof kernel runs only when the selected branch is well-typed, so an
     // inactive branch's kernel pass follows the same rule.
     let kernel_ready = checked.diagnostics.is_empty();
+    if types_only {
+        return checked;
+    }
     // Ownership and contracts run on well-typed files only, so their messages
     // never repeat a type error.
     if kernel_ready {
@@ -1042,6 +1064,7 @@ fn package_checked(checker: Checker<'_>, expression_types: Vec<(Span, Type)>) ->
         propagated_members: checker.propagated_members,
         argument_modes: checker.argument_modes,
         retained_reads: checker.retained_reads,
+        empty_tests: checker.empty_tests,
         listed_receivers: checker
             .listed_receivers
             .into_iter()
@@ -1533,6 +1556,7 @@ struct Checker<'a> {
     /// How many claims surround the expression here.
     claiming: usize,
     retained_reads: BTreeSet<Span>,
+    empty_tests: BTreeSet<Span>,
     listed_receivers: BTreeMap<Span, Type>,
     mutated_receivers: BTreeSet<Span>,
     mutation_roots: BTreeMap<Span, BTreeSet<String>>,
@@ -1849,6 +1873,7 @@ impl<'a> Checker<'a> {
             local_references: BTreeMap::new(),
             argument_modes: BTreeMap::new(),
             retained_reads: BTreeSet::new(),
+            empty_tests: BTreeSet::new(),
             listed_receivers: BTreeMap::new(),
             mutated_receivers: BTreeSet::new(),
             mutation_roots: BTreeMap::new(),
@@ -8728,6 +8753,18 @@ impl Checker<'_> {
     }
 
     /// `a..b` and `a..=b` have the type `range(a, b)` gives: a lazy Int sequence.
+    /// `xs == []` asks whether the List is empty, so its items need no Equals.
+    fn empty_list_test(&mut self, node: &Node, side: &Type) -> bool {
+        let empty =
+            |side: &Node| ungroup(side).kind == K::List && ungroup(side).children.is_empty();
+        let (left, right) = (&node.children[0], &node.children[2]);
+        if empty(left) == empty(right) || base_name(&self.inference.resolve(side)) != Some("List") {
+            return false;
+        }
+        self.empty_tests.insert(node.span);
+        true
+    }
+
     fn range_expression(&mut self, node: &Node) -> Type {
         // The range keeps its type after an error, so the code around it is still checked.
         let lazy = Type::Lazy(Box::new(Type::named("Int")), Default::default());
@@ -13481,6 +13518,8 @@ impl Checker<'_> {
                     &hint,
                     fixes,
                 );
+            } else if self.empty_list_test(node, &left) {
+                return Type::named("Bool");
             } else if !self.implements(
                 &self.inference.resolve(&left),
                 &Type::named("Equals"),
@@ -17043,6 +17082,18 @@ impl Checker<'_> {
             }
         }
         if let Some(ty) = self.builtin_member(&receiver, &name) {
+            if matches!(name.as_str(), "readText" | "readBytes")
+                && matches!(base_name(&receiver), Some("CPointer" | "CConstPointer"))
+                && self.unsafe_depth == 0
+                && !self.environment.trusted_c
+            {
+                self.error(
+                    node,
+                    "E_UNSAFE_CALL",
+                    format!("`{name}` reads memory of C code, so it must sit inside an unsafe block."),
+                    "Write unsafe { ... } around the call; the compiler cannot check how long the memory is.",
+                );
+            }
             if self.direct_callee != Some(node.span)
                 && matches!(&ty, Type::Function(function) if function.receiver_mutates)
             {
@@ -18025,6 +18076,24 @@ impl Checker<'_> {
             && name == "isNull"
         {
             return function(vec![], Type::named("Bool"));
+        }
+        // The bytes that C code left behind a pointer. How many there are is the caller's word, so
+        // the call needs `unsafe`.
+        if matches!(ty.as_str(), "CPointer" | "CConstPointer") {
+            let bytes = matches!(&args[..], [Type::Named(item, _)] if matches!(item.as_str(), "CChar" | "CUChar"));
+            let (Type::Function(ended), Type::Function(counted)) = (
+                Type::function(vec![], Type::named("String")),
+                Type::function(vec![Type::named("Int")], Type::named("String")),
+            ) else {
+                unreachable!()
+            };
+            match name {
+                "readText" if bytes => return Some(Type::Overloaded(vec![ended, counted])),
+                "readBytes" if bytes => {
+                    return function(vec![Type::named("Int")], Type::named("Bytes"));
+                }
+                _ => {}
+            }
         }
         if ty == "Int" && name == "toDouble" {
             return function(vec![], Type::named("double"));
@@ -19648,6 +19717,7 @@ impl Checker<'_> {
     }
 
     fn pattern(&mut self, node: &Node, ty: &Type, mutable: bool, generalize: bool) -> Pattern {
+        let mutable = mutable || node.kind == K::PatternName && self.modifier(node, "mut");
         let ty = self.inference.resolve(ty);
         match node.kind {
             K::PatternWildcard => Pattern::Any,

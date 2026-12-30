@@ -318,6 +318,35 @@ static K_UNUSED bool k_fs_is_dir(KString path) {
     free(name);
     return found;
 }
+/* When a file last changed, in seconds since 1970, as std.time.now counts. */
+static K_UNUSED bool k_fs_modified(KString path, double *seconds, KError *error) {
+    if (memchr(path.data, 0, path.length)) { *error = k_runtime_error(3, K_TEXT("A file path contains a NUL character")); return false; }
+    char *name = k_c_text(path);
+#ifdef _WIN32
+    wchar_t *wide = k_win_wide(name);
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    bool found = GetFileAttributesExW(wide, GetFileExInfoStandard, &info);
+    free(wide);
+    if (found) {
+        uint64_t ticks = (uint64_t)info.ftLastWriteTime.dwHighDateTime << 32 | info.ftLastWriteTime.dwLowDateTime;
+        /* 100 ns since 1601. */
+        *seconds = (double)((int64_t)ticks - INT64_C(116444736000000000)) / 1e7;
+    } else {
+        errno = ENOENT;
+    }
+#else
+    struct stat info;
+    bool found = stat(name, &info) == 0;
+#ifdef __APPLE__
+    if (found) *seconds = (double)info.st_mtimespec.tv_sec + (double)info.st_mtimespec.tv_nsec / 1e9;
+#else
+    if (found) *seconds = (double)info.st_mtim.tv_sec + (double)info.st_mtim.tv_nsec / 1e9;
+#endif
+#endif
+    free(name);
+    if (!found) *error = k_io_error("Cannot read file");
+    return found;
+}
 /* The one path of a file without links in it, or "" when there is none. */
 static K_UNUSED KString k_fs_real_path(KString path) {
     if (memchr(path.data, 0, path.length)) return K_TEXT("");
@@ -327,6 +356,13 @@ static K_UNUSED KString k_fs_real_path(KString path) {
     KString result = k_string_bytes(real, strlen(real));
     free(real);
     return result;
+}
+static K_UNUSED bool k_fs_resolve(KString path, KString *real, KError *error) {
+    errno = ENOENT;
+    *real = k_fs_real_path(path);
+    if (real->length) return true;
+    *error = k_io_error("Cannot resolve path");
+    return false;
 }
 static K_UNUSED bool k_fs_create_dirs(KString path, KError *error) {
     if (memchr(path.data, 0, path.length)) { *error = k_runtime_error(3, K_TEXT("A file path contains a NUL character")); return false; }
@@ -477,6 +513,40 @@ static K_UNUSED bool k_fs_list_dir(KString path, KString **names, size_t *count,
     }
     closedir(directory);
     qsort(*names, *count, sizeof **names, k_fs_name_order);
+    return true;
+}
+/* The names of k_fs_list_dir, each behind a letter and ended by a NUL: `d` for a folder and `f` for
+   anything else, or the capital for a link to one. */
+static K_UNUSED bool k_fs_entries(KString path, KString *text, KError *error) {
+    KString *names;
+    size_t count;
+    if (!k_fs_list_dir(path, &names, &count, error)) return false;
+    KTextBuilder all = {0};
+    for (size_t i = 0; i < count; ++i) {
+        if (k_valid_utf8(names[i])) {
+            bool slash = path.length && path.data[path.length - 1] == '/';
+            KString full = k_string_join(3, (KString[]){ path, slash ? K_TEXT("") : K_TEXT("/"), names[i] });
+            bool folder = k_fs_is_dir(full), link = false;
+            char *name = k_c_text(full);
+#ifdef _WIN32
+            wchar_t *wide = k_win_wide(name);
+            DWORD kind = GetFileAttributesW(wide);
+            link = kind != INVALID_FILE_ATTRIBUTES && kind & FILE_ATTRIBUTE_REPARSE_POINT;
+            free(wide);
+#else
+            struct stat info;
+            link = !lstat(name, &info) && S_ISLNK(info.st_mode);
+#endif
+            free(name);
+            k_string_drop(&full);
+            k_text_put(&all, folder ? (link ? 'D' : 'd') : link ? 'F' : 'f');
+            k_text_put_bytes(&all, names[i], 0, names[i].length);
+            k_text_put(&all, 0);
+        }
+        k_string_drop(&names[i]);
+    }
+    free(names);
+    *text = k_text_finish(&all);
     return true;
 }
 static K_UNUSED bool k_fs_temp_dir(KString *path, KError *error) {
@@ -631,17 +701,11 @@ static K_UNUSED bool k_os_is_batch(const wchar_t *path) {
     while (length && (path[length - 1] == L' ' || path[length - 1] == L'.')) --length;
     return length >= 4 && (!_wcsnicmp(path + length - 4, L".bat", 4) || !_wcsnicmp(path + length - 4, L".cmd", 4));
 }
-#else
-#include <spawn.h>
-extern char **environ;
-#endif
-/* Starts a program with these arguments, without a shell, and captures its standard output.
-   `words` ends with NULL; its first item is the program, found on PATH. */
-static K_UNUSED bool k_os_run_words(char **words, int64_t *status, KString *output, KError *error) {
-    fflush(stdout);
-#ifdef _WIN32
-    wchar_t *name = k_win_wide(words[0]);
-    wchar_t found[32768], *path = NULL;
+/* The file that a program's name means, or NULL with an error. The caller frees it. */
+static K_UNUSED wchar_t *k_win_program(const char *program, KError *error) {
+    wchar_t *name = k_win_wide(program), *path = NULL;
+    wchar_t *found = calloc(32768, sizeof *found);
+    if (!found) k_fatal("Out of memory");
     /* By itself, SearchPathW takes a program of the current folder before one on PATH. */
     if (!wcspbrk(name, L"/\\:")) {
         DWORD room = GetEnvironmentVariableW(L"PATH", NULL, 0);
@@ -649,14 +713,23 @@ static K_UNUSED bool k_os_run_words(char **words, int64_t *status, KString *outp
         if (!path) k_fatal("Out of memory");
         GetEnvironmentVariableW(L"PATH", path, room + 1);
     }
-    DWORD size = path && !*path ? 0 : SearchPathW(path, name, L".exe", (DWORD)(sizeof found / sizeof *found), found, NULL);
+    DWORD size = path && !*path ? 0 : SearchPathW(path, name, L".exe", 32768, found, NULL);
     free(path);
     free(name);
-    if (!size || size >= sizeof found / sizeof *found) { errno = ENOENT; *error = k_io_error("Cannot run command"); return false; }
-    if (k_os_is_batch(found)) {
-        *error = k_runtime_error(3, K_TEXT("A batch file needs the shell; pass the command as one String"));
-        return false;
+    if (!size || size >= 32768) {
+        free(found);
+        errno = ENOENT;
+        *error = k_io_error("Cannot run command");
+        return NULL;
     }
+    if (k_os_is_batch(found)) {
+        free(found);
+        *error = k_runtime_error(3, K_TEXT("A batch file needs the shell; pass the command as one String"));
+        return NULL;
+    }
+    return found;
+}
+static K_UNUSED wchar_t *k_win_command_line(char **words) {
     KTextBuilder text = {0};
     for (size_t i = 0; words[i]; ++i) {
         if (i) k_text_put_bytes(&text, K_TEXT(" "), 0, 1);
@@ -667,9 +740,52 @@ static K_UNUSED bool k_os_run_words(char **words, int64_t *status, KString *outp
     k_string_drop(&joined);
     wchar_t *line = k_win_wide(plain);
     free(plain);
+    return line;
+}
+/* The environment block for CreateProcessW: this program's own, with the settings of `extra` in
+   place of the ones with the same name. */
+static K_UNUSED wchar_t *k_win_environment(char **extra) {
+    wchar_t *own = GetEnvironmentStringsW();
+    size_t used = 0, room = 2, count = 0;
+    for (wchar_t *at = own; *at; at += wcslen(at) + 1) room += wcslen(at) + 1;
+    while (extra[count]) room += strlen(extra[count++]) + 1;
+    wchar_t **added = calloc(count + 1, sizeof *added), *block = calloc(room, sizeof *block);
+    if (!added || !block) k_fatal("Out of memory");
+    for (size_t i = 0; i < count; ++i) added[i] = k_win_wide(extra[i]);
+    for (wchar_t *at = own; *at; at += wcslen(at) + 1) {
+        /* A name such as `=C:` starts with the sign that ends the others. */
+        const wchar_t *equals = wcschr(at + 1, L'=');
+        size_t name = equals ? (size_t)(equals - at) + 1 : wcslen(at);
+        bool replaced = false;
+        for (size_t i = 0; i < count; ++i) replaced |= !_wcsnicmp(at, added[i], name);
+        if (replaced) continue;
+        wcscpy(block + used, at);
+        used += wcslen(at) + 1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        wcscpy(block + used, added[i]);
+        used += wcslen(added[i]) + 1;
+        free(added[i]);
+    }
+    free(added);
+    FreeEnvironmentStringsW(own);
+    return block;
+}
+#else
+#include <spawn.h>
+extern char **environ;
+#endif
+/* Starts a program with these arguments, without a shell, and captures its standard output.
+   `words` ends with NULL; its first item is the program, found on PATH. */
+static K_UNUSED bool k_os_run_words(char **words, int64_t *status, KString *output, KError *error) {
+    fflush(stdout);
+#ifdef _WIN32
+    wchar_t *found = k_win_program(words[0], error);
+    if (!found) return false;
+    wchar_t *line = k_win_command_line(words);
     SECURITY_ATTRIBUTES shared = { sizeof shared, NULL, TRUE };
     HANDLE reader, writer;
-    if (!CreatePipe(&reader, &writer, &shared, 0)) { free(line); errno = EMFILE; *error = k_io_error("Cannot run command"); return false; }
+    if (!CreatePipe(&reader, &writer, &shared, 0)) { free(found); free(line); errno = EMFILE; *error = k_io_error("Cannot run command"); return false; }
     SetHandleInformation(reader, HANDLE_FLAG_INHERIT, 0);
     /* Only these three handles go to the child, so another thread's pipe never does. */
     HANDLE given[3] = { GetStdHandle(STD_INPUT_HANDLE), writer, GetStdHandle(STD_ERROR_HANDLE) };
@@ -699,6 +815,7 @@ static K_UNUSED bool k_os_run_words(char **words, int64_t *status, KString *outp
         CreateProcessW(found, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &start.StartupInfo, &child);
     if (listed) DeleteProcThreadAttributeList(start.lpAttributeList);
     free(start.lpAttributeList);
+    free(found);
     free(line);
     CloseHandle(writer);
     if (!started) { CloseHandle(reader); errno = EACCES; *error = k_io_error("Cannot run command"); return false; }
@@ -836,4 +953,55 @@ static K_UNUSED KString k_bytes_hex(KString bytes) {
         result.owner->bytes[2*i] = digits[b >> 4]; result.owner->bytes[2*i+1] = digits[b & 15];
     }
     return result;
+}
+
+/* Work that ends on another thread, such as the output of a program, calls this to wake the loop of
+   an app. Kestrel UI gives its own function and the app that it belongs to. */
+static void (*_Atomic k_wake_call)(double);
+static _Atomic double k_wake_app;
+static K_UNUSED void k_wake_with(int64_t call, double app) {
+    atomic_store(&k_wake_app, app);
+    atomic_store(&k_wake_call, (void (*)(double))(intptr_t)call);
+}
+static K_UNUSED void k_wake(void) {
+    void (*call)(double) = atomic_load(&k_wake_call);
+    if (call) call(atomic_load(&k_wake_app));
+}
+/* The moment some seconds from now, for a wait that ends then. */
+static K_UNUSED struct timespec k_until(double seconds) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    if (!(seconds > 0)) seconds = 0;
+    if (seconds > 1e8) seconds = 1e8;
+    int64_t nanos = until.tv_nsec + (int64_t)((seconds - floor(seconds)) * 1e9);
+    until.tv_sec += (time_t)floor(seconds) + (time_t)(nanos / 1000000000);
+    until.tv_nsec = (long)(nanos % 1000000000);
+    return until;
+}
+/* Bytes as text, with U+FFFD for each byte that is no part of a character. It takes `bytes`. */
+static K_UNUSED KString k_utf8_mended(KString bytes) {
+    if (k_valid_utf8(bytes)) return bytes;
+    KTextBuilder text = {0};
+    size_t at = 0;
+    while (at < bytes.length) {
+        unsigned char c = (unsigned char)bytes.data[at];
+        size_t size = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2;
+        if (at + size <= bytes.length && k_valid_utf8((KString){bytes.data + at, size, NULL})) {
+            k_text_put_bytes(&text, bytes, at, at + size);
+            at += size;
+        } else {
+            k_text_put(&text, 0xfffd);
+            ++at;
+        }
+    }
+    k_string_drop(&bytes);
+    return k_text_finish(&text);
+}
+/* What C code left behind a pointer. A NULL is empty, and a length below 0 means up to the NUL. */
+static K_UNUSED KString k_c_read_bytes(const void *data, int64_t length) {
+    return data && length > 0 ? k_string_bytes(data, (size_t)length) : k_empty;
+}
+static K_UNUSED KString k_c_read_text(const void *data, int64_t length) {
+    if (data && length < 0) length = (int64_t)strlen(data);
+    return k_utf8_mended(k_c_read_bytes(data, length));
 }

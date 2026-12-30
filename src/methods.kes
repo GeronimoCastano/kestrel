@@ -263,10 +263,22 @@ extend Array {
         while xs.pop().isSome() {}
     }
 
+    /// Keeps the first `count` items and drops the rest. A count of at least `length()` changes
+    /// nothing, and one below 0 keeps no item.
+    public function truncate[T](mut xs : Array[T], count : Int) : void {
+        while xs.length() > count && xs.pop().isSome() {}
+    }
+
     /// Turns the order of the items around, in place.
     public function reverse[T](mut xs : Array[T]) : void {
         for (i in 0..xs.length() / 2) { xs.swap(i, xs.length() - 1 - i) }
     }
+}
+
+extend Error {
+    /// Whether a value that may be an Error is one, as in `parseInt(text).isError()`.
+    public function isError[T](value : T or Error) : Bool =
+        match value { Error(_) => true, _ => false }
 }
 
 extend MutMap {
@@ -466,6 +478,76 @@ extend String {
         for (part in cursor) { count += 1 }
         return count
     }
+
+    /// The byte where `part` first starts at or after the byte `from`, or None. `find` and `index`
+    /// count characters instead.
+    public function byteFind(text : String, part : String, from : Int = 0) : Option[Int] {
+        let last := text.byteLength() - part.byteLength()
+        let mut at := if from < 0 then 0 else from
+        while at <= last {
+            let mut same := 0
+            while same < part.byteLength() && text.byteAt(at + same) == part.byteAt(same) {
+                same += 1
+            }
+            if same == part.byteLength() { return Some(at) }
+            at += 1
+        }
+        None
+    }
+    /// The byte where the character `index` starts. An index of `length()` or more gives
+    /// `byteLength()`, and one below 0 gives 0.
+    public function byteOffset(text : String, index : Int) : Int {
+        if index <= 0 { return 0 }
+        let mut left := index
+        let mut at := 0
+        while at < text.byteLength() {
+            if text.isBoundary(at) {
+                if left == 0 { return at }
+                left -= 1
+            }
+            at += 1
+        }
+        at
+    }
+    /// How many characters start before the byte `at`: the index of the character there.
+    public function charOffset(text : String, at : Int) : Int {
+        let mut count := 0
+        let end := text.byteLength()
+        for (i in 0..(if at < end then at else end)) {
+            if text.isBoundary(i) { count += 1 }
+        }
+        count
+    }
+    /// Whether a character starts or the text ends at the byte `at`, so that `byteSlice` can cut
+    /// there.
+    public function isBoundary(text : String, at : Int) : Bool {
+        if at < 0 || at > text.byteLength() { return false }
+        at == text.byteLength() || (text.byteAt(at) & 192) != 128
+    }
+    /// The nearest place at or before the byte `at` where `byteSlice` can cut. A byte outside the
+    /// text goes to its nearest end.
+    public function byteFloor(text : String, at : Int) : Int {
+        if at <= 0 { return 0 }
+        let mut place := if at < text.byteLength() then at else text.byteLength()
+        while !text.isBoundary(place) { place -= 1 }
+        place
+    }
+    /// The text between two bytes, or None when they are outside the text, out of order, or
+    /// inside a character. `byteSlice` stops the program there.
+    public function checkedByteSlice(text : String, start : Int, end : Int) : Option[String] =
+        if start <= end &&
+            text.isBoundary(start) && text.isBoundary(end) then Some(text.byteSlice(start, end))
+        else None
+}
+
+extend double {
+    /// The nearest Int, and the even one for a value halfway. It stops the program for a value
+    /// that no Int holds.
+    public function roundToInt(x : double) : Int = x.round().toInt()
+    /// The largest Int that is at most `x`.
+    public function floorToInt(x : double) : Int = x.floor().toInt()
+    /// The smallest Int that is at least `x`.
+    public function ceilToInt(x : double) : Int = x.ceil().toInt()
 }
 
 extend Rng {

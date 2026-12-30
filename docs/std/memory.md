@@ -1,6 +1,6 @@
 # std.memory
 
-The arena types. An `Arena` allocates values and hands out `ArenaRef` handles
+Exchanging the values of two places, and the arena types. An `Arena` allocates values and hands out `ArenaRef` handles
 that stay valid while the arena is alive.
 
 ```kestrel
@@ -19,7 +19,33 @@ print(same)      // true
 | `Arena` | A typed region that owns the values inserted into it. |
 | `ArenaRef` | A handle to a value inside an arena. |
 
-## Methods
+## Functions
+
+### `swap(mut a : T, mut b : T) : void`
+
+Exchanges the values of two places without a copy. The places must be different: two fields, two
+variables, or the items at two indexes.
+
+```kestrel
+import std.memory
+
+let mut left := [1].toArray()
+let mut right := [2, 3].toArray()
+memory.swap(left, right)
+print(left, right)       // [2, 3] [1]
+```
+
+### `replace(mut place : T, move value : T) : T`
+
+Puts a value in a place and gives the one that was there. A class value inside another one has no
+other way out.
+
+```kestrel
+let old := memory.replace(left, [9].toArray())
+print(old, left)         // [2, 3] [9]
+```
+
+## Methods of an arena
 
 ### `insert(value : T) : ArenaRef[T]`
 

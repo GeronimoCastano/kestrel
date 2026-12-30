@@ -175,7 +175,12 @@ static int k_rx_atom(KRxProgram *p, int depth) {
             p->icase = true;
             return k_rx_node(p, KRXN_EMPTY);
         }
-        if (k_rx_more(p) && p->src[p->at] == '?') { k_rx_fail(p, "only (?:...) and (?i) groups are supported"); return -1; }
+        if (k_rx_more(p) && p->src[p->at] == '?') {
+            size_t kind = p->at + 1 + (p->at + 1 < p->end && p->src[p->at + 1] == '<');
+            bool look = kind < p->end && (p->src[kind] == '=' || p->src[kind] == '!');
+            k_rx_fail(p, look ? "std.regex has no lookahead or lookbehind; std.regex.backtrack does" : "only (?:...) and (?i) groups are supported");
+            return -1;
+        }
         if (p->groups >= KRX_MAX_GROUPS) { k_rx_fail(p, "too many groups"); return -1; }
         int group = p->groups++;
         int inner = k_rx_alt(p, depth + 1);
@@ -205,6 +210,7 @@ static int k_rx_atom(KRxProgram *p, int depth) {
             p->nodes[node].cls = cls;
             return node;
         }
+        if (e >= '1' && e <= '9') { k_rx_fail(p, "std.regex has no back references; std.regex.backtrack does"); return -1; }
         if (!k_rx_escape_char(p, e, &c)) return -1;
     }
     int node = k_rx_node(p, KRXN_CHAR);

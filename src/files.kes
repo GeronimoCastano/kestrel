@@ -1,0 +1,54 @@
+// The parts of std.fs that are written in Kestrel. `import std.fs` brings these names.
+
+import std.fs.rt
+
+/// A name in a folder. For a link, `isDir` says what it leads to.
+public record Entry(name : String, isDir : Bool, isLink : Bool)
+
+/// What a folder holds, sorted by name, without `.` and `..`. One look tells what each name is,
+/// where `listDir` needs an `isDir` for each.
+public function entries(path : String) : List[Entry] or Error with Effects {
+    let found := rt.entries(path)?
+    [
+        Entry(
+            line[1:],
+            line.startsWith("d") || line.startsWith("D"),
+            line.startsWith("D") || line.startsWith("F"),
+        )
+        for line in found.split("\u{0}")
+        if line != ""
+    ]
+}
+
+/// The paths that changed below some folders. A copy names the same watcher.
+public record Watcher(id : Int) {
+    /// The files and folders that were made, written, renamed or removed since the last call, each
+    /// once. After a burst that is too long to keep, the watched paths stand for all of them.
+    public function changes() : List[String] with Effects {
+        let mut seen := MutSet[String]()
+        let paths : Array[String] = Array.empty()
+        for (path in rt.changes(this.id).split("\u{0}")) {
+            if path != "" && !seen.contains(path) {
+                seen.add(path)
+                paths.append(path)
+            }
+        }
+        paths.toList()
+    }
+    /// Waits up to `seconds` for a change, and answers whether there is one.
+    public function waitForChange(seconds : double) : Bool with Effects =
+        rt.waitChange(this.id, seconds)
+    /// Stops watching.
+    public function stop() : void with Effects { rt.unwatch(this.id) }
+}
+
+/// Watches files and whole folders, with all folders below them. The changes of a tenth of a
+/// second may come together.
+public function watch(paths : List[String]) : Watcher or Error with Effects {
+    if paths.isEmpty() { return Error("fs.watch needs a path") }
+    if paths.any(path => path.contains("\u{0}")) {
+        return Error("A file path contains a NUL character")
+    }
+    let id := rt.watch([path + "\u{0}" for path in paths].join(""))?
+    Watcher(id)
+}

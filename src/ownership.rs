@@ -79,6 +79,11 @@ struct Binding {
     changed_captures: BTreeSet<usize>,
     dependency_copy: bool,
     lends: bool,
+    /// A lambda that builds its result, so a call of it borrows nothing.
+    fresh_results: bool,
+    /// What a lambda captures by name, rather than through a view of it. The lambda reads the
+    /// owner again on each call, so a change between two calls leaves it valid.
+    captured_owners: BTreeSet<Loan>,
     declared: Span,
     /// Where the expression that gives the name its value ends. A change before that point does
     /// not touch what the name reads.
@@ -108,6 +113,10 @@ struct Value {
     /// A lazy sequence whose items stay in storage that a List cannot share, or a lambda whose
     /// result is such a borrow.
     lends: bool,
+    /// See `Binding::fresh_results`.
+    fresh_results: bool,
+    /// See `Binding::captured_owners`.
+    captured_owners: BTreeSet<Loan>,
 }
 
 impl Value {
@@ -399,6 +408,12 @@ struct CallBorrow {
     /// A whole-variable method receiver. Its call starts after the arguments run, so
     /// an argument may change it in place, as in `c.f(c.g())` (REVIEW 1.6).
     receiver: bool,
+    /// Whether the call takes the address of an owner or of its field once every argument has
+    /// run. A change that an argument finishes before then leaves the address right.
+    settled: bool,
+    /// The changes that the call itself makes, through its receiver, its `mut` arguments and
+    /// what its callbacks capture.
+    active: std::rc::Rc<BTreeSet<usize>>,
     place: Option<Place>,
     loans: BTreeSet<Loan>,
     frame: usize,
@@ -613,6 +628,8 @@ impl Pass<'_> {
             changed_captures: BTreeSet::new(),
             dependency_copy: false,
             lends: false,
+            fresh_results: false,
+            captured_owners: BTreeSet::new(),
             declared: Span { start: 0, end: 0 },
             made: 0,
             lifetime: Span {
@@ -660,6 +677,8 @@ impl Pass<'_> {
             changed_captures: value.changed_captures.clone(),
             dependency_copy: value.dependency_copy,
             lends: value.lends,
+            fresh_results: value.fresh_results,
+            captured_owners: value.captured_owners.clone(),
             declared: span,
             made: span.end,
             lifetime: self.scopes.last().map(|s| s.lifetime).unwrap_or(span),
@@ -1035,6 +1054,118 @@ impl Pass<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Whether a call can take this argument by its address after every argument has run: the
+    /// value stays in place in a variable, a parameter or a field of one. An item of an Array
+    /// does not, since a change of the Array can move it.
+    fn settled(&mut self, node: &Node) -> bool {
+        let node = ungroup(node);
+        if self.is_copy(node.span) {
+            return false;
+        }
+        let mut base = node;
+        while base.kind == K::Member && base.children.len() == 2 {
+            let Some(ty) = self.type_of(base.children[0].span) else {
+                return false;
+            };
+            if !self.stored_field(ty, self.text(&base.children[1])) {
+                return false;
+            }
+            base = ungroup(&base.children[0]);
+        }
+        let in_place = |ty: &Type| match ty {
+            Type::Named(name, _) => {
+                matches!(name.as_str(), "Array" | "MutMap" | "MutSet")
+                    || self
+                        .checked
+                        .environment
+                        .definitions
+                        .get(name)
+                        .is_some_and(|found| found.kind == K::Class)
+            }
+            _ => false,
+        };
+        if base.kind != K::Name || !self.type_of(node.span).is_some_and(in_place) {
+            return false;
+        }
+        match self.place_of(base) {
+            Some(Place {
+                root: Root::This, ..
+            }) => true,
+            Some(Place {
+                root: Root::Binding(id),
+                captured: false,
+                ..
+            }) => matches!(self.bindings[id].origin, Origin::Owned | Origin::Param),
+            _ => false,
+        }
+    }
+
+    /// Whether a name is a field that the object stores.
+    fn stored_field(&self, ty: &Type, name: &str) -> bool {
+        let Type::Named(class, _) = ty else {
+            return false;
+        };
+        let definitions = &self.checked.environment.definitions;
+        let mut class = class.clone();
+        for _ in 0..64 {
+            let Some(found) = definitions.get(&class) else {
+                return false;
+            };
+            if found.fields.contains_key(name) {
+                return true;
+            }
+            let Some(Type::Named(parent, _)) = &found.parent else {
+                return false;
+            };
+            class = parent.clone();
+        }
+        false
+    }
+
+    /// The part of an owner that an argument reads. An item stays in the storage of its
+    /// collection, so `a.docs[0]` reads `a.docs` and leaves the other fields of `a` alone.
+    fn storage_place(&mut self, node: &Node) -> Option<Place> {
+        let node = ungroup(node);
+        match node.kind {
+            K::Name => self.place_of(node),
+            K::Index
+                if matches!(
+                    self.type_of(node.children[0].span),
+                    Some(Type::Named(name, _)) if matches!(name.as_str(), "Array" | "List")
+                ) =>
+            {
+                self.storage_place(&node.children[0])
+            }
+            K::Member if node.children.len() == 2 => {
+                // A property that runs code may lend another part of its object.
+                let ty = self.type_of(node.children[0].span)?;
+                if !self.stored_field(ty, self.text(&node.children[1])) {
+                    return None;
+                }
+                let indexed = node.children[0]
+                    .descendants()
+                    .any(|part| part.kind == K::Index);
+                let mut place = self.storage_place(&node.children[0])?;
+                if !indexed {
+                    place.path.push(self.text(&node.children[1]).to_owned());
+                }
+                Some(place)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a lambda that a name stands for builds each of its results.
+    fn fresh_results(&self, callee: &Node) -> bool {
+        callee.kind == K::Name
+            && self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.names.get(self.text(callee)))
+                .is_some_and(|id| self.bindings[*id].fresh_results && !self.bindings[*id].mutable)
     }
 
     /// The owners an item read from a List borrows. A List is a copy wherever it is read,
@@ -1965,10 +2096,16 @@ impl Pass<'_> {
         }
         let first = self.bindings.len();
         self.declare_pattern(pattern, &value, simple);
-        let mutable = self.modifier(node, "mut");
+        let all = self.modifier(node, "mut");
+        let some = pattern
+            .descendants()
+            .filter(|part| part.kind == K::PatternName && self.modifier(part, "mut"))
+            .map(|part| self.text(part).to_owned())
+            .collect::<BTreeSet<_>>();
         for binding in &mut self.bindings[first..] {
             binding.declared = node.span;
             binding.made = node.span.end;
+            let mutable = all || some.contains(&binding.name);
             binding.mutable = mutable;
             if mutable && matches!(binding.origin, Origin::Part(_)) {
                 binding.origin = Origin::View;
@@ -2094,6 +2231,8 @@ impl Pass<'_> {
                 }
                 binding.loans.extend(value.loans);
                 binding.lambda |= value.lambda;
+                binding.fresh_results = false;
+                binding.captured_owners.clear();
                 binding.changed_captures.extend(value.changed_captures);
                 self.moved.retain(|(owner, _), _| *owner != id);
             }
@@ -3644,12 +3783,17 @@ impl Pass<'_> {
                         let place = value.place.as_ref().map(|place| self.canonical(place));
                         let whole = ungroup(base).kind == K::Name
                             && place.as_ref().is_some_and(|place| place.path.is_empty());
+                        let place = place.or_else(|| {
+                            self.storage_place(base).map(|place| self.canonical(&place))
+                        });
+                        let settled = self.settled(base);
                         call_loans.push((
                             base.span,
                             loans,
                             call_events..self.events.len(),
                             place,
                             whole,
+                            settled,
                         ));
                     }
                     receiver = Some(value);
@@ -3796,6 +3940,7 @@ impl Pass<'_> {
                 callable_loans.clone(),
                 call_events..self.events.len(),
                 None,
+                false,
                 false,
             ));
         }
@@ -3945,14 +4090,20 @@ impl Pass<'_> {
                             let place = if found.function_copy {
                                 None
                             } else {
-                                found.place.as_ref().map(|place| self.canonical(place))
+                                found
+                                    .place
+                                    .clone()
+                                    .or_else(|| self.storage_place(value))
+                                    .map(|place| self.canonical(&place))
                             };
+                            let settled = !found.function_copy && self.settled(value);
                             call_loans.push((
                                 value.span,
                                 loans,
                                 own_events..self.events.len(),
                                 place,
                                 false,
+                                settled,
                             ));
                         }
                     }
@@ -3968,13 +4119,20 @@ impl Pass<'_> {
                 }
             }
         }
+        let direct = arguments_of(node, callee);
+        let mut active = (call_events..self.events.len())
+            .filter(|index| direct.contains(&self.events[*index].span))
+            .collect::<BTreeSet<_>>();
         if hole {
-            for (span, loans, own_events, place, receiver) in call_loans {
+            let active = std::rc::Rc::new(active);
+            for (span, loans, own_events, place, receiver, settled) in call_loans {
                 self.call_borrows.push(CallBorrow {
                     events: call_events..self.events.len(),
                     own_events,
                     capture_events: BTreeSet::new(),
                     receiver,
+                    settled,
+                    active: active.clone(),
                     place,
                     loans,
                     frame: self.frame().id,
@@ -4092,9 +4250,11 @@ impl Pass<'_> {
             }
             capture_events.insert(*id, first..self.events.len());
         }
+        active.extend(capture_events.values().flat_map(|events| events.clone()));
+        let active = std::rc::Rc::new(active);
         let mut loans = BTreeSet::new();
         let mut lambda = false;
-        for (span, loans, own_events, place, receiver) in call_loans {
+        for (span, loans, own_events, place, receiver, settled) in call_loans {
             self.call_borrows.push(CallBorrow {
                 events: call_events..self.events.len(),
                 own_events,
@@ -4106,6 +4266,8 @@ impl Pass<'_> {
                     .flat_map(|events| events.clone())
                     .collect(),
                 receiver,
+                settled,
+                active: active.clone(),
                 place,
                 loans,
                 frame: self.frame().id,
@@ -4117,8 +4279,11 @@ impl Pass<'_> {
             .type_of(node.span)
             .is_some_and(|ty| self.holds_dependencies(ty));
         if opaque {
-            loans.extend(callable_loans);
-            for (_, _, value) in &arguments {
+            let fresh = !returns_dependencies && self.fresh_results(callee);
+            if !fresh {
+                loans.extend(callable_loans);
+            }
+            for (_, _, value) in arguments.iter().filter(|_| !fresh) {
                 // The callee can only call a lambda or keep it. When the lambda returns no borrow
                 // and the result cannot hold a function, its captures never reach the result.
                 let captures_stay =
@@ -4555,6 +4720,33 @@ impl Pass<'_> {
                 ..Value::default()
             };
         }
+        let mut captured_owners = BTreeSet::new();
+        let mut through_views = globals.clone();
+        for id in captured.keys() {
+            if *id == THIS {
+                captured_owners.insert(Loan::This(vec![]));
+                continue;
+            }
+            let found = self.place_loans(&Place {
+                root: Root::Binding(*id),
+                path: vec![],
+                captured: false,
+            });
+            match self.bindings[*id].origin {
+                Origin::Owned | Origin::Param => {
+                    let own = |loan: &Loan| match loan {
+                        Loan::Local(owner) => owner == id,
+                        Loan::Param(name) => *name == self.bindings[*id].name,
+                        _ => false,
+                    };
+                    let (direct, rest): (Vec<_>, Vec<_>) = found.into_iter().partition(own);
+                    captured_owners.extend(direct);
+                    through_views.extend(rest);
+                }
+                _ => through_views.extend(found),
+            }
+        }
+        captured_owners.retain(|loan| !through_views.contains(loan));
         let mut loans = globals;
         for id in &changed_captures {
             loans.insert(if *id == THIS {
@@ -4582,6 +4774,8 @@ impl Pass<'_> {
             changed_captures,
             loans,
             lends,
+            fresh_results: !lends,
+            captured_owners,
             ..Value::default()
         }
     }
@@ -5100,6 +5294,9 @@ impl Pass<'_> {
                         && !borrow.own_events.contains(&event_index)
                         && !borrow.capture_events.contains(&event_index)
                         && (!borrow.receiver || what != "changed")
+                        && (!borrow.settled
+                            || what != "changed"
+                            || borrow.active.contains(&event_index))
                         && !borrow.place.as_ref().is_some_and(|place| {
                             (matches!(place.root, Root::Binding(id) if id == owner)
                                 || place.root == Root::This && self.bindings[owner].name == "this")
@@ -5159,6 +5356,23 @@ impl Pass<'_> {
                 if !borrows {
                     continue;
                 }
+                // A lambda reads the owners that it names again on each call, and it does not run
+                // here. A view that it holds of one is another matter.
+                if what == "changed" {
+                    let holder = &self.bindings[id];
+                    let reads_again = holder.lambda
+                        && !holder.mutable
+                        && holder.loans.iter().all(|loan| {
+                            let lent = match loan {
+                                Loan::Local(lender) => *lender == owner,
+                                other => lent_by(other, &self.bindings[owner], &path),
+                            };
+                            !lent || holder.captured_owners.contains(loan)
+                        });
+                    if reads_again {
+                        continue;
+                    }
+                }
                 // A use later in the source runs later; so does any use inside a
                 // loop around the event, if the borrow was made before that loop.
                 let made = self.bindings[id].made;
@@ -5213,6 +5427,21 @@ impl Pass<'_> {
             }
         }
     }
+}
+
+/// The receiver, the callee and the argument expressions of a call.
+fn arguments_of(call: &Node, callee: &Node) -> BTreeSet<Span> {
+    let mut spans = BTreeSet::from([callee.span]);
+    if callee.kind == K::Member {
+        spans.insert(callee.children[0].span);
+    }
+    for argument in &call.children[1..] {
+        if let Some(value) = argument.children.last() {
+            spans.insert(value.span);
+            spans.insert(ungroup(value).span);
+        }
+    }
+    spans
 }
 
 fn encloses(outer: Span, inner: Span) -> bool {

@@ -6,6 +6,24 @@ bumps the minor number.
 
 ## Unreleased
 
+- `process.start` runs a program beside this one: read its output as it comes, write to it, give it a terminal, stop it. It works on
+  macOS, Linux and Windows.
+- `fs.watch` tells which files change below a folder. `fs.entries` lists a folder with what each name is, `fs.modified` gives the time
+  of the last write, and `fs.realPath` a path without links.
+- `std.regex.backtrack` matches patterns with lookahead, lookbehind, back references and `\G`, in the syntax of Oniguruma. `find` of
+  both engines can start at a byte.
+- `markdown.parsePlaced` gives the source lines of each block.
+- `memory.swap` and `memory.replace` exchange the values of two places.
+- A String has `byteFind`, `byteOffset`, `charOffset`, `isBoundary`, `byteFloor` and `checkedByteSlice`. A double has `roundToInt`,
+  `floorToInt` and `ceilToInt`, an Array `truncate`, and any result `isError`.
+- In a boundary file, `readText` and `readBytes` copy what C left behind a pointer. A NUL in a String that goes to C becomes U+FFFD;
+  it stopped the program.
+- An argument may change an object that an earlier argument of the same call reads, as in `xs.append(this.next())`. A closure that
+  returns new values does not count as a borrow of what it reads, and one that changes a variable leaves the others free.
+- Files that import each other know what each call borrows. The compiler assumed that a result borrows every argument.
+- `import std.{json as j, fs}` names several modules at once. `let (mut a, b) := pair` makes one name mutable. A range may come out of
+  an `if`, and a list compares with `[]` whatever it holds.
+- The error for an unknown method names the module that adds it, if the program has one.
 - KesNet loads the models that people publish for PyTorch. `loadSafetensors(model, path)` fills a model from a `safetensors`
   file, and an error names each weight that is missing or has another shape. `saveSafetensors` writes a file that Python opens.
 - A KesNet model names its weights as PyTorch does: call `super()` and then `this.state.add("conv1", this.conv1)`.

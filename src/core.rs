@@ -547,6 +547,9 @@ pub struct Program {
     /// The program imports std.http, so its C includes the HTTP transfer. A program
     /// without the import carries no HTTP code and no reference to libcurl or WinHTTP.
     pub http_runtime: bool,
+    /// Whether the program can start programs that run beside it, and watch folders.
+    pub child_runtime: bool,
+    pub watch_runtime: bool,
     /// The program imports std.sql, so its C includes the database runtime.
     pub sql_runtime: bool,
     /// The program imports std.redis, so its C includes the Redis runtime.
@@ -1197,6 +1200,14 @@ fn lower_inner(
             .modules
             .iter()
             .any(|module| module.parsed.source.name == "std.http"),
+        child_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.process.programs"),
+        watch_runtime: project
+            .modules
+            .iter()
+            .any(|module| module.parsed.source.name == "std.fs.files"),
         sql_runtime: project
             .modules
             .iter()
@@ -4321,6 +4332,48 @@ impl<'a, 'b> Builder<'a, 'b> {
         retained.ty = value.ty;
         retained.keepalive = value.keepalive;
         Ok(retained)
+    }
+    /// Whether a call that only reads a counted value can use it where it is. Nothing runs between
+    /// the read of the receiver and the call when its arguments are names, numbers and
+    /// arithmetic, so the call needs no reference of its own.
+    fn read_in_place(
+        &self,
+        target: &Callable,
+        value: &Value,
+        call: &Node,
+        receiver: &Node,
+    ) -> bool {
+        matches!(target, Callable::Builtin(name) if matches!(
+            name.as_str(),
+            "std.core.String.byteAt"
+                | "std.core.String.byteLength"
+                | "std.core.String.length"
+                | "std.core.String.isEmpty"
+                | "std.core.String.startsWith"
+                | "std.core.String.endsWith"
+                | "std.core.List.length"
+        )) && matches!(
+            value.atom,
+            Atom::Slot(_) | Atom::Field(..) | Atom::EnvField(..)
+        ) && value.callable.is_none()
+            && call.children[1..]
+                .iter()
+                .flat_map(Node::descendants)
+                .filter(|part| part.span != receiver.span)
+                .all(|part| {
+                    matches!(
+                        part.kind,
+                        K::Argument
+                            | K::Name
+                            | K::Literal
+                            | K::Group
+                            | K::Binary
+                            | K::Unary
+                            | K::Operator
+                            | K::Member
+                            | K::One
+                    ) && !self.checked().resolved_calls.contains_key(&part.span)
+                })
     }
     fn freeze(&mut self, value: Value, node: &Node) -> Result<Value> {
         if matches!(value.native, Ty::Record(_) | Ty::Boxed(_) | Ty::DynBox(_))
@@ -8065,6 +8118,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let mutable = node
                     .children
                     .iter()
+                    .chain(pattern.descendants())
                     .any(|child| child.kind == K::Modifier && self.text(child) == "mut");
                 if !matches!(pattern.kind, K::PatternName | K::PatternWildcard) {
                     let copy = mutable || self.can_change(value_node, &value, None);
@@ -8465,6 +8519,20 @@ impl<'a, 'b> Builder<'a, 'b> {
                     }
                     return Ok(result);
                 }
+                if self.checked().empty_tests.contains(&node.span) {
+                    let list = if ungroup_node(&node.children[0]).kind == K::List {
+                        right
+                    } else {
+                        left
+                    };
+                    let length = Atom::CollectionLength(Box::new(list.atom));
+                    let length = self.temporary(Ty::Int, Rhs::Copy(length), node);
+                    return Ok(self.temporary(
+                        Ty::Bool,
+                        Rhs::Binary(operator, Ty::Int, length.atom, Atom::Int(0)),
+                        node,
+                    ));
+                }
                 if let Some(id) = self.compiler.bigint_layout(left.native) {
                     let (operation, result) = match operator.as_str() {
                         "+" => ("add", Ty::Record(id)),
@@ -8600,6 +8668,25 @@ impl<'a, 'b> Builder<'a, 'b> {
                     self.drop_statement_temporaries(before);
                 }
                 Ok(Value::unit())
+            }
+            // A range has no storage of its own: its bounds are what the branches choose.
+            K::If if self.chosen_ranges(node) => {
+                let start = self.local(Ty::Int, false, false);
+                let stop = self.local(Ty::Int, false, false);
+                let inclusive = node.descendants().any(|part| part.kind == K::RangeInclusive);
+                self.choose_range(node, (start, stop), inclusive)?;
+                let step = self.temporary(Ty::Int, Rhs::Copy(Atom::Int(1)), node);
+                Ok(Value {
+                    ty: self.ty(node),
+                    temporary: true,
+                    callable: Some(Box::new(FunctionValue::Range {
+                        start: Atom::Slot(start),
+                        stop: Atom::Slot(stop),
+                        step: step.atom,
+                        inclusive,
+                    })),
+                    ..Value::unit()
+                })
             }
             K::If => {
                 let condition = self.expression(&node.children[0])?;
@@ -11979,6 +12066,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                     value
                 } else if self.checked().retained_reads.contains(&receiver.span) {
                     self.retain_read(value, receiver)?
+                } else if self.read_in_place(&selected.target, &value, node, receiver) {
+                    value
                 } else {
                     self.freeze(value, receiver)?
                 },
@@ -12020,7 +12109,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     kind: DeclarationKind::Variant,
                     ..
                 }
-            ) || matches!(&selected.target, Callable::Builtin(name) if matches!(name.as_str(), "std.core.Some" | "std.core.Mutex" | "std.core.Atomic" | "std.core.Box" | "std.core.box" | "std.collections.Map" | "std.core.Map" | "std.core.Set" | "std.core.SortedSet") || name.ends_with(".put") || name.ends_with(".add") || name.ends_with(".insert") || name.ends_with(".replace"));
+            ) || matches!(&selected.target, Callable::Builtin(name) if matches!(name.as_str(), "std.core.Some" | "std.core.Mutex" | "std.core.Atomic" | "std.core.Box" | "std.core.box" | "std.collections.Map" | "std.core.Map" | "std.core.Set" | "std.core.SortedSet") || name.ends_with(".put") || name.ends_with(".add") || name.ends_with(".insert") || name.ends_with(".replace") && name != "std.memory.replace");
             let value = if (consumes || mode == Passing::Move) && !crate::types::copies(&value.ty) {
                 self.move_boxed_payload(value, expression)
             } else {
@@ -13432,6 +13521,76 @@ impl<'a, 'b> Builder<'a, 'b> {
             .is_some()
     }
     /// `a..b` and `a..=b` build the lazy sequence that `range(a, b)` builds, with no allocation.
+    /// Whether each branch of an `if` is a written range, as in `if up then 0..n else n..m`.
+    fn chosen_ranges(&self, node: &Node) -> bool {
+        let node = ungroup_node(node);
+        match node.kind {
+            K::Range | K::RangeInclusive => true,
+            K::If => {
+                node.children.len() == 3
+                    && node.children[1..]
+                        .iter()
+                        .all(|branch| self.chosen_ranges(branch))
+            }
+            K::Block => node.children.len() == 1 && self.chosen_ranges(&node.children[0]),
+            _ => false,
+        }
+    }
+    /// Puts the bounds of the range that runs into the two slots. Beside an inclusive range, `a..b`
+    /// goes to `b - 1`, and an empty one becomes `1..=0`, since `b - 1` may not exist.
+    fn choose_range(&mut self, node: &Node, slots: (Slot, Slot), inclusive: bool) -> Result<()> {
+        let node = ungroup_node(node);
+        let set = |builder: &mut Self, slot: Slot, atom: Atom| {
+            let at = builder.location(node);
+            builder.code.push(Statement::Set(slot, Rhs::Copy(atom), at));
+        };
+        match node.kind {
+            K::Block => self.choose_range(&node.children[0], slots, inclusive),
+            K::If => {
+                let condition = self.expression(&node.children[0])?;
+                let mut branches = vec![];
+                for branch in &node.children[1..] {
+                    let (_, code) = self.isolated(|builder| {
+                        builder.choose_range(branch, slots, inclusive)?;
+                        Ok(Value::unit())
+                    })?;
+                    branches.push(code);
+                }
+                let other = branches.pop().unwrap();
+                let then = branches.pop().unwrap();
+                self.code.push(Statement::If(condition.atom, then, other));
+                Ok(())
+            }
+            _ => {
+                let start = self.expression(&node.children[0])?;
+                let start = self.temporary(Ty::Int, Rhs::Copy(start.atom), node);
+                let stop = self.expression(&node.children[1])?;
+                let stop = self.temporary(Ty::Int, Rhs::Copy(stop.atom), node);
+                if inclusive && node.kind == K::Range {
+                    let any =
+                        Rhs::Binary("<".into(), Ty::Int, start.atom.clone(), stop.atom.clone());
+                    let any = self.temporary(Ty::Bool, any, node);
+                    let (_, some) = self.isolated(|builder| {
+                        let last = Rhs::Binary("-".into(), Ty::Int, stop.atom, Atom::Int(1));
+                        let last = builder.temporary(Ty::Int, last, node);
+                        set(builder, slots.0, start.atom);
+                        set(builder, slots.1, last.atom);
+                        Ok(Value::unit())
+                    })?;
+                    let (_, none) = self.isolated(|builder| {
+                        set(builder, slots.0, Atom::Int(1));
+                        set(builder, slots.1, Atom::Int(0));
+                        Ok(Value::unit())
+                    })?;
+                    self.code.push(Statement::If(any.atom, some, none));
+                } else {
+                    set(self, slots.0, start.atom);
+                    set(self, slots.1, stop.atom);
+                }
+                Ok(())
+            }
+        }
+    }
     fn range_value(&mut self, node: &Node) -> Result<Value> {
         let start = self.expression(&node.children[0])?;
         let stop = self.expression(&node.children[1])?;
@@ -15596,6 +15755,18 @@ impl<'a, 'b> Builder<'a, 'b> {
                     node,
                 ));
             }
+            if matches!(short, "readText" | "readBytes")
+                && values
+                    .first()
+                    .is_some_and(|value| matches!(value.native, Ty::Pointer(_)))
+            {
+                let atoms = values.into_iter().map(|value| value.atom).collect();
+                return Ok(self.temporary(
+                    result,
+                    Rhs::Builtin(format!("c.{short}"), Ty::Unit, atoms),
+                    node,
+                ));
+            }
             if let Some(function) = name.strip_prefix("c:") {
                 self.compiler.calls_c = true;
                 // A callback parameter takes a top-level function through an adapter,
@@ -16358,6 +16529,63 @@ impl<'a, 'b> Builder<'a, 'b> {
                 ));
                 return Ok(Value::unit());
             }
+            if matches!(name.as_str(), "std.memory.swap" | "std.memory.replace")
+                && values.len() == 2
+            {
+                let second = values.pop().unwrap();
+                let first = values.pop().unwrap();
+                let replace = name == "std.memory.replace";
+                // Views of a Record are addresses, so its storage changes places as bytes.
+                if let Ty::Ref(id) = first.native {
+                    let second = if replace {
+                        let rhs = self.transfer(second, Ty::Record(id), node)?;
+                        self.temporary(Ty::Record(id), rhs, node)
+                    } else {
+                        second
+                    };
+                    let address = match second.native {
+                        Ty::Record(id) => Atom::Address(Box::new(second.atom.clone()), id),
+                        _ => second.atom.clone(),
+                    };
+                    self.code.push(Statement::Evaluate(
+                        Rhs::Builtin(
+                            format!("memorySwap.{id}"),
+                            Ty::Unit,
+                            vec![first.atom, address],
+                        ),
+                        self.location(node),
+                    ));
+                    return Ok(if replace { second } else { Value::unit() });
+                }
+                let native = match first.native {
+                    Ty::Dyn(id) => Ty::DynBox(id),
+                    other => other,
+                };
+                let old = self.temporary(native, Rhs::Take(first.atom.clone()), node);
+                let new = if replace {
+                    self.transfer(second, native, node)?
+                } else {
+                    Rhs::Take(second.atom.clone())
+                };
+                let mut put = |place: Atom, rhs: Rhs| {
+                    let at = self.location(node);
+                    self.code.push(match place {
+                        Atom::Slot(slot) => Statement::Set(slot, rhs, at),
+                        place => Statement::Store(place, native, rhs, at),
+                    });
+                };
+                if replace {
+                    put(first.atom, new);
+                    return Ok(old);
+                }
+                let other = match &new {
+                    Rhs::Take(place) => place.clone(),
+                    _ => unreachable!(),
+                };
+                put(first.atom, new);
+                put(other, Rhs::Take(old.atom));
+                return Ok(Value::unit());
+            }
             if short == "swap"
                 && values.len() == 3
                 && let Some(id) = array
@@ -17048,6 +17276,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     "mcp.rt.",
                     "process.",
                     "rx.",
+                    "wake.rt.",
                     "bytes.",
                 ]
                 .iter()

@@ -448,6 +448,20 @@ static K_UNUSED KString k_string_byte_slice(KString text, int64_t start, int64_t
     if (!boundary) k_trap(loc,"String byte range splits a character");
     return k_string_slice(text,(size_t)start,(size_t)stop);
 }
+/* Exchanges two values of one type. A value owns nothing by its address, so its bytes can move. */
+static K_UNUSED void k_memory_swap(void *a, void *b, size_t size) {
+    unsigned char *left = a, *right = b, held[256];
+    if (left == right) return;
+    while (size) {
+        size_t part = size < sizeof held ? size : sizeof held;
+        memcpy(held, left, part);
+        memcpy(left, right, part);
+        memcpy(right, held, part);
+        left += part;
+        right += part;
+        size -= part;
+    }
+}
 static K_UNUSED int64_t k_string_byte_at(KString text, int64_t index, KLocation loc) {
     if (index < 0 || (uint64_t)index >= text.length) k_trap(loc,"String byte index out of range");
     return (unsigned char)text.data[index];

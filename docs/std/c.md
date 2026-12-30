@@ -290,13 +290,29 @@ print(a == make(2.5))     // true
 The exact widths come from the C compiler, so a `CLong` is 64 bits on macOS and
 Linux and 32 bits on Windows.
 
+## Text from C
+
+A `CConstPointer[CChar]` or `CPointer[CUChar]` gives its bytes as text:
+
+```kestrel
+boundary
+import c "stdlib.h"
+
+print(unsafe { getenv("HOME").readText() })      // up to the NUL
+print(unsafe { getenv("HOME").readText(4) })     // four bytes
+print(unsafe { getenv("HOME").readBytes(4) }.toHex())
+```
+
+U+FFFD stands for each byte that is not UTF-8 text. A pointer that is NULL gives an empty text. In the
+other direction, a `String` that holds a NUL reaches C with U+FFFD in its place, because C would stop there.
+
 ## Safety
 
 - Only a boundary file writes `unsafe`, `import c`, `import trusted` or `handle`.
 - Every C call and every dereference goes inside `unsafe { ... }`.
 - A pointer has `isNull()`; there is no automatic check when it is used.
-- A C string is a pointer to bytes. Converting it to `String` requires a length;
-  a pointer does not carry one.
+- `readText`, `readText(length)` and `readBytes(length)` copy what C left behind a pointer.
+  The compiler cannot check the length.
 - Memory returned by `malloc` is freed with `free`; the compiler does not track
   it.
 

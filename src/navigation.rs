@@ -706,7 +706,7 @@ impl Snapshot {
                 let Some(head) = node.children.first() else {
                     return;
                 };
-                let module = crate::lexer::path_name(source.slice(head.span));
+                let module = crate::modules::import_path(source, node);
                 let Some(imported) = self.imported_file(&module) else {
                     return;
                 };

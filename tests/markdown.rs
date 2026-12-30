@@ -347,3 +347,18 @@ print(to("/x", ""), to("x", "https://a.b"), to("x", "nonsense"))
         "9 true\nhttp://a/b/c/g\nhttp://a/b/c/g/\nhttp://a/g\nhttp://g\nhttp://a/b/c/d;p?y\nhttp://a/b/c/d;p?q#s\nhttp://a/b/c/g?y/../x#s\nhttp://a/b/c/\nhttp://a/b/\nhttp://a/b/g\nhttp://a/g\nhttp://a/b/c/h\nmailto:a@b\n/x https://a.b/x x\n"
     );
 }
+
+/// An editor keeps its preview beside the text with these.
+#[test]
+fn blocks_know_their_lines() {
+    let source = r####"import std.markdown
+let text := "# A\n\ntext\nmore\n\nTitle\n===\n- a\n\n  b\n- c\n\n```py\nx\n```\n\n[a]: /x\n\n| a |\n|---|\n| 1 |\n\n> q\n> r\n---\n    code\n\n"
+let placed := markdown.parsePlaced(text)
+print([(p.firstLine, p.lastLine) for p in placed])
+print(markdown.toHtml([p.block for p in placed]) == markdown.toHtml(text))
+"####;
+    assert_eq!(
+        run(source),
+        "[(1, 1), (3, 4), (6, 7), (8, 11), (13, 15), (19, 21), (23, 24), (25, 25), (26, 26)]\ntrue\n"
+    );
+}

@@ -922,6 +922,57 @@ impl Emitter<'_> {
             )?,
             "fs.resource.exists" => format!("k_fs_resource_exists({})", arg(0)),
             "fs.isDir" => format!("k_fs_is_dir({})", arg(0)),
+            "fs.modified" => fallible(
+                format!("k_fs_modified({}, &seconds_, &error_)", arg(0)),
+                "seconds_",
+                "double seconds_;",
+            )?,
+            "fs.realPath" => fallible(
+                format!("k_fs_resolve({}, &text_, &error_)", arg(0)),
+                "text_",
+                "KString text_;",
+            )?,
+            "fs.rt.entries" => fallible(
+                format!("k_fs_entries({}, &text_, &error_)", arg(0)),
+                "text_",
+                "KString text_;",
+            )?,
+            "fs.rt.watch" => fallible(
+                format!("k_watch_start({}, &id_, &error_)", arg(0)),
+                "id_",
+                "int64_t id_;",
+            )?,
+            "fs.rt.changes" => format!("k_watch_changes({})", arg(0)),
+            "fs.rt.waitChange" => format!("k_watch_wait({}, {})", arg(0), arg(1)),
+            "fs.rt.unwatch" => format!("k_watch_stop({})", arg(0)),
+            "wake.rt.wakeWith" => format!("k_wake_with({}, {})", arg(0), arg(1)),
+            "process.rt.start" => fallible(
+                format!("k_child_start({}, &id_, &pid_, &error_)", args.join(", ")),
+                "id_",
+                "int64_t id_, pid_;",
+            )?,
+            "process.rt.pid" => format!("k_child({})->pid", arg(0)),
+            "process.rt.status" => format!(
+                "(({{ int64_t status_; (void)k_child_ended({}, &status_); status_; }}))",
+                arg(0)
+            ),
+            "process.rt.ended" => format!(
+                "(({{ int64_t status_; k_child_ended({}, &status_); }}))",
+                arg(0)
+            ),
+            "process.rt.wait" => format!("k_child_wait({})", arg(0)),
+            "process.rt.ready" => format!("k_child_ready({})", args.join(", ")),
+            "process.rt.text" => format!("k_child_text({}, {})", arg(0), arg(1)),
+            "process.rt.bytes" => format!("k_child_bytes({}, {})", arg(0), arg(1)),
+            "process.rt.running" => format!("k_child_running({})", arg(0)),
+            "process.rt.waitNews" => format!("k_child_wait_news({}, {})", arg(0), arg(1)),
+            "process.rt.write" | "process.rt.writeBytes" => {
+                format!("k_child_write({}, {})", arg(0), arg(1))
+            }
+            "process.rt.closeInput" => format!("k_child_close_input({})", arg(0)),
+            "process.rt.resize" => format!("k_child_resize({})", args.join(", ")),
+            "process.rt.stop" => format!("k_child_end({}, {})", arg(0), arg(1)),
+            "process.rt.foreground" => format!("k_child_foreground({})", arg(0)),
             "fs.rt.realPath" => format!("k_fs_real_path({})", arg(0)),
             "fs.createDirs" => fallible(format!("k_fs_create_dirs({}, &error_)", arg(0)), "", "")?,
             "fs.remove" => fallible(format!("k_fs_remove({}, &error_)", arg(0)), "", "")?,
@@ -1759,6 +1810,12 @@ impl Emitter<'_> {
                     };
                     return Ok(format!("k_array_{id}_sort({pointer})"));
                 }
+                if let Some(id) = name.strip_prefix("memorySwap.") {
+                    return Ok(format!(
+                        "k_memory_swap({}, {}, sizeof(KRecord_{id}))",
+                        args[0], args[1]
+                    ));
+                }
                 if let Some(id) = name.strip_prefix("arraySwap.") {
                     let owner = &atoms[0];
                     let pointer = if matches!(self.atom_type(owner), Ty::Ref(_) | Ty::Boxed(_)) {
@@ -1808,6 +1865,13 @@ impl Emitter<'_> {
                         format!("&{}", self.atom(owner))
                     };
                     return Ok(format!("k_array_{id}_append({pointer})"));
+                }
+                if name == "c.readText" {
+                    let length = args.get(1).map_or("-1", |length| length.as_str());
+                    return Ok(format!("k_c_read_text({}, {length})", args[0]));
+                }
+                if name == "c.readBytes" {
+                    return Ok(format!("k_c_read_bytes({}, {})", args[0], args[1]));
                 }
                 if name == "cIsNull" {
                     return Ok(format!("({} == NULL)", args[0]));
@@ -2902,6 +2966,12 @@ fn runtime_source(program: Option<&Program>, trace: Option<&trace::Analysis>) ->
         output.push_str(include_str!("trace_runtime.c"));
     }
     output.push_str(include_str!("regex_runtime.c"));
+    if uses(|program| program.child_runtime) {
+        output.push_str(include_str!("child_runtime.c"));
+    }
+    if uses(|program| program.watch_runtime) {
+        output.push_str(include_str!("watch_runtime.c"));
+    }
     // Only a program that imports std.http carries the transfer, so the others have
     // no reference to libcurl or WinHTTP.
     if uses(|program| program.http_runtime) {
@@ -4009,7 +4079,9 @@ pub fn link_libraries(
     program: &Program,
     mut libraries: Vec<String>,
 ) -> Vec<String> {
-    if program.calls_c && uses_kui(checked) {
+    // C files and libraries of the program may call the engine even when its Kestrel code does not.
+    let calls_c = program.calls_c || !program.c_sources.is_empty() || !libraries.is_empty();
+    if calls_c && uses_kui(checked) {
         for library in kui_link_libraries() {
             if !libraries.iter().any(|name| name == library) {
                 libraries.push((*library).to_owned());

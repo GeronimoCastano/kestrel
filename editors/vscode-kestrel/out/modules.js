@@ -29,11 +29,11 @@ const modules = [
 ];
 
 // A module written in Kestrel exports what its source declares. The tables above hold the names
-// that the compiler adds itself to `std.core` and `std.test`.
+// that the compiler adds itself to these modules.
 const library = require('./library_metadata.json');
 for (const generated of library.modules) {
   const existing = modules.find(module => module.path === generated.path);
-  if (existing && ['std.core', 'std.test'].includes(existing.path)) {
+  if (existing && ['std.core', 'std.memory', 'std.test'].includes(existing.path)) {
     existing.names = [...new Set([...existing.names, ...generated.names])];
   } else if (existing) existing.names = generated.names;
   else modules.push(generated);

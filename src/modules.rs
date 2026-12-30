@@ -166,7 +166,22 @@ fn prelude_path(root: &Path) -> PathBuf {
 const PRELUDE_NAME: &str = "kestrel_prelude.kes";
 
 /// Standard modules written in Kestrel and loaded virtually: name, file and source.
-const VIRTUAL_MODULES: [(&str, &str, &str); 44] = [
+const VIRTUAL_MODULES: [(&str, &str, &str); 47] = [
+    (
+        "std.regex.backtrack",
+        "kestrel_std_regex_backtrack.kes",
+        include_str!("regex_backtrack.kes"),
+    ),
+    (
+        "std.process.programs",
+        "kestrel_std_process_programs.kes",
+        include_str!("programs.kes"),
+    ),
+    (
+        "std.fs.files",
+        "kestrel_std_fs_files.kes",
+        include_str!("files.kes"),
+    ),
     (
         "std.regex",
         "kestrel_std_regex.kes",
@@ -410,6 +425,28 @@ fn standard_virtual_alias(name: &str) -> Option<(&'static str, &'static str)> {
         return None;
     }
     virtual_module(&format!("std.{name}"))
+}
+
+/// The module written in Kestrel whose names come with a module that the checker builds itself.
+fn companion(name: &str) -> Option<&'static str> {
+    match name {
+        "std.process" => Some("std.process.programs"),
+        "std.fs" => Some("std.fs.files"),
+        _ => None,
+    }
+}
+
+/// Adds the names of a companion module to the module it belongs to.
+fn join_companion(mut module: Environment, companion: &Environment) -> Environment {
+    merge_definitions(&mut module.definitions, &companion.definitions);
+    merge_calls(&mut module.calls, &companion.calls);
+    for (name, symbol) in &companion.values {
+        module.values.insert(name.clone(), symbol.clone());
+    }
+    for (name, ty) in &companion.names {
+        module.names.insert(name.clone(), ty.clone());
+    }
+    module
 }
 
 /// The virtual module imported under `name`, as (file, source).
@@ -975,10 +1012,10 @@ impl Loader {
             let mut edges = BTreeSet::new();
             if parsed.is_ok() {
                 for import in parsed.root.children.iter().filter(|n| n.kind == K::Import) {
-                    let Some(head) = import.children.first() else {
+                    if import.children.is_empty() {
                         continue;
-                    };
-                    let name = crate::lexer::path_name(parsed.source.slice(head.span));
+                    }
+                    let name = import_path(&parsed.source, import);
                     // An explicit standard module wins. A bare name resolves
                     // locally first, then as the short standard alias: the same
                     // order the import binder uses, so every file it loads was
@@ -1005,8 +1042,11 @@ impl Loader {
                         queue.push(target);
                         continue;
                     }
-                    if standard_module(&name).is_some() {
-                        continue;
+                    let full = standard_alias(&name).unwrap_or(name);
+                    if let Some((file, _)) = companion(&full).and_then(virtual_module) {
+                        let target = virtual_path(&self.root, file);
+                        edges.insert(target.clone());
+                        queue.push(target);
                     }
                 }
             }
@@ -1272,6 +1312,13 @@ impl Loader {
             let kept = crate::proof::presupposing(&parsed, &checked);
             crate::proof_cache::remember(&mark, &kept);
         }
+        for found in &mut checked.diagnostics {
+            if found.code == "E_UNKNOWN_MEMBER"
+                && let Some(hint) = self.method_module(&found.message)
+            {
+                found.hint = Some(hint);
+            }
+        }
         checked.diagnostics.splice(0..0, diagnostics);
         checked.environment.proofs.hide_cycle_files(&self.cyclic);
         let index = self.modules.len();
@@ -1279,6 +1326,50 @@ impl Loader {
         self.visiting.remove(path);
         self.loaded.insert(path.to_owned(), index);
         Ok(index)
+    }
+
+    /// A standard module with the names of its companion, which this loads.
+    fn with_companion(
+        &mut self,
+        path: &Path,
+        name: &str,
+        module: Environment,
+    ) -> io::Result<Environment> {
+        let Some((file, _)) = companion(name).and_then(virtual_module) else {
+            return Ok(module);
+        };
+        let index = self.load(&virtual_path(&self.root, file))?;
+        let own = exported_environment(&self.modules[index], self.in_library(path));
+        Ok(join_companion(module, &own))
+    }
+
+    /// The hint for a method that a file already read adds to a type, when this file does not
+    /// import it. `message` is the error for the missing member.
+    fn method_module(&self, message: &str) -> Option<String> {
+        let (receiver, rest) = message.split_once(" has no accessible member `")?;
+        let method = rest.strip_suffix("`.")?;
+        let receiver = receiver.split('[').next()?.rsplit('.').next()?;
+        let adds = |module: &&ModuleCheck| {
+            let text = |node: &Node| module.parsed.source.slice(node.span);
+            module.parsed.root.children.iter().any(|node| {
+                node.kind == K::Function
+                    && node.child(K::ExtendTarget).map(text) == Some(receiver)
+                    && node.child(K::Name).map(text) == Some(method)
+                    && node
+                        .children
+                        .iter()
+                        .any(|part| part.kind == K::Modifier && text(part) == "public")
+            })
+        };
+        let module = self.modules.iter().find(adds)?;
+        let path = Path::new(&module.parsed.source.name);
+        if path.file_stem()?.to_str()? == "kestrel_prelude" {
+            return None;
+        }
+        let name = self.module_name(path);
+        Some(format!(
+            "The module `{name}` adds `{method}` to {receiver}. Write `import {name}` to use it."
+        ))
     }
 
     /// What says that the proofs of an imported file checked before. `None` for
@@ -1366,6 +1457,7 @@ impl Loader {
                 next.insert(path.clone(), interface);
             }
             if shape(&next) == shape(&current) {
+                self.cycle_borrows(&members, &mut next)?;
                 self.interfaces.extend(next);
                 return Ok(());
             }
@@ -1374,6 +1466,76 @@ impl Loader {
         for path in &members {
             self.cyclic.remove(&path.display().to_string());
             self.components.remove(path);
+        }
+        Ok(())
+    }
+
+    /// Finds what the results of a cycle's functions borrow. The headers say only that a result may
+    /// borrow every argument. The types of the bodies are known once the headers are, so the
+    /// borrow check runs over all files of the cycle until its answers stop changing, as it does
+    /// for the functions of one file. A file with another mistake keeps what its headers say.
+    fn cycle_borrows(
+        &mut self,
+        members: &[PathBuf],
+        interfaces: &mut BTreeMap<PathBuf, Environment>,
+    ) -> io::Result<()> {
+        let mut typed = vec![];
+        for path in members {
+            let Some(parsed) = self.pending.remove(path) else {
+                continue;
+            };
+            let imported = self.imports(path, &parsed, Some(interfaces));
+            let module = self.module_name(path);
+            if parsed.is_ok() {
+                let (environment, found) = imported?;
+                let checked = checker::check_types(&parsed, &module, environment);
+                if found.is_empty() && checked.diagnostics.is_empty() {
+                    typed.push((path.clone(), module, checked));
+                }
+            }
+            self.pending.insert(path.clone(), parsed);
+        }
+        let headers = typed
+            .iter()
+            .map(|(path, ..)| (path.clone(), interfaces[path].calls.clone()))
+            .collect::<Vec<_>>();
+        for (path, ..) in &typed {
+            for facts in interfaces.get_mut(path).unwrap().calls.values_mut() {
+                Arc::make_mut(facts).borrows.clear();
+            }
+        }
+        for _ in 0..64 {
+            let mut settled = true;
+            for (path, module, checked) in &mut typed {
+                for (_, interface) in interfaces.iter().filter(|(member, _)| *member != path) {
+                    for (key, facts) in &interface.calls {
+                        if !key.0.is_empty() || key.1.contains('.') {
+                            checked.environment.calls.insert(key.clone(), facts.clone());
+                        }
+                    }
+                }
+                let (_, exports) = crate::ownership::check(&self.pending[path], checked, module);
+                let prefix = format!("{module}.");
+                for (key, facts) in interfaces.get_mut(path).unwrap().calls.iter_mut() {
+                    let own = (key.0.is_empty())
+                        .then(|| key.1.strip_prefix(&prefix))
+                        .flatten()
+                        .map(|name| (String::new(), name.to_owned()));
+                    let found = exports.borrows.get(own.as_ref().unwrap_or(key));
+                    for name in found.into_iter().flatten() {
+                        if !facts.borrows.contains(name) {
+                            Arc::make_mut(facts).borrows.insert(name.clone());
+                            settled = false;
+                        }
+                    }
+                }
+            }
+            if settled {
+                return Ok(());
+            }
+        }
+        for (path, calls) in headers {
+            interfaces.get_mut(&path).unwrap().calls = calls;
         }
         Ok(())
     }
@@ -1422,10 +1584,10 @@ impl Loader {
                         "Move this import to the start of the file.",
                     ));
                 }
-                let Some(head) = node.children.first() else {
+                if node.children.is_empty() {
                     continue;
-                };
-                let name = crate::lexer::path_name(parsed.source.slice(head.span));
+                }
+                let name = import_path(&parsed.source, node);
                 if matches!(name.as_str(), "c" | "python" | "trusted") {
                     let early = foreign_name(node, parsed)
                         .and_then(|header| self.headers.remove(&(path.to_owned(), header)));
@@ -1512,14 +1674,15 @@ impl Loader {
                         }
                     }
                 } else if let Some(standard) = standard_module(&name) {
-                    standard
+                    self.with_companion(path, &name, standard)?
                 } else if let Some(standard) = standard_alias(&name) {
                     if let Some((file, _)) = virtual_module(&standard) {
                         let target = virtual_path(&self.root, file);
                         let index = self.load(&target)?;
                         exported_environment(&self.modules[index], self.in_library(path))
                     } else {
-                        standard_module(&standard).unwrap_or_default()
+                        let module = standard_module(&standard).unwrap_or_default();
+                        self.with_companion(path, &standard, module)?
                     }
                 } else if let Some(error) = self.own_package_import(path, node, &name) {
                     diagnostics.push(error);
@@ -2149,7 +2312,7 @@ fn bind_namespace(
     environment: &mut Environment,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let path = crate::lexer::path_name(parsed.source.slice(node.children[0].span));
+    let path = import_path(&parsed.source, node);
     let alias = node
         .children
         .get(1)
@@ -2431,6 +2594,20 @@ fn refuse_failed_imports(parsed: &Parsed, errors: &[Diagnostic], environment: &m
     }
 }
 
+/// The module that an import names. In `import std.{json, fs}` each import covers one module
+/// between the braces, and its path starts with `std`.
+pub(crate) fn import_path(source: &crate::source::SourceFile, import: &Node) -> String {
+    let Some(head) = import.children.first() else {
+        return String::new();
+    };
+    let path = crate::lexer::path_name(source.slice(head.span));
+    if import.span.start == head.span.start {
+        format!("std.{path}")
+    } else {
+        path
+    }
+}
+
 fn is_error(found: &Diagnostic) -> bool {
     found.severity == crate::diagnostic::Severity::Error
 }
@@ -2445,7 +2622,7 @@ fn imported_names(parsed: &Parsed, node: &Node) -> Vec<String> {
         return vec![];
     };
     let last = node.children.last().filter(|last| last.span != head.span);
-    let path = crate::lexer::path_name(parsed.source.slice(head.span));
+    let path = import_path(&parsed.source, node);
     let own = || path.rsplit('.').next().unwrap_or(&path).to_owned();
     vec![last.map(text).unwrap_or_else(own)]
 }
@@ -2543,6 +2720,17 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
     };
     match name {
         "std.memory" => {
+            // Both change their first place, so it is a `mut` parameter.
+            let place = |ty: Type, second: Passing| match Type::function(vec![t.clone(); 2], ty) {
+                Type::Function(mut function) => {
+                    function.parameters[0].passing = Passing::Mut;
+                    function.parameters[1].passing = second;
+                    Type::Function(function)
+                }
+                other => other,
+            };
+            add("swap", place(Type::named("void"), Passing::Mut));
+            add("replace", place(t.clone(), Passing::Move));
             for name in ["Arena", "ArenaRef"] {
                 env.names.insert(name.into(), name.into());
             }
@@ -3060,6 +3248,11 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             };
             add("readBytes", Type::Overloaded(vec![whole, part]));
             add("size", effectful(vec![string()], fallible(int())));
+            add(
+                "modified",
+                effectful(vec![string()], fallible(Type::named("double"))),
+            );
+            add("realPath", effectful(vec![string()], fallible(string())));
             for name in ["writeBytes", "appendBytes"] {
                 add(
                     name,
@@ -3099,8 +3292,63 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
             }
             add("tempDir", effectful(vec![], fallible(string())));
         }
+        // Programs that run beside this one, behind process.start, and the call that wakes an app
+        // when one of them writes.
+        "std.process.rt" => {
+            let string = || Type::named("String");
+            let int = || Type::named("Int");
+            let bool = || Type::named("Bool");
+            let void = || Type::named("void");
+            let double = || Type::named("double");
+            add(
+                "start",
+                effectful(
+                    vec![string(), string(), string(), int(), int(), int()],
+                    Type::union(int(), Type::named("Error")),
+                ),
+            );
+            for name in ["pid", "status", "wait"] {
+                add(name, effectful(vec![int()], int()));
+            }
+            add("ready", effectful(vec![int(); 3], int()));
+            add("text", effectful(vec![int(); 2], string()));
+            add("bytes", effectful(vec![int(); 2], Type::named("Bytes")));
+            for name in ["running", "ended"] {
+                add(name, effectful(vec![int()], bool()));
+            }
+            add("waitNews", effectful(vec![int(), double()], bool()));
+            add("write", effectful(vec![int(), string()], bool()));
+            add(
+                "writeBytes",
+                effectful(vec![int(), Type::named("Bytes")], bool()),
+            );
+            add("closeInput", effectful(vec![int()], void()));
+            add("resize", effectful(vec![int(); 3], void()));
+            add("stop", effectful(vec![int(), bool()], void()));
+            add("foreground", effectful(vec![int()], string()));
+        }
+        "std.wake.rt" => {
+            add(
+                "wakeWith",
+                effectful(
+                    vec![Type::named("Int"), Type::named("double")],
+                    Type::named("void"),
+                ),
+            );
+        }
         // Where a folder really is, for path.walk.
         "std.fs.rt" => {
+            let string = || Type::named("String");
+            let int = || Type::named("Int");
+            let fallible = |ty: Type| Type::union(ty, Type::named("Error"));
+            add("entries", effectful(vec![string()], fallible(string())));
+            add("watch", effectful(vec![string()], fallible(int())));
+            add("changes", effectful(vec![int()], string()));
+            add(
+                "waitChange",
+                effectful(vec![int(), Type::named("double")], Type::named("Bool")),
+            );
+            add("unwatch", effectful(vec![int()], Type::named("void")));
             add(
                 "realPath",
                 effectful(vec![Type::named("String")], Type::named("String")),
@@ -3509,10 +3757,9 @@ fn merge_prelude(environment: &mut Environment, prelude: &Environment) {
     }
     // The prelude's `extend` functions, such as `List.take`, are methods everywhere.
     for (name, symbol) in &prelude.values {
-        if name
-            .split_once('.')
-            .is_some_and(|(head, _)| head.starts_with(|c: char| c.is_ascii_uppercase()))
-        {
+        if name.split_once('.').is_some_and(|(head, _)| {
+            head == "double" || head.starts_with(|c: char| c.is_ascii_uppercase())
+        }) {
             environment
                 .values
                 .entry(name.clone())
@@ -3632,10 +3879,10 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
                 "Move this import to the start of the file.",
             ));
         }
-        let Some(head) = import.children.first() else {
+        if import.children.is_empty() {
             continue;
-        };
-        let name = crate::lexer::path_name(parsed.source.slice(head.span));
+        }
+        let name = import_path(&parsed.source, import);
         if matches!(name.as_str(), "c" | "python" | "trusted") {
             let directories = std::env::current_dir().into_iter().collect::<Vec<_>>();
             foreign_import(
@@ -3648,8 +3895,17 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
             );
             continue;
         }
-        let standard = standard_module(&name)
-            .or_else(|| standard_alias(&name).and_then(|full| standard_module(&full)));
+        let (name, standard) = match standard_module(&name) {
+            Some(standard) => (name, Some(standard)),
+            None => match standard_alias(&name) {
+                Some(full) => (full.clone(), standard_module(&full)),
+                None => (name, None),
+            },
+        };
+        let standard = standard.map(|module| match companion(&name) {
+            Some(own) => join_companion(module, &virtual_environment(own)),
+            None => module,
+        });
         if let Some(standard) = standard {
             environment.definitions.extend(standard.definitions.clone());
             environment.calls.extend(standard.calls.clone());
@@ -3678,7 +3934,7 @@ pub(crate) fn source_imports(parsed: &Parsed) -> (Environment, Vec<Diagnostic>) 
                             .theorems
                             .insert(name_text.into(), theorem.clone());
                     } else {
-                        let module = crate::lexer::path_name(parsed.source.slice(head.span));
+                        let module = import_path(&parsed.source, import);
                         let error = private_import(name, name_text, &module, &standard, &[]);
                         diagnostics.push(error);
                         environment.refused.insert(name_text.into());

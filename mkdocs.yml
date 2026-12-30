@@ -93,6 +93,7 @@ nav:
           - std.xml: std/xml.md
           - std.markdown: std/markdown.md
           - std.regex: std/regex.md
+          - std.regex.backtrack: std/regex-backtrack.md
           - std.encoding: std/encoding.md
           - std.crypto: std/crypto.md
           - std.binary: std/binary.md

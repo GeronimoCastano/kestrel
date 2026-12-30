@@ -334,9 +334,7 @@ pub(crate) fn member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         ("String", "matches" | "match" | "test" | "search" | "matchAll") => {
             "Import `std.regex`, and write `regex.compile(\"[0-9]+\")?.isMatch(text)`."
         }
-        ("double", "toNearestInt" | "roundToInt" | "toInteger" | "int") => {
-            "Write `x.round().toInt()`."
-        }
+        ("double", "toNearestInt" | "toInteger" | "int") => "Write `x.roundToInt()`.",
         ("double", "roundTo" | "toFixed" | "format") => {
             "Write `f\"{x:.2f}\"` for a text with two digits."
         }

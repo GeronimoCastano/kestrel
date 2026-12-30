@@ -328,7 +328,9 @@
       "path": "std.memory",
       "names": [
         "Arena",
-        "ArenaRef"
+        "ArenaRef",
+        "replace",
+        "swap"
       ]
     },
     {
@@ -404,11 +406,14 @@
     {
       "path": "std.process",
       "names": [
+        "Errors",
+        "Program",
         "args",
         "cwd",
         "env",
         "exit",
-        "run"
+        "run",
+        "start"
       ]
     },
     {
@@ -428,6 +433,14 @@
         "assertNear",
         "assertNotEq",
         "assertTrue"
+      ]
+    },
+    {
+      "path": "std.regex.backtrack",
+      "names": [
+        "Backtracking",
+        "Patterns",
+        "compile"
       ]
     },
     {
@@ -478,8 +491,10 @@
         "Block",
         "Inline",
         "Item",
+        "Placed",
         "fromHtml",
         "parse",
+        "parsePlaced",
         "plainText",
         "toHtml"
       ]
@@ -865,19 +880,25 @@
     {
       "path": "std.fs",
       "names": [
+        "Entry",
+        "Watcher",
         "appendBytes",
         "appendFile",
         "copy",
         "createDirs",
+        "entries",
         "exists",
         "isDir",
         "listDir",
+        "modified",
         "readBytes",
         "readFile",
+        "realPath",
         "remove",
         "rename",
         "size",
         "tempDir",
+        "watch",
         "writeBytes",
         "writeFile"
       ]
@@ -2137,6 +2158,47 @@
     },
     {
       "name": "compile",
+      "signature": "std.regex.backtrack.compile(pattern : String, ignoreCase : Bool = false) : Backtracking or Error",
+      "parameters": [
+        "pattern : String",
+        "ignoreCase : Bool = false"
+      ],
+      "documentation": "A pattern, or an Error that says what is wrong with it.",
+      "module": "std.regex.backtrack"
+    },
+    {
+      "name": "start",
+      "signature": "std.process.start(words : List[String], cwd : String = \"\", env : Map[String, String] = Map(), terminal : Option[(Int, Int)] = None, errors : Errors = Errors.Inherit) : Program or Error with Effects",
+      "parameters": [
+        "words : List[String]",
+        "cwd : String = \"\"",
+        "env : Map[String, String] = Map()",
+        "terminal : Option[(Int, Int)] = None",
+        "errors : Errors = Errors.Inherit"
+      ],
+      "documentation": "Starts a program and does not wait for it. The first word is the program, found on PATH, and each word reaches it unchanged. `cwd` is its folder, `env` adds to its environment, and `terminal` gives it a terminal with that many columns and rows. It ends with this program.",
+      "module": "std.process"
+    },
+    {
+      "name": "entries",
+      "signature": "std.fs.entries(path : String) : List[Entry] or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "documentation": "What a folder holds, sorted by name, without `.` and `..`. One look tells what each name is, where `listDir` needs an `isDir` for each.",
+      "module": "std.fs"
+    },
+    {
+      "name": "watch",
+      "signature": "std.fs.watch(paths : List[String]) : Watcher or Error with Effects",
+      "parameters": [
+        "paths : List[String]"
+      ],
+      "documentation": "Watches files and whole folders, with all folders below them. The changes of a tenth of a second may come together.",
+      "module": "std.fs"
+    },
+    {
+      "name": "compile",
       "signature": "std.regex.compile(pattern : String) : Regex or Error",
       "parameters": [
         "pattern : String"
@@ -2314,6 +2376,15 @@
         "text : String"
       ],
       "documentation": "Reads a document. Every text is valid Markdown, so there is no Error.",
+      "module": "std.markdown"
+    },
+    {
+      "name": "parsePlaced",
+      "signature": "std.markdown.parsePlaced(text : String) : List[Placed]",
+      "parameters": [
+        "text : String"
+      ],
+      "documentation": "The same as `parse`, with the lines of each block.",
       "module": "std.markdown"
     },
     {
@@ -4492,6 +4563,24 @@
       "module": "std.fs"
     },
     {
+      "name": "modified",
+      "signature": "std.fs.modified(path : String) : double or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "documentation": "",
+      "module": "std.fs"
+    },
+    {
+      "name": "realPath",
+      "signature": "std.fs.realPath(path : String) : String or Error with Effects",
+      "parameters": [
+        "path : String"
+      ],
+      "documentation": "",
+      "module": "std.fs"
+    },
+    {
       "name": "writeFile",
       "signature": "std.fs.writeFile(path : String, text : String) : void or Error with Effects",
       "parameters": [
@@ -4763,6 +4852,26 @@
       ],
       "documentation": "",
       "module": "std.args"
+    },
+    {
+      "name": "swap",
+      "signature": "std.memory.swap(mut a : T, mut b : T) : void",
+      "parameters": [
+        "mut a : T",
+        "mut b : T"
+      ],
+      "documentation": "",
+      "module": "std.memory"
+    },
+    {
+      "name": "replace",
+      "signature": "std.memory.replace(mut place : T, move value : T) : T",
+      "parameters": [
+        "mut place : T",
+        "move value : T"
+      ],
+      "documentation": "",
+      "module": "std.memory"
     }
   ],
   "constructors": {
@@ -11276,6 +11385,68 @@
         "module": "std.core"
       },
       {
+        "name": "byteFind",
+        "receiver": "String",
+        "signature": "String.byteFind(part : String, from : Int = 0) : Option[Int]",
+        "parameters": [
+          "part : String",
+          "from : Int = 0"
+        ],
+        "documentation": "The byte where `part` first starts at or after the byte `from`, or None. `find` and `index` count characters instead.",
+        "module": "std.core"
+      },
+      {
+        "name": "byteOffset",
+        "receiver": "String",
+        "signature": "String.byteOffset(index : Int) : Int",
+        "parameters": [
+          "index : Int"
+        ],
+        "documentation": "The byte where the character `index` starts. An index of `length()` or more gives `byteLength()`, and one below 0 gives 0.",
+        "module": "std.core"
+      },
+      {
+        "name": "charOffset",
+        "receiver": "String",
+        "signature": "String.charOffset(at : Int) : Int",
+        "parameters": [
+          "at : Int"
+        ],
+        "documentation": "How many characters start before the byte `at`: the index of the character there.",
+        "module": "std.core"
+      },
+      {
+        "name": "isBoundary",
+        "receiver": "String",
+        "signature": "String.isBoundary(at : Int) : Bool",
+        "parameters": [
+          "at : Int"
+        ],
+        "documentation": "Whether a character starts or the text ends at the byte `at`, so that `byteSlice` can cut there.",
+        "module": "std.core"
+      },
+      {
+        "name": "byteFloor",
+        "receiver": "String",
+        "signature": "String.byteFloor(at : Int) : Int",
+        "parameters": [
+          "at : Int"
+        ],
+        "documentation": "The nearest place at or before the byte `at` where `byteSlice` can cut. A byte outside the text goes to its nearest end.",
+        "module": "std.core"
+      },
+      {
+        "name": "checkedByteSlice",
+        "receiver": "String",
+        "signature": "String.checkedByteSlice(start : Int, end : Int) : Option[String]",
+        "parameters": [
+          "start : Int",
+          "end : Int"
+        ],
+        "documentation": "The text between two bytes, or None when they are outside the text, out of order, or inside a character. `byteSlice` stops the program there.",
+        "module": "std.core"
+      },
+      {
         "name": "slice",
         "receiver": "String",
         "signature": "String.slice(start : Int, end : Int) : String",
@@ -11795,6 +11966,16 @@
         "signature": "Array[T].clear[T]() : void",
         "parameters": [],
         "documentation": "Takes out every item.",
+        "module": "std.core"
+      },
+      {
+        "name": "truncate",
+        "receiver": "Array[T]",
+        "signature": "Array[T].truncate[T](count : Int) : void",
+        "parameters": [
+          "count : Int"
+        ],
+        "documentation": "Keeps the first `count` items and drops the rest. A count of at least `length()` changes nothing, and one below 0 keeps no item.",
         "module": "std.core"
       },
       {
@@ -12481,6 +12662,30 @@
         ],
         "documentation": "Division that reports a zero divisor or non-finite result.",
         "module": ""
+      },
+      {
+        "name": "roundToInt",
+        "receiver": "double",
+        "signature": "double.roundToInt() : Int",
+        "parameters": [],
+        "documentation": "The nearest Int, and the even one for a value halfway. It stops the program for a value that no Int holds.",
+        "module": "std.core"
+      },
+      {
+        "name": "floorToInt",
+        "receiver": "double",
+        "signature": "double.floorToInt() : Int",
+        "parameters": [],
+        "documentation": "The largest Int that is at most `x`.",
+        "module": "std.core"
+      },
+      {
+        "name": "ceilToInt",
+        "receiver": "double",
+        "signature": "double.ceilToInt() : Int",
+        "parameters": [],
+        "documentation": "The smallest Int that is at least `x`.",
+        "module": "std.core"
       }
     ],
     "Option[T]": [
@@ -21690,6 +21895,360 @@
         "module": "std.kesnet.data"
       }
     ],
+    "Letters": [
+      {
+        "name": "add",
+        "receiver": "Letters",
+        "signature": "Letters.add(key : String, all : List[(Int, Int)]) : Int",
+        "parameters": [
+          "key : String",
+          "all : List[(Int, Int)]"
+        ],
+        "documentation": "",
+        "module": "std.regex.backtrack"
+      }
+    ],
+    "Machine": [
+      {
+        "name": "ready",
+        "receiver": "Machine",
+        "signature": "Machine.ready(registers : Int) : void",
+        "parameters": [
+          "registers : Int"
+        ],
+        "documentation": "",
+        "module": "std.regex.backtrack"
+      }
+    ],
+    "Patterns": [
+      {
+        "name": "add",
+        "receiver": "Patterns",
+        "signature": "Patterns.add(pattern : String, ignoreCase : Bool = false) : Int",
+        "parameters": [
+          "pattern : String",
+          "ignoreCase : Bool = false"
+        ],
+        "documentation": "Compiles a pattern. The id is -1 when it is wrong, and `problem` says why.",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "join",
+        "receiver": "Patterns",
+        "signature": "Patterns.join(ids : List[Int]) : Int",
+        "parameters": [
+          "ids : List[Int]"
+        ],
+        "documentation": "Several patterns that are searched together.",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "over",
+        "receiver": "Patterns",
+        "signature": "Patterns.over(text : String) : void",
+        "parameters": [
+          "text : String"
+        ],
+        "documentation": "",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "groups",
+        "receiver": "Patterns",
+        "signature": "Patterns.groups() : Int",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "groupsOf",
+        "receiver": "Patterns",
+        "signature": "Patterns.groupsOf(pattern : String, text : String) : List[String]",
+        "parameters": [
+          "pattern : String",
+          "text : String"
+        ],
+        "documentation": "The groups of the first match of a pattern in a text, the whole match first. Empty when nothing matches.",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "scan",
+        "receiver": "Patterns",
+        "signature": "Patterns.scan(set : Int, from : Int, first : Bool = true, going : Bool = true) : Int",
+        "parameters": [
+          "set : Int",
+          "from : Int",
+          "first : Bool = true",
+          "going : Bool = true"
+        ],
+        "documentation": "The first match of a set from a byte on: which pattern of the set, or -1. The earliest place wins, then the first pattern.",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "find",
+        "receiver": "Patterns",
+        "signature": "Patterns.find(id : Int, from : Int) : Int",
+        "parameters": [
+          "id : Int",
+          "from : Int"
+        ],
+        "documentation": "The first match of one pattern from a byte on, or -1.",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "search",
+        "receiver": "Patterns",
+        "signature": "Patterns.search(id : Int, from : Int, limit : Int, first : Bool, going : Bool) : Int",
+        "parameters": [
+          "id : Int",
+          "from : Int",
+          "limit : Int",
+          "first : Bool",
+          "going : Bool"
+        ],
+        "documentation": "",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "read",
+        "receiver": "Patterns",
+        "signature": "Patterns.read(id : Int, at : Int, from : Int, first : Bool, going : Bool) : void",
+        "parameters": [
+          "id : Int",
+          "at : Int",
+          "from : Int",
+          "first : Bool",
+          "going : Bool"
+        ],
+        "documentation": "",
+        "module": "std.regex.backtrack"
+      }
+    ],
+    "Unicode": [
+      {
+        "name": "load",
+        "receiver": "Unicode",
+        "signature": "Unicode.load() : void",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "letters",
+        "receiver": "Unicode",
+        "signature": "Unicode.letters(name : String) : Option[List[(Int, Int)]]",
+        "parameters": [
+          "name : String"
+        ],
+        "documentation": "The letters of a category such as L or Lu, or of a name such as word.",
+        "module": "std.regex.backtrack"
+      }
+    ],
+    "Backtracking": [
+      {
+        "name": "find",
+        "receiver": "Backtracking",
+        "signature": "Backtracking.find(text : String, fromByte : Int = 0) : Option[Match]",
+        "parameters": [
+          "text : String",
+          "fromByte : Int = 0"
+        ],
+        "documentation": "The first match at or after the byte `fromByte`, if any.",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "isMatch",
+        "receiver": "Backtracking",
+        "signature": "Backtracking.isMatch(text : String) : Bool",
+        "parameters": [
+          "text : String"
+        ],
+        "documentation": "Whether the pattern matches somewhere in `text`.",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "findAll",
+        "receiver": "Backtracking",
+        "signature": "Backtracking.findAll(text : String) : List[Match]",
+        "parameters": [
+          "text : String"
+        ],
+        "documentation": "Every match that does not overlap the one before it, left to right.",
+        "module": "std.regex.backtrack"
+      },
+      {
+        "name": "replace",
+        "receiver": "Backtracking",
+        "signature": "Backtracking.replace(text : String, with_ : (Match) -> String) : String",
+        "parameters": [
+          "text : String",
+          "with_ : (Match) -> String"
+        ],
+        "documentation": "`text` with every match replaced by what `with_` gives for it.",
+        "module": "std.regex.backtrack"
+      }
+    ],
+    "Program": [
+      {
+        "name": "read",
+        "receiver": "Program",
+        "signature": "Program.read() : String with Effects",
+        "parameters": [],
+        "documentation": "The output that arrived since the last read, or \"\" when there is none. It never waits. A character that is still on its way comes with the next read, and U+FFFD stands for each byte that is not UTF-8 text.",
+        "module": "std.process"
+      },
+      {
+        "name": "readBytes",
+        "receiver": "Program",
+        "signature": "Program.readBytes() : Bytes with Effects",
+        "parameters": [],
+        "documentation": "The same as bytes.",
+        "module": "std.process"
+      },
+      {
+        "name": "readLine",
+        "receiver": "Program",
+        "signature": "Program.readLine() : Option[String] with Effects",
+        "parameters": [],
+        "documentation": "The next line without its ending, or None until all of it arrived. What follows the last line ending counts as a line when the program has ended.",
+        "module": "std.process"
+      },
+      {
+        "name": "readText",
+        "receiver": "Program",
+        "signature": "Program.readText(count : Int) : Option[String] with Effects",
+        "parameters": [
+          "count : Int"
+        ],
+        "documentation": "The next `count` bytes as text, or None until they arrived. A program that ended first gives what it left.",
+        "module": "std.process"
+      },
+      {
+        "name": "waitForOutput",
+        "receiver": "Program",
+        "signature": "Program.waitForOutput(seconds : double) : Bool with Effects",
+        "parameters": [
+          "seconds : double"
+        ],
+        "documentation": "Waits up to `seconds` for more output than the last read saw, or for the program's end. It answers whether there is any news.",
+        "module": "std.process"
+      },
+      {
+        "name": "write",
+        "receiver": "Program",
+        "signature": "Program.write(text : String) : Bool with Effects",
+        "parameters": [
+          "text : String"
+        ],
+        "documentation": "Sends text to the program. It never waits, and it is false when the program takes no more.",
+        "module": "std.process"
+      },
+      {
+        "name": "writeBytes",
+        "receiver": "Program",
+        "signature": "Program.writeBytes(bytes : Bytes) : Bool with Effects",
+        "parameters": [
+          "bytes : Bytes"
+        ],
+        "documentation": "Sends bytes to the program.",
+        "module": "std.process"
+      },
+      {
+        "name": "closeInput",
+        "receiver": "Program",
+        "signature": "Program.closeInput() : void with Effects",
+        "parameters": [],
+        "documentation": "Ends the program's input. A program that reads to the end waits for this.",
+        "module": "std.process"
+      },
+      {
+        "name": "isRunning",
+        "receiver": "Program",
+        "signature": "Program.isRunning() : Bool with Effects",
+        "parameters": [],
+        "documentation": "Whether the program runs, or has ended and left output that no one read.",
+        "module": "std.process"
+      },
+      {
+        "name": "exitCode",
+        "receiver": "Program",
+        "signature": "Program.exitCode() : Option[Int] with Effects",
+        "parameters": [],
+        "documentation": "The status the program ended with, or None while it runs. A signal gives 128 and its number.",
+        "module": "std.process"
+      },
+      {
+        "name": "wait",
+        "receiver": "Program",
+        "signature": "Program.wait() : Int with Effects",
+        "parameters": [],
+        "documentation": "Waits for the program's end and gives its status. Its output stays for `read`.",
+        "module": "std.process"
+      },
+      {
+        "name": "stop",
+        "receiver": "Program",
+        "signature": "Program.stop() : void with Effects",
+        "parameters": [],
+        "documentation": "Asks the program, and what it started, to end. On Windows this is the same as `kill`.",
+        "module": "std.process"
+      },
+      {
+        "name": "kill",
+        "receiver": "Program",
+        "signature": "Program.kill() : void with Effects",
+        "parameters": [],
+        "documentation": "Ends the program, and what it started, at once.",
+        "module": "std.process"
+      },
+      {
+        "name": "resize",
+        "receiver": "Program",
+        "signature": "Program.resize(columns : Int, rows : Int) : void with Effects",
+        "parameters": [
+          "columns : Int",
+          "rows : Int"
+        ],
+        "documentation": "Tells a program in a terminal the terminal's new size.",
+        "module": "std.process"
+      },
+      {
+        "name": "foreground",
+        "receiver": "Program",
+        "signature": "Program.foreground() : String with Effects",
+        "parameters": [],
+        "documentation": "The name of the program that a terminal's keys go to, such as `vim` in a shell. It is \"\" without a terminal, and on Windows.",
+        "module": "std.process"
+      }
+    ],
+    "Watcher": [
+      {
+        "name": "changes",
+        "receiver": "Watcher",
+        "signature": "Watcher.changes() : List[String] with Effects",
+        "parameters": [],
+        "documentation": "The files and folders that were made, written, renamed or removed since the last call, each once. After a burst that is too long to keep, the watched paths stand for all of them.",
+        "module": "std.fs"
+      },
+      {
+        "name": "waitForChange",
+        "receiver": "Watcher",
+        "signature": "Watcher.waitForChange(seconds : double) : Bool with Effects",
+        "parameters": [
+          "seconds : double"
+        ],
+        "documentation": "Waits up to `seconds` for a change, and answers whether there is one.",
+        "module": "std.fs"
+      },
+      {
+        "name": "stop",
+        "receiver": "Watcher",
+        "signature": "Watcher.stop() : void with Effects",
+        "parameters": [],
+        "documentation": "Stops watching.",
+        "module": "std.fs"
+      }
+    ],
     "Match": [
       {
         "name": "group",
@@ -21716,9 +22275,10 @@
       {
         "name": "find",
         "receiver": "Regex",
-        "signature": "Regex.find(text : String) : Option[Match]",
+        "signature": "Regex.find(text : String, fromByte : Int = 0) : Option[Match]",
         "parameters": [
-          "text : String"
+          "text : String",
+          "fromByte : Int = 0"
         ],
         "documentation": "",
         "module": "std.regex"
@@ -21774,62 +22334,6 @@
         ],
         "documentation": "",
         "module": "std.regex"
-      }
-    ],
-    "TomlReader": [
-      {
-        "name": "peek",
-        "receiver": "TomlReader",
-        "signature": "TomlReader.peek() : Int",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.toml"
-      },
-      {
-        "name": "peekAt",
-        "receiver": "TomlReader",
-        "signature": "TomlReader.peekAt(offset : Int) : Int",
-        "parameters": [
-          "offset : Int"
-        ],
-        "documentation": "",
-        "module": "std.toml"
-      },
-      {
-        "name": "startsWith",
-        "receiver": "TomlReader",
-        "signature": "TomlReader.startsWith(word : String) : Bool",
-        "parameters": [
-          "word : String"
-        ],
-        "documentation": "",
-        "module": "std.toml"
-      },
-      {
-        "name": "fail",
-        "receiver": "TomlReader",
-        "signature": "TomlReader.fail(what : String) : Error",
-        "parameters": [
-          "what : String"
-        ],
-        "documentation": "",
-        "module": "std.toml"
-      },
-      {
-        "name": "skipBlank",
-        "receiver": "TomlReader",
-        "signature": "TomlReader.skipBlank() : void",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.toml"
-      },
-      {
-        "name": "skipSpace",
-        "receiver": "TomlReader",
-        "signature": "TomlReader.skipSpace() : void",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.toml"
       }
     ],
     "Element": [
@@ -21898,190 +22402,6 @@
         ],
         "documentation": "The text of the first element with this name directly inside, or None.",
         "module": "std.xml"
-      }
-    ],
-    "Open": [
-      {
-        "name": "say",
-        "receiver": "Open",
-        "signature": "Open.say(words : String) : void",
-        "parameters": [
-          "words : String"
-        ],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "settle",
-        "receiver": "Open",
-        "signature": "Open.settle() : void",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.xml"
-      }
-    ],
-    "XmlReader": [
-      {
-        "name": "peek",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.peek() : Int",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "sees",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.sees(word : String) : Bool",
-        "parameters": [
-          "word : String"
-        ],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "fail",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.fail(what : String) : Error",
-        "parameters": [
-          "what : String"
-        ],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "skipSpace",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.skipSpace() : void",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "skipPast",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.skipPast(word : String, what : String) : void or Error",
-        "parameters": [
-          "word : String",
-          "what : String"
-        ],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "name",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.name() : String or Error",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "read",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.read(end : Int) : String or Error",
-        "parameters": [
-          "end : Int"
-        ],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "attributes",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.attributes() : Map[String, String] or Error",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "skipAside",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.skipAside() : Bool or Error",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.xml"
-      },
-      {
-        "name": "document",
-        "receiver": "XmlReader",
-        "signature": "XmlReader.document() : Element or Error",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.xml"
-      }
-    ],
-    "Frame": [
-      {
-        "name": "holds",
-        "receiver": "Frame",
-        "signature": "Frame.holds(kind : Kind) : Bool",
-        "parameters": [
-          "kind : Kind"
-        ],
-        "documentation": "",
-        "module": "std.markdown"
-      },
-      {
-        "name": "add",
-        "receiver": "Frame",
-        "signature": "Frame.add(block : Block, end : Int) : void",
-        "parameters": [
-          "block : Block",
-          "end : Int"
-        ],
-        "documentation": "",
-        "module": "std.markdown"
-      }
-    ],
-    "BlockReader": [
-      {
-        "name": "read",
-        "receiver": "BlockReader",
-        "signature": "BlockReader.read(line : String) : void",
-        "parameters": [
-          "line : String"
-        ],
-        "documentation": "",
-        "module": "std.markdown"
-      },
-      {
-        "name": "finish",
-        "receiver": "BlockReader",
-        "signature": "BlockReader.finish() : List[Block]",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.markdown"
-      }
-    ],
-    "InlineReader": [
-      {
-        "name": "read",
-        "receiver": "InlineReader",
-        "signature": "InlineReader.read() : List[Inline]",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.markdown"
-      }
-    ],
-    "HtmlReader": [
-      {
-        "name": "peek",
-        "receiver": "HtmlReader",
-        "signature": "HtmlReader.peek(ahead : Int = 0) : Int",
-        "parameters": [
-          "ahead : Int = 0"
-        ],
-        "documentation": "",
-        "module": "std.markdown"
-      },
-      {
-        "name": "document",
-        "receiver": "HtmlReader",
-        "signature": "HtmlReader.document() : List[Block]",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.markdown"
       }
     ],
     "Locale": [
@@ -22246,34 +22566,6 @@
         "parameters": [],
         "documentation": "Whether the script runs from right to left.",
         "module": "std.locale"
-      }
-    ],
-    "JsonReader": [
-      {
-        "name": "peek",
-        "receiver": "JsonReader",
-        "signature": "JsonReader.peek() : Int",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.json"
-      },
-      {
-        "name": "skipSpace",
-        "receiver": "JsonReader",
-        "signature": "JsonReader.skipSpace() : void",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.json"
-      },
-      {
-        "name": "fail",
-        "receiver": "JsonReader",
-        "signature": "JsonReader.fail(what : String) : Error",
-        "parameters": [
-          "what : String"
-        ],
-        "documentation": "",
-        "module": "std.json"
       }
     ],
     "Zone": [
@@ -22827,34 +23119,6 @@
         "module": "std.ml"
       }
     ],
-    "Suffixed": [
-      {
-        "name": "forward",
-        "receiver": "Suffixed",
-        "signature": "Suffixed.forward(x : Variable) : Variable",
-        "parameters": [
-          "x : Variable"
-        ],
-        "documentation": "",
-        "module": "std.kesnet"
-      },
-      {
-        "name": "parameters",
-        "receiver": "Suffixed",
-        "signature": "Suffixed.parameters() : List[Variable]",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.kesnet"
-      },
-      {
-        "name": "namedState",
-        "receiver": "Suffixed",
-        "signature": "Suffixed.namedState() : List[StateEntry]",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.kesnet"
-      }
-    ],
     "Style": [
       {
         "name": "copy",
@@ -22919,26 +23183,6 @@
           "width : double",
           "height : double"
         ],
-        "documentation": "",
-        "module": "std.kesplot"
-      }
-    ],
-    "Svg": [
-      {
-        "name": "add",
-        "receiver": "Svg",
-        "signature": "Svg.add(text : String) : void",
-        "parameters": [
-          "text : String"
-        ],
-        "documentation": "",
-        "module": "std.kesplot"
-      },
-      {
-        "name": "text",
-        "receiver": "Svg",
-        "signature": "Svg.text() : String",
-        "parameters": [],
         "documentation": "",
         "module": "std.kesplot"
       }
@@ -23079,40 +23323,6 @@
         "receiver": "Colorbar",
         "signature": "Colorbar.copy() : Colorbar",
         "parameters": [],
-        "documentation": "",
-        "module": "std.kesplot"
-      }
-    ],
-    "Bounds": [
-      {
-        "name": "include",
-        "receiver": "Bounds",
-        "signature": "Bounds.include(x : double) : void",
-        "parameters": [
-          "x : double"
-        ],
-        "documentation": "",
-        "module": "std.kesplot"
-      }
-    ],
-    "Transform": [
-      {
-        "name": "px",
-        "receiver": "Transform",
-        "signature": "Transform.px(x : double) : double",
-        "parameters": [
-          "x : double"
-        ],
-        "documentation": "",
-        "module": "std.kesplot"
-      },
-      {
-        "name": "py",
-        "receiver": "Transform",
-        "signature": "Transform.py(y : double) : double",
-        "parameters": [
-          "y : double"
-        ],
         "documentation": "",
         "module": "std.kesplot"
       }
@@ -27357,18 +27567,6 @@
         "module": "std.kesdas.sql"
       }
     ],
-    "PartReader": [
-      {
-        "name": "fields",
-        "receiver": "PartReader",
-        "signature": "PartReader.fields(depth : Int = 0) : Part or Error",
-        "parameters": [
-          "depth : Int = 0"
-        ],
-        "documentation": "",
-        "module": "std.kesdas.parquet"
-      }
-    ],
     "Cells": [
       {
         "name": "addMoment",
@@ -27446,101 +27644,6 @@
         "parameters": [
           "missing : List[Bool]"
         ],
-        "documentation": "",
-        "module": "std.kesdas.parquet"
-      }
-    ],
-    "PartWriter": [
-      {
-        "name": "small",
-        "receiver": "PartWriter",
-        "signature": "PartWriter.small(id : Int, value : Int) : void",
-        "parameters": [
-          "id : Int",
-          "value : Int"
-        ],
-        "documentation": "A number of 32 bits that is not negative.",
-        "module": "std.kesdas.parquet"
-      },
-      {
-        "name": "large",
-        "receiver": "PartWriter",
-        "signature": "PartWriter.large(id : Int, value : Int) : void",
-        "parameters": [
-          "id : Int",
-          "value : Int"
-        ],
-        "documentation": "A number of 64 bits that is not negative.",
-        "module": "std.kesdas.parquet"
-      },
-      {
-        "name": "text",
-        "receiver": "PartWriter",
-        "signature": "PartWriter.text(id : Int, value : String) : void",
-        "parameters": [
-          "id : Int",
-          "value : String"
-        ],
-        "documentation": "",
-        "module": "std.kesdas.parquet"
-      },
-      {
-        "name": "numbers",
-        "receiver": "PartWriter",
-        "signature": "PartWriter.numbers(id : Int, values : List[Int]) : void",
-        "parameters": [
-          "id : Int",
-          "values : List[Int]"
-        ],
-        "documentation": "",
-        "module": "std.kesdas.parquet"
-      },
-      {
-        "name": "texts",
-        "receiver": "PartWriter",
-        "signature": "PartWriter.texts(id : Int, values : List[String]) : void",
-        "parameters": [
-          "id : Int",
-          "values : List[String]"
-        ],
-        "documentation": "",
-        "module": "std.kesdas.parquet"
-      },
-      {
-        "name": "list",
-        "receiver": "PartWriter",
-        "signature": "PartWriter.list(id : Int, kind : Int, count : Int) : void",
-        "parameters": [
-          "id : Int",
-          "kind : Int",
-          "count : Int"
-        ],
-        "documentation": "Starts a list. For a list of records, `begin` and `end` go around each one.",
-        "module": "std.kesdas.parquet"
-      },
-      {
-        "name": "open",
-        "receiver": "PartWriter",
-        "signature": "PartWriter.open(id : Int) : void",
-        "parameters": [
-          "id : Int"
-        ],
-        "documentation": "",
-        "module": "std.kesdas.parquet"
-      },
-      {
-        "name": "begin",
-        "receiver": "PartWriter",
-        "signature": "PartWriter.begin() : void",
-        "parameters": [],
-        "documentation": "",
-        "module": "std.kesdas.parquet"
-      },
-      {
-        "name": "end",
-        "receiver": "PartWriter",
-        "signature": "PartWriter.end() : void",
-        "parameters": [],
         "documentation": "",
         "module": "std.kesdas.parquet"
       }
@@ -28419,6 +28522,16 @@
         "module": "std.core"
       }
     ],
+    "T or Error": [
+      {
+        "name": "isError",
+        "receiver": "T or Error",
+        "signature": "T or Error.isError[T]() : Bool",
+        "parameters": [],
+        "documentation": "Whether a value that may be an Error is one, as in `parseInt(text).isError()`.",
+        "module": "std.core"
+      }
+    ],
     "TextCursor": [
       {
         "name": "items",
@@ -28573,6 +28686,66 @@
         "receiver": "Error",
         "signature": "Error.cause() : Option[Error]",
         "parameters": [],
+        "documentation": "",
+        "module": "std.core"
+      }
+    ],
+    "CPointer": [
+      {
+        "name": "readText",
+        "receiver": "CPointer",
+        "signature": "CPointer.readText() : String",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "readText",
+        "receiver": "CPointer",
+        "signature": "CPointer.readText(length : Int) : String",
+        "parameters": [
+          "length : Int"
+        ],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "readBytes",
+        "receiver": "CPointer",
+        "signature": "CPointer.readBytes(length : Int) : Bytes",
+        "parameters": [
+          "length : Int"
+        ],
+        "documentation": "",
+        "module": "std.core"
+      }
+    ],
+    "CConstPointer": [
+      {
+        "name": "readText",
+        "receiver": "CConstPointer",
+        "signature": "CConstPointer.readText() : String",
+        "parameters": [],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "readText",
+        "receiver": "CConstPointer",
+        "signature": "CConstPointer.readText(length : Int) : String",
+        "parameters": [
+          "length : Int"
+        ],
+        "documentation": "",
+        "module": "std.core"
+      },
+      {
+        "name": "readBytes",
+        "receiver": "CConstPointer",
+        "signature": "CConstPointer.readBytes(length : Int) : Bytes",
+        "parameters": [
+          "length : Int"
+        ],
         "documentation": "",
         "module": "std.core"
       }

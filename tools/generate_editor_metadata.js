@@ -36,6 +36,10 @@ for (const [module, file] of sources) {
     records.push({ owner: m[1], start: m.index, end: scopeEnd(clean, m.index + m[0].length - 1) });
   }
   const model = reader.parseDocument(text);
+// A class that the module keeps, and that no public declaration mentions, never reaches a program.
+  const shown = clean.split('\n').filter(line => /^\s*public\b/.test(line)).join('\n');
+  const hidden = new Set([...clean.matchAll(/^(?:mutable\s+)?(?:class|record|enum)\s+([A-Z]\w*)/gm)].map(m => m[1])
+    .filter(name => !new RegExp(`\\b${name}\\b`).test(shown)));
   for (const f of model.functions) {
     const prefix = clean.slice(clean.lastIndexOf('\n', f.start) + 1, f.start);
     if (!/\bpublic\b/.test(prefix)) continue;
@@ -44,6 +48,8 @@ for (const [module, file] of sources) {
     const parameters = f.parameters.slice(ext ? 1 : 0).map(p => p.label);
     const receiver = ext ? f.parameters[0]?.type || ext.owner : record ? record.owner : (!f.static ? f.owner : '');
     const header = text.slice(f.start, f.paramsOpen).replace(/\s+/g, ' ').replace(/^function\s+/, '').trim();
+    // No program can name a class that its module keeps, so its methods are no news.
+    if (receiver && hidden.has(receiver.replace(/\[.*/, ''))) continue;
     const entry = { name: f.name, signature: `${receiver || (f.static ? f.owner : module)}.${header}(${parameters.join(', ')}) : ${f.result || 'void'}`, parameters, module };
     if (receiver) entry.receiver = receiver;
     else if (f.static) entry.static = f.owner;
@@ -70,7 +76,7 @@ function native(module, name, parameters, result, effects = false) {
 }
 for (const [name, params, result] of [
  ['readFile',['path : String'],'String or Error'], ['readBytes',['path : String'],'Bytes or Error'],
- ['readBytes',['path : String','start : Int','count : Int'],'Bytes or Error'], ['size',['path : String'],'Int or Error'],
+ ['readBytes',['path : String','start : Int','count : Int'],'Bytes or Error'], ['size',['path : String'],'Int or Error'], ['modified',['path : String'],'double or Error'], ['realPath',['path : String'],'String or Error'],
  ...['writeFile','appendFile'].map(n=>[n,['path : String','text : String'],'void or Error']),
  ...['writeBytes','appendBytes'].map(n=>[n,['path : String','data : Bytes'],'void or Error']),
  ...['exists','isDir'].map(n=>[n,['path : String'],'Bool']),
@@ -89,6 +95,16 @@ function method(receiver,name,parameters,result) { add({receiver,name,parameters
 for(const [name,params,result] of [['slice',['start : Int','end : Int'],'String'],['reversed',[],'String'],['ord',[],'Int'],['byteLength',[],'Int'],['byteAt',['at : Int'],'Int'],['byteSlice',['start : Int','end : Int'],'String'],['lines',[],'List[String]'],['words',[],'List[String]'],['padStart',['width : Int','fill : String = " "'],'String'],['padEnd',['width : Int','fill : String = " "'],'String'],['bytes',[],'Bytes'],['nextCharBoundary',['at : Int'],'Int'],['nextGraphemeBoundary',['at : Int'],'Int']]) method('String',name,params,result);
 for(const [name,params,result] of [['length',[],'Int'],['isEmpty',[],'Bool'],['get',['at : Int'],'Option[Int]'],['at',['at : Int'],'Int'],['slice',['start : Int','end : Int'],'Bytes'],['concat',['other : Bytes'],'Bytes'],['index',['part : Bytes'],'Option[Int]'],['index',['part : Bytes','from : Int'],'Option[Int]'],['toList',[],'List[Int]'],['toHex',[],'String'],['decodeUtf8',[],'String or Error']]) method('Bytes',name,params,result);
 method('Error','message',[],'String'); method('Error','text',[],'String'); method('Error','context',['words : String'],'Error'); method('Error','cause',[],'Option[Error]');
+native('std.memory','swap',['mut a : T','mut b : T'],'void'); native('std.memory','replace',['mut place : T','move value : T'],'T');
+for (const pointer of ['CPointer','CConstPointer']) { method(pointer,'readText',[],'String'); method(pointer,'readText',['length : Int'],'String'); method(pointer,'readBytes',['length : Int'],'Bytes'); }
+// `std.process` and `std.fs` also hand on what their companion modules declare.
+for (const entry of entries) for (const [part, whole] of [['std.process.programs','std.process'],['std.fs.files','std.fs']]) if (entry.module === part) {
+  entry.module = whole; entry.signature = entry.signature.replace(part + '.', whole + '.');
+}
+for (const [part, whole] of [['std.process.programs','std.process'],['std.fs.files','std.fs']]) {
+  for (const name of moduleMap.get(part) || []) moduleMap.get(whole).add(name);
+  moduleMap.delete(part);
+}
 add({name:'Bytes',type:true,module:'std.core',signature:'Bytes(values : List[Int]) : Bytes or Error'});
 const output = { entries, modules: [...moduleMap].map(([path,names])=>({path,names:[...names].sort()})) };
 const target = path.join(root, 'editors/vscode-kestrel/out/library_metadata.json');

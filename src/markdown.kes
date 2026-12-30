@@ -45,6 +45,22 @@ public function parse(text : String) : List[Block] {
     [finished(block, reader.links) for block in blocks].toList()
 }
 
+/// A block of the document's top level and the lines of the source that it came from, counted from
+/// 1. An editor uses them to keep a preview beside the text that it shows.
+public record Placed(block : Block, firstLine : Int, lastLine : Int)
+
+/// The same as `parse`, with the lines of each block.
+public function parsePlaced(text : String) : List[Placed] {
+    let reader := BlockReader()
+    for (line in lines(text)) { reader.read(line) }
+    let blocks := reader.finish()
+    let places := reader.places()
+    [
+        Placed(finished(blocks[i], reader.links), places[i][0], places[i][1])
+        for i in 0..blocks.length()
+    ].toList()
+}
+
 /// The document as HTML, for a web page or an e-mail.
 ///
 /// HTML in the text is escaped, and a link with `javascript:` or a similar scheme loses its address.
@@ -191,10 +207,12 @@ enum Kind { Document, Quoted, Listed, Entry, Prose, Fenced, Indented, Rows, Comm
 // A block that later lines can still add to.
 class Frame {
     public final kind : Kind
-    public final begin : Int
+    public var begin : Int
     // The last line that belongs to it.
     public var end : Int
     public var blocks : Array[Block]
+    // The first and last line of each block.
+    public var places : Array[(Int, Int)] = Array.empty()
     public var lines : Array[String]
     public var items : Array[Item]
     // A blank line stood between two of its children.
@@ -227,8 +245,9 @@ class Frame {
             _ => false,
         }
 
-    public mut function add(block : Block, end : Int) : void {
+    public mut function add(block : Block, begin : Int, end : Int) : void {
         this.blocks.append(block)
+        this.places.append((begin, end))
         this.childEnd = end
     }
 }
@@ -443,7 +462,7 @@ class BlockReader {
     mut function put(block : Block) : void {
         this.begin(Kind.Prose)
         let _ := this.open.pop()
-        this.open[this.top()].add(block, this.number)
+        this.open[this.top()].add(block, this.number, this.number)
     }
 
     // Tries the blocks that can start here: 0 when none does, 1 for one that goes on in this line, 2 for a whole line.
@@ -506,9 +525,11 @@ class BlockReader {
                 let text := this.withoutLinks(joined(this.open[kept - 1].lines))
                 if text != "" {
                     this.closeTo(kept)
+                    let begin := this.open[this.top()].begin
                     let _ := this.open.pop()
                     this.open[this.top()].add(
                         Block.Heading(if b == EQUAL then 1 else 2, raw(text)),
+                        begin,
                         this.number,
                     )
                     return 2
@@ -555,6 +576,8 @@ class BlockReader {
         }
         this.begin(Kind.Rows)
         let table := this.top()
+        // The table began with the header, which the line before holds.
+        this.open[table].begin = this.number - 1
         this.open[table].columns = columns
         this.open[table].lines.append(header)
         true
@@ -621,13 +644,16 @@ class BlockReader {
         match frame.kind {
             Kind.Prose => {
                 let text := this.withoutLinks(joined(frame.lines))
-                if text != "" { this.open[parent].add(Block.Paragraph(raw(text)), end) } else {
+                if text != "" {
+                    this.open[parent].add(Block.Paragraph(raw(text)), frame.begin, end)
+                } else {
                     this.open[parent].childEnd = end
                 }
             },
             Kind.Fenced => {
                 this.open[parent].add(
                     Block.CodeBlock(frame.language, coded(frame.lines.toList())),
+                    frame.begin,
                     end,
                 )
             },
@@ -636,9 +662,11 @@ class BlockReader {
                 while !code.isEmpty() && code[code.length() - 1].trim() == "" {
                     code = code[:code.length() - 1]
                 }
-                this.open[parent].add(Block.CodeBlock("", coded(code)), end)
+                this.open[parent].add(Block.CodeBlock("", coded(code)), frame.begin, end)
             },
-            Kind.Quoted => { this.open[parent].add(Block.Quote(frame.blocks.toList()), end) },
+            Kind.Quoted => {
+                this.open[parent].add(Block.Quote(frame.blocks.toList()), frame.begin, end)
+            },
             Kind.Entry => {
                 let (done, blocks) := task(frame.blocks.toList())
                 this.open[parent].items.append(Item(done, blocks))
@@ -648,13 +676,18 @@ class BlockReader {
             Kind.Listed => {
                 this.open[parent].add(
                     Block.Items(frame.start, !frame.gap, frame.items.toList()),
+                    frame.begin,
                     end,
                 )
             },
             Kind.Rows => {
                 let width := frame.columns.length()
                 let rows := [filled(cells(line), width) for line in frame.lines].toList()
-                this.open[parent].add(Block.Table(frame.columns, rows[0], rows[1:]), end)
+                this.open[parent].add(
+                    Block.Table(frame.columns, rows[0], rows[1:]),
+                    frame.begin,
+                    end,
+                )
             },
             _ => {},
         }
@@ -664,6 +697,7 @@ class BlockReader {
         this.closeTo(1)
         this.open[0].blocks.toList()
     }
+    public function places() : List[(Int, Int)] = this.open[0].places.toList()
 
     // Takes the link definitions, `[name]: address "title"`, from the start of a paragraph.
     mut function withoutLinks(text : String) : String {

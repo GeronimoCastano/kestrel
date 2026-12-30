@@ -1,0 +1,96 @@
+// std.process.start: programs that run beside this one. `import std.process` brings these names.
+//
+//     let shell := process.start(["python3", "-i"], terminal = Some((80, 24)))?
+//     shell.write("print(1 + 1)\n")
+//     while shell.isRunning() {
+//         shell.waitForOutput(1.0)
+//         print(shell.read())
+//     }
+
+import std.process.rt
+
+/// Where a program's standard error goes: with this program's own, into its output, or nowhere.
+public enum Errors { Inherit, Merge, Discard }
+
+/// A program that `process.start` started. A copy names the same program.
+public record Program(id : Int, pid : Int) {
+    /// The output that arrived since the last read, or "" when there is none. It never waits.
+    /// A character that is still on its way comes with the next read, and U+FFFD stands for each
+    /// byte that is not UTF-8 text.
+    public function read() : String with Effects = rt.text(this.id, rt.ready(this.id, 0, 0))
+    /// The same as bytes.
+    public function readBytes() : Bytes with Effects = rt.bytes(this.id, rt.ready(this.id, 3, 0))
+    /// The next line without its ending, or None until all of it arrived. What follows the last
+    /// line ending counts as a line when the program has ended.
+    public function readLine() : Option[String] with Effects {
+        let size := rt.ready(this.id, 1, 0)
+        if size < 0 { return None }
+        let line := rt.text(this.id, size)
+        if line.endsWith("\r\n") { return Some(line.byteSlice(0, line.byteLength() - 2)) }
+        if line.endsWith("\n") { return Some(line.byteSlice(0, line.byteLength() - 1)) }
+        Some(line)
+    }
+    /// The next `count` bytes as text, or None until they arrived. A program that ended first
+    /// gives what it left.
+    public function readText(count : Int) : Option[String] with Effects {
+        let size := rt.ready(this.id, 2, count)
+        if size < 0 then None else Some(rt.text(this.id, size))
+    }
+    /// Waits up to `seconds` for more output than the last read saw, or for the program's end.
+    /// It answers whether there is any news.
+    public function waitForOutput(seconds : double) : Bool with Effects =
+        rt.waitNews(this.id, seconds)
+
+    /// Sends text to the program. It never waits, and it is false when the program takes no more.
+    public function write(text : String) : Bool with Effects = rt.write(this.id, text)
+    /// Sends bytes to the program.
+    public function writeBytes(bytes : Bytes) : Bool with Effects = rt.writeBytes(this.id, bytes)
+    /// Ends the program's input. A program that reads to the end waits for this.
+    public function closeInput() : void with Effects { rt.closeInput(this.id) }
+
+    /// Whether the program runs, or has ended and left output that no one read.
+    public function isRunning() : Bool with Effects = rt.running(this.id)
+    /// The status the program ended with, or None while it runs. A signal gives 128 and its number.
+    public function exitCode() : Option[Int] with Effects =
+        if rt.ended(this.id) then Some(rt.status(this.id)) else None
+    /// Waits for the program's end and gives its status. Its output stays for `read`.
+    public function wait() : Int with Effects = rt.wait(this.id)
+    /// Asks the program, and what it started, to end. On Windows this is the same as `kill`.
+    public function stop() : void with Effects { rt.stop(this.id, false) }
+    /// Ends the program, and what it started, at once.
+    public function kill() : void with Effects { rt.stop(this.id, true) }
+
+    /// Tells a program in a terminal the terminal's new size.
+    public function resize(columns : Int, rows : Int) : void with Effects {
+        rt.resize(this.id, columns, rows)
+    }
+    /// The name of the program that a terminal's keys go to, such as `vim` in a shell. It is ""
+    /// without a terminal, and on Windows.
+    public function foreground() : String with Effects = rt.foreground(this.id)
+}
+
+function joined(words : List[String]) : String = [word + "\u{0}" for word in words].join("")
+
+/// Starts a program and does not wait for it. The first word is the program, found on PATH, and
+/// each word reaches it unchanged. `cwd` is its folder, `env` adds to its environment, and
+/// `terminal` gives it a terminal with that many columns and rows. It ends with this program.
+public function start(
+    words : List[String],
+    cwd : String = "",
+    env : Map[String, String] = Map(),
+    terminal : Option[(Int, Int)] = None,
+    errors : Errors = Errors.Inherit,
+) : Program or Error with Effects {
+    if words.isEmpty() { return Error("process.start needs a program name") }
+    let settings := [name + "=" + value for (name, value) in env]
+    if (words + settings + [cwd]).any(word => word.contains("\u{0}")) {
+        return Error("A command contains a NUL character")
+    }
+    let (columns, rows) := terminal ?? (0, 0)
+    if terminal.isSome() && (columns < 1 || rows < 1) {
+        return Error("A terminal needs at least one column and one row")
+    }
+    let place := match errors { Inherit => 0, Merge => 1, Discard => 2 }
+    let id := rt.start(joined(words), cwd, joined(settings), place, columns, rows)?
+    Program(id, rt.pid(id))
+}

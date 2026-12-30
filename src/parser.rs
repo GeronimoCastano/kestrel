@@ -68,6 +68,10 @@ struct Parser<'a> {
     /// The patterns among the parameters of the lambda that is read, each beside its place.
     lambda_patterns: Option<Vec<Node>>,
     custom_operators: std::collections::BTreeMap<String, CustomOperator>,
+    /// Whether `mut` may stand before a name of the pattern that is read.
+    mut_names: bool,
+    /// The modules after the first one in `import std.{json, fs}`.
+    more_imports: Vec<Node>,
     /// Set by a leading `boundary` line: this file may write C.
     boundary: bool,
     /// Theorems written inside a class or a trait. Each one becomes an item of
@@ -123,6 +127,8 @@ impl<'a> Parser<'a> {
             lambda_patterns: None,
             custom_operators: Default::default(),
             boundary: false,
+            more_imports: vec![],
+            mut_names: false,
             member_theorems: vec![],
         }
     }
@@ -438,6 +444,7 @@ impl<'a> Parser<'a> {
                     Err(()) => children.push(self.recover(start, before, false)),
                 }
             }
+            children.append(&mut self.more_imports);
             children.append(&mut self.member_theorems);
             if self.pos == before {
                 self.bump();
@@ -818,9 +825,88 @@ impl<'a> Parser<'a> {
         Ok(node)
     }
 
+    /// Whether the brackets after an uppercase name read an item: the name is one of this file's
+    /// constants, or it is spelled as a constant and what follows is no list of types. Types such
+    /// as `SQL[Row]` keep their arguments.
+    fn constant_index(&self, head: &Node) -> bool {
+        let name = match head.kind {
+            K::Name => head,
+            K::Member => match head.children.last() {
+                Some(name) => name,
+                None => return false,
+            },
+            _ => return false,
+        };
+        let name = &self.text[name.span.range()];
+        if head.kind == K::Name && self.constant_names.contains(name) {
+            return true;
+        }
+        if !constant_spelling(name) {
+            return false;
+        }
+        let mut depth = 0;
+        for token in &self.tokens[self.pos..] {
+            let word = &self.text[token.span.range()];
+            match word {
+                "[" | "(" => depth += 1,
+                "]" | ")" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                "," | "." | "?" | "->" | "|" | "double" | "void" => {}
+                _ if token.kind == TokenKind::Newline => {}
+                _ if token.kind == TokenKind::Word
+                    && word.starts_with(crate::identifiers::type_start)
+                    && !constant_spelling(word) => {}
+                _ => return true,
+            }
+        }
+        false
+    }
+
+    /// `import std.{json, fs as files}` is one import for each module between the braces. The
+    /// first one is the result, and the file takes the others from `more_imports`.
+    fn standard_imports(&mut self) -> PResult {
+        self.bump();
+        self.expect(".")?;
+        self.expect("{")?;
+        let mut imports = vec![];
+        self.soft();
+        while !self.eof() && !self.at("}") {
+            let start = self.start();
+            let mut children = vec![self.path()?];
+            if self.eat("as") {
+                children.push(self.name()?);
+            }
+            imports.push(self.node(K::Import, start, children));
+            self.soft();
+            if !self.eat(",") {
+                break;
+            }
+            self.soft();
+        }
+        self.expect("}")?;
+        if imports.is_empty() {
+            self.err(
+                "E_IMPORT",
+                "This import names no module.",
+                "Write the modules between the braces, as in `import std.{json, fs}`.",
+            );
+            return Err(());
+        }
+        let first = imports.remove(0);
+        self.more_imports = imports;
+        Ok(first)
+    }
+
     fn import(&mut self) -> PResult {
         let start = self.start();
         self.bump();
+        if self.word() == "std" && self.peek_word(1) == "." && self.peek_word(2) == "{" {
+            return self.standard_imports();
+        }
         let mut children = vec![];
         if matches!(self.word(), "c" | "python" | "trusted") {
             if matches!(self.word(), "c" | "trusted") && !self.boundary {
@@ -2037,7 +2123,11 @@ impl<'a> Parser<'a> {
         if self.at("mut") {
             children.push(Node::leaf(K::Modifier, self.bump().span));
         }
-        children.push(self.value_pattern()?);
+        // `let (mut line, column) := place` lets one name of the pattern change.
+        self.mut_names = children.is_empty() && !constant && self.token().kind != TokenKind::Word;
+        let pattern = self.value_pattern();
+        self.mut_names = false;
+        children.push(pattern?);
         if self.eat(":") {
             children.push(self.ty()?);
             // A typed binding normally uses `=`, but `:=` reads naturally beside
@@ -2280,7 +2370,9 @@ impl<'a> Parser<'a> {
                 continue;
             }
             // Only type names take bracket arguments, so `a[i]` on anything else indexes (Q53).
-            if self.at("[") && !type_head(&lhs, self.text, &self.value_names.set) {
+            if self.at("[")
+                && (!type_head(&lhs, self.text, &self.value_names.set) || self.constant_index(&lhs))
+            {
                 self.bump();
                 self.soft();
                 let index_start = self.start();
@@ -3994,6 +4086,11 @@ impl<'a> Parser<'a> {
         if self.eat("_") {
             return Ok(self.node(K::PatternWildcard, start, vec![]));
         }
+        if self.mut_names && self.at("mut") {
+            let modifier = Node::leaf(K::Modifier, self.bump().span);
+            let name = self.name()?;
+            return Ok(Node::new(K::PatternName, name.span, vec![name, modifier]));
+        }
         if self.eat("..") {
             let mut children = vec![];
             if self.token().kind == TokenKind::Word {
@@ -4610,6 +4707,7 @@ impl<'a> Parser<'a> {
             let outer_values = self.value_names.mark();
             inner.value_names = std::mem::take(&mut self.value_names);
             inner.case_names = self.case_names.clone();
+            inner.boundary = self.boundary;
             inner.constant_names = self.constant_names.clone();
             let expression = inner.expr(0, true);
             let mut interpolation = vec![];
@@ -4694,6 +4792,15 @@ fn power(node: &Node, text: &str) -> bool {
             .children
             .get(1)
             .is_some_and(|op| &text[op.span.range()] == "**")
+}
+
+/// `ASCII` and `MAX_SIZE` are constants. One letter names a type parameter more often.
+fn constant_spelling(name: &str) -> bool {
+    name.len() > 1
+        && name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// Bound values index with brackets; other uppercase heads take type arguments.

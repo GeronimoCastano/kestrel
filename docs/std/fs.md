@@ -155,6 +155,48 @@ The result holds names, not paths.
 for (name in fs.listDir("src")?) { print(name) }
 ```
 
+### `entries(path : String) : List[Entry] or Error`
+
+What a folder holds, sorted by name. An `Entry` has a `name`, `isDir` and `isLink`; for a link, `isDir`
+says what it leads to. One look tells all of it, where `listDir` needs an `isDir` for each name.
+
+```kestrel
+for (entry in fs.entries(".")?) {
+    print(entry.name, entry.isDir)
+}
+```
+
+### `modified(path : String) : double or Error`
+
+When the file was last written, in seconds since 1970.
+
+### `realPath(path : String) : String or Error`
+
+The absolute path without links, `.` and `..`. The file must exist.
+
+## Watching
+
+### `watch(paths : List[String]) : Watcher or Error`
+
+Watches files and whole folders, with all folders below them.
+
+```kestrel
+let watcher := fs.watch(["src"])?
+while watcher.waitForChange(60.0) {
+    print(watcher.changes())
+}
+watcher.stop()
+```
+
+| Method of `Watcher` | Meaning |
+|---|---|
+| `changes() : List[String]` | The paths that were made, written, renamed or removed since the last call, each once. |
+| `waitForChange(seconds : double) : Bool` | Waits for a change, and answers whether there is one. |
+| `stop() : void` | Stops watching. |
+
+Changes may come up to a tenth of a second late and together. After a burst that is too long to keep, the
+watched paths stand for all of them, so read those folders again.
+
 ## Resources
 
 A resource is a file that ships beside the program's executable: an icon, a

@@ -189,7 +189,7 @@ impl History {
                         .first()
                         .is_some_and(|head| !matches!(&text[head.span.range()], "c" | "python"))
                 {
-                    let path = lexer::path_name(&text[node.children[0].span.range()]);
+                    let path = crate::modules::import_path(&parsed.source, node);
                     let original = node
                         .children
                         .get(1)

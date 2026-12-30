@@ -811,7 +811,12 @@ fn parse_import(elements: &[Element]) -> Option<ImportSpec> {
         for child in &group.children {
             match child {
                 Element::Newline => {}
-                Element::Atom(atom) if atom.kind == TokenKind::Word => name.push_str(&atom.text),
+                Element::Atom(atom) if atom.kind == TokenKind::Word => {
+                    if !name.is_empty() && !name.ends_with('.') {
+                        name.push(' ');
+                    }
+                    name.push_str(&atom.text);
+                }
                 Element::Atom(atom) if atom.text == "." => name.push('.'),
                 Element::Atom(atom) if atom.text == "," => {
                     if name.is_empty() {

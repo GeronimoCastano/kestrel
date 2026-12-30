@@ -122,6 +122,11 @@ Reads a document.
 |---|---|
 | `text : String` | The Markdown source. |
 
+### `parsePlaced(text : String) : List[Placed]`
+
+The same blocks with the lines that they came from. `Placed(block : Block, firstLine : Int, lastLine : Int)`
+counts lines from 1. An editor uses them to keep a preview beside its text.
+
 ### `fromHtml(text : String, base : String = "") : List[Block]`
 
 Reads HTML.

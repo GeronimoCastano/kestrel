@@ -1,0 +1,1673 @@
+// std.regex.backtrack: the patterns that std.regex refuses, with lookahead, lookbehind, atomic groups,
+// back references, subexpression calls and `\G`. It reads the syntax of Oniguruma, which TextMate
+// grammars are written in, and most patterns of Perl, Python and JavaScript.
+//
+//     let price := backtrack.compile("(?<=\$)\d+")?
+//     match price.find("cost: $12") { Some(m) => print(m.text), None => {} }
+//
+// A pattern becomes a tree, and the tree a program of small steps that a matcher runs with
+// backtracking. A search may take time that grows fast with the text, so a place that costs more
+// than two million steps counts as one without a match. For a pattern that someone else wrote, use
+// std.regex, whose time is linear. Places count bytes of UTF-8 unless a name says otherwise.
+
+import std.regex.{Match}
+
+// Steps. Each has three numbers beside its name.
+const CHAR : Int = 0
+const SET : Int = 1
+const SPLIT : Int = 2
+const JUMP : Int = 3
+const SAVE : Int = 4
+const RUN : Int = 5
+const LINE_START : Int = 6
+const LINE_END : Int = 7
+const TEXT_START : Int = 8
+const TEXT_END : Int = 9
+const LAST_END : Int = 10
+const EDGE : Int = 11
+const NO_EDGE : Int = 12
+const GO_ON : Int = 13
+const AHEAD : Int = 14
+const BEHIND : Int = 15
+const ATOMIC : Int = 16
+const ACCEPT : Int = 17
+const AGAIN : Int = 18
+const CALL : Int = 19
+const RETURN : Int = 20
+const MARK : Int = 21
+const EMPTY : Int = 22
+const KEEP : Int = 23
+const WHEN : Int = 24
+const FAIL : Int = 25
+const EITHER : Int = 26
+const WHOLE : Int = 27
+const WITHOUT : Int = 28
+
+// What a step may take before the search gives up on a place.
+const PATIENCE : Int = 2000000
+const LAST : Int = 0x10FFFF
+
+class Program {
+    public var code : Array[Int] = Array.empty()
+    public var groups : Int = 1
+    public var registers : Int = 2
+    /// Whether a match can begin with a byte. Empty when it can begin with anything.
+    public var begins : Array[Bool] = Array.empty()
+    /// Where a match must begin: anywhere, at the start of a line, of the text, or where the last one ended.
+    public var place : Int = 0
+    public var anchored : Bool = false
+    /// Whether what follows a choice depends only on the place in the text, not on groups or calls.
+    public var simple : Bool = true
+    // What the last search in a line found.
+    public var line : Int = 0
+    public var searched : Int = 0
+    public var clear : Int = 0
+    public var at : Int = -1
+    public var first : Bool = true
+    public var going : Bool = true
+    new() {}
+}
+
+/// Sets of letters, which all patterns share.
+class Letters {
+    /// For each set 256 places: whether an ASCII letter is in it, and for the first bytes of longer letters whether one can be.
+    public var table : Array[Bool] = Array.empty()
+    /// Where the ranges of a set begin, and after the last set where they end. They hold letters from 128 on.
+    public var from : Array[Int] = [0].toArray()
+    public var low : Array[Int] = Array.empty()
+    public var high : Array[Int] = Array.empty()
+    public var ids : MutMap[String, Int] = MutMap()
+    new() {}
+    public mut function add(key : String, all : List[(Int, Int)]) : Int {
+        let id := this.from.length() - 1
+        let base := id * 256
+        for (_ in 0..256) { this.table.append(false) }
+        for ((a, b) in all) {
+            for (i in a..b.min(127) + 1) { this.table[base + i] = true }
+            if b < 128 { continue }
+            let start := a.max(128)
+            this.low.append(start)
+            this.high.append(b)
+            for (lead in leadOf(start)..leadOf(b) + 1) { this.table[base + lead] = true }
+        }
+        this.from.append(this.low.length())
+        this.ids.put(key, id)
+        id
+    }
+}
+
+function leadOf(letter : Int) : Int =
+    if letter < 0x80 then letter
+    else if letter < 0x800 then 0xC0 + letter / 64
+    else if letter < 0x10000 then 0xE0 + letter / 4096 else 0xF0 + letter / 262144
+
+class Machine {
+    public var stack : Array[Int] = Array.empty()
+    /// How much of the stack is in use; it never shrinks.
+    public var top : Int = 0
+    public var registers : Array[Int] = Array.empty()
+    public var frames : Array[Int] = Array.empty()
+    public var steps : Int = 0
+    public var failed : MutMap[Int, Bool] = MutMap()
+    new() {}
+    public mut function ready(registers : Int) : void {
+        this.registers.clear()
+        for (_ in 0..registers) { this.registers.append(-1) }
+        this.top = 0
+        this.frames.clear()
+        if this.steps > 20000 { this.failed = MutMap() }
+        this.steps = 0
+    }
+}
+
+/// Compiled patterns, the text they search, and the groups of the last match. A program that tries
+/// many patterns on the same line, such as a highlighter, keeps one of these: `add` each pattern,
+/// `join` the ones that compete, give the line to `over`, and `scan`. What a search learned about
+/// the line is not looked for again.
+public class Patterns {
+    public var programs : Array[Program] = Array.empty()
+    public var known : MutMap[String, Int] = MutMap()
+    public var joined : Array[List[Int]] = Array.empty()
+    public var letters : Letters = Letters()
+    public var unicode : Unicode = Unicode()
+    public var machine : Machine = Machine()
+    public var text : Array[Int] = Array.empty()
+    public var line : Int = 1
+    public var problem : String = ""
+    /// Where each group of the last match begins and ends, or -1.
+    public var starts : Array[Int] = Array.empty()
+    public var ends : Array[Int] = Array.empty()
+    new() {}
+
+    /// Compiles a pattern. The id is -1 when it is wrong, and `problem` says why.
+    public mut function add(pattern : String, ignoreCase : Bool = false) : Int {
+        let key := if ignoreCase then "i " + pattern else "  " + pattern
+        if let Some(id) := this.known.get(key) { return id }
+        let build := Builder(pattern)
+        build.compile(this.unicode, this.letters, ignoreCase)
+        if build.wrong != "" { this.problem = build.wrong; return -1 }
+        this.programs.append(build.out)
+        this.known.put(key, this.programs.length() - 1)
+        this.programs.length() - 1
+    }
+    /// Several patterns that are searched together.
+    public mut function join(ids : List[Int]) : Int {
+        this.joined.append(ids); this.joined.length() - 1
+    }
+    public mut function over(text : String) : void {
+        this.text = text.bytes().toList().toArray(); this.line += 1
+    }
+    public function groups() : Int = this.starts.length()
+
+    /// The groups of the first match of a pattern in a text, the whole match first. Empty when nothing matches.
+    public mut function groupsOf(pattern : String, text : String) : List[String] {
+        let id := this.add(pattern)
+        if id < 0 { return [] }
+        this.over(text)
+        if this.find(id, 0) < 0 { return [] }
+        [
+            (if this.starts[i] < 0 then "" else text.byteSlice(this.starts[i], this.ends[i]))
+            for i in 0..this.starts.length()
+        ]
+    }
+
+    /// The first match of a set from a byte on: which pattern of the set, or -1. The earliest place wins, then the first pattern.
+    public mut function scan(set : Int, from : Int, first : Bool = true, going : Bool = true) : Int {
+        let mut best := -1
+        let mut place := this.text.length() + 1
+        let ids := this.joined[set]
+        for (i in 0..ids.length()) {
+            let id := ids[i]
+            if id < 0 { continue }
+            let at := this.search(id, from, place, first, going)
+            if at >= 0 && at < place {
+                place = at; best = i; if at == from { break }
+            }
+        }
+        if best >= 0 { this.read(ids[best], place, from, first, going) }
+        best
+    }
+    /// The first match of one pattern from a byte on, or -1.
+    public mut function find(id : Int, from : Int) : Int {
+        if from > this.text.length() { return -1 }
+        let at := this.search(id, from, this.text.length() + 1, true, true)
+        if at >= 0 { this.read(id, at, from, true, true) }
+        at
+    }
+
+    // The place of the first match before a limit. What an earlier search of the same line learned is not looked for again.
+    public mut function search(id : Int, from : Int, limit : Int, first : Bool, going : Bool) : Int {
+        let known :=
+            this.programs[id].line == this.line &&
+                this.programs[id].searched <= from &&
+                !(
+                    this.programs[id].anchored &&
+                        (
+                            this.programs[id].searched != from ||
+                                this.programs[id].first != first || this.programs[id].going != going
+                        )
+                )
+        if known && this.programs[id].at >= from { return this.programs[id].at }
+        let mut s :=
+            if known && this.programs[id].clear > from then this.programs[id].clear else from
+        let found :=
+            sweep(
+                this.programs[id],
+                this.letters,
+                this.text,
+                this.machine,
+                s,
+                from,
+                limit,
+                first,
+                going,
+            )
+        if !known {
+            this.programs[id].line =
+                this.line; this.programs[id].searched =
+                from; this.programs[id].first = first; this.programs[id].going = going
+        }
+        this.programs[id].at = found
+        this.programs[id].clear = if found >= 0 then found else limit.max(s)
+        found
+    }
+    // Runs the winner once more for its groups.
+    public mut function read(id : Int, at : Int, from : Int, first : Bool, going : Bool) : void {
+        this.machine.ready(this.programs[id].registers)
+        let end :=
+            run(
+                this.programs[id],
+                this.letters,
+                this.text,
+                this.machine,
+                0,
+                at,
+                -1,
+                from,
+                first,
+                going,
+                -1,
+            )
+        this.starts.clear()
+        this.ends.clear()
+        for (g in 0..this.programs[id].groups) {
+            let a := this.machine.registers[g * 2]
+            let b := this.machine.registers[g * 2 + 1]
+            this.starts.append(
+                if g == 0 then (if a >= 0 then a else at) else if a >= 0 && b >= 0 then a else -1,
+            )
+            this.ends.append(if g == 0 then end else if a >= 0 && b >= 0 then b else -1)
+        }
+    }
+}
+
+function sweep(
+    p : Program,
+    t : Letters,
+    text : Array[Int],
+    mut m : Machine,
+    start : Int,
+    from : Int,
+    limit : Int,
+    first : Bool,
+    going : Bool,
+) : Int {
+    let length := text.length()
+    let quick := p.begins.length() > 0
+    let mut s := start
+    let mut fresh := true
+    if p.place == 2 && (s > 0 || !first) || p.place == 3 && (s > from || !going) { return -1 }
+    while s < limit && s <= length {
+        let fits := if quick then s < length && p.begins[text[s]] else true
+        if fits && (p.place != 1 || s == 0 || s < length && text[s - 1] == 10) {
+            // A run that fails leaves every register as it was.
+            if fresh { m.ready(p.registers); fresh = false }
+            if m.steps > 20000 { m.steps = 0; m.failed = MutMap() }
+            if run(p, t, text, m, 0, s, -1, from, first, going, -1) >= 0 { return s }
+        }
+        if p.place >= 2 { return -1 }
+        s += 1
+        while s < length && text[s] / 64 == 2 { s += 1 }
+    }
+    -1
+}
+
+// The letter that begins at a byte of 128 or more.
+function letterAt(text : Array[Int], i : Int) : Int {
+    let b := text[i]
+    if b < 0xE0 { return (b & 31) * 64 + (text[i + 1] & 63) }
+    if b < 0xF0 { return (b & 15) * 4096 + (text[i + 1] & 63) * 64 + (text[i + 2] & 63) }
+    (b & 7) * 262144 + (text[i + 1] & 63) * 4096 + (text[i + 2] & 63) * 64 + (text[i + 3] & 63)
+}
+
+function widthOf(b : Int) : Int =
+    if b < 0xC0 then 1 else if b < 0xE0 then 2 else if b < 0xF0 then 3 else 4
+
+function wide(t : Letters, set : Int, letter : Int) : Bool {
+    let mut a := t.from[set]
+    let mut b := t.from[set + 1]
+    while a < b {
+        let k := (a + b) / 2
+        if letter < t.low[k] { b = k } else if letter > t.high[k] { a = k + 1 } else { return true }
+    }
+    false
+}
+// Whether a set has the letter at a byte.
+function isIn(t : Letters, set : Int, text : Array[Int], i : Int) : Bool {
+    let b := text[i]
+    t.table[set * 256 + b] && (b < 128 || wide(t, set, letterAt(text, i)))
+}
+// Set 0 is the letters of words.
+function isWord(t : Letters, text : Array[Int], i : Int) : Bool {
+    if i < 0 || i >= text.length() { return false }
+    let mut k := i
+    while text[k] / 64 == 2 { k -= 1 }
+    isIn(t, 0, text, k)
+}
+
+/// Runs a program from one step and place. The answer is where the match ends, or -1. Entries of the stack below the
+/// ones that are there already stay untouched; changes of the groups are kept on it, so that going back undoes them.
+function run(
+    p : Program,
+    t : Letters,
+    text : Array[Int],
+    mut m : Machine,
+    start : Int,
+    at : Int,
+    frameAt : Int,
+    from : Int,
+    first : Bool,
+    going : Bool,
+    goal : Int,
+) : Int {
+    let floor := m.top
+    let length := text.length()
+    let mut pc := start
+    let mut i := at
+    let mut frame := frameAt
+    let mut ok := true
+    while true {
+        m.steps += 1
+        if m.steps > PATIENCE { m.top = floor; return -1 }
+        if !ok {
+            // Back to the last choice.
+            let mut found := false
+            while m.top > floor {
+                let top := m.top - 4
+                let what := m.stack[top]
+                if what < 0 {
+                    m.registers[-1 - what] = m.stack[top + 1]
+                    drop(m)
+                    continue
+                }
+                pc = what
+                i = m.stack[top + 1]
+                frame = m.stack[top + 3]
+                let low := m.stack[top + 2]
+                if low >= 0 && i > low {
+                    // A run gives back one letter at a time.
+                    let mut back := i - 1
+                    while text[back] / 64 == 2 { back -= 1 }
+                    i = back
+                    if back > low { m.stack[top + 1] = back } else { drop(m) }
+                } else { drop(m) }
+                found = true
+                break
+            }
+            if !found { return -1 }
+            ok = true
+        }
+        let op := p.code[pc * 4]
+        let a := p.code[pc * 4 + 1]
+        let b := p.code[pc * 4 + 2]
+        match op {
+            CHAR => {
+                if i < length && text[i] == a { i += 1; pc += 1 } else { ok = false }
+            },
+            SET => {
+                if i < length && isIn(t, a, text, i) { i += widthOf(text[i]); pc += 1 } else {
+                    ok = false
+                }
+            },
+            EITHER => {
+                if i < length && (text[i] == a || text[i] == b) { i += 1; pc += 1 } else {
+                    ok = false
+                }
+            },
+            SPLIT => {
+                // A pattern that tries for long meets the same choices again. What failed once fails again.
+                if m.steps > 20000 && floor == 0 && p.simple {
+                    let key := pc * (length + 1) + i
+                    if m.failed.contains(key) { ok = false; continue }
+                    m.failed.put(key, true)
+                }
+                push(m, b, i, -1, frame)
+                pc = a
+            },
+            JUMP => { pc = a },
+            SAVE => { push(m, -1 - a, m.registers[a], -1, 0); m.registers[a] = i; pc += 1 },
+            RUN | WHOLE => {
+                // One letter over and over: the whole run is a single entry of the stack.
+                let most := p.code[pc * 4 + 3]
+                let mut n := 0
+                let mut low := i
+                while (most < 0 || n < most) && i < length && isIn(t, a, text, i) {
+                    i += widthOf(text[i])
+                    n += 1
+                    if n == b { low = i }
+                }
+                if n < b { ok = false } else {
+                    pc += 1
+                    // A possessive run never gives anything back.
+                    if op == RUN && i > low { push(m, pc, i, low, frame) }
+                }
+            },
+            LINE_START => {
+                if i == 0 || i < length && text[i - 1] == 10 { pc += 1 } else { ok = false }
+            },
+            LINE_END => {
+                if i == length || text[i] == 10 { pc += 1 } else { ok = false }
+            },
+            TEXT_START => {
+                if i == 0 && first { pc += 1 } else { ok = false }
+            },
+            TEXT_END => {
+                if i == length { pc += 1 } else { ok = false }
+            },
+            LAST_END => {
+                if i == length || i == length - 1 && text[i] == 10 { pc += 1 } else { ok = false }
+            },
+            EDGE => {
+                if isWord(t, text, i - 1) != isWord(t, text, i) { pc += 1 } else { ok = false }
+            },
+            NO_EDGE => {
+                if isWord(t, text, i - 1) == isWord(t, text, i) { pc += 1 } else { ok = false }
+            },
+            GO_ON => {
+                if i == from && going { pc += 1 } else { ok = false }
+            },
+            AHEAD => {
+                let base := m.top
+                let end := run(p, t, text, m, pc + 1, i, frame, from, first, going, -1)
+                if b == 1 {
+                    if end >= 0 { rewind(m, base); ok = false } else { pc = a }
+                } else if end >= 0 { settle(m, base); pc = a } else { ok = false }
+            },
+            BEHIND => {
+                // The body must end here; it begins as many letters back as it can be long.
+                let base := m.top
+                let limits := p.code[pc * 4 + 3]
+                let least := limits / 4096
+                let most := limits % 4096
+                let mut s := i
+                let mut n := 0
+                let mut hit := false
+                while true {
+                    if n >= least &&
+                        run(p, t, text, m, pc + 1, s, frame, from, first, going, i) >= 0 {
+                            hit = true; break
+                        }
+                    if s == 0 || n >= most { break }
+                    s -= 1
+                    while s > 0 && text[s] / 64 == 2 { s -= 1 }
+                    n += 1
+                }
+                if b == 1 {
+                    if hit { rewind(m, base); ok = false } else { pc = a }
+                } else if hit { settle(m, base); pc = a } else { ok = false }
+            },
+            ATOMIC => {
+                let base := m.top
+                let end := run(p, t, text, m, pc + 1, i, frame, from, first, going, -1)
+                if end >= 0 { settle(m, base); i = end; pc = a } else { ok = false }
+            },
+            WITHOUT => {
+                // The longest text from here in which the body does not occur.
+                let base := m.top
+                let mut most := length
+                let mut s := i
+                while s <= most {
+                    let end := run(p, t, text, m, pc + 1, s, frame, from, first, going, -1)
+                    if end >= 0 { rewind(m, base); most = most.min(end - 1) }
+                    s += 1
+                    while s < length && text[s] / 64 == 2 { s += 1 }
+                }
+                if most < i { ok = false } else {
+                    while most > i && most < length && text[most] / 64 == 2 { most -= 1 }
+                    pc = a
+                    if most > i { push(m, pc, most, i, frame) }
+                    i = most
+                }
+            },
+            ACCEPT => {
+                if goal < 0 || i == goal { return i }; ok = false
+            },
+            AGAIN => {
+                let s := m.registers[a * 2]
+                let e := m.registers[a * 2 + 1]
+                if s < 0 || e < s || i + e - s > length { ok = false } else {
+                    let mut k := 0
+                    while k < e - s &&
+                        (
+                            text[s + k] == text[i + k] ||
+                                b == 1 && lowered(text[s + k]) == lowered(text[i + k])
+                        ) { k += 1 }
+                    if k < e - s { ok = false } else { i += e - s; pc += 1 }
+                }
+            },
+            CALL => {
+                if m.frames.length() > 60000 { ok = false } else {
+                    m.frames.append(b)
+                    m.frames.append(pc + 1)
+                    m.frames.append(frame)
+                    frame = m.frames.length() - 3
+                    pc = a
+                }
+            },
+            RETURN => {
+                if frame >= 0 && m.frames[frame] == a {
+                    pc = m.frames[frame + 1]; frame = m.frames[frame + 2]
+                } else { pc += 1 }
+            },
+            MARK => { push(m, -1 - a, m.registers[a], -1, 0); m.registers[a] = i; pc += 1 },
+            EMPTY => { pc = if m.registers[a] == i then b else pc + 1 },
+            KEEP => { push(m, -1, m.registers[0], -1, 0); m.registers[0] = i; pc += 1 },
+            WHEN => { pc = if m.registers[a * 2 + 1] >= 0 then pc + 1 else b },
+            _ => { ok = false },
+        }
+    }
+}
+
+function lowered(b : Int) : Int = if b >= 65 && b <= 90 then b + 32 else b
+
+function push(mut m : Machine, a : Int, b : Int, c : Int, d : Int) : void {
+    let at := m.top
+    if at + 4 > m.stack.length() {
+        for (_ in 0..256) { m.stack.append(0) }
+    }
+    m.stack[at] = a
+    m.stack[at + 1] = b
+    m.stack[at + 2] = c
+    m.stack[at + 3] = d
+    m.top = at + 4
+}
+
+function drop(mut m : Machine) : void { m.top -= 4 }
+// Takes back every change since the stack was this high.
+function rewind(mut m : Machine, base : Int) : void {
+    while m.top > base {
+        let top := m.top - 4
+        if m.stack[top] < 0 { m.registers[-1 - m.stack[top]] = m.stack[top + 1] }
+        drop(m)
+    }
+}
+// Forgets the choices since the stack was this high, but keeps what undoes the groups.
+function settle(mut m : Machine, base : Int) : void {
+    let mut to := base
+    let mut i := base
+    while i < m.top {
+        if m.stack[i] < 0 {
+            if to != i {
+                for (k in 0..4) { m.stack[to + k] = m.stack[i + k] }
+            }; to += 4
+        }
+        i += 4
+    }
+    m.top = to
+}
+
+// Letters.
+
+/// The categories of Unicode, read when a pattern first asks for one.
+class Unicode {
+    public var starts : Array[Int] = Array.empty()
+    public var kinds : Array[String] = Array.empty()
+    public var known : MutMap[String, List[(Int, Int)]] = MutMap()
+    new() {}
+
+    public mut function load() : void {
+        if this.starts.length() > 0 { return }
+        let mut at := 0
+        for (part in TABLE.split(" ")) {
+            let mut n := 0
+            for (i in 2..part.byteLength()) {
+                let b := part.byteAt(i); n = n * 36 + (if b < 58 then b - 48 else b - 87)
+            }
+            at += n
+            this.starts.append(at)
+            this.kinds.append(part.byteSlice(0, 2))
+        }
+    }
+    /// The letters of a category such as L or Lu, or of a name such as word.
+    public mut function letters(name : String) : Option[List[(Int, Int)]] {
+        if let Some(ready) := this.known.get(name) { return Some(ready) }
+        let block : List[(Int, Int)] =
+            match name {
+                "han" =>
+                    [
+                        (0x2E80, 0x2FD5),
+                        (0x3005, 0x3007),
+                        (0x3021, 0x3029),
+                        (0x3038, 0x303B),
+                        (0x3400, 0x4DBF),
+                        (0x4E00, 0x9FFF),
+                        (0xF900, 0xFAD9),
+                        (0x20000, 0x323AF),
+                    ],
+                "hiragana" => [(0x3041, 0x3096), (0x309D, 0x309F), (0x1B001, 0x1B11F)],
+                "katakana" =>
+                    [
+                        (0x30A1, 0x30FA),
+                        (0x30FD, 0x30FF),
+                        (0x31F0, 0x31FF),
+                        (0x32D0, 0x32FE),
+                        (0x3300, 0x3357),
+                        (0xFF66, 0xFF6F),
+                        (0xFF71, 0xFF9D),
+                    ],
+                "hangul" =>
+                    [
+                        (0x1100, 0x11FF),
+                        (0x302E, 0x302F),
+                        (0x3131, 0x318E),
+                        (0x3200, 0x321E),
+                        (0x3260, 0x327E),
+                        (0xA960, 0xA97C),
+                        (0xAC00, 0xD7A3),
+                        (0xD7B0, 0xD7FB),
+                        (0xFFA0, 0xFFDC),
+                    ],
+                "greek" =>
+                    [
+                        (0x370, 0x373),
+                        (0x375, 0x377),
+                        (0x37A, 0x37D),
+                        (0x37F, 0x37F),
+                        (0x384, 0x384),
+                        (0x386, 0x386),
+                        (0x388, 0x3E1),
+                        (0x3F0, 0x3FF),
+                        (0x1F00, 0x1FFE),
+                    ],
+                "cyrillic" =>
+                    [
+                        (0x400, 0x484),
+                        (0x487, 0x52F),
+                        (0x1C80, 0x1C88),
+                        (0x2DE0, 0x2DFF),
+                        (0xA640, 0xA69F),
+                    ],
+                "latin" =>
+                    [
+                        (65, 90),
+                        (97, 122),
+                        (0xAA, 0xAA),
+                        (0xBA, 0xBA),
+                        (0xC0, 0xD6),
+                        (0xD8, 0xF6),
+                        (0xF8, 0x2B8),
+                        (0x1E00, 0x1EFF),
+                        (0x2C60, 0x2C7F),
+                        (0xA722, 0xA787),
+                        (0xFF21, 0xFF3A),
+                        (0xFF41, 0xFF5A),
+                    ],
+                _ => [],
+            }
+        if block != [] { this.known.put(name, block); return Some(block) }
+        let wanted : List[String] =
+            match name {
+                "alpha" => ["L", "M", "Nl"],
+                "alnum" => ["L", "M", "N"],
+                "word" => ["L", "M", "N", "Pc"],
+                "digit" => ["Nd"],
+                "upper" => ["Lu"],
+                "lower" => ["Ll"],
+                "punct" => ["P", "S"],
+                "idstart" | "xidstart" => ["L", "Nl"],
+                "idcontinue" | "xidcontinue" => ["L", "Nl", "Mn", "Mc", "Nd", "Pc"],
+                "space" => ["Z"],
+                "cntrl" => ["Cc", "Cf"],
+                "blank" => ["Zs"],
+                "graph" => ["L", "M", "N", "P", "S", "Cf", "Co"],
+                "print" => ["L", "M", "N", "P", "S", "Cf", "Co", "Zs"],
+                _ => (if CATEGORIES.contains(name) then [name] else []),
+            }
+        if wanted == [] { return None }
+        this.load()
+        let out : Array[(Int, Int)] = Array.empty()
+        for (i in 0..this.starts.length()) {
+            let kind := this.kinds[i]
+            if wanted.contains(kind) || wanted.contains(kind.byteSlice(0, 1)) {
+                out.append(
+                    (
+                        this.starts[i],
+                        (if i + 1 < this.starts.length() then this.starts[i + 1] else LAST + 1) - 1,
+                    ),
+                )
+            }
+        }
+        if name == "space" { out.append((9, 13)); out.append((0x85, 0x85)) }
+        if name == "blank" { out.append((9, 9)) }
+        let all := tidy(out.toList())
+        this.known.put(name, all)
+        Some(all)
+    }
+}
+
+const CATEGORIES : List[String] =
+    [
+        "L",
+        "Lu",
+        "Ll",
+        "Lt",
+        "Lm",
+        "Lo",
+        "M",
+        "Mn",
+        "Mc",
+        "Me",
+        "N",
+        "Nd",
+        "Nl",
+        "No",
+        "P",
+        "Pc",
+        "Pd",
+        "Ps",
+        "Pe",
+        "Pi",
+        "Pf",
+        "Po",
+        "S",
+        "Sm",
+        "Sc",
+        "Sk",
+        "So",
+        "Z",
+        "Zs",
+        "Zl",
+        "Zp",
+        "C",
+        "Cc",
+        "Cf",
+        "Cs",
+        "Co",
+        "Cn",
+    ]
+
+function tidy(all : List[(Int, Int)]) : List[(Int, Int)] {
+    let out : Array[(Int, Int)] = Array.empty()
+    for ((a, b) in all.sorted(key = r => r[0])) {
+        let n := out.length()
+        if n > 0 && a <= out[n - 1][1] + 1 {
+            if b > out[n - 1][1] { out[n - 1] = (out[n - 1][0], b) }
+        } else { out.append((a, b)) }
+    }
+    out.toList()
+}
+
+function turned(all : List[(Int, Int)]) : List[(Int, Int)] {
+    let out : Array[(Int, Int)] = Array.empty()
+    let mut at := 0
+    for ((a, b) in all) {
+        if a > at { out.append((at, a - 1)) }; at = b + 1
+    }
+    if at <= LAST { out.append((at, LAST)) }
+    out.toList()
+}
+
+function common(one : List[(Int, Int)], two : List[(Int, Int)]) : List[(Int, Int)] {
+    let out : Array[(Int, Int)] = Array.empty()
+    let mut i := 0
+    let mut k := 0
+    while i < one.length() && k < two.length() {
+        let a := one[i][0].max(two[k][0])
+        let b := one[i][1].min(two[k][1])
+        if a <= b { out.append((a, b)) }
+        if one[i][1] < two[k][1] { i += 1 } else { k += 1 }
+    }
+    out.toList()
+}
+// Both cases of every letter. Letters beyond ASCII take part when they stand alone.
+function bothCases(all : List[(Int, Int)]) : List[(Int, Int)] {
+    let out := all.toArray()
+    for ((a, b) in all) {
+        let (u0, u1) := (a.max(65), b.min(90))
+        if u0 <= u1 { out.append((u0 + 32, u1 + 32)) }
+        let (l0, l1) := (a.max(97), b.min(122))
+        if l0 <= l1 { out.append((l0 - 32, l1 - 32)) }
+        if a == b && a >= 128 {
+            for (c in a.chr().upper() + a.chr().lower()) { out.append((c.ord(), c.ord())) }
+        }
+    }
+    tidy(out.toList())
+}
+
+// The tree of a pattern.
+
+const NOTHING : Int = 0
+const LETTER : Int = 1
+const ONE_OF : Int = 2
+const ROW : Int = 3
+const CHOICE : Int = 4
+const GROUP : Int = 5
+const LOOK : Int = 6
+const REPEAT : Int = 7
+const TEST : Int = 8
+const REFER : Int = 9
+const SUBCALL : Int = 10
+const GIVEN : Int = 11
+// What a LOOK is.
+const NEXT : Int = 0
+const NOT_NEXT : Int = 1
+const PRIOR : Int = 2
+const NOT_PRIOR : Int = 3
+const WHOLE_ONLY : Int = 4
+const ABSENT : Int = 5
+// How a REPEAT takes: as much as it can, as little, or as much without giving back.
+const LAZY : Int = 1
+const POSSESSIVE : Int = 2
+
+record Piece(
+    kind : Int = 0,
+    a : Int = 0,
+    b : Int = 0,
+    c : Int = 0,
+    kids : List[Int] = [],
+    name : String = "",
+)
+
+record Flags(fold : Bool = false, spaced : Bool = false, dotAll : Bool = false)
+
+class Builder {
+    public var source : String
+    public var at : Int = 0
+    public var wrong : String = ""
+    public var pieces : Array[Piece] = Array.empty()
+    public var groups : Int = 0
+    public var names : MutMap[String, Int] = MutMap()
+    public var calls : Bool = false
+    public var out : Program = Program()
+    // The first step of each group, and calls that wait for it.
+    public var entries : MutMap[Int, Int] = MutMap()
+    public var waiting : Array[(Int, Int)] = Array.empty()
+    public var marks : Int = 0
+    public var open : Bool = false
+    new(source : String) { this.source = source }
+
+    public mut function compile(mut u : Unicode, mut t : Letters, ignoreCase : Bool) : void {
+        if t.from.length() == 1 { let _ := t.add("\\w", u.letters("word") ?? []) }
+        let root := this.choices(u, t, Flags(ignoreCase))
+        if this.wrong == "" && this.at < this.source.byteLength() {
+            this.wrong = "unmatched close parenthesis"
+        }
+        if this.wrong != "" { return }
+        this.out.groups = this.groups + 1
+        this.entries.put(0, 0)
+        this.write(t, root)
+        if this.calls { this.step(RETURN, 0) }
+        this.step(ACCEPT)
+        for ((at, group) in this.waiting) {
+            let to := this.entries.get(group) ?? -1
+            if to < 0 { this.wrong = "undefined group is called"; return }
+            this.out.code[at * 4 + 1] = to
+        }
+        this.out.registers = this.out.groups * 2 + this.marks
+        this.out.place = this.placeOf(root)
+        let bits := [false for _ in 0..256].toArray()
+        let empty := this.first(t, root, bits)
+        if !empty && !this.open { this.out.begins = bits }
+    }
+
+    // Reading.
+
+    public mut function put(p : Piece) : Int { this.pieces.append(p); this.pieces.length() - 1 }
+    public function more() : Bool = this.at < this.source.byteLength() && this.wrong == ""
+    public function byte(ahead : Int = 0) : Int =
+        if this.at + ahead < this.source.byteLength() then this.source.byteAt(this.at + ahead)
+        else -1
+    // Whether the pattern goes on with a text, which is then taken.
+    public mut function takes(text : String) : Bool {
+        for (i in 0..text.byteLength()) {
+            if this.byte(i) != text.byteAt(i) { return false }
+        }
+        this.at += text.byteLength()
+        true
+    }
+    public mut function letter() : Int {
+        let b := this.byte()
+        let letter :=
+            if b < 128 then b else this.source.byteSlice(this.at, this.at + widthOf(b)).ord()
+        this.at += widthOf(b)
+        letter
+    }
+    public mut function upTo(end : Int) : String {
+        let from := this.at
+        while this.at < this.source.byteLength() && this.source.byteAt(this.at) != end {
+            this.at += 1
+        }
+        let text := this.source.byteSlice(from, this.at)
+        if this.at >= this.source.byteLength() { this.wrong = "end pattern in group" } else {
+            this.at += 1
+        }
+        text
+    }
+
+    public mut function choices(mut u : Unicode, mut t : Letters, flags : Flags) : Int {
+        let kids : Array[Int] = Array.empty()
+        kids.append(this.sequence(u, t, flags))
+        while this.more() && this.byte() == 124 {
+            this.at += 1; kids.append(this.sequence(u, t, flags))
+        }
+        if kids.length() == 1 { return kids[0] }
+        this.put(Piece(CHOICE, kids = kids.toList()))
+    }
+    public mut function sequence(mut u : Unicode, mut t : Letters, flags : Flags) : Int {
+        let kids : Array[Int] = Array.empty()
+        while this.more() {
+            let b := this.byte()
+            if b == 124 || b == 41 { break }
+            if flags.spaced && (b == 32 || b >= 9 && b <= 13) { this.at += 1; continue }
+            if flags.spaced && b == 35 {
+                while this.more() && this.byte() != 10 { this.at += 1 }; continue
+            }
+            if this.takes("(?#") { let _ := this.upTo(41); continue }
+            // (?i) holds for the rest of the group, other choices included.
+            if b == 40 && this.byte(1) == 63 {
+                if let Some((changed, length, ends)) := this.flagsAt(this.at + 2, flags) {
+                    this.at += 2 + length
+                    kids.append(this.choices(u, t, changed))
+                    if ends { break }
+                    if !this.takes(")") {
+                        if this.wrong == "" {
+                            this.wrong = "end pattern with unmatched parenthesis"
+                        }; break
+                    }
+                    let last := kids.length() - 1
+                    kids[last] = this.repeated(t, kids[last], flags)
+                    continue
+                }
+            }
+            let one := this.atom(u, t, flags)
+            if this.wrong != "" { break }
+            kids.append(this.repeated(t, one, flags))
+        }
+        if kids.length() == 1 { return kids[0] }
+        if kids.length() == 0 { return this.put(Piece(NOTHING)) }
+        this.put(Piece(ROW, kids = kids.toList()))
+    }
+    // Reads `i-mx:` or `i-mx)`: the new flags, how long it is, and whether it ends with the parenthesis.
+    public function flagsAt(from : Int, flags : Flags) : Option[(Flags, Int, Bool)] {
+        let mut i := from
+        let mut on := true
+        let mut now := flags
+        while i < this.source.byteLength() {
+            match this.source.byteAt(i) {
+                45 => { on = false },
+                105 => { now = now.update(fold = on) },
+                120 => { now = now.update(spaced = on) },
+                109 => { now = now.update(dotAll = on) },
+                58 => { return if i == from then None else Some((now, i + 1 - from, false)) },
+                41 => { return if i == from then None else Some((now, i + 1 - from, true)) },
+                _ => { return None },
+            }
+            i += 1
+        }
+        None
+    }
+
+    public mut function repeated(t : Letters, piece : Int, flags : Flags) : Int {
+        let _ := t
+        let mut one := piece
+        while this.more() {
+            if flags.spaced && (this.byte() == 32 || this.byte() == 10) {
+                let mut k := 0; while this.byte(k) == 32 || this.byte(k) == 10 || this.byte(k) == 9 {
+                    k += 1
+                }; if this.byte(k) != 42 && this.byte(k) != 43 && this.byte(k) != 63 { return one }; this.at += k
+            }
+            let mut least := 0
+            let mut most := -1
+            let mut braces := false
+            match this.byte() {
+                42 => { this.at += 1 },
+                43 => { least = 1; this.at += 1 },
+                63 => { most = 1; this.at += 1 },
+                123 => {
+                    let Some((lo, hi, length)) := this.braces() otherwise { return one }
+                    least = lo
+                    most = hi
+                    braces = true
+                    this.at += length
+                },
+                _ => { return one },
+            }
+            let how :=
+                if this.byte() == 63 && !(braces && least == most) then LAZY
+                else if this.byte() == 43 && !braces then POSSESSIVE else 0
+            if how > 0 { this.at += 1 }
+            if most >= 0 && most < least { let k := most; most = least; least = k }
+            one = this.put(Piece(REPEAT, least, most, how, [one]))
+        }
+        one
+    }
+    public function braces() : Option[(Int, Int, Int)] {
+        let mut i := 1
+        let mut lo := -1
+        let mut hi := -1
+        while this.byte(i) >= 48 && this.byte(i) <= 57 {
+            lo = lo.max(0) * 10 + this.byte(i) - 48; i += 1; if lo > 100000 { return None }
+        }
+        if this.byte(i) == 125 { return if lo < 0 then None else Some((lo, lo, i + 1)) }
+        if this.byte(i) != 44 { return None }
+        i += 1
+        while this.byte(i) >= 48 && this.byte(i) <= 57 {
+            hi = hi.max(0) * 10 + this.byte(i) - 48; i += 1; if hi > 100000 { return None }
+        }
+        if this.byte(i) != 125 || lo < 0 && hi < 0 { return None }
+        Some((lo.max(0), hi, i + 1))
+    }
+
+    public mut function set(
+        mut t : Letters,
+        key : String,
+        flags : Flags,
+        all : () -> List[(Int, Int)],
+    ) : Int {
+        let whole := if flags.fold then "i" + key else key
+        let id :=
+            match t.ids.get(whole) {
+                Some(known) => known,
+                None => t.add(whole, if flags.fold then bothCases(all()) else all()),
+            }
+        this.put(Piece(ONE_OF, id))
+    }
+    public mut function literal(mut t : Letters, letter : Int, flags : Flags) : Int {
+        if flags.fold {
+            let both := bothCases([(letter, letter)])
+            if both.length() > 1 || both[0][0] != both[0][1] {
+                return this.set(t, "=" + letter.chr(), flags, () => [(letter, letter)])
+            }
+        }
+        if letter < 128 { return this.put(Piece(LETTER, letter)) }
+        let bytes := letter.chr()
+        let kids := [this.put(Piece(LETTER, bytes.byteAt(i))) for i in 0..bytes.byteLength()]
+        this.put(Piece(ROW, kids = kids))
+    }
+    public mut function atom(mut u : Unicode, mut t : Letters, flags : Flags) : Int {
+        match this.byte() {
+            40 => { this.at += 1; return this.group(u, t, flags) },
+            91 => {
+                let from := this.at
+                this.at += 1
+                let all := this.letterClass(u, flags)
+                return this.set(t, this.source.byteSlice(from, this.at), flags, () => all)
+            },
+            92 => { return this.escape(u, t, flags) },
+            46 => {
+                this.at += 1; return if flags.dotAll then this.set(
+                    t,
+                    "any",
+                    Flags(),
+                    () => [(0, LAST)],
+                )
+                    else this.set(t, ".", Flags(), () => [(0, 9), (11, LAST)])
+            },
+            94 => { this.at += 1; return this.put(Piece(TEST, LINE_START)) },
+            36 => { this.at += 1; return this.put(Piece(TEST, LINE_END)) },
+            42 | 43 | 63 => { this.wrong = "target of repeat operator is not specified"; return 0 },
+            _ => {},
+        }
+        let one := this.letter()
+        this.literal(t, one, flags)
+    }
+    public mut function closed(piece : Int) : Int {
+        if !this.takes(")") && this.wrong == "" {
+            this.wrong = "end pattern with unmatched parenthesis"
+        }; piece
+    }
+    public mut function look(mut u : Unicode, mut t : Letters, flags : Flags, kind : Int) : Int {
+        let kid := this.choices(u, t, flags)
+        this.closed(this.put(Piece(LOOK, kind, kids = [kid])))
+    }
+    public mut function capture(mut u : Unicode, mut t : Letters, flags : Flags, name : String) : Int {
+        this.groups += 1
+        let id := this.groups
+        if name != "" { this.names.put(name, id) }
+        let kid := this.choices(u, t, flags)
+        this.closed(this.put(Piece(GROUP, id, kids = [kid])))
+    }
+    public mut function group(mut u : Unicode, mut t : Letters, flags : Flags) : Int {
+        if this.byte() != 63 { return this.capture(u, t, flags, "") }
+        if this.takes("?:") { let kid := this.choices(u, t, flags); return this.closed(kid) }
+        if this.takes("?=") { return this.look(u, t, flags, NEXT) }
+        if this.takes("?!") { return this.look(u, t, flags, NOT_NEXT) }
+        if this.takes("?<=") { return this.look(u, t, flags, PRIOR) }
+        if this.takes("?<!") { return this.look(u, t, flags, NOT_PRIOR) }
+        if this.takes("?~") { return this.look(u, t, flags, ABSENT) }
+        if this.takes("?>") { return this.look(u, t, flags, WHOLE_ONLY) }
+        if this.takes("?<") || this.takes("?P<") {
+            let name := this.upTo(62); return this.capture(u, t, flags, name)
+        }
+        if this.takes("?'") { let name := this.upTo(39); return this.capture(u, t, flags, name) }
+        if this.takes("?(") {
+            let raw := this.upTo(41)
+            let name := raw.replace("<", "").replace(">", "").replace("'", "")
+            let mut kids := [this.sequence(u, t, flags)]
+            if this.takes("|") { kids = [..kids, this.sequence(u, t, flags)] }
+            return this.closed(this.put(Piece(GIVEN, kids = kids, name = name)))
+        }
+        this.wrong = "undefined group option"
+        0
+    }
+
+    // The letters of a named class such as `d`, or None for another escape.
+    public mut function short(mut u : Unicode, b : Int) : Option[List[(Int, Int)]] =
+        match b {
+            100 => u.letters("digit"),
+            68 => Some(turned(u.letters("digit") ?? [])),
+            119 => u.letters("word"),
+            87 => Some(turned(u.letters("word") ?? [])),
+            115 => u.letters("space"),
+            83 => Some(turned(u.letters("space") ?? [])),
+            104 => Some([(48, 57), (65, 70), (97, 102)]),
+            72 => Some(turned([(48, 57), (65, 70), (97, 102)])),
+            _ => None,
+        }
+    // \p{Name}, \p{^Name} and \P{Name}, from the brace on.
+    public mut function property(mut u : Unicode, not_ : Bool) : List[(Int, Int)] {
+        if !this.takes("{") { this.wrong = "invalid character property name {p}"; return [] }
+        let raw := this.upTo(125)
+        let turn := raw.startsWith("^") != not_
+        let plain := raw.removeprefix("^").replace("_", "").replace(" ", "").replace("-", "")
+        let name :=
+            match plain.lower() {
+                "letter" => "L",
+                "alphabetic" => "alpha",
+                "mark" => "M",
+                "number" => "N",
+                "punctuation" => "P",
+                "symbol" => "S",
+                "separator" => "Z",
+                "other" => "C",
+                "surrogate" => "Cs",
+                "uppercaseletter" => "Lu",
+                "lowercaseletter" => "Ll",
+                "uppercase" => "upper",
+                "lowercase" => "lower",
+                "whitespace" => "space",
+                "control" => "cntrl",
+                low =>
+                    (
+                        if low.byteLength() <=
+                                2 then low.byteSlice(0, 1).upper() +
+                                    low.byteSlice(1, low.byteLength())
+                            else low
+                    ),
+            }
+        if name == "any" { return if turn then [] else [(0, LAST)] }
+        if name == "ascii" { return if turn then [(128, LAST)] else [(0, 127)] }
+        if name == "xdigit" {
+            let hex := [(48, 57), (65, 70), (97, 102)]; return if turn then turned(hex) else hex
+        }
+        match u.letters(name) {
+            Some(all) => if turn then turned(all) else all,
+            None => { this.wrong = "invalid character property name {" + raw + "}"; [] },
+        }
+    }
+    // The letter of an escape such as \n or \x{41}; the backslash is taken already.
+    public mut function escaped() : Int {
+        let b := this.byte()
+        if b < 0 { this.wrong = "end pattern at escape"; return 0 }
+        if b == 120 && this.byte(1) == 123 {
+            this.at += 2
+            let digits := this.upTo(125)
+            let mut n := 0
+            for (i in 0..digits.byteLength()) {
+                n = (n * 16 + hexOf(digits.byteAt(i)).max(0)).min(LAST)
+            }
+            if n >= 0xD800 && n < 0xE000 { return 0xFFFD }
+            return n
+        }
+        if b == 120 || b == 117 {
+            this.at += 1
+            let mut n := 0
+            let mut k := 0
+            while k < (if b == 120 then 2 else 4) && hexOf(this.byte()) >= 0 {
+                n = n * 16 + hexOf(this.byte()); this.at += 1; k += 1
+            }
+            return if n >= 0xD800 && n < 0xE000 then 0xFFFD else n
+        }
+        if b >= 48 && b <= 55 {
+            let mut n := 0
+            let mut k := 0
+            while k < 3 && this.byte() >= 48 && this.byte() <= 55 {
+                n = n * 8 + this.byte() - 48; this.at += 1; k += 1
+            }
+            return n
+        }
+        let one := this.letter()
+        match one {
+            110 => 10,
+            116 => 9,
+            114 => 13,
+            102 => 12,
+            118 => 11,
+            97 => 7,
+            101 => 27,
+            _ => one,
+        }
+    }
+    public mut function escape(mut u : Unicode, mut t : Letters, flags : Flags) : Int {
+        this.at += 1
+        let b := this.byte()
+        if let Some(all) := this.short(u, b) {
+            this.at += 1
+            return this.set(t, "\\" + b.chr(), Flags(), () => all)
+        }
+        if (b == 112 || b == 80) && this.byte(1) == 123 {
+            let from := this.at
+            this.at += 1
+            let all := this.property(u, b == 80)
+            return this.set(t, "\\" + this.source.byteSlice(from, this.at), flags, () => all)
+        }
+        let test :=
+            match b {
+                65 => TEXT_START,
+                122 => TEXT_END,
+                90 => LAST_END,
+                98 => EDGE,
+                66 => NO_EDGE,
+                71 => GO_ON,
+                75 => KEEP,
+                _ => -1,
+            }
+        if test >= 0 {
+            this.at += 1
+            if test == TEXT_START || test == GO_ON { this.out.anchored = true }
+            return this.put(Piece(TEST, test))
+        }
+        if b == 78 { this.at += 1; return this.set(t, ".", Flags(), () => [(0, 9), (11, LAST)]) }
+        if b == 79 { this.at += 1; return this.set(t, "any", Flags(), () => [(0, LAST)]) }
+        if b == 82 {
+            this.at += 1
+            let both :=
+                this.put(
+                    Piece(ROW, kids = [this.put(Piece(LETTER, 13)), this.put(Piece(LETTER, 10))]),
+                )
+            let one := this.set(t, "\\R", Flags(), () => [(10, 13), (0x85, 0x85), (0x2028, 0x2029)])
+            return this.put(Piece(CHOICE, kids = [both, one]))
+        }
+        if (b == 107 || b == 103) && (this.byte(1) == 60 || this.byte(1) == 39) {
+            this.at += 2
+            let name := this.upTo(if this.byte(-1) == 39 then 39 else 62)
+            let n := this.numbered(name)
+            if b == 103 { this.calls = true }
+            return this.put(
+                Piece(
+                    if b == 107 then REFER else SUBCALL,
+                    n,
+                    if flags.fold then 1 else 0,
+                    name = name,
+                ),
+            )
+        }
+        if b >= 49 && b <= 57 {
+            let mut n := 0
+            let mut k := 0
+            while this.byte(k) >= 48 && this.byte(k) <= 57 && k < 3 {
+                n = n * 10 + this.byte(k) - 48; k += 1
+            }
+            if n <= 9 || n <= this.groups {
+                this.at += k; return this.put(Piece(REFER, n, if flags.fold then 1 else 0))
+            }
+        }
+        let one := this.escaped()
+        this.literal(t, one, flags)
+    }
+    // The number that a name such as 3 or -1 stands for, or -1.
+    public function numbered(name : String) : Int {
+        let digits :=
+            if name.startsWith("-") ||
+                name.startsWith("+") then name.byteSlice(1, name.byteLength())
+            else name
+        let mut n := 0
+        if digits == "" { return -1 }
+        for (i in 0..digits.byteLength()) {
+            let b := digits.byteAt(i); if b < 48 || b > 57 { return -1 }; n = n * 10 + b - 48
+        }
+        if name.startsWith("-") then this.groups + 1 - n
+            else if name.startsWith("+") then this.groups + n else n
+    }
+
+    // What stands between brackets. The first one is taken already.
+    public mut function letterClass(mut u : Unicode, flags : Flags) : List[(Int, Int)] {
+        let not_ := this.takes("^")
+        let mut now : Array[(Int, Int)] = Array.empty()
+        let mut both : Option[List[(Int, Int)]] := None
+        let mut fresh := true
+        while true {
+            if !this.more() {
+                if this.wrong == "" { this.wrong = "premature end of char-class" }; return []
+            }
+            let b := this.byte()
+            if b == 93 && !fresh { this.at += 1; break }
+            fresh = false
+            if this.takes("&&") {
+                let part := tidy(now.toList())
+                both = Some(match both { Some(old) => common(old, part), None => part })
+                now = Array.empty()
+                continue
+            }
+            if b == 91 {
+                if this.byte(1) == 58 {
+                    let from := this.at
+                    this.at += 2
+                    let turn := this.takes("^")
+                    let name := this.upTo(58)
+                    if this.wrong == "" && this.takes("]") {
+                        let all : List[(Int, Int)] =
+                            if name == "xdigit" then [(48, 57), (65, 70), (97, 102)]
+                            else if name == "ascii" then [(0, 127)] else u.letters(name) ?? []
+                        for (r in if turn then turned(all) else all) { now.append(r) }
+                        continue
+                    }
+                    this.wrong = ""
+                    this.at = from
+                }
+                this.at += 1
+                for (r in this.letterClass(u, flags)) { now.append(r) }
+                continue
+            }
+            let mut a := 0
+            if b == 92 {
+                this.at += 1
+                let kind := this.byte()
+                if let Some(all) := this.short(u, kind) {
+                    this.at += 1; for (r in all) { now.append(r) }; continue
+                }
+                if (kind == 112 || kind == 80) && this.byte(1) == 123 {
+                    this.at += 1; for (r in this.property(u, kind == 80)) { now.append(r) }; continue
+                }
+                if kind == 98 { this.at += 1; a = 8 } else { a = this.escaped() }
+            } else { a = this.letter() }
+            // A range, unless the dash is the last letter or what follows it is a class.
+            if this.byte() == 45 &&
+                this.byte(1) != 93 &&
+                this.byte(1) != -1 &&
+                this.byte(1) != 91 &&
+                !(
+                    this.byte(1) == 92 &&
+                        [100, 68, 119, 87, 115, 83, 104, 72, 112, 80].contains(this.byte(2))
+                ) &&
+                !(this.byte(1) == 38 && this.byte(2) == 38) {
+                    this.at += 1
+                    let mut end := 0
+                    if this.byte() == 92 { this.at += 1; end = this.escaped() } else {
+                        end = this.letter()
+                    }
+                    if end < a { this.wrong = "empty range in char class"; return [] }
+                    now.append((a, end))
+                    continue
+                }
+            now.append((a, a))
+        }
+        let part := tidy(now.toList())
+        let whole := match both { Some(old) => common(old, part), None => part }
+        let cased := if flags.fold then bothCases(whole) else whole
+        if not_ then turned(cased) else cased
+    }
+
+    // Writing.
+
+    public mut function step(op : Int, a : Int = 0, b : Int = 0, c : Int = 0) : Int {
+        let at := this.out.code.length() / 4
+        if at > 1000000 { this.wrong = "too big number for repeat range" }
+        this.out.code.append(op)
+        this.out.code.append(a)
+        this.out.code.append(b)
+        this.out.code.append(c)
+        at
+    }
+    public function here() : Int = this.out.code.length() / 4
+    public mut function write(mut t : Letters, id : Int) : void {
+        if this.wrong != "" { return }
+        let p := this.pieces[id]
+        match p.kind {
+            LETTER => { let _ := this.step(CHAR, p.a) },
+            ONE_OF => { let _ := this.step(SET, p.a) },
+            ROW => {
+                for (k in p.kids) { this.write(t, k) }
+            },
+            CHOICE => {
+                let ends : Array[Int] = Array.empty()
+                for (i in 0..p.kids.length()) {
+                    if i == p.kids.length() - 1 { this.write(t, p.kids[i]); break }
+                    let fork := this.step(SPLIT)
+                    this.out.code[fork * 4 + 1] = this.here()
+                    this.write(t, p.kids[i])
+                    ends.append(this.step(JUMP))
+                    this.out.code[fork * 4 + 2] = this.here()
+                }
+                for (e in ends) { this.out.code[e * 4 + 1] = this.here() }
+            },
+            GROUP => {
+                if !this.entries.contains(p.a) { this.entries.put(p.a, this.here()) }
+                let _ := this.step(SAVE, p.a * 2)
+                this.write(t, p.kids[0])
+                let _ := this.step(SAVE, p.a * 2 + 1)
+                if this.calls { let _ := this.step(RETURN, p.a) }
+            },
+            LOOK => {
+                let behind := p.a == PRIOR || p.a == NOT_PRIOR
+                let (least, most) := if behind then this.widths(p.kids[0], 0) else (0, 0)
+                let at :=
+                    this.step(
+                        if p.a == WHOLE_ONLY then ATOMIC
+                            else if p.a == ABSENT then WITHOUT else if behind then BEHIND else AHEAD,
+                        0,
+                        if p.a == NOT_NEXT || p.a == NOT_PRIOR then 1 else 0,
+                        least.min(4000) * 4096 + most.min(4000),
+                    )
+                this.write(t, p.kids[0])
+                let _ := this.step(ACCEPT)
+                this.out.code[at * 4 + 1] = this.here()
+            },
+            REPEAT => this.loops(t, p),
+            TEST => { let _ := this.step(p.a) },
+            REFER => {
+                let n := if p.a >= 0 then p.a else this.names.get(p.name) ?? -1
+                if n < 0 { this.wrong = "undefined name <" + p.name + "> reference"; return }
+                if n > this.groups { this.wrong = "invalid backref number/name"; return }
+                this.out.simple = false
+                let _ := this.step(AGAIN, n, p.b)
+            },
+            SUBCALL => {
+                let n := if p.a >= 0 then p.a else this.names.get(p.name) ?? -1
+                if n < 0 { this.wrong = "undefined name <" + p.name + "> call"; return }
+                this.out.simple = false
+                let at := this.step(CALL, 0, n)
+                this.waiting.append((at, n))
+            },
+            GIVEN => {
+                let n := this.numbered(p.name)
+                let group := if n >= 0 then n else this.names.get(p.name) ?? -1
+                if group < 0 || group > this.groups {
+                    this.wrong = "invalid backref number/name"; return
+                }
+                this.out.simple = false
+                let at := this.step(WHEN, group)
+                this.write(t, p.kids[0])
+                let end := this.step(JUMP)
+                this.out.code[at * 4 + 2] = this.here()
+                if p.kids.length() > 1 { this.write(t, p.kids[1]) }
+                this.out.code[end * 4 + 1] = this.here()
+            },
+            _ => {},
+        }
+    }
+    public mut function loops(mut t : Letters, p : Piece) : void {
+        let kid := this.pieces[p.kids[0]]
+        if p.c != LAZY && (kid.kind == ONE_OF || kid.kind == LETTER) {
+            let set :=
+                if kid.kind == ONE_OF then kid.a
+                else t.ids.get("=" + kid.a.chr()) ?? t.add("=" + kid.a.chr(), [(kid.a, kid.a)])
+            let _ := this.step(if p.c == POSSESSIVE then WHOLE else RUN, set, p.a, p.b)
+            return
+        }
+        let guard := if p.c == POSSESSIVE then this.step(ATOMIC) else -1
+        for (_ in 0..p.a) {
+            this.write(t, p.kids[0]); if this.wrong != "" { return }
+        }
+        let lazy := p.c == LAZY
+        let fork :=
+            (at : Int, into : Int, past : Int) =>
+            if lazy then (at, past, into) else (at, into, past)
+        if p.b < 0 {
+            // A round that takes nothing ends the loop.
+            let hollow := this.widths(p.kids[0], 0)[0] == 0
+            let top := this.step(SPLIT)
+            let register := this.groups * 2 + 2 + this.marks
+            if hollow { this.marks += 1; let _ := this.step(MARK, register) }
+            this.write(t, p.kids[0])
+            let check := if hollow then this.step(EMPTY, register) else -1
+            let _ := this.step(JUMP, top)
+            this.aim(fork(top, top + 1, this.here()))
+            if check >= 0 { this.out.code[check * 4 + 2] = this.here() }
+        } else {
+            let forks : Array[Int] = Array.empty()
+            for (_ in 0..p.b - p.a) {
+                forks.append(this.step(SPLIT)); this.write(t, p.kids[0]); if this.wrong != "" {
+                    return
+                }
+            }
+            for (f in forks) { this.aim(fork(f, f + 1, this.here())) }
+        }
+        if guard >= 0 { let _ := this.step(ACCEPT); this.out.code[guard * 4 + 1] = this.here() }
+    }
+    public mut function aim(to : (Int, Int, Int)) : void {
+        this.out.code[to[0] * 4 + 1] = to[1]; this.out.code[to[0] * 4 + 2] = to[2]
+    }
+
+    // How many letters a piece takes, at least and at most.
+    public function widths(id : Int, depth : Int) : (Int, Int) {
+        let p := this.pieces[id]
+        match p.kind {
+            LETTER => if p.a >= 128 && p.a < 192 then (0, 0) else (1, 1),
+            ONE_OF => (1, 1),
+            ROW => {
+                let mut a := 0
+                let mut b := 0
+                for (k in p.kids) { let (x, y) := this.widths(k, depth); a += x; b += y }
+                (a.min(100000), b.min(100000))
+            },
+            CHOICE | GIVEN => {
+                let mut a := if p.kind == GIVEN && p.kids.length() < 2 then 0 else 100000
+                let mut b := 0
+                for (k in p.kids) {
+                    let (x, y) := this.widths(k, depth); a = a.min(x); b = b.max(y)
+                }
+                (a, b)
+            },
+            GROUP => this.widths(p.kids[0], depth),
+            LOOK =>
+                if p.a == ABSENT then (0, 100000)
+                else if p.a == WHOLE_ONLY then this.widths(p.kids[0], depth) else (0, 0),
+            REPEAT => {
+                let (x, y) :=
+                    this.widths(p.kids[0], depth); (
+                        (x * p.a).min(100000),
+                        if p.b < 0 then (if y == 0 then 0 else 100000) else (y * p.b).min(100000),
+                    )
+            },
+            REFER | SUBCALL => (0, 100000),
+            _ => (0, 0),
+        }
+    }
+    // Notes the bytes that a piece can begin with. True when it can also take nothing.
+    public mut function first(t : Letters, id : Int, mut bits : Array[Bool]) : Bool {
+        let p := this.pieces[id]
+        match p.kind {
+            LETTER => { bits[p.a] = true; false },
+            ONE_OF => {
+                for (i in 0..256) {
+                    if t.table[p.a * 256 + i] { bits[i] = true }
+                }; false
+            },
+            ROW => {
+                for (k in p.kids) {
+                    if !this.first(t, k, bits) { return false }
+                }; true
+            },
+            CHOICE => {
+                let mut empty := false; for (k in p.kids) {
+                    if this.first(t, k, bits) { empty = true }
+                }; empty
+            },
+            GROUP => this.first(t, p.kids[0], bits),
+            // What must follow says as much as what is taken.
+            LOOK => if p.a == ABSENT { this.open = true; false } else if p.a == NEXT ||
+                    p.a == WHOLE_ONLY then this.first(t, p.kids[0], bits)
+                else true,
+            REPEAT => { let empty := this.first(t, p.kids[0], bits); empty || p.a == 0 },
+            TEST | NOTHING => true,
+            _ => { this.open = true; false },
+        }
+    }
+    public function placeOf(id : Int) : Int {
+        let p := this.pieces[id]
+        match p.kind {
+            TEST =>
+                if p.a == LINE_START then 1
+                else if p.a == TEXT_START then 2 else if p.a == GO_ON then 3 else 0,
+            ROW => {
+                for (k in p.kids) {
+                    let at := this.placeOf(k)
+                    if at > 0 { return at }
+                    let kind := this.pieces[k].kind
+                    if !(
+                        kind == LOOK && this.pieces[k].a < WHOLE_ONLY ||
+                            kind == TEST && this.pieces[k].a != KEEP
+                    ) { return 0 }
+                }
+                0
+            },
+            CHOICE => {
+                let one :=
+                    this.placeOf(p.kids[0]); if p.kids.all(k => this.placeOf(k) == one) then one
+                    else 0
+            },
+            GROUP => if this.calls then 0 else this.placeOf(p.kids[0]),
+            _ => 0,
+        }
+    }
+}
+
+function hexOf(b : Int) : Int =
+    if b >= 48 && b <= 57 then b - 48
+    else if b >= 65 && b <= 70 then b - 55 else if b >= 97 && b <= 102 then b - 87 else -1
+
+/// One pattern that `compile` made.
+public class Backtracking {
+    public final pattern : String
+    var patterns : Patterns
+
+    new(pattern : String, move patterns : Patterns) {
+        this.pattern = pattern
+        this.patterns = patterns
+    }
+
+    /// The first match at or after the byte `fromByte`, if any.
+    public mut function find(text : String, fromByte : Int = 0) : Option[Match] {
+        this.patterns.over(text)
+        if fromByte < 0 || this.patterns.find(0, fromByte) < 0 then None else Some(this.found(text))
+    }
+    /// Whether the pattern matches somewhere in `text`.
+    public mut function isMatch(text : String) : Bool = this.find(text).isSome()
+    /// Every match that does not overlap the one before it, left to right.
+    public mut function findAll(text : String) : List[Match] {
+        this.patterns.over(text)
+        let all : Array[Match] = Array.empty()
+        let mut from := 0
+        while from <= text.byteLength() && this.patterns.find(0, from) >= 0 {
+            all.append(this.found(text))
+            let (start, end) := (this.patterns.starts[0], this.patterns.ends[0])
+            from = if end > start then end else end + 1
+            while from < text.byteLength() && !text.isBoundary(from) { from += 1 }
+        }
+        all.toList()
+    }
+    /// `text` with every match replaced by what `with_` gives for it.
+    public mut function replace(text : String, with_ : (Match) -> String) : String {
+        let parts : Array[String] = Array.empty()
+        let mut copied := 0
+        for (m in this.findAll(text)) {
+            parts.append(text.byteSlice(copied, m.startByte))
+            parts.append(with_(m))
+            copied = m.endByte
+        }
+        parts.append(text.byteSlice(copied, text.byteLength()))
+        parts.join("")
+    }
+    function found(text : String) : Match {
+        let places :=
+            [(this.patterns.starts[g], this.patterns.ends[g]) for g in 0..this.patterns.groups()]
+        let (start, end) := places[0]
+        let from := text.charOffset(start)
+        let whole := text.byteSlice(start, end)
+        let groups := [(if a < 0 then "" else text.byteSlice(a, b)) for (a, b) in places]
+        Match(whole, from, from + whole.length(), start, end, groups, [a >= 0 for (a, _) in places])
+    }
+}
+
+/// A pattern, or an Error that says what is wrong with it.
+public function compile(pattern : String, ignoreCase : Bool = false) : Backtracking or Error {
+    let patterns := Patterns()
+    if patterns.add(pattern, ignoreCase) < 0 { return Error(patterns.problem) }
+    Backtracking(pattern, patterns)
+}
+
+// Unicode's general categories. Each part has a category and how many code points after the start of
+// the part before it this one starts, in base 36.
+const TABLE : String =
+    "Cc0 Zsw Po1 Sc3 Po1 Ps3 Pe1 Po1 Sm1 Po1 Pd1 Po1 Nd2 Poa Sm2 Po3 Lu2 Psq Po1 Pe1 Sk1 Pc1 Sk1 Ll1 Psq Sm1 Pe1 Sm1 Cc1 Zsx Po1 Sc1 So4 Po1 Sk1 So1 Lo1 Pi1 Sm1 Cf1 So1 Sk1 So1 Sm1 No1 Sk2 Ll1 Po1 Sk2 No1 Lo1 Pf1 No1 Po3 Lu1 Smn Lu1 Ll7 Smo Ll1 Lu8 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu2 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu2 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll2 Lu1 Ll1 Lu1 Ll1 Lu3 Ll2 Lu1 Ll1 Lu1 Ll2 Lu1 Ll3 Lu2 Ll4 Lu1 Ll2 Lu1 Ll3 Lu3 Ll2 Lu1 Ll2 Lu1 Ll1 Lu1 Ll1 Lu1 Ll2 Lu1 Ll1 Lu2 Ll1 Lu1 Ll2 Lu1 Ll3 Lu1 Ll1 Lu1 Ll2 Lo2 Lu1 Ll1 Lo3 Lu4 Lt1 Ll1 Lu1 Lt1 Ll1 Lu1 Lt1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu2 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu2 Lt1 Ll1 Lu1 Ll1 Lu1 Ll3 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu7 Ll2 Lu1 Ll2 Lu2 Ll1 Lu1 Ll4 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lo1x Ll1 Lmr Ski Lm4 Skc Lme Sk5 Lm7 Sk1 Lm1 Sk1 Mnh Lu34 Ll1 Lu1 Ll1 Lm1 Sk1 Lu1 Ll1 Cn1 Lm2 Ll1 Po3 Lu1 Cn1 Sk4 Lu2 Po1 Lu1 Cn3 Lu1 Cn1 Lu1 Ll2 Lu1 Cnh Lu1 Ll9 Luz Ll1 Lu2 Ll3 Lu3 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu5 Ll1 Sm1 Lu1 Ll1 Lu1 Ll2 Lu2 Ll1f Lu1c Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 So1 Mn1 Me5 Lu2 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll2 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu2 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Cn1 Lu1 Cn12 Lm2 Po1 Ll6 Po15 Pd1 Cn1 So2 Sc2 Cn1 Mn1 Pd19 Mn1 Po1 Mn1 Po2 Mn1 Po2 Mn1 Cn1 Lo8 Cnr Lo4 Po4 Cn2 Cfb Sm6 Po3 Sc2 Po1 So2 Mn2 Pob Cf1 Po1 Lo3 Lmw Lo1 Mna Ndl Poa Lo4 Mn2 Lo1 Po2r Lo1 Mn1 Cf7 So1 Mn1 Lm6 Mn2 So2 Mn1 Lo4 Nd2 Loa So3 Lo2 Po1 Cne Cf1 Lo1 Mn1 Lo1 Mnu Cnr Lo2 Mn2h Lob Cn1 Nde Loa Mnx Lm9 So2 Po1 Lm3 Cn1 Mn2 Sc1 Lo2 Mnm Lm4 Mn1 Lm9 Mn1 Lm3 Mn1 Cn5 Po2 Cnf Lo1 Mnp Cn3 Po2 Cn1 Lo1 Cnb Lo5 Sko Lo1 Cn6 Cf1 Cn2 Mn6 Lo8 Lm15 Mn1 Cfo Mn1 Mcw Lo1 Mn1i Mc1 Mn1 Lo1 Mc1 Mn3 Mc8 Mn4 Mc1 Lo2 Mn1 Lo7 Mna Po2 Nd2 Poa Lm1 Lo1 Mnf Mc1 Cn2 Lo1 Cn8 Lo2 Cn2 Lo2 Cnm Lo1 Cn7 Lo1 Cn1 Lo3 Cn4 Mn2 Lo1 Mc1 Mn3 Cn4 Mc2 Cn2 Mc2 Mn2 Lo1 Cn1 Mc8 Cn1 Lo4 Cn2 Lo1 Mn3 Cn2 Nd2 Loa Sc2 No2 So6 Sc1 Lo1 Po1 Mn1 Cn1 Mn2 Mc2 Cn1 Lo1 Cn6 Lo4 Cn2 Lo2 Cnm Lo1 Cn7 Lo1 Cn2 Lo1 Cn2 Lo1 Cn2 Mn2 Cn1 Mc1 Mn3 Cn2 Mn4 Cn2 Mn2 Cn3 Mn3 Cn1 Lo7 Cn4 Lo1 Cn1 Nd7 Mna Lo2 Mn3 Po1 Cn1 Mna Mc2 Cn1 Lo1 Cn9 Lo1 Cn3 Lo1 Cnm Lo1 Cn7 Lo1 Cn2 Lo1 Cn5 Mn2 Lo1 Mc1 Mn3 Cn5 Mn1 Mc2 Cn1 Mc1 Mn2 Cn1 Lo2 Cn1 Lof Mn2 Cn2 Nd2 Poa Sc1 Cn1 Lo7 Mn1 Cn6 Mn1 Mc1 Cn2 Lo1 Cn8 Lo2 Cn2 Lo2 Cnm Lo1 Cn7 Lo1 Cn2 Lo1 Cn5 Mn2 Lo1 Mc1 Mn1 Mc1 Mn1 Cn4 Mc2 Cn2 Mc2 Mn2 Cn1 Mn7 Mc2 Cn1 Lo4 Cn2 Lo1 Mn3 Cn2 Nd2 Soa Lo1 No1 Cn6 Mna Lo1 Cn1 Lo1 Cn6 Lo3 Cn3 Lo1 Cn4 Lo3 Cn2 Lo1 Cn1 Lo1 Cn2 Lo3 Cn2 Lo3 Cn3 Lo3 Cnc Mc4 Mn2 Mc1 Cn2 Mc3 Cn3 Mc1 Mn3 Cn1 Lo2 Cn1 Mc6 Cn1 Nde Noa So3 Sc6 So1 Cn1 Mn5 Mc1 Mn3 Lo1 Cn8 Lo1 Cn3 Lo1 Cnn Lo1 Cng Mn2 Lo1 Mn1 Mc3 Cn4 Mn1 Cn3 Mn1 Cn4 Mn7 Cn2 Lo1 Cn3 Lo2 Cn1 Lo2 Mn2 Cn2 Nd2 Cna Po7 No1 So7 Lo1 Mn1 Mc1 Po2 Lo1 Cn8 Lo1 Cn3 Lo1 Cnn Lo1 Cna Lo1 Cn5 Mn2 Lo1 Mc1 Mn1 Mc1 Cn5 Mn1 Mc1 Cn2 Mc1 Mn2 Cn2 Mc7 Cn2 Lo6 Cn2 Lo1 Mn2 Cn2 Nd2 Cna Lo1 Cn2 Mnd Mc2 Lo2 Cn9 Lo1 Cn3 Lo1 Mn15 Lo2 Mc1 Mn3 Cn4 Mc1 Cn3 Mc1 Mn3 Lo1 So1 Cn1 Lo4 Mc3 No1 Lo7 Mn3 Cn2 Nd2 Noa So9 Lo1 Cn6 Mn1 Mc1 Cn2 Lo1 Cni Lo3 Cno Lo1 Cn9 Lo1 Cn1 Lo2 Cn7 Mn3 Cn1 Mc4 Mn3 Cn3 Mn1 Cn1 Mc1 Cn8 Nd6 Cna Mc2 Po2 Cn1 Loc Mn1c Lo1 Mn2 Cn7 Sc4 Lo1 Lm6 Mn1 Po8 Nd1 Poa Cn2 Lo11 Cn2 Lo1 Cn1 Lo1 Cn5 Lo1 Cno Lo1 Cn1 Lo1 Mna Lo1 Mn2 Lo9 Cn1 Lo2 Cn5 Lm1 Cn1 Mn1 Cn6 Nd2 Cna Lo2 Cn4 Low So1 Po3 Sof Po1 So1 Mn3 So2 Nd6 Noa Soa Mn1 So1 Mn1 So1 Mn1 Ps1 Pe1 Ps1 Pe1 Mc1 Lo2 Cn8 Lo1 Cn10 Mn4 Mce Mn1 Po5 Mn1 Lo2 Mn5 Cnb Mn1 Cn10 So1 Mn8 So1 Cn6 So1 Po2 So5 Po4 Cn2 Lo11 Mc17 Mn2 Mc4 Mn1 Mc6 Mn1 Mc2 Mn2 Lo2 Nd1 Poa Lo6 Mc6 Mn2 Lo2 Mn4 Lo3 Mc1 Lo3 Mc2 Lo7 Mn3 Lo4 Mnd Mc1 Mn2 Mc2 Mn6 Lo1 Mc1 Nd1 Mca Mn3 So1 Lu2 Cn12 Lu1 Cn1 Lu5 Cn1 Ll2 Po17 Lm1 Ll1 Lo3 Cn95 Lo1 Cn4 Lo2 Cn7 Lo1 Cn1 Lo1 Cn4 Lo2 Cn15 Lo1 Cn4 Lo2 Cnx Lo1 Cn4 Lo2 Cn7 Lo1 Cn1 Lo1 Cn4 Lo2 Cnf Lo1 Cn1l Lo1 Cn4 Lo2 Cn1v Mn2 Po3 No9 Cnk Lo3 Sog Cna Lu6 Cn2e Ll2 Cn6 Pd2 Lo1 Soh8 Po1 Lo1 Zsh Lo1 Psq Pe1 Cn1 Lo3 Po23 Nl3 Lo3 Cn8 Lo7 Mni Mc3 Cn1 Lo9 Mnj Mc2 Po1 Cn2 Lo9 Mni Cn2 Loc Cnd Lo1 Cn3 Mn1 Cn2 Loc Mn1g Mc2 Mn1 Mc7 Mn8 Mc1 Mn2 Pob Lm3 Po1 Sc3 Lo1 Mn1 Cn1 Nd2 Cna No6 Cna Po6 Pd6 Po1 Mn4 Cf3 Mn1 Nd1 Cna Lo6 Lmz Lo1 Cn1h Lo7 Mn5 Lo2 Mny Lo1 Cn1 Lo5 Cn1y Loa Cnv Mn1 Mc3 Mn4 Mc2 Cn3 Mc4 Mn2 Mc1 Mn6 Cn3 So4 Cn1 Po3 Nd2 Loa Cnu Lo2 Cn5 Lob Cn18 Lo4 Cnq Nd6 Noa Cn1 So3 Loy Mnn Mc2 Mn2 Cn1 Po2 Lo2 Mc1h Mn1 Mc1 Mn1 Cn7 Mn1 Mc1 Mn1 Mc1 Mn2 Mc8 Mn6 Cna Mn2 Nd1 Cna Nd6 Cna Po6 Lm7 Po1 Cn6 Mn2 Mee Mn1 Cng Mn1d Mc4 Lo1 Mn1b Mc1 Mn1 Mc5 Mn1 Mc1 Mn5 Mc1 Lo2 Cn8 Nd3 Poa So7 Mna So9 Po9 Cn2 Mn1 Mc2 Lo1 Mcu Mn1 Mc4 Mn2 Mc2 Mn1 Lo3 Nd2 Loa Mn18 Mc1 Mn1 Mc2 Mn3 Mc1 Mn1 Mc3 Cn2 Po8 Lo4 Mc10 Mn8 Mc8 Mn2 Cn2 Po3 Nd5 Cna Lo3 Nd3 Loa Lmu Po6 Ll2 Cn9 Lu7 Cn17 Lu2 Po3 Cn8 Mn8 Po3 Mn1 Mcd Mn1 Lo7 Mn4 Lo1 Mn6 Lo1 Mc2 Mn1 Lo2 Cn1 Ll5 Lm18 Ll1r Lmd Ll1 Lmy Mn11 Lu1s Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu9 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu9 Ll8 Cn6 Lu2 Cn6 Ll2 Lu8 Ll8 Lu8 Ll8 Cn6 Lu2 Cn6 Ll2 Cn8 Lu1 Cn1 Lu1 Cn1 Lu1 Cn1 Lu1 Ll1 Lu8 Ll8 Cne Ll2 Lt8 Ll8 Lt8 Ll8 Lt8 Ll8 Cn5 Ll1 Lu2 Lt4 Sk1 Ll1 Sk1 Ll3 Cn3 Ll1 Lu2 Lt4 Sk1 Ll3 Cn4 Ll2 Lu2 Cn4 Sk1 Ll3 Lu8 Sk5 Cn3 Ll2 Cn3 Ll1 Lu2 Lt4 Sk1 Cn2 Zs1 Cfb Pd5 Po6 Pi2 Pf1 Ps1 Pi1 Pf2 Ps1 Pi1 Po1 Zl8 Zp1 Cf1 Zs5 Po1 Pi9 Pf1 Po1 Pc4 Po2 Sm3 Ps1 Pe1 Po1 Smb Po1 Pc1 Po1 Zsa Cf1 Cn5 Cf1 Noa Lm1 Cn1 No2 Sm6 Ps3 Pe1 Lm1 No1 Sma Ps3 Pe1 Cn1 Lm1 Cnd Sc3 Cnx Mnf Med Mn4 Me1 Mn3 Cnc Sof Lu2 So1 Lu4 So1 Ll2 Lu1 Ll3 Lu2 Ll3 So1 Lu1 So1 Sm2 Lu1 So5 Lu6 So1 Lu1 So1 Lu1 So1 Lu1 So4 Ll1 Lu1 Ll4 Lo1 Ll4 So1 Ll2 Lu2 Sm2 Lu5 Ll1 So4 Sm1 So1 Ll2 So1 No1 Nlg Luz Ll1 Nl1 No4 So1 Cn2 Sm4 So5 Sm5 So2 Sm4 So1 Sm2 So1 Sm2 So1 Sm7 So1 Smv So2 Sm2 So1 Sm1 So1 Smv So7g Ps8 Pe1 Ps1 Pe1 So1 Smk So2 Ps7 Pe1 So1 Sm29 So1 Smu Sop Sm14 So6 Cn1x Sop Cnb Nol So1o No26 Som Sm53 So1 Sm9 So1 Sm1i So8 Sm33 So1 Ps6w Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 No1 Sou Sm18 Ps5 Pe1 Sm1 Psv Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Sm1 Sog Sm74 Ps3n Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Sm1 Ps1r Pe1 Ps1 Pe1 Sm1 Psw Pe1 Sm1 So76 Sm1c Sol Sm2 So6 Cn13 So2 Cnw So1 Lu2x Ll1c Lu1c Ll1 Lu1 Ll3 Lu2 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll4 Lu1 Ll1 Lu2 Ll1 Lm6 Lu2 Ll3 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 So2 Lu6 Ll1 Lu1 Ll1 Mn1 Lu3 Ll1 Cn1 Po5 No4 Po1 Ll2 Cn12 Ll1 Cn1 Ll5 Cn1 Lo2 Cn1k Lm7 Po1 Cn1 Mne Lo1 Cnn Lo9 Cn7 Lo1 Cn7 Lo1 Cn7 Lo1 Cn7 Lo1 Cn7 Lo1 Cn7 Lo1 Cn7 Lo1 Cn7 Mn1 Pow Pi2 Pf1 Pi1 Pf1 Po1 Pi3 Pf1 Po1 Pi1 Pf1 Po1 Pd9 Po1 Pd2 Po1 Pi1 Pf1 Po1 Pi2 Pf1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Po1 Lm5 Po1 Pda Po2 Pd4 Po1 Ps1 Po1 Sod Po2 Ps3 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Pd1 Cn1 Soy Cnq So1 Cn2h Soc Cn5y Soq Cnc Zs4 Po1 So3 Lm1 Lo1 Nl1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 So1 Ps2 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Pd1 Ps1 Pe1 So2 Nl1 Mn9 Mc4 Pd2 Lm1 So5 Nl2 Lm3 Lo1 Po1 So1 Cn2 Lo1 Cn2e Mn2 Sk2 Lm2 Lo2 Pd1 Lo1 Po2i Lm1 Lo3 Cn1 Lo5 Cn17 Lo1 Cn2m So1 No2 So4 Loa Sow Cn10 Loc Sog Cnv No1 Soa Nou So8 No1 Sof Now Soa No13 Sof Lo8w So534 Lo1s Lmg7p Lo1 Cnvr So3 Cn1j Lo9 Lm14 Po6 Lo2 Lm7g Po1 Lo3 Ndg Loa Cn2 Luk Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lo1 Mn1 Me1 Po3 Mn1 Poa Lm1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lm1 Mn2 Lo2 Nl1y Mna Po2 Cn6 Sk8 Lmn Sk9 Lu2 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu3 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lm1 Ll1 Lu8 Ll1 Lu1 Ll1 Lu1 Ll2 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lm1 Sk1 Lu2 Ll1 Lu1 Ll1 Lo1 Lu1 Ll1 Lu1 Ll1 Lu3 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll5 Lu1 Ll5 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll1 Lu1 Ll4 Lu1 Ll1 Cn1 Lu5 Ll1 Cn1 Ll1 Cn1 Ll1 Lu1 Ll1 Lu1 Ll1 Cn1 Lmo Lu3 Ll1 Lo1 Lm1 Ll2 Lo1 Mn7 Lo1 Mn3 Lo1 Mn4 Lo1 Mcn Mn2 Mc2 So1 Mn4 Cn1 No3 So6 Sc2 So1 Cn1 Lo6 Po1g Cn4 Mc8 Lo2 Mc1e Mng Cn2 Po8 Nd2 Cna Mn6 Loi Po6 Lo3 Po1 Lo1 Mn2 Nd1 Loa Mns Po8 Lo2 Mnn Mcb Cn2 Pob Lo1 Cnt Mn3 Mc3 Lo1 Mn1b Mc1 Mn2 Mc4 Mn2 Mc2 Po3 Cnd Lm1 Nd1 Cna Po4 Lo2 Mn5 Lm1 Lo1 Nd9 Loa Cn5 Lo1 Mn15 Mc6 Mn2 Mc2 Mn2 Cn2 Lo9 Mn3 Lo1 Mn8 Mc1 Cn1 Nd2 Cna Po2 Lo4 Lmg Lo1 So6 Lo3 Mc1 Mn1 Mc1 Lo1 Mn1e Lo1 Mn1 Lo3 Mn2 Lo2 Mn5 Lo2 Mn1 Lo1 Cn1 Loo Lm2 Po1 Lo2 Mcb Mn1 Mc2 Po2 Lo2 Lm1 Mc2 Mn1 Cn1 Loa Cn6 Lo2 Cn6 Lo2 Cn6 Lo9 Cn7 Lo1 Cn7 Ll1 Sk17 Lm1 Ll4 Lm9 Sk1 Cn2 Ll4 Lo28 Mcz Mn2 Mc1 Mn2 Mc1 Po2 Mc1 Mn1 Cn1 Nd2 Cna Lo6 Cn8mc Loc Cnn Lo4 Cn1d Cs4 Co1kw Lo4xs Cna6 Lo2 Cn2y Ll12 Cn7 Llc Cn5 Lo5 Mn1 Lo1 Sma Lo1 Cnd Lo1 Cn5 Lo1 Cn1 Lo1 Cn2 Lo1 Cn2 Lo1 Sk30 Cnh Log Pea3 Ps1 So1 Log Cn1s Lo2 Cn1i So7 Cn1 Low Scc So1 Mn3 Pog Ps7 Pe1 Po1 Cn1 Mn6 Pog Pd1 Pc2 Ps2 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Po1 Ps2 Pe1 Po1 Pc4 Po3 Cn3 Po1 Pd4 Ps1 Pe1 Ps1 Pe1 Ps1 Pe1 Po1 Sm3 Pd1 Sm1 Cn3 Po1 Sc1 Po1 Cn2 Lo4 Cn5 Lo1 Cn3r Cf2 Cn1 Po1 Sc3 Po1 Ps3 Pe1 Po1 Sm1 Po1 Pd1 Po1 Nd2 Poa Sm2 Po3 Lu2 Psq Po1 Pe1 Sk1 Pc1 Sk1 Ll1 Psq Sm1 Pe1 Sm1 Ps1 Pe1 Po1 Ps1 Pe1 Po1 Lo2 Lma Lo1 Lm19 Lo2 Cnv Lo3 Cn6 Lo2 Cn6 Lo2 Cn6 Lo2 Cn3 Sc3 Sm2 Sk1 So1 Sc1 Cn2 So1 Sm1 So4 Cn2 Cfa So3 Cn2 Lo2 Cnc Lo1 Cnq Lo1 Cnj Lo1 Cn2 Lo1 Cnf Lo2 Cne Loy Cn3f Po5 Cn3 No4 Cn19 So3 Nl9 No1h So4 Noh So2 Cn3 So1 Cnd So3 Cn1 So1b Mn19 Cn1 Lo3m Cnt Lo3 Cn1d Mnf No1 Cnr Lo4 Now Cn4 Lo9 Nlk Lo1 Nl8 Cn1 Lo5 Mn12 Cn5 Lo5 Cnu Po1 Lo1 Cn10 Lo4 Po8 Nl1 Cn5 Lu16 Ll14 Lo14 Cn26 Nd2 Cna Lu6 Cn10 Ll4 Cn10 Lo4 Cn14 Lo8 Cn1g Pob Lu1 Cnb Lu1 Cnf Lu1 Cn7 Lu1 Cn2 Ll1 Cnb Ll1 Cnf Ll1 Cn7 Ll1 Cn2 Lo1v Cn8n Lo9 Cnm Loa Cn8 Lmo Cn6 Lm1 Cn16 Lm1 Cn9 Lo1x Cn6 Lo2 Cn1 Lo1 Cn18 Lo1 Cn2 Lo3 Cn1 Lo2 Cnn Po1 No1 Lo8 Son No2 Lo7 Cnv No8 Cn9 Lo1c Cnj Lo1 Cn2 No5 Lo5 Nom Cn6 Po3 Lo1 Cnq Po5 Cn1 Lo1s Cn1k No4 Lo2 No2 Cng No2 Lo1a Mn1 Cn3 Mn1 Cn2 Mn5 Lo4 Cn4 Lo1 Cn3 Lo1 Cnt Mn2 Cn3 Mn4 No1 Cn9 Po7 Cn9 Lo7 Not Po2 Lo1 Not Cn3 Low So8 Lo1 Mns Cn2 No4 Po5 Cn7 Lo9 Cn1i Po3 Lo7 Cnm No2 Lo8 Cnj No5 Lo8 Cni Po7 Cn4 Noc Cn7 Lo28 Cn21 Lu1j Cn1f Lld Cn1f No7 Lo6 Mn10 Cn4 Nd8 Cna No86 Cnv Lo1 Cn16 Mn1 Pd2 Cn1 Lo2 Cn2 Lo26 Not Loa Cn1 Lo8 Mnm Nob Po4 Cn5 Lom Mni Po4 Cn4 Lo12 Nol Cn7 Lok Cnn Mc9 Mn1 Mc1 Lo1 Mn1h Pof Cn7 No4 Ndk Mna Lo1 Mn2 Lo2 Cn1 Mn9 Mc3 Lo1 Mc19 Mn3 Mc4 Mn2 Po2 Cf2 Po1 Mn4 Cn1 Cfa Cn1 Lo2 Cnp Nd7 Cna Mn6 Lo3 Mn10 Mc5 Mn1 Cn8 Nd1 Poa Lo4 Mc1 Lo2 Cn1 Lo8 Mnz Po1 Lo2 Cn1 Mn9 Mc2 Lo1 Mc1c Mn3 Mc9 Lo2 Po4 Mn4 Po4 Mc1 Mn1 Nd1 Loa Po1 Lo1 Po1 Cn3 No1 Cnk Lob Cni Lo1 Mcp Mn3 Mc3 Mn2 Mc1 Mn1 Po2 Mn6 Cn1 Lo1t Cn7 Lo1 Cn1 Lo1 Cn4 Lo1 Cnf Lo1 Poa Cn1 Lo6 Mn1b Mc1 Mn3 Cn8 Nd5 Cna Mn6 Mc2 Cn2 Lo1 Cn8 Lo2 Cn2 Lo2 Cnm Lo1 Cn7 Lo1 Cn2 Lo1 Cn5 Mn1 Lo2 Mc1 Mn2 Mc1 Cn4 Mc2 Cn2 Mc2 Cn3 Lo2 Cn1 Mc6 Cn1 Lo5 Mc5 Cn2 Mn2 Cn7 Mn3 Cn5 Lo3v Mc1h Mn3 Mc8 Mn2 Mc3 Mn1 Lo1 Po4 Nd5 Poa Cn2 Po1 Mn1 Lo1 Cn3 Lou Mc1c Mn3 Mc6 Mn1 Mc1 Mn4 Mc2 Mn1 Lo2 Po2 Lo1 Cn1 Nd8 Cna Lo4m Mc1b Mn3 Cn4 Mc2 Mn4 Mc2 Mn1 Po2 Lon Mn4 Cn2 Loy Mc1c Mn3 Mc8 Mn2 Mc1 Mn1 Po2 Lo3 Cn1 Ndb Cna Po6 Cnd Loj Mn17 Mc1 Mn1 Mc1 Mn2 Mc6 Mn1 Lo1 Po1 Cn1 Nd6 Cna Lo1i Cnr Mn2 Mc3 Mn2 Mc4 Mn1 Cn5 Nd4 Noa Po2 So3 Lo1 Cn7 Lo55 Mc18 Mn3 Mc9 Mn1 Po2 Cn1 Lu2s Llw Ndw Noa Cn9 Loc Cn8 Lo2 Cn1 Lo2 Cn8 Lo1 Cn2 Lo1 Mco Cn6 Mc1 Cn2 Mn2 Mc2 Mn1 Lo1 Mc1 Lo1 Mc1 Mn1 Po1 Cn3 Nd9 Cna Lo1y Cn8 Lo2 Mc13 Mn3 Cn4 Mn2 Mc2 Mn4 Lo1 Po1 Lo1 Mc1 Cn1 Lor Mn1 Loa Mn14 Mc6 Lo1 Mn1 Po4 Mn8 Cn1 Lo8 Mn1 Mc6 Mn2 Lo3 Mn1a Mcd Mn1 Po2 Lo3 Po1 Cn5 Lod Cn21 Lo7b Cn9 Lo1 Mc11 Mn1 Cn7 Mn1 Mc6 Mn1 Lo1 Po1 Cn5 Nda Noa Cnj Po3 Lo2 Cnu Mn2 Cnm Mc1 Mn1 Mc7 Mn1 Mc2 Mn1 Cn2 Lo21 Cn7 Lo1 Cn2 Lo1 Mn12 Cn6 Mn3 Cn1 Mn1 Cn2 Mn1 Lo7 Mn1 Cn1 Nd8 Cna Lo6 Cn6 Lo1 Cn2 Lo1 Mcw Cn5 Mn1 Cn2 Mc1 Mn2 Mc1 Mn1 Lo1 Cn1 Nd7 Cna Lo8m Mnj Mc2 Po2 Cn2 Lo53 Cn1 Nof Sol Sc8 So4 Cnh Pod Lo1 Cnpm Nl2u Cn33 Po1 Cn5 Lob Cn5g Lo218 Po2p Cn2 Lod Cntr Cf1 Cn9 Lo347 Cng7 Lo6nt Cnft Lo7 Cnv Nd1 Cna Po4 Lo2 Cn27 Nd1 Cna Lo6 Cnu Mn2 Po5 Cn1 Loa Mn1c Po7 So5 Lm4 Po4 So1 Cn1 Nda Cna No1 Cn7 Lo1 Cnl Lo5 Cnj Luj4 Llw Now Pon Cn4 Lo2t Cn23 Mn4 Lo1 Mc1 Cn1j Mn7 Lm4 Cnd Lm1s Po2 Lm1 Mn1 Cn1 Mcb Cn2 Loe Cn4qg Lo8 Cnye Lo16 Cn9 Lm6w7 Cn4 Lm1 Cn7 Lm1 Cn2 Lo1 Cn83 Lo19 Cn3 Loh Cn4 Lo8 Cnb0 Lo1s4 Cn2z Lo5 Cnd Lo3 Cn9 Lo7 Cna So2 Mn1 Po2 Cf1 Cn4 Mn3mk Cn1a Mn2 Cnn So9 Cn38 So1o Cn6u Soa Cn13 So2 Mc1o Mn2 So3 Mc3 Cf6 Mn8 So8 Mn2 So7 Mnu So4 Cn1p Sol Mn1u So3 Cn1 No4a Cnk Soc Cn2f No9 Cnp Lu3r Llq Luq Llq Cn7 Ll1 Lui Llq Luq Cn1 Lu1 Cn2 Lu2 Cn1 Lu2 Cn2 Lu2 Cn4 Lu1 Ll8 Cn4 Ll1 Cn1 Ll1 Cn7 Ll1 Lub Llq Luq Cn2 Lu1 Cn4 Lu2 Cn8 Lu1 Cn7 Ll1 Luq Cn2 Lu1 Cn4 Lu1 Cn5 Lu1 Cn1 Lu3 Cn7 Ll1 Luq Llq Luq Llq Luq Llq Luq Llq Luq Llq Luq Llq Cns Lu2 Smp Ll1 Smp Ll1 Lu6 Smp Ll1 Smp Ll1 Lu6 Smp Ll1 Smp Ll1 Lu6 Smp Ll1 Smp Ll1 Lu6 Smp Ll1 Smp Ll1 Lu6 Ll1 Cn1 Nd2 So1e Mne8 So1j Mn4 So1e Mn8 So1 Mne So1 Po2 Cn5 Mnf Cn5 Mn1 Cnf Lluo Loa Ll1 Cnk Mn69 Cn7 Mn1 Cnh Mn2 Cn7 Mn1 Cn2 Mn1 Cn5 Lo5x Cn19 Mn3 Lm7 Cn7 Nd2 Cna Lo4 So1 Cn1 Lo8w Mnu Cn1 Loh Mn18 Nd4 Cna Sc5 Cn1 Loyo Cn7 Lo1 Cn4 Lo1 Cn2 Lo1 Cnf Lo1 Cn5h No2 Mn9 Cn7 Lu15 Lly Mny Lm7 Cn1 Nd4 Cna Po4 Cn2 Nolt So1n No1 Sc3 No1 Cn4 No24 So19 No1 Cnf Lo5e Cn4 Lo1 Cnr Lo1 Cn2 Lo1 Cn1 Lo2 Cn1 Lo1 Cna Lo1 Cn4 Lo1 Cn1 Lo1 Cn1 Lo6 Cn1 Lo4 Cn1 Lo1 Cn1 Lo1 Cn1 Lo1 Cn3 Lo1 Cn2 Lo1 Cn1 Lo2 Cn1 Lo1 Cn1 Lo1 Cn1 Lo1 Cn1 Lo1 Cn1 Lo1 Cn2 Lo1 Cn1 Lo2 Cn4 Lo1 Cn7 Lo1 Cn4 Lo1 Cn4 Lo1 Cn1 Lo1 Cna Lo1 Cnh Lo5 Cn3 Lo1 Cn5 Lo1 Cnh Sm1g Cn2 So7i Cn18 So4 Cn2s Soc Cnf So2 Cnf So1 Cnf So1 Cn11 Noa Sod Cn4h So1k Cnt Sod Cn18 So4 Cn9 So7 Cn2 Soe Cn6 So4a Sk6z So5 Cnk8 So5 Cng So3 Cnd So3 Cn38 Soc Cn2h So7 Cnc So4 Cn1 Sof Cnc So4 Cn1k So8 Cna So6 Cn14 So8 Cnu So2 Cn2 So26 Cn9g Soc Cne So2 Cn5 So3 Cn5 So3 Cn7 So9 Cnt So3 Cnb So5 Cn6 Soa Cna So6 Cn8 So8 Cn7 So9 Cn43 So1 Cn1j Nd11 Cna Losm Cnwyo Low Cn37d Lo7 Cn66 Lo2 Cn4g2 Loe Cn5rl Lo2e7 Cnf2 Lo15u Cn3t7 Cffcfq Cn1 Cfu Cn2o Mn3k Cn6o Co1e6o Cn1eke Co2 Cn1eke"

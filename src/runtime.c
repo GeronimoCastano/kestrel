@@ -1007,13 +1007,26 @@ static KError k_io_error(const char *context) {
     KString pieces[] = { prefix, K_TEXT(": "), detail };
     return k_runtime_error(3,k_string_join(3,pieces));
 }
-/* A String passed to a `const char *` parameter; a NUL inside it would cut the text (Q51). */
+/* A String passed to a `const char *` parameter. A NUL inside it would cut the text (Q51), so
+   each one becomes U+FFFD, the replacement character. */
 static char *k_c_text(KString text) {
-    if (text.length && memchr(text.data, 0, text.length)) k_fatal("A String passed to C contains a NUL character");
-    char *copy = malloc(text.length + 1);
+    size_t nuls = 0;
+    const char *at = text.length ? memchr(text.data, 0, text.length) : NULL;
+    if (at) for (size_t i = (size_t)(at - text.data); i < text.length; ++i) nuls += !text.data[i];
+    char *copy = malloc(text.length + 2 * nuls + 1);
     if (!copy) k_fatal("Out of memory");
-    if (text.length) memcpy(copy, text.data, text.length);
-    copy[text.length] = 0;
+    if (!nuls) {
+        if (text.length) memcpy(copy, text.data, text.length);
+        copy[text.length] = 0;
+        return copy;
+    }
+    char *out = copy;
+    for (size_t i = 0; i < text.length; ++i) {
+        if (text.data[i]) { *out++ = text.data[i]; continue; }
+        memcpy(out, "\xef\xbf\xbd", 3);
+        out += 3;
+    }
+    *out = 0;
     return copy;
 }
 static void k_pthread_check(int status) { if (status) k_fatal("Synchronization operation failed"); }
