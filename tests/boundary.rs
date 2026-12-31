@@ -22,6 +22,7 @@ fn arrays(dir: &Path) {
 double arr_sum(const double *values, int count);
 int64_t arr_total(const int64_t *items, size_t count);
 int arr_true(const _Bool *flags, int count);
+double arr_named(const char *name, const double *values, int count, double scale);
 "#,
     )
     .unwrap();
@@ -38,6 +39,9 @@ int64_t arr_total(const int64_t *items, size_t count) {
     int64_t total = 0;
     for (size_t i = 0; i < count; i++) total += items[i];
     return total;
+}
+double arr_named(const char *name, const double *values, int count, double scale) {
+    return name[0] == 'a' ? arr_sum(values, count) * scale : -1.0;
 }
 int arr_true(const _Bool *flags, int count) {
     int n = 0;
@@ -124,6 +128,26 @@ print(count([true, false, true].toArray()))
     )
     .unwrap();
     assert_eq!(run_ok(dir.path()), "8.0\n60\n2\n");
+}
+
+#[test]
+fn an_array_crosses_beside_text() {
+    let dir = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    arrays(dir.path());
+    fs::write(
+        dir.path().join("app.kes"),
+        r#"boundary
+import c "arrays.h"
+
+function named(name : String, values : Array[double]) : double with Effects = unsafe { arr_named(name, values, 2.0) }
+
+print(named("a", [1.5, 2.5].toArray()))
+print(named("b", [1.5].toArray()))
+print(named("a", [].toArray()))
+"#,
+    )
+    .unwrap();
+    assert_eq!(run_ok(dir.path()), "8.0\n-1.0\n0.0\n");
 }
 
 #[test]

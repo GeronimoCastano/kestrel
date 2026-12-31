@@ -578,12 +578,7 @@ impl Emitter<'_> {
     }
     /// Whether an atom is an Array, which a header's `const T *` and count take as two arguments.
     fn is_array_value(&self, atom: &Atom) -> bool {
-        match self.atom_type(atom) {
-            Ty::Record(id) | Ty::Ref(id) | Ty::Boxed(id) => {
-                matches!(self.program.layouts[id].kind, LayoutKind::Array(_))
-            }
-            _ => false,
-        }
+        array_element(self.program, self.atom_type(atom)).is_some()
     }
     fn atom(&self, atom: &Atom) -> String {
         match atom {
@@ -1616,9 +1611,6 @@ impl Emitter<'_> {
                     return Ok(format!("k_resource_{id}_{method}({})", args.join(", ")));
                 }
                 if let Some(function) = name.strip_prefix("c:") {
-                    if self.program.c_text_calls.contains_key(function) {
-                        return Ok(format!("k_c_{function}({})", args.join(", ")));
-                    }
                     // An Array argument is a header's `const T *` and its count: the items,
                     // then the length. Atoms are plain reads, so repeating one is safe.
                     let mut c_args = Vec::new();
@@ -1630,7 +1622,13 @@ impl Emitter<'_> {
                             c_args.push(arg.clone());
                         }
                     }
-                    return Ok(format!("{function}({})", c_args.join(", ")));
+                    // A wrapper that also copies text takes the same arguments as the C function.
+                    let wrapper = if self.program.c_text_calls.contains_key(function) {
+                        "k_c_"
+                    } else {
+                        ""
+                    };
+                    return Ok(format!("{wrapper}{function}({})", c_args.join(", ")));
                 }
                 if name == "testSelected" {
                     return Ok(format!("(k_test_index == {})", args[0]));
@@ -6937,6 +6935,17 @@ fn emit_arrays(program: &Program, output: &mut String) {
     }
 }
 
+/// The items of an Array, held or lent, and nothing for another type.
+fn array_element(program: &Program, ty: Ty) -> Option<Ty> {
+    let (Ty::Record(id) | Ty::Ref(id) | Ty::Boxed(id)) = ty else {
+        return None;
+    };
+    match program.layouts[id].kind {
+        LayoutKind::Array(element) => Some(element),
+        _ => None,
+    }
+}
+
 /// A C function that takes `const char *` receives NUL-terminated copies, freed after the call.
 fn emit_c_text_calls(program: &Program, output: &mut String) {
     for (function, call) in &program.c_text_calls {
@@ -6949,7 +6958,10 @@ fn emit_c_text_calls(program: &Program, output: &mut String) {
             .enumerate()
             .map(|(i, ty)| match call.callbacks.get(i).cloned().flatten() {
                 Some(spelling) => c_declaration(&spelling, &format!("a{i}")),
-                None => format!("{} a{i}", c_type(*ty)),
+                None => match array_element(program, *ty) {
+                    Some(element) => format!("const {} *a{i}, int64_t n{i}", c_type(element)),
+                    None => format!("{} a{i}", c_type(*ty)),
+                },
             })
             .collect::<Vec<_>>();
         let texts = (0..call.parameters.len())
@@ -6962,6 +6974,8 @@ fn emit_c_text_calls(program: &Program, output: &mut String) {
             .map(|(i, ty)| {
                 if *ty == Ty::String {
                     format!("t{i}")
+                } else if array_element(program, *ty).is_some() {
+                    format!("a{i}, n{i}")
                 } else {
                     format!("a{i}")
                 }

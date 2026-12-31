@@ -53,6 +53,7 @@ bumps the minor number.
 - A file finds the packages that its own `kestrel.project` names when the folder you open, or run `kestrel` from, is one
   that holds several packages. The editor showed `E_MODULE_NOT_FOUND` on those imports. `--root` still wins.
 - `kestrel doc` writes `f(a b : Int)` as the source does. It wrote `f(a b : Int, b : Int)`.
+- A C function may take text and an Array in one call. The generated C did not compile.
 
 ## 0.12.0 - 2026-12-28
 
