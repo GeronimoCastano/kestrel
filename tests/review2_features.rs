@@ -167,7 +167,7 @@ print("  one two  three ".words())
 print(12.gcd(18))
 print(4.lcm(6))
 print((-7).mod(3))
-print(17.isqrt())
+print(17.iSqrt())
 print(97.isPrime())
 print((-5).sign())
 print(255.popCount())
@@ -545,7 +545,7 @@ print(stats.mean(xs)?)
 print(stats.median(xs)?)
 print(stats.quantile(xs, 0.25)?)
 print(stats.mode(xs)?)
-print(f"{stats.stddev(xs)?:.4f}")
+print(f"{stats.stdDev(xs)?:.4f}")
 print(stats.histogram(xs, 4)?)
 print(encoding.base64Encode("Kestrel ✓"))
 print(encoding.base64Decode(encoding.base64Encode("Kestrel ✓"))?)
@@ -615,7 +615,7 @@ function main() : void or Error with Effects {
     print(match fs.readFile(dir + "/missing") { RuntimeError.Io(m) => m.startsWith("Cannot open file"), _ => false })
     io.write("no newline|")
     io.write("\n")
-    io.eprint("to stderr")
+    io.ePrint("to stderr")
     let start := time.monotonic()
     time.sleep(0.01)
     print(time.monotonic() - start >= 10000000)
@@ -710,7 +710,7 @@ fn a_tail_call_with_string_arguments_does_not_reuse_the_callers_frame() {
 #[test]
 fn a_program_may_replace_a_prelude_type_and_find_does_not_leak() {
     let output = stdout(
-        "class Counter {\n    public var n : Int\n    new() { this.n = 0 }\n    public mut function inc() : void { this.n += 1 }\n}\nlet c := Counter()\nc.inc()\nprint(c.n)\nlet s : Stack[Int] = Stack()\ns.push(3)\nprint(s.size())\nprint(\"a/b/c\".rfind(\"/\"))\n",
+        "class Counter {\n    public var n : Int\n    new() { this.n = 0 }\n    public mut function inc() : void { this.n += 1 }\n}\nlet c := Counter()\nc.inc()\nprint(c.n)\nlet s : Stack[Int] = Stack()\ns.push(3)\nprint(s.size())\nprint(\"a/b/c\".rFind(\"/\"))\n",
     );
     assert_eq!(output, "1\n1\n3\n");
 }
@@ -1108,7 +1108,7 @@ fn the_quick_paths_for_text_and_searches_change_no_result() {
         r##"
 import std.regex
 for (t in ["", "aBc-1Z[`{@", "Straße", "ΟΔΟΣ", "éA"]) {
-    print(f"{t.lower()}|{t.upper()}|{t.casefold()}|{t.slice(1, 3)}|{t.slice(-3, 100)}|{t.slice(2, 1)}")
+    print(f"{t.lower()}|{t.upper()}|{t.caseFold()}|{t.slice(1, 3)}|{t.slice(-3, 100)}|{t.slice(2, 1)}")
 }
 print([m.start for m in regex.compile("ab+")?.findAll("éab abb b ab")])
 print([m.text for m in regex.compile("(a)|b")?.findAll("cbxa")], [m.start for m in regex.compile("a*")?.findAll("ba")])

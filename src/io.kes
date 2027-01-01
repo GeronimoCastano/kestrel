@@ -7,7 +7,7 @@ import std.io.rt as rt
 public function write(text : String) : void with Effects = rt.write(text)
 
 /// Writes `text` and a newline to standard error.
-public function eprint(text : String) : void with Effects = rt.eprint(text)
+public function ePrint(text : String) : void with Effects = rt.ePrint(text)
 
 /// Shows what `write` has written so far.
 public function flush() : void with Effects = rt.flush()

@@ -708,7 +708,7 @@ class BlockReader {
                     if !this.links.contains(name) {
                         this.links = this.links.put(name, (address, title))
                     }
-                    rest = from(rest, after).lstrip()
+                    rest = from(rest, after).lStrip()
                 },
                 None => { break },
             }
@@ -720,7 +720,7 @@ class BlockReader {
 // Text whose parts are read later, when all links are known.
 function raw(text : String) : List[Inline] = [Inline.Text(text)]
 
-function joined(lines : Array[String]) : String = lines.toList().join("\n").rstrip()
+function joined(lines : Array[String]) : String = lines.toList().join("\n").rStrip()
 
 function coded(lines : List[String]) : String =
     if lines.isEmpty() then "" else lines.join("\n") + "\n"
@@ -729,7 +729,7 @@ function withoutHashes(text : String) : String {
     let words := text.trim()
     let mut end := words.byteLength()
     while end > 0 && byte(words, end - 1) == HASH { end -= 1 }
-    if end == 0 { "" } else if isBlank(byte(words, end - 1)) { words.byteSlice(0, end).rstrip() } else {
+    if end == 0 { "" } else if isBlank(byte(words, end - 1)) { words.byteSlice(0, end).rStrip() } else {
         words
     }
 }
@@ -777,7 +777,7 @@ function task(blocks : List[Block]) : (Option[Bool], List[Block]) {
                 byte(text, 2) != UNBRACKET ||
                 !(isBlank(byte(text, 3)) || byte(text, 3) == NEWLINE) ||
                 !(sign == SPACE || sign == 120 || sign == 88) { return (None, blocks) }
-            (Some(sign != SPACE), [Block.Paragraph(raw(from(text, 4).lstrip())), ..blocks[1:]])
+            (Some(sign != SPACE), [Block.Paragraph(raw(from(text, 4).lStrip())), ..blocks[1:]])
         },
         _ => (None, blocks),
     }

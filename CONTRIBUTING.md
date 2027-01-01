@@ -55,6 +55,10 @@ change to the compiler breaks a proof, fix the proof in both.
 | A function that belongs to no single type | the module in `src/*.kes` that covers its subject |
 | A tactic | `src/proof_tactic.rs`, with a case in `tests/` that must fail to check |
 
+Names of functions, methods, fields and parameters are in camelCase: `isAlpha`, `splitLines`, `rStrip`. That also holds for a
+name that comes from Python or C, such as `isalpha`. `tests/names.rs` checks it. A name that is one word without a capital
+goes on the list in `tests/fixtures/single_words.txt`.
+
 One operation has one name. To remove a published name, add what to write instead to
 `REMOVED_MODULES` in `src/modules.rs`, or to the `E_UNKNOWN_MEMBER` hints in
 `src/checker.rs`, and list it in the changelog.

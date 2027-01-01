@@ -32,11 +32,11 @@ let all := numpy.loadAll("FILE")?
 print(all.keys().length(), all.get("i8") == Some(numpy.load("FILE", "i8")?))
 for (name in ["f8", "f4", "f2"]) {
     let a := numpy.load("FILE", name)?
-    print(name, a.dtype, a.shape, a.toDoubles()[21:])
+    print(name, a.dType, a.shape, a.toDoubles()[21:])
 }
 for (name in ["i8", "i4", "u1", "b1", "big", "turned"]) {
     let a := numpy.load("FILE", name)?
-    print(name, a.dtype, a.shape, a.toInts()[:3])
+    print(name, a.dType, a.shape, a.toInts()[:3])
 }
 print(numpy.load("FILE", "texts")?.toTexts(), numpy.load("FILE", "bytes")?.toTexts())
 print(numpy.load("FILE", "b1")?.toBools()[:2], numpy.load("FILE", "one")?.toDoubles(), numpy.load("FILE", "none")?.shape)
@@ -78,7 +78,7 @@ print(a.toTensor().shape(), a.toInts() == (0..24).toList())
 let x := Variable.fromArray([1.5, 2.0, 3.0, 4.0].toArray(), (2, 2)).to("float32")
 numpy.save("x.npy", x)?
 let y := numpy.load("x.npy")?
-print(y.dtype, y.shape, y.toVariable().dtype(), y.toDoubles())
+print(y.dType, y.shape, y.toVariable().dType(), y.toDoubles())
 numpy.save("t.npy", Tensor([1.0, 2.0, 3.0], shape = (3, 1)))?
 print(numpy.load("t.npy")?.toTensor().shape())
 numpy.saveAll("many.npz", Map(

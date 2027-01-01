@@ -42,7 +42,7 @@ assert(builtins.methods().some(entry => entry.name === 'sorted' && entry.receive
 assert(builtins.methods().some(entry => entry.name === 'sort' && entry.receiver === 'Array[T]' && entry.parameters.length === 1));
 assert(builtins.methods().some(entry => entry.name === 'get' && entry.receiver === 'Map[K, V]' && entry.signature.endsWith(': V')));
 assert(builtins.methods().some(entry => entry.name === 'partition' && entry.signature.endsWith('(String, String, String)')));
-for (const name of ['isalpha', 'isspace', 'capitalize', 'center', 'zfill', 'strip', 'expandtabs', 'find', 'replace', 'splitlines', 'removeprefix']) {
+for (const name of ['isAlpha', 'isSpace', 'capitalize', 'center', 'zFill', 'strip', 'expandTabs', 'find', 'replace', 'splitLines', 'removePrefix']) {
   assert(builtins.methods().some(entry => entry.name === name && entry.receiver === 'String'), `missing String method: ${name}`);
 }
 
@@ -89,7 +89,7 @@ for (const name of ['Normal', 'Gamma', 'Binomial', 'Poisson', 'NegativeBinomial'
   assert(builtins.named(name).some(entry => entry.type), `missing distribution type ${name}`);
 }
 assert(builtins.named('create').some(entry => entry.static === 'Normal' && entry.signature.includes('sigma')));
-assert(!builtins.named('Normal').some(entry => entry.signature.includes('stddev')));
+assert(!builtins.named('Normal').some(entry => entry.signature.includes('stdDev')));
 assert(builtins.named('create').some(entry => entry.static === 'Binomial' && entry.signature.includes('trials : Int')));
 assert(builtins.methods().some(entry => entry.name === 'pmf' && entry.receiver === 'Binomial'));
 
@@ -102,7 +102,7 @@ assert(builtins.named('Series').some(entry => entry.named && entry.signature.inc
 for (const name of ['col', 'groupBy', 'sortValues', 'assign', 'merge', 'describe']) {
   assert(builtins.methods().some(entry => entry.receiver === 'DataFrame' && entry.name === name), `missing DataFrame.${name}`);
 }
-for (const name of ['mean', 'sum', 'str', 'rolling', 'describe', 'iloc']) {
+for (const name of ['mean', 'sum', 'str', 'rolling', 'describe', 'iLoc']) {
   assert(builtins.methods().some(entry => entry.receiver === 'Series' && entry.name === name), `missing Series.${name}`);
 }
 assert(builtins.methods().some(entry => entry.receiver === 'DataFrame' && entry.name === 'names' && entry.field));

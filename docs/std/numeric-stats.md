@@ -13,7 +13,7 @@ import numeric.stats
 let m := Tensor([1.0, 2.0, 3.0, 4.0], shape = (2, 2))
 print(stats.mean(m))       // 2.5
 print(stats.variance(m))   // 1.25
-print(stats.stddev(m))     // 1.118033988749895
+print(stats.stdDev(m))     // 1.118033988749895
 
 let xs := [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
 print(stats.mean(xs)?)     // 5.0
@@ -39,7 +39,7 @@ variance, dividing by $n-1$.
 |---|---|
 | `source : Tensor` | The values. |
 
-### `stddev(source : Tensor) : double`
+### `stdDev(source : Tensor) : double`
 
 The square root of `variance`.
 
@@ -109,7 +109,7 @@ an error.
 print(stats.variance([1.0, 2.0, 3.0])?)   // 1.0
 ```
 
-### `stddev(xs : List[double]) : double or Error`
+### `stdDev(xs : List[double]) : double or Error`
 
 The square root of `variance`, so it has the same units as the values.
 
@@ -185,7 +185,7 @@ bin.
 
 ## Notes
 
-- `mean`, `variance` and `stddev` flatten the tensor; shape does not matter.
+- `mean`, `variance` and `stdDev` flatten the tensor; shape does not matter.
 - `covariance` and `correlation` need rank 2.
 - Tensor statistics are population statistics. The List forms are sample
   statistics and add the quantiles and `mode`.

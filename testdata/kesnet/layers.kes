@@ -76,8 +76,8 @@ function check(
                     else gap(entry.values, f"{name}.after.{entry.name}", v => v),
             )
     }
-    if y.dtype() != "float32" || y.device() != device || !(worst < 0.00005) {
-        print(f"{name} on {device}: {y.dtype()}, {y.device()}, {worst:.2e}")
+    if y.dType() != "float32" || y.device() != device || !(worst < 0.00005) {
+        print(f"{name} on {device}: {y.dType()}, {y.device()}, {worst:.2e}")
     }
 }
 

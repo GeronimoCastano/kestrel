@@ -876,9 +876,9 @@ const GROUP_ROWS : Int = 131072
 const MARK : String = "PAR1"
 
 function storedType(column : Column) : Int =
-    if column.dtype() == "int64" then INT64
-    else if column.dtype() == "float64" then DOUBLE
-    else if column.dtype() == "bool" then BOOLEAN else BYTES
+    if column.dType() == "int64" then INT64
+    else if column.dType() == "float64" then DOUBLE
+    else if column.dType() == "bool" then BOOLEAN else BYTES
 
 /// The marks for the values that are there, eight in a byte, with their length in front.
 function levelBytes(missing : List[Bool]) : Bytes {
@@ -933,7 +933,7 @@ function valueBytes(column : Column, start : Int, stop : Int, missing : List[Boo
 function pandasNote(names : List[String], columns : List[Column], indexName : String) : String {
     let field := names[names.length() - 1]
     let described := (at : Int) => {
-        let kind := columns[at].dtype()
+        let kind := columns[at].dType()
         let inPandas :=
             if kind == "int64" || kind == "float64" || kind == "bool" then kind else "unicode"
         let inNumpy := if inPandas == "unicode" then "object" else kind
@@ -973,7 +973,7 @@ public function writeParquet(frame : DataFrame, path : String) : void or Error w
     let mut names := frame.names
     let mut columns := [frame.at(name).data for name in names]
     let counts :=
-        frame.index.dtype() == "int64" &&
+        frame.index.dType() == "int64" &&
             frame.indexName == "" && (0..rows).all(row => frame.index.ints[row] == row)
     if !counts {
         names = names + [if frame.indexName == "" then "__index_level_0__" else frame.indexName]

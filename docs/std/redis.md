@@ -161,7 +161,7 @@ function listen(room : Mutex[List[Live]], store : Redis) : void or Error with Ef
 function relay(room : Mutex[List[Live]], store : Redis) : void with Effects {
     while !isCancelled() {
         match listen(room, store) {
-            Error(e) => if !isCancelled() { io.eprint(f"chat: {e}") },
+            Error(e) => if !isCancelled() { io.ePrint(f"chat: {e}") },
             _ => {},
         }
         time.sleep(0.5)

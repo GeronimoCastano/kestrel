@@ -56,44 +56,44 @@ signed.i8(127)
 print(signed.toBytes().toHex())
 
 let mut shorts := binary.BinaryWriter()
-shorts.u16le(4660)
-shorts.u16be(4660)
+shorts.u16Le(4660)
+shorts.u16Be(4660)
 print(shorts.toBytes().toHex())
 
 let mut signedShorts := binary.BinaryWriter()
-signedShorts.i16le(-2)
-signedShorts.i16be(-2)
+signedShorts.i16Le(-2)
+signedShorts.i16Be(-2)
 print(signedShorts.toBytes().toHex())
 
 let mut words := binary.BinaryWriter()
-words.u32le(305419896)
-words.u32be(305419896)
+words.u32Le(305419896)
+words.u32Be(305419896)
 print(words.toBytes().toHex())
 
 let mut signedWords := binary.BinaryWriter()
-signedWords.i32le(-2)
-signedWords.i32be(-2)
+signedWords.i32Le(-2)
+signedWords.i32Be(-2)
 print(signedWords.toBytes().toHex())
 
 let mut longs := binary.BinaryWriter()
-longs.u64le(81985529216486895)
-longs.u64be(81985529216486895)
+longs.u64Le(81985529216486895)
+longs.u64Be(81985529216486895)
 print(longs.toBytes().toHex())
 
 let mut signedLongs := binary.BinaryWriter()
-signedLongs.i64le(-2)
-signedLongs.i64be(-2)
+signedLongs.i64Le(-2)
+signedLongs.i64Be(-2)
 print(signedLongs.toBytes().toHex())
 
 let mut floats := binary.BinaryWriter()
-floats.f32le(1.5)
-floats.f32be(1.5)
-floats.f64le(1.5)
-floats.f64be(1.5)
-floats.f32le(-2.5)
-floats.f64le(0.1)
-floats.f64le(4.9406564584124654e-324)
-floats.f32le(9.9999999999999998e-46)
+floats.f32Le(1.5)
+floats.f32Be(1.5)
+floats.f64Le(1.5)
+floats.f64Be(1.5)
+floats.f32Le(-2.5)
+floats.f64Le(0.1)
+floats.f64Le(4.9406564584124654e-324)
+floats.f32Le(9.9999999999999998e-46)
 print(floats.toBytes().toHex())
 "####,
     );
@@ -120,22 +120,22 @@ fn every_read_round_trips_with_its_write() {
 let mut writer := binary.BinaryWriter()
 writer.u8(200)
 writer.i8(-5)
-writer.u16le(40000)
-writer.u16be(40001)
-writer.u32le(3000000000)
-writer.u32be(3000000001)
-writer.u64le(1234567890123456789)
-writer.u64be(1234567890123456790)
-writer.i16le(-12345)
-writer.i16be(-12346)
-writer.i32le(-2000000000)
-writer.i32be(-2000000001)
-writer.i64le(-4000000000000000000)
-writer.i64be(-4000000000000000001)
-writer.f32le(1.5)
-writer.f32be(-2.5)
-writer.f64le(0.5)
-writer.f64be(-0.5)
+writer.u16Le(40000)
+writer.u16Be(40001)
+writer.u32Le(3000000000)
+writer.u32Be(3000000001)
+writer.u64Le(1234567890123456789)
+writer.u64Be(1234567890123456790)
+writer.i16Le(-12345)
+writer.i16Be(-12346)
+writer.i32Le(-2000000000)
+writer.i32Be(-2000000001)
+writer.i64Le(-4000000000000000000)
+writer.i64Be(-4000000000000000001)
+writer.f32Le(1.5)
+writer.f32Be(-2.5)
+writer.f64Le(0.5)
+writer.f64Be(-0.5)
 writer.varint(16384)
 writer.zigzag(-300)
 writer.text("Kestrel ✓")
@@ -146,22 +146,22 @@ print(record.length())
 let mut reader := binary.BinaryReader(record)
 print(reader.u8()?)
 print(reader.i8()?)
-print(reader.u16le()?)
-print(reader.u16be()?)
-print(reader.u32le()?)
-print(reader.u32be()?)
-print(reader.u64le()?)
-print(reader.u64be()?)
-print(reader.i16le()?)
-print(reader.i16be()?)
-print(reader.i32le()?)
-print(reader.i32be()?)
-print(reader.i64le()?)
-print(reader.i64be()?)
-print(reader.f32le()?)
-print(reader.f32be()?)
-print(reader.f64le()?)
-print(reader.f64be()?)
+print(reader.u16Le()?)
+print(reader.u16Be()?)
+print(reader.u32Le()?)
+print(reader.u32Be()?)
+print(reader.u64Le()?)
+print(reader.u64Be()?)
+print(reader.i16Le()?)
+print(reader.i16Be()?)
+print(reader.i32Le()?)
+print(reader.i32Be()?)
+print(reader.i64Le()?)
+print(reader.i64Be()?)
+print(reader.f32Le()?)
+print(reader.f32Be()?)
+print(reader.f64Le()?)
+print(reader.f64Be()?)
 print(reader.varint()?)
 print(reader.zigzag()?)
 print(reader.text(11)?)
@@ -254,7 +254,7 @@ reader.seek(3)?
 let last := reader.u8()?
 print(last)
 reader.seek(0)?
-let pair := reader.u16le()?
+let pair := reader.u16Le()?
 print(pair)
 print(reader.position())
 print(reader.remaining())
@@ -282,7 +282,7 @@ let mut reader := binary.BinaryReader(Bytes([1, 2, 3])?)
 let first := reader.u8()?
 print(first)
 print(reader.remaining())
-match reader.u32le() {
+match reader.u32Le() {
     value => print(value),
     _ => print("short"),
 }
@@ -297,7 +297,7 @@ fn a_reading_past_the_end_names_the_short_case() {
     let found = failure(
         r####"import std.binary
 let mut reader := binary.BinaryReader(Bytes([1])?)
-let value := reader.u32le()?
+let value := reader.u32Le()?
 "####,
     );
     assert!(
@@ -346,7 +346,7 @@ function kind(e : Error) : String = match e {
     _ => "another",
 }
 let mut reader := binary.BinaryReader(Bytes([128])?)
-match reader.u32le() { Error(e) => print(kind(e)), _ => print("read") }
+match reader.u32Le() { Error(e) => print(kind(e)), _ => print("read") }
 match reader.varint() { Error(e) => print(kind(e)), _ => print("read") }
 match reader.seek(3) { Error(e) => print(kind(e)), _ => print("moved") }
 let mut long := binary.BinaryReader(Bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 255])?)
@@ -369,7 +369,7 @@ fn a_write_that_does_not_fit_stops_the_program() {
             "value >= 0 && value < 256",
         ),
         (
-            "import std.binary\nlet mut writer := binary.BinaryWriter()\nlet n := -1\nwriter.u16be(n)\n",
+            "import std.binary\nlet mut writer := binary.BinaryWriter()\nlet n := -1\nwriter.u16Be(n)\n",
             "value >= 0 && value < 65536",
         ),
         (
@@ -387,7 +387,7 @@ fn a_write_that_does_not_fit_stops_the_program() {
     }
 
     let found = failure(
-        "import std.binary\nlet mut writer := binary.BinaryWriter()\nlet x : double = 1.0e300\nwriter.f32le(x)\n",
+        "import std.binary\nlet mut writer := binary.BinaryWriter()\nlet x : double = 1.0e300\nwriter.f32Le(x)\n",
     );
     assert!(found.contains("Postcondition failed"), "{found}");
     assert!(found.contains("3.4028234663852886e38"), "{found}");
@@ -399,38 +399,38 @@ fn floats_round_trip_their_special_values() {
         r####"import std.binary
 
 let mut writer := binary.BinaryWriter()
-writer.f64le(1.0 / 0.0)
-writer.f64le(-1.0 / 0.0)
-writer.f64le(0.0 / 0.0)
-writer.f32be(1.0 / 0.0)
-writer.f32be(-1.0 / 0.0)
-writer.f32be(0.0 / 0.0)
+writer.f64Le(1.0 / 0.0)
+writer.f64Le(-1.0 / 0.0)
+writer.f64Le(0.0 / 0.0)
+writer.f32Be(1.0 / 0.0)
+writer.f32Be(-1.0 / 0.0)
+writer.f32Be(0.0 / 0.0)
 print(writer.toBytes().toHex())
 
 let mut reader := binary.BinaryReader(writer.toBytes())
-let positive := reader.f64le()?
+let positive := reader.f64Le()?
 print(positive)
-let negative := reader.f64le()?
+let negative := reader.f64Le()?
 print(negative)
-let notANumber := reader.f64le()?
+let notANumber := reader.f64Le()?
 print(notANumber.isNaN())
-print(reader.f32be()?)
-print(reader.f32be()?)
-let floatNaN := reader.f32be()?
+print(reader.f32Be()?)
+print(reader.f32Be()?)
+let floatNaN := reader.f32Be()?
 print(floatNaN.isNaN())
 
 // A payload does not survive the trip through a double, so writing a NaN
 // produces the canonical quiet NaN.
 let mut payload := binary.BinaryReader(Bytes([1, 0, 0, 0, 0, 0, 248, 127])?)
-let value := payload.f64le()?
+let value := payload.f64Le()?
 print(value.isNaN())
 let mut again := binary.BinaryWriter()
-again.f64le(value)
+again.f64Le(value)
 print(again.toBytes().toHex())
 
 // The 64-bit pattern is read as two's complement, so the top bit makes it negative.
 let mut full := binary.BinaryReader(Bytes([255, 255, 255, 255, 255, 255, 255, 255])?)
-print(full.u64le()?)
+print(full.u64Le()?)
 "####,
     );
     assert_eq!(

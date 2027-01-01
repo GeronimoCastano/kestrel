@@ -59,7 +59,7 @@ assert(kesnet.names.includes('mseLoss') && kesnet.names.includes('accuracy'), 'f
 
 // The native Variable table is large enough to cover the documented surface.
 const variableMethods = new Set(variable.entries.filter(entry => entry.receiver === 'Variable').map(entry => entry.name));
-for (const name of ['relu', 'matmul', 'softmax', 'crossEntropy', 'conv2d', 'batchNorm', 'backward', 'gradVariable', 'reshape', 'cat', 'slice']) {
+for (const name of ['relu', 'matMul', 'softmax', 'crossEntropy', 'conv2d', 'batchNorm', 'backward', 'gradVariable', 'reshape', 'cat', 'slice']) {
   assert(variableMethods.has(name), `Variable.${name} is in the editor table`);
 }
 const variableStatics = new Set(variable.entries.filter(entry => entry.static === 'Variable').map(entry => entry.name));

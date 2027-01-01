@@ -1,5 +1,5 @@
 //! Bracket indexing on std.kesdas: `frame["name"]` reads a column and `series[0]`
-//! reads a row by position, the way iloc does. A missing column or a position
+//! reads a row by position, the way iLoc does. A missing column or a position
 //! outside the series stops the program, while col() still returns the Error.
 use kestrel::{core, modules::check_path, native};
 use std::{
@@ -48,12 +48,12 @@ let frame := DataFrame([
 print(frame["units"].sum())
 let series := Series([10, 20, 30], name = "v").withIndex([5, 6, 7])
 print(series[0])
-print(series.iloc(0))
+print(series.iLoc(0))
 print(series[-1])
 print(series.at(1))
 print(series.loc(6))
 print(series.slice(1, 3))
-print(series.iloc([0, 2]))
+print(series.iLoc([0, 2]))
 "#,
     );
     assert_eq!(

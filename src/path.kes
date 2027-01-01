@@ -6,14 +6,14 @@ import std.fs.rt as rt
 // The last part of a path: `fileName("a/b.txt")` is "b.txt".
 public function fileName(path : String) : String {
     let trimmed := trimEnd(path)
-    let at := trimmed.rfind("/")
+    let at := trimmed.rFind("/")
     return if at < 0 then trimmed else trimmed.slice(at + 1, trimmed.length())
 }
 
 // Everything before the last part: `parent("a/b.txt")` is "a", and `parent("b.txt")` is "".
 public function parent(path : String) : String {
     let trimmed := trimEnd(path)
-    let at := trimmed.rfind("/")
+    let at := trimmed.rFind("/")
     if at < 0 {
         return ""
     }
@@ -23,14 +23,14 @@ public function parent(path : String) : String {
 // The part after the last dot of the file name, without the dot: "txt", or "" when there is none.
 public function extension(path : String) : String {
     let name := fileName(path)
-    let at := name.rfind(".")
+    let at := name.rFind(".")
     return if at <= 0 then "" else name.slice(at + 1, name.length())
 }
 
 // The file name without its extension: `stem("a/b.tar.gz")` is "b.tar".
 public function stem(path : String) : String {
     let name := fileName(path)
-    let at := name.rfind(".")
+    let at := name.rFind(".")
     return if at <= 0 then name else name.slice(0, at)
 }
 

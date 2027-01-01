@@ -50,8 +50,8 @@ class AnalysisTest(unittest.TestCase):
             "s.str().upper()": "Series",
             "s.rolling(2).sum()": "Series",
             "s * 2.0": "Series",
-            "s.iloc(0)": "Scalar",
-            "s.iloc([0, 1])": "Series",
+            "s.iLoc(0)": "Scalar",
+            "s.iLoc([0, 1])": "Series",
             "scalar.asDouble()": "double",
             "df.names": "List[String]",
             "df.names.toList()": "List[String]",
@@ -188,7 +188,7 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(env["gradient"], "Option[DynTensor[double]]")
         self.assertEqual(env["data"], "DynTensor[double]")
         members = {entry["name"] for entry in self.analyzer.member_candidates("x", env)}
-        for name in ("relu", "matmul", "softmax", "backward", "shape", "conv2d"):
+        for name in ("relu", "matMul", "softmax", "backward", "shape", "conv2d"):
             self.assertIn(name, members)
         layer_members = {entry["name"] for entry in self.analyzer.member_candidates("layer", env)}
         for name in ("forward", "weight", "parameters", "zeroGrad"):

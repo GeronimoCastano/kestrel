@@ -38,7 +38,7 @@ fn the_module_exposes_the_documented_surface() {
     good(
         r####"import str.text
 
-let model : TfIdf = text.tfidf(["a b", "b c"])
+let model : TfIdf = text.tfIdf(["a b", "b c"])
 let vocabulary : List[String] = model.vocabulary()
 let frequency : double = model.idf("a")
 let weights : Map[String, double] = model.vector("a b")
@@ -55,7 +55,7 @@ let phrases : List[String] = text.wordNgrams(words, 2)
     good(
         r####"import std.str.text
 
-let model : TfIdf = text.tfidf(["a"])
+let model : TfIdf = text.tfIdf(["a"])
 let grams : List[String] = "abc".charNgrams(2)?
 "####,
     );
@@ -168,7 +168,7 @@ import std.math
 
 function close(left : double, right : double) : Bool = (left - right).abs() < 1e-12
 
-let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
+let model := text.tfIdf(["the cat sat", "the dog sat", "a cat"])
 print(model.vocabulary())
 print(close(model.idf("the"), math.log(4.0 / 3.0) + 1.0))
 print(close(model.idf("cat"), math.log(4.0 / 3.0) + 1.0))
@@ -191,7 +191,7 @@ fn tfidf_vectors_are_l2_normalised() {
 
 function close(left : double, right : double) : Bool = (left - right).abs() < 1e-12
 
-let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
+let model := text.tfIdf(["the cat sat", "the dog sat", "a cat"])
 let vector := model.vector("the cat sat")
 print(close(vector.get("the").unwrapOr(0.0), 1.0 / 3.0.sqrt()))
 print(close(vector.get("cat").unwrapOr(0.0), 1.0 / 3.0.sqrt()))
@@ -217,7 +217,7 @@ fn tfidf_similarity_is_cosine_and_search_ranks_with_index_ties() {
 
 function close(left : double, right : double) : Bool = (left - right).abs() < 1e-12
 
-let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
+let model := text.tfIdf(["the cat sat", "the dog sat", "a cat"])
 print(model.similarity("the cat sat", "the cat sat") == 1.0)
 print(close(model.similarity("the cat", "the cat sat"), 2.0 / 6.0.sqrt()))
 print(model.similarity("missing", "the cat") == 0.0)
@@ -231,7 +231,7 @@ print(model.search("cat", 0).length())
 print(model.search("cat", -1).length())
 print(model.search("missing", 3).length())
 
-let tied := text.tfidf(["a b", "a c", "a b"])
+let tied := text.tfIdf(["a b", "a c", "a b"])
 let ranked := tied.search("a b", 10)
 print(ranked.map(pair => pair[0]).toList())
 let rankedScores := ranked.map(pair => pair[1]).toList()
@@ -252,14 +252,14 @@ fn empty_corpora_have_defined_answers() {
         r####"import str.text
 
 let noDocuments : List[String] = []
-let empty := text.tfidf(noDocuments)
+let empty := text.tfIdf(noDocuments)
 print(empty.vocabulary())
 print(empty.idf("anything") == 0.0)
 print(empty.vector("anything").keys().length() == 0)
 print(empty.similarity("a", "b") == 0.0)
 print(empty.search("a", 3).length())
 
-let blank := text.tfidf(["   ", ""])
+let blank := text.tfIdf(["   ", ""])
 print(blank.vocabulary())
 print(blank.search("", 2).length())
 print(blank.similarity("", "") == 0.0)

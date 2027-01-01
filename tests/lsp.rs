@@ -3414,7 +3414,7 @@ fn members_of_a_variable_and_of_a_parent_class_complete() {
     for (id, line, wanted) in [
         (2, 4, &["flip", "upsample2d", "backward"][..]),
         (3, 5, &["weight", "parameters", "namedState", "to"]),
-        (4, 6, &["zeros", "hasDevice", "setDefaultDtype"]),
+        (4, 6, &["zeros", "hasDevice", "setDefaultDType"]),
         (5, 7, &["load", "loadAll", "NumpyArray"]),
     ] {
         let end = text.lines().nth(line).unwrap().len();

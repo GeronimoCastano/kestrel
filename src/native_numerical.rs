@@ -124,7 +124,7 @@ impl Emitter<'_> {
             let code = match name {
                 "mean" => 0,
                 "variance" => 1,
-                "stddev" => 2,
+                "stdDev" => 2,
                 "covariance" => 3,
                 "correlation" => 4,
                 _ => return Err("Unknown statistic".into()),
@@ -513,8 +513,8 @@ impl Emitter<'_> {
                 ok("total_ / (double)count_"),
                 fail("mean of an empty List")
             )),
-            "variance" | "stddev" => {
-                let deviation = if name == "stddev" {
+            "variance" | "stdDev" => {
+                let deviation = if name == "stdDev" {
                     "sqrt(squares_ / (double)(count_ - 1))"
                 } else {
                     "squares_ / (double)(count_ - 1)"

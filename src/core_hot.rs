@@ -358,7 +358,7 @@ impl Builder<'_, '_> {
         let location = self.location(node);
         self.code.push(Statement::Evaluate(
             Rhs::Builtin(
-                "system.io.rt.eprint".into(),
+                "system.io.rt.ePrint".into(),
                 Ty::String,
                 vec![Atom::Text(text)],
             ),

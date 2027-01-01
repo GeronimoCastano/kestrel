@@ -77,7 +77,7 @@ import std.kesdas.{DataFrame}
 let text := "name,age,score\nAna,30,1.5\n\"Lee, Jo\",25,\nBo,,3.25\n"
 let frame := DataFrame.parseCsv(text)
 print(frame)
-print(frame.dtypes())
+print(frame.dTypes())
 print(frame.toCsv())
 "#,
         );
@@ -192,7 +192,7 @@ fn autocorrelation_matches_the_lagged_correlation_to_float_precision() {
             r#"
 import std.kesdas.{Series}
 let s := Series([3, 1, 2, 5, 4])
-print(s.autocorr().asDouble())
+print(s.autoCorr().asDouble())
 "#,
         );
         let value: f64 = got.trim().parse().unwrap();
@@ -243,8 +243,8 @@ fn nlargest_and_nsmallest_use_the_native_top_kernel() {
 import std.kesdas as kd
 function main() : void or Error with Effects {
     let df := kd.DataFrame([kd.Series([5, 1, 3, 2, 4, 3], name = "v")])
-    print(df.nlargest(3, "v")?.col("v")?.toInts())
-    print(df.nsmallest(2, "v")?.col("v")?.toInts())
+    print(df.nLargest(3, "v")?.col("v")?.toInts())
+    print(df.nSmallest(2, "v")?.col("v")?.toInts())
 }
 main()?
 "#,
@@ -287,8 +287,8 @@ function main() : void or Error with Effects {
         kd.Series([0, 1, 2, 3, 4, 5, 6, 7, 8], name = "id"),
         kd.Series([4, 4, 5, 3, 5, 4, 5, 3, 4], name = "v"),
     ])
-    print(df.nlargest(4, "v")?.col("id")?.toInts())
-    print(df.nsmallest(4, "v")?.col("id")?.toInts())
+    print(df.nLargest(4, "v")?.col("id")?.toInts())
+    print(df.nSmallest(4, "v")?.col("id")?.toInts())
 }
 main()?
 "#,
@@ -442,7 +442,7 @@ let gaps := DataFrame.parseCsv("a,b\n1.5,1\n2.5,1\n,1\n-0.5,1\n4.25,1\n")["a"]
 print(gaps.ewm(0.4, adjust = false).mean().toFloats())
 print(gaps.interpolate().toFloats())
 let t := DataFrame.parseCsv("a\n-5\nx\n")["a"]
-print(t.str().zfill(4).toStrings())
+print(t.str().zFill(4).toStrings())
 "#,
     );
     // pandas gives these numbers. For the infinity it gives NaN, and a missing row carries the last mean.
@@ -460,7 +460,7 @@ fn text_columns_follow_the_string_methods() {
         r#"
 import std.kesdas.{DataFrame}
 let t := DataFrame.parseCsv("t,u\nbanana,1\nAb,1\n,1\n")["t"].str()
-print(t.swapcase().toStrings())
+print(t.swapCase().toStrings())
 print(t.slice(-3, -1).toStrings(), t.slice(2, 1).toStrings())
 print(t.sliceReplace(-2, -1, "_").toStrings())
 print(t.center(5).toStrings())

@@ -7,12 +7,12 @@ multi-byte methods name their byte order.
 import std.binary
 
 let mut writer := binary.BinaryWriter()
-writer.u16le(7)
+writer.u16Le(7)
 writer.text("Kes")
 let record := writer.toBytes()
 
 let mut reader := binary.BinaryReader(record)
-print(reader.u16le()?)    // 7
+print(reader.u16Le()?)    // 7
 print(reader.text(3)?)    // Kes
 ```
 
@@ -52,12 +52,12 @@ Moves the position. Any index from `0` to the length is allowed, so
 | Method | Width | Meaning |
 |---|---|---|
 | `u8()`, `i8()` | 1 byte | Unsigned or signed byte. |
-| `u16le()`, `u16be()` | 2 bytes | Unsigned 16-bit. |
-| `i16le()`, `i16be()` | 2 bytes | Signed 16-bit, two's complement. |
-| `u32le()`, `u32be()` | 4 bytes | Unsigned 32-bit. |
-| `i32le()`, `i32be()` | 4 bytes | Signed 32-bit. |
-| `u64le()`, `u64be()` | 8 bytes | Unsigned 64-bit. |
-| `i64le()`, `i64be()` | 8 bytes | Signed 64-bit. |
+| `u16Le()`, `u16Be()` | 2 bytes | Unsigned 16-bit. |
+| `i16Le()`, `i16Be()` | 2 bytes | Signed 16-bit, two's complement. |
+| `u32Le()`, `u32Be()` | 4 bytes | Unsigned 32-bit. |
+| `i32Le()`, `i32Be()` | 4 bytes | Signed 32-bit. |
+| `u64Le()`, `u64Be()` | 8 bytes | Unsigned 64-bit. |
+| `i64Le()`, `i64Be()` | 8 bytes | Signed 64-bit. |
 
 Every read returns `Int or Error`. `Int` holds 64 bits, and `u64` keeps all of
 them: a value at or above $2^{63}$ reads as a negative number. `i64` reads the
@@ -67,8 +67,8 @@ same bits as signed.
 
 | Method | Width | Meaning |
 |---|---|---|
-| `f32le()`, `f32be()` | 4 bytes | IEEE-754 binary32, widened to `double`. |
-| `f64le()`, `f64be()` | 8 bytes | IEEE-754 binary64, as `double`. |
+| `f32Le()`, `f32Be()` | 4 bytes | IEEE-754 binary32, widened to `double`. |
+| `f64Le()`, `f64Be()` | 8 bytes | IEEE-754 binary64, as `double`. |
 
 Every read returns `double or Error`. Subnormals, infinities and NaN all
 decode, and every value these methods write comes back unchanged.
@@ -130,12 +130,12 @@ A writer with an empty buffer.
 | Method | Width | Meaning |
 |---|---|---|
 | `u8(value)`, `i8(value)` | 1 byte | Byte. |
-| `u16le(value)`, `u16be(value)` | 2 bytes | 16-bit. |
-| `i16le(value)`, `i16be(value)` | 2 bytes | Signed 16-bit. |
-| `u32le(value)`, `u32be(value)` | 4 bytes | 32-bit. |
-| `i32le(value)`, `i32be(value)` | 4 bytes | Signed 32-bit. |
-| `u64le(value)`, `u64be(value)` | 8 bytes | 64-bit. |
-| `i64le(value)`, `i64be(value)` | 8 bytes | Signed 64-bit. |
+| `u16Le(value)`, `u16Be(value)` | 2 bytes | 16-bit. |
+| `i16Le(value)`, `i16Be(value)` | 2 bytes | Signed 16-bit. |
+| `u32Le(value)`, `u32Be(value)` | 4 bytes | 32-bit. |
+| `i32Le(value)`, `i32Be(value)` | 4 bytes | Signed 32-bit. |
+| `u64Le(value)`, `u64Be(value)` | 8 bytes | 64-bit. |
+| `i64Le(value)`, `i64Be(value)` | 8 bytes | Signed 64-bit. |
 
 Every write returns `void`. A write stops the program with a postcondition failure
 when the value does not fit the width, or when a negative value reaches an
@@ -145,7 +145,7 @@ holds.
 ```kestrel
 let mut writer := binary.BinaryWriter()
 writer.u8(255)
-writer.i16be(-2)
+writer.i16Be(-2)
 print(writer.toBytes().toHex())    // fffffe
 ```
 
@@ -153,8 +153,8 @@ print(writer.toBytes().toHex())    // fffffe
 
 | Method | Width | Meaning |
 |---|---|---|
-| `f32le(value)`, `f32be(value)` | 4 bytes | IEEE-754 binary32. |
-| `f64le(value)`, `f64be(value)` | 8 bytes | IEEE-754 binary64. |
+| `f32Le(value)`, `f32Be(value)` | 4 bytes | IEEE-754 binary32. |
+| `f64Le(value)`, `f64Be(value)` | 8 bytes | IEEE-754 binary64. |
 
 `f32` rounds to the nearest binary32 value, with a tie going to the even one,
 so a `double` with more precision than binary32 holds loses the extra bits. A
@@ -255,8 +255,8 @@ error and try a different layout.
 
 ## Notes
 
-- The byte order is in the method name: `u32le` writes the low byte first and
-  `u32be` writes it last.
+- The byte order is in the method name: `u32Le` writes the low byte first and
+  `u32Be` writes it last.
 - A read of a fixed width consumes all of its bytes or none of them.
 - `Bytes([...])` still checks each value, so the bytes a writer builds are
   always in `0..255`.

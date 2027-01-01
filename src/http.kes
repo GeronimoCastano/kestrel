@@ -1045,14 +1045,14 @@ function workBytes(
 // The query can hold a secret, so the message leaves it out.
 function report(request : Request, problem : String) : void with Effects {
     if !problem.isEmpty() {
-        io.eprint(f"std.http: {request.method} {request.path}: {problem}")
+        io.ePrint(f"std.http: {request.method} {request.path}: {problem}")
     }
 }
 
 // Starts one task for each live connection, and uses a task again when its visitor has left.
 function welcome(server : Int, live : Live -> void or Error with Effects) : void with Effects {
     match attempt(server, live) {
-        Error(e) => { io.eprint(f"std.http: {e.message()}") },
+        Error(e) => { io.ePrint(f"std.http: {e.message()}") },
         _ => {},
     }
 }

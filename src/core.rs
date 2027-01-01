@@ -456,43 +456,43 @@ pub struct StaticField {
 
 /// The Python-style String methods that the native backend implements (Q136).
 const STRING_METHODS: &[&str] = &[
-    "isalpha",
-    "isdecimal",
-    "isdigit",
-    "isnumeric",
-    "isalnum",
-    "isspace",
-    "isupper",
-    "islower",
-    "istitle",
-    "isascii",
-    "isprintable",
-    "isidentifier",
+    "isAlpha",
+    "isDecimal",
+    "isDigit",
+    "isNumeric",
+    "isAlnum",
+    "isSpace",
+    "isUpper",
+    "isLower",
+    "isTitle",
+    "isAscii",
+    "isPrintable",
+    "isIdentifier",
     "capitalize",
     "title",
-    "swapcase",
-    "casefold",
+    "swapCase",
+    "caseFold",
     "lower",
     "upper",
-    "zfill",
-    "removeprefix",
-    "removesuffix",
+    "zFill",
+    "removePrefix",
+    "removeSuffix",
     "find",
-    "rfind",
+    "rFind",
     "count",
     "index",
-    "rindex",
+    "rIndex",
     "replace",
     "partition",
-    "rpartition",
-    "splitlines",
+    "rPartition",
+    "splitLines",
     "center",
-    "ljust",
-    "rjust",
+    "lJust",
+    "rJust",
     "strip",
-    "lstrip",
-    "rstrip",
-    "expandtabs",
+    "lStrip",
+    "rStrip",
+    "expandTabs",
     "split",
     "slice",
     "reversed",
@@ -15487,7 +15487,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                         | "subtract"
                         | "rightSubtract"
                         | "divide"
-                        | "matmul"
+                        | "matMul"
                         | "norm"
                         | "negate"
                         | "power"
@@ -17387,7 +17387,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                     | "isOdd"
                     | "chr"
                     | "sign"
-                    | "isqrt"
+                    | "iSqrt"
                     | "popCount"
                     | "leadingZeros"
                     | "trailingZeros"

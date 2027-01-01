@@ -521,10 +521,10 @@
         "documentation": "An independent copy of the storage and mask."
       },
       {
-        "name": "dtype",
-        "signature": "Column.dtype() : String",
+        "name": "dType",
+        "signature": "Column.dType() : String",
         "parameters": [],
-        "documentation": "The pandas-style dtype: int64, float64, bool or str."
+        "documentation": "The pandas-style dType: int64, float64, bool or str."
       },
       {
         "name": "isNumeric",
@@ -666,10 +666,10 @@
         "documentation": "Whether the Series has no values."
       },
       {
-        "name": "dtype",
-        "signature": "Series.dtype() : String",
+        "name": "dType",
+        "signature": "Series.dType() : String",
         "parameters": [],
-        "documentation": "The pandas-style dtype: int64, float64, bool or str."
+        "documentation": "The pandas-style dType: int64, float64, bool or str."
       },
       {
         "name": "derive",
@@ -764,10 +764,10 @@
         "documentation": "One flag per value: true means missing."
       },
       {
-        "name": "astype",
-        "signature": "Series.astype(dtype : String) : Series",
+        "name": "asType",
+        "signature": "Series.asType(dType : String) : Series",
         "parameters": [
-          "dtype : String"
+          "dType : String"
         ],
         "documentation": "Converts the values to int64, float64, bool or str."
       },
@@ -797,16 +797,16 @@
         "documentation": "Rows in the half-open range start to stop."
       },
       {
-        "name": "iloc",
-        "signature": "Series.iloc(position : Int) : Scalar",
+        "name": "iLoc",
+        "signature": "Series.iLoc(position : Int) : Scalar",
         "parameters": [
           "position : Int"
         ],
         "documentation": "One value by row position."
       },
       {
-        "name": "iloc",
-        "signature": "Series.iloc(positions : List[Int]) : Series",
+        "name": "iLoc",
+        "signature": "Series.iLoc(positions : List[Int]) : Series",
         "parameters": [
           "positions : List[Int]"
         ],
@@ -880,16 +880,16 @@
         "documentation": "Sorts by index label."
       },
       {
-        "name": "nlargest",
-        "signature": "Series.nlargest(n : Int = 5) : Series",
+        "name": "nLargest",
+        "signature": "Series.nLargest(n : Int = 5) : Series",
         "parameters": [
           "n : Int = 5"
         ],
         "documentation": "The n largest values, largest first."
       },
       {
-        "name": "nsmallest",
-        "signature": "Series.nsmallest(n : Int = 5) : Series",
+        "name": "nSmallest",
+        "signature": "Series.nSmallest(n : Int = 5) : Series",
         "parameters": [
           "n : Int = 5"
         ],
@@ -1212,14 +1212,14 @@
         "documentation": "Removes rows with a missing entry."
       },
       {
-        "name": "ffill",
-        "signature": "Series.ffill() : Series",
+        "name": "fFill",
+        "signature": "Series.fFill() : Series",
         "parameters": [],
         "documentation": "Carries the last present value forward."
       },
       {
-        "name": "bfill",
-        "signature": "Series.bfill() : Series",
+        "name": "bFill",
+        "signature": "Series.bFill() : Series",
         "parameters": [],
         "documentation": "Carries the next present value back."
       },
@@ -1302,8 +1302,8 @@
         "documentation": "Whether every present Bool entry is true."
       },
       {
-        "name": "nunique",
-        "signature": "Series.nunique() : Int",
+        "name": "nUnique",
+        "signature": "Series.nUnique() : Int",
         "parameters": [],
         "documentation": "The number of distinct present values."
       },
@@ -1521,8 +1521,8 @@
         "documentation": "Member of Series."
       },
       {
-        "name": "ndim",
-        "signature": "Series.ndim() : Int",
+        "name": "nDim",
+        "signature": "Series.nDim() : Int",
         "parameters": [],
         "documentation": "Member of Series."
       },
@@ -1547,8 +1547,8 @@
         "documentation": "Member of Series."
       },
       {
-        "name": "iat",
-        "signature": "Series.iat(position : Int) : Scalar",
+        "name": "iAt",
+        "signature": "Series.iAt(position : Int) : Scalar",
         "parameters": [
           "position : Int"
         ],
@@ -1880,9 +1880,9 @@
       },
       {
         "name": "ewmHalfLife",
-        "signature": "Series.ewmHalfLife(halflife : double, adjust : Bool = true, minPeriods : Int = 0) : EWM",
+        "signature": "Series.ewmHalfLife(halfLife : double, adjust : Bool = true, minPeriods : Int = 0) : EWM",
         "parameters": [
-          "halflife : double",
+          "halfLife : double",
           "adjust : Bool = true",
           "minPeriods : Int = 0"
         ],
@@ -1947,8 +1947,8 @@
         "documentation": "Member of Series."
       },
       {
-        "name": "autocorr",
-        "signature": "Series.autocorr(lag : Int = 1) : Scalar",
+        "name": "autoCorr",
+        "signature": "Series.autoCorr(lag : Int = 1) : Scalar",
         "parameters": [
           "lag : Int = 1"
         ],
@@ -2373,8 +2373,8 @@
         "documentation": "Splits each value and keeps one part."
       },
       {
-        "name": "swapcase",
-        "signature": "StringMethods.swapcase() : Series",
+        "name": "swapCase",
+        "signature": "StringMethods.swapCase() : Series",
         "parameters": [],
         "documentation": "Member of StringMethods."
       },
@@ -2409,16 +2409,16 @@
         "documentation": "Member of StringMethods."
       },
       {
-        "name": "ljust",
-        "signature": "StringMethods.ljust(width : Int) : Series",
+        "name": "lJust",
+        "signature": "StringMethods.lJust(width : Int) : Series",
         "parameters": [
           "width : Int"
         ],
         "documentation": "Member of StringMethods."
       },
       {
-        "name": "rjust",
-        "signature": "StringMethods.rjust(width : Int) : Series",
+        "name": "rJust",
+        "signature": "StringMethods.rJust(width : Int) : Series",
         "parameters": [
           "width : Int"
         ],
@@ -2433,8 +2433,8 @@
         "documentation": "Member of StringMethods."
       },
       {
-        "name": "zfill",
-        "signature": "StringMethods.zfill(width : Int) : Series",
+        "name": "zFill",
+        "signature": "StringMethods.zFill(width : Int) : Series",
         "parameters": [
           "width : Int"
         ],
@@ -2457,8 +2457,8 @@
         "documentation": "Member of StringMethods."
       },
       {
-        "name": "rfind",
-        "signature": "StringMethods.rfind(part : String) : Series",
+        "name": "rFind",
+        "signature": "StringMethods.rFind(part : String) : Series",
         "parameters": [
           "part : String"
         ],
@@ -2519,10 +2519,10 @@
         "documentation": "An independent copy of every column and the index."
       },
       {
-        "name": "dtypes",
-        "signature": "DataFrame.dtypes() : Series",
+        "name": "dTypes",
+        "signature": "DataFrame.dTypes() : Series",
         "parameters": [],
-        "documentation": "One dtype string per column, indexed by column name."
+        "documentation": "One dType string per column, indexed by column name."
       },
       {
         "name": "keyColumn",
@@ -2598,8 +2598,8 @@
         "documentation": "Rows in the half-open range start to stop."
       },
       {
-        "name": "iloc",
-        "signature": "DataFrame.iloc(positions : List[Int]) : DataFrame",
+        "name": "iLoc",
+        "signature": "DataFrame.iLoc(positions : List[Int]) : DataFrame",
         "parameters": [
           "positions : List[Int]"
         ],
@@ -2667,8 +2667,8 @@
         "documentation": "Sorts rows by index label."
       },
       {
-        "name": "nlargest",
-        "signature": "DataFrame.nlargest(n : Int, by : String) : DataFrame or Error",
+        "name": "nLargest",
+        "signature": "DataFrame.nLargest(n : Int, by : String) : DataFrame or Error",
         "parameters": [
           "n : Int",
           "by : String"
@@ -2676,8 +2676,8 @@
         "documentation": "The n rows with the largest value in a column."
       },
       {
-        "name": "nsmallest",
-        "signature": "DataFrame.nsmallest(n : Int, by : String) : DataFrame or Error",
+        "name": "nSmallest",
+        "signature": "DataFrame.nSmallest(n : Int, by : String) : DataFrame or Error",
         "parameters": [
           "n : Int",
           "by : String"
@@ -2787,10 +2787,10 @@
         "documentation": "Replaces the index with 0..n-1; by default the old index becomes a column."
       },
       {
-        "name": "astype",
-        "signature": "DataFrame.astype(dtype : String) : DataFrame",
+        "name": "asType",
+        "signature": "DataFrame.asType(dType : String) : DataFrame",
         "parameters": [
-          "dtype : String"
+          "dType : String"
         ],
         "documentation": "Converts every column to int64, float64, bool or str."
       },
@@ -2967,8 +2967,8 @@
         "documentation": "The sample variance of every numeric column."
       },
       {
-        "name": "nunique",
-        "signature": "DataFrame.nunique() : Series",
+        "name": "nUnique",
+        "signature": "DataFrame.nUnique() : Series",
         "parameters": [],
         "documentation": "The number of distinct values in every column."
       },
@@ -3047,12 +3047,12 @@
       },
       {
         "name": "pivotTable",
-        "signature": "DataFrame.pivotTable(index : String, columns : String, values : String, aggfunc : String = \"mean\") : DataFrame or Error",
+        "signature": "DataFrame.pivotTable(index : String, columns : String, values : String, aggFunc : String = \"mean\") : DataFrame or Error",
         "parameters": [
           "index : String",
           "columns : String",
           "values : String",
-          "aggfunc : String = \"mean\""
+          "aggFunc : String = \"mean\""
         ],
         "documentation": "Lays one column values across the top, aggregating a third column."
       },
@@ -3117,11 +3117,11 @@
         "name": "info",
         "signature": "DataFrame.info() : void with Effects",
         "parameters": [],
-        "documentation": "Prints the column names, non-null counts and dtypes."
+        "documentation": "Prints the column names, non-null counts and data types."
       },
       {
-        "name": "ndim",
-        "signature": "DataFrame.ndim() : Int",
+        "name": "nDim",
+        "signature": "DataFrame.nDim() : Int",
         "parameters": [],
         "documentation": "Member of DataFrame."
       },
@@ -3154,8 +3154,8 @@
         "documentation": "Member of DataFrame."
       },
       {
-        "name": "iloc",
-        "signature": "DataFrame.iloc(position : Int) : Series",
+        "name": "iLoc",
+        "signature": "DataFrame.iLoc(position : Int) : Series",
         "parameters": [
           "position : Int"
         ],
@@ -3171,8 +3171,8 @@
         "documentation": "Member of DataFrame."
       },
       {
-        "name": "iat",
-        "signature": "DataFrame.iat(row : Int, column : Int) : Scalar or Error",
+        "name": "iAt",
+        "signature": "DataFrame.iAt(row : Int, column : Int) : Scalar or Error",
         "parameters": [
           "row : Int",
           "column : Int"
@@ -3180,8 +3180,8 @@
         "documentation": "Member of DataFrame."
       },
       {
-        "name": "iterrows",
-        "signature": "DataFrame.iterrows() : List[(Scalar, Series)]",
+        "name": "iterRows",
+        "signature": "DataFrame.iterRows() : List[(Scalar, Series)]",
         "parameters": [],
         "documentation": "Member of DataFrame."
       },
@@ -3214,10 +3214,10 @@
         "documentation": "Member of DataFrame."
       },
       {
-        "name": "selectDtypes",
-        "signature": "DataFrame.selectDtypes(dtype : String) : DataFrame",
+        "name": "selectDTypes",
+        "signature": "DataFrame.selectDTypes(dType : String) : DataFrame",
         "parameters": [
-          "dtype : String"
+          "dType : String"
         ],
         "documentation": "Member of DataFrame."
       },
@@ -3432,8 +3432,8 @@
         "documentation": "Member of DataFrame."
       },
       {
-        "name": "corrwith",
-        "signature": "DataFrame.corrwith(other : DataFrame) : Series",
+        "name": "corrWith",
+        "signature": "DataFrame.corrWith(other : DataFrame) : Series",
         "parameters": [
           "other : DataFrame"
         ],
@@ -3470,8 +3470,8 @@
         "documentation": "Member of DataFrame."
       },
       {
-        "name": "crosstab",
-        "signature": "DataFrame.crosstab(index : String, columns : String) : DataFrame or Error",
+        "name": "crossTab",
+        "signature": "DataFrame.crossTab(index : String, columns : String) : DataFrame or Error",
         "parameters": [
           "index : String",
           "columns : String"
@@ -3662,8 +3662,8 @@
         "documentation": "The last row of every value column in each group."
       },
       {
-        "name": "nunique",
-        "signature": "GroupBy.nunique() : DataFrame",
+        "name": "nUnique",
+        "signature": "GroupBy.nUnique() : DataFrame",
         "parameters": [],
         "documentation": "The number of distinct values in every value column."
       },
@@ -3743,8 +3743,8 @@
         "documentation": "Member of GroupBy."
       },
       {
-        "name": "ngroup",
-        "signature": "GroupBy.ngroup() : Series",
+        "name": "nGroup",
+        "signature": "GroupBy.nGroup() : Series",
         "parameters": [],
         "documentation": "Member of GroupBy."
       },

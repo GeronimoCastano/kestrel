@@ -9,7 +9,7 @@ import std.numpy
 numpy.save("grades.npy", Tensor([7.5, 9.0, 6.0, 8.25], shape = (2, 2)))?
 
 let grades := numpy.load("grades.npy")?
-print(grades.dtype, grades.shape)    // float64 [2, 2]
+print(grades.dType, grades.shape)    // float64 [2, 2]
 print(grades.toTensor()[0, 1])       // 9.0
 ```
 
@@ -48,7 +48,7 @@ for ((name, values) in numpy.loadAll("run.npz")?) { print(f"{name}: {values.shap
 
 ## The NumpyArray
 
-`record NumpyArray(shape : List[Int], dtype : String, data : Bytes)` holds the numbers
+`record NumpyArray(shape : List[Int], dType : String, data : Bytes)` holds the numbers
 as the file had them, row by row. Choose what to turn them into:
 
 | Method | Gives |
@@ -61,7 +61,7 @@ as the file had them, row by row. Choose what to turn them into:
 | `toBools() : List[Bool]` | True for each value other than zero. |
 | `toTexts() : List[String]` | The texts of an array of `str` or `bytes`. |
 
-`dtype` is a name such as `"float32"`, `"int64"`, `"uint8"`, `"bool"` or `"str"`.
+`dType` is a name such as `"float32"`, `"int64"`, `"uint8"`, `"bool"` or `"str"`.
 
 ## Writing
 

@@ -12,13 +12,13 @@ print("kitten".similarity("sitting"))          // 0.5714285714285714
 print("  Hello, world!  ".normalizedWords())   // [hello, world]
 print("abc".charNgrams(2)?)                    // [ab, bc]
 
-let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
+let model := text.tfIdf(["the cat sat", "the dog sat", "a cat"])
 print(model.vocabulary())                      // [a, cat, dog, sat, the]
 print(model.search("cat", 2))                  // [(2, 0.6053485081062916), (0, 0.5773502691896257)]
 ```
 
 `import str.text` binds the module as `text`. The free functions take the
-`text.` prefix; the types are named without one, so `text.tfidf` returns a
+`text.` prefix; the types are named without one, so `text.tfIdf` returns a
 `TfIdf`. The methods on `String` are called on the value itself, as in
 `"kitten".editDistance("sitting")`.
 
@@ -114,7 +114,7 @@ print(text.wordNgrams(text.words("the quick, brown fox"), 2))
 
 ## The tf.idf model
 
-### `tfidf(documents : List[String]) : TfIdf`
+### `tfIdf(documents : List[String]) : TfIdf`
 
 Builds a bag-of-words model. Each document is tokenised with `words`, and the
 terms of the whole corpus form the vocabulary. The inverse document frequency is
@@ -147,7 +147,7 @@ has unit length under the L2 norm. A document with no vocabulary term gives the
 empty map.
 
 ```kestrel
-let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
+let model := text.tfIdf(["the cat sat", "the dog sat", "a cat"])
 print(model.idf("cat"))            // 1.2876820724517808
 print(model.idf("dog"))            // 1.6931471805599454
 let weights := model.vector("the cat sat")
@@ -171,7 +171,7 @@ nothing, so the result is empty.
 | `limit : Int` | The most results to return. A value below one returns none. |
 
 ```kestrel
-let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
+let model := text.tfIdf(["the cat sat", "the dog sat", "a cat"])
 print(model.search("cat", 2))   // [(2, 0.6053485081062916), (0, 0.5773502691896257)]
 ```
 

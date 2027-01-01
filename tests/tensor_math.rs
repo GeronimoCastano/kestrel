@@ -55,11 +55,11 @@ print(zero.sigmoid())
 let b := Tensor([-2.0, 3.0, -4.5], shape = (3,))
 print(b.abs())
 print(b.clamp(-3.0, 2.5))
-print(a.argmax())
-print(a.argmin())
+print(a.argMax())
+print(a.argMin())
 let ties := Tensor([3.0, 1.0, 3.0, 1.0], shape = (4,))
-print(ties.argmax())
-print(ties.argmin())
+print(ties.argMax())
+print(ties.argMin())
 print(b.toArray())
 print(b.toList())
 "#,
@@ -93,7 +93,7 @@ let s : Tensor[double, (2, 2)] = m[:, 1:3]
 print(s.square())
 print(s.toArray())
 print(s.toList())
-print(s.argmax())
+print(s.argMax())
 let t := m.T
 print(t.square())
 print(t.concat(t, axis = 1))
@@ -175,7 +175,7 @@ let c := a.concat(b, axis = 2)
 
 #[test]
 fn arg_reductions_refuse_an_empty_tensor_at_check_time() {
-    for method in ["argmax", "argmin"] {
+    for method in ["argMax", "argMin"] {
         let text = diagnostics(&format!(
             "let a := Tensor.zeros((0,))\nlet n := a.{method}()\n"
         ));
@@ -184,7 +184,7 @@ fn arg_reductions_refuse_an_empty_tensor_at_check_time() {
     // A dynamic empty tensor can only be refused when it runs.
     let output = run(r#"
 let a : DynTensor[double] = Tensor.fromArray(Array(0, 0.0))
-let n := a.argmax()
+let n := a.argMax()
 "#);
     assert!(!output.status.success());
     assert!(

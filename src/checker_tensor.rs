@@ -141,7 +141,7 @@ impl Checker<'_> {
                 left,
                 right,
                 result.clone(),
-                ("Tensor", "matmul"),
+                ("Tensor", "matMul"),
                 false,
             );
             return self.inference.resolve(&result);
@@ -318,8 +318,8 @@ impl Checker<'_> {
                     | "tanh"
                     | "sigmoid"
                     | "clamp"
-                    | "argmax"
-                    | "argmin"
+                    | "argMax"
+                    | "argMin"
                     | "concat"
                     | "toArray"
                     | "toList"
@@ -365,8 +365,8 @@ impl Checker<'_> {
             "clamp" => vec![Some("lo"), Some("hi")],
             "concat" if raw.len() <= 1 => vec![Some("other")],
             "concat" => vec![Some("other"), Some("axis")],
-            "square" | "sqrt" | "exp" | "log" | "abs" | "tanh" | "sigmoid" | "argmax"
-            | "argmin" | "toArray" | "toList" => vec![],
+            "square" | "sqrt" | "exp" | "log" | "abs" | "tanh" | "sigmoid" | "argMax"
+            | "argMin" | "toArray" | "toList" => vec![],
             _ => vec![None; raw.len()],
         };
         let Type::Function(mut skeleton) =
@@ -441,7 +441,7 @@ impl Checker<'_> {
                     _ => receiver.clone(),
                 }
             }
-            "argmax" | "argmin" => {
+            "argMax" | "argMin" => {
                 let empty = tensor_shape(&receiver)
                     .is_some_and(|shape| shape.contains(&Index::Number(0)));
                 if empty {

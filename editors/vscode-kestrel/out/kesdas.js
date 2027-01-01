@@ -375,13 +375,13 @@ const entries = [
     "documentation": "An independent copy of the storage and mask."
   },
   {
-    "name": "dtype",
+    "name": "dType",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Column",
-    "signature": "Column.dtype() : String",
+    "signature": "Column.dType() : String",
     "parameters": [],
-    "documentation": "The pandas-style dtype: int64, float64, bool or str."
+    "documentation": "The pandas-style dType: int64, float64, bool or str."
   },
   {
     "name": "isNumeric",
@@ -799,13 +799,13 @@ const entries = [
     "documentation": "Whether the Series has no values."
   },
   {
-    "name": "dtype",
+    "name": "dType",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.dtype() : String",
+    "signature": "Series.dType() : String",
     "parameters": [],
-    "documentation": "The pandas-style dtype: int64, float64, bool or str."
+    "documentation": "The pandas-style dType: int64, float64, bool or str."
   },
   {
     "name": "derive",
@@ -939,13 +939,13 @@ const entries = [
     "documentation": "One flag per value: true means missing."
   },
   {
-    "name": "astype",
+    "name": "asType",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.astype(dtype : String) : Series",
+    "signature": "Series.asType(dType : String) : Series",
     "parameters": [
-      "dtype : String"
+      "dType : String"
     ],
     "documentation": "Converts the values to int64, float64, bool or str."
   },
@@ -984,22 +984,22 @@ const entries = [
     "documentation": "Rows in the half-open range start to stop."
   },
   {
-    "name": "iloc",
+    "name": "iLoc",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.iloc(position : Int) : Scalar",
+    "signature": "Series.iLoc(position : Int) : Scalar",
     "parameters": [
       "position : Int"
     ],
     "documentation": "One value by row position."
   },
   {
-    "name": "iloc",
+    "name": "iLoc",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.iloc(positions : List[Int]) : Series",
+    "signature": "Series.iLoc(positions : List[Int]) : Series",
     "parameters": [
       "positions : List[Int]"
     ],
@@ -1097,22 +1097,22 @@ const entries = [
     "documentation": "Sorts by index label."
   },
   {
-    "name": "nlargest",
+    "name": "nLargest",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.nlargest(n : Int = 5) : Series",
+    "signature": "Series.nLargest(n : Int = 5) : Series",
     "parameters": [
       "n : Int = 5"
     ],
     "documentation": "The n largest values, largest first."
   },
   {
-    "name": "nsmallest",
+    "name": "nSmallest",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.nsmallest(n : Int = 5) : Series",
+    "signature": "Series.nSmallest(n : Int = 5) : Series",
     "parameters": [
       "n : Int = 5"
     ],
@@ -1558,20 +1558,20 @@ const entries = [
     "documentation": "Removes rows with a missing entry."
   },
   {
-    "name": "ffill",
+    "name": "fFill",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.ffill() : Series",
+    "signature": "Series.fFill() : Series",
     "parameters": [],
     "documentation": "Carries the last present value forward."
   },
   {
-    "name": "bfill",
+    "name": "bFill",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.bfill() : Series",
+    "signature": "Series.bFill() : Series",
     "parameters": [],
     "documentation": "Carries the next present value back."
   },
@@ -1690,11 +1690,11 @@ const entries = [
     "documentation": "Whether every present Bool entry is true."
   },
   {
-    "name": "nunique",
+    "name": "nUnique",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.nunique() : Int",
+    "signature": "Series.nUnique() : Int",
     "parameters": [],
     "documentation": "The number of distinct present values."
   },
@@ -2476,13 +2476,13 @@ const entries = [
     "documentation": "An independent copy of every column and the index."
   },
   {
-    "name": "dtypes",
+    "name": "dTypes",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.dtypes() : Series",
+    "signature": "DataFrame.dTypes() : Series",
     "parameters": [],
-    "documentation": "One dtype string per column, indexed by column name."
+    "documentation": "One dType string per column, indexed by column name."
   },
   {
     "name": "keyColumn",
@@ -2585,11 +2585,11 @@ const entries = [
     "documentation": "Rows in the half-open range start to stop."
   },
   {
-    "name": "iloc",
+    "name": "iLoc",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.iloc(positions : List[Int]) : DataFrame",
+    "signature": "DataFrame.iLoc(positions : List[Int]) : DataFrame",
     "parameters": [
       "positions : List[Int]"
     ],
@@ -2678,11 +2678,11 @@ const entries = [
     "documentation": "Sorts rows by index label."
   },
   {
-    "name": "nlargest",
+    "name": "nLargest",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.nlargest(n : Int, by : String) : DataFrame or Error",
+    "signature": "DataFrame.nLargest(n : Int, by : String) : DataFrame or Error",
     "parameters": [
       "n : Int",
       "by : String"
@@ -2690,11 +2690,11 @@ const entries = [
     "documentation": "The n rows with the largest value in a column."
   },
   {
-    "name": "nsmallest",
+    "name": "nSmallest",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.nsmallest(n : Int, by : String) : DataFrame or Error",
+    "signature": "DataFrame.nSmallest(n : Int, by : String) : DataFrame or Error",
     "parameters": [
       "n : Int",
       "by : String"
@@ -2840,13 +2840,13 @@ const entries = [
     "documentation": "Replaces the index with 0..n-1; by default the old index becomes a column."
   },
   {
-    "name": "astype",
+    "name": "asType",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.astype(dtype : String) : DataFrame",
+    "signature": "DataFrame.asType(dType : String) : DataFrame",
     "parameters": [
-      "dtype : String"
+      "dType : String"
     ],
     "documentation": "Converts every column to int64, float64, bool or str."
   },
@@ -3095,11 +3095,11 @@ const entries = [
     "documentation": "The sample variance of every numeric column."
   },
   {
-    "name": "nunique",
+    "name": "nUnique",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.nunique() : Series",
+    "signature": "DataFrame.nUnique() : Series",
     "parameters": [],
     "documentation": "The number of distinct values in every column."
   },
@@ -3205,12 +3205,12 @@ const entries = [
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.pivotTable(index : String, columns : String, values : String, aggfunc : String = \"mean\") : DataFrame or Error",
+    "signature": "DataFrame.pivotTable(index : String, columns : String, values : String, aggFunc : String = \"mean\") : DataFrame or Error",
     "parameters": [
       "index : String",
       "columns : String",
       "values : String",
-      "aggfunc : String = \"mean\""
+      "aggFunc : String = \"mean\""
     ],
     "documentation": "Lays one column values across the top, aggregating a third column."
   },
@@ -3299,7 +3299,7 @@ const entries = [
     "receiver": "DataFrame",
     "signature": "DataFrame.info() : void with Effects",
     "parameters": [],
-    "documentation": "Prints the column names, non-null counts and dtypes."
+    "documentation": "Prints the column names, non-null counts and data types."
   },
   {
     "name": "GroupBy",
@@ -3435,11 +3435,11 @@ const entries = [
     "documentation": "The last row of every value column in each group."
   },
   {
-    "name": "nunique",
+    "name": "nUnique",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "GroupBy",
-    "signature": "GroupBy.nunique() : DataFrame",
+    "signature": "GroupBy.nUnique() : DataFrame",
     "parameters": [],
     "documentation": "The number of distinct values in every value column."
   },
@@ -3556,11 +3556,11 @@ const entries = [
     "documentation": "Member of Series."
   },
   {
-    "name": "ndim",
+    "name": "nDim",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.ndim() : Int",
+    "signature": "Series.nDim() : Int",
     "parameters": [],
     "documentation": "Member of Series."
   },
@@ -3594,11 +3594,11 @@ const entries = [
     "documentation": "Member of Series."
   },
   {
-    "name": "iat",
+    "name": "iAt",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.iat(position : Int) : Scalar",
+    "signature": "Series.iAt(position : Int) : Scalar",
     "parameters": [
       "position : Int"
     ],
@@ -4056,9 +4056,9 @@ const entries = [
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.ewmHalfLife(halflife : double, adjust : Bool = true, minPeriods : Int = 0) : EWM",
+    "signature": "Series.ewmHalfLife(halfLife : double, adjust : Bool = true, minPeriods : Int = 0) : EWM",
     "parameters": [
-      "halflife : double",
+      "halfLife : double",
       "adjust : Bool = true",
       "minPeriods : Int = 0"
     ],
@@ -4144,11 +4144,11 @@ const entries = [
     "documentation": "Member of Series."
   },
   {
-    "name": "autocorr",
+    "name": "autoCorr",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "Series",
-    "signature": "Series.autocorr(lag : Int = 1) : Scalar",
+    "signature": "Series.autoCorr(lag : Int = 1) : Scalar",
     "parameters": [
       "lag : Int = 1"
     ],
@@ -4559,11 +4559,11 @@ const entries = [
     "documentation": "Member of EWM."
   },
   {
-    "name": "swapcase",
+    "name": "swapCase",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "StringMethods",
-    "signature": "StringMethods.swapcase() : Series",
+    "signature": "StringMethods.swapCase() : Series",
     "parameters": [],
     "documentation": "Member of StringMethods."
   },
@@ -4610,22 +4610,22 @@ const entries = [
     "documentation": "Member of StringMethods."
   },
   {
-    "name": "ljust",
+    "name": "lJust",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "StringMethods",
-    "signature": "StringMethods.ljust(width : Int) : Series",
+    "signature": "StringMethods.lJust(width : Int) : Series",
     "parameters": [
       "width : Int"
     ],
     "documentation": "Member of StringMethods."
   },
   {
-    "name": "rjust",
+    "name": "rJust",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "StringMethods",
-    "signature": "StringMethods.rjust(width : Int) : Series",
+    "signature": "StringMethods.rJust(width : Int) : Series",
     "parameters": [
       "width : Int"
     ],
@@ -4643,11 +4643,11 @@ const entries = [
     "documentation": "Member of StringMethods."
   },
   {
-    "name": "zfill",
+    "name": "zFill",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "StringMethods",
-    "signature": "StringMethods.zfill(width : Int) : Series",
+    "signature": "StringMethods.zFill(width : Int) : Series",
     "parameters": [
       "width : Int"
     ],
@@ -4676,11 +4676,11 @@ const entries = [
     "documentation": "Member of StringMethods."
   },
   {
-    "name": "rfind",
+    "name": "rFind",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "StringMethods",
-    "signature": "StringMethods.rfind(part : String) : Series",
+    "signature": "StringMethods.rFind(part : String) : Series",
     "parameters": [
       "part : String"
     ],
@@ -4698,11 +4698,11 @@ const entries = [
     "documentation": "Member of StringMethods."
   },
   {
-    "name": "ndim",
+    "name": "nDim",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.ndim() : Int",
+    "signature": "DataFrame.nDim() : Int",
     "parameters": [],
     "documentation": "Member of DataFrame."
   },
@@ -4747,11 +4747,11 @@ const entries = [
     "documentation": "Member of DataFrame."
   },
   {
-    "name": "iloc",
+    "name": "iLoc",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.iloc(position : Int) : Series",
+    "signature": "DataFrame.iLoc(position : Int) : Series",
     "parameters": [
       "position : Int"
     ],
@@ -4770,11 +4770,11 @@ const entries = [
     "documentation": "Member of DataFrame."
   },
   {
-    "name": "iat",
+    "name": "iAt",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.iat(row : Int, column : Int) : Scalar or Error",
+    "signature": "DataFrame.iAt(row : Int, column : Int) : Scalar or Error",
     "parameters": [
       "row : Int",
       "column : Int"
@@ -4782,11 +4782,11 @@ const entries = [
     "documentation": "Member of DataFrame."
   },
   {
-    "name": "iterrows",
+    "name": "iterRows",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.iterrows() : List[(Scalar, Series)]",
+    "signature": "DataFrame.iterRows() : List[(Scalar, Series)]",
     "parameters": [],
     "documentation": "Member of DataFrame."
   },
@@ -4828,13 +4828,13 @@ const entries = [
     "documentation": "Member of DataFrame."
   },
   {
-    "name": "selectDtypes",
+    "name": "selectDTypes",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.selectDtypes(dtype : String) : DataFrame",
+    "signature": "DataFrame.selectDTypes(dType : String) : DataFrame",
     "parameters": [
-      "dtype : String"
+      "dType : String"
     ],
     "documentation": "Member of DataFrame."
   },
@@ -5133,11 +5133,11 @@ const entries = [
     "documentation": "Member of DataFrame."
   },
   {
-    "name": "corrwith",
+    "name": "corrWith",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.corrwith(other : DataFrame) : Series",
+    "signature": "DataFrame.corrWith(other : DataFrame) : Series",
     "parameters": [
       "other : DataFrame"
     ],
@@ -5194,11 +5194,11 @@ const entries = [
     "documentation": "Member of DataFrame."
   },
   {
-    "name": "crosstab",
+    "name": "crossTab",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "DataFrame",
-    "signature": "DataFrame.crosstab(index : String, columns : String) : DataFrame or Error",
+    "signature": "DataFrame.crossTab(index : String, columns : String) : DataFrame or Error",
     "parameters": [
       "index : String",
       "columns : String"
@@ -5276,11 +5276,11 @@ const entries = [
     "documentation": "Member of GroupBy."
   },
   {
-    "name": "ngroup",
+    "name": "nGroup",
     "module": "std.kesdas",
     "gated": true,
     "receiver": "GroupBy",
-    "signature": "GroupBy.ngroup() : Series",
+    "signature": "GroupBy.nGroup() : Series",
     "parameters": [],
     "documentation": "Member of GroupBy."
   },

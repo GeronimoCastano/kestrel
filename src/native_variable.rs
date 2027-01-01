@@ -85,7 +85,7 @@ impl Emitter<'_> {
                 .ok_or_else(|| format!("Variable operation {operation} is missing a scalar"))
         };
         match operation {
-            "zeros" | "ones" | "randn" | "rand" | "filled" => {
+            "zeros" | "ones" | "randN" | "rand" | "filled" => {
                 let fill = if operation == "ones" {
                     "1.0".to_owned()
                 } else if operation == "filled" {
@@ -94,7 +94,7 @@ impl Emitter<'_> {
                     "0.0".to_owned()
                 };
                 let call = match operation {
-                    "randn" => self.variable_shape_call(&atoms[0], |rank, dims| {
+                    "randN" => self.variable_shape_call(&atoms[0], |rank, dims| {
                         format!("k_ad_randn({rank}, {dims}, false, k_ad_default_dtype, {at})")
                     })?,
                     "rand" => self.variable_shape_call(&atoms[0], |rank, dims| {
@@ -132,12 +132,12 @@ impl Emitter<'_> {
                 })
             }
             "toBytes" => Ok(format!("k_ad_to_bytes({}, {at})", pointer(0)?)),
-            "setDefaultDtype" => Ok(format!(
+            "setDefaultDType" => Ok(format!(
                 "k_ad_set_default_dtype({}, {at})",
                 self.atom(&atoms[0])
             )),
             "hasDevice" => Ok(format!("k_ad_has_device({})", self.atom(&atoms[0]))),
-            "defaultDtype" => Ok("k_ad_default_dtype_text()".into()),
+            "defaultDType" => Ok("k_ad_default_dtype_text()".into()),
             "flip" => Ok(format!(
                 "k_ad_flip({}, {}, {at})",
                 pointer(0)?,
@@ -203,7 +203,7 @@ impl Emitter<'_> {
                 "({{ int64_t shape_[1] = {{0}}; k_ad_zeros(0, shape_, {}, false, k_ad_default_dtype, {at}); }})",
                 as_double(0)?
             )),
-            "arange" => {
+            "aRange" => {
                 let step = if atoms.len() > 2 { as_double(2)? } else { "1.0".into() };
                 Ok(format!(
                     "k_ad_arange({}, {}, {step}, false, k_ad_default_dtype, {at})",
@@ -211,13 +211,13 @@ impl Emitter<'_> {
                     as_double(1)?
                 ))
             }
-            "linspace" => Ok(format!(
+            "linSpace" => Ok(format!(
                 "k_ad_linspace({}, {}, {}, false, k_ad_default_dtype, {at})",
                 as_double(0)?,
                 as_double(1)?,
                 as_double(2)?
             )),
-            "randint" => {
+            "randInt" => {
                 let low = self.atom(&atoms[0]);
                 let high = self.atom(&atoms[1]);
                 self.variable_shape_call(&atoms[2], |rank, dims| {
@@ -345,7 +345,7 @@ impl Emitter<'_> {
                 pointer(0)?,
                 pointer(1)?
             )),
-            "matmul" | "mm" => Ok(format!(
+            "matMul" | "mm" => Ok(format!(
                 "k_ad_matmul({}, {}, {at})",
                 pointer(0)?,
                 pointer(1)?
@@ -443,7 +443,7 @@ impl Emitter<'_> {
             "cosh" => Ok(format!("k_ad_unary({}, 15, {at})", pointer(0)?)),
             "log1p" => Ok(format!("k_ad_unary({}, 16, {at})", pointer(0)?)),
             "expm1" => Ok(format!("k_ad_unary({}, 17, {at})", pointer(0)?)),
-            "rsqrt" => Ok(format!("k_ad_unary({}, 18, {at})", pointer(0)?)),
+            "rSqrt" => Ok(format!("k_ad_unary({}, 18, {at})", pointer(0)?)),
             "floor" => Ok(format!("k_ad_unary({}, 19, {at})", pointer(0)?)),
             "ceil" => Ok(format!("k_ad_unary({}, 20, {at})", pointer(0)?)),
             "round" => Ok(format!("k_ad_unary({}, 21, {at})", pointer(0)?)),
@@ -479,13 +479,13 @@ impl Emitter<'_> {
                     pointer(0)?
                 ))
             }
-            "argmax" | "argmin" => {
+            "argMax" | "argMin" => {
                 let axis = if atoms.len() > 1 { self.variable_axis(&atoms[1]) } else { "-1000000".into() };
                 let keepdim = if atoms.len() > 2 { self.atom(&atoms[2]) } else { "false".into() };
                 Ok(format!(
                     "k_ad_arg_reduce({}, {}, {axis}, {keepdim}, {at})",
                     pointer(0)?,
-                    if operation == "argmax" { "true" } else { "false" }
+                    if operation == "argMax" { "true" } else { "false" }
                 ))
             }
             "reshape" => self.variable_shape_call(&atoms[1], |rank, dims| {
@@ -536,7 +536,7 @@ impl Emitter<'_> {
             }
             "rank" => Ok(format!("k_ad_rank({})", pointer(0)?)),
             "count" => Ok(format!("k_ad_count({})", pointer(0)?)),
-            "dtype" => Ok(format!("k_ad_dtype_text({})", pointer(0)?)),
+            "dType" => Ok(format!("k_ad_dtype_text({})", pointer(0)?)),
             "device" => Ok(format!("k_ad_device_text({})", pointer(0)?)),
             "requiresGrad" => Ok(format!("k_ad_requires_grad({})", pointer(0)?)),
             "isLeaf" => Ok(format!("k_ad_is_leaf({})", pointer(0)?)),

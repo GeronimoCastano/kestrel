@@ -57,7 +57,7 @@ function bars(out : String) : void or Error with Effects {
 
 function horizontal(out : String) : void or Error with Effects {
     let fig := base()
-    fig.barh(["north", "south", "east", "west"], [12.0, -4.0, 9.0, 6.0], label = "profit")
+    fig.barH(["north", "south", "east", "west"], [12.0, -4.0, 9.0, 6.0], label = "profit")
     fig.title("Horizontal bars")
     fig.legend("lower right")
     fig.save(out + "/kesplot-barh.png")?

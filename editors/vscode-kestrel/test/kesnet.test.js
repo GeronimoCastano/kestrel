@@ -83,7 +83,7 @@ for (const name of ['zeros', 'ones', 'fromArray', 'fromTensor', 'parameter', 'em
 }
 
 const methodLabels = labelsAfter('let x := Variable.zeros((2, 3))\nx.');
-for (const name of ['relu', 'sigmoid', 'matmul', 'sum', 'mean', 'reshape', 'transpose', 'backward', 'zeroGrad', 'grad', 'data', 'shape', 'conv2d', 'batchNorm', 'crossEntropy']) {
+for (const name of ['relu', 'sigmoid', 'matMul', 'sum', 'mean', 'reshape', 'transpose', 'backward', 'zeroGrad', 'grad', 'data', 'shape', 'conv2d', 'batchNorm', 'crossEntropy']) {
   assert(methodLabels.includes(name), `a Variable offers ${name}`);
 }
 

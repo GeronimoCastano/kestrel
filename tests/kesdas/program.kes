@@ -537,7 +537,7 @@ function case35() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.col("k")?.nunique())
+    print(df.col("k")?.nUnique())
 }
 
 function case36() : void or Error with Effects {
@@ -552,7 +552,7 @@ function case36() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(s.astype("float64"))
+    print(s.asType("float64"))
 }
 
 function case37() : void or Error with Effects {
@@ -942,7 +942,7 @@ function case63() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.nlargest(2, "w")?)
+    print(df.nLargest(2, "w")?)
 }
 
 function case64() : void or Error with Effects {
@@ -1197,7 +1197,7 @@ function case80() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
     let miss := Series([1.0, 0.0 / 0.0, 3.0], name = "m")
-    print(miss.ffill())
+    print(miss.fFill())
 }
 
 function case81() : void or Error with Effects {
@@ -1212,7 +1212,7 @@ function case81() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
     let miss := Series([1.0, 0.0 / 0.0, 3.0], name = "m")
-    print(miss.bfill())
+    print(miss.bFill())
 }
 
 function case82() : void or Error with Effects {
@@ -1362,7 +1362,7 @@ function case92() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.iat(2, 1)?)
+    print(df.iAt(2, 1)?)
 }
 
 function case93() : void or Error with Effects {
@@ -1512,7 +1512,7 @@ function case102() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.corrwith(df))
+    print(df.corrWith(df))
 }
 
 function case103() : void or Error with Effects {
@@ -1572,7 +1572,7 @@ function case106() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.selectDtypes("number"))
+    print(df.selectDTypes("number"))
 }
 
 function case107() : void or Error with Effects {
@@ -1587,7 +1587,7 @@ function case107() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.selectDtypes("number").round(1))
+    print(df.selectDTypes("number").round(1))
 }
 
 function case108() : void or Error with Effects {
@@ -1602,7 +1602,7 @@ function case108() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.selectDtypes("number").abs())
+    print(df.selectDTypes("number").abs())
 }
 
 function case109() : void or Error with Effects {
@@ -1617,7 +1617,7 @@ function case109() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.selectDtypes("number").clip(2.0, 5.0))
+    print(df.selectDTypes("number").clip(2.0, 5.0))
 }
 
 function case110() : void or Error with Effects {
@@ -1752,7 +1752,7 @@ function case118() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.crosstab("k", "v")?)
+    print(df.crossTab("k", "v")?)
 }
 
 function case119() : void or Error with Effects {
@@ -1872,7 +1872,7 @@ function case126() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.col("k")?.str().zfill(3))
+    print(df.col("k")?.str().zFill(3))
 }
 
 function case127() : void or Error with Effects {
@@ -1992,7 +1992,7 @@ function case134() : void or Error with Effects {
     let s := Series([3, 1, 2, 5, 4], name = "n")
     let f := Series([1.5, 2.25, 3.0], name = "f")
 
-    print(df.groupBy("k")?.ngroup())
+    print(df.groupBy("k")?.nGroup())
 }
 
 function case135() : void or Error with Effects {

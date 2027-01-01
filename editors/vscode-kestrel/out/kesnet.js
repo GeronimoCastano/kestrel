@@ -2675,25 +2675,25 @@ const entries = [
     "documentation": "Field dropout of TransformerEncoderLayer."
   },
   {
-    "name": "feedforwardDim",
+    "name": "feedForwardDim",
     "module": "std.kesnet",
     "gated": true,
     "receiver": "TransformerEncoderLayer",
     "field": true,
-    "signature": "TransformerEncoderLayer.feedforwardDim : Int",
+    "signature": "TransformerEncoderLayer.feedForwardDim : Int",
     "parameters": [],
-    "documentation": "Field feedforwardDim of TransformerEncoderLayer."
+    "documentation": "Field feedForwardDim of TransformerEncoderLayer."
   },
   {
     "name": "TransformerEncoderLayer",
     "module": "std.kesnet",
     "gated": true,
     "named": true,
-    "signature": "TransformerEncoderLayer(embedDim : Int, heads : Int, feedforwardDim : Int = 0, dropout : double = 0.1, causal : Bool = false) : TransformerEncoderLayer",
+    "signature": "TransformerEncoderLayer(embedDim : Int, heads : Int, feedForwardDim : Int = 0, dropout : double = 0.1, causal : Bool = false) : TransformerEncoderLayer",
     "parameters": [
       "embedDim : Int",
       "heads : Int",
-      "feedforwardDim : Int = 0",
+      "feedForwardDim : Int = 0",
       "dropout : double = 0.1",
       "causal : Bool = false"
     ],
@@ -3754,7 +3754,7 @@ const names = [
   "linear1",
   "linear2",
   "dropout",
-  "feedforwardDim",
+  "feedForwardDim",
   "TransformerEncoder",
   "LSTMCell",
   "inputGates",

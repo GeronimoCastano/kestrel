@@ -186,7 +186,7 @@ public class Module {
     public function summary() : String {
         let lines :=
             [
-                f"  {entry.name} {stackedShape(entry.values)} {entry.values[0].dtype()}"
+                f"  {entry.name} {stackedShape(entry.values)} {entry.values[0].dType()}"
                 for entry in this.namedState()
             ]
         ([f"Module with {this.parameterCount()} parameters"] + lines).join("\n") + "\n"
@@ -338,7 +338,7 @@ public class Dropout extends Module {
         if this.probability >= 1.0 {
             return x * 0.0
         }
-        let mask := Variable.bernoulli(x.shape(), 1.0 - this.probability).to(x.dtype())
+        let mask := Variable.bernoulli(x.shape(), 1.0 - this.probability).to(x.dType())
         (x * mask) / (1.0 - this.probability)
     }
 }
@@ -851,7 +851,7 @@ public class RMSNorm extends Module {
     }
     @override
     public function forward(x : Variable) : Variable =
-        x * (x.square().mean(-1, true) + this.epsilon).rsqrt() * this.weight
+        x * (x.square().mean(-1, true) + this.epsilon).rSqrt() * this.weight
 }
 
 public class Embedding extends Module {
@@ -949,7 +949,7 @@ public class MultiheadAttention extends Module {
             )
         let scale := 1.0 / this.headDim.toDouble().sqrt()
         let scores := q.bmm(k.transpose(1, 2)) * scale
-        let past := if this.causal { scores + causalMask(steps).to(x.dtype()) } else { scores }
+        let past := if this.causal { scores + causalMask(steps).to(x.dType()) } else { scores }
         let seen := if let Some(hidden) := mask {
             (past.reshape((batch, this.heads, steps, steps)) + hidden).reshape(
                 (flatBatch, steps, steps),
@@ -973,18 +973,18 @@ public class TransformerEncoderLayer extends Module {
     public var linear1 : Linear
     public var linear2 : Linear
     public var dropout : Dropout
-    public var feedforwardDim : Int
+    public var feedForwardDim : Int
 
     new(
         embedDim : Int,
         heads : Int,
-        feedforwardDim : Int = 0,
+        feedForwardDim : Int = 0,
         dropout : double = 0.1,
         causal : Bool = false,
     ) {
         super()
-        let inner := if feedforwardDim <= 0 then embedDim * 4 else feedforwardDim
-        this.feedforwardDim = inner
+        let inner := if feedForwardDim <= 0 then embedDim * 4 else feedForwardDim
+        this.feedForwardDim = inner
         this.attention = MultiheadAttention(embedDim, heads, causal = causal)
         this.norm1 = LayerNorm(embedDim)
         this.norm2 = LayerNorm(embedDim)
@@ -1096,7 +1096,7 @@ public class LSTMCell extends Module {
     /// Every step of a `(steps, batch, features)` sequence, in one native operation: the input
     /// projection is a single product and the backward pass walks the recurrence once.
     public function run(x : Variable) : Variable {
-        let none := Variable.zeros((this.hiddenSize * 4,)).to(x.dtype())
+        let none := Variable.zeros((this.hiddenSize * 4,)).to(x.dType())
         x.lstmForward(
             this.inputGates.weight,
             if this.hasBias then this.inputGates.biasValue else none,
@@ -1214,7 +1214,7 @@ public class GRUCell extends Module {
 
     /// Every step of a `(steps, batch, features)` sequence.
     public function run(x : Variable) : Variable {
-        let mut hidden := this.zeros(x.shape()[1]).to(x.dtype())
+        let mut hidden := this.zeros(x.shape()[1]).to(x.dType())
         let mut outputs : List[Variable] = []
         for (step in 0..x.shape()[0]) {
             hidden = this.step(x[step], hidden)
@@ -1307,7 +1307,7 @@ public class RNNCell extends Module {
 
     /// Every step of a `(steps, batch, features)` sequence.
     public function run(x : Variable) : Variable {
-        let mut hidden := this.zeros(x.shape()[1]).to(x.dtype())
+        let mut hidden := this.zeros(x.shape()[1]).to(x.dType())
         let mut outputs : List[Variable] = []
         for (step in 0..x.shape()[0]) {
             hidden = this.step(x[step], hidden)
@@ -1510,10 +1510,10 @@ function writeEntries(
     let mut fields : List[(String, Json)] = [("__metadata__", JObject([("format", JString("pt"))]))]
     let mut at := 0
     for ((name, parts) in sorted) {
-        let dtype := parts[0].dtype()
-        let kind := [theirs for (theirs, ours) in KINDS if ours == dtype][0]
+        let dType := parts[0].dType()
+        let kind := [theirs for (theirs, ours) in KINDS if ours == dType][0]
         let shape := stackedShape(parts)
-        let end := at + shape.product() * sizeOf(dtype)
+        let end := at + shape.product() * sizeOf(dType)
         let numbers := (list : List[Int]) => JArray([JNumber(item.toDouble()) for item in list])
         fields =
             fields +
@@ -1535,7 +1535,7 @@ function writeEntries(
     // Spaces fill the header up, so that the numbers start at a multiple of eight.
     let header := text.padEnd(text.length() + (8 - text.byteLength() % 8) % 8).bytes()
     let mut prefix := BinaryWriter()
-    prefix.u64le(header.length())
+    prefix.u64Le(header.length())
     // The old file stays until the new one is complete.
     let partial := path + ".partial"
     fs.writeBytes(partial, prefix.toBytes().concat(header))?
@@ -1636,7 +1636,7 @@ public function loadParameters(module : Module, path : String) : void with Effec
 /// Fraction of rows whose highest logit matches the integer target. `logits`
 /// is `(rows, classes)` and `targets` is `(rows,)` or `(rows, 1)`.
 public function accuracy(logits : Variable, targets : Variable) : double {
-    let predicted := logits.argmax(1).data()
+    let predicted := logits.argMax(1).data()
     let actual := targets.data()
     let count := predicted.count()
     if count == 0 { return 0.0 }

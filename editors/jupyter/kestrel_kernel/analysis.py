@@ -565,8 +565,8 @@ class Analyzer:
         entries = self.method_entries(receiver, name)
         if not entries:
             return self.builtin_method_result(receiver, name, arguments)
-        # Series.iloc gives a Scalar for a position and a Series for a list.
-        if base_type(receiver) == "Series" and name == "iloc" and len(arguments) == 1:
+        # Series.iLoc gives a Scalar for a position and a Series for a list.
+        if base_type(receiver) == "Series" and name == "iLoc" and len(arguments) == 1:
             argument = self.infer(arguments[0], env)
             if base_type(argument) == "List":
                 return "Series"

@@ -503,8 +503,8 @@ function mixColor(first : String, second : String, amount : double) : String {
     "#" + hexText(r) + hexText(g) + hexText(b)
 }
 
-function colorPalette(cmap : String) : List[String] {
-    let name := cmap.trim().toLower()
+function colorPalette(cMap : String) : List[String] {
+    let name := cMap.trim().toLower()
     if name == "plasma" {
         [
             "#0d0887",
@@ -679,8 +679,8 @@ function colorPalette(cmap : String) : List[String] {
     }
 }
 
-function colormapColor(cmap : String, t : double) : String {
-    let colors := colorPalette(cmap)
+function colorMapColor(cMap : String, t : double) : String {
+    let colors := colorPalette(cMap)
     let count := colors.length()
     if count == 0 { return "#000000" }
     let scaled := clamp(t, 0.0, 1.0) * (count - 1).toDouble()
@@ -1024,8 +1024,8 @@ public class Style {
     public var right : double
     public var bottom : double
     public var top : double
-    public var wspace : double
-    public var hspace : double
+    public var wSpace : double
+    public var hSpace : double
     public var titlePad : double
     public var labelPad : double
     public var tickPad : double
@@ -1100,8 +1100,8 @@ public class Style {
         this.right = 0.9
         this.bottom = 0.11
         this.top = 0.88
-        this.wspace = 0.2
-        this.hspace = 0.15
+        this.wSpace = 0.2
+        this.hSpace = 0.15
         this.titlePad = 6.0
         this.labelPad = 5.0
         this.tickPad = 3.5
@@ -1165,8 +1165,8 @@ public class Style {
         this.right = other.right
         this.bottom = other.bottom
         this.top = other.top
-        this.wspace = other.wspace
-        this.hspace = other.hspace
+        this.wSpace = other.wSpace
+        this.hSpace = other.hSpace
         this.titlePad = other.titlePad
         this.labelPad = other.labelPad
         this.tickPad = other.tickPad
@@ -1678,10 +1678,10 @@ public class Style {
     public static function classic() : Style = Style.named("classic")
     public static function ggplot() : Style = Style.named("ggplot")
     public static function seaborn() : Style = Style.named("seaborn")
-    public static function seabornWhitegrid() : Style = Style.named("seaborn-whitegrid")
+    public static function seabornWhiteGrid() : Style = Style.named("seaborn-whitegrid")
     public static function bmh() : Style = Style.named("bmh")
     public static function dark() : Style = Style.named("dark")
-    public static function fivethirtyeight() : Style = Style.named("fivethirtyeight")
+    public static function fiveThirtyEight() : Style = Style.named("fivethirtyeight")
     public static function grayscale() : Style = Style.named("grayscale")
     public static function solarize() : Style = Style.named("solarize")
     public static function minimal() : Style = Style.named("minimal")
@@ -2144,29 +2144,29 @@ class Contour {
     public final rowLabels : List[String]
     public final colLabels : List[String]
     public final levels : List[double]
-    public final cmap : String
+    public final cMap : String
     public final lineWidth : double
-    public final colorbarLabel : String
-    public final showColorbar : Bool
+    public final colorBarLabel : String
+    public final showColorBar : Bool
 
     new(
         matrix : List[List[double]],
         rowLabels : List[String],
         colLabels : List[String],
         levels : List[double],
-        cmap : String,
+        cMap : String,
         lineWidth : double,
-        colorbarLabel : String,
-        showColorbar : Bool,
+        colorBarLabel : String,
+        showColorBar : Bool,
     ) {
         this.matrix = matrix
         this.rowLabels = rowLabels
         this.colLabels = colLabels
         this.levels = levels
-        this.cmap = cmap
+        this.cMap = cMap
         this.lineWidth = lineWidth
-        this.colorbarLabel = colorbarLabel
-        this.showColorbar = showColorbar
+        this.colorBarLabel = colorBarLabel
+        this.showColorBar = showColorBar
     }
 
     public function copy() : Contour =
@@ -2175,10 +2175,10 @@ class Contour {
             this.rowLabels,
             this.colLabels,
             this.levels,
-            this.cmap,
+            this.cMap,
             this.lineWidth,
-            this.colorbarLabel,
-            this.showColorbar,
+            this.colorBarLabel,
+            this.showColorBar,
         )
 }
 
@@ -2186,33 +2186,33 @@ class Heatmap {
     public final matrix : List[List[double]]
     public final rowLabels : List[String]
     public final colLabels : List[String]
-    public final cmap : String
+    public final cMap : String
     public final vmin : double
     public final vmax : double
     public final showGrid : Bool
-    public final colorbarLabel : String
-    public final showColorbar : Bool
+    public final colorBarLabel : String
+    public final showColorBar : Bool
 
     new(
         matrix : List[List[double]],
         rowLabels : List[String],
         colLabels : List[String],
-        cmap : String,
+        cMap : String,
         vmin : double,
         vmax : double,
         showGrid : Bool,
-        colorbarLabel : String,
-        showColorbar : Bool,
+        colorBarLabel : String,
+        showColorBar : Bool,
     ) {
         this.matrix = matrix
         this.rowLabels = rowLabels
         this.colLabels = colLabels
-        this.cmap = cmap
+        this.cMap = cMap
         this.vmin = vmin
         this.vmax = vmax
         this.showGrid = showGrid
-        this.colorbarLabel = colorbarLabel
-        this.showColorbar = showColorbar
+        this.colorBarLabel = colorBarLabel
+        this.showColorBar = showColorBar
     }
 
     public function copy() : Heatmap =
@@ -2220,12 +2220,12 @@ class Heatmap {
             this.matrix,
             this.rowLabels,
             this.colLabels,
-            this.cmap,
+            this.cMap,
             this.vmin,
             this.vmax,
             this.showGrid,
-            this.colorbarLabel,
-            this.showColorbar,
+            this.colorBarLabel,
+            this.showColorBar,
         )
 }
 
@@ -2445,33 +2445,33 @@ class LegendItem {
         )
 }
 
-class Colorbar {
+class ColorBar {
     public var visible : Bool
-    public var cmap : String
+    public var cMap : String
     public var low : double
     public var high : double
     public var label : String
 
     new() {
         this.visible = false
-        this.cmap = "viridis"
+        this.cMap = "viridis"
         this.low = 0.0
         this.high = 1.0
         this.label = ""
     }
 
-    new(cmap : String, low : double, high : double, label : String) {
+    new(cMap : String, low : double, high : double, label : String) {
         this.visible = true
-        this.cmap = cmap
+        this.cMap = cMap
         this.low = low
         this.high = high
         this.label = label
     }
 
-    public function copy() : Colorbar {
-        let next := Colorbar()
+    public function copy() : ColorBar {
+        let next := ColorBar()
         next.visible = this.visible
-        next.cmap = this.cmap
+        next.cMap = this.cMap
         next.low = this.low
         next.high = this.high
         next.label = this.label
@@ -2613,7 +2613,7 @@ class Axes {
     public var showLeft : Bool
     public var showBottom : Bool
     public var pieMode : Bool
-    public var colorbar : Colorbar
+    public var colorBar : ColorBar
     public var colorCount : Int
     public var lines : Array[Line2D]
     public var points : Array[Points]
@@ -2663,7 +2663,7 @@ class Axes {
         this.showLeft = true
         this.showBottom = true
         this.pieMode = false
-        this.colorbar = Colorbar()
+        this.colorBar = ColorBar()
         this.colorCount = 0
         this.lines = Array.empty()
         this.points = Array.empty()
@@ -2714,7 +2714,7 @@ class Axes {
         this.showLeft = other.showLeft
         this.showBottom = other.showBottom
         this.pieMode = other.pieMode
-        this.colorbar = other.colorbar.copy()
+        this.colorBar = other.colorBar.copy()
         this.colorCount = other.colorCount
         this.lines = copyLines(other.lines)
         this.points = copyPointSets(other.points)
@@ -4418,7 +4418,7 @@ function drawHeatmaps(
             for (c in range(cols)) {
                 let value := if c < values.length() then values[c] else nanValue()
                 let color :=
-                    if finite(value) then colormapColor(map.cmap, (value - low) / (high - low))
+                    if finite(value) then colorMapColor(map.cMap, (value - low) / (high - low))
                     else "#eeeeee"
                 let xA := t.px(c.toDouble())
                 let xB := t.px(c.toDouble() + 1.0)
@@ -4608,7 +4608,7 @@ function drawContours(
                 }
             }
             if commands.length() > 0 {
-                let color := colormapColor(contour.cmap, (level - bounds.low) / span)
+                let color := colorMapColor(contour.cMap, (level - bounds.low) / span)
                 svg.add(
                     "<path d=\"" +
                         commands.toList().join(" ") +
@@ -4793,7 +4793,7 @@ function drawPieSlices(
     }
 }
 
-// ---------------------------------------------------------------- legend and colorbar
+// ---------------------------------------------------------------- legend and color bar
 
 class LegendMetrics {
     public final columns : Int
@@ -5020,7 +5020,7 @@ function drawLegendAt(
     }
 }
 
-function drawColorbar(
+function drawColorBar(
     mut svg : Svg,
     axes : Axes,
     style : Style,
@@ -5030,13 +5030,13 @@ function drawColorbar(
     plotBottom : double,
     index : Int,
 ) : void {
-    if !axes.colorbar.visible { return }
+    if !axes.colorBar.visible { return }
     let barX := plotRight + 24.0
     let barY := plotTop
     let barWidth := style.colorbarWidth
     let barHeight := plotBottom - plotTop
-    let low := axes.colorbar.low
-    let high := axes.colorbar.high
+    let low := axes.colorBar.low
+    let high := axes.colorBar.high
     if barHeight <= 2.0 { return }
     let gradient := "cbar" + index.text()
     let mut definition :=
@@ -5047,7 +5047,7 @@ function drawColorbar(
             definition +
                 "<stop offset=\"" +
                 fixedDecimals(t * 100.0, 1) +
-                "%\" stop-color=\"" + colormapColor(axes.colorbar.cmap, t) + "\"/>"
+                "%\" stop-color=\"" + colorMapColor(axes.colorBar.cMap, t) + "\"/>"
     }
     definition = definition + "</linearGradient></defs>"
     svg.add(definition)
@@ -5096,12 +5096,12 @@ function drawColorbar(
         )
         i = i + 1
     }
-    if axes.colorbar.label != "" {
+    if axes.colorBar.label != "" {
         let labelX := barX + barWidth + 50.0
         let labelY := (barY + barY + barHeight) / 2.0
         svg.add(
             textElement(
-                axes.colorbar.label,
+                axes.colorBar.label,
                 labelX,
                 labelY,
                 style.labelSize,
@@ -5809,9 +5809,9 @@ function renderAxes(
     let tickOut := if style.tickDirection == "in" then 0.0 else style.majorTickLength
     let metrics := legendMetrics(axes, style)
     let outside := legendOutside(axes, style) && axes.legendShown && axes.legendItems.length() > 0
-    let colorbarReserve :=
-        if axes.colorbar.visible then style.colorbarWidth +
-            (if axes.colorbar.label == "" then 52.0 else 76.0)
+    let colorBarReserve :=
+        if axes.colorBar.visible then style.colorbarWidth +
+            (if axes.colorBar.label == "" then 52.0 else 76.0)
         else 0.0
     let legendReserve := if outside then metrics.width + 12.0 else 0.0
     let (titleText, titleSize) :=
@@ -5837,7 +5837,7 @@ function renderAxes(
                 if titleLines == 0 then 0.0
                     else titleSize * 1.2 * titleLines.toDouble() + style.titlePad
             )
-    let rightMargin := 5.0 + colorbarReserve + legendReserve
+    let rightMargin := 5.0 + colorBarReserve + legendReserve
     let mut plotLeft := cellX + leftMargin
     let mut plotRight := cellX + cellW - rightMargin
     let mut plotTop := cellY + topMargin
@@ -6046,12 +6046,12 @@ function renderAxes(
             ),
         )
     }
-    // Legend and colorbar.
+    // Legend and color bar.
     if axes.legendShown && axes.legendItems.length() > 0 {
         let position :=
             (if axes.legendPosition == "" then style.legendPosition else axes.legendPosition).toLower()
         if outside {
-            let legendX := plotRight + colorbarReserve + 12.0
+            let legendX := plotRight + colorBarReserve + 12.0
             drawLegendAt(svg, axes, style, legendX, plotTop, metrics)
         } else if position.contains("upper left") {
             drawLegendAt(svg, axes, style, plotLeft + 5.0, plotTop + 5.0, metrics)
@@ -6101,7 +6101,7 @@ function renderAxes(
             drawLegendAt(svg, axes, style, plotRight - metrics.width - 5.0, plotTop + 5.0, metrics)
         }
     }
-    drawColorbar(svg, axes, style, plotLeft, plotTop, plotRight, plotBottom, index)
+    drawColorBar(svg, axes, style, plotLeft, plotTop, plotRight, plotBottom, index)
     // Annotations use data coordinates and carry an arrow.
     for (annotation in axes.annotations) {
         let ax := t.px(annotation.textX)
@@ -6303,7 +6303,7 @@ class XValues {
 }
 
 function xValuesFromColumn(column : Column) : XValues {
-    let kind := column.dtype()
+    let kind := column.dType()
     if kind == "str" {
         XValues([], column.texts(), true)
     } else if kind == "bool" {
@@ -6426,9 +6426,9 @@ public class Figure {
         this.style.top = clamp(top, 0.05, 1.0)
     }
 
-    public mut function spacing(wspace : double, hspace : double) : void {
-        this.style.wspace = max(0.0, wspace)
-        this.style.hspace = max(0.0, hspace)
+    public mut function spacing(wSpace : double, hSpace : double) : void {
+        this.style.wSpace = max(0.0, wSpace)
+        this.style.hSpace = max(0.0, hSpace)
     }
 
     public mut function tightLayout() : void {
@@ -7345,7 +7345,7 @@ public class Figure {
         )
     }
 
-    public mut function barh(
+    public mut function barH(
         labels : List[String],
         values : List[double],
         width : double = -1.0,
@@ -7373,7 +7373,7 @@ public class Figure {
         )
     }
 
-    public mut function barh(
+    public mut function barH(
         labels : List[String],
         values : List[Int],
         width : double = -1.0,
@@ -7384,7 +7384,7 @@ public class Figure {
         edgeWidth : double = 0.0,
         offset : double = 0.0,
     ) : void {
-        this.barh(
+        this.barH(
             labels,
             [v.toDouble() for v in values],
             width = width,
@@ -7616,7 +7616,7 @@ public class Figure {
     public mut function errorBar(
         x : List[double],
         y : List[double],
-        yerr : List[double],
+        yErr : List[double],
         label : String = "",
         color : String = "",
         width : double = -1.0,
@@ -7628,8 +7628,8 @@ public class Figure {
         this.plotErrorValues(
             x,
             y,
-            yerr,
-            yerr,
+            yErr,
+            yErr,
             [],
             [],
             [],
@@ -7646,7 +7646,7 @@ public class Figure {
     public mut function errorBar(
         x : List[Int],
         y : List[double],
-        yerr : List[double],
+        yErr : List[double],
         label : String = "",
         color : String = "",
         width : double = -1.0,
@@ -7658,7 +7658,7 @@ public class Figure {
         this.errorBar(
             [v.toDouble() for v in x],
             y,
-            yerr,
+            yErr,
             label = label,
             color = color,
             width = width,
@@ -7702,7 +7702,7 @@ public class Figure {
 
     public mut function errorBarSeries(
         series : Series,
-        yerr : List[double],
+        yErr : List[double],
         label : String = "",
         color : String = "",
         width : double = -1.0,
@@ -7715,8 +7715,8 @@ public class Figure {
             this.plotErrorValues(
                 [],
                 series.toFloats(),
-                yerr,
-                yerr,
+                yErr,
+                yErr,
                 [],
                 [],
                 x.labels,
@@ -7732,8 +7732,8 @@ public class Figure {
             this.plotErrorValues(
                 x.values,
                 series.toFloats(),
-                yerr,
-                yerr,
+                yErr,
+                yErr,
                 [],
                 [],
                 [],
@@ -8135,9 +8135,9 @@ public class Figure {
         matrix : List[List[double]],
         rowLabels : List[String] = [],
         colLabels : List[String] = [],
-        cmap : String = "viridis",
-        colorbar : Bool = true,
-        colorbarLabel : String = "",
+        cMap : String = "viridis",
+        colorBar : Bool = true,
+        colorBarLabel : String = "",
         grid : Bool = false,
     ) : void {
         if matrix.length() == 0 { return }
@@ -8149,12 +8149,12 @@ public class Figure {
                 matrix,
                 rowLabels,
                 colLabels,
-                cmap,
+                cMap,
                 nanValue(),
                 nanValue(),
                 grid,
-                colorbarLabel,
-                colorbar,
+                colorBarLabel,
+                colorBar,
             )
         let (low, high) := heatmapRange(map)
         this.current.pieMode = false
@@ -8172,8 +8172,8 @@ public class Figure {
             this.current.yTickLabels = rowLabels
         }
         this.current.addHeatmap(map)
-        this.current.colorbar = Colorbar(cmap, low, high, colorbarLabel)
-        this.current.colorbar.visible = colorbar
+        this.current.colorBar = ColorBar(cMap, low, high, colorBarLabel)
+        this.current.colorBar.visible = colorBar
         this.current.colorCount = this.current.colorCount + 1
     }
 
@@ -8181,17 +8181,17 @@ public class Figure {
         matrix : List[List[double]],
         rowLabels : List[String],
         colLabels : List[String],
-        cmap : String,
+        cMap : String,
         vmin : double,
         vmax : double,
-        colorbar : Bool = true,
-        colorbarLabel : String = "",
+        colorBar : Bool = true,
+        colorBarLabel : String = "",
     ) : void {
         if matrix.length() == 0 { return }
         let rows := matrix.length()
         let cols := listAt(matrix, 0).length()
         let map :=
-            Heatmap(matrix, rowLabels, colLabels, cmap, vmin, vmax, false, colorbarLabel, colorbar)
+            Heatmap(matrix, rowLabels, colLabels, cMap, vmin, vmax, false, colorBarLabel, colorBar)
         this.current.pieMode = false
         this.current.aspect = "equal"
         this.current.xMin = 0.0
@@ -8207,16 +8207,16 @@ public class Figure {
             this.current.yTickLabels = rowLabels
         }
         this.current.addHeatmap(map)
-        this.current.colorbar = Colorbar(cmap, vmin, vmax, colorbarLabel)
-        this.current.colorbar.visible = colorbar
+        this.current.colorBar = ColorBar(cMap, vmin, vmax, colorBarLabel)
+        this.current.colorBar.visible = colorBar
     }
 
-    public mut function imshow(
+    public mut function imShow(
         matrix : List[List[double]],
-        cmap : String = "viridis",
-        colorbar : Bool = true,
+        cMap : String = "viridis",
+        colorBar : Bool = true,
     ) : void {
-        this.heatmap(matrix, cmap = cmap, colorbar = colorbar)
+        this.heatmap(matrix, cMap = cMap, colorBar = colorBar)
     }
 
     // ---- pie charts
@@ -8406,10 +8406,10 @@ public class Figure {
         let safeRight := max(left + 20.0, right)
         let count := this.rows * this.cols
         let gapX :=
-            if this.cols > 1 then this.style.wspace * (safeRight - left) / this.cols.toDouble()
+            if this.cols > 1 then this.style.wSpace * (safeRight - left) / this.cols.toDouble()
             else 0.0
         let gapY :=
-            if this.rows > 1 then this.style.hspace * (bottom - safeTop) / this.rows.toDouble()
+            if this.rows > 1 then this.style.hSpace * (bottom - safeTop) / this.rows.toDouble()
             else 0.0
         let cellWidth :=
             (safeRight - left - gapX * (this.cols - 1).toDouble()) / this.cols.toDouble()
@@ -8765,7 +8765,7 @@ public class Figure {
             )
         }
 
-    public mut function barhFrame(
+    public mut function barHFrame(
         frame : DataFrame,
         x : String = "",
         y : List[String] = [],
@@ -8826,7 +8826,7 @@ public class Figure {
         markerSize : double = -1.0,
         alpha : double = 0.8,
         label : String = "",
-        cmap : String = "viridis",
+        cMap : String = "viridis",
     ) : void or
         Error {
             if y == "" { return Error("scatterFrame needs a y column") }
@@ -8873,7 +8873,7 @@ public class Figure {
             }
             if !frame.hasColumn(colorBy) { return Error("no column named " + colorBy) }
             let colorSeries := frame.col(colorBy)?
-            let kind := colorSeries.dtype()
+            let kind := colorSeries.dType()
             if kind == "str" || kind == "bool" {
                 let texts := colorSeries.toStrings()
                 let categories := uniqueTexts(texts)
@@ -8935,8 +8935,8 @@ public class Figure {
             let high := if bounds.any && bounds.high > bounds.low then bounds.high else low + 1.0
             let pointColors : List[String] =
                 [
-                    colormapColor(
-                        cmap,
+                    colorMapColor(
+                        cMap,
                         (listAt(values, min(i, values.length() - 1)) - low) / (high - low),
                     )
                     for i in range(count)
@@ -8955,9 +8955,9 @@ public class Figure {
                     label,
                 ),
             )
-            this.current.colorbar =
-                Colorbar(cmap, low, high, if label == "" then colorBy else label)
-            this.current.colorbar.visible = true
+            this.current.colorBar =
+                ColorBar(cMap, low, high, if label == "" then colorBy else label)
+            this.current.colorBar.visible = true
             this.current.colorCount = this.current.colorCount + 1
         }
 
@@ -9042,9 +9042,9 @@ public class Figure {
     public mut function heatmapFrame(
         frame : DataFrame,
         columns : List[String] = [],
-        cmap : String = "viridis",
-        colorbar : Bool = true,
-        colorbarLabel : String = "",
+        cMap : String = "viridis",
+        colorBar : Bool = true,
+        colorBarLabel : String = "",
     ) : void or
         Error {
             let names := frameNumericColumns(frame, columns)?
@@ -9061,7 +9061,7 @@ public class Figure {
                     for r in range(rows)
                 ]
             let rowLabels := frame.index.texts()
-            this.heatmap(matrix, rowLabels, names, cmap, colorbar, colorbarLabel, false)
+            this.heatmap(matrix, rowLabels, names, cMap, colorBar, colorBarLabel, false)
         }
 
     public mut function pieFrame(
@@ -9134,7 +9134,7 @@ public class Figure {
         if label != "" { this.legendLine(label, chosen, dash, "", actualWidth, 0.0, alpha) }
     }
 
-    public mut function axhline(
+    public mut function axHLine(
         y : double,
         label : String = "",
         color : String = "",
@@ -9152,7 +9152,7 @@ public class Figure {
         )
     }
 
-    public mut function axvline(
+    public mut function axVLine(
         x : double,
         label : String = "",
         color : String = "",
@@ -9290,13 +9290,13 @@ public class Figure {
         )
     }
 
-    public mut function clabel(text : String) : void = this.panelLabel(text)
+    public mut function cLabel(text : String) : void = this.panelLabel(text)
 
     public mut function errorBarXY(
         x : List[double],
         y : List[double],
-        xerr : List[double],
-        yerr : List[double],
+        xErr : List[double],
+        yErr : List[double],
         label : String = "",
         color : String = "",
         width : double = -1.0,
@@ -9308,10 +9308,10 @@ public class Figure {
         this.plotErrorValues(
             x,
             y,
-            yerr,
-            yerr,
-            xerr,
-            xerr,
+            yErr,
+            yErr,
+            xErr,
+            xErr,
             [],
             label,
             color,
@@ -9323,7 +9323,7 @@ public class Figure {
         )
     }
 
-    public mut function barh(
+    public mut function barH(
         positions : List[double],
         values : List[double],
         width : double = -1.0,
@@ -9349,7 +9349,7 @@ public class Figure {
         )
     }
 
-    public mut function barh(
+    public mut function barH(
         positions : List[Int],
         values : List[double],
         width : double = -1.0,
@@ -9359,7 +9359,7 @@ public class Figure {
         edgeColor : String = "",
         edgeWidth : double = 0.0,
     ) : void {
-        this.barh(
+        this.barH(
             [v.toDouble() for v in positions],
             values,
             width = width,
@@ -9404,10 +9404,10 @@ public class Figure {
         levels : List[double],
         rowLabels : List[String],
         colLabels : List[String],
-        cmap : String,
+        cMap : String,
         lineWidth : double,
-        colorbar : Bool,
-        colorbarLabel : String,
+        colorBar : Bool,
+        colorBarLabel : String,
     ) : void {
         if matrix.length() == 0 { return }
         let rows := matrix.length()
@@ -9441,25 +9441,25 @@ public class Figure {
                 rowLabels,
                 colLabels,
                 chosen,
-                cmap,
+                cMap,
                 max(0.2, lineWidth),
-                colorbarLabel,
-                colorbar,
+                colorBarLabel,
+                colorBar,
             ),
         )
-        this.current.colorbar = Colorbar(cmap, low, high, colorbarLabel)
-        this.current.colorbar.visible = colorbar
+        this.current.colorBar = ColorBar(cMap, low, high, colorBarLabel)
+        this.current.colorBar.visible = colorBar
     }
 
     public mut function contour(
         matrix : List[List[double]],
         levels : Int = 7,
-        cmap : String = "viridis",
+        cMap : String = "viridis",
         lineWidth : double = 1.0,
         rowLabels : List[String] = [],
         colLabels : List[String] = [],
-        colorbar : Bool = true,
-        colorbarLabel : String = "",
+        colorBar : Bool = true,
+        colorBarLabel : String = "",
     ) : void {
         if matrix.length() == 0 { return }
         let bounds := Bounds()
@@ -9476,32 +9476,32 @@ public class Figure {
             chosen,
             rowLabels,
             colLabels,
-            cmap,
+            cMap,
             lineWidth,
-            colorbar,
-            colorbarLabel,
+            colorBar,
+            colorBarLabel,
         )
     }
 
     public mut function contour(
         matrix : List[List[double]],
         levels : List[double],
-        cmap : String = "viridis",
+        cMap : String = "viridis",
         lineWidth : double = 1.0,
         rowLabels : List[String] = [],
         colLabels : List[String] = [],
-        colorbar : Bool = true,
-        colorbarLabel : String = "",
+        colorBar : Bool = true,
+        colorBarLabel : String = "",
     ) : void {
         this.addContourMatrix(
             matrix,
             levels,
             rowLabels,
             colLabels,
-            cmap,
+            cMap,
             lineWidth,
-            colorbar,
-            colorbarLabel,
+            colorBar,
+            colorBarLabel,
         )
     }
 
@@ -9509,10 +9509,10 @@ public class Figure {
         frame : DataFrame,
         columns : List[String] = [],
         levels : Int = 7,
-        cmap : String = "viridis",
+        cMap : String = "viridis",
         lineWidth : double = 1.0,
-        colorbar : Bool = true,
-        colorbarLabel : String = "",
+        colorBar : Bool = true,
+        colorBarLabel : String = "",
     ) : void or
         Error {
             let names := frameNumericColumns(frame, columns)?
@@ -9531,12 +9531,12 @@ public class Figure {
             this.contour(
                 matrix,
                 levels,
-                cmap,
+                cMap,
                 lineWidth,
                 frame.index.texts(),
                 names,
-                colorbar,
-                colorbarLabel,
+                colorBar,
+                colorBarLabel,
             )
         }
 
@@ -9709,10 +9709,10 @@ public class Figure {
         markerSize : double = -1.0,
         alpha : double = 0.8,
         label : String = "",
-        cmap : String = "viridis",
+        cMap : String = "viridis",
     ) : void or
         Error {
-            this.scatterFrame(frame, x, y, colorBy, sizeBy, marker, markerSize, alpha, label, cmap)
+            this.scatterFrame(frame, x, y, colorBy, sizeBy, marker, markerSize, alpha, label, cMap)
         }
 
     public mut function hist(
@@ -9778,10 +9778,10 @@ public class Figure {
             this.pieFrame(frame, values, labels, colors, startAngle, donut, autoPercent)
         }
 
-    public mut function savefig(path : String, dpi : Int = -1) : void or Error with Effects =
+    public mut function saveFig(path : String, dpi : Int = -1) : void or Error with Effects =
         this.save(path, dpi)
 
-    public mut function suptitle(text : String, size : double = -1.0) : void =
+    public mut function supTitle(text : String, size : double = -1.0) : void =
         this.figureTitleText(text, size)
 }
 
@@ -9799,7 +9799,7 @@ function frameNumericColumns(frame : DataFrame, wanted : List[String]) : List[St
         for (name in wanted) {
             if !frame.hasColumn(name) { return Error("no column named " + name) }
             let series := frame.col(name)?
-            let kind := series.dtype()
+            let kind := series.dType()
             if kind != "int64" && kind != "float64" && kind != "bool" {
                 return Error("column " + name + " is not numeric")
             }
@@ -9809,7 +9809,7 @@ function frameNumericColumns(frame : DataFrame, wanted : List[String]) : List[St
     let mut names : Array[String] = Array.empty()
     for (name in frame.names) {
         let series := frame.col(name)?
-        let kind := series.dtype()
+        let kind := series.dType()
         if kind == "int64" || kind == "float64" { names.append(name) }
     }
     if names.length() == 0 { return Error("the frame has no numeric columns") }
@@ -9819,7 +9819,7 @@ function frameNumericColumns(frame : DataFrame, wanted : List[String]) : List[St
 function frameNumericValues(frame : DataFrame, name : String) : List[double] or Error {
     if !frame.hasColumn(name) { return Error("no column named " + name) }
     let series := frame.col(name)?
-    let kind := series.dtype()
+    let kind := series.dType()
     if kind == "str" { return Error("column " + name + " is not numeric") }
     series.toFloats()
 }

@@ -17,7 +17,7 @@ let mut correlationTotal := 0.0
 for (let rep : Int = 0; rep < reps; rep = rep + 1) {
     meanTotal = meanTotal + stats.mean(x)
     varianceTotal = varianceTotal + stats.variance(x)
-    stddevTotal = stddevTotal + stats.stddev(x)
+    stddevTotal = stddevTotal + stats.stdDev(x)
     let covariance := stats.covariance(data)
     let correlation := stats.correlation(data)
     covarianceTotal = covarianceTotal + covariance[0, 1]

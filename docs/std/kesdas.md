@@ -69,7 +69,7 @@ print(units[-1])
 The brackets are the short forms of `at`. They stop the program when the
 column name is missing or the position is outside the series, the way `Array`
 and `String` brackets do. Positions count from the start; `-1` is the last row,
-as in `iloc`.
+as in `iLoc`.
 
 Use `col()` when a missing column is a case to handle. It returns
 `Series or Error`, so `?` passes a `DataError.MissingColumn` to the caller
@@ -145,7 +145,7 @@ print(byRegion.sortValues("revenue", ascending = false)?)
 A missing cell is not a zero. Numeric columns hold a missing marker, and the
 aggregations skip it: `sum`, `mean`, `count` and the rest behave as pandas does.
 Use `frame.dropNa()` to remove rows with a missing cell, `series.fillNa(value)` to
-replace them, or `interpolate`, `ffill` and `bfill` to fill from neighbours.
+replace them, or `interpolate`, `fFill` and `bFill` to fill from neighbours.
 
 
 The complete member list, with every signature and argument, is in the [std.kesdas reference](kesdas-api.md).

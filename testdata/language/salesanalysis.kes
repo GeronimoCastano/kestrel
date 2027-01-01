@@ -24,7 +24,7 @@ function main() : void or Error with Effects {
 
     print("=== raw mixed frame")
     print(sales)
-    print(sales.dtypes())
+    print(sales.dTypes())
 
     // Missing discounts become zero before the arithmetic.
     let clean := sales.fillNa(0.0)

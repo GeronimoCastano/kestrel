@@ -73,7 +73,7 @@ public function formatDate(t : DateTime) : String = f"{t.year:04d}-{t.month:02d}
 
 function digits(text : String, start : Int, count : Int) : Int or Error {
     let part := text.slice(start, start + count)
-    if part.length() != count || !part.isdigit() {
+    if part.length() != count || !part.isDigit() {
         return Error(f"Expected {count} digits at position {start} of \"{text}\".")
     }
     return parseInt(part)
@@ -123,7 +123,7 @@ function offsetOf(zone : String, text : String) : Int or Error {
 public function parse(text : String) : DateTime or Error {
     if text.slice(4, 5) != "-" ||
         text.slice(7, 8) != "-" ||
-        !(text.slice(0, 4) + text.slice(5, 7) + text.slice(8, 10)).isdigit() {
+        !(text.slice(0, 4) + text.slice(5, 7) + text.slice(8, 10)).isDigit() {
             return Error(f"Expected YYYY-MM-DD in \"{text}\".")
         }
     let year := digits(text, 0, 4)?
@@ -148,7 +148,7 @@ public function parse(text : String) : DateTime or Error {
         at = 19
         if text.slice(19, 20) == "." {
             at = 20
-            while text.slice(at, at + 1).isdigit() {
+            while text.slice(at, at + 1).isDigit() {
                 at += 1
             }
             if at == 20 {
@@ -218,7 +218,7 @@ public function format(t : DateTime, pattern : String) : String {
             // Any other code stays as it is written.
             _ => pattern.slice(at, start + 1),
         }
-        let trims := short && part.length() == 2 && part.startsWith("0") && part.isdigit()
+        let trims := short && part.length() == 2 && part.startsWith("0") && part.isDigit()
         out = out + (if trims then part.slice(1, 2) else part)
         at = start + 1
     }
@@ -269,7 +269,7 @@ public function parse(text : String, pattern : String) : DateTime or Error {
         let mut wide := 0
         if ["Y", "y", "m", "d", "H", "I", "M", "S"].contains(code) {
             let most := if code == "Y" then 4 else 2
-            while wide < most && text.slice(at + wide, at + wide + 1).isdigit() {
+            while wide < most && text.slice(at + wide, at + wide + 1).isDigit() {
                 wide += 1
             }
             if wide == 0 || (code == "Y" && wide < 4) || (code == "y" && wide < 2) {
@@ -337,7 +337,7 @@ public function parse(text : String, pattern : String) : DateTime or Error {
                 wide = 1
                 while wide < 6 &&
                     (
-                        text.slice(at + wide, at + wide + 1).isdigit() ||
+                        text.slice(at + wide, at + wide + 1).isDigit() ||
                             (wide == 3 && text.slice(at + 3, at + 4) == ":")
                     ) {
                         wide += 1
@@ -568,7 +568,7 @@ function skipName(text : String) : String or Error {
         return if end < 0 then Error("bad rule") else text.slice(end + 1, text.length())
     }
     let mut at := 0
-    while at < text.length() && text.slice(at, at + 1).isalpha() {
+    while at < text.length() && text.slice(at, at + 1).isAlpha() {
         at += 1
     }
     return if at < 3 then Error("bad rule") else text.slice(at, text.length())

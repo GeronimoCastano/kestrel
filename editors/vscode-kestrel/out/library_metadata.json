@@ -1647,8 +1647,8 @@
       "documentation": "Writes `text` to standard output, without a newline."
     },
     {
-      "name": "eprint",
-      "signature": "std.io.eprint(text : String) : void with Effects",
+      "name": "ePrint",
+      "signature": "std.io.ePrint(text : String) : void with Effects",
       "parameters": [
         "text : String"
       ],
@@ -3719,8 +3719,8 @@
       "documentation": ""
     },
     {
-      "name": "dtype",
-      "signature": "Column.dtype() : String",
+      "name": "dType",
+      "signature": "Column.dType() : String",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "Column",
@@ -3950,8 +3950,8 @@
       "documentation": ""
     },
     {
-      "name": "ndim",
-      "signature": "Series.ndim() : Int",
+      "name": "nDim",
+      "signature": "Series.nDim() : Int",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -3966,8 +3966,8 @@
       "documentation": ""
     },
     {
-      "name": "dtype",
-      "signature": "Series.dtype() : String",
+      "name": "dType",
+      "signature": "Series.dType() : String",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4118,10 +4118,10 @@
       "documentation": ""
     },
     {
-      "name": "astype",
-      "signature": "Series.astype(dtype : String) : Series",
+      "name": "asType",
+      "signature": "Series.asType(dType : String) : Series",
       "parameters": [
-        "dtype : String"
+        "dType : String"
       ],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -4159,8 +4159,8 @@
       "documentation": ""
     },
     {
-      "name": "iloc",
-      "signature": "Series.iloc(position : Int) : Scalar",
+      "name": "iLoc",
+      "signature": "Series.iLoc(position : Int) : Scalar",
       "parameters": [
         "position : Int"
       ],
@@ -4169,8 +4169,8 @@
       "documentation": ""
     },
     {
-      "name": "iloc",
-      "signature": "Series.iloc(positions : List[Int]) : Series",
+      "name": "iLoc",
+      "signature": "Series.iLoc(positions : List[Int]) : Series",
       "parameters": [
         "positions : List[Int]"
       ],
@@ -4179,8 +4179,8 @@
       "documentation": ""
     },
     {
-      "name": "iat",
-      "signature": "Series.iat(position : Int) : Scalar",
+      "name": "iAt",
+      "signature": "Series.iAt(position : Int) : Scalar",
       "parameters": [
         "position : Int"
       ],
@@ -4384,8 +4384,8 @@
       "documentation": ""
     },
     {
-      "name": "nlargest",
-      "signature": "Series.nlargest(n : Int = 5) : Series",
+      "name": "nLargest",
+      "signature": "Series.nLargest(n : Int = 5) : Series",
       "parameters": [
         "n : Int = 5"
       ],
@@ -4394,8 +4394,8 @@
       "documentation": ""
     },
     {
-      "name": "nsmallest",
-      "signature": "Series.nsmallest(n : Int = 5) : Series",
+      "name": "nSmallest",
+      "signature": "Series.nSmallest(n : Int = 5) : Series",
       "parameters": [
         "n : Int = 5"
       ],
@@ -5241,16 +5241,16 @@
       "documentation": ""
     },
     {
-      "name": "ffill",
-      "signature": "Series.ffill() : Series",
+      "name": "fFill",
+      "signature": "Series.fFill() : Series",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "Series",
       "documentation": ""
     },
     {
-      "name": "bfill",
-      "signature": "Series.bfill() : Series",
+      "name": "bFill",
+      "signature": "Series.bFill() : Series",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -5403,8 +5403,8 @@
       "documentation": ""
     },
     {
-      "name": "nunique",
-      "signature": "Series.nunique() : Int",
+      "name": "nUnique",
+      "signature": "Series.nUnique() : Int",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "Series",
@@ -5600,9 +5600,9 @@
     },
     {
       "name": "ewmHalfLife",
-      "signature": "Series.ewmHalfLife(halflife : double, adjust : Bool = true, minPeriods : Int = 0) : EWM",
+      "signature": "Series.ewmHalfLife(halfLife : double, adjust : Bool = true, minPeriods : Int = 0) : EWM",
       "parameters": [
-        "halflife : double",
+        "halfLife : double",
         "adjust : Bool = true",
         "minPeriods : Int = 0"
       ],
@@ -5787,8 +5787,8 @@
       "documentation": ""
     },
     {
-      "name": "autocorr",
-      "signature": "Series.autocorr(lag : Int = 1) : Scalar",
+      "name": "autoCorr",
+      "signature": "Series.autoCorr(lag : Int = 1) : Scalar",
       "parameters": [
         "lag : Int = 1"
       ],
@@ -6157,8 +6157,8 @@
       "documentation": ""
     },
     {
-      "name": "swapcase",
-      "signature": "StringMethods.swapcase() : Series",
+      "name": "swapCase",
+      "signature": "StringMethods.swapCase() : Series",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "StringMethods",
@@ -6269,8 +6269,8 @@
       "documentation": ""
     },
     {
-      "name": "ljust",
-      "signature": "StringMethods.ljust(width : Int) : Series",
+      "name": "lJust",
+      "signature": "StringMethods.lJust(width : Int) : Series",
       "parameters": [
         "width : Int"
       ],
@@ -6279,8 +6279,8 @@
       "documentation": ""
     },
     {
-      "name": "rjust",
-      "signature": "StringMethods.rjust(width : Int) : Series",
+      "name": "rJust",
+      "signature": "StringMethods.rJust(width : Int) : Series",
       "parameters": [
         "width : Int"
       ],
@@ -6299,8 +6299,8 @@
       "documentation": ""
     },
     {
-      "name": "zfill",
-      "signature": "StringMethods.zfill(width : Int) : Series",
+      "name": "zFill",
+      "signature": "StringMethods.zFill(width : Int) : Series",
       "parameters": [
         "width : Int"
       ],
@@ -6375,8 +6375,8 @@
       "documentation": ""
     },
     {
-      "name": "rfind",
-      "signature": "StringMethods.rfind(part : String) : Series",
+      "name": "rFind",
+      "signature": "StringMethods.rFind(part : String) : Series",
       "parameters": [
         "part : String"
       ],
@@ -6456,8 +6456,8 @@
       "documentation": ""
     },
     {
-      "name": "ndim",
-      "signature": "DataFrame.ndim() : Int",
+      "name": "nDim",
+      "signature": "DataFrame.nDim() : Int",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6498,8 +6498,8 @@
       "documentation": ""
     },
     {
-      "name": "dtypes",
-      "signature": "DataFrame.dtypes() : Series",
+      "name": "dTypes",
+      "signature": "DataFrame.dTypes() : Series",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6615,8 +6615,8 @@
       "documentation": ""
     },
     {
-      "name": "iloc",
-      "signature": "DataFrame.iloc(positions : List[Int]) : DataFrame",
+      "name": "iLoc",
+      "signature": "DataFrame.iLoc(positions : List[Int]) : DataFrame",
       "parameters": [
         "positions : List[Int]"
       ],
@@ -6635,8 +6635,8 @@
       "documentation": ""
     },
     {
-      "name": "iloc",
-      "signature": "DataFrame.iloc(position : Int) : Series",
+      "name": "iLoc",
+      "signature": "DataFrame.iLoc(position : Int) : Series",
       "parameters": [
         "position : Int"
       ],
@@ -6666,8 +6666,8 @@
       "documentation": ""
     },
     {
-      "name": "iat",
-      "signature": "DataFrame.iat(row : Int, column : Int) : Scalar or Error",
+      "name": "iAt",
+      "signature": "DataFrame.iAt(row : Int, column : Int) : Scalar or Error",
       "parameters": [
         "row : Int",
         "column : Int"
@@ -6677,8 +6677,8 @@
       "documentation": ""
     },
     {
-      "name": "iterrows",
-      "signature": "DataFrame.iterrows() : List[(Scalar, Series)]",
+      "name": "iterRows",
+      "signature": "DataFrame.iterRows() : List[(Scalar, Series)]",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -6762,8 +6762,8 @@
       "documentation": ""
     },
     {
-      "name": "nlargest",
-      "signature": "DataFrame.nlargest(n : Int, by : String) : DataFrame or Error",
+      "name": "nLargest",
+      "signature": "DataFrame.nLargest(n : Int, by : String) : DataFrame or Error",
       "parameters": [
         "n : Int",
         "by : String"
@@ -6773,8 +6773,8 @@
       "documentation": ""
     },
     {
-      "name": "nsmallest",
-      "signature": "DataFrame.nsmallest(n : Int, by : String) : DataFrame or Error",
+      "name": "nSmallest",
+      "signature": "DataFrame.nSmallest(n : Int, by : String) : DataFrame or Error",
       "parameters": [
         "n : Int",
         "by : String"
@@ -6954,20 +6954,20 @@
       "documentation": ""
     },
     {
-      "name": "astype",
-      "signature": "DataFrame.astype(dtype : String) : DataFrame",
+      "name": "asType",
+      "signature": "DataFrame.asType(dType : String) : DataFrame",
       "parameters": [
-        "dtype : String"
+        "dType : String"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
       "documentation": ""
     },
     {
-      "name": "selectDtypes",
-      "signature": "DataFrame.selectDtypes(dtype : String) : DataFrame",
+      "name": "selectDTypes",
+      "signature": "DataFrame.selectDTypes(dType : String) : DataFrame",
       "parameters": [
-        "dtype : String"
+        "dType : String"
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -7436,8 +7436,8 @@
       "documentation": ""
     },
     {
-      "name": "nunique",
-      "signature": "DataFrame.nunique() : Series",
+      "name": "nUnique",
+      "signature": "DataFrame.nUnique() : Series",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -7524,8 +7524,8 @@
       "documentation": ""
     },
     {
-      "name": "corrwith",
-      "signature": "DataFrame.corrwith(other : DataFrame) : Series",
+      "name": "corrWith",
+      "signature": "DataFrame.corrWith(other : DataFrame) : Series",
       "parameters": [
         "other : DataFrame"
       ],
@@ -7650,12 +7650,12 @@
     },
     {
       "name": "pivotTable",
-      "signature": "DataFrame.pivotTable(index : String, columns : String, values : String, aggfunc : String = \"mean\") : DataFrame or Error",
+      "signature": "DataFrame.pivotTable(index : String, columns : String, values : String, aggFunc : String = \"mean\") : DataFrame or Error",
       "parameters": [
         "index : String",
         "columns : String",
         "values : String",
-        "aggfunc : String = \"mean\""
+        "aggFunc : String = \"mean\""
       ],
       "module": "std.kesdas",
       "receiver": "DataFrame",
@@ -7687,8 +7687,8 @@
       "documentation": ""
     },
     {
-      "name": "crosstab",
-      "signature": "DataFrame.crosstab(index : String, columns : String) : DataFrame or Error",
+      "name": "crossTab",
+      "signature": "DataFrame.crossTab(index : String, columns : String) : DataFrame or Error",
       "parameters": [
         "index : String",
         "columns : String"
@@ -8185,8 +8185,8 @@
       "documentation": ""
     },
     {
-      "name": "nunique",
-      "signature": "GroupBy.nunique() : DataFrame",
+      "name": "nUnique",
+      "signature": "GroupBy.nUnique() : DataFrame",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "GroupBy",
@@ -8257,8 +8257,8 @@
       "documentation": ""
     },
     {
-      "name": "ngroup",
-      "signature": "GroupBy.ngroup() : Series",
+      "name": "nGroup",
+      "signature": "GroupBy.nGroup() : Series",
       "parameters": [],
       "module": "std.kesdas",
       "receiver": "GroupBy",
@@ -10979,8 +10979,8 @@
       "documentation": ""
     },
     {
-      "name": "seabornWhitegrid",
-      "signature": "Style.seabornWhitegrid() : Style",
+      "name": "seabornWhiteGrid",
+      "signature": "Style.seabornWhiteGrid() : Style",
       "parameters": [],
       "module": "std.kesplot",
       "static": "Style",
@@ -11003,8 +11003,8 @@
       "documentation": ""
     },
     {
-      "name": "fivethirtyeight",
-      "signature": "Style.fivethirtyeight() : Style",
+      "name": "fiveThirtyEight",
+      "signature": "Style.fiveThirtyEight() : Style",
       "parameters": [],
       "module": "std.kesplot",
       "static": "Style",
@@ -11276,10 +11276,10 @@
     },
     {
       "name": "copy",
-      "signature": "Colorbar.copy() : Colorbar",
+      "signature": "ColorBar.copy() : ColorBar",
       "parameters": [],
       "module": "std.kesplot",
-      "receiver": "Colorbar",
+      "receiver": "ColorBar",
       "documentation": ""
     },
     {
@@ -11576,10 +11576,10 @@
     },
     {
       "name": "spacing",
-      "signature": "Figure.spacing(wspace : double, hspace : double) : void",
+      "signature": "Figure.spacing(wSpace : double, hSpace : double) : void",
       "parameters": [
-        "wspace : double",
-        "hspace : double"
+        "wSpace : double",
+        "hSpace : double"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -12384,8 +12384,8 @@
       "documentation": ""
     },
     {
-      "name": "barh",
-      "signature": "Figure.barh(labels : List[String], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
+      "name": "barH",
+      "signature": "Figure.barH(labels : List[String], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
       "parameters": [
         "labels : List[String]",
         "values : List[double]",
@@ -12402,8 +12402,8 @@
       "documentation": ""
     },
     {
-      "name": "barh",
-      "signature": "Figure.barh(labels : List[String], values : List[Int], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
+      "name": "barH",
+      "signature": "Figure.barH(labels : List[String], values : List[Int], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0, offset : double = 0.0) : void",
       "parameters": [
         "labels : List[String]",
         "values : List[Int]",
@@ -12551,11 +12551,11 @@
     },
     {
       "name": "errorBar",
-      "signature": "Figure.errorBar(x : List[double], y : List[double], yerr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
+      "signature": "Figure.errorBar(x : List[double], y : List[double], yErr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
-        "yerr : List[double]",
+        "yErr : List[double]",
         "label : String = \"\"",
         "color : String = \"\"",
         "width : double = -1.0",
@@ -12570,11 +12570,11 @@
     },
     {
       "name": "errorBar",
-      "signature": "Figure.errorBar(x : List[Int], y : List[double], yerr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
+      "signature": "Figure.errorBar(x : List[Int], y : List[double], yErr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[Int]",
         "y : List[double]",
-        "yerr : List[double]",
+        "yErr : List[double]",
         "label : String = \"\"",
         "color : String = \"\"",
         "width : double = -1.0",
@@ -12609,10 +12609,10 @@
     },
     {
       "name": "errorBarSeries",
-      "signature": "Figure.errorBarSeries(series : Series, yerr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, marker : String = \"\", markerSize : double = -1.0) : void",
+      "signature": "Figure.errorBarSeries(series : Series, yErr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, marker : String = \"\", markerSize : double = -1.0) : void",
       "parameters": [
         "series : Series",
-        "yerr : List[double]",
+        "yErr : List[double]",
         "label : String = \"\"",
         "color : String = \"\"",
         "width : double = -1.0",
@@ -12787,14 +12787,14 @@
     },
     {
       "name": "heatmap",
-      "signature": "Figure.heatmap(matrix : List[List[double]], rowLabels : List[String] = [], colLabels : List[String] = [], cmap : String = \"viridis\", colorbar : Bool = true, colorbarLabel : String = \"\", grid : Bool = false) : void",
+      "signature": "Figure.heatmap(matrix : List[List[double]], rowLabels : List[String] = [], colLabels : List[String] = [], cMap : String = \"viridis\", colorBar : Bool = true, colorBarLabel : String = \"\", grid : Bool = false) : void",
       "parameters": [
         "matrix : List[List[double]]",
         "rowLabels : List[String] = []",
         "colLabels : List[String] = []",
-        "cmap : String = \"viridis\"",
-        "colorbar : Bool = true",
-        "colorbarLabel : String = \"\"",
+        "cMap : String = \"viridis\"",
+        "colorBar : Bool = true",
+        "colorBarLabel : String = \"\"",
         "grid : Bool = false"
       ],
       "module": "std.kesplot",
@@ -12803,28 +12803,28 @@
     },
     {
       "name": "heatmapScaled",
-      "signature": "Figure.heatmapScaled(matrix : List[List[double]], rowLabels : List[String], colLabels : List[String], cmap : String, vmin : double, vmax : double, colorbar : Bool = true, colorbarLabel : String = \"\") : void",
+      "signature": "Figure.heatmapScaled(matrix : List[List[double]], rowLabels : List[String], colLabels : List[String], cMap : String, vmin : double, vmax : double, colorBar : Bool = true, colorBarLabel : String = \"\") : void",
       "parameters": [
         "matrix : List[List[double]]",
         "rowLabels : List[String]",
         "colLabels : List[String]",
-        "cmap : String",
+        "cMap : String",
         "vmin : double",
         "vmax : double",
-        "colorbar : Bool = true",
-        "colorbarLabel : String = \"\""
+        "colorBar : Bool = true",
+        "colorBarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
       "documentation": ""
     },
     {
-      "name": "imshow",
-      "signature": "Figure.imshow(matrix : List[List[double]], cmap : String = \"viridis\", colorbar : Bool = true) : void",
+      "name": "imShow",
+      "signature": "Figure.imShow(matrix : List[List[double]], cMap : String = \"viridis\", colorBar : Bool = true) : void",
       "parameters": [
         "matrix : List[List[double]]",
-        "cmap : String = \"viridis\"",
-        "colorbar : Bool = true"
+        "cMap : String = \"viridis\"",
+        "colorBar : Bool = true"
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -13050,8 +13050,8 @@
       "documentation": ""
     },
     {
-      "name": "barhFrame",
-      "signature": "Figure.barhFrame(frame : DataFrame, x : String = \"\", y : List[String] = [], stacked : Bool = false, colors : List[String] = [], labels : List[String] = []) : void or Error",
+      "name": "barHFrame",
+      "signature": "Figure.barHFrame(frame : DataFrame, x : String = \"\", y : List[String] = [], stacked : Bool = false, colors : List[String] = [], labels : List[String] = []) : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String = \"\"",
@@ -13095,7 +13095,7 @@
     },
     {
       "name": "scatterFrame",
-      "signature": "Figure.scatterFrame(frame : DataFrame, x : String = \"\", y : String = \"\", colorBy : String = \"\", sizeBy : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, label : String = \"\", cmap : String = \"viridis\") : void or Error",
+      "signature": "Figure.scatterFrame(frame : DataFrame, x : String = \"\", y : String = \"\", colorBy : String = \"\", sizeBy : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, label : String = \"\", cMap : String = \"viridis\") : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String = \"\"",
@@ -13106,7 +13106,7 @@
         "markerSize : double = -1.0",
         "alpha : double = 0.8",
         "label : String = \"\"",
-        "cmap : String = \"viridis\""
+        "cMap : String = \"viridis\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -13164,13 +13164,13 @@
     },
     {
       "name": "heatmapFrame",
-      "signature": "Figure.heatmapFrame(frame : DataFrame, columns : List[String] = [], cmap : String = \"viridis\", colorbar : Bool = true, colorbarLabel : String = \"\") : void or Error",
+      "signature": "Figure.heatmapFrame(frame : DataFrame, columns : List[String] = [], cMap : String = \"viridis\", colorBar : Bool = true, colorBarLabel : String = \"\") : void or Error",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String] = []",
-        "cmap : String = \"viridis\"",
-        "colorbar : Bool = true",
-        "colorbarLabel : String = \"\""
+        "cMap : String = \"viridis\"",
+        "colorBar : Bool = true",
+        "colorBarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -13235,8 +13235,8 @@
       "documentation": ""
     },
     {
-      "name": "axhline",
-      "signature": "Figure.axhline(y : double, label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
+      "name": "axHLine",
+      "signature": "Figure.axHLine(y : double, label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "y : double",
         "label : String = \"\"",
@@ -13250,8 +13250,8 @@
       "documentation": ""
     },
     {
-      "name": "axvline",
-      "signature": "Figure.axvline(x : double, label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
+      "name": "axVLine",
+      "signature": "Figure.axVLine(x : double, label : String = \"\", color : String = \"\", width : double = -1.0, lineStyle : String = \"\", alpha : double = 1.0) : void",
       "parameters": [
         "x : double",
         "label : String = \"\"",
@@ -13335,8 +13335,8 @@
       "documentation": ""
     },
     {
-      "name": "clabel",
-      "signature": "Figure.clabel(text : String) : void",
+      "name": "cLabel",
+      "signature": "Figure.cLabel(text : String) : void",
       "parameters": [
         "text : String"
       ],
@@ -13346,12 +13346,12 @@
     },
     {
       "name": "errorBarXY",
-      "signature": "Figure.errorBarXY(x : List[double], y : List[double], xerr : List[double], yerr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
+      "signature": "Figure.errorBarXY(x : List[double], y : List[double], xErr : List[double], yErr : List[double], label : String = \"\", color : String = \"\", width : double = -1.0, capSize : double = -1.0, marker : String = \"\", markerSize : double = -1.0, alpha : double = 1.0) : void",
       "parameters": [
         "x : List[double]",
         "y : List[double]",
-        "xerr : List[double]",
-        "yerr : List[double]",
+        "xErr : List[double]",
+        "yErr : List[double]",
         "label : String = \"\"",
         "color : String = \"\"",
         "width : double = -1.0",
@@ -13365,8 +13365,8 @@
       "documentation": ""
     },
     {
-      "name": "barh",
-      "signature": "Figure.barh(positions : List[double], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
+      "name": "barH",
+      "signature": "Figure.barH(positions : List[double], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
       "parameters": [
         "positions : List[double]",
         "values : List[double]",
@@ -13382,8 +13382,8 @@
       "documentation": ""
     },
     {
-      "name": "barh",
-      "signature": "Figure.barh(positions : List[Int], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
+      "name": "barH",
+      "signature": "Figure.barH(positions : List[Int], values : List[double], width : double = -1.0, label : String = \"\", color : String = \"\", alpha : double = 1.0, edgeColor : String = \"\", edgeWidth : double = 0.0) : void",
       "parameters": [
         "positions : List[Int]",
         "values : List[double]",
@@ -13425,16 +13425,16 @@
     },
     {
       "name": "contour",
-      "signature": "Figure.contour(matrix : List[List[double]], levels : Int = 7, cmap : String = \"viridis\", lineWidth : double = 1.0, rowLabels : List[String] = [], colLabels : List[String] = [], colorbar : Bool = true, colorbarLabel : String = \"\") : void",
+      "signature": "Figure.contour(matrix : List[List[double]], levels : Int = 7, cMap : String = \"viridis\", lineWidth : double = 1.0, rowLabels : List[String] = [], colLabels : List[String] = [], colorBar : Bool = true, colorBarLabel : String = \"\") : void",
       "parameters": [
         "matrix : List[List[double]]",
         "levels : Int = 7",
-        "cmap : String = \"viridis\"",
+        "cMap : String = \"viridis\"",
         "lineWidth : double = 1.0",
         "rowLabels : List[String] = []",
         "colLabels : List[String] = []",
-        "colorbar : Bool = true",
-        "colorbarLabel : String = \"\""
+        "colorBar : Bool = true",
+        "colorBarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -13442,16 +13442,16 @@
     },
     {
       "name": "contour",
-      "signature": "Figure.contour(matrix : List[List[double]], levels : List[double], cmap : String = \"viridis\", lineWidth : double = 1.0, rowLabels : List[String] = [], colLabels : List[String] = [], colorbar : Bool = true, colorbarLabel : String = \"\") : void",
+      "signature": "Figure.contour(matrix : List[List[double]], levels : List[double], cMap : String = \"viridis\", lineWidth : double = 1.0, rowLabels : List[String] = [], colLabels : List[String] = [], colorBar : Bool = true, colorBarLabel : String = \"\") : void",
       "parameters": [
         "matrix : List[List[double]]",
         "levels : List[double]",
-        "cmap : String = \"viridis\"",
+        "cMap : String = \"viridis\"",
         "lineWidth : double = 1.0",
         "rowLabels : List[String] = []",
         "colLabels : List[String] = []",
-        "colorbar : Bool = true",
-        "colorbarLabel : String = \"\""
+        "colorBar : Bool = true",
+        "colorBarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -13459,15 +13459,15 @@
     },
     {
       "name": "contourFrame",
-      "signature": "Figure.contourFrame(frame : DataFrame, columns : List[String] = [], levels : Int = 7, cmap : String = \"viridis\", lineWidth : double = 1.0, colorbar : Bool = true, colorbarLabel : String = \"\") : void or Error",
+      "signature": "Figure.contourFrame(frame : DataFrame, columns : List[String] = [], levels : Int = 7, cMap : String = \"viridis\", lineWidth : double = 1.0, colorBar : Bool = true, colorBarLabel : String = \"\") : void or Error",
       "parameters": [
         "frame : DataFrame",
         "columns : List[String] = []",
         "levels : Int = 7",
-        "cmap : String = \"viridis\"",
+        "cMap : String = \"viridis\"",
         "lineWidth : double = 1.0",
-        "colorbar : Bool = true",
-        "colorbarLabel : String = \"\""
+        "colorBar : Bool = true",
+        "colorBarLabel : String = \"\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -13584,7 +13584,7 @@
     },
     {
       "name": "scatter",
-      "signature": "Figure.scatter(frame : DataFrame, x : String = \"\", y : String = \"\", colorBy : String = \"\", sizeBy : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, label : String = \"\", cmap : String = \"viridis\") : void or Error",
+      "signature": "Figure.scatter(frame : DataFrame, x : String = \"\", y : String = \"\", colorBy : String = \"\", sizeBy : String = \"\", marker : String = \"\", markerSize : double = -1.0, alpha : double = 0.8, label : String = \"\", cMap : String = \"viridis\") : void or Error",
       "parameters": [
         "frame : DataFrame",
         "x : String = \"\"",
@@ -13595,7 +13595,7 @@
         "markerSize : double = -1.0",
         "alpha : double = 0.8",
         "label : String = \"\"",
-        "cmap : String = \"viridis\""
+        "cMap : String = \"viridis\""
       ],
       "module": "std.kesplot",
       "receiver": "Figure",
@@ -13654,8 +13654,8 @@
       "documentation": ""
     },
     {
-      "name": "savefig",
-      "signature": "Figure.savefig(path : String, dpi : Int = -1) : void or Error with Effects",
+      "name": "saveFig",
+      "signature": "Figure.saveFig(path : String, dpi : Int = -1) : void or Error with Effects",
       "parameters": [
         "path : String",
         "dpi : Int = -1"
@@ -13665,8 +13665,8 @@
       "documentation": ""
     },
     {
-      "name": "suptitle",
-      "signature": "Figure.suptitle(text : String, size : double = -1.0) : void",
+      "name": "supTitle",
+      "signature": "Figure.supTitle(text : String, size : double = -1.0) : void",
       "parameters": [
         "text : String",
         "size : double = -1.0"
@@ -13896,7 +13896,7 @@
           "type": "List[Int]"
         },
         {
-          "name": "dtype",
+          "name": "dType",
           "type": "String"
         },
         {
@@ -15072,128 +15072,128 @@
       "documentation": ""
     },
     {
-      "name": "u16le",
-      "signature": "BinaryReader.u16le() : Int or Error",
+      "name": "u16Le",
+      "signature": "BinaryReader.u16Le() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "u16be",
-      "signature": "BinaryReader.u16be() : Int or Error",
+      "name": "u16Be",
+      "signature": "BinaryReader.u16Be() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "u32le",
-      "signature": "BinaryReader.u32le() : Int or Error",
+      "name": "u32Le",
+      "signature": "BinaryReader.u32Le() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "u32be",
-      "signature": "BinaryReader.u32be() : Int or Error",
+      "name": "u32Be",
+      "signature": "BinaryReader.u32Be() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "u64le",
-      "signature": "BinaryReader.u64le() : Int or Error",
+      "name": "u64Le",
+      "signature": "BinaryReader.u64Le() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "u64be",
-      "signature": "BinaryReader.u64be() : Int or Error",
+      "name": "u64Be",
+      "signature": "BinaryReader.u64Be() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "i16le",
-      "signature": "BinaryReader.i16le() : Int or Error",
+      "name": "i16Le",
+      "signature": "BinaryReader.i16Le() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "i16be",
-      "signature": "BinaryReader.i16be() : Int or Error",
+      "name": "i16Be",
+      "signature": "BinaryReader.i16Be() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "i32le",
-      "signature": "BinaryReader.i32le() : Int or Error",
+      "name": "i32Le",
+      "signature": "BinaryReader.i32Le() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "i32be",
-      "signature": "BinaryReader.i32be() : Int or Error",
+      "name": "i32Be",
+      "signature": "BinaryReader.i32Be() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "i64le",
-      "signature": "BinaryReader.i64le() : Int or Error",
+      "name": "i64Le",
+      "signature": "BinaryReader.i64Le() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "i64be",
-      "signature": "BinaryReader.i64be() : Int or Error",
+      "name": "i64Be",
+      "signature": "BinaryReader.i64Be() : Int or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "f32le",
-      "signature": "BinaryReader.f32le() : double or Error",
+      "name": "f32Le",
+      "signature": "BinaryReader.f32Le() : double or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "f32be",
-      "signature": "BinaryReader.f32be() : double or Error",
+      "name": "f32Be",
+      "signature": "BinaryReader.f32Be() : double or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "f64le",
-      "signature": "BinaryReader.f64le() : double or Error",
+      "name": "f64Le",
+      "signature": "BinaryReader.f64Le() : double or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
       "documentation": ""
     },
     {
-      "name": "f64be",
-      "signature": "BinaryReader.f64be() : double or Error",
+      "name": "f64Be",
+      "signature": "BinaryReader.f64Be() : double or Error",
       "parameters": [],
       "module": "std.binary",
       "receiver": "BinaryReader",
@@ -15280,8 +15280,8 @@
       "documentation": ""
     },
     {
-      "name": "u16le",
-      "signature": "BinaryWriter.u16le(value : Int) : void",
+      "name": "u16Le",
+      "signature": "BinaryWriter.u16Le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15290,8 +15290,8 @@
       "documentation": ""
     },
     {
-      "name": "u16be",
-      "signature": "BinaryWriter.u16be(value : Int) : void",
+      "name": "u16Be",
+      "signature": "BinaryWriter.u16Be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15300,8 +15300,8 @@
       "documentation": ""
     },
     {
-      "name": "u32le",
-      "signature": "BinaryWriter.u32le(value : Int) : void",
+      "name": "u32Le",
+      "signature": "BinaryWriter.u32Le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15310,8 +15310,8 @@
       "documentation": ""
     },
     {
-      "name": "u32be",
-      "signature": "BinaryWriter.u32be(value : Int) : void",
+      "name": "u32Be",
+      "signature": "BinaryWriter.u32Be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15320,8 +15320,8 @@
       "documentation": ""
     },
     {
-      "name": "u64le",
-      "signature": "BinaryWriter.u64le(value : Int) : void",
+      "name": "u64Le",
+      "signature": "BinaryWriter.u64Le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15330,8 +15330,8 @@
       "documentation": ""
     },
     {
-      "name": "u64be",
-      "signature": "BinaryWriter.u64be(value : Int) : void",
+      "name": "u64Be",
+      "signature": "BinaryWriter.u64Be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15340,8 +15340,8 @@
       "documentation": ""
     },
     {
-      "name": "i16le",
-      "signature": "BinaryWriter.i16le(value : Int) : void",
+      "name": "i16Le",
+      "signature": "BinaryWriter.i16Le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15350,8 +15350,8 @@
       "documentation": ""
     },
     {
-      "name": "i16be",
-      "signature": "BinaryWriter.i16be(value : Int) : void",
+      "name": "i16Be",
+      "signature": "BinaryWriter.i16Be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15360,8 +15360,8 @@
       "documentation": ""
     },
     {
-      "name": "i32le",
-      "signature": "BinaryWriter.i32le(value : Int) : void",
+      "name": "i32Le",
+      "signature": "BinaryWriter.i32Le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15370,8 +15370,8 @@
       "documentation": ""
     },
     {
-      "name": "i32be",
-      "signature": "BinaryWriter.i32be(value : Int) : void",
+      "name": "i32Be",
+      "signature": "BinaryWriter.i32Be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15380,8 +15380,8 @@
       "documentation": ""
     },
     {
-      "name": "i64le",
-      "signature": "BinaryWriter.i64le(value : Int) : void",
+      "name": "i64Le",
+      "signature": "BinaryWriter.i64Le(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15390,8 +15390,8 @@
       "documentation": ""
     },
     {
-      "name": "i64be",
-      "signature": "BinaryWriter.i64be(value : Int) : void",
+      "name": "i64Be",
+      "signature": "BinaryWriter.i64Be(value : Int) : void",
       "parameters": [
         "value : Int"
       ],
@@ -15400,8 +15400,8 @@
       "documentation": ""
     },
     {
-      "name": "f32le",
-      "signature": "BinaryWriter.f32le(value : double) : void",
+      "name": "f32Le",
+      "signature": "BinaryWriter.f32Le(value : double) : void",
       "parameters": [
         "value : double"
       ],
@@ -15410,8 +15410,8 @@
       "documentation": ""
     },
     {
-      "name": "f32be",
-      "signature": "BinaryWriter.f32be(value : double) : void",
+      "name": "f32Be",
+      "signature": "BinaryWriter.f32Be(value : double) : void",
       "parameters": [
         "value : double"
       ],
@@ -15420,8 +15420,8 @@
       "documentation": ""
     },
     {
-      "name": "f64le",
-      "signature": "BinaryWriter.f64le(value : double) : void",
+      "name": "f64Le",
+      "signature": "BinaryWriter.f64Le(value : double) : void",
       "parameters": [
         "value : double"
       ],
@@ -15430,8 +15430,8 @@
       "documentation": ""
     },
     {
-      "name": "f64be",
-      "signature": "BinaryWriter.f64be(value : double) : void",
+      "name": "f64Be",
+      "signature": "BinaryWriter.f64Be(value : double) : void",
       "parameters": [
         "value : double"
       ],
@@ -16449,8 +16449,8 @@
       "documentation": ""
     },
     {
-      "name": "tfidf",
-      "signature": "std.str.text.tfidf(documents : List[String]) : TfIdf",
+      "name": "tfIdf",
+      "signature": "std.str.text.tfIdf(documents : List[String]) : TfIdf",
       "parameters": [
         "documents : List[String]"
       ],
@@ -20400,7 +20400,7 @@
     {
       "path": "std.io",
       "names": [
-        "eprint",
+        "ePrint",
         "flush",
         "input",
         "nextLine",
@@ -20858,7 +20858,7 @@
       "path": "std.str.text",
       "names": [
         "TfIdf",
-        "tfidf",
+        "tfIdf",
         "wordNgrams",
         "words"
       ]

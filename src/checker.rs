@@ -17911,15 +17911,15 @@ impl Checker<'_> {
                 "trim" | "toUpper" | "toLower" => return function(vec![], Type::named("String")),
                 "isEmpty" => return function(vec![], Type::named("Bool")),
                 // Python's str methods (Q136). A name with two forms, such as strip() and strip(chars), is overloaded.
-                "isalpha" | "isdecimal" | "isdigit" | "isnumeric" | "isalnum" | "isspace"
-                | "isupper" | "islower" | "istitle" | "isascii" | "isprintable"
-                | "isidentifier" => {
+                "isAlpha" | "isDecimal" | "isDigit" | "isNumeric" | "isAlnum" | "isSpace"
+                | "isUpper" | "isLower" | "isTitle" | "isAscii" | "isPrintable"
+                | "isIdentifier" => {
                     return function(vec![], Type::named("Bool"));
                 }
-                "capitalize" | "title" | "swapcase" | "casefold" | "lower" | "upper" => {
+                "capitalize" | "title" | "swapCase" | "caseFold" | "lower" | "upper" => {
                     return function(vec![], Type::named("String"));
                 }
-                "zfill" => return function(vec![Type::named("Int")], Type::named("String")),
+                "zFill" => return function(vec![Type::named("Int")], Type::named("String")),
                 // Parts of a String by character position, and characters as numbers (REVIEW2 4).
                 "slice" => {
                     return function(
@@ -17948,13 +17948,13 @@ impl Checker<'_> {
                         Type::named("String"),
                     );
                 }
-                "removeprefix" | "removesuffix" => {
+                "removePrefix" | "removeSuffix" => {
                     return function(vec![Type::named("String")], Type::named("String"));
                 }
-                "find" | "rfind" | "count" => {
+                "find" | "rFind" | "count" => {
                     return function(vec![Type::named("String")], Type::named("Int"));
                 }
-                "index" | "rindex" => {
+                "index" | "rIndex" => {
                     return function(
                         vec![Type::named("String")],
                         Type::applied("Option", vec![Type::named("Int")]),
@@ -17966,7 +17966,7 @@ impl Checker<'_> {
                         Type::named("String"),
                     );
                 }
-                "partition" | "rpartition" => {
+                "partition" | "rPartition" => {
                     return function(
                         vec![Type::named("String")],
                         Type::Tuple(vec![
@@ -17976,10 +17976,10 @@ impl Checker<'_> {
                         ]),
                     );
                 }
-                "splitlines" => {
+                "splitLines" => {
                     return function(vec![], Type::applied("List", vec![Type::named("String")]));
                 }
-                "center" | "ljust" | "rjust" => {
+                "center" | "lJust" | "rJust" => {
                     return string_overloads(
                         vec![
                             vec![Type::named("Int")],
@@ -17988,13 +17988,13 @@ impl Checker<'_> {
                         Type::named("String"),
                     );
                 }
-                "strip" | "lstrip" | "rstrip" => {
+                "strip" | "lStrip" | "rStrip" => {
                     return string_overloads(
                         vec![vec![], vec![Type::named("String")]],
                         Type::named("String"),
                     );
                 }
-                "expandtabs" => {
+                "expandTabs" => {
                     return string_overloads(
                         vec![vec![], vec![Type::named("Int")]],
                         Type::named("String"),
@@ -18020,7 +18020,7 @@ impl Checker<'_> {
                 "settingBit" | "clearingBit" => {
                     return function(vec![Type::named("Int")], Type::named("Int"));
                 }
-                "sign" | "isqrt" | "popCount" | "leadingZeros" | "trailingZeros" => {
+                "sign" | "iSqrt" | "popCount" | "leadingZeros" | "trailingZeros" => {
                     return function(vec![], Type::named("Int"));
                 }
                 "isPrime" => return function(vec![], Type::named("Bool")),

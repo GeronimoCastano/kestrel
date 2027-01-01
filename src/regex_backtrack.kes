@@ -1139,7 +1139,7 @@ class Builder {
         if !this.takes("{") { this.wrong = "invalid character property name {p}"; return [] }
         let raw := this.upTo(125)
         let turn := raw.startsWith("^") != not_
-        let plain := raw.removeprefix("^").replace("_", "").replace(" ", "").replace("-", "")
+        let plain := raw.removePrefix("^").replace("_", "").replace(" ", "").replace("-", "")
         let name :=
             match plain.lower() {
                 "letter" => "L",

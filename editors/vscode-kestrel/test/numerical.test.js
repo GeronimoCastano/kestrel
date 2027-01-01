@@ -39,7 +39,7 @@ for (const [source, expected] of [
   // The folded std.statistics forms: the same names answer for a List of doubles.
   ['import std.numeric.stats\nlet xs : List[double] = [1.0, 2.0]\nlet result := stats.mean(xs)', 'double or Error'],
   ['import std.numeric.stats\nlet xs : List[double] = [1.0, 2.0]\nlet result := stats.variance(xs)', 'double or Error'],
-  ['import std.numeric.stats\nlet xs : List[double] = [1.0, 2.0]\nlet result := stats.stddev(xs)', 'double or Error'],
+  ['import std.numeric.stats\nlet xs : List[double] = [1.0, 2.0]\nlet result := stats.stdDev(xs)', 'double or Error'],
   ['import std.numeric.stats\nlet result := stats.mean([1.0, 2.0, 4.0])', 'double or Error'],
   ['import std.numeric.stats\nlet xs : List[double] = [1.0, 2.0]\nlet result := stats.median(xs)', 'double or Error'],
   // A tensor argument still reads as the tensor form, not the list form.
@@ -86,7 +86,7 @@ assert(!builtins.functions(kestrel.parseDocument('import std.numeric.linalg')).s
 assert(builtins.functions(kestrel.parseDocument('import std.numeric.linalg.{svd}')).some(entry => entry.name === 'svd'));
 // The editor's table carries both signatures of a moment, so hover and
 // signature help offer the List form beside the tensor one.
-for (const name of ['mean', 'variance', 'stddev']) {
+for (const name of ['mean', 'variance', 'stdDev']) {
   const signatures = builtins.named(name).filter(entry => entry.module === 'std.numeric.stats');
   assert(
     signatures.some(entry => entry.parameters[0].startsWith('source : Tensor[double, shape]')),

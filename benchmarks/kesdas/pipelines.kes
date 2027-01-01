@@ -20,7 +20,7 @@ function pipeline(frame : kd.DataFrame, name : String) : double or Error {
         let price := frame.col("price")?
         let withRevenue := frame.assign("revenue", units * price)
         let mask := withRevenue.col("active")?.both(withRevenue.col("revenue")?.gt(20.0))
-        let top := withRevenue.filter(mask).nlargest(100, "revenue")?
+        let top := withRevenue.filter(mask).nLargest(100, "revenue")?
         return top.col("revenue")?.sum().asDouble()
     }
 

@@ -203,7 +203,7 @@ assert(!labelsAfter('let X := ').includes('svd'));
 const linearAlgebra = labelsAfter('import std.numeric.linalg as la\nla.');
 for (const name of ['solve', 'svd', 'eigh', 'pinv', 'outer', 'LU']) assert(linearAlgebra.includes(name), name);
 const statistics = labelsAfter('import std.numeric.stats\nstats.');
-for (const name of ['variance', 'stddev', 'covariance']) assert(statistics.includes(name), name);
+for (const name of ['variance', 'stdDev', 'covariance']) assert(statistics.includes(name), name);
 assert(labelsAfter('import std.random.{Rng}\nRng.').includes('seeded'));
 assert(labelsAfter('import std.random.{').includes('seed'));
 assert(labelsAfter('import std.random.{').includes('secureBytes'));

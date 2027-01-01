@@ -38,13 +38,13 @@ const entries = [
     "documentation": "Variable.count is differentiable where the operation is."
   },
   {
-    "name": "dtype",
+    "name": "dType",
     "module": "std.core",
     "named": true,
     "receiver": "Variable",
-    "signature": "Variable.dtype() : String",
+    "signature": "Variable.dType() : String",
     "parameters": [],
-    "documentation": "Variable.dtype is differentiable where the operation is."
+    "documentation": "Variable.dType is differentiable where the operation is."
   },
   {
     "name": "device",
@@ -226,9 +226,9 @@ const entries = [
     "module": "std.core",
     "named": true,
     "receiver": "Variable",
-    "signature": "Variable.to(dtype : String) : Variable",
+    "signature": "Variable.to(dType : String) : Variable",
     "parameters": [
-      "dtype : String"
+      "dType : String"
     ],
     "documentation": "Variable.to is differentiable where the operation is."
   },
@@ -237,9 +237,9 @@ const entries = [
     "module": "std.core",
     "named": true,
     "receiver": "Variable",
-    "signature": "Variable.to_(dtype : String) : Variable",
+    "signature": "Variable.to_(dType : String) : Variable",
     "parameters": [
-      "dtype : String"
+      "dType : String"
     ],
     "documentation": "Variable.to_ is differentiable where the operation is."
   },
@@ -374,13 +374,13 @@ const entries = [
     "documentation": "Variable.sqrt is differentiable where the operation is."
   },
   {
-    "name": "rsqrt",
+    "name": "rSqrt",
     "module": "std.core",
     "named": true,
     "receiver": "Variable",
-    "signature": "Variable.rsqrt() : Variable",
+    "signature": "Variable.rSqrt() : Variable",
     "parameters": [],
-    "documentation": "Variable.rsqrt is differentiable where the operation is."
+    "documentation": "Variable.rSqrt is differentiable where the operation is."
   },
   {
     "name": "sin",
@@ -718,15 +718,15 @@ const entries = [
     "documentation": "Variable.rightDivide is differentiable where the operation is."
   },
   {
-    "name": "matmul",
+    "name": "matMul",
     "module": "std.core",
     "named": true,
     "receiver": "Variable",
-    "signature": "Variable.matmul(other : Variable) : Variable",
+    "signature": "Variable.matMul(other : Variable) : Variable",
     "parameters": [
       "other : Variable"
     ],
-    "documentation": "Variable.matmul is differentiable where the operation is."
+    "documentation": "Variable.matMul is differentiable where the operation is."
   },
   {
     "name": "mm",
@@ -897,44 +897,44 @@ const entries = [
     "documentation": "Variable.min is differentiable where the operation is."
   },
   {
-    "name": "argmax",
+    "name": "argMax",
     "module": "std.core",
     "named": true,
     "receiver": "Variable",
-    "signature": "Variable.argmax() : Variable",
+    "signature": "Variable.argMax() : Variable",
     "parameters": [],
-    "documentation": "Variable.argmax is differentiable where the operation is."
+    "documentation": "Variable.argMax is differentiable where the operation is."
   },
   {
-    "name": "argmax",
+    "name": "argMax",
     "module": "std.core",
     "named": true,
     "receiver": "Variable",
-    "signature": "Variable.argmax(axis : Int) : Variable",
+    "signature": "Variable.argMax(axis : Int) : Variable",
     "parameters": [
       "axis : Int"
     ],
-    "documentation": "Variable.argmax is differentiable where the operation is."
+    "documentation": "Variable.argMax is differentiable where the operation is."
   },
   {
-    "name": "argmin",
+    "name": "argMin",
     "module": "std.core",
     "named": true,
     "receiver": "Variable",
-    "signature": "Variable.argmin() : Variable",
+    "signature": "Variable.argMin() : Variable",
     "parameters": [],
-    "documentation": "Variable.argmin is differentiable where the operation is."
+    "documentation": "Variable.argMin is differentiable where the operation is."
   },
   {
-    "name": "argmin",
+    "name": "argMin",
     "module": "std.core",
     "named": true,
     "receiver": "Variable",
-    "signature": "Variable.argmin(axis : Int) : Variable",
+    "signature": "Variable.argMin(axis : Int) : Variable",
     "parameters": [
       "axis : Int"
     ],
-    "documentation": "Variable.argmin is differentiable where the operation is."
+    "documentation": "Variable.argMin is differentiable where the operation is."
   },
   {
     "name": "norm",
@@ -1553,28 +1553,28 @@ const entries = [
     "documentation": "Variable.bernoulli builds or inspects Variables."
   },
   {
-    "name": "randn",
+    "name": "randN",
     "module": "std.core",
     "named": true,
     "static": "Variable",
-    "signature": "Variable.randn(shape : (Int, ...) or Array[Int]) : Variable",
+    "signature": "Variable.randN(shape : (Int, ...) or Array[Int]) : Variable",
     "parameters": [
       "shape : (Int, ...) or Array[Int]"
     ],
-    "documentation": "Variable.randn builds or inspects Variables."
+    "documentation": "Variable.randN builds or inspects Variables."
   },
   {
-    "name": "randint",
+    "name": "randInt",
     "module": "std.core",
     "named": true,
     "static": "Variable",
-    "signature": "Variable.randint(low : Int, high : Int, shape : (Int, ...) or Array[Int]) : Variable",
+    "signature": "Variable.randInt(low : Int, high : Int, shape : (Int, ...) or Array[Int]) : Variable",
     "parameters": [
       "low : Int",
       "high : Int",
       "shape : (Int, ...) or Array[Int]"
     ],
-    "documentation": "Variable.randint builds or inspects Variables."
+    "documentation": "Variable.randInt builds or inspects Variables."
   },
   {
     "name": "rand",
@@ -1599,42 +1599,42 @@ const entries = [
     "documentation": "Variable.eye builds or inspects Variables."
   },
   {
-    "name": "arange",
+    "name": "aRange",
     "module": "std.core",
     "named": true,
     "static": "Variable",
-    "signature": "Variable.arange(start : Int, stop : Int) : Variable",
+    "signature": "Variable.aRange(start : Int, stop : Int) : Variable",
     "parameters": [
       "start : Int",
       "stop : Int"
     ],
-    "documentation": "Variable.arange builds or inspects Variables."
+    "documentation": "Variable.aRange builds or inspects Variables."
   },
   {
-    "name": "arange",
+    "name": "aRange",
     "module": "std.core",
     "named": true,
     "static": "Variable",
-    "signature": "Variable.arange(start : Int, stop : Int, step : Int) : Variable",
+    "signature": "Variable.aRange(start : Int, stop : Int, step : Int) : Variable",
     "parameters": [
       "start : Int",
       "stop : Int",
       "step : Int"
     ],
-    "documentation": "Variable.arange builds or inspects Variables."
+    "documentation": "Variable.aRange builds or inspects Variables."
   },
   {
-    "name": "linspace",
+    "name": "linSpace",
     "module": "std.core",
     "named": true,
     "static": "Variable",
-    "signature": "Variable.linspace(start : Int, stop : Int, steps : Int) : Variable",
+    "signature": "Variable.linSpace(start : Int, stop : Int, steps : Int) : Variable",
     "parameters": [
       "start : Int",
       "stop : Int",
       "steps : Int"
     ],
-    "documentation": "Variable.linspace builds or inspects Variables."
+    "documentation": "Variable.linSpace builds or inspects Variables."
   },
   {
     "name": "zerosLike",
@@ -1697,33 +1697,33 @@ const entries = [
     "module": "std.core",
     "named": true,
     "static": "Variable",
-    "signature": "Variable.fromBytes(bytes : Bytes, shape : (Int, ...) or Array[Int], dtype : String) : Variable",
+    "signature": "Variable.fromBytes(bytes : Bytes, shape : (Int, ...) or Array[Int], dType : String) : Variable",
     "parameters": [
       "bytes : Bytes",
       "shape : (Int, ...) or Array[Int]",
-      "dtype : String"
+      "dType : String"
     ],
     "documentation": "Variable.fromBytes builds or inspects Variables."
   },
   {
-    "name": "setDefaultDtype",
+    "name": "setDefaultDType",
     "module": "std.core",
     "named": true,
     "static": "Variable",
-    "signature": "Variable.setDefaultDtype(dtype : String) : void",
+    "signature": "Variable.setDefaultDType(dType : String) : void",
     "parameters": [
-      "dtype : String"
+      "dType : String"
     ],
-    "documentation": "Variable.setDefaultDtype builds or inspects Variables."
+    "documentation": "Variable.setDefaultDType builds or inspects Variables."
   },
   {
-    "name": "defaultDtype",
+    "name": "defaultDType",
     "module": "std.core",
     "named": true,
     "static": "Variable",
-    "signature": "Variable.defaultDtype() : String",
+    "signature": "Variable.defaultDType() : String",
     "parameters": [],
-    "documentation": "Variable.defaultDtype builds or inspects Variables."
+    "documentation": "Variable.defaultDType builds or inspects Variables."
   },
   {
     "name": "hasDevice",

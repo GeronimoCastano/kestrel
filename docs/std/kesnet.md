@@ -42,7 +42,7 @@ This is the guide. The [reference](kesnet-api.md) lists every member of `std.kes
 | `v.item()` | The single number in a one-element value. |
 | `loss.backward()` | Fills every gradient by walking back through the graph. |
 | `v.zeroGrad()` | Clears the gradients of a value and the ones it depends on. |
-| `Variable.setDefaultDtype("float32")` | New values hold 32-bit numbers, as published models do. The default is `float64`. |
+| `Variable.setDefaultDType("float32")` | New values hold 32-bit numbers, as published models do. The default is `float64`. |
 | `v.to("float32")`, `v.to("mps")` | The value in another type, or on the GPU of a Mac. |
 | `Variable.hasDevice("mps")` | Whether this computer has that GPU. |
 
@@ -67,7 +67,7 @@ A class of your own calls `super()` first, and then names each layer that has we
 ```kestrel
 import std.kesnet.{loadSafetensors, saveSafetensors}
 
-Variable.setDefaultDtype("float32")
+Variable.setDefaultDType("float32")
 let model := MyNet()
 loadSafetensors(model, "model.safetensors")?
 if Variable.hasDevice("mps") { model.to("mps") }

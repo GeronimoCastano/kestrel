@@ -128,11 +128,11 @@ impl Checker<'_> {
             Type::named("double")
         } else if matches!(name.as_str(), "requiresGrad" | "isLeaf" | "hasDevice") {
             Type::named("Bool")
-        } else if matches!(name.as_str(), "text" | "debug" | "dtype" | "device" | "defaultDtype") {
+        } else if matches!(name.as_str(), "text" | "debug" | "dType" | "device" | "defaultDType") {
             Type::named("String")
         } else if name == "toBytes" {
             Type::named("Bytes")
-        } else if name == "setDefaultDtype" || name == "seed" || name == "backward" || name == "zeroGrad" || name == "setTraining" || name == "setGradEnabled" || name == "save" || name == "copyFromFile" || name == "__scaleGrad" || name == "__clampGrad" || name == "adamStep" {
+        } else if name == "setDefaultDType" || name == "seed" || name == "backward" || name == "zeroGrad" || name == "setTraining" || name == "setGradEnabled" || name == "save" || name == "copyFromFile" || name == "__scaleGrad" || name == "__clampGrad" || name == "adamStep" {
             Type::named("void")
         } else if name == "isTraining" || name == "isGradEnabled" {
             Type::named("Bool")
@@ -230,7 +230,7 @@ impl Checker<'_> {
                     node,
                     "E_VARIABLE_OPERATOR",
                     "`@` needs a Variable on both sides.",
-                    "Use `x @ weight`, or `x.matmul(weight)`, with Variables made from tensors.",
+                    "Use `x @ weight`, or `x.matMul(weight)`, with Variables made from tensors.",
                 );
                 return Type::Invalid;
             }
@@ -239,7 +239,7 @@ impl Checker<'_> {
                 left,
                 right,
                 Type::named("Variable"),
-                ("Variable", "matmul"),
+                ("Variable", "matMul"),
                 false,
             );
             return Type::named("Variable");
@@ -372,7 +372,7 @@ enum VariableArgument {
     Exactly(Type),
     /// A Variable or a number, as in `x.add(2.0)`.
     Operand,
-    /// An Int or a double, as in `Variable.arange(0, x.shape()[1])`.
+    /// An Int or a double, as in `Variable.aRange(0, x.shape()[1])`.
     Number,
     /// A tuple of Int or an Array[Int].
     Shape,
@@ -383,15 +383,15 @@ enum VariableArgument {
 fn variable_argument(name: &str, label: &str) -> VariableArgument {
     use VariableArgument::{Exactly, Number, Operand, Shape, Tensor};
     let ty = match (name, label) {
-        ("eye", _) | ("seed", _) | ("randint", "low" | "high") => "Int",
-        ("arange" | "linspace", "start" | "stop") => return Number,
+        ("eye", _) | ("seed", _) | ("randInt", "low" | "high") => "Int",
+        ("aRange" | "linSpace", "start" | "stop") => return Number,
         ("fromTensor", _) => return Tensor,
-        ("matmul" | "mm" | "bmm" | "dot" | "cat" | "copy_", "other") => "Variable",
+        ("matMul" | "mm" | "bmm" | "dot" | "cat" | "copy_", "other") => "Variable",
         ("rightAdd" | "rightSubtract" | "rightMultiply" | "rightDivide", _) => "Variable",
         (_, "other") => return Operand,
         (_, "shape") => return Shape,
         (_, "values") => return Exactly(Type::applied("Array", vec![Type::named("double")])),
-        (_, "dtype" | "device" | "path" | "mode") => "String",
+        (_, "dType" | "device" | "path" | "mode") => "String",
         (_, "bytes") => "Bytes",
         ("pad2d", "left" | "right" | "top" | "bottom") => "Int",
         (_, "keepdim" | "retainGraph" | "training" | "requiresGrad" | "enabled") => "Bool",
@@ -419,11 +419,11 @@ fn variable_static(name: &str) -> Option<VariableSpec> {
             | "fromArray"
             | "fromTensor"
             | "scalar"
-            | "arange"
-            | "linspace"
-            | "randn"
+            | "aRange"
+            | "linSpace"
+            | "randN"
             | "rand"
-            | "randint"
+            | "randInt"
             | "eye"
             | "parameter"
             | "zerosLike"
@@ -444,8 +444,8 @@ fn variable_static(name: &str) -> Option<VariableSpec> {
             | "seed"
             | "adamStep"
             | "fromBytes"
-            | "setDefaultDtype"
-            | "defaultDtype"
+            | "setDefaultDType"
+            | "defaultDType"
             | "hasDevice"
     )
     .then_some(VariableSpec {
@@ -455,16 +455,16 @@ fn variable_static(name: &str) -> Option<VariableSpec> {
 
 fn variable_static_labels(name: &str, arity: usize) -> Option<Vec<Option<&'static str>>> {
     let labels: &[Option<&'static str>] = match (name, arity) {
-        ("zeros" | "ones" | "randn" | "rand" | "eye", 1) => &[Some("shape")],
+        ("zeros" | "ones" | "randN" | "rand" | "eye", 1) => &[Some("shape")],
         ("zerosLike" | "onesLike" | "randLike", 1) => &[Some("source")],
         ("uniform", 3) => &[Some("shape"), Some("low"), Some("high")],
         ("normal", 3) => &[Some("shape"), Some("mean"), Some("sigma")],
         ("bernoulli", 2) => &[Some("shape"), Some("p")],
         ("setTraining", 1) => &[Some("training")],
-        ("isTraining" | "empty" | "liveNodes" | "liveBytes" | "isGradEnabled" | "defaultDtype", 0) => &[],
+        ("isTraining" | "empty" | "liveNodes" | "liveBytes" | "isGradEnabled" | "defaultDType", 0) => &[],
         ("hasDevice", 1) => &[Some("device")],
-        ("setDefaultDtype", 1) => &[Some("dtype")],
-        ("fromBytes", 3) => &[Some("bytes"), Some("shape"), Some("dtype")],
+        ("setDefaultDType", 1) => &[Some("dType")],
+        ("fromBytes", 3) => &[Some("bytes"), Some("shape"), Some("dType")],
         ("setGradEnabled", 1) => &[Some("enabled")],
         ("load", 1) => &[Some("path")],
         ("embedding", 2) => &[Some("weight"), Some("indices")],
@@ -474,10 +474,10 @@ fn variable_static_labels(name: &str, arity: usize) -> Option<Vec<Option<&'stati
         ("parameter", 1) => &[Some("values")],
         ("fromTensor", 1) => &[Some("source")],
         ("scalar", 1) => &[Some("value")],
-        ("arange", 2) => &[Some("start"), Some("stop")],
-        ("arange", 3) => &[Some("start"), Some("stop"), Some("step")],
-        ("linspace", 3) => &[Some("start"), Some("stop"), Some("steps")],
-        ("randint", 3) => &[Some("low"), Some("high"), Some("shape")],
+        ("aRange", 2) => &[Some("start"), Some("stop")],
+        ("aRange", 3) => &[Some("start"), Some("stop"), Some("step")],
+        ("linSpace", 3) => &[Some("start"), Some("stop"), Some("steps")],
+        ("randInt", 3) => &[Some("low"), Some("high"), Some("shape")],
         ("seed", 1) => &[Some("value")],
         ("adamStep", 11) => &[
             Some("parameter"), Some("gradient"), Some("first"), Some("second"),
@@ -495,7 +495,7 @@ fn variable_method(name: &str) -> Option<VariableSpec> {
         "shape"
             | "rank"
             | "count"
-            | "dtype"
+            | "dType"
             | "device"
             | "requiresGrad"
             | "requiresGrad_"
@@ -520,7 +520,7 @@ fn variable_method(name: &str) -> Option<VariableSpec> {
             | "rightSubtract"
             | "rightMultiply"
             | "rightDivide"
-            | "matmul"
+            | "matMul"
             | "mm"
             | "bmm"
             | "dot"
@@ -535,7 +535,7 @@ fn variable_method(name: &str) -> Option<VariableSpec> {
             | "log2"
             | "log10"
             | "sqrt"
-            | "rsqrt"
+            | "rSqrt"
             | "sin"
             | "cos"
             | "tan"
@@ -560,8 +560,8 @@ fn variable_method(name: &str) -> Option<VariableSpec> {
             | "prod"
             | "max"
             | "min"
-            | "argmax"
-            | "argmin"
+            | "argMax"
+            | "argMin"
             | "norm"
             | "crossEntropy"
             | "nllLoss"
@@ -618,26 +618,26 @@ fn variable_method(name: &str) -> Option<VariableSpec> {
 
 fn variable_labels(name: &str, arity: usize) -> Option<Vec<Option<&'static str>>> {
     let labels: &[Option<&'static str>] = match (name, arity) {
-        ("shape" | "rank" | "count" | "dtype" | "device" | "requiresGrad" | "isLeaf"
+        ("shape" | "rank" | "count" | "dType" | "device" | "requiresGrad" | "isLeaf"
         | "grad" | "gradVariable" | "data" | "toTensor" | "item" | "copy" | "clone" | "detach" | "text"
         | "debug" | "zeroGrad" | "negate" | "square" | "abs" | "exp" | "expm1" | "log" | "log1p"
-        | "log2" | "log10" | "sqrt" | "rsqrt" | "sin" | "cos" | "tan" | "asin" | "acos"
+        | "log2" | "log10" | "sqrt" | "rSqrt" | "sin" | "cos" | "tan" | "asin" | "acos"
         | "atan" | "sinh" | "cosh" | "tanh" | "sigmoid" | "relu" | "silu" | "gelu"
-        | "sum" | "mean" | "prod" | "max" | "min" | "argmax" | "argmin" | "norm"
+        | "sum" | "mean" | "prod" | "max" | "min" | "argMax" | "argMin" | "norm"
         | "squeeze" | "flatten" | "zero_" | "toBytes", 0) => &[],
         ("isTraining", 0) => &[],
         ("backward", 0) => &[],
         ("backward", 1) => &[Some("retainGraph")],
         ("requiresGrad_", 1) => &[Some("requiresGrad")],
-        ("to" | "to_", 1) => &[Some("dtype")],
+        ("to" | "to_", 1) => &[Some("dType")],
         ("save" | "copyFromFile", 1) => &[Some("path")],
         ("__scaleGrad", 1) => &[Some("factor")],
         ("__clampGrad", 2) => &[Some("minimum"), Some("maximum")],
         ("retainGrad", 0) => &[],
-        ("sum" | "mean" | "max" | "min" | "argmax" | "argmin", 1) => {
+        ("sum" | "mean" | "max" | "min" | "argMax" | "argMin", 1) => {
             &[Some("axis")]
         }
-        ("sum" | "mean" | "max" | "min" | "argmax" | "argmin", 2) => {
+        ("sum" | "mean" | "max" | "min" | "argMax" | "argMin", 2) => {
             &[Some("axis"), Some("keepdim")]
         }
         ("softmax" | "logSoftmax", 0) => &[],
@@ -659,7 +659,7 @@ fn variable_labels(name: &str, arity: usize) -> Option<Vec<Option<&'static str>>
         ("batchNorm", 7) => &[Some("weight"), Some("bias"), Some("runningMean"), Some("runningVar"), Some("epsilon"), Some("momentum"), Some("training")],
         ("layerNorm", 3) => &[Some("weight"), Some("bias"), Some("epsilon")],
         ("power" | "add" | "subtract" | "multiply" | "divide" | "rightAdd"
-        | "rightSubtract" | "rightMultiply" | "rightDivide" | "matmul" | "mm" | "bmm"
+        | "rightSubtract" | "rightMultiply" | "rightDivide" | "matMul" | "mm" | "bmm"
         | "dot", 1) => &[Some("other")],
         ("reshape" | "broadcastTo" | "expand" | "permute", 1) => &[Some("shape")],
         ("transpose", 2) => &[Some("dim0"), Some("dim1")],

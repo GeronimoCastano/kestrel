@@ -2,12 +2,12 @@
 // text over Bytes, with an explicit byte order.
 //
 //     let mut writer := binary.BinaryWriter()
-//     writer.u16le(7)
+//     writer.u16Le(7)
 //     writer.text("Kes")
 //     let record := writer.toBytes()
 //
 //     let mut reader := binary.BinaryReader(record)
-//     print(reader.u16le()?)    // 7
+//     print(reader.u16Le()?)    // 7
 //     print(reader.text(3)?)    // Kes
 //
 // A read either returns its value and moves the position forward, or returns an
@@ -64,24 +64,24 @@ public class BinaryReader {
     // One byte as a signed value, so 0xff is -1.
     public mut function i8() : Int or Error = this.signed(this.unsigned(1, true)?, 1)
 
-    public mut function u16le() : Int or Error = this.unsigned(2, true)?
-    public mut function u16be() : Int or Error = this.unsigned(2, false)?
-    public mut function u32le() : Int or Error = this.unsigned(4, true)?
-    public mut function u32be() : Int or Error = this.unsigned(4, false)?
-    public mut function u64le() : Int or Error = this.unsigned(8, true)?
-    public mut function u64be() : Int or Error = this.unsigned(8, false)?
+    public mut function u16Le() : Int or Error = this.unsigned(2, true)?
+    public mut function u16Be() : Int or Error = this.unsigned(2, false)?
+    public mut function u32Le() : Int or Error = this.unsigned(4, true)?
+    public mut function u32Be() : Int or Error = this.unsigned(4, false)?
+    public mut function u64Le() : Int or Error = this.unsigned(8, true)?
+    public mut function u64Be() : Int or Error = this.unsigned(8, false)?
 
-    public mut function i16le() : Int or Error = this.signed(this.unsigned(2, true)?, 2)
-    public mut function i16be() : Int or Error = this.signed(this.unsigned(2, false)?, 2)
-    public mut function i32le() : Int or Error = this.signed(this.unsigned(4, true)?, 4)
-    public mut function i32be() : Int or Error = this.signed(this.unsigned(4, false)?, 4)
-    public mut function i64le() : Int or Error = this.unsigned(8, true)?
-    public mut function i64be() : Int or Error = this.unsigned(8, false)?
+    public mut function i16Le() : Int or Error = this.signed(this.unsigned(2, true)?, 2)
+    public mut function i16Be() : Int or Error = this.signed(this.unsigned(2, false)?, 2)
+    public mut function i32Le() : Int or Error = this.signed(this.unsigned(4, true)?, 4)
+    public mut function i32Be() : Int or Error = this.signed(this.unsigned(4, false)?, 4)
+    public mut function i64Le() : Int or Error = this.unsigned(8, true)?
+    public mut function i64Be() : Int or Error = this.unsigned(8, false)?
 
-    public mut function f32le() : double or Error = this.integer32(true)?
-    public mut function f32be() : double or Error = this.integer32(false)?
-    public mut function f64le() : double or Error = this.integer64(true)?
-    public mut function f64be() : double or Error = this.integer64(false)?
+    public mut function f32Le() : double or Error = this.integer32(true)?
+    public mut function f32Be() : double or Error = this.integer32(false)?
+    public mut function f64Le() : double or Error = this.integer64(true)?
+    public mut function f64Be() : double or Error = this.integer64(false)?
 
     private mut function integer32(littleEndian : Bool) : double or Error {
         this.require(4)?
@@ -262,45 +262,45 @@ public class BinaryWriter {
     public mut function i8(value : Int) : void ensures value >= -128 && value <= 127 =
         this.put(value, 1, true)
 
-    public mut function u16le(value : Int) : void ensures value >= 0 && value < 65536 =
+    public mut function u16Le(value : Int) : void ensures value >= 0 && value < 65536 =
         this.put(value, 2, true)
-    public mut function u16be(value : Int) : void ensures value >= 0 && value < 65536 =
+    public mut function u16Be(value : Int) : void ensures value >= 0 && value < 65536 =
         this.put(value, 2, false)
-    public mut function u32le(value : Int) : void ensures value >= 0 && value <= 4294967295 =
+    public mut function u32Le(value : Int) : void ensures value >= 0 && value <= 4294967295 =
         this.put(value, 4, true)
-    public mut function u32be(value : Int) : void ensures value >= 0 && value <= 4294967295 =
+    public mut function u32Be(value : Int) : void ensures value >= 0 && value <= 4294967295 =
         this.put(value, 4, false)
 
     // Every non-negative Int fits in 64 bits; a value at or above 2^63 cannot be
     // written because an Int does not hold it.
-    public mut function u64le(value : Int) : void ensures value >= 0 = this.put(value, 8, true)
-    public mut function u64be(value : Int) : void ensures value >= 0 = this.put(value, 8, false)
+    public mut function u64Le(value : Int) : void ensures value >= 0 = this.put(value, 8, true)
+    public mut function u64Be(value : Int) : void ensures value >= 0 = this.put(value, 8, false)
 
-    public mut function i16le(value : Int) : void ensures value >= -32768 && value <= 32767 =
+    public mut function i16Le(value : Int) : void ensures value >= -32768 && value <= 32767 =
         this.put(value, 2, true)
-    public mut function i16be(value : Int) : void ensures value >= -32768 && value <= 32767 =
+    public mut function i16Be(value : Int) : void ensures value >= -32768 && value <= 32767 =
         this.put(value, 2, false)
-    public mut function i32le(value : Int) : void ensures value >= -2147483648 &&
+    public mut function i32Le(value : Int) : void ensures value >= -2147483648 &&
             value <= 2147483647 =
         this.put(value, 4, true)
-    public mut function i32be(value : Int) : void ensures value >= -2147483648 &&
+    public mut function i32Be(value : Int) : void ensures value >= -2147483648 &&
             value <= 2147483647 =
         this.put(value, 4, false)
-    public mut function i64le(value : Int) : void = this.put(value, 8, true)
-    public mut function i64be(value : Int) : void = this.put(value, 8, false)
+    public mut function i64Le(value : Int) : void = this.put(value, 8, true)
+    public mut function i64Be(value : Int) : void = this.put(value, 8, false)
 
     // The nearest single-precision value, in IEEE-754 binary32. A finite double
     // beyond the binary32 range does not fit, so the postcondition stops the
     // program instead of writing an infinity in its place.
-    public mut function f32le(value : double) : void ensures value.isNaN() ||
+    public mut function f32Le(value : double) : void ensures value.isNaN() ||
             !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
         this.putBytes(floatBytes(value), true)
-    public mut function f32be(value : double) : void ensures value.isNaN() ||
+    public mut function f32Be(value : double) : void ensures value.isNaN() ||
             !value.isFinite() || value.abs() <= 3.4028234663852886e38 =
         this.putBytes(floatBytes(value), false)
 
-    public mut function f64le(value : double) : void = this.putBytes(doubleBytes(value), true)
-    public mut function f64be(value : double) : void = this.putBytes(doubleBytes(value), false)
+    public mut function f64Le(value : double) : void = this.putBytes(doubleBytes(value), true)
+    public mut function f64Be(value : double) : void = this.putBytes(doubleBytes(value), false)
 
     // Unsigned LEB128. A negative value is not an unsigned one, so it stops the
     // program, and the largest value that fits is 2^63 - 1 (nine bytes).

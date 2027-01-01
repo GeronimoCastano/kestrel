@@ -8796,7 +8796,7 @@ import std.numeric.stats as stats
 let xs := [3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0]
 print(stats.mean(xs)?)
 print(f"{stats.variance(xs)?:.4f}")
-print(f"{stats.stddev(xs)?:.4f}")
+print(f"{stats.stdDev(xs)?:.4f}")
 print(stats.median(xs)?)
 print(stats.quantile(xs, 0.25)?)
 print(stats.percentile(xs, 75.0)?)
@@ -8812,14 +8812,14 @@ print(stats.histogram([0.0, 1.0, 2.0, 3.0, 4.0], 2)?)
 print(stats.histogram([5.0, 5.0, 5.0], 3)?)
 let frame : List[double] = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
 print(stats.mean(xs = frame)?)
-print(f"{stats.stddev(frame)?:.4f}")
+print(f"{stats.stdDev(frame)?:.4f}")
 print(stats.quantile(xs = frame, q = 0.5)?)
 print(stats.histogram(xs = frame, bins = 4)?)
 
 let m := Tensor([1.0, 2.0, 3.0, 4.0], shape = (2, 2))
 print(stats.mean(m))
 print(stats.variance(m))
-print(stats.stddev(m))
+print(stats.stdDev(m))
 print(stats.covariance(m))
 print(stats.variance(m, ddof = 1))
 let rows := Tensor([1.0, 1.0, 2.0, 2.0, 3.0, 4.0], shape = (3, 2))
@@ -8840,7 +8840,7 @@ fn numerical_stats_list_failures_keep_their_messages() {
             "stats.variance([1.0])",
             "variance needs at least two values",
         ),
-        ("stats.stddev([2.0])", "variance needs at least two values"),
+        ("stats.stdDev([2.0])", "variance needs at least two values"),
         (
             "stats.quantile([1.0, 2.0], 1.5)",
             "quantile needs values and a fraction between 0 and 1",
@@ -8900,7 +8900,7 @@ print(svd.s.shape())
 print(svd.vt.shape())
 print(st.mean(A, axis = 0))
 print((st.variance(A, axis = 0) - Tensor([2.0 / 9.0, 2.0 / 9.0])).norm() < 1e-12)
-print(st.stddev(A, axis = 1))
+print(st.stdDev(A, axis = 1))
 print(st.correlation(Tensor([1.0, 2.0, 2.0, 4.0, 3.0, 6.0], shape = (3, 2))))
 let rng := Rng.seeded(42)
 let same := Rng.seeded(42)

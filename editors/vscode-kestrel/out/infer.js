@@ -1244,7 +1244,7 @@ function tensorMethodResult(receiver, name, raw, model, scope, depth) {
     const types = args.map(argument => infer(argument, model, scope, depth + 1));
     return types.every(type => type === 'double' || type === 'Int') ? receiver : '';
   }
-  if (name === 'argmax' || name === 'argmin') return raw.length ? '' : 'Int';
+  if (name === 'argMax' || name === 'argMin') return raw.length ? '' : 'Int';
   if (name === 'toArray') return raw.length ? '' : 'Array[double]';
   if (name === 'toList') return raw.length ? '' : 'List[double]';
   if (name === 'concat') {
@@ -1279,9 +1279,9 @@ function methodResult(receiver, name, args, model, scope, depth, raw = args) {
     return actual?.length === 1 && isTensorType(infer(actual[0], model, scope, depth + 1)) ? infer(actual[0], model, scope, depth + 1) : '';
   }
   const base = baseName(receiver);
-  // Series.iloc is the one overloaded kesdas method whose result differs by argument:
+  // Series.iLoc is the one overloaded kesdas method whose result differs by argument:
   // a position makes a Scalar, and a List[Int] makes a Series.
-  if (base === 'Series' && name === 'iloc' && args.length === 1) {
+  if (base === 'Series' && name === 'iLoc' && args.length === 1) {
     const argument = infer(args[0], model, scope, depth + 1);
     return baseName(argument) === 'List' ? 'Series' : argument ? 'Scalar' : '';
   }

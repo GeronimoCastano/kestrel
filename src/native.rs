@@ -310,17 +310,17 @@ fn quoted(text: &str) -> String {
 /// Whether a String method exists with this many arguments, counting the receiver (Q136).
 fn string_method_name(name: &str, arity: usize) -> bool {
     match name {
-        "isalpha" | "isdecimal" | "isdigit" | "isnumeric" | "isalnum" | "isspace" | "isupper"
-        | "islower" | "istitle" | "isascii" | "isprintable" | "isidentifier" | "capitalize"
-        | "title" | "swapcase" | "casefold" | "lower" | "upper" | "splitlines" => arity == 1,
-        "zfill" | "removeprefix" | "removesuffix" | "find" | "rfind" | "count" | "index"
-        | "rindex" | "partition" | "rpartition" => arity == 2,
+        "isAlpha" | "isDecimal" | "isDigit" | "isNumeric" | "isAlnum" | "isSpace" | "isUpper"
+        | "isLower" | "isTitle" | "isAscii" | "isPrintable" | "isIdentifier" | "capitalize"
+        | "title" | "swapCase" | "caseFold" | "lower" | "upper" | "splitLines" => arity == 1,
+        "zFill" | "removePrefix" | "removeSuffix" | "find" | "rFind" | "count" | "index"
+        | "rIndex" | "partition" | "rPartition" => arity == 2,
         "replace" | "slice" => arity == 3,
         "reversed" | "ord" | "byteLength" | "lines" | "words" => arity == 1,
         "byteAt" => arity == 2,
         "byteSlice" => arity == 3,
-        "center" | "ljust" | "rjust" | "padStart" | "padEnd" => arity == 2 || arity == 3,
-        "strip" | "lstrip" | "rstrip" | "expandtabs" | "split" => arity == 1 || arity == 2,
+        "center" | "lJust" | "rJust" | "padStart" | "padEnd" => arity == 2 || arity == 3,
+        "strip" | "lStrip" | "rStrip" | "expandTabs" | "split" => arity == 1 || arity == 2,
         _ => false,
     }
 }
@@ -331,31 +331,31 @@ fn string_method(name: &str, args: &[String], ty: Ty, at: &str) -> String {
     const SPACE: &str = "(KString) { \" \", 1, NULL }";
     let arg = |index: usize| args[index].as_str();
     match (name, args.len()) {
-        ("isalpha", 1) => format!("k_string_isalpha({})", arg(0)),
-        ("isdecimal", 1) => format!("k_string_isdecimal({})", arg(0)),
-        ("isdigit", 1) => format!("k_string_isdigit({})", arg(0)),
-        ("isnumeric", 1) => format!("k_string_isnumeric({})", arg(0)),
-        ("isalnum", 1) => format!("k_string_isalnum({})", arg(0)),
-        ("isspace", 1) => format!("k_string_isspace({})", arg(0)),
-        ("isupper", 1) => format!("k_string_isupper({})", arg(0)),
-        ("islower", 1) => format!("k_string_islower({})", arg(0)),
-        ("istitle", 1) => format!("k_string_istitle({})", arg(0)),
-        ("isascii", 1) => format!("k_string_isascii({})", arg(0)),
-        ("isprintable", 1) => format!("k_string_isprintable({})", arg(0)),
-        ("isidentifier", 1) => format!("k_string_isidentifier({})", arg(0)),
+        ("isAlpha", 1) => format!("k_string_isalpha({})", arg(0)),
+        ("isDecimal", 1) => format!("k_string_isdecimal({})", arg(0)),
+        ("isDigit", 1) => format!("k_string_isdigit({})", arg(0)),
+        ("isNumeric", 1) => format!("k_string_isnumeric({})", arg(0)),
+        ("isAlnum", 1) => format!("k_string_isalnum({})", arg(0)),
+        ("isSpace", 1) => format!("k_string_isspace({})", arg(0)),
+        ("isUpper", 1) => format!("k_string_isupper({})", arg(0)),
+        ("isLower", 1) => format!("k_string_islower({})", arg(0)),
+        ("isTitle", 1) => format!("k_string_istitle({})", arg(0)),
+        ("isAscii", 1) => format!("k_string_isascii({})", arg(0)),
+        ("isPrintable", 1) => format!("k_string_isprintable({})", arg(0)),
+        ("isIdentifier", 1) => format!("k_string_isidentifier({})", arg(0)),
         ("capitalize", 1) => format!("k_string_capitalize({})", arg(0)),
         ("title", 1) => format!("k_string_title({})", arg(0)),
-        ("swapcase", 1) => format!("k_string_swapcase({})", arg(0)),
-        ("casefold", 1) => format!("k_string_casefold({})", arg(0)),
+        ("swapCase", 1) => format!("k_string_swapcase({})", arg(0)),
+        ("caseFold", 1) => format!("k_string_casefold({})", arg(0)),
         ("lower", 1) => format!("k_string_case({}, false)", arg(0)),
         ("upper", 1) => format!("k_string_case({}, true)", arg(0)),
         ("center", 2) => format!("k_string_pad({}, {}, {SPACE}, 2, {at})", arg(0), arg(1)),
         ("center", 3) => format!("k_string_pad({}, {}, {}, 2, {at})", arg(0), arg(1), arg(2)),
-        ("ljust", 2) => format!("k_string_pad({}, {}, {SPACE}, 0, {at})", arg(0), arg(1)),
-        ("ljust", 3) => format!("k_string_pad({}, {}, {}, 0, {at})", arg(0), arg(1), arg(2)),
-        ("rjust", 2) => format!("k_string_pad({}, {}, {SPACE}, 1, {at})", arg(0), arg(1)),
-        ("rjust", 3) => format!("k_string_pad({}, {}, {}, 1, {at})", arg(0), arg(1), arg(2)),
-        ("zfill", 2) => format!("k_string_zfill({}, {})", arg(0), arg(1)),
+        ("lJust", 2) => format!("k_string_pad({}, {}, {SPACE}, 0, {at})", arg(0), arg(1)),
+        ("lJust", 3) => format!("k_string_pad({}, {}, {}, 0, {at})", arg(0), arg(1), arg(2)),
+        ("rJust", 2) => format!("k_string_pad({}, {}, {SPACE}, 1, {at})", arg(0), arg(1)),
+        ("rJust", 3) => format!("k_string_pad({}, {}, {}, 1, {at})", arg(0), arg(1), arg(2)),
+        ("zFill", 2) => format!("k_string_zfill({}, {})", arg(0), arg(1)),
         ("slice", 3) => {
             format!("k_string_substring({}, {}, {})", arg(0), arg(1), arg(2))
         }
@@ -369,30 +369,30 @@ fn string_method(name: &str, args: &[String], ty: Ty, at: &str) -> String {
             arg(1),
             arg(2)
         ),
-        ("lines", 1) => string_method("splitlines", args, ty, at),
+        ("lines", 1) => string_method("splitLines", args, ty, at),
         ("words", 1) => string_method("split", args, ty, at),
-        ("padStart", 2) => string_method("rjust", args, ty, at),
-        ("padStart", 3) => string_method("rjust", args, ty, at),
-        ("padEnd", 2) => string_method("ljust", args, ty, at),
-        ("padEnd", 3) => string_method("ljust", args, ty, at),
+        ("padStart", 2) => string_method("rJust", args, ty, at),
+        ("padStart", 3) => string_method("rJust", args, ty, at),
+        ("padEnd", 2) => string_method("lJust", args, ty, at),
+        ("padEnd", 3) => string_method("lJust", args, ty, at),
         ("strip", 1) => format!("k_string_strip({}, {EMPTY}, false, true, true)", arg(0)),
         ("strip", 2) => format!("k_string_strip({}, {}, true, true, true)", arg(0), arg(1)),
-        ("lstrip", 1) => format!("k_string_strip({}, {EMPTY}, false, true, false)", arg(0)),
-        ("lstrip", 2) => format!("k_string_strip({}, {}, true, true, false)", arg(0), arg(1)),
-        ("rstrip", 1) => format!("k_string_strip({}, {EMPTY}, false, false, true)", arg(0)),
-        ("rstrip", 2) => format!("k_string_strip({}, {}, true, false, true)", arg(0), arg(1)),
-        ("expandtabs", 1) => format!("k_string_expandtabs({}, 8)", arg(0)),
-        ("expandtabs", 2) => format!("k_string_expandtabs({}, {})", arg(0), arg(1)),
-        ("removeprefix", 2) => format!("k_string_removeprefix({}, {})", arg(0), arg(1)),
-        ("removesuffix", 2) => format!("k_string_removesuffix({}, {})", arg(0), arg(1)),
+        ("lStrip", 1) => format!("k_string_strip({}, {EMPTY}, false, true, false)", arg(0)),
+        ("lStrip", 2) => format!("k_string_strip({}, {}, true, true, false)", arg(0), arg(1)),
+        ("rStrip", 1) => format!("k_string_strip({}, {EMPTY}, false, false, true)", arg(0)),
+        ("rStrip", 2) => format!("k_string_strip({}, {}, true, false, true)", arg(0), arg(1)),
+        ("expandTabs", 1) => format!("k_string_expandtabs({}, 8)", arg(0)),
+        ("expandTabs", 2) => format!("k_string_expandtabs({}, {})", arg(0), arg(1)),
+        ("removePrefix", 2) => format!("k_string_removeprefix({}, {})", arg(0), arg(1)),
+        ("removeSuffix", 2) => format!("k_string_removesuffix({}, {})", arg(0), arg(1)),
         ("find", 2) => format!("k_string_find({}, {}, false)", arg(0), arg(1)),
-        ("rfind", 2) => format!("k_string_find({}, {}, true)", arg(0), arg(1)),
+        ("rFind", 2) => format!("k_string_find({}, {}, true)", arg(0), arg(1)),
         ("count", 2) => format!("k_string_count({}, {})", arg(0), arg(1)),
-        ("index", 2) | ("rindex", 2) => {
+        ("index", 2) | ("rIndex", 2) => {
             let Ty::Record(option) = ty else {
                 unreachable!()
             };
-            let reverse = name == "rindex";
+            let reverse = name == "rIndex";
             format!(
                 "(({{ int64_t found_ = k_string_find({}, {}, {reverse}); found_ < 0 ? k_aggregate_{option}_1() : k_aggregate_{option}_0(found_); }}))",
                 arg(0),
@@ -400,18 +400,18 @@ fn string_method(name: &str, args: &[String], ty: Ty, at: &str) -> String {
             )
         }
         ("replace", 3) => format!("k_string_replace({}, {}, {})", arg(0), arg(1), arg(2)),
-        ("partition", 2) | ("rpartition", 2) => {
+        ("partition", 2) | ("rPartition", 2) => {
             let Ty::Record(tuple) = ty else {
                 unreachable!()
             };
-            let reverse = name == "rpartition";
+            let reverse = name == "rPartition";
             format!(
                 "(({{ KString part0_, part1_, part2_; k_string_partition({}, {}, {reverse}, &part0_, &part1_, &part2_); k_aggregate_{tuple}_tuple(part0_, part1_, part2_); }}))",
                 arg(0),
                 arg(1)
             )
         }
-        ("splitlines", 1) => {
+        ("splitLines", 1) => {
             let Ty::Record(id) = ty else { unreachable!() };
             format!("k_list_{id}_split_lines({})", arg(0))
         }
@@ -1112,7 +1112,7 @@ impl Emitter<'_> {
                 )
             }
             "io.rt.write" => format!("k_os_write({}, false)", arg(0)),
-            "io.rt.eprint" => format!(
+            "io.rt.ePrint" => format!(
                 "({{ k_os_write({}, true); k_os_write(K_TEXT(\"\\n\"), true); }})",
                 arg(0)
             ),
@@ -2117,7 +2117,7 @@ impl Emitter<'_> {
                         "(isnan({0}) ? ({0}) : (double)((({0}) > 0) - (({0}) < 0)))",
                         args[0]
                     ),
-                    "isqrt" => format!("k_int_isqrt({}, {at})", args[0]),
+                    "iSqrt" => format!("k_int_isqrt({}, {at})", args[0]),
                     "leadingZeros" | "trailingZeros" => {
                         let op = if name == "leadingZeros" {
                             "clzll"

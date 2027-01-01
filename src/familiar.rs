@@ -329,7 +329,7 @@ pub(crate) fn member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         ("String", "drop" | "right" | "takeLast") => {
             "Write `text[3:]`, or `text[-3:]` for the last three."
         }
-        ("String", "equalsIgnoreCase" | "localeCompare") => "Write `a.casefold() == b.casefold()`.",
+        ("String", "equalsIgnoreCase" | "localeCompare") => "Write `a.caseFold() == b.caseFold()`.",
         ("String", "compareTo" | "equals") => "Write `a < b` or `a == b`.",
         ("String", "matches" | "match" | "test" | "search" | "matchAll") => {
             "Import `std.regex`, and write `regex.compile(\"[0-9]+\")?.isMatch(text)`."
@@ -344,7 +344,7 @@ pub(crate) fn member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         ("double", "isInfinite") => "Write `!x.isFinite()`.",
         ("Int", "pow") => "Write `n ** 2`.",
         ("Int", "toFloat" | "double" | "to_f64") => "Write `n.toDouble()`.",
-        ("Int", "sqrt") => "Write `n.toDouble().sqrt()`, or `n.isqrt()` for a whole number.",
+        ("Int", "sqrt") => "Write `n.toDouble().sqrt()`, or `n.iSqrt()` for a whole number.",
         ("Int", "toFixed" | "format") => "Write `f\"{n:,d}\"` or `f\"{n:03d}\"`.",
         ("Int", "times" | "upTo" | "until" | "downTo" | "rangeTo") => {
             "Write `for (i in 0..n) { ... }`, or `0..=n` with n included."
@@ -443,11 +443,11 @@ pub(crate) fn member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         "orderBy" | "order" => &["sorted"],
         "push" | "add" | "push_back" | "pushBack" | "append" => &["append", "add", "push"],
         "indexOf" => &["index", "find"],
-        "lastIndexOf" | "last_index_of" => &["rfind"],
+        "lastIndexOf" | "last_index_of" => &["rFind"],
         "hasPrefix" | "startswith" => &["startsWith"],
         "hasSuffix" | "endswith" => &["endsWith"],
-        "removePrefix" | "trimPrefix" | "stripPrefix" | "strip_prefix" => &["removeprefix"],
-        "removeSuffix" | "trimSuffix" | "stripSuffix" | "strip_suffix" => &["removesuffix"],
+        "removeprefix" | "trimPrefix" | "stripPrefix" | "strip_prefix" => &["removePrefix"],
+        "removesuffix" | "trimSuffix" | "stripSuffix" | "strip_suffix" => &["removeSuffix"],
         "padLeft" => &["padStart"],
         "padRight" => &["padEnd"],
         "characters" | "toCharArray" => &["chars"],
@@ -473,13 +473,13 @@ pub(crate) fn member(base: &str, name: &str, known: &[&str]) -> Option<String> {
         "is_nan" | "isNan" => &["isNaN"],
         "toUpperCase" | "uppercase" | "to_uppercase" => &["toUpper"],
         "toLowerCase" | "lowercase" | "to_lowercase" => &["toLower"],
-        "trimStart" | "trimLeft" => &["lstrip"],
-        "trimEnd" | "trimRight" => &["rstrip"],
+        "trimStart" | "trimLeft" => &["lStrip"],
+        "trimEnd" | "trimRight" => &["rStrip"],
         "charAt" | "elementAt" | "nth" => &["get"],
-        "isDigit" => &["isdigit"],
-        "isAlpha" | "isLetter" => &["isalpha"],
-        "isAlphanumeric" | "isAlnum" => &["isalnum"],
-        "isWhitespace" | "isSpace" | "isBlank" => &["isspace"],
+        "isdigit" => &["isDigit"],
+        "isalpha" | "isLetter" => &["isAlpha"],
+        "isAlphanumeric" | "isalnum" => &["isAlnum"],
+        "isWhitespace" | "isspace" | "isBlank" => &["isSpace"],
         "substr" | "substring" | "sublist" | "subList" => &["slice"],
         "toString" | "str" | "to_string" => &["text"],
         "delete" | "erase" | "discard" => &["remove"],

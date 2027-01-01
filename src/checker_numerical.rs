@@ -334,7 +334,7 @@ impl Checker<'_> {
                 _ => vec!["xs"],
             }
         } else if stats {
-            if matches!(operation, "variance" | "stddev") {
+            if matches!(operation, "variance" | "stdDev") {
                 vec!["source", "axis", "ddof"]
             } else if matches!(operation, "covariance" | "correlation") {
                 vec!["source", "ddof"]

@@ -77,7 +77,7 @@ function bars() : void or Error with Effects {
     fig.save("kesplot-gallery-bars.svg")?
 
     let horizontal := plt.Figure(style = plt.Style.science())
-    horizontal.barh(["north", "south", "east", "west"], [12, -4, 9, 6], label = "profit")
+    horizontal.barH(["north", "south", "east", "west"], [12, -4, 9, 6], label = "profit")
     horizontal.title("Horizontal bars")
     horizontal.legend()
     horizontal.save("kesplot-gallery-barh.svg")?

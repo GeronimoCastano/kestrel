@@ -54,5 +54,5 @@ public function log(threshold : Int, level : Int, message : String) : void with 
         else if level >= ERROR then red(label)
         else if level >= WARNING then yellow(label)
         else if level >= INFO then green(label) else dim(label)
-    io.eprint(shown + ": " + message)
+    io.ePrint(shown + ": " + message)
 }

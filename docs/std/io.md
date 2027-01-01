@@ -10,7 +10,7 @@ import std.io
 io.write("name: ")
 io.flush()
 let name := io.input("")?
-io.eprint(f"read {name.length()} letters")
+io.ePrint(f"read {name.length()} letters")
 ```
 
 ## Output
@@ -29,7 +29,7 @@ io.write("...")
 io.write("done\n")
 ```
 
-### `eprint(text : String) : void`
+### `ePrint(text : String) : void`
 
 Writes a line to standard error. Diagnostics belong here, so they stay separate
 from a program's output.

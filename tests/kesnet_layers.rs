@@ -54,9 +54,9 @@ let wide := Variable.zeros((1000, 1000))
 let middle := Variable.liveBytes()
 let narrow := Variable.zeros((1000, 1000)).to("float32")
 print((middle - before) / 1000000, (Variable.liveBytes() - middle) / 1000000)
-print(Variable.defaultDtype(), Linear(2, 2).weight.dtype())
-Variable.setDefaultDtype("float32")
-print(Variable.defaultDtype(), Linear(2, 2).weight.dtype(), (narrow + 1.0).dtype(), (narrow + wide).dtype())
+print(Variable.defaultDType(), Linear(2, 2).weight.dType())
+Variable.setDefaultDType("float32")
+print(Variable.defaultDType(), Linear(2, 2).weight.dType(), (narrow + 1.0).dType(), (narrow + wide).dType())
 "#,
     );
     assert_eq!(
@@ -116,9 +116,9 @@ let mut other := Net()
 loadSafetensors(other, "net.safetensors")?
 net.eval()
 other.eval()
-let x := Variable.randn((4, 2))
+let x := Variable.randN((4, 2))
 print((net.forward(x) - other.forward(x)).abs().max().item() < 0.000001)
-print(readSafetensors("net.safetensors")?.get("first.weight")?.dtype(), other.first.weight.dtype())
+print(readSafetensors("net.safetensors")?.get("first.weight")?.dType(), other.first.weight.dType())
 
 // Another tool can use other names.
 saveSafetensors(net, "renamed.safetensors", rename = name => "model." + name)?
@@ -155,9 +155,9 @@ import std.kesnet.optim.{Adam}
 
 function train(device : String) : List[double] {
     Variable.seed(3)
-    Variable.setDefaultDtype("float32")
+    Variable.setDefaultDType("float32")
     let model := Sequential([box(Linear(4, 16)), box(ReLU()), box(Linear(16, 1))])
-    let x := Variable.randn((32, 4)).to(device)
+    let x := Variable.randN((32, 4)).to(device)
     let y := (x.sum(1, true) * 2.0).detach()
     model.to(device)
     let mut optimizer := Adam(model.parameters(), 0.01)

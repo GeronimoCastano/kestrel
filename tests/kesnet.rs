@@ -232,10 +232,10 @@ fn precision_grad_mode_serialization_and_optimizer_variants_work() {
 import std.kesnet.{mseLoss}
 import std.kesnet.optim.{SGD, Adam, AdamW, RMSprop, Adagrad, Adadelta, Adamax}
 let w := Variable.parameter([1.0, 2.0, 3.0].toArray())
-print(w.dtype())
+print(w.dType())
 print(w.device())
 let half := w.to("float32")
-print(half.dtype())
+print(half.dType())
 let rounded := Variable.fromArray([1.1, 0.1].toArray()).to("float16")
 print((rounded.data()[0] - 1.099609375).abs() < 0.000001)
 print((rounded.data()[1] - 0.0999755859375).abs() < 0.000001)
@@ -313,7 +313,7 @@ print(x.silu().data())
 print(x.softplus(1.0, 20.0).data())
 print(x.clamp(-1.0, 1.0).data())
 print(x.norm().data())
-print(Variable.randint(0, 5, (3, 2)).shape())
+print(Variable.randInt(0, 5, (3, 2)).shape())
 let total := (x.gelu() + x.silu() + x.elu(1.0) + x.leakyRelu(0.1) + x.softplus(1.0, 20.0) + x.clamp(-1.0, 1.0) + x.norm()).sum()
 total.backward()
 match x.grad() { Some(g) => print(g), None => print("none") }
@@ -791,8 +791,8 @@ public function gap(a : Variable, b : Variable) : double = (a - b).abs().max().i
 
 // A later step changes nothing before it.
 let layer := TransformerEncoderLayer(8, 2, 16, 0.0, causal = true)
-let x := Variable.randn((2, 5, 8))
-let other := x.slice(1, 0, 3).cat(Variable.randn((2, 2, 8)), 1)
+let x := Variable.randN((2, 5, 8))
+let other := x.slice(1, 0, 3).cat(Variable.randN((2, 2, 8)), 1)
 print("causal", gap(layer.forward(x).slice(1, 0, 3), layer.forward(other).slice(1, 0, 3)) < 1e-12)
 print("later differs", gap(layer.forward(x), layer.forward(other)) > 1e-3)
 let both := TransformerEncoderLayer(8, 2, 16, 0.0)
@@ -916,7 +916,7 @@ same("log1p", few, x => x.log1p() * w)
 same("log2", above, x => x.log2() * w)
 same("log10", above, x => x.log10() * w)
 same("sqrt", above, x => x.sqrt() * w)
-same("rsqrt", above, x => x.rsqrt() * w)
+same("rSqrt", above, x => x.rSqrt() * w)
 same("sin", few, x => x.sin() * w)
 same("cos", few, x => x.cos() * w)
 same("tan", few, x => x.tan() * w)
@@ -962,7 +962,7 @@ print(near(3.0 - x, [4.0, 2.5, 1.0]), near(2.0 / x, [-2.0, 4.0, 1.0]))
 print(x.dot(p).item())
 let random := Variable.randLike(Variable.zeros((50,))).data().toList()
 print(random.all(v => v >= 0.0 && v < 1.0), random.distinct().length() > 40)
-print(Variable.arange(0, x.shape()[0]).data(), Variable.arange(0.5, 2.0).data())
+print(Variable.aRange(0, x.shape()[0]).data(), Variable.aRange(0.5, 2.0).data())
 "#,
     );
     assert_eq!(

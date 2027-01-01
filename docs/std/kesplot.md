@@ -49,10 +49,10 @@ as `kesplot.Figure.plot` or `kesplot.Style.dark`.
 | `kesplot.Style.classic` | `Style.classic() : Style` | The classic Matplotlib style. |
 | `kesplot.Style.ggplot` | `Style.ggplot() : Style` | The ggplot plotting style. |
 | `kesplot.Style.seaborn` | `Style.seaborn() : Style` | The seaborn plotting style. |
-| `kesplot.Style.seabornWhitegrid` | `Style.seabornWhitegrid() : Style` | The seaborn white-grid style. |
+| `kesplot.Style.seabornWhiteGrid` | `Style.seabornWhiteGrid() : Style` | The seaborn white-grid style. |
 | `kesplot.Style.bmh` | `Style.bmh() : Style` | The bayesian-methods-for-hackers style. |
 | `kesplot.Style.dark` | `Style.dark() : Style` | The dark plotting style. |
-| `kesplot.Style.fivethirtyeight` | `Style.fivethirtyeight() : Style` | The FiveThirtyEight plotting style. |
+| `kesplot.Style.fiveThirtyEight` | `Style.fiveThirtyEight() : Style` | The FiveThirtyEight plotting style. |
 | `kesplot.Style.grayscale` | `Style.grayscale() : Style` | The grayscale plotting style. |
 | `kesplot.Style.solarize` | `Style.solarize() : Style` | The Solarize Light plotting style. |
 | `kesplot.Style.minimal` | `Style.minimal() : Style` | The minimal plotting style. |
@@ -159,11 +159,11 @@ as `kesplot.Figure.plot` or `kesplot.Style.dark`.
 |---|---|---|
 | `kesplot.LegendItem.copy` | `LegendItem.copy() : LegendItem` | A value with the same contents. |
 
-### Colorbar
+### Color bar
 
 | Member | Signature | What it does |
 |---|---|---|
-| `kesplot.Colorbar.copy` | `Colorbar.copy() : Colorbar` | A value with the same contents. |
+| `kesplot.ColorBar.copy` | `ColorBar.copy() : ColorBar` | A value with the same contents. |
 
 ### Bounds
 
@@ -217,7 +217,7 @@ as `kesplot.Figure.plot` or `kesplot.Style.dark`.
 | `kesplot.Figure.useTheme` | `Figure.useTheme(name : String) : void or Error` | Applies a theme. |
 | `kesplot.Figure.styleName` | `Figure.styleName() : String` | The name of the style. |
 | `kesplot.Figure.margins` | `Figure.margins(left : double, right : double, bottom : double, top : double) : void` | The figure margins. |
-| `kesplot.Figure.spacing` | `Figure.spacing(wspace : double, hspace : double) : void` | The spacing between things. |
+| `kesplot.Figure.spacing` | `Figure.spacing(wSpace : double, hSpace : double) : void` | The spacing between things. |
 | `kesplot.Figure.tightLayout` | `Figure.tightLayout() : void` | Tightens the layout. |
 | `kesplot.Figure.title` | `Figure.title(text : String) : void` | Sets the axes title. |
 | `kesplot.Figure.xLabel` | `Figure.xLabel(text : String) : void` | The x axis label. |
@@ -277,8 +277,8 @@ as `kesplot.Figure.plot` or `kesplot.Style.dark`.
 | `kesplot.Figure.bar` | `Figure.bar(labels : List[String], values : List[Int], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void` | A bar chart. |
 | `kesplot.Figure.bar` | `Figure.bar(positions : List[double], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void` | A bar chart. |
 | `kesplot.Figure.bar` | `Figure.bar(positions : List[Int], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void` | A bar chart. |
-| `kesplot.Figure.barh` | `Figure.barh(labels : List[String], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void` | A horizontal bar chart. |
-| `kesplot.Figure.barh` | `Figure.barh(labels : List[String], values : List[Int], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void` | A horizontal bar chart. |
+| `kesplot.Figure.barH` | `Figure.barH(labels : List[String], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void` | A horizontal bar chart. |
+| `kesplot.Figure.barH` | `Figure.barH(labels : List[String], values : List[Int], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, offset : double) : void` | A horizontal bar chart. |
 | `kesplot.Figure.addBandValues` | `Figure.addBandValues(xs : List[double], lower : List[double], upper : List[double], xLabels : List[String], label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, lineStyle : String) : void` | Draws a filled band from raw arrays. |
 | `kesplot.Figure.fillBetween` | `Figure.fillBetween(x : List[double], lower : List[double], upper : List[double], label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, lineStyle : String) : void` | Fills the area between two series. |
 | `kesplot.Figure.fillBetween` | `Figure.fillBetween(x : List[Int], lower : List[double], upper : List[double], label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double, lineStyle : String) : void` | Fills the area between two series. |
@@ -286,10 +286,10 @@ as `kesplot.Figure.plot` or `kesplot.Style.dark`.
 | `kesplot.Figure.area` | `Figure.area(x : List[double], y : List[double], base : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void` | Fills the area below a line. |
 | `kesplot.Figure.area` | `Figure.area(x : List[Int], y : List[double], base : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void` | Fills the area below a line. |
 | `kesplot.Figure.plotErrorValues` | `Figure.plotErrorValues(xs : List[double], ys : List[double], yLow : List[double], yHigh : List[double], xLow : List[double], xHigh : List[double], xLabels : List[String], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void` | Draws error bars from raw arrays. |
-| `kesplot.Figure.errorBar` | `Figure.errorBar(x : List[double], y : List[double], yerr : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void` | Draws error bars. |
-| `kesplot.Figure.errorBar` | `Figure.errorBar(x : List[Int], y : List[double], yerr : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void` | Draws error bars. |
+| `kesplot.Figure.errorBar` | `Figure.errorBar(x : List[double], y : List[double], yErr : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void` | Draws error bars. |
+| `kesplot.Figure.errorBar` | `Figure.errorBar(x : List[Int], y : List[double], yErr : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void` | Draws error bars. |
 | `kesplot.Figure.errorBar` | `Figure.errorBar(x : List[double], y : List[double], low : List[double], high : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void` | Draws error bars. |
-| `kesplot.Figure.errorBarSeries` | `Figure.errorBarSeries(series : Series, yerr : List[double], label : String, color : String, width : double, marker : String, markerSize : double) : void` | Error bars from a series. |
+| `kesplot.Figure.errorBarSeries` | `Figure.errorBarSeries(series : Series, yErr : List[double], label : String, color : String, width : double, marker : String, markerSize : double) : void` | Error bars from a series. |
 | `kesplot.Figure.stem` | `Figure.stem(x : List[double], y : List[double], base : double, label : String, color : String, width : double, marker : String, markerSize : double, alpha : double) : void` | A stem plot of x against y. |
 | `kesplot.Figure.stem` | `Figure.stem(x : List[Int], y : List[double], base : double, label : String, color : String, width : double, marker : String, markerSize : double, alpha : double) : void` | A stem plot of x against y. |
 | `kesplot.Figure.hist` | `Figure.hist(values : List[double], bins : Int, density : Bool, cumulative : Bool, histType : String, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void` | A histogram. |
@@ -300,9 +300,9 @@ as `kesplot.Figure.plot` or `kesplot.Style.dark`.
 | `kesplot.Figure.box` | `Figure.box(values : List[Int], label : String, color : String, width : double) : void` | A box plot. |
 | `kesplot.Figure.boxPlot` | `Figure.boxPlot(groups : List[List[double]], labels : List[String], color : String, width : double) : void` | Draws a box plot. |
 | `kesplot.Figure.boxSeries` | `Figure.boxSeries(series : Series, label : String, color : String, width : double) : void` | A box plot of a series. |
-| `kesplot.Figure.heatmap` | `Figure.heatmap(matrix : List[List[double]], rowLabels : List[String], colLabels : List[String], cmap : String, colorbar : Bool, colorbarLabel : String, grid : Bool) : void` | Draws a heat map. |
-| `kesplot.Figure.heatmapScaled` | `Figure.heatmapScaled(matrix : List[List[double]], rowLabels : List[String], colLabels : List[String], cmap : String, vmin : double, vmax : double, colorbar : Bool, colorbarLabel : String) : void` | A heat map with scaled colours. |
-| `kesplot.Figure.imshow` | `Figure.imshow(matrix : List[List[double]], cmap : String, colorbar : Bool) : void` | Draws a matrix as an image. |
+| `kesplot.Figure.heatmap` | `Figure.heatmap(matrix : List[List[double]], rowLabels : List[String], colLabels : List[String], cMap : String, colorBar : Bool, colorBarLabel : String, grid : Bool) : void` | Draws a heat map. |
+| `kesplot.Figure.heatmapScaled` | `Figure.heatmapScaled(matrix : List[List[double]], rowLabels : List[String], colLabels : List[String], cMap : String, vmin : double, vmax : double, colorBar : Bool, colorBarLabel : String) : void` | A heat map with scaled colours. |
+| `kesplot.Figure.imShow` | `Figure.imShow(matrix : List[List[double]], cMap : String, colorBar : Bool) : void` | Draws a matrix as an image. |
 | `kesplot.Figure.pie` | `Figure.pie(values : List[double], labels : List[String], colors : List[String], startAngle : double, explode : List[double], donut : double, autoPercent : Bool, labelDistance : double, showLabels : Bool, edgeColor : String, edgeWidth : double) : void` | A pie chart. |
 | `kesplot.Figure.pie` | `Figure.pie(values : List[Int], labels : List[String], colors : List[String], startAngle : double, explode : List[double], donut : double, autoPercent : Bool, showLabels : Bool) : void` | A pie chart. |
 | `kesplot.Figure.text` | `Figure.text(x : double, y : double, content : String, color : String, size : double, align : String, rotation : double, weight : String, coordinate : String, family : String, alpha : double) : void` | Writes text at a position. |
@@ -319,43 +319,43 @@ as `kesplot.Figure.plot` or `kesplot.Style.dark`.
 | `kesplot.Figure.plotFrame` | `Figure.plotFrame(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool, edgeColor : String, edgeWidth : double) : void or Error` | Plots a whole frame. |
 | `kesplot.Figure.barFrame` | `Figure.barFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error` | A bar chart of a frame. |
 | `kesplot.Figure.barFrame` | `Figure.barFrame(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error` | A bar chart of a frame. |
-| `kesplot.Figure.barhFrame` | `Figure.barhFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, colors : List[String], labels : List[String]) : void or Error` | A horizontal bar chart of a frame. |
+| `kesplot.Figure.barHFrame` | `Figure.barHFrame(frame : DataFrame, x : String, y : List[String], stacked : Bool, colors : List[String], labels : List[String]) : void or Error` | A horizontal bar chart of a frame. |
 | `kesplot.Figure.areaFrame` | `Figure.areaFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String], alpha : double) : void or Error` | An area plot of a frame. |
 | `kesplot.Figure.stepFrame` | `Figure.stepFrame(frame : DataFrame, x : String, y : List[String], colors : List[String], labels : List[String]) : void or Error` | A step plot of a frame. |
-| `kesplot.Figure.scatterFrame` | `Figure.scatterFrame(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or Error` | A scatter plot of two frame columns. |
+| `kesplot.Figure.scatterFrame` | `Figure.scatterFrame(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cMap : String) : void or Error` | A scatter plot of two frame columns. |
 | `kesplot.Figure.histFrame` | `Figure.histFrame(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error` | Histograms of every column. |
 | `kesplot.Figure.histFrame` | `Figure.histFrame(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error` | Histograms of every column. |
 | `kesplot.Figure.boxFrame` | `Figure.boxFrame(frame : DataFrame, columns : List[String], labels : List[String], color : String, width : double) : void or Error` | A box plot of a frame. |
-| `kesplot.Figure.heatmapFrame` | `Figure.heatmapFrame(frame : DataFrame, columns : List[String], cmap : String, colorbar : Bool, colorbarLabel : String) : void or Error` | A heat map of a frame. |
+| `kesplot.Figure.heatmapFrame` | `Figure.heatmapFrame(frame : DataFrame, columns : List[String], cMap : String, colorBar : Bool, colorBarLabel : String) : void or Error` | A heat map of a frame. |
 | `kesplot.Figure.pieFrame` | `Figure.pieFrame(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or Error` | A pie chart of a frame column. |
 | `kesplot.Figure.lineSeries` | `Figure.lineSeries(series : Series, label : String, color : String) : void` | A line plot of a series. |
 | `kesplot.Figure.hLine` | `Figure.hLine(y : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void` | A horizontal line at a y value. |
 | `kesplot.Figure.vLine` | `Figure.vLine(x : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void` | See the signature. |
-| `kesplot.Figure.axhline` | `Figure.axhline(y : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void` | A horizontal line across the axes. |
-| `kesplot.Figure.axvline` | `Figure.axvline(x : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void` | A vertical line across the axes. |
+| `kesplot.Figure.axHLine` | `Figure.axHLine(y : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void` | A horizontal line across the axes. |
+| `kesplot.Figure.axVLine` | `Figure.axVLine(x : double, label : String, color : String, width : double, lineStyle : String, alpha : double) : void` | A vertical line across the axes. |
 | `kesplot.Figure.hLines` | `Figure.hLines(values : List[double], label : String, color : String, width : double, lineStyle : String, alpha : double) : void` | Horizontal lines at several y values. |
 | `kesplot.Figure.vLines` | `Figure.vLines(values : List[double], label : String, color : String, width : double, lineStyle : String, alpha : double) : void` | See the signature. |
 | `kesplot.Figure.stackPlot` | `Figure.stackPlot(x : List[double], series : List[List[double]], labels : List[String], colors : List[String], alpha : double, lineWidth : double) : void` | A stacked area plot. |
 | `kesplot.Figure.stackPlotFrame` | `Figure.stackPlotFrame(frame : DataFrame, x : String, y : List[String], labels : List[String], colors : List[String], alpha : double) : void or Error` | A stacked area plot of a frame. |
 | `kesplot.Figure.panelLabel` | `Figure.panelLabel(text : String) : void` | The label of a panel. |
-| `kesplot.Figure.clabel` | `Figure.clabel(text : String) : void` | Labels the contours. |
-| `kesplot.Figure.errorBarXY` | `Figure.errorBarXY(x : List[double], y : List[double], xerr : List[double], yerr : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void` | Error bars from two arrays. |
-| `kesplot.Figure.barh` | `Figure.barh(positions : List[double], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void` | A horizontal bar chart. |
-| `kesplot.Figure.barh` | `Figure.barh(positions : List[Int], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void` | A horizontal bar chart. |
+| `kesplot.Figure.cLabel` | `Figure.cLabel(text : String) : void` | Labels the contours. |
+| `kesplot.Figure.errorBarXY` | `Figure.errorBarXY(x : List[double], y : List[double], xErr : List[double], yErr : List[double], label : String, color : String, width : double, capSize : double, marker : String, markerSize : double, alpha : double) : void` | Error bars from two arrays. |
+| `kesplot.Figure.barH` | `Figure.barH(positions : List[double], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void` | A horizontal bar chart. |
+| `kesplot.Figure.barH` | `Figure.barH(positions : List[Int], values : List[double], width : double, label : String, color : String, alpha : double, edgeColor : String, edgeWidth : double) : void` | A horizontal bar chart. |
 | `kesplot.Figure.plot` | `Figure.plot(x : List[double], series : List[List[double]], labels : List[String], colors : List[String]) : void` | Draws the values on the axes. |
 | `kesplot.Figure.plot` | `Figure.plot(series : List[List[double]], labels : List[String], colors : List[String]) : void` | Draws the values on the axes. |
-| `kesplot.Figure.contour` | `Figure.contour(matrix : List[List[double]], levels : Int, cmap : String, lineWidth : double, rowLabels : List[String], colLabels : List[String], colorbar : Bool, colorbarLabel : String) : void` | A contour plot. |
-| `kesplot.Figure.contour` | `Figure.contour(matrix : List[List[double]], levels : List[double], cmap : String, lineWidth : double, rowLabels : List[String], colLabels : List[String], colorbar : Bool, colorbarLabel : String) : void` | A contour plot. |
-| `kesplot.Figure.contourFrame` | `Figure.contourFrame(frame : DataFrame, columns : List[String], levels : Int, cmap : String, lineWidth : double, colorbar : Bool, colorbarLabel : String) : void or Error` | A contour plot of a frame. |
+| `kesplot.Figure.contour` | `Figure.contour(matrix : List[List[double]], levels : Int, cMap : String, lineWidth : double, rowLabels : List[String], colLabels : List[String], colorBar : Bool, colorBarLabel : String) : void` | A contour plot. |
+| `kesplot.Figure.contour` | `Figure.contour(matrix : List[List[double]], levels : List[double], cMap : String, lineWidth : double, rowLabels : List[String], colLabels : List[String], colorBar : Bool, colorBarLabel : String) : void` | A contour plot. |
+| `kesplot.Figure.contourFrame` | `Figure.contourFrame(frame : DataFrame, columns : List[String], levels : Int, cMap : String, lineWidth : double, colorBar : Bool, colorBarLabel : String) : void or Error` | A contour plot of a frame. |
 | `kesplot.Figure.annotate` | `Figure.annotate(text : String, xyX : double, xyY : double, textX : double, textY : double, color : String, size : double, align : String, weight : String, arrowColor : String, arrowWidth : double, alpha : double) : void` | Writes a text annotation at a data point. |
 | `kesplot.Figure.arrow` | `Figure.arrow(x1 : double, y1 : double, x2 : double, y2 : double, color : String, width : double, alpha : double) : void` | Draws an arrow on the axes. |
 | `kesplot.Figure.plot` | `Figure.plot(frame : DataFrame, x : String, y : List[String], kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or Error` | Draws the values on the axes. |
 | `kesplot.Figure.plot` | `Figure.plot(frame : DataFrame, x : String, y : String, kind : String, colors : List[String], labels : List[String], alpha : double, lineWidth : double, marker : String, stacked : Bool) : void or Error` | Draws the values on the axes. |
 | `kesplot.Figure.bar` | `Figure.bar(frame : DataFrame, x : String, y : List[String], stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error` | A bar chart. |
 | `kesplot.Figure.bar` | `Figure.bar(frame : DataFrame, x : String, y : String, stacked : Bool, horizontal : Bool, colors : List[String], labels : List[String], alpha : double) : void or Error` | A bar chart. |
-| `kesplot.Figure.scatter` | `Figure.scatter(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cmap : String) : void or Error` | A scatter plot. |
+| `kesplot.Figure.scatter` | `Figure.scatter(frame : DataFrame, x : String, y : String, colorBy : String, sizeBy : String, marker : String, markerSize : double, alpha : double, label : String, cMap : String) : void or Error` | A scatter plot. |
 | `kesplot.Figure.hist` | `Figure.hist(frame : DataFrame, columns : List[String], bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error` | A histogram. |
 | `kesplot.Figure.hist` | `Figure.hist(frame : DataFrame, column : String, bins : Int, density : Bool, cumulative : Bool, histType : String, labels : List[String], colors : List[String], alpha : double) : void or Error` | A histogram. |
 | `kesplot.Figure.pie` | `Figure.pie(frame : DataFrame, values : String, labels : String, colors : List[String], startAngle : double, donut : double, autoPercent : Bool) : void or Error` | A pie chart. |
-| `kesplot.Figure.savefig` | `Figure.savefig(path : String, dpi : Int) : void or Error with Effects` | Writes the figure as an image. |
-| `kesplot.Figure.suptitle` | `Figure.suptitle(text : String, size : double) : void` | The figure title. |
+| `kesplot.Figure.saveFig` | `Figure.saveFig(path : String, dpi : Int) : void or Error with Effects` | Writes the figure as an image. |
+| `kesplot.Figure.supTitle` | `Figure.supTitle(text : String, size : double) : void` | The figure title. |

@@ -37,13 +37,13 @@ logical order.
 | `tanh()` | `Tensor` | `Tensor([0.0]).tanh()` | `[0.0]` |
 | `sigmoid()` | `Tensor` | `Tensor([0.0]).sigmoid()` | `[0.5]` |
 | `clamp(lo, hi)` | `Tensor` | `Tensor([1.0, 4.0, 9.0]).clamp(2.0, 5.0)` | `[2.0, 4.0, 5.0]` |
-| `argmax()` | `Int` | `Tensor([3.0, 1.0, 3.0]).argmax()` | `0` |
-| `argmin()` | `Int` | `Tensor([3.0, 1.0, 3.0]).argmin()` | `1` |
+| `argMax()` | `Int` | `Tensor([3.0, 1.0, 3.0]).argMax()` | `0` |
+| `argMin()` | `Int` | `Tensor([3.0, 1.0, 3.0]).argMin()` | `1` |
 | `concat(other, axis = 0)` | `Tensor` | `m.concat(m, axis = 1)` | below |
 | `toArray()` | `Array[double]` | `m.toArray()` | `[1.0, 2.0, 3.0, 4.0]` |
 | `toList()` | `List[double]` | `m.toList()` | `[1.0, 2.0, 3.0, 4.0]` |
 
-`argmax` and `argmin` give the flat row-major index and keep the first position
+`argMax` and `argMin` give the flat row-major index and keep the first position
 on a tie. An empty tensor has no such index, so it is refused before the program
 runs. `concat` needs equal ranks and equal sizes on every axis except the joined
 one. `clamp` stops with `clamp() needs low <= high` when the range is inverted,

@@ -70,7 +70,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.Column.tile` | `Column.tile(times : Int) : Column` | The values repeated n times. |
 | `kesdas.Column.concat` | `Column.concat(other : Column) : Column` | Joins values end to end. |
 | `kesdas.Column.copy` | `Column.copy() : Column` | A value with the same contents. |
-| `kesdas.Column.dtype` | `Column.dtype() : String` | The type of the values. |
+| `kesdas.Column.dType` | `Column.dType() : String` | The type of the values. |
 | `kesdas.Column.isNumeric` | `Column.isNumeric() : Bool` | True for a numeric column. |
 | `kesdas.Column.orderPositions` | `Column.orderPositions(start : List[Int], ascending : Bool, naFirst : Bool) : List[Int]` | The positions that sort the values. |
 | `kesdas.Column.topPositions` | `Column.topPositions(n : Int, ascending : Bool) : List[Int]` | The positions of the largest values. |
@@ -101,9 +101,9 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.Series.copy` | `Series.copy() : Series` | A value with the same contents. |
 | `kesdas.Series.length` | `Series.length() : Int` | How many values. |
 | `kesdas.Series.size` | `Series.size() : Int` | How many values. |
-| `kesdas.Series.ndim` | `Series.ndim() : Int` | The number of dimensions. |
+| `kesdas.Series.nDim` | `Series.nDim() : Int` | The number of dimensions. |
 | `kesdas.Series.isEmpty` | `Series.isEmpty() : Bool` | True when there are no values. |
-| `kesdas.Series.dtype` | `Series.dtype() : String` | The type of the values. |
+| `kesdas.Series.dType` | `Series.dType() : String` | The type of the values. |
 | `kesdas.Series.derive` | `Series.derive(data : Column) : Series` | A new series computed from this one. |
 | `kesdas.Series.take` | `Series.take(positions : List[Int]) : Series` | The first values. |
 | `kesdas.Series.toScalars` | `Series.toScalars() : List[Scalar]` | The values as scalars. |
@@ -120,13 +120,13 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.Series.toBools` | `Series.toBools() : List[Bool]` | The values as booleans. |
 | `kesdas.Series.indexLabels` | `Series.indexLabels() : List[String]` | The index labels. |
 | `kesdas.Series.missingMask` | `Series.missingMask() : List[Bool]` | A mask that marks the missing values. |
-| `kesdas.Series.astype` | `Series.astype(dtype : String) : Series` | Converts the values to another type. |
+| `kesdas.Series.asType` | `Series.asType(dType : String) : Series` | Converts the values to another type. |
 | `kesdas.Series.head` | `Series.head(n : Int) : Series` | The first rows. |
 | `kesdas.Series.tail` | `Series.tail(n : Int) : Series` | The last rows. |
 | `kesdas.Series.slice` | `Series.slice(start : Int, stop : Int) : Series` | A contiguous part. |
-| `kesdas.Series.iloc` | `Series.iloc(position : Int) : Scalar` | A row by position. |
-| `kesdas.Series.iloc` | `Series.iloc(positions : List[Int]) : Series` | A row by position. |
-| `kesdas.Series.iat` | `Series.iat(position : Int) : Scalar` | The value at a row and column position. |
+| `kesdas.Series.iLoc` | `Series.iLoc(position : Int) : Scalar` | A row by position. |
+| `kesdas.Series.iLoc` | `Series.iLoc(positions : List[Int]) : Series` | A row by position. |
+| `kesdas.Series.iAt` | `Series.iAt(position : Int) : Scalar` | The value at a row and column position. |
 | `kesdas.Series.takeGaps` | `Series.takeGaps(positions : List[Int]) : Series` | Keeps the values where the mask is true. |
 | `kesdas.Series.positionOf` | `Series.positionOf(label : Int) : Option[Int]` | The position of a value. |
 | `kesdas.Series.positionOf` | `Series.positionOf(label : String) : Option[Int]` | The position of a value. |
@@ -146,8 +146,8 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.Series.mask` | `Series.mask(mask : Series, other : Scalar) : Series` | Replaces the values where a condition holds. |
 | `kesdas.Series.sortValues` | `Series.sortValues(ascending : Bool, naPosition : String) : Series` | A frame sorted by a column. |
 | `kesdas.Series.sortIndex` | `Series.sortIndex(ascending : Bool, naPosition : String) : Series` | A frame sorted by its index. |
-| `kesdas.Series.nlargest` | `Series.nlargest(n : Int) : Series` | The n largest values. |
-| `kesdas.Series.nsmallest` | `Series.nsmallest(n : Int) : Series` | The n smallest values. |
+| `kesdas.Series.nLargest` | `Series.nLargest(n : Int) : Series` | The n largest values. |
+| `kesdas.Series.nSmallest` | `Series.nSmallest(n : Int) : Series` | The n smallest values. |
 | `kesdas.Series.resetIndex` | `Series.resetIndex() : Series` | A frame with a fresh row index. |
 | `kesdas.Series.add` | `Series.add(other : Series) : Series` | Elementwise addition. |
 | `kesdas.Series.subtract` | `Series.subtract(other : Series) : Series` | Elementwise subtraction. |
@@ -233,8 +233,8 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.Series.fillNa` | `Series.fillNa(value : Bool) : Series` | Replaces missing values. |
 | `kesdas.Series.fillNa` | `Series.fillNa(value : Scalar) : Series` | Replaces missing values. |
 | `kesdas.Series.dropNa` | `Series.dropNa() : Series` | A frame without rows that hold a missing value. |
-| `kesdas.Series.ffill` | `Series.ffill() : Series` | Fills a missing value from the previous one. |
-| `kesdas.Series.bfill` | `Series.bfill() : Series` | Fills a missing value from the next one. |
+| `kesdas.Series.fFill` | `Series.fFill() : Series` | Fills a missing value from the previous one. |
+| `kesdas.Series.bFill` | `Series.bFill() : Series` | Fills a missing value from the next one. |
 | `kesdas.Series.interpolate` | `Series.interpolate() : Series` | Fills missing values from their neighbours. |
 | `kesdas.Series.count` | `Series.count() : Int` | The number of non-missing values. |
 | `kesdas.Series.sum` | `Series.sum() : Scalar` | The sum. |
@@ -252,7 +252,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.Series.prod` | `Series.prod() : Scalar` | The product. |
 | `kesdas.Series.any` | `Series.any() : Bool` | True when at least one value satisfies the predicate. |
 | `kesdas.Series.all` | `Series.all() : Bool` | True when every value satisfies the predicate. |
-| `kesdas.Series.nunique` | `Series.nunique() : Int` | How many distinct values. |
+| `kesdas.Series.nUnique` | `Series.nUnique() : Int` | How many distinct values. |
 | `kesdas.Series.idxMax` | `Series.idxMax() : Scalar` | The position of the largest value. |
 | `kesdas.Series.idxMin` | `Series.idxMin() : Scalar` | The position of the smallest value. |
 | `kesdas.Series.argMax` | `Series.argMax() : Int` | The position of the largest value. |
@@ -273,7 +273,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.Series.expanding` | `Series.expanding(minPeriods : Int) : Expanding` | A window from the first row to the current one. |
 | `kesdas.Series.ewm` | `Series.ewm(alpha : double, adjust : Bool, minPeriods : Int) : EWM` | An exponentially weighted window. |
 | `kesdas.Series.ewmSpan` | `Series.ewmSpan(span : Int, adjust : Bool, minPeriods : Int) : EWM` | An exponentially weighted window by span. |
-| `kesdas.Series.ewmHalfLife` | `Series.ewmHalfLife(halflife : double, adjust : Bool, minPeriods : Int) : EWM` | An exponentially weighted window by half-life. |
+| `kesdas.Series.ewmHalfLife` | `Series.ewmHalfLife(halfLife : double, adjust : Bool, minPeriods : Int) : EWM` | An exponentially weighted window by half-life. |
 | `kesdas.Series.rank` | `Series.rank(ascending : Bool, method : String, pct : Bool) : Series` | The rank of each value. |
 | `kesdas.Series.apply` | `Series.apply(f : double -> double) : Series` | Applies a function to every value. |
 | `kesdas.Series.applyInt` | `Series.applyInt(f : Int -> Int) : Series` | Applies a function to an integer series. |
@@ -291,7 +291,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.Series.splitToFrame` | `Series.splitToFrame(separator : String) : DataFrame` | A frame from the parts of a split. |
 | `kesdas.Series.cov` | `Series.cov(other : Series, ddof : Int) : Scalar` | The covariance with another series. |
 | `kesdas.Series.corr` | `Series.corr(other : Series) : Scalar` | The correlation with another series. |
-| `kesdas.Series.autocorr` | `Series.autocorr(lag : Int) : Scalar` | The autocorrelation at a lag. |
+| `kesdas.Series.autoCorr` | `Series.autoCorr(lag : Int) : Scalar` | The autocorrelation at a lag. |
 | `kesdas.Series.factorize` | `Series.factorize() : (Series, Series)` | Maps each distinct value to an integer code. |
 | `kesdas.Series.toCsv` | `Series.toCsv(separator : String, header : Bool, includeIndex : Bool) : String` | The frame as CSV text. |
 | `kesdas.Series.toTensor` | `Series.toTensor() : DynTensor[double]` | The values as a tensor. |
@@ -353,7 +353,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 |---|---|---|
 | `kesdas.StringMethods.upper` | `StringMethods.upper() : Series` | The text in upper case. |
 | `kesdas.StringMethods.lower` | `StringMethods.lower() : Series` | The lower-triangular part. |
-| `kesdas.StringMethods.swapcase` | `StringMethods.swapcase() : Series` | The text with the case of each character swapped. |
+| `kesdas.StringMethods.swapCase` | `StringMethods.swapCase() : Series` | The text with the case of each character swapped. |
 | `kesdas.StringMethods.strip` | `StringMethods.strip() : Series` | Removes whitespace at both ends. |
 | `kesdas.StringMethods.stripLeading` | `StringMethods.stripLeading() : Series` | Removes whitespace at the start. |
 | `kesdas.StringMethods.stripTrailing` | `StringMethods.stripTrailing() : Series` | Removes whitespace at the end. |
@@ -365,10 +365,10 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.StringMethods.cat` | `StringMethods.cat(other : String) : Series` | Joins variables along an axis. |
 | `kesdas.StringMethods.repeat` | `StringMethods.repeat(times : Int) : Series` | The value repeated n times. |
 | `kesdas.StringMethods.pad` | `StringMethods.pad(width : Int) : Series` | Pads a value to a length. |
-| `kesdas.StringMethods.ljust` | `StringMethods.ljust(width : Int) : Series` | Pads the text on the right. |
-| `kesdas.StringMethods.rjust` | `StringMethods.rjust(width : Int) : Series` | Pads the text on the left. |
+| `kesdas.StringMethods.lJust` | `StringMethods.lJust(width : Int) : Series` | Pads the text on the right. |
+| `kesdas.StringMethods.rJust` | `StringMethods.rJust(width : Int) : Series` | Pads the text on the left. |
 | `kesdas.StringMethods.center` | `StringMethods.center(width : Int) : Series` | Centres a layer or an axis. |
-| `kesdas.StringMethods.zfill` | `StringMethods.zfill(width : Int) : Series` | Pads the number with leading zeros. |
+| `kesdas.StringMethods.zFill` | `StringMethods.zFill(width : Int) : Series` | Pads the number with leading zeros. |
 | `kesdas.StringMethods.contains` | `StringMethods.contains(part : String) : Series` | True where the text contains a part. |
 | `kesdas.StringMethods.startsWith` | `StringMethods.startsWith(part : String) : Series` | True where the text starts with a part. |
 | `kesdas.StringMethods.endsWith` | `StringMethods.endsWith(part : String) : Series` | True where the text ends with a part. |
@@ -376,7 +376,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.StringMethods.len` | `StringMethods.len() : Series` | How many values. |
 | `kesdas.StringMethods.count` | `StringMethods.count(part : String) : Series` | How often a part appears in the text. |
 | `kesdas.StringMethods.find` | `StringMethods.find(part : String) : Series` | The first position where the predicate holds. |
-| `kesdas.StringMethods.rfind` | `StringMethods.rfind(part : String) : Series` | The last position of a part. |
+| `kesdas.StringMethods.rFind` | `StringMethods.rFind(part : String) : Series` | The last position of a part. |
 | `kesdas.StringMethods.get` | `StringMethods.get(position : Int) : Series` | The value at a key or label. |
 | `kesdas.StringMethods.splitPart` | `StringMethods.splitPart(separator : String, position : Int) : Series` | One part of a split. |
 
@@ -390,11 +390,11 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.DataFrame.isEmpty` | `DataFrame.isEmpty() : Bool` | True when there are no values. |
 | `kesdas.DataFrame.columns` | `DataFrame.columns() : List[String]` | The column names. |
 | `kesdas.DataFrame.hasColumn` | `DataFrame.hasColumn(name : String) : Bool` | True when the column exists. |
-| `kesdas.DataFrame.ndim` | `DataFrame.ndim() : Int` | The number of dimensions. |
+| `kesdas.DataFrame.nDim` | `DataFrame.nDim() : Int` | The number of dimensions. |
 | `kesdas.DataFrame.size` | `DataFrame.size() : Int` | How many values. |
 | `kesdas.DataFrame.equals` | `DataFrame.equals(other : DataFrame) : Bool` | True when both values are equal. |
 | `kesdas.DataFrame.copy` | `DataFrame.copy() : DataFrame` | A value with the same contents. |
-| `kesdas.DataFrame.dtypes` | `DataFrame.dtypes() : Series` | The type of each column. |
+| `kesdas.DataFrame.dTypes` | `DataFrame.dTypes() : Series` | The type of each column. |
 | `kesdas.DataFrame.keyColumn` | `DataFrame.keyColumn(name : String) : Column` | The column a group is keyed by. |
 | `kesdas.DataFrame.keyCodes` | `DataFrame.keyCodes(name : String) : (List[Int], Int)` | The integer code of each key. |
 | `kesdas.DataFrame.col` | `DataFrame.col(name : String) : Series or Error` | One column as a series. |
@@ -406,13 +406,13 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.DataFrame.head` | `DataFrame.head(n : Int) : DataFrame` | The first rows. |
 | `kesdas.DataFrame.tail` | `DataFrame.tail(n : Int) : DataFrame` | The last rows. |
 | `kesdas.DataFrame.slice` | `DataFrame.slice(start : Int, stop : Int) : DataFrame` | A contiguous part. |
-| `kesdas.DataFrame.iloc` | `DataFrame.iloc(positions : List[Int]) : DataFrame` | A row by position. |
+| `kesdas.DataFrame.iLoc` | `DataFrame.iLoc(positions : List[Int]) : DataFrame` | A row by position. |
 | `kesdas.DataFrame.takeGaps` | `DataFrame.takeGaps(positions : List[Int]) : DataFrame` | Keeps the values where the mask is true. |
-| `kesdas.DataFrame.iloc` | `DataFrame.iloc(position : Int) : Series` | A row by position. |
+| `kesdas.DataFrame.iLoc` | `DataFrame.iLoc(position : Int) : Series` | A row by position. |
 | `kesdas.DataFrame.row` | `DataFrame.row(position : Int) : Series` | One row of a frame. |
 | `kesdas.DataFrame.at` | `DataFrame.at(row : Int, column : String) : Scalar or Error` | The value at a position or label. |
-| `kesdas.DataFrame.iat` | `DataFrame.iat(row : Int, column : Int) : Scalar or Error` | The value at a row and column position. |
-| `kesdas.DataFrame.iterrows` | `DataFrame.iterrows() : List[(Scalar, Series)]` | Iterates the rows as pairs. |
+| `kesdas.DataFrame.iAt` | `DataFrame.iAt(row : Int, column : Int) : Scalar or Error` | The value at a row and column position. |
+| `kesdas.DataFrame.iterRows` | `DataFrame.iterRows() : List[(Scalar, Series)]` | Iterates the rows as pairs. |
 | `kesdas.DataFrame.filter` | `DataFrame.filter(mask : Series) : DataFrame` | The rows whose mask is true. |
 | `kesdas.DataFrame.loc` | `DataFrame.loc(label : Int) : DataFrame` | A row or column by label. |
 | `kesdas.DataFrame.loc` | `DataFrame.loc(label : String) : DataFrame` | A row or column by label. |
@@ -420,8 +420,8 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.DataFrame.sortValues` | `DataFrame.sortValues(by : List[String], ascending : Bool, naPosition : String) : DataFrame or Error` | A frame sorted by a column. |
 | `kesdas.DataFrame.sortValues` | `DataFrame.sortValues(by : List[String], ascending : List[Bool], naPosition : String) : DataFrame or Error` | A frame sorted by a column. |
 | `kesdas.DataFrame.sortIndex` | `DataFrame.sortIndex(ascending : Bool, naPosition : String) : DataFrame` | A frame sorted by its index. |
-| `kesdas.DataFrame.nlargest` | `DataFrame.nlargest(n : Int, by : String) : DataFrame or Error` | The n largest values. |
-| `kesdas.DataFrame.nsmallest` | `DataFrame.nsmallest(n : Int, by : String) : DataFrame or Error` | The n smallest values. |
+| `kesdas.DataFrame.nLargest` | `DataFrame.nLargest(n : Int, by : String) : DataFrame or Error` | The n largest values. |
+| `kesdas.DataFrame.nSmallest` | `DataFrame.nSmallest(n : Int, by : String) : DataFrame or Error` | The n smallest values. |
 | `kesdas.DataFrame.drop` | `DataFrame.drop(column : String) : DataFrame` | A frame without the named columns. |
 | `kesdas.DataFrame.drop` | `DataFrame.drop(removed : List[String]) : DataFrame` | A frame without the named columns. |
 | `kesdas.DataFrame.dropRows` | `DataFrame.dropRows(positions : List[Int]) : DataFrame` | A frame without the rows at the given positions. |
@@ -438,8 +438,8 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.DataFrame.assign` | `DataFrame.assign(name : String, value : Bool) : DataFrame` | Adds or replaces a column. |
 | `kesdas.DataFrame.setIndex` | `DataFrame.setIndex(name : String) : DataFrame or Error` | A frame with a new index. |
 | `kesdas.DataFrame.resetIndex` | `DataFrame.resetIndex(drop : Bool) : DataFrame` | A frame with a fresh row index. |
-| `kesdas.DataFrame.astype` | `DataFrame.astype(dtype : String) : DataFrame` | Converts the values to another type. |
-| `kesdas.DataFrame.selectDtypes` | `DataFrame.selectDtypes(dtype : String) : DataFrame` | The columns of the given types. |
+| `kesdas.DataFrame.asType` | `DataFrame.asType(dType : String) : DataFrame` | Converts the values to another type. |
+| `kesdas.DataFrame.selectDTypes` | `DataFrame.selectDTypes(dType : String) : DataFrame` | The columns of the given types. |
 | `kesdas.DataFrame.round` | `DataFrame.round(decimals : Int) : DataFrame` | Rounds each value. |
 | `kesdas.DataFrame.abs` | `DataFrame.abs() : DataFrame` | The absolute value. |
 | `kesdas.DataFrame.clip` | `DataFrame.clip(low : double, high : double) : DataFrame` | Limits values to a range. |
@@ -489,7 +489,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.DataFrame.kurt` | `DataFrame.kurt() : Series` | The kurtosis. |
 | `kesdas.DataFrame.any` | `DataFrame.any() : Series` | True when at least one value satisfies the predicate. |
 | `kesdas.DataFrame.all` | `DataFrame.all() : Series` | True when every value satisfies the predicate. |
-| `kesdas.DataFrame.nunique` | `DataFrame.nunique() : Series` | How many distinct values. |
+| `kesdas.DataFrame.nUnique` | `DataFrame.nUnique() : Series` | How many distinct values. |
 | `kesdas.DataFrame.idxMax` | `DataFrame.idxMax() : Series` | The position of the largest value. |
 | `kesdas.DataFrame.idxMin` | `DataFrame.idxMin() : Series` | The position of the smallest value. |
 | `kesdas.DataFrame.mode` | `DataFrame.mode() : DataFrame` | The most frequent value. |
@@ -499,7 +499,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.DataFrame.describe` | `DataFrame.describe() : DataFrame` | Summary statistics per column. |
 | `kesdas.DataFrame.corr` | `DataFrame.corr() : DataFrame` | The correlation with another series. |
 | `kesdas.DataFrame.cov` | `DataFrame.cov(ddof : Int) : DataFrame` | The covariance with another series. |
-| `kesdas.DataFrame.corrwith` | `DataFrame.corrwith(other : DataFrame) : Series` | The correlation of each column with another series. |
+| `kesdas.DataFrame.corrWith` | `DataFrame.corrWith(other : DataFrame) : Series` | The correlation of each column with another series. |
 | `kesdas.DataFrame.valueCounts` | `DataFrame.valueCounts(column : String, normalize : Bool) : Series or Error` | How often each distinct value appears. |
 | `kesdas.DataFrame.valueCounts` | `DataFrame.valueCounts(subset : List[String], normalize : Bool) : DataFrame or Error` | How often each distinct value appears. |
 | `kesdas.DataFrame.groupBy` | `DataFrame.groupBy(key : String) : GroupBy or Error` | Splits the frame by one or more columns. |
@@ -508,10 +508,10 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.DataFrame.merge` | `DataFrame.merge(other : DataFrame, on : List[String], how : String, leftSuffix : String, rightSuffix : String) : DataFrame or Error` | Joins two frames on columns. |
 | `kesdas.DataFrame.merge` | `DataFrame.merge(other : DataFrame, leftOn : String, rightOn : String, how : String, leftSuffix : String, rightSuffix : String) : DataFrame or Error` | Joins two frames on columns. |
 | `kesdas.DataFrame.append` | `DataFrame.append(other : DataFrame) : DataFrame` | Appends the rows of another frame. |
-| `kesdas.DataFrame.pivotTable` | `DataFrame.pivotTable(index : String, columns : String, values : String, aggfunc : String) : DataFrame or Error` | A pivot table with an aggregation. |
+| `kesdas.DataFrame.pivotTable` | `DataFrame.pivotTable(index : String, columns : String, values : String, aggFunc : String) : DataFrame or Error` | A pivot table with an aggregation. |
 | `kesdas.DataFrame.melt` | `DataFrame.melt(idVars : List[String], valueVars : List[String], varName : String, valueName : String) : DataFrame or Error` | The frame in long form. |
 | `kesdas.DataFrame.pivot` | `DataFrame.pivot(index : String, columns : String, values : String) : DataFrame or Error` | The frame in wide form. |
-| `kesdas.DataFrame.crosstab` | `DataFrame.crosstab(index : String, columns : String) : DataFrame or Error` | A table of counts for two columns. |
+| `kesdas.DataFrame.crossTab` | `DataFrame.crossTab(index : String, columns : String) : DataFrame or Error` | A table of counts for two columns. |
 | `kesdas.DataFrame.getDummies` | `DataFrame.getDummies(columns : List[String], prefix : String, dropFirst : Bool, dummyNa : Bool) : DataFrame or Error` | One-hot columns for a categorical column. |
 | `kesdas.DataFrame.transpose` | `DataFrame.transpose() : DataFrame or Error` | The transpose. |
 | `kesdas.DataFrame.toTensor` | `DataFrame.toTensor() : DynTensor[double]` | The values as a tensor. |
@@ -583,7 +583,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.GroupBy.variance` | `GroupBy.variance() : DataFrame` | The variance. |
 | `kesdas.GroupBy.first` | `GroupBy.first() : DataFrame` | The first value. |
 | `kesdas.GroupBy.last` | `GroupBy.last() : DataFrame` | The last value. |
-| `kesdas.GroupBy.nunique` | `GroupBy.nunique() : DataFrame` | How many distinct values. |
+| `kesdas.GroupBy.nUnique` | `GroupBy.nUnique() : DataFrame` | How many distinct values. |
 | `kesdas.GroupBy.prod` | `GroupBy.prod() : DataFrame` | The product. |
 | `kesdas.GroupBy.counts` | `GroupBy.counts() : DataFrame` | The number of non-missing values per row or group. |
 | `kesdas.GroupBy.size` | `GroupBy.size() : Series` | How many values. |
@@ -591,7 +591,7 @@ let scaled := sales.select(["units", "price"])?.mapNumeric(x => x / 100.0)
 | `kesdas.GroupBy.tail` | `GroupBy.tail(n : Int) : DataFrame` | The last rows. |
 | `kesdas.GroupBy.nth` | `GroupBy.nth(n : Int) : DataFrame` | The value at a position. |
 | `kesdas.GroupBy.cumCount` | `GroupBy.cumCount(ascending : Bool) : Series` | The running count. |
-| `kesdas.GroupBy.ngroup` | `GroupBy.ngroup() : Series` | How many groups there are. |
+| `kesdas.GroupBy.nGroup` | `GroupBy.nGroup() : Series` | How many groups there are. |
 | `kesdas.GroupBy.getGroup` | `GroupBy.getGroup(label : Int) : DataFrame or Error` | One group of a grouped frame. |
 | `kesdas.GroupBy.getGroup` | `GroupBy.getGroup(label : String) : DataFrame or Error` | One group of a grouped frame. |
 | `kesdas.GroupBy.getGroup` | `GroupBy.getGroup(label : double) : DataFrame or Error` | One group of a grouped frame. |

@@ -7,7 +7,7 @@
 //     print("  Hello, world!  ".normalizedWords()) // [hello, world]
 //     print("abc".charNgrams(2)?)                  // [ab, bc]
 //
-//     let model := text.tfidf(["the cat sat", "the dog sat", "a cat"])
+//     let model := text.tfIdf(["the cat sat", "the dog sat", "a cat"])
 //     print(model.search("cat", 2))                // [(2, 0.6053...), (0, 0.5773...)]
 //
 // The edit distance and the character n-grams count graphemes, so an emoji is
@@ -15,7 +15,7 @@
 // and digit runs; every other grapheme ends a word, including hyphens and
 // punctuation, and case is folded to lower case.
 //
-// `text.tfidf` builds a bag-of-words model. The inverse document frequency is
+// `text.tfIdf` builds a bag-of-words model. The inverse document frequency is
 // smoothed: `ln((1 + documents) / (1 + containing)) + 1`, where `containing` is
 // the number of documents that hold the term. A term the corpus does not have
 // has no idf, reported as `0.0`, and a document with no vocabulary term has the
@@ -84,7 +84,7 @@ extend String {
         let out : Array[String] = Array.empty()
         let mut word := ""
         for (part in text.graphemes()) {
-            if part.isalnum() {
+            if part.isAlnum() {
                 word = word + part.toLower()
             } else if word != "" {
                 out.append(word)
@@ -126,7 +126,7 @@ public function wordNgrams(words : List[String], n : Int) : List[String] {
     return [words.slice(i, i + n).join(" ") for i in range(count - n + 1)]
 }
 
-// A bag-of-words model over a list of documents. Build one with `text.tfidf`.
+// A bag-of-words model over a list of documents. Build one with `text.tfIdf`.
 public class TfIdf {
     private final corpus : List[String]
     private final terms : List[String]
@@ -225,4 +225,4 @@ public class TfIdf {
 
 // Builds the bag-of-words model of `documents`. An empty list is a corpus with
 // no terms.
-public function tfidf(documents : List[String]) : TfIdf = TfIdf(documents)
+public function tfIdf(documents : List[String]) : TfIdf = TfIdf(documents)

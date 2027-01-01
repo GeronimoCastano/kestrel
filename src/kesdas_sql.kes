@@ -1030,8 +1030,8 @@ function unknownColumnError(name : String, at : Int, frame : DataFrame) : SqlErr
             ": no column named `" + name + "`; the frame has " + frame.names.join(", "),
     )
 
-function dtypeWord(dtype : String) : String =
-    if dtype == "str" then "text" else if dtype == "bool" then "true or false" else "numbers"
+function dTypeWord(dType : String) : String =
+    if dType == "str" then "text" else if dType == "bool" then "true or false" else "numbers"
 
 // checkQuery settles everything that can be settled before the frame runs: it expands
 // `*`, fills in the names of the aggregates, refuses an aggregate beside an ungrouped
@@ -1067,14 +1067,14 @@ function checkQuery(move query : Query, frame : DataFrame) : Query or Error {
                     return unknownColumnError(item.name, item.at, frame)
                 }
                 if item.stat == AGG_SUM || item.stat == AGG_AVG {
-                    let dtype := frame.col(item.name)?.dtype()
-                    if dtype == "str" || dtype == "bool" {
+                    let dType := frame.col(item.name)?.dType()
+                    if dType == "str" || dType == "bool" {
                         return SqlError.Execution(
                             positionText(item.at) +
                                 ": " +
                                 statName(item.stat) +
                                 " needs a column of numbers, but `" +
-                                item.name + "` holds " + dtypeWord(dtype),
+                                item.name + "` holds " + dTypeWord(dType),
                         )
                     }
                 }
@@ -1188,26 +1188,26 @@ function compareText(series : Series, op : Int, text : String) : Series =
 // compareWith builds the mask of one comparison. The kind of the column decides which
 // comparison kesdas can make, and a mismatch is named rather than answered with false.
 function compareWith(series : Series, op : Int, value : Operand) : Series or Error {
-    let dtype := series.dtype()
+    let dType := series.dType()
     if value.kind == VAL_TEXT {
-        if dtype != "str" {
+        if dType != "str" {
             return SqlError.Execution(
                 positionText(value.at) +
                     ": `" +
                     series.name +
-                    "` holds " + dtypeWord(dtype) + ", so it cannot be compared with a string",
+                    "` holds " + dTypeWord(dType) + ", so it cannot be compared with a string",
             )
         }
         return compareText(series, op, value.text)
     }
     if value.kind == VAL_BOOL {
-        if dtype != "bool" {
+        if dType != "bool" {
             let written := if value.flag then "TRUE" else "FALSE"
             return SqlError.Execution(
                 positionText(value.at) +
                     ": `" +
                     series.name +
-                    "` holds " + dtypeWord(dtype) + ", so it cannot be compared with " + written,
+                    "` holds " + dTypeWord(dType) + ", so it cannot be compared with " + written,
             )
         }
         if op != OP_EQ && op != OP_NE {
@@ -1217,12 +1217,12 @@ function compareWith(series : Series, op : Int, value : Operand) : Series or Err
         }
         return if op == OP_EQ then series.eq(value.flag) else series.ne(value.flag)
     }
-    if dtype == "str" || dtype == "bool" {
+    if dType == "str" || dType == "bool" {
         return SqlError.Execution(
             positionText(value.at) +
                 ": `" +
                 series.name +
-                "` holds " + dtypeWord(dtype) + ", so it cannot be compared with a number",
+                "` holds " + dTypeWord(dType) + ", so it cannot be compared with a number",
         )
     }
     if value.kind == VAL_FLOAT {

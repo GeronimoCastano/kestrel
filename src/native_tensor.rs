@@ -153,8 +153,9 @@ impl Emitter<'_> {
                 args[1],
                 args[2]
             )),
-            "argmax" | "argmin" => Ok(format!(
-                "k_tensor_{operation}({}, {at})",
+            "argMax" | "argMin" => Ok(format!(
+                "k_tensor_{}({}, {at})",
+                operation.to_lowercase(),
                 pointer(0)
             )),
             "concat" => {
@@ -198,8 +199,9 @@ impl Emitter<'_> {
                     self.through(&atoms[0])
                 ))
             }
-            "multiply" | "matmul" | "add" | "subtract" => wrap(format!(
-                "k_tensor_{operation}({}, {}, {at})",
+            "multiply" | "matMul" | "add" | "subtract" => wrap(format!(
+                "k_tensor_{}({}, {}, {at})",
+                operation.to_lowercase(),
                 pointer(0),
                 pointer(1)
             )),

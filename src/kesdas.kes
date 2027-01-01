@@ -186,7 +186,7 @@ public class Column {
     public function copy() : Column =
         Column(this.kind, this.ints, this.floats, this.bools, this.strs, this.missing, this.size)
 
-    public function dtype() : String =
+    public function dType() : String =
         if this.kind == KIND_INT then "int64"
         else if this.kind == KIND_FLOAT then "float64"
         else if this.kind == KIND_BOOL then "bool" else "str"
@@ -1165,7 +1165,7 @@ function extremum(c : Column, wantMax : Bool) : Scalar {
 
 function countValid(c : Column) : Int = [m for m in c.missing if !m].length()
 
-// toKind converts a column to another kind, as astype does.
+// toKind converts a column to another kind, as asType does.
 function toKind(c : Column, kind : Int) : Column {
     if kind == c.kind { return c.copy() }
     let nan := nanValue()
@@ -1645,9 +1645,9 @@ public class Series {
         Series(this.name, this.data.copy(), this.index.copy(), this.indexName)
     public function length() : Int = this.data.size
     public function size() : Int = this.data.size
-    public function ndim() : Int = 1
+    public function nDim() : Int = 1
     public function isEmpty() : Bool = this.data.size == 0
-    public function dtype() : String = this.data.dtype()
+    public function dType() : String = this.data.dType()
 
     public function derive(move data : Column) : Series =
         Series(this.name, data, this.index.copy(), this.indexName)
@@ -1688,11 +1688,11 @@ public class Series {
     public function indexLabels() : List[String] = this.index.texts()
     public function missingMask() : List[Bool] = this.data.missing
 
-    public function astype(dtype : String) : Series {
+    public function asType(dType : String) : Series {
         let kind :=
-            if dtype == "int64" || dtype == "int" then KIND_INT
-            else if dtype == "float64" || dtype == "float" || dtype == "double" then KIND_FLOAT
-            else if dtype == "bool" then KIND_BOOL else KIND_STR
+            if dType == "int64" || dType == "int" then KIND_INT
+            else if dType == "float64" || dType == "float" || dType == "double" then KIND_FLOAT
+            else if dType == "bool" then KIND_BOOL else KIND_STR
         this.derive(toKind(this.data, kind))
     }
 
@@ -1718,17 +1718,17 @@ public class Series {
         this.take([from + i for i in range(max(0, to - from))])
     }
 
-    public function iloc(position : Int) : Scalar {
+    public function iLoc(position : Int) : Scalar {
         let at := normalizeIndex(position, this.data.size)
         if at < 0 { return Scalar.missing() }
         scalarAt(this.data, at)
     }
 
-    public function iloc(positions : List[Int]) : Series =
+    public function iLoc(positions : List[Int]) : Series =
         this.takeGaps(normalizeIndexes(positions, this.data.size))
 
-    // iat is the scalar form of iloc.
-    public function iat(position : Int) : Scalar = this.iloc(position)
+    // iAt is the scalar form of iLoc.
+    public function iAt(position : Int) : Scalar = this.iLoc(position)
 
     // takeGaps keeps the row at each position; a negative position becomes missing.
     public function takeGaps(positions : List[Int]) : Series =
@@ -1759,13 +1759,13 @@ public class Series {
     public function loc(label : Bool) : Scalar =
         match this.positionOf(label) { Some(p) => scalarAt(this.data, p), None => Scalar.missing() }
 
-    // at reads one cell: an Int is a position, as in iat and brackets, and the
+    // at reads one cell: an Int is a position, as in iAt and brackets, and the
     // other keys are labels, as in loc. A position outside the series stops the
     // program, as an Array index does.
     public function at(
         position : Int,
     ) : Scalar ensures position >= -this.data.size && position < this.data.size {
-        this.iloc(position)
+        this.iLoc(position)
     }
 
     public function at(label : String) : Scalar = this.loc(label)
@@ -1811,8 +1811,8 @@ public class Series {
             orderByWithNa(this.index, indexRange(this.data.size), ascending, naPosition == "first"),
         )
 
-    public function nlargest(n : Int = 5) : Series = this.sortValues(ascending = false).head(n)
-    public function nsmallest(n : Int = 5) : Series = this.sortValues().head(n)
+    public function nLargest(n : Int = 5) : Series = this.sortValues(ascending = false).head(n)
+    public function nSmallest(n : Int = 5) : Series = this.sortValues().head(n)
 
     public function resetIndex() : Series =
         Series(this.name, this.data.copy(), Column.ints(indexRange(this.data.size)), "")
@@ -1927,7 +1927,7 @@ public class Series {
     // item reads one value; without a position it asks for the only entry.
     public function item(position : Int = 0) : Scalar {
         if this.data.size == 0 { return Scalar.missing() }
-        this.iloc(position)
+        this.iLoc(position)
     }
 
     public function isUnique() : Bool =
@@ -2090,8 +2090,8 @@ public class Series {
     public function dropNa() : Series =
         this.take(truePositions(this.data.missing.map(m => !m).toList()))
 
-    // ffill carries the last valid entry forward; bfill carries the next one back.
-    public function ffill() : Series {
+    // fFill carries the last valid entry forward; bFill carries the next one back.
+    public function fFill() : Series {
         let gone := this.data.missing.toArray()
         let mut last := -1
         let mut sources : Array[Int] = Array.empty()
@@ -2102,7 +2102,7 @@ public class Series {
         this.derive(gatherGaps(this.data, sources.toList()))
     }
 
-    public function bfill() : Series {
+    public function bFill() : Series {
         let gone := this.data.missing.toArray()
         let n := gone.length()
         let mut next := -1
@@ -2144,7 +2144,7 @@ public class Series {
     public function any() : Bool = truthyColumn(this.data).any(x => x)
     public function all() : Bool = truthyPresent(this.data).all(x => x)
 
-    public function nunique() : Int =
+    public function nUnique() : Int =
         firstOccurrences(this.data.keys().toList()).length() -
             (if countValid(this.data) < this.data.size then 1 else 0)
 
@@ -2303,10 +2303,10 @@ public class Series {
             minPeriods,
         )
 
-    public function ewmHalfLife(halflife : double, adjust : Bool = true, minPeriods : Int = 0) : EWM =
+    public function ewmHalfLife(halfLife : double, adjust : Bool = true, minPeriods : Int = 0) : EWM =
         EWM(
             this.copy(),
-            if halflife <= 0.0 then 1.0 else 1.0 - 0.5.pow(1.0 / halflife),
+            if halfLife <= 0.0 then 1.0 else 1.0 - 0.5.pow(1.0 / halfLife),
             adjust,
             minPeriods,
         )
@@ -2425,8 +2425,8 @@ public class Series {
     public function corr(other : Series) : Scalar =
         Scalar.ofFloat(correlationColumns(this.data, other.data))
 
-    // autocorr is the correlation of the series with its own lagged values.
-    public function autocorr(lag : Int = 1) : Scalar {
+    // autoCorr is the correlation of the series with its own lagged values.
+    public function autoCorr(lag : Int = 1) : Scalar {
         let xs := this.data.toFloats()
         let n := xs.length() - lag
         if lag < 0 || n < 2 { return Scalar.ofFloat(nanValue()) }
@@ -2565,7 +2565,7 @@ public class Series {
         let freq := match counts.data.ints.first() { Some(c) => c.text(), None => "0" }
         Series(
             this.name,
-            Column.strings([this.count().text(), this.nunique().text(), top, freq]),
+            Column.strings([this.count().text(), this.nUnique().text(), top, freq]),
             Column.strings(["count", "unique", "top", "freq"]),
             "",
         )
@@ -2581,11 +2581,11 @@ public class Series {
         let header := if this.indexName == "" then [] else [this.indexName]
         let label := if this.name == "" then "" else "Name: " + this.name + ", "
         let length := if n > MAX_ROWS then "Length: " + n.text() + ", " else ""
-        let footer := label + length + "dtype: " + this.data.dtype()
+        let footer := label + length + "dtype: " + this.data.dType()
         if n == 0 {
             return "Series([], " +
                 (if this.name == "" then "" else "Name: " + this.name + ", ") +
-                "dtype: " + this.data.dtype() + ")"
+                "dtype: " + this.data.dType() + ")"
         }
         joinLists(joinLists(header, lines), [footer]).join("\n")
     }
@@ -2730,10 +2730,10 @@ public class StringMethods {
 
     public function upper() : Series = this.mapped(s => s.toUpper())
     public function lower() : Series = this.mapped(s => s.toLower())
-    public function swapcase() : Series = this.mapped(s => s.swapcase())
+    public function swapCase() : Series = this.mapped(s => s.swapCase())
     public function strip() : Series = this.mapped(s => s.trim())
-    public function stripLeading() : Series = this.mapped(s => s.lstrip())
-    public function stripTrailing() : Series = this.mapped(s => s.rstrip())
+    public function stripLeading() : Series = this.mapped(s => s.lStrip())
+    public function stripTrailing() : Series = this.mapped(s => s.rStrip())
     public function replace(old : String, replacement : String) : Series =
         this.mapped(s => s.replace(old, replacement))
     public function capitalize() : Series = this.mapped(s => s.capitalize())
@@ -2753,11 +2753,11 @@ public class StringMethods {
         )
     public function cat(other : String) : Series = this.mapped(s => s + other)
     public function repeat(times : Int) : Series = this.mapped(s => s * max(0, times))
-    public function pad(width : Int) : Series = this.mapped(s => s.rjust(width))
-    public function ljust(width : Int) : Series = this.mapped(s => s.ljust(width))
-    public function rjust(width : Int) : Series = this.mapped(s => s.rjust(width))
+    public function pad(width : Int) : Series = this.mapped(s => s.rJust(width))
+    public function lJust(width : Int) : Series = this.mapped(s => s.lJust(width))
+    public function rJust(width : Int) : Series = this.mapped(s => s.rJust(width))
     public function center(width : Int) : Series = this.mapped(s => s.center(width))
-    public function zfill(width : Int) : Series = this.mapped(s => s.zfill(width))
+    public function zFill(width : Int) : Series = this.mapped(s => s.zFill(width))
     public function contains(part : String) : Series = this.tested(s => s.contains(part))
     public function startsWith(part : String) : Series = this.tested(s => s.startsWith(part))
     public function endsWith(part : String) : Series = this.tested(s => s.endsWith(part))
@@ -2787,10 +2787,10 @@ public class StringMethods {
             ),
         )
 
-    public function rfind(part : String) : Series =
+    public function rFind(part : String) : Series =
         this.series.derive(
             Column.ofInts(
-                this.series.data.strs.map(s => s.rfind(part)).toList(),
+                this.series.data.strs.map(s => s.rFind(part)).toList(),
                 this.series.data.missing,
             ),
         )
@@ -2914,7 +2914,7 @@ function aggregate(c : Column, statistic : String) : Scalar {
     if statistic == "any" { return Scalar.ofBool(truthyColumn(c).any(x => x)) }
     if statistic == "all" { return Scalar.ofBool(truthyPresent(c).all(x => x)) }
     if statistic == "prod" { return Scalar.ofFloat(validFloats(c).fold(1.0, (a, b) => a * b)) }
-    if statistic == "nunique" {
+    if statistic == "nUnique" {
         let keys := c.keys()
         let distinct := firstOccurrences(keys).length()
         return Scalar.ofInt(distinct - (if countValid(c) < c.size then 1 else 0))
@@ -3373,7 +3373,7 @@ public class DataFrame {
     public function isEmpty() : Bool = this.index.size == 0 || this.names.length() == 0
     public function columns() : List[String] = this.names
     public function hasColumn(name : String) : Bool = this.names.contains(name)
-    public function ndim() : Int = 2
+    public function nDim() : Int = 2
     public function size() : Int = this.index.size * this.names.length()
     public function equals(other : DataFrame) : Bool {
         if this.names != other.names { return false }
@@ -3431,9 +3431,9 @@ public class DataFrame {
         DataFrame(this.names, out, this.index.copy(), this.indexName)
     }
 
-    public function dtypes() : Series {
+    public function dTypes() : Series {
         let mut kinds : Array[String] = Array.empty()
-        for (c in this.store) { kinds.append(c.dtype()) }
+        for (c in this.store) { kinds.append(c.dType()) }
         Series(kinds.toList()).withIndex(this.names)
     }
 
@@ -3521,7 +3521,7 @@ public class DataFrame {
         this.take([from + i for i in range(max(0, to - from))])
     }
 
-    public function iloc(positions : List[Int]) : DataFrame =
+    public function iLoc(positions : List[Int]) : DataFrame =
         this.takeGaps(normalizeIndexes(positions, this.index.size))
 
     public function takeGaps(positions : List[Int]) : DataFrame {
@@ -3530,7 +3530,7 @@ public class DataFrame {
         DataFrame(this.names, out, gatherGaps(this.index, positions), this.indexName)
     }
 
-    public function iloc(position : Int) : Series {
+    public function iLoc(position : Int) : Series {
         let at := normalizeIndex(position, this.index.size)
         this.row(if at < 0 then 0 else at)
     }
@@ -3541,7 +3541,7 @@ public class DataFrame {
         Series("", columnOfScalars(items), Column.strings(this.names), "")
     }
 
-    // at reads one cell by row label and column name; iat uses a column position.
+    // at reads one cell by row label and column name; iAt uses a column position.
     public function at(row : Int, column : String) : Scalar or Error {
         let gone := this.firstMissing([column])
         if gone != "" { return MissingColumn(gone) }
@@ -3551,7 +3551,7 @@ public class DataFrame {
         scalarAt(this.store[this.position(column)], row)
     }
 
-    public function iat(row : Int, column : Int) : Scalar or Error {
+    public function iAt(row : Int, column : Int) : Scalar or Error {
         let at := normalizeIndex(row, this.index.size)
         if at < 0 { return BadArgument("row " + row.text() + " is outside the frame") }
         if column < 0 || column >= this.store.length() {
@@ -3560,8 +3560,8 @@ public class DataFrame {
         scalarAt(this.store[column], at)
     }
 
-    // iterrows pairs each index label with a row Series.
-    public function iterrows() : List[(Scalar, Series)] =
+    // iterRows pairs each index label with a row Series.
+    public function iterRows() : List[(Scalar, Series)] =
         [(scalarAt(this.index, i), this.row(i)) for i in range(this.index.size)]
 
     public function filter(mask : Series) : DataFrame =
@@ -3639,13 +3639,13 @@ public class DataFrame {
             orderByWithNa(this.index, indexRange(this.index.size), ascending, naPosition == "first"),
         )
 
-    public function nlargest(n : Int, by : String) : DataFrame or Error {
+    public function nLargest(n : Int, by : String) : DataFrame or Error {
         let gone := this.firstMissing([by])
         if gone != "" { return MissingColumn(gone) }
         this.take(this.keyColumn(by).topPositions(n, false))
     }
 
-    public function nsmallest(n : Int, by : String) : DataFrame or Error {
+    public function nSmallest(n : Int, by : String) : DataFrame or Error {
         let gone := this.firstMissing([by])
         if gone != "" { return MissingColumn(gone) }
         this.take(this.keyColumn(by).topPositions(n, true))
@@ -3752,29 +3752,29 @@ public class DataFrame {
         DataFrame(names.toList(), out, fresh, "")
     }
 
-    public function astype(dtype : String) : DataFrame {
+    public function asType(dType : String) : DataFrame {
         let kind :=
-            if dtype == "int64" || dtype == "int" then KIND_INT
-            else if dtype == "float64" || dtype == "float" || dtype == "double" then KIND_FLOAT
-            else if dtype == "bool" then KIND_BOOL else KIND_STR
+            if dType == "int64" || dType == "int" then KIND_INT
+            else if dType == "float64" || dType == "float" || dType == "double" then KIND_FLOAT
+            else if dType == "bool" then KIND_BOOL else KIND_STR
         this.transformColumns(1, kind, Scalar.missing())
     }
 
-    // selectDtypes keeps the columns whose dtype matches: "number", "int64", "float64",
+    // selectDTypes keeps the columns whose dType matches: "number", "int64", "float64",
     // "bool" or "str".
-    public function selectDtypes(dtype : String) : DataFrame {
+    public function selectDTypes(dType : String) : DataFrame {
         let mut names : Array[String] = Array.empty()
         let mut out : Array[Column] = Array.empty()
         for (i in range(this.store.length())) {
             let c := this.store[i]
             let wanted :=
-                if dtype == "number" || dtype == "numeric" then c.isNumeric()
-                else if dtype == "int64" || dtype == "int" then c.kind == KIND_INT
-                else if dtype == "float64" ||
-                    dtype == "float" || dtype == "double" then c.kind == KIND_FLOAT
-                else if dtype == "bool" then c.kind == KIND_BOOL
-                else if dtype == "str" ||
-                    dtype == "string" || dtype == "object" then c.kind == KIND_STR
+                if dType == "number" || dType == "numeric" then c.isNumeric()
+                else if dType == "int64" || dType == "int" then c.kind == KIND_INT
+                else if dType == "float64" ||
+                    dType == "float" || dType == "double" then c.kind == KIND_FLOAT
+                else if dType == "bool" then c.kind == KIND_BOOL
+                else if dType == "str" ||
+                    dType == "string" || dType == "object" then c.kind == KIND_STR
                 else false
             if wanted {
                 names.append(this.names.toArray()[i])
@@ -4052,7 +4052,7 @@ public class DataFrame {
     public function kurt() : Series = this.reduceColumns("kurt")
     public function any() : Series = this.reduceColumns("any")
     public function all() : Series = this.reduceColumns("all")
-    public function nunique() : Series = this.reduceColumns("nunique")
+    public function nUnique() : Series = this.reduceColumns("nUnique")
 
     public function idxMax() : Series {
         let items := [this.seriesAt(i).idxMax() for i in range(this.store.length())]
@@ -4191,8 +4191,8 @@ public class DataFrame {
         DataFrame(wanted, out, Column.strings(wanted), "")
     }
 
-    // corrwith correlates each numeric column with the same-named column in another frame.
-    public function corrwith(other : DataFrame) : Series {
+    // corrWith correlates each numeric column with the same-named column in another frame.
+    public function corrWith(other : DataFrame) : Series {
         let wanted :=
             [
                 name
@@ -4361,7 +4361,7 @@ public class DataFrame {
         index : String,
         columns : String,
         values : String,
-        aggfunc : String = "mean",
+        aggFunc : String = "mean",
     ) : DataFrame or Error {
         let gone := this.firstMissing([index, columns, values])
         if gone != "" { return MissingColumn(gone) }
@@ -4374,7 +4374,7 @@ public class DataFrame {
         let rowLabels := rowKeys.data.gather(rowGroups)
         let columnLabels := columnKeys.data.gather(columnGroups).texts()
         let source := this.store[this.position(values)].copy()
-        if aggfunc == "count" || ((aggfunc == "sum" || aggfunc == "mean") && source.isNumeric()) {
+        if aggFunc == "count" || ((aggFunc == "sum" || aggFunc == "mean") && source.isNumeric()) {
             let out :=
                 pivotFastColumns(
                     source,
@@ -4384,7 +4384,7 @@ public class DataFrame {
                     columnWidth,
                     rowGroups,
                     columnGroups,
-                    aggfunc,
+                    aggFunc,
                 )
             let mut pivoted := DataFrame(columnLabels, out, rowLabels, index)
             pivoted.columnsLabel = columns
@@ -4398,7 +4398,7 @@ public class DataFrame {
             else columnKeys.data.keys()
         let mut out : Array[Column] = Array.empty()
         for ((cl, cp) in columnLabels.zip(columnGroups)) {
-            let items := [pivotCell(source, rowOf, columnOf, rp, cp, aggfunc) for rp in rowGroups]
+            let items := [pivotCell(source, rowOf, columnOf, rp, cp, aggFunc) for rp in rowGroups]
             out.append(columnOfScalars(items))
         }
         let mut pivoted := DataFrame(columnLabels, out, rowLabels, index)
@@ -4456,8 +4456,8 @@ public class DataFrame {
         this.pivotTable(index, columns, values, "first")
     }
 
-    // crosstab counts the rows for every (index, columns) pair.
-    public function crosstab(index : String, columns : String) : DataFrame or Error {
+    // crossTab counts the rows for every (index, columns) pair.
+    public function crossTab(index : String, columns : String) : DataFrame or Error {
         let gone := this.firstMissing([index, columns])
         if gone != "" { return MissingColumn(gone) }
         let mut names : Array[String] = Array.empty()
@@ -4470,7 +4470,7 @@ public class DataFrame {
         out.append(Column.ints([1 for i in range(this.index.size)]))
         let counted := DataFrame(names.toList(), out, this.index.copy(), this.indexName)
         let table := counted.pivotTable(index, columns, "__kesdas_count", "sum")?
-        let filled := table.fillNa(0).astype("int64")
+        let filled := table.fillNa(0).asType("int64")
         filled.columnsLabel = table.columnsLabel
         filled
     }
@@ -4752,7 +4752,7 @@ public class DataFrame {
         let n := this.index.size
         let counts :=
             [countValid(this.store[i]).text() + " non-null" for i in range(this.store.length())]
-        let kinds := [this.store[i].dtype() for i in range(this.store.length())]
+        let kinds := [this.store[i].dType() for i in range(this.store.length())]
         let nameWidth := max(6, widest(this.names))
         let countWidth := max(14, widest(counts))
         let last := if n == 0 then "" else " to " + this.index.texts().toArray()[n - 1]
@@ -4880,12 +4880,12 @@ function pivotCell(
     columnOf : List[String],
     rp : Int,
     cp : Int,
-    aggfunc : String,
+    aggFunc : String,
 ) : Scalar {
     let rows := rowOf.toArray()
     let cols := columnOf.toArray()
     let cells := [i for i in range(rows.length()) if rows[i] == rows[rp] && cols[i] == cols[cp]]
-    if cells.length() == 0 { Scalar.missing() } else { aggregate(source.gather(cells), aggfunc) }
+    if cells.length() == 0 { Scalar.missing() } else { aggregate(source.gather(cells), aggFunc) }
 }
 
 // readCsv reads a CSV file into a frame: the first line names the columns, and each column
@@ -5276,7 +5276,7 @@ public class GroupBy {
     public function variance() : DataFrame = this.aggregate("var")
     public function first() : DataFrame = this.aggregate("first")
     public function last() : DataFrame = this.aggregate("last")
-    public function nunique() : DataFrame = this.aggregate("nunique")
+    public function nUnique() : DataFrame = this.aggregate("nUnique")
     public function prod() : DataFrame = this.aggregate("prod")
     public function counts() : DataFrame = this.aggregate("count")
 
@@ -5338,8 +5338,8 @@ public class GroupBy {
         Series("", Column.ints(counts.toList()), this.frame.index.copy(), this.frame.indexName)
     }
 
-    // ngroup gives every row its group number, in the order groups are reported.
-    public function ngroup() : Series =
+    // nGroup gives every row its group number, in the order groups are reported.
+    public function nGroup() : Series =
         Series("", Column.ints(this.owners()), this.frame.index.copy(), this.frame.indexName)
 
     // getGroup returns the rows of one group. It needs exactly one grouping column.

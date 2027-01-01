@@ -1,4 +1,4 @@
-// heatmap200: a 200x200 matrix drawn with the heatmap renderer and a colorbar.
+// heatmap200: a 200x200 matrix drawn with the heatmap renderer and a color bar.
 boundary
 
 import c "stdlib.h"

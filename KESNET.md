@@ -108,8 +108,8 @@ the `Network` trait so layers of different classes can sit in one list.
 
 ## Variables and autograd
 
-- `Variable.zeros`, `ones`, `filled`, `uniform`, `normal`, `bernoulli`, `randn`,
-  `rand`, `randint`, `eye`, `arange`, `linspace`, `fromArray`, `fromTensor`,
+- `Variable.zeros`, `ones`, `filled`, `uniform`, `normal`, `bernoulli`, `randN`,
+  `rand`, `randInt`, `eye`, `aRange`, `linSpace`, `fromArray`, `fromTensor`,
   `scalar`, `parameter`, `embedding`, `zerosLike`, `onesLike`, `randLike`, and
   `load` build values. The free functions `cat(values, axis)` and
   `stack(values, axis)` join a list of values.
@@ -155,7 +155,7 @@ keeps a range. Shape operations are `reshape`, `flatten[startDim]`,
 `transpose(i, j)`, `permute(axes)`, `squeeze`, `unsqueeze`, `broadcastTo`, `expand`, and `cat`.
 `cat(values, axis)` and `stack(values, axis)` in `std.kesnet` fold a list.
 
-Reductions are `sum`, `mean`, `prod`, `min`, `max`, `argmin`, and `argmax`, with
+Reductions are `sum`, `mean`, `prod`, `min`, `max`, `argMin`, and `argMax`, with
 an optional axis and `keepdim`. `norm()` is the L2 norm over every element.
 
 ## 32-bit numbers and the GPU
@@ -164,11 +164,11 @@ New values are `float64`. Models are trained and published in 32 bits, which tak
 half the memory and run faster, so a program for a model starts with one line:
 
 ```kestrel
-Variable.setDefaultDtype("float32")
+Variable.setDefaultDType("float32")
 ```
 
-Values made after it hold 32-bit numbers. `Variable.defaultDtype()` gives the
-current choice, `x.dtype()` the type of one value, and `x.to("float32")` a value of
+Values made after it hold 32-bit numbers. `Variable.defaultDType()` gives the
+current choice, `x.dType()` the type of one value, and `x.to("float32")` a value of
 another type. When an operation has two types, the wider one wins. `"float16"` and
 `"bfloat16"` round values to that precision and keep them in 32 bits.
 
@@ -218,7 +218,7 @@ unless noted.
 | `Embedding` | `Embedding(rows, dimension)` | `forward(indices)` expects integer-valued `Variable`s |
 | `Dropout` | `Dropout(p = 0.5)` | uses the global training flag; scales by `1/(1-p)` |
 | `MultiheadAttention` | `MultiheadAttention(embedDim, heads, bias = true, causal = false)` | self-attention; [masks](#attention-masks) |
-| `TransformerEncoderLayer` | `(embedDim, heads, feedforwardDim = 4*embedDim, dropout = 0.1, causal = false)` | pre-norm, batch-first `(batch, time, features)` |
+| `TransformerEncoderLayer` | `(embedDim, heads, feedForwardDim = 4*embedDim, dropout = 0.1, causal = false)` | pre-norm, batch-first `(batch, time, features)` |
 | `TransformerEncoder` | `TransformerEncoder(layers)` | a stack of encoder layers |
 | `LSTM`, `GRU`, `RNN` | `(inputSize, hiddenSize, bias = true, layers = 1, bidirectional = false)` | sequence-first `(steps, batch, features)`; both directions join in the last axis |
 | `LSTMCell`, `GRUCell`, `RNNCell` | `(inputSize, hiddenSize, bias = true)` | single-step `step(...)` |
@@ -239,7 +239,7 @@ hides that filler from the attention:
 
 ```kestrel
 let layer := TransformerEncoderLayer(8, 2)
-let x := Variable.randn((2, 5, 8))
+let x := Variable.randN((2, 5, 8))
 let y := layer.attend(x, Some(paddingMask([5, 3], 5)))
 ```
 
@@ -337,7 +337,7 @@ and load the file:
 ```kestrel
 import std.kesnet.{loadSafetensors, readSafetensors, saveSafetensors}
 
-Variable.setDefaultDtype("float32")
+Variable.setDefaultDType("float32")
 let model := ResNet34()
 loadSafetensors(model, "model.safetensors")?
 model.eval()

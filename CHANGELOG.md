@@ -6,6 +6,15 @@ bumps the minor number.
 
 ## Unreleased
 
+- Names of two words are in camelCase everywhere, as `isBoundary` was. The old spellings are gone, and the error for one names the new
+  one. On a String: `isAlpha`, `isAlnum`, `isDigit`, `isDecimal`, `isNumeric`, `isSpace`, `isUpper`, `isLower`, `isTitle`, `isAscii`,
+  `isPrintable`, `isIdentifier`, `caseFold`, `swapCase`, `expandTabs`, `splitLines`, `removePrefix`, `removeSuffix`, `lStrip`,
+  `rStrip`, `lJust`, `rJust`, `rFind`, `rIndex`, `rPartition` and `zFill`. Elsewhere: `iSqrt`, `io.ePrint`, `stats.stdDev` and
+  `text.tfIdf`; `u16Le` to `f64Be` in `std.binary`; `argMax`, `argMin`, `matMul`, `dType`, `aRange`, `linSpace`, `randN`, `randInt`,
+  `rSqrt` and `setDefaultDType` on tensors and Variables; `iLoc`, `iAt`, `nDim`, `dTypes`, `selectDTypes`, `asType`, `nUnique`,
+  `nLargest`, `nSmallest`, `nGroup`, `fFill`, `bFill`, `iterRows`, `crossTab`, `autoCorr`, `corrWith` and `aggFunc` in KesDas;
+  `barH`, `axHLine`, `axVLine`, `imShow`, `saveFig`, `supTitle`, `cLabel`, `cMap`, `colorBar`, `xErr`, `yErr`, `fiveThirtyEight` and
+  `seabornWhiteGrid` in KesPlot; `feedForwardDim` in KesNet.
 - `process.start` runs a program beside this one: read its output as it comes, write to it, give it a terminal, stop it. It works on
   macOS, Linux and Windows.
 - `fs.watch` tells which files change below a folder. `fs.entries` lists a folder with what each name is, `fs.modified` gives the time
@@ -29,7 +38,7 @@ bumps the minor number.
 - A KesNet model names its weights as PyTorch does: call `super()` and then `this.state.add("conv1", this.conv1)`.
   `model.namedState()` lists them. Models that call `addParameter` or fill `registered` work as before.
 - KesNet stores `float32` values in 32 bits, which takes half the memory and runs faster. They took 64 bits and rounded after each
-  step. `Variable.setDefaultDtype("float32")` chooses the type of new values. The default stays `float64`.
+  step. `Variable.setDefaultDType("float32")` chooses the type of new values. The default stays `float64`.
 - KesNet runs on the GPU of a Mac: `model.to("mps")` and `x.to("mps")`. `Variable.hasDevice("mps")` says if there is one.
 - New layers: `Conv1d`, `ConvTranspose1d`, `ConvTranspose2d`, `Upsample`, `ZeroPad2d` and `RMSNorm`. `LSTM`, `GRU` and `RNN` take
   `layers` and `bidirectional`. `BatchNorm1d` takes sequences. Variable has `flip`, `pad2d`, `upsample2d`, `toBytes` and `fromBytes`.

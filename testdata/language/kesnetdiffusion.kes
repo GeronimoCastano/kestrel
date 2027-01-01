@@ -199,7 +199,7 @@ function shares() : List[double] {
 /// Draws `count` pictures. More `steps` give cleaner ones.
 function draw(model : UNet, count : Int, steps : Int, device : String) : Variable {
     let left := shares()
-    let mut x := Variable.randn((count, 3, 32, 32)).to(device)
+    let mut x := Variable.randN((count, 3, 32, 32)).to(device)
     for (at in 0..steps) {
         let step := 999 - at * (1000 / steps)
         let next := step - 1000 / steps
@@ -221,7 +221,7 @@ function main() : void or Error with Effects {
         print(f"Download {WEIGHTS} first. The top of this file has the command.")
         return
     }
-    Variable.setDefaultDtype("float32")
+    Variable.setDefaultDType("float32")
     Variable.setGradEnabled(false)
     Variable.seed(4)
     let device := if Variable.hasDevice("mps") then "mps" else "cpu"

@@ -38,7 +38,7 @@ pub(crate) const LINALG: &[&str] = &[
 pub(crate) const STATS: &[&str] = &[
     "mean",
     "variance",
-    "stddev",
+    "stdDev",
     "covariance",
     "correlation",
     "quantile",
@@ -51,7 +51,7 @@ pub(crate) const STATS: &[&str] = &[
 pub(crate) const STATS_LISTS: &[&str] = &[
     "mean",
     "variance",
-    "stddev",
+    "stdDev",
     "quantile",
     "percentile",
     "median",
@@ -375,7 +375,7 @@ pub(crate) fn environment(module: &str) -> Option<Environment> {
             }
         }
         "std.numeric.stats" => {
-            for name in ["mean", "variance", "stddev", "covariance", "correlation"] {
+            for name in ["mean", "variance", "stdDev", "covariance", "correlation"] {
                 add(
                     &mut env,
                     module,

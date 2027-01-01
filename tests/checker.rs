@@ -3047,7 +3047,7 @@ fn string_methods_refuse_arguments_of_the_wrong_type() {
         "print(\"abc\".split(1).length().text())",
         "E_CALL_ARGUMENTS",
     );
-    refuses("print(\"abc\".zfill(\"x\"))", "E_CALL_ARGUMENTS");
+    refuses("print(\"abc\".zFill(\"x\"))", "E_CALL_ARGUMENTS");
     refuses("print(\"abc\".find(3).text())", "E_CALL_ARGUMENTS");
     refuses("print(\"abc\".center(\"x\", \"*\"))", "E_CALL_ARGUMENTS");
 }
@@ -3482,11 +3482,11 @@ fn probability_static_api_shapes_effects_and_parameter_names_are_checked() {
         "E_CALL_ARGUMENTS",
     );
     refuses(
-        "import std.numeric.prob.{Normal}\nlet a := Normal.create(mean = 0.0, stddev = 1.0)",
+        "import std.numeric.prob.{Normal}\nlet a := Normal.create(mean = 0.0, stdDev = 1.0)",
         "E_CALL_ARGUMENTS",
     );
     refuses(
-        "import std.numeric.prob.{Normal}\nlet a := Normal.create(0.0, 1.0)\nlet b := a.stddev",
+        "import std.numeric.prob.{Normal}\nlet a := Normal.create(0.0, 1.0)\nlet b := a.stdDev",
         "E_UNKNOWN_MEMBER",
     );
 }
@@ -4083,7 +4083,7 @@ fn a_variable_function_checks_the_type_of_each_argument() {
         "Variable.zeros((2, \"a\"))",
         "Variable.zeros([2, 2])",
         "Variable.eye(2.0)",
-        "Variable.arange(\"a\", 3)",
+        "Variable.aRange(\"a\", 3)",
         "Variable.fromArray([\"a\"].toArray())",
         "x.reshape(\"a\")",
         "x.softmax(1.0)",
@@ -4092,5 +4092,5 @@ fn a_variable_function_checks_the_type_of_each_argument() {
     ] {
         refuses(&format!("{start}let y := {call}"), "E_TYPE");
     }
-    good("let x := Variable.arange(0, 3)\nlet y := Variable.arange(0.5, 3.0)\nlet z := x.add(2.0)");
+    good("let x := Variable.aRange(0, 3)\nlet y := Variable.aRange(0.5, 3.0)\nlet z := x.add(2.0)");
 }

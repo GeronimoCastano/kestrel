@@ -3383,7 +3383,7 @@ pub(crate) fn standard_module(name: &str) -> Option<Environment> {
         // The console behind std.io: output without a newline, standard error, and a prompt.
         "std.io.rt" => {
             let string = || Type::named("String");
-            for name in ["write", "eprint"] {
+            for name in ["write", "ePrint"] {
                 add(name, effectful(vec![string()], Type::named("void")));
             }
             add("flush", effectful(vec![], Type::named("void")));

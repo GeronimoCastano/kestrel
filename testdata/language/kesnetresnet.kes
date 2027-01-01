@@ -103,7 +103,7 @@ function main() : void or Error with Effects {
         print("Download model.safetensors and pass a photo. The top of this file has the commands.")
         return
     }
-    Variable.setDefaultDtype("float32")
+    Variable.setDefaultDType("float32")
     Variable.setGradEnabled(false)
     let mut model := ResNet34()
     loadSafetensors(model, "model.safetensors")?

@@ -188,7 +188,7 @@ function comeBack(
                 )
             match someone {
                 Error(e) => {
-                    io.eprint(f"sign-in with {name}: {e}")
+                    io.ePrint(f"sign-in with {name}: {e}")
                     return go(f"{back}?{query([("error", "failed"), ("state", appState)])}")
                 },
                 known => return go(goBack(db, attempt, remember(db, known, appleName(user))?)?),
