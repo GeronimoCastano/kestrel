@@ -83,6 +83,42 @@ fn a_library_path_resolves_a_module_outside_the_project() {
 }
 
 #[test]
+fn a_name_missing_from_a_library_names_the_copy_that_was_read() {
+    use kestrel::native::TemporaryDirectory;
+    use std::{fs, process::Command};
+
+    let library = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    fs::create_dir_all(library.path().join("framework")).unwrap();
+    fs::write(
+        library.path().join("framework/app.kes"),
+        "public function greeting() : String = \"hello\"\n",
+    )
+    .unwrap();
+    let project = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let file = project.path().join("main.kes");
+    fs::write(
+        &file,
+        "import framework.app.{farewell}\nfunction main() : String = farewell()\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(["check", "--root"])
+        .arg(project.path())
+        .arg(&file)
+        .env("KESTREL_LIBRARY_PATH", library.path())
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let copy = library.path().canonicalize().unwrap();
+    let wanted = format!("`framework.app` was read from {}.", copy.display());
+    assert!(said.contains(&wanted), "{said}");
+}
+
+#[test]
 fn a_bare_case_of_an_imported_enum_is_not_a_new_name() {
     use kestrel::{modules::check_text, native::TemporaryDirectory};
 

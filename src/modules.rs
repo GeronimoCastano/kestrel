@@ -1741,8 +1741,21 @@ impl Loader {
                     let theorem = imported.theorems.get(original_name);
                     if value.is_none() && ty.is_none() && theorem.is_none() {
                         let owners = self.owners(original_name, &package);
-                        let error =
+                        let mut error =
                             private_import(selected, selected_name, &name, &imported, &owners);
+                        // Several copies of a library may be around, and an old one lacks new names.
+                        let copy = self.library_roots.iter().find(|library| {
+                            self.loaded.keys().any(|file| {
+                                file.starts_with(library) && self.module_name(file) == name
+                            })
+                        });
+                        if let Some(copy) = copy {
+                            let read = format!("`{name}` was read from {}.", copy.display());
+                            error.hint = Some(match error.hint.take() {
+                                Some(hint) => format!("{hint} {read}"),
+                                None => read,
+                            });
+                        }
                         diagnostics.push(error);
                         continue;
                     }
