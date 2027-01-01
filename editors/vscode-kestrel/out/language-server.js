@@ -88,7 +88,7 @@ function baseName(type) {
   return String(type || '').replace(/\[.*$/s, '').split('.').pop();
 }
 
-const ITERABLES = new Set(['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Map', 'MutMap', 'Lazy']);
+const ITERABLES = new Set(['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Map', 'MutMap', 'Lazy', 'Bytes']);
 
 // The compiler defines its own functions in Rust, so no `///` block documents
 // them and the server names them instead, such as `std.core.List.sorted`. Their

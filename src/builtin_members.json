@@ -777,6 +777,7 @@
   ["checkedToInt","checkedToInt() : Int or Error","The same whole number as an Int, or an Error for a fraction, NaN and a number that an Int cannot hold."],
   ["clamp","clamp(low : double, high : double) : double","The nearest value from low through high."],
   ["debug","debug() : String","The value’s debugging text."],
+  ["exp","exp() : double","e to the power of this number."],
   ["floor","floor() : double","The greatest whole number not above this one."],
   ["floorToInt","floorToInt() : Int","The largest Int that is at most `x`."],
   ["hypot","hypot(other : double) : double","The length of the hypotenuse of a right triangle with these two sides."],

@@ -6,6 +6,7 @@ bumps the minor number.
 
 ## Unreleased
 
+- The editor offers `exp` after a `double`, and the methods of a `List` after `Bytes`.
 - `Bytes` cross to a C function that takes `const uint8_t *` and a length, without a copy, and `readBytes` reads from a pointer to
   `unsigned char`. Such a pair was a pointer and a number before. A number from C can be printed, and a constant from a header can be a
   pattern of `match`.

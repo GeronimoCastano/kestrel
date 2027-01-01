@@ -25,7 +25,8 @@ const TYPES = [
 const HIDDEN = new Set(['add', 'subtract', 'multiply', 'divide', 'negate', 'power', 'pick', 'splitArray', 'format',
   'rightAdd', 'rightSubtract', 'rightMultiply', 'rightDivide', 'rightPower', 'withContext', 'mapError', 'isError']);
 // These need an import or a certain item type, so the program below cannot use them.
-const CONDITIONAL = new Set(['toReal', 'charNgrams', 'editDistance', 'normalizedWords', 'similarity', 'sum', 'product']);
+const CONDITIONAL = new Set(['toReal', 'charNgrams', 'editDistance', 'naturalKey', 'normalizedWords', 'similarity', 'sum', 'product',
+  'withoutAccents']);
 
 const { providers } = loadExtension({ compilerPath: BINARY });
 const offered = new Map(TYPES.map(type => {

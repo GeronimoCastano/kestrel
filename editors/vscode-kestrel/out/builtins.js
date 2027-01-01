@@ -498,6 +498,7 @@ const entries = [
   { name: 'clamp', receiver: 'double', signature: 'double.clamp(low : double, high : double) : double', parameters: ['low : double', 'high : double'], documentation: 'The nearest value from low through high.' },
   { name: 'sign', receiver: 'double', signature: 'double.sign() : double', parameters: [], documentation: '-1.0 for a negative number and 1.0 for a positive number.' },
   { name: 'trunc', receiver: 'double', signature: 'double.trunc() : double', parameters: [], documentation: 'The number without its fraction, rounded towards zero.' },
+  { name: 'exp', receiver: 'double', signature: 'double.exp() : double', parameters: [], documentation: 'e to the power of this number.' },
   { name: 'cbrt', receiver: 'double', signature: 'double.cbrt() : double', parameters: [], documentation: 'The cube root.' },
   { name: 'hypot', receiver: 'double', signature: 'double.hypot(other : double) : double', parameters: ['other : double'], documentation: 'The length of the hypotenuse of a right triangle with these two sides.' },
   { name: 'atan2', receiver: 'double', signature: 'double.atan2(x : double) : double', parameters: ['x : double'], documentation: 'The angle of the point (x, this), in radians.' },

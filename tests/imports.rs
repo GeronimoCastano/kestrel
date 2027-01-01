@@ -113,8 +113,10 @@ fn a_name_missing_from_a_library_names_the_copy_that_was_read() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let copy = library.path().canonicalize().unwrap();
-    let wanted = format!("`framework.app` was read from {}.", copy.display());
+    // Windows writes a canonical path as `\\?\C:\...`, and messages leave that prefix out.
+    let copy = library.path().canonicalize().unwrap().display().to_string();
+    let copy = copy.strip_prefix(r"\\?\").unwrap_or(&copy);
+    let wanted = format!("`framework.app` was read from {copy}.");
     assert!(said.contains(&wanted), "{said}");
 }
 

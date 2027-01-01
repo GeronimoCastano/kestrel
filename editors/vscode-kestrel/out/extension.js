@@ -238,7 +238,7 @@ function receiverMatches(actual, formal) {
   const formalBase = baseType(formal);
   if (!actualBase || !formalBase) return false;
   if (actualBase === formalBase) return true;
-  if (formalBase === 'Iterable' && ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Map', 'MutMap', 'Lazy', 'String'].includes(actualBase)) {
+  if (formalBase === 'Iterable' && ['List', 'Set', 'SortedSet', 'MutSet', 'Array', 'Map', 'MutMap', 'Lazy', 'String', 'Bytes'].includes(actualBase)) {
     return true;
   }
   if (formalBase === 'Text' && ['String', 'Int', 'Nat', 'BigInt', 'double', 'Bool', 'List', 'Array', 'Set', 'SortedSet', 'Map', 'Option', 'Error'].includes(actualBase)) {

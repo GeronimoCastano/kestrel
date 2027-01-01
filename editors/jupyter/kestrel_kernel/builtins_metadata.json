@@ -12632,6 +12632,14 @@
         "module": ""
       },
       {
+        "name": "exp",
+        "receiver": "double",
+        "signature": "double.exp() : double",
+        "parameters": [],
+        "documentation": "e to the power of this number.",
+        "module": ""
+      },
+      {
         "name": "cbrt",
         "receiver": "double",
         "signature": "double.cbrt() : double",
