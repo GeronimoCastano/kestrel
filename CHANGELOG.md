@@ -54,6 +54,8 @@ bumps the minor number.
 - `import std.{json as j, fs}` names several modules at once. `let (mut a, b) := pair` makes one name mutable. A range may come out of
   an `if`, and a list compares with `[]` whatever it holds.
 - The error for an unknown method names the module that adds it, if the program has one.
+- A lambda may store the same parameter twice, as in `(p : String) => [p, p]`. The second copy of a computed value came out empty, and
+  so did an item that a `filter` stored while testing it.
 - KesNet loads the models that people publish for PyTorch. `loadSafetensors(model, path)` fills a model from a `safetensors`
   file, and an error names each weight that is missing or has another shape. `saveSafetensors` writes a file that Python opens.
 - A KesNet model names its weights as PyTorch does: call `super()` and then `this.state.add("conv1", this.conv1)`.

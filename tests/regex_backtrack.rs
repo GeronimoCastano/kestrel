@@ -44,6 +44,29 @@ true true
     );
 }
 
+/// A character property is incomplete until its closing brace is typed.
+#[test]
+fn an_incomplete_character_property_is_an_error() {
+    prints(
+        &[(
+            "main.kes",
+            r####"import std.regex.backtrack
+let rx := backtrack.Patterns()
+for (q in ["one\\p{", "one\\p{}", "one\\p{_}", "one\\p{space}two"]) {
+    rx.problem = ""
+    let id := rx.add(q)
+    print(id, rx.problem)
+}
+"####,
+        )],
+        r####"-1 end pattern in group
+-1 invalid character property name {}
+-1 invalid character property name {_}
+0 
+"####,
+    );
+}
+
 /// Oniguruma, which TextMate grammars are written for, gave these answers.
 #[test]
 fn a_highlighters_patterns_match_as_in_oniguruma() {

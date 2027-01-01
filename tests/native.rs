@@ -3251,6 +3251,45 @@ print(text)
 }
 
 #[test]
+fn a_lambda_may_store_its_parameter_more_than_once() {
+    // Each argument is computed, so it arrives in a temporary that one read could empty.
+    let output = execute(
+        r#"
+record Pair(a : String, b : String)
+record Lists(a : List[Int], b : List[Int])
+let word := "wo" + "rd"
+let both := (p : String) => Pair(p, p)
+let pair := both(word + "1")
+print(pair.a + " " + pair.b)
+let twice := (p : String) => [p, p]
+let items := twice(word + "2")
+print(items[0] + " " + items[1])
+let shared := (p : List[Int]) => Lists(p, p)
+let lists := shared([1] + [2])
+print(lists.a.length() + lists.b.length())
+let copies := (p : Pair) => [p, p]
+for (c in copies(Pair(word + "3", word + "4"))) { print(c.a + " " + c.b) }
+let names := [word + "5", word + "6"]
+let paired := (p : String) => names.map(x => Pair(p, x)).toList()
+for (c in paired(word + "!")) { print(c.a + " " + c.b) }
+for (c in names.map(x => x + "m").map(x => Pair(x, x))) { print(c.a + " " + c.b) }
+let kept := names.map(x => x + "k").filter(x => [x].length() > 0).toList()
+print(kept[0] + " " + kept[1])
+"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "word1 word1\nword2 word2\n4\nword3 word4\nword3 word4\nword! word5\nword! word6\n\
+         word5m word5m\nword6m word6m\nword5k word6k\n"
+    );
+}
+
+#[test]
 fn user_iterables_expression_defaults_and_lambdas_that_return_early() {
     prints(
         r#"

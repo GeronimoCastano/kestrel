@@ -18084,7 +18084,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             owned: vec![],
         });
         if let Some(parameters) = lambda.child(K::LambdaParameters) {
-            for (parameter, value) in parameters.children.iter().zip(arguments) {
+            for (parameter, mut value) in parameters.children.iter().zip(arguments) {
+                // The body may read a parameter more than once, and the caller may read the
+                // argument again, so no single read may take the value out of its slot.
+                if value.native.owns() {
+                    value.temporary = false;
+                }
                 let name = parameter
                     .child(K::Name)
                     .map(|node| self.text(node))
