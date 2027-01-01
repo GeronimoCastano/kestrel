@@ -192,7 +192,7 @@
       ],
       "module": "std.regex.backtrack",
       "gated": true,
-      "documentation": "A pattern, or an Error that says what is wrong with it."
+      "documentation": "A pattern, or an Error that says what is wrong with it. Keep a pattern that you use more than once: making one with `\\d` or `\\b` reads a table of Unicode, which takes longer than a search in a short text."
     },
     {
       "name": "Patterns",

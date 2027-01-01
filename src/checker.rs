@@ -12969,7 +12969,13 @@ impl Checker<'_> {
                     self.binding_types.insert(parameter.span, ty.clone());
                 } else {
                     self.bind(parameter, &name, ty.clone(), false, false);
-                    if passing != Passing::Move {
+                    // The name of a file that did not read says nothing about how it passes.
+                    let unknown = !self.environment.refused.is_empty()
+                        && matches!(
+                            self.inference.resolve(&ty),
+                            Type::Invalid | Type::Variable(_)
+                        );
+                    if passing != Passing::Move && !unknown {
                         self.borrowed_parameters
                             .insert(name.clone(), passing == Passing::Mut);
                     }
@@ -18135,7 +18141,7 @@ impl Checker<'_> {
         // The bytes that C code left behind a pointer. How many there are is the caller's word, so
         // the call needs `unsafe`.
         if matches!(ty.as_str(), "CPointer" | "CConstPointer") {
-            let bytes = matches!(&args[..], [Type::Named(item, _)] if matches!(item.as_str(), "CChar" | "CUChar"));
+            let bytes = matches!(&args[..], [Type::Named(item, _)] if matches!(item.as_str(), "CChar" | "CUInt8" | "CInt8"));
             let (Type::Function(ended), Type::Function(counted)) = (
                 Type::function(vec![], Type::named("String")),
                 Type::function(vec![Type::named("Int")], Type::named("String")),
@@ -20611,9 +20617,11 @@ impl Checker<'_> {
             None => self.environment.values.get(name)?,
         }
         .clone();
-        let Some(reference @ Reference::Constant(_)) = symbol.reference else {
-            return None;
-        };
+        let reference = symbol.reference.filter(|reference| match reference {
+            Reference::Constant(_) => true,
+            Reference::Builtin(name) => crate::interop::constant_value(name).is_some(),
+            _ => false,
+        })?;
         self.references.insert(node.children[0].span, reference);
         let found = self.inference.resolve(&symbol.ty);
         self.require(node, ty, &found);

@@ -588,6 +588,17 @@ static KString k_text_double(double value) {
     char buffer[64];
     return k_string_bytes(buffer, k_double_digits(buffer, value));
 }
+/* The numbers of C, in the order of C_TYPES in interop.rs. A CChar prints as its number. */
+#define k_text_c0(value) k_text_int((int64_t)(value))
+#define k_text_c1(value) k_text_int((int64_t)(value))
+#define k_text_c2(value) k_text_int((int64_t)(value))
+#define k_text_c3(value) k_text_int((int64_t)(value))
+#define k_text_c4(value) k_text_nat((uint64_t)(value))
+#define k_text_c5(value) k_text_nat((uint64_t)(value))
+#define k_text_c6(value) k_text_nat((uint64_t)(value))
+#define k_text_c7(value) k_text_nat((uint64_t)(value))
+#define k_text_c8(value) k_text_double((double)(value))
+#define k_text_c9(value) k_text_int((int64_t)(value))
 /* "%.0f" to "%.3f" in whole numbers. The value is m * 2^-shift exactly, and m * 10^precision
    fits 64 bits, so the bits shifted out decide the rounding: to nearest, ties to even, as
    the C library rounds. Returns NULL for a value outside that range. */

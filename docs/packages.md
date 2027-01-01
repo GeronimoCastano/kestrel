@@ -52,7 +52,7 @@ its folder name, so rename both together.
 ## Tests
 
 `kestrel test` runs every `@test` function under `tests/`, each in its own
-process, several at a time.
+process, several at a time. Give it a folder or a file of the package to run only the tests there.
 
 A test file mirrors the folder it tests. `tests/shop/prices.kes` tests
 `shop/prices.kes`: it imports the module as `shop.prices` and can use the

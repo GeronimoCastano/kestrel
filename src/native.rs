@@ -2754,9 +2754,15 @@ impl Emitter<'_> {
                         if framed {
                             self.line(depth + 1, "k_trace_leave(&k_frame);");
                         }
+                        let result = self.function.result;
+                        let must = if result.in_register() || result == Ty::Unit {
+                            "__attribute__((musttail))"
+                        } else {
+                            "K_TAIL_STRUCT"
+                        };
                         self.line(
                             depth + 1,
-                            &format!("__attribute__((musttail)) return k_tail_{target}(k_state);"),
+                            &format!("{must} return k_tail_{target}(k_state);"),
                         );
                     } else if group.is_none()
                         && tail_signature(self.function)
@@ -3035,6 +3041,11 @@ fn emit(program: &Program, target: Target) -> Result<String, String> {
     emit_fs_resources(program, &mut output);
     emit_layouts(program, &mut output);
     emit_aggregate_copies(program, &mut output);
+    if !program.tail_groups.is_empty() {
+        output.push_str(
+            "/* GCC for Windows refuses a tail call that returns a struct, so there it is an ordinary call. */\n#if defined(_WIN32) && !defined(__clang__)\n#define K_TAIL_STRUCT\n#else\n#define K_TAIL_STRUCT __attribute__((musttail))\n#endif\n",
+        );
+    }
     for (group, members) in program.tail_groups.iter().enumerate() {
         writeln!(output, "typedef struct {{ union {{").unwrap();
         for member in members {
@@ -6951,6 +6962,7 @@ fn array_element(program: &Program, ty: Ty) -> Option<Ty> {
 }
 
 /// A C function that takes `const char *` receives NUL-terminated copies, freed after the call.
+/// One that takes bytes reads the String's own storage, for the call only.
 fn emit_c_text_calls(program: &Program, output: &mut String) {
     for (function, call) in &program.c_text_calls {
         let actual = function
@@ -6969,14 +6981,16 @@ fn emit_c_text_calls(program: &Program, output: &mut String) {
             })
             .collect::<Vec<_>>();
         let texts = (0..call.parameters.len())
-            .filter(|i| call.parameters[*i] == Ty::String)
+            .filter(|i| call.parameters[*i] == Ty::String && !call.bytes[*i])
             .collect::<Vec<_>>();
         let arguments = call
             .parameters
             .iter()
             .enumerate()
             .map(|(i, ty)| {
-                if *ty == Ty::String {
+                if call.bytes[i] {
+                    format!("(const unsigned char *)a{i}.data, a{i}.length")
+                } else if *ty == Ty::String {
                     format!("t{i}")
                 } else if array_element(program, *ty).is_some() {
                     format!("a{i}, n{i}")

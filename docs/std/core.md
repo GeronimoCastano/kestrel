@@ -143,7 +143,7 @@ print(t.toList())    // [1.0, 2.0, 3.0, 4.0]
 | `byteOffset(i)`, `charOffset(b)` | The byte of a character, and the character of a byte. |
 | `isBoundary(b)`, `byteFloor(b)` | Whether a cut at a byte is safe, and the last safe one at or before it. |
 | `chars()`, `graphemes()` | Characters, or what a reader sees as one character. |
-| `graphemeLength()` | The number of visible characters. |
+| `graphemeLength()` | The number of visible characters. `length()` counts code points: 👍🏽 is 1 here and 2 there. |
 | `split(separator)`, `lines()`, `words()` | Splitting. |
 | `padStart(n, fill)`, `padEnd(n, fill)` | Padding. |
 | `reversed()`, `ord()` | A reversed copy, and the code point. `97.chr()` is the character of a code point. |

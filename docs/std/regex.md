@@ -27,7 +27,7 @@ print(regex.compile("\\s+")?.replace("a   b  c", " "))
 | `( )` | A capturing group; `(?: )` groups without capturing. |
 | `\|` | Either side. |
 | `* + ? {n} {n,} {n,m}` | Repetition; a following `?` takes the shortest match. |
-| `(?i)` | Ignores ASCII case. |
+| `(?i)` | Ignores case, in every alphabet: `(?i)урок` finds `Урок`. |
 
 There are no backreferences and no lookaround, which is what keeps matching
 linear. [std.regex.backtrack](regex-backtrack.md) has both.

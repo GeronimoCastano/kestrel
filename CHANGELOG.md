@@ -6,6 +6,12 @@ bumps the minor number.
 
 ## Unreleased
 
+- `Bytes` cross to a C function that takes `const uint8_t *` and a length, without a copy, and `readBytes` reads from a pointer to
+  `unsigned char`. Such a pair was a pointer and a number before. A number from C can be printed, and a constant from a header can be a
+  pattern of `match`.
+- `(?i)` ignores case in every alphabet, and a pattern of `std.regex.backtrack` is made up to 100 times faster.
+- `kestrel test` takes a folder of a package. A mistake in one file no longer gives errors about `mut` in the files that import it.
+- A program whose functions call each other with large results compiles with GCC for Windows.
 - `let n := read() otherwise { return }` takes the value of a `T or Error` or an Option, and leaves when there is none.
 - An object that owns a function value moves out of its owner, as in `if let Some(job) := queue.next() { done.append(job) }`. A class
   whose constructor takes the function with `move` owns it. It counted as borrowed from the queue.

@@ -1041,18 +1041,22 @@ fn no_package(folder: &Path, command: &str) -> String {
     )
 }
 
-/// The package that a command was given, and the one file of it when the path names a file.
+/// The package that a command was given, and the one file or folder of it when the path names one.
 fn target(path: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
     let found = path
         .canonical()
         .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
-    if !found.is_file() {
+    if found.join(PROJECT_FILE).is_file() {
         return Ok((found, None));
     }
-    let package = found
+    let above = found
         .ancestors()
         .skip(1)
-        .find(|folder| folder.join(PROJECT_FILE).is_file())
+        .find(|folder| folder.join(PROJECT_FILE).is_file());
+    if above.is_none() && found.is_dir() {
+        return Ok((found, None));
+    }
+    let package = above
         .ok_or_else(|| {
             format!(
                 "{} is in no package: no folder above it has a {PROJECT_FILE}.",
@@ -1063,10 +1067,10 @@ fn target(path: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
     Ok((package, Some(found)))
 }
 
-/// Sorts the files and keeps only the one that the command names, if it names one.
+/// Sorts the files and keeps only those in the file or folder that the command names.
 fn keep(files: &mut Vec<PathBuf>, only: Option<&Path>) {
     if let Some(only) = only {
-        files.retain(|file| file.canonical().is_ok_and(|file| file == only));
+        files.retain(|file| file.canonical().is_ok_and(|file| file.starts_with(only)));
     }
     files.sort();
 }

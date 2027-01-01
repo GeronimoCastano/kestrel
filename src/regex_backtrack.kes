@@ -77,6 +77,8 @@ class Letters {
     public var low : Array[Int] = Array.empty()
     public var high : Array[Int] = Array.empty()
     public var ids : MutMap[String, Int] = MutMap()
+    /// The set of the letters of words, or -1 until a pattern asks for their edges.
+    public var word : Int = -1
     new() {}
     public mut function add(key : String, all : List[(Int, Int)]) : Int {
         let id := this.from.length() - 1
@@ -317,12 +319,11 @@ function isIn(t : Letters, set : Int, text : Array[Int], i : Int) : Bool {
     let b := text[i]
     t.table[set * 256 + b] && (b < 128 || wide(t, set, letterAt(text, i)))
 }
-// Set 0 is the letters of words.
 function isWord(t : Letters, text : Array[Int], i : Int) : Bool {
     if i < 0 || i >= text.length() { return false }
     let mut k := i
     while text[k] / 64 == 2 { k -= 1 }
-    isIn(t, 0, text, k)
+    isIn(t, t.word, text, k)
 }
 
 /// Runs a program from one step and place. The answer is where the match ends, or -1. Entries of the stack below the
@@ -578,24 +579,31 @@ function settle(mut m : Machine, base : Int) : void {
 
 // Letters.
 
+function kindOf(a : Int, b : Int) : Int = a * 256 + b
+
 /// The categories of Unicode, read when a pattern first asks for one.
 class Unicode {
     public var starts : Array[Int] = Array.empty()
-    public var kinds : Array[String] = Array.empty()
+    /// The two letters of each category, from `kindOf`.
+    public var kinds : Array[Int] = Array.empty()
     public var known : MutMap[String, List[(Int, Int)]] = MutMap()
     new() {}
 
     public mut function load() : void {
         if this.starts.length() > 0 { return }
         let mut at := 0
-        for (part in TABLE.split(" ")) {
+        let mut i := 0
+        while i < TABLE.byteLength() {
+            this.kinds.append(kindOf(TABLE.byteAt(i), TABLE.byteAt(i + 1)))
+            i += 2
             let mut n := 0
-            for (i in 2..part.byteLength()) {
-                let b := part.byteAt(i); n = n * 36 + (if b < 58 then b - 48 else b - 87)
+            while i < TABLE.byteLength() && TABLE.byteAt(i) != 32 {
+                let b := TABLE.byteAt(i); n = n * 36 + (if b < 58 then b - 48 else b - 87)
+                i += 1
             }
+            i += 1
             at += n
             this.starts.append(at)
-            this.kinds.append(part.byteSlice(0, 2))
         }
     }
     /// The letters of a category such as L or Lu, or of a name such as word.
@@ -695,10 +703,12 @@ class Unicode {
             }
         if wanted == [] { return None }
         this.load()
+        // A single letter such as L stands for all the categories that begin with it.
+        let codes := [(if w.byteLength() == 1 then w.byteAt(0) else kindOf(w.byteAt(0), w.byteAt(1))) for w in wanted]
         let out : Array[(Int, Int)] = Array.empty()
         for (i in 0..this.starts.length()) {
             let kind := this.kinds[i]
-            if wanted.contains(kind) || wanted.contains(kind.byteSlice(0, 1)) {
+            if codes.contains(kind) || codes.contains(kind / 256) {
                 out.append(
                     (
                         this.starts[i],
@@ -789,7 +799,8 @@ function common(one : List[(Int, Int)], two : List[(Int, Int)]) : List[(Int, Int
     }
     out.toList()
 }
-// Both cases of every letter. Letters beyond ASCII take part when they stand alone.
+// Both cases of every letter. A range beyond ASCII that is longer than an alphabet, such as a whole
+// category, holds both cases already.
 function bothCases(all : List[(Int, Int)]) : List[(Int, Int)] {
     let out := all.toArray()
     for ((a, b) in all) {
@@ -797,8 +808,17 @@ function bothCases(all : List[(Int, Int)]) : List[(Int, Int)] {
         if u0 <= u1 { out.append((u0 + 32, u1 + 32)) }
         let (l0, l1) := (a.max(97), b.min(122))
         if l0 <= l1 { out.append((l0 - 32, l1 - 32)) }
-        if a == b && a >= 128 {
-            for (c in a.chr().upper() + a.chr().lower()) { out.append((c.ord(), c.ord())) }
+        if b >= 128 && b - a.max(128) < 256 {
+            for (letter in a.max(128)..b + 1) {
+                if letter >= 0xD800 && letter <= 0xDFFF { continue }
+                for (other in [letter.chr().upper(), letter.chr().lower()]) {
+                    // A letter such as ß has no single capital.
+                    if other.length() == 1 { out.append((other.ord(), other.ord())) }
+                }
+                // Two small letters share the capital sigma.
+                if letter == 0x3A3 || letter == 0x3C3 { out.append((0x3C2, 0x3C2)) }
+                if letter == 0x3C2 { out.append((0x3C3, 0x3C3)) }
+            }
         }
     }
     tidy(out.toList())
@@ -857,7 +877,6 @@ class Builder {
     new(source : String) { this.source = source }
 
     public mut function compile(mut u : Unicode, mut t : Letters, ignoreCase : Bool) : void {
-        if t.from.length() == 1 { let _ := t.add("\\w", u.letters("word") ?? []) }
         let root := this.choices(u, t, Flags(ignoreCase))
         if this.wrong == "" && this.at < this.source.byteLength() {
             this.wrong = "unmatched close parenthesis"
@@ -1245,6 +1264,9 @@ class Builder {
         if test >= 0 {
             this.at += 1
             if test == TEXT_START || test == GO_ON { this.out.anchored = true }
+            if (test == EDGE || test == NO_EDGE) && t.word < 0 {
+                t.word = t.ids.get("\\w") ?? t.add("\\w", u.letters("word") ?? [])
+            }
             return this.put(Piece(TEST, test))
         }
         if b == 78 { this.at += 1; return this.set(t, ".", Flags(), () => [(0, 9), (11, LAST)]) }
@@ -1660,7 +1682,8 @@ public class Backtracking {
     }
 }
 
-/// A pattern, or an Error that says what is wrong with it.
+/// A pattern, or an Error that says what is wrong with it. Keep a pattern that you use more than once: making one with `\d`
+/// or `\b` reads a table of Unicode, which takes longer than a search in a short text.
 public function compile(pattern : String, ignoreCase : Bool = false) : Backtracking or Error {
     let patterns := Patterns()
     if patterns.add(pattern, ignoreCase) < 0 { return Error(patterns.problem) }

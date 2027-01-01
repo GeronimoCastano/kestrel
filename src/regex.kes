@@ -6,7 +6,7 @@
 //
 // Syntax: literals, `.`, `[a-z]`, `[^...]`, `\d \w \s \D \W \S \b \B`, `^ $`, groups `( )` and
 // `(?: )`, `|`, and `* + ? {n} {n,} {n,m}` with a `?` after them for the shortest match.
-// `(?i)` ignores ASCII case. Matching takes time linear in the text: there are no
+// `(?i)` ignores case. Matching takes time linear in the text: there are no
 // backreferences or lookaround, so no pattern can make a search run exponentially long.
 // std.regex.backtrack has them.
 

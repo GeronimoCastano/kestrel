@@ -574,6 +574,8 @@ pub struct Program {
 #[derive(Clone, Debug)]
 pub struct TextCall {
     pub parameters: Vec<Ty>,
+    /// Which parameters are `Bytes`, which cross as they are, with their length.
+    pub bytes: Vec<bool>,
     pub result: Ty,
     pub callbacks: Vec<Option<String>>,
     pub result_callback: Option<String>,
@@ -10018,16 +10020,21 @@ impl<'a, 'b> Builder<'a, 'b> {
             return Ok(Test::And(Box::new(test), Box::new(inner)));
         }
         // A constant pattern holds the declaration it names; its value picks the union's part.
-        let constant = if pattern.kind == K::PatternConstructor
-            && let Some(Reference::Constant(id)) = self
-                .checked()
-                .references
-                .get(&pattern.children[0].span)
-                .cloned()
-        {
-            Some(self.constant(&id, &mut BTreeSet::new())?)
-        } else {
-            None
+        let named = (pattern.kind == K::PatternConstructor)
+            .then(|| self.checked().references.get(&pattern.children[0].span))
+            .flatten()
+            .cloned();
+        let constant = match named {
+            Some(Reference::Constant(id)) => Some(self.constant(&id, &mut BTreeSet::new())?),
+            Some(Reference::Builtin(name)) => {
+                crate::interop::constant_value(&name).map(|number| Value {
+                    native: Ty::Int,
+                    atom: Atom::Int(number),
+                    ty: Type::named("Int"),
+                    ..Value::unit()
+                })
+            }
+            _ => None,
         };
         if let Ty::Record(layout) | Ty::Ref(layout) = value.native
             && let LayoutKind::Union(parts, cases) = self.compiler.layouts[layout].kind.clone()
@@ -15853,6 +15860,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                     .collect::<Vec<_>>();
                 let result_callback = self.callback_of(&selected.signature.result);
                 let parameters = values.iter().map(|value| value.native).collect::<Vec<_>>();
+                let bytes = values
+                    .iter()
+                    .map(|value| value.ty == Type::named("Bytes"))
+                    .collect::<Vec<_>>();
                 let text = parameters.contains(&Ty::String);
                 let mut atoms = Vec::with_capacity(values.len());
                 for (index, value) in values.into_iter().enumerate() {
@@ -15884,7 +15895,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                 if text {
                     let kinds = parameters
                         .iter()
-                        .map(|ty| {
+                        .zip(&bytes)
+                        .map(|(ty, bytes)| {
+                            if *bytes {
+                                return "Bytes".to_owned();
+                            }
                             format!("{ty:?}")
                                 .chars()
                                 .filter(|c| c.is_ascii_alphanumeric())
@@ -15897,6 +15912,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                         wrapper.clone(),
                         TextCall {
                             parameters,
+                            bytes,
                             result,
                             callbacks: callbacks
                                 .iter()

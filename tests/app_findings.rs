@@ -2,14 +2,18 @@
 use kestrel::native::TemporaryDirectory;
 use std::process::{Command, Output};
 
+fn kestrel(folder: &std::path::Path, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(arguments)
+        .current_dir(folder)
+        .output()
+        .unwrap()
+}
+
 fn run(source: &str) -> Output {
     let directory = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
     std::fs::write(directory.path().join("main.kes"), source).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_kestrel"))
-        .args(["run", "main.kes"])
-        .current_dir(directory.path())
-        .output()
-        .unwrap()
+    kestrel(directory.path(), &["run", "main.kes"])
 }
 
 fn shows(source: &str, expected: &str) {
@@ -267,4 +271,118 @@ print(f())
 "###,
         "E_LAMBDA_DEFAULT",
     );
+}
+
+#[test]
+fn bytes_numbers_and_constants_cross_to_c_and_back() {
+    let directory = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let at = |name: &str| directory.path().join(name);
+    std::fs::write(
+        at("b.h"),
+        r#"#include <stdint.h>
+#include <stddef.h>
+static inline int total(const uint8_t *data, size_t count) { int n = 0; for (size_t i = 0; i < count; i++) n += data[i]; return n; }
+static inline int named(const char *name, const unsigned char *data, int count) { return name[0] + (count ? data[count - 1] : 0); }
+static inline const unsigned char *some(void) { return (const unsigned char *)"a\xff\0c"; }
+static inline float half(void) { return 0.5f; }
+static inline uint64_t most(void) { return UINT64_MAX; }
+enum Mode { MODE_OFF, MODE_ON = 4 };
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        at("main.kes"),
+        r#"boundary
+import c "b.h"
+print(unsafe { total("abc".bytes()) }, unsafe { total("".bytes()) }, unsafe { total("xabcx".bytes()[1:4]) })
+print(unsafe { named("a", "bc".bytes()) }, unsafe { half() }, unsafe { most() })
+print(unsafe { some().readBytes(4) }.toHex())
+for (mode in [0, 4, 7]) { print(match mode { MODE_ON => "on", MODE_OFF => "off", _ => "other" }) }
+let perhaps : Option[Int] := Some(4)
+print(match perhaps { Some(MODE_ON) => "on", _ => "other" })
+"#,
+    )
+    .unwrap();
+    let output = kestrel(directory.path(), &["run", "main.kes"]);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "294 0 294\n196 0.5 18446744073709551615\n61ff0063\noff\non\nother\non\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn patterns_ignore_case_in_every_alphabet() {
+    shows(
+        r###"import std.regex
+import std.regex.backtrack
+for (pattern in ["(?i)^урок", "(?i)[а-я]+ 1", "(?i)σ", "(?i)é", "(?i)k", "(?i)[^é]"]) {
+    let plain := regex.compile(pattern)?
+    let back := backtrack.compile(pattern)?
+    print([(plain.find(text).isSome(), back.find(text).isSome()) for text in ["Урок 1", "ς", "Σ", "É", "K"]])
+}
+print(backtrack.compile("\\bé\\w+\\b")?.find("un été").map(m => m.text) ?? "")
+"###,
+        "[(true, true), (false, false), (false, false), (false, false), (false, false)]
+[(true, true), (false, false), (false, false), (false, false), (false, false)]
+[(false, false), (true, true), (true, true), (false, false), (false, false)]
+[(false, false), (false, false), (false, false), (true, true), (false, false)]
+[(false, false), (false, false), (false, false), (false, false), (true, true)]
+[(true, true), (true, true), (true, true), (false, false), (true, true)]
+été
+",
+    );
+}
+
+#[test]
+fn a_file_with_a_mistake_reports_it_once() {
+    let directory = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(directory.path().join(name), text).unwrap();
+    write(
+        "state.kes",
+        "public class App { public var count : Int = 0\n new() {} }\npublic function for(x : Int) : Int = x\n",
+    );
+    write(
+        "main.kes",
+        "import state.{App}\nfunction later(move run : (mut s : App) -> void) : void { run(App()) }\nlater(t => { t.count = 1 })\nlet f := move t => { App().run(t); t.count = 1 }\n",
+    );
+    let output = kestrel(directory.path(), &["check", "main.kes"]);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        said.contains("state.kes") && said.contains("error[E_NAME]"),
+        "{said}"
+    );
+    assert!(!said.contains("E_MUT"), "{said}");
+}
+
+#[test]
+fn tests_run_in_one_folder() {
+    let directory = TemporaryDirectory::new(&std::env::temp_dir()).unwrap();
+    let write = |name: &str, text: &str| {
+        let path = directory.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("kestrel.project", "package app\n");
+    for name in ["one", "two"] {
+        write(
+            &format!("tests/{name}/a.kes"),
+            &format!(
+                "import std.test.{{assertEq}}\n@test\nfunction {name}() : void {{ assertEq(1, 1) }}\n"
+            ),
+        );
+    }
+    for (path, count) in [
+        ("tests/one", "1 passed"),
+        ("tests", "2 passed"),
+        (".", "2 passed"),
+    ] {
+        let output = kestrel(directory.path(), &["test", path]);
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(
+            output.status.success() && said.contains(count),
+            "{path}: {said}"
+        );
+    }
 }

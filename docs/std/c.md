@@ -88,6 +88,8 @@ print(KUI_STEP)      // 3
 print(KIND_BOX + KUI_STEP)   // 10
 ```
 
+A constant can be a pattern: `match kind { KIND_ROW => "row", _ => "other" }`.
+
 - The compiler imports a macro when its body is one integer literal, with an
   optional sign and the usual `U` and `L` suffixes.
 - The compiler skips function-like macros, string macros, and macros whose body is
@@ -224,6 +226,10 @@ A header parameter `const T *` followed by an integer count is one parameter of
 type `Array[T]`. `T` is `double`, `int64_t` (`Int`) or `_Bool` (`Bool`). The count
 leaves the Kestrel signature. The call passes the items, then their length.
 
+Bytes cross in the same way. `const uint8_t *` or `const unsigned char *` with a count after it
+is one parameter of type `Bytes`, and C reads them where they are, without a copy. They
+are only there during the call, and no NUL follows them.
+
 ```c
 /* arrays.h */
 double arr_sum(const double *values, int count);
@@ -292,7 +298,7 @@ Linux and 32 bits on Windows.
 
 ## Text from C
 
-A `CConstPointer[CChar]` or `CPointer[CUChar]` gives its bytes as text:
+A pointer to `char`, `signed char` or `unsigned char` gives its bytes as text:
 
 ```kestrel
 boundary

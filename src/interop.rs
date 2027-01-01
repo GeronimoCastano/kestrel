@@ -745,6 +745,7 @@ impl<'a> Boundary<'a> {
             "long long" => Some(Type::named("Int")),
             "long" if !cfg!(windows) => Some(Type::named("Int")),
             "_Bool" | "bool" => Some(Type::named("Bool")),
+            "unsigned char" => Some(Type::named("CUInt8")),
             _ => None,
         }
     }
@@ -1133,6 +1134,11 @@ fn function(
             .get(index + 1)
             .is_some_and(|count| boundary.is_count(count));
         match boundary.array_element(parts[index]) {
+            // Bytes are in one piece already, so they cross without an Array of a word for each.
+            Some(element) if counted && element == Type::named("CUInt8") => {
+                converted.push(Type::named("Bytes"));
+                index += 2;
+            }
             Some(element) if counted => {
                 converted.push(Type::applied("Array", vec![element]));
                 index += 2;

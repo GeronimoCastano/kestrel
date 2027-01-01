@@ -28,8 +28,20 @@ typedef struct {
     KRxList lists[2]; int *marks; int generation; KRxStep *stack; int64_t *scratch;
 } KRxProgram;
 
-static uint32_t k_rx_lower(uint32_t c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-static uint32_t k_rx_upper(uint32_t c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+/* The other case of a letter, when that is one letter. ASCII letters match ASCII letters only, as in
+   JavaScript, so the Kelvin sign is no `k`, and the bytes a match can start with stay exact. */
+static uint32_t k_rx_cased(const KCaseMap *table, size_t count, uint32_t c) {
+    const KCaseMap *found = k_unicode_mapping(table, count, c);
+    return found && found->length == 1 && found->mapped[0] >= 128 ? found->mapped[0] : c;
+}
+static uint32_t k_rx_lower(uint32_t c) {
+    if (c >= 128) return k_rx_cased(k_unicode_lower, K_COUNT(k_unicode_lower), c);
+    return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+static uint32_t k_rx_upper(uint32_t c) {
+    if (c >= 128) return k_rx_cased(k_unicode_upper, K_COUNT(k_unicode_upper), c);
+    return c >= 'a' && c <= 'z' ? c - 32 : c;
+}
 static bool k_rx_word(uint32_t c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 
 static bool k_rx_fail(KRxProgram *p, const char *message) {
@@ -611,7 +623,7 @@ static bool k_rx_search(KRxProgram *p, KString text, size_t start, int64_t *out)
                 break;
             }
             if (!more) continue;
-            if (in.op == KRX_CHAR) step = c == in.c || (p->icase && k_rx_lower(c) == k_rx_lower(in.c));
+            if (in.op == KRX_CHAR) step = c == in.c || (p->icase && (k_rx_lower(c) == k_rx_lower(in.c) || k_rx_upper(c) == k_rx_upper(in.c)));
             else if (in.op == KRX_ANY) step = c != '\n';
             else if (in.op == KRX_CLASS) step = c < 128 ? (p->classes[in.x].ascii[c / 64] >> (c % 64)) & 1 : k_rx_class_has(p, in.x, c);
             if (step) k_rx_add(p, &next, t->pc + 1, t->caps, after, text, marks, generation, stack, slots);
